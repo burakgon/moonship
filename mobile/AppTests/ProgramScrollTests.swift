@@ -215,15 +215,28 @@ struct ProgramScrollTests {
     /// most others do not.
     final class Pager: Program {
         var tells = false
+        /// On a busy computer: how long it takes for a frame, and how many rows it goes
+        /// with one at most.
+        var slow: (pause: Double, rows: Int)?
+        /// It stops for good once it has gone so many rows more.
+        var stops = Int.max
         private var target: Int?
         private var next = 0.0
         override var says: Bool { tells }
         override func wheel(_ notches: Int, at time: Double) {
+            let rests = due == .infinity
             target = max(0, min(text.count - view, (target ?? top) - notches))
-            next = max(next, time + 0.005)
+            if let slow { next = rests ? time + slow.pause : next } else { next = max(next, time + 0.005) }
         }
-        override var due: Double { target.map { $0 == top ? .infinity : next } ?? .infinity }
-        override func draw() { top = target ?? top }
+        override var due: Double { target.map { $0 == top || stops == 0 ? .infinity : next } ?? .infinity }
+        override func draw() {
+            let left = (target ?? top) - top
+            let most = min(slow?.rows ?? .max, stops)
+            let goes = max(-most, min(most, left))
+            top += goes
+            stops -= abs(goes)
+            next += slow?.pause ?? 0
+        }
     }
 
     /// Each notch moves its mark, and its rows stay.
@@ -673,6 +686,37 @@ struct ProgramScrollTests {
             #expect(seen.back < 1.5, "\(finger.name), \(seed): \(seen.back) rows back")
             #expect(claude.top <= claude.count - claude.view - least, "\(finger.name), \(seed): \(claude.top)")
         }
+    }
+
+    /// Over rows that are known already the text is where a flick ends long before a
+    /// program on a busy computer. It stays there as long as that one still comes
+    /// nearer, and is where the program stands once it stops on its way.
+    @Test(arguments: ["codex", "less"]) func theTextWaitsForAProgramThatStillComesNearer(app: String) throws {
+        let pager = Pager(Self.conversation(600, seed: 5), view: 33)
+        pager.tells = app == "codex"
+        let stage = try Stage(pager, app: app)
+        defer { stage.session.fleet.shutdown() }
+        let up = Finger(name: "", speed: 60, seconds: 0.1, lets: true)
+        let down = Finger(name: "", speed: -60, seconds: 0.1, lets: true)
+        var seen = try drag(up, stage, trip: 0.012)
+        let far = Int(seen.way.rounded())
+        #expect(far > 20)
+        seen = try drag(down, stage, trip: 0.012, memory: seen.memory)
+        #expect(pager.top == pager.count - pager.view)
+
+        pager.slow = (0.45, max(2, far / 14))
+        seen = try drag(up, stage, trip: 0.012, memory: seen.memory, lifted: 13)
+        #expect(seen.wrong == 0, "\(seen.first)")
+        #expect(seen.seconds > 5, "it took \(seen.seconds) s")
+        #expect(seen.back < 1.1, "\(seen.back) rows back")
+        #expect(pager.top <= pager.count - pager.view - far + 3, "\(pager.top)")
+
+        pager.slow = nil
+        seen = try drag(down, stage, trip: 0.012, memory: seen.memory)
+        (pager.slow, pager.stops) = ((0.45, max(2, far / 14)), far / 2)
+        seen = try drag(up, stage, trip: 0.012, memory: seen.memory, lifted: 13)
+        #expect(seen.wrong == 0, "\(seen.first)")
+        #expect(pager.top == pager.count - pager.view - far / 2)
     }
 
     /// A program can be so late with its first answer that its text is taken to end

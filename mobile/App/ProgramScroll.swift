@@ -423,7 +423,10 @@ final class ProgramScroll {
         } else {
             // Where the program stood before it went on by itself.
             let short = (motion.goal - CGFloat(text.place - ownMoves)) * (ownMoves < 0 ? 1 : -1)
-            let tooLate = now - (released ?? now) > 4
+            // It is not given up as long as the program still comes nearer: with rows
+            // that are known already the text is there long before it.
+            let since = now - (released ?? now)
+            let tooLate = since > 4 && (since > 12 || wheel.stood(now) > max(1.5, wheel.patience * 2))
             if tooLate, goesOn == true { stays = false }
             // That the text ends here is certain only once those words had their time.
             let below = goesOn == true || atBottom(now) ? goesOn : nil

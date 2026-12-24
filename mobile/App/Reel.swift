@@ -843,6 +843,8 @@ struct ReelWheel {
 
     /// How long ago the last notches left, for older rows (1) or newer ones (-1).
     func since(_ way: Int, _ now: TimeInterval) -> TimeInterval { now - (way > 0 ? asks.older : asks.newer) }
+    /// How long ago the program last went on for notches.
+    func stood(_ now: TimeInterval) -> TimeInterval { now - heeded }
 
     /// The text went on by so many rows. Whether notches had it go: new output has
     /// it go to newer rows, where the program is not `known` to have more of them.
