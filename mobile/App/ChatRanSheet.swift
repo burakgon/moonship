@@ -36,11 +36,13 @@ struct ChatRanSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .background(theme.raisedSheet)
             .sheetTitle("What Ran")
-            .wholeSheet(!feed.ranPath.isEmpty)
             .navigationDestination(for: ChatRan.Run.self) {
                 ChatRanOutput(feed: feed, turn: turn, opened: $0).environment(\.pushedPage, true).sheetPage()
             }
         }
+        // Not said by the rows: with a run open from the start, as after a
+        // Duo was folded, they are not there yet.
+        .wholeSheet(!feed.ranPath.isEmpty)
         // Its pictures have the room of the sheet, not of the chat under it.
         .environment(\.chatWidth, width)
         .onGeometryChange(for: CGFloat.self) {
@@ -188,6 +190,7 @@ struct ChatRanOutput: View {
     /// How often a person asked for the rest again.
     @State private var again = 0
     @State private var parts = [Part]()
+    @State private var place = ScrollPosition(edge: .bottom)
     @Environment(\.displayScale) private var scale
 
     /// As its turn tells it now: one that went on may have ended since.
@@ -231,8 +234,17 @@ struct ChatRanOutput: View {
             }
             .padding(.horizontal, Measure.margin).padding(.bottom, Measure.margin)
         }
-        // How it ended is told at the end. What comes later comes over that.
-        .defaultScrollAnchor(.bottom)
+        // How it ended is told at the end: there it stands until a hand moves
+        // it. A lazy stack finds out only as it is shown how tall it is, and
+        // does not go on to its end then.
+        .scrollPosition($place)
+        .onScrollGeometryChange(for: CGFloat.self) {
+            $0.contentSize.height - $0.containerSize.height
+        } action: { _, _ in
+            if !place.isPositionedByUser { place.scrollTo(edge: .bottom) }
+        }
+        // What comes later comes over what is read.
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .defaultScrollAnchor(.top, for: .alignment)
         .navigationTitle(Text(verbatim: run.what)).navigationBarTitleDisplayMode(.inline)
         .barSubtitle(run.ended, sheet: true)

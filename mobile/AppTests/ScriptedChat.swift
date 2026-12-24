@@ -247,10 +247,12 @@ import Testing
     }
 
     /// The chat's word to the last of what it was asked and has not
-    /// answered (`holds`): taken, or why not.
+    /// answered (`holds`): taken, with what it has to say to it (`answers`),
+    /// or why not.
     func reply(to what: String, refusing why: String? = nil) {
         guard let key = asked(what).last?["key"] as? String else { return }
-        say(why.map { refusal(key, $0) } ?? line(["re": key]))
+        let more = answers[what].map { "," + $0 } ?? ""
+        say(why.map { refusal(key, $0) } ?? #"{"re":"\#(key)"\#(more)}"#)
     }
 
     private func unask(_ id: String, as state: String, _ given: [String: Any]? = nil) -> String {
@@ -420,6 +422,19 @@ import Testing
     func reads(_ words: String) -> Bool {
         Self.heard
         return Self.element(in: sight) { $0.accessibilityLabel?.contains(words) == true } != nil
+    }
+
+    /// The sheet over the chat.
+    var sheet: UISheetPresentationController? {
+        window?.rootViewController?.presentedViewController?.sheetPresentationController
+    }
+
+    /// What these words scroll in.
+    func scroll(over words: String) -> UIScrollView? {
+        Self.heard
+        return Self.element(in: sight) {
+            $0 is UIScrollView && Self.element(in: $0) { $0.accessibilityLabel?.contains(words) == true } != nil
+        } as? UIScrollView
     }
 
     /// The same for one that has only what VoiceOver says of it.

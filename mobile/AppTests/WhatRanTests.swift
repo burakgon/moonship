@@ -540,7 +540,8 @@ private final class WhatRanMarker {}
             #expect((ran.maxY <= copy.midY) == over, "\(ran) \(copy)")
             // Both are wholly in the conversation.
             let feed = try #require(talk.frame("chat-feed"))
-            #expect(ran.minX >= feed.minX && copy.maxX <= feed.maxX && ran.maxX <= feed.maxX)
+            #expect(
+                ran.minX >= feed.minX && copy.maxX <= feed.maxX && ran.maxX <= feed.maxX, "\(ran) \(copy) \(feed)")
         }
     }
 
@@ -601,6 +602,53 @@ private final class WhatRanMarker {}
         // The way back leads to the rows.
         talk.feed.ranPath = []
         try await talk.until { talk.shows("ran-others") }
+    }
+
+    /// One longer than its page opens at its end, and one that comes to be
+    /// longer stands there once the rest has come over it.
+    @Test(arguments: [(30, 30), (3, 100)]) func anOutputStandsAtItsEnd(here: Int, all: Int) async throws {
+        func lines(_ count: Int) -> String {
+            (1...count).map { "\($0) " + String(repeating: "the queue holds what waits ", count: 4) }
+                .joined(separator: "\n") + "\nthe end of it\n"
+        }
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        var said = items(stale)
+        said[2]["out"] = lines(all)
+        said[2]["cut"] = nil
+        talk.answers["item"] =
+            "\"item\":" + String(decoding: try JSONSerialization.data(withJSONObject: said[2]), as: UTF8.self)
+        talk.holds = ["item"]
+        if here < all { (said[2]["out"], said[2]["cut"]) = (lines(here), 2_000) }
+        talk.begin(with: said)
+        try await talk.appear()
+        try await talk.press("chat-ran")
+        try await talk.press("ran-run")
+        if here < all {
+            try await talk.until { talk.reads("the end of it") && !talk.asked("item").isEmpty }
+            talk.reply(to: "item")
+        }
+        try await talk.until {
+            guard let page = talk.scroll(over: "the end of it") else { return false }
+            let room = page.bounds.height - page.adjustedContentInset.bottom
+            return page.contentSize.height > room && abs(page.contentOffset.y + room - page.contentSize.height) < 1
+        }
+    }
+
+    /// With a run open the sheet has the whole height and no other, also where
+    /// it was open from the start, as after a Duo was folded. The way back
+    /// leads to the height of its rows.
+    @Test func anOpenRunHasTheWholeHeight() async throws {
+        let talk = try await chat(stale)
+        defer { talk.end() }
+        talk.refuses["item"] = "There is no such item."
+        talk.feed.openRan(of: turn(stale))
+        talk.feed.ranPath = [try #require(talk.feed.ran(in: "t")?.runs.first)]
+        try await talk.until { talk.shows("ran-command") }
+        try await talk.until { talk.sheet?.detents.count == 1 && talk.sheet?.selectedDetentIdentifier == .large }
+        talk.feed.ranPath = []
+        try await talk.until { talk.shows("ran-others") }
+        try await talk.until { talk.sheet?.detents.count == 2 && talk.sheet?.selectedDetentIdentifier != .large }
     }
 
     /// A press on the others closes the sheet and brings their turn into
