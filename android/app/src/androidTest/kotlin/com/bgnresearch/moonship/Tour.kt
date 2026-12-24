@@ -56,6 +56,7 @@ internal abstract class Tour : ProjectClient() {
         } catch (error: Throwable) {
             missed += "$name: ${error.message?.take(200)}"
             log("MISSED $name ${error.message?.take(200)}")
+            runCatching { shot("missed-$name") }
         }
         hide()
         repeat(3) { if (ui.onAllNodes(isRoot()).fetchSemanticsNodes().size > 1) back() }

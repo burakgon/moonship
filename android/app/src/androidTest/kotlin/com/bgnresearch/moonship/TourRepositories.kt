@@ -82,6 +82,8 @@ internal class TourRepositories : SceneTour() {
                 wait("review-message")
                 node("review-message").performTextReplacement(says)
                 if (path.startsWith("server")) shot("repos-note", 700)
+                // In the largest text it lies behind the keyboard until the page goes on.
+                scroll("review-save")
                 tap("review-save")
                 gone("review-message")
                 back()
