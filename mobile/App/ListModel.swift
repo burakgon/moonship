@@ -479,6 +479,9 @@ struct ListEntry: Identifiable {
     /// Whether the row of a task has a second line: for what its one agent
     /// says, and for news of any other program.
     var says: Bool { one.map(\.says) ?? (agents.isEmpty && state != .quiet) }
+    /// It works in a folder of its own, not in its project's: what the sign
+    /// after a name says, here and in Notifications.
+    var apart: Bool { row.workspace.map { !$0.folder.utf8.elementsEqual($0.root.utf8) } ?? false }
 }
 
 /// Why a project stands on top of its computer's list.

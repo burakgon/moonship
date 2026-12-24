@@ -318,8 +318,8 @@ struct InboxRow: Identifiable, Equatable {
     let computer: UUID
     let mark: Mark
     let title: String
-    /// Its agent works in a workspace made for one task, not in the
-    /// project's own folder: signed as in the agents' list.
+    /// Its agent works in a folder of its own, not in the project's: signed
+    /// as in the agents' list.
     var apart = false
     /// The project it is of; empty for none.
     let place: String
@@ -359,7 +359,7 @@ struct InboxComputer {
         let name, project, line: String
         var ago: Int?
         let state: WorkspaceState
-        /// Its workspace was made for one task.
+        /// Its workspace has a folder of its own.
         var apart = false
     }
 
@@ -374,7 +374,7 @@ struct InboxComputer {
     var plans: [TerminalID: PlanStop] = [:]
     /// Each workspace's project and name, by its id.
     var workspaces: [String: (project: String, name: String)] = [:]
-    /// Those made for one task.
+    /// Those with a folder of their own.
     var apart = Set<String>()
     /// Each project's name, by its folder.
     var projects: [String: String] = [:]
@@ -614,13 +614,13 @@ extension Computer {
         var agents = [InboxComputer.Agent]()
         var apart = Set<String>()
         for entry in entries {
-            if !entry.own, let item = entry.row.workspace { apart.insert(item.id.word) }
+            if entry.apart, let item = entry.row.workspace { apart.insert(item.id.word) }
             for agent in entry.agents {
                 // A workspace of one agent is called by its own name there.
                 agents.append(
                     .init(
                         id: agent.id, mark: agent.mark, name: entry.one?.id == agent.id ? entry.name : agent.name,
-                        project: entry.project, line: agent.line, ago: agent.ago, state: agent.state, apart: !entry.own)
+                        project: entry.project, line: agent.line, ago: agent.ago, state: agent.state, apart: entry.apart)
                 )
             }
             for helper in entry.helpers {

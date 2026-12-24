@@ -177,8 +177,8 @@ extension Refusal {
         #expect(rows[4].mark == .agent("claude"))
     }
 
-    /// An agent in a workspace made for one task has the sign it has in the
-    /// agents' list, also once its tab is closed; a task's run, called by
+    /// An agent in a workspace with a folder of its own has the sign it has in
+    /// the agents' list, also once its tab is closed; a task's run, called by
     /// its task, has none.
     @Test func anAgentInAWorkspaceOfItsOwnIsSigned() throws {
         var mac = try computer(
@@ -200,6 +200,36 @@ extension Refusal {
         ]
         let rows = Dictionary(uniqueKeysWithValues: mac.rows().map { ($0.title, $0.apart) })
         #expect(rows == ["Header": true, "Notes": false, "Fix the header": true, "Nightly": false])
+    }
+
+    /// The sign says that the work has a folder of its own, in the agents'
+    /// list as here: none for work in the project's own folder, though a name
+    /// was given to it and it has a row under the project.
+    @Test func onlyWorkInAFolderOfItsOwnIsSigned() throws {
+        let host = Computer(Profile(name: "Mac", endpoint: .init(host: "host.invalid", user: "dev")))
+        let work = [("orbit", "/orbit"), ("Read the log", "/orbit"), ("Fix the header", "/ws/header")]
+        let rows = work.enumerated().map { at, one in
+            #"""
+            {"id":"w\#(at)","root":"/orbit","project":"orbit","name":"\#(one.0)","folder":"\#(one.1)","branch":"main",
+            "terminals":[\#(at + 1)],"git":true}
+            """#
+        }
+        host.projects.take(
+            try ProjectCatalog(
+                reading: Data(#"{"version":1,"agents":[],"workspaces":[\#(rows.joined(separator: ","))]}"#.utf8)),
+            on: host)
+        for id: TerminalID in [1, 2, 3] {
+            var facts = Facts(id: id)
+            (facts.program, facts.app, facts.status, facts.title) = ("claude", "claude-code", "blocked", "Agent \(id)")
+            host.facts[id] = facts
+            host.terminals[id] = Terminal(id: id, host: host)
+            host.layout.rows.append(.terminal(id))
+        }
+        host.projects.arrange(on: host)
+        #expect(host.entries.map(\.name) == ["orbit", "Read the log", "Fix the header"])
+        #expect(host.entries.map(\.apart) == [false, false, true])
+        let bell = Dictionary(uniqueKeysWithValues: host.inboxRows(tasks: nil).map { ($0.title, $0.apart) })
+        #expect(bell == ["Agent 1": false, "Read the log": false, "Fix the header": true])
     }
 
     /// A pull request waits while its checks fail, as the computer last saw

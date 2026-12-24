@@ -1280,7 +1280,7 @@ struct WorkspaceList: View {
         } label: {
             lines(
                 mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
-                apart: one != nil, line: line, age: age, state: state,
+                apart: one != nil && entry.apart, line: line, age: age, state: state,
                 ink: lineInk(state, failed: entry.start?.failure != nil, stopped: says && one?.stopped == true),
                 deep: row.deep, online: host.online, snoozed: row.away == .snoozed,
                 pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
