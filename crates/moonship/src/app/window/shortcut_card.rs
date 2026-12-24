@@ -68,8 +68,7 @@ impl Viewer {
     }
 
     /// Makes the menus again with the keys the settings give, where they
-    /// changed: the Sidebar's item and the secure keyboard's tick as they
-    /// were.
+    /// changed. What the window says of their items stays said.
     pub(super) fn install_keys(&mut self, view: View) {
         let map = shortcuts::of_settings(&self.settings);
         if map == *shortcuts::now() {
@@ -81,16 +80,6 @@ impl Viewer {
             return;
         }
         shortcuts::set(map);
-        if self.bar.as_ref().is_some_and(Bar::hidden)
-            && let Err(reason) = view.retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)
-        {
-            eprintln!("moonship: {reason}");
-        }
-        if self.secure
-            && let Err(reason) = view.check(Command::SecureKeyboardEntry as isize, true)
-        {
-            eprintln!("moonship: {reason}");
-        }
     }
 
     /// Every event for the page, while it shows: whether it was the page's.

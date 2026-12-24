@@ -230,6 +230,31 @@ fn a_line_for_a_command_that_went_is_told_and_the_lines_after_it_give_their_keys
     until(|| line(&mut app, "keys-row keyboard_shortcuts ").contains(shown));
 }
 
+/// A command that gets other keys leaves what the menus say as it was: that
+/// the long lines of the file in front wrap, that the list is hidden, and
+/// that the file moves to a split.
+#[test]
+fn what_the_menus_say_stays_as_a_command_gets_other_keys() {
+    let host = Client::new();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Kept\n").unwrap();
+    let mut app = window(&host);
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfiles-lines ");
+    app.ask("command 26"); // Hide Sidebar
+    let mut says = |keys: &str| {
+        until(|| app.ask("menus").contains(&format!("item New Tab\tcommand:\t{keys}\t")));
+        let splits = app.ask("menus").contains("item Move to Right Split\t");
+        (app.ask("menu-checked word-wrap"), app.ask("menu-title toggle-sidebar"), splits)
+    };
+    let said = says("t\t100000");
+    assert_eq!((said.0.trim(), said.1.trim(), said.2), ("ok true", "ok Show Sidebar", true));
+    std::fs::write(host.0.join("config/settings"), "keybind = super+shift+j=new_tab\n").unwrap();
+    assert_eq!(says("j\t120000"), said);
+}
+
 /// A right press on a command's row offers what can be done with its keys:
 /// others in their place, more, none; and those it came with, once they are
 /// others.

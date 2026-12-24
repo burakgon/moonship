@@ -34,6 +34,7 @@ const CASES: &[(&str, fn())] = &[
     ("two_windows_each_hear_their_own_events", two_windows_each_hear_their_own_events),
     ("a_window_is_told_of_something_in_the_middle_of_anothers_event", a_window_is_told_of_something_in_the_middle_of_anothers_event),
     ("a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last", a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last),
+    ("what_a_window_says_of_its_menus_holds_in_new_ones", what_a_window_says_of_its_menus_holds_in_new_ones),
     ("a_wake_for_a_window_that_went_does_nothing", a_wake_for_a_window_that_went_does_nothing),
     ("a_window_closes_in_the_middle_of_its_own_event", a_window_closes_in_the_middle_of_its_own_event),
     ("a_window_opened_after_one_closed_starts_clean", a_window_opened_after_one_closed_starts_clean),
@@ -208,6 +209,30 @@ fn a_command_of_the_menu_goes_to_the_window_that_had_the_keys_last() {
     drop(one);
     other.view().key(&new_tab()).unwrap();
     assert_eq!(heard.of("other"), ["command(7)"]);
+}
+
+/// What a window calls a command, and that it is ticked, stays so as the
+/// command gets another key. The other window says nothing of it.
+fn what_a_window_says_of_its_menus_holds_in_new_ones() {
+    const OTHER_KEY: &[Menu] = &[Menu { title: "File", items: &[MenuItem::Command("New Tab", NEW_TAB, "b", modifiers::COMMAND)] }];
+    let heard = Heard::default();
+    let (one, other) = (open("one", &heard), open("other", &heard));
+    let give = |menus: &[Menu]| [&one, &other].map(|window| window.view().set_menus(menus).unwrap());
+    let says = |window: &Window| {
+        let view = window.view();
+        view.focus(true);
+        (view.menu_title(NEW_TAB).unwrap(), view.checked(NEW_TAB))
+    };
+    let (made, said) = (("New Tab".to_owned(), false), ("New Work".to_owned(), true));
+    give(MENUS);
+    one.view().retitle(NEW_TAB, "New Work").unwrap();
+    one.view().check(NEW_TAB, true).unwrap();
+    assert_eq!([says(&other), says(&one)], [made.clone(), said.clone()]);
+    give(OTHER_KEY);
+    assert_eq!([says(&other), says(&one)], [made, said]);
+    heard.of("one");
+    one.view().key(&Key { modifiers: modifiers::COMMAND, ..letter("b") }).unwrap();
+    assert_eq!(heard.of("one"), ["command(7)"]);
 }
 
 fn a_wake_for_a_window_that_went_does_nothing() {

@@ -179,6 +179,8 @@ struct State {
     after_paste: RefCell<VecDeque<Event>>,
     menus: RefCell<Vec<(&'static str, &'static [MenuItem])>>,
     dock: Cell<&'static [MenuItem]>,
+    /// The commands the window says are ticked, and those it calls otherwise
+    /// than its menus were made to, whichever menus it has.
     checked: RefCell<HashSet<isize>>,
     titles: RefCell<HashMap<isize, String>>,
     tip: Tip,

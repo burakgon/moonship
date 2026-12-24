@@ -563,11 +563,12 @@ fn command_tag(s: &State, title: &str) -> Option<(isize, &'static str, usize)> {
         })
 }
 
-fn has_command_tag(s: &State, tag: isize) -> bool {
-    s.menus.borrow().iter().any(|(_, items)| {
-        items
-            .iter()
-            .any(|item| matches!(item, MenuItem::Command(_, t, ..) if *t == tag))
+/// What the window's menus were made to call a command: none where they have
+/// no item for it.
+fn title_made(s: &State, tag: isize) -> Option<&'static str> {
+    s.menus.borrow().iter().flat_map(|&(_, items)| items).find_map(|item| match *item {
+        MenuItem::Command(title, t, ..) if t == tag => Some(title),
+        _ => None,
     })
 }
 
@@ -817,19 +818,11 @@ impl View {
             rebuild_gtk_menu(&s);
         }
     }
+    /// Gives the window its menus. What it says of their items holds in the
+    /// new ones too, as when a command gets other keys.
     pub fn set_menus(self, menus: &[Menu]) -> Result<(), String> {
         let Some((_here, s)) = self.enter() else { return closed() };
-        s.menus.borrow_mut().clear();
-        s.titles.borrow_mut().clear();
-        s.checked.borrow_mut().clear();
-        for menu in menus {
-            s.menus.borrow_mut().push((menu.title, menu.items));
-            for item in menu.items {
-                if let MenuItem::Command(title, tag, ..) = item {
-                    s.titles.borrow_mut().insert(*tag, (*title).to_owned());
-                }
-            }
-        }
+        s.menus.replace(menus.iter().map(|menu| (menu.title, menu.items)).collect());
         rebuild_gtk_menu(&s);
         Ok(())
     }
@@ -884,23 +877,22 @@ impl View {
     }
     pub fn retitle(self, tag: isize, title: &str) -> Result<(), String> {
         let Some((_here, s)) = self.enter() else { return closed() };
-        if !has_command_tag(&s, tag) {
-            return Err("no such menu item".into());
-        }
+        let made = title_made(&s, tag).ok_or("no such menu item")?;
         let known = s.titles.borrow_mut().insert(tag, title.into());
-        if known.as_deref() != Some(title) {
+        if known.as_deref().unwrap_or(made) != title {
             rebuild_gtk_menu(&s);
         }
         Ok(())
     }
     pub fn menu_title(self, tag: isize) -> Option<String> {
-        self.at(|s| s.titles.borrow().get(&tag).cloned())?
+        self.at(|s| {
+            let made = title_made(s, tag)?;
+            Some(s.titles.borrow().get(&tag).cloned().unwrap_or_else(|| made.into()))
+        })?
     }
     pub fn check(self, tag: isize, on: bool) -> Result<(), String> {
         let Some((_here, s)) = self.enter() else { return closed() };
-        if !has_command_tag(&s, tag) {
-            return Err("no such menu item".into());
-        }
+        title_made(&s, tag).ok_or("no such menu item")?;
         let changed = if on {
             s.checked.borrow_mut().insert(tag)
         } else {
