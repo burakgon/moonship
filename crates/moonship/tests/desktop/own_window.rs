@@ -18,6 +18,8 @@ mod roads;
 mod seen;
 #[path = "own_window/voice.rs"]
 mod voice;
+#[path = "own_window/walks.rs"]
+mod walks;
 
 /// An agent that comes to ask the person something at each line it gets, and
 /// works on at the next.
