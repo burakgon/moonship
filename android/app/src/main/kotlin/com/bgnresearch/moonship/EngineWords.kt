@@ -96,9 +96,14 @@ internal class EngineWords(table: String) {
 
     /** A note of the engine's, made of several sentences ("Went back to before “Fix it”. The files were taken back too."):
      * as the table says it whole where it can, else each sentence on its own, where a key of one sentence never takes in
-     * the next. What the table does not know stays as it came. */
+     * the next. One of several lines ("Claude Code did not start (exit 1).", under it "Send Again to try once more.") is said
+     * line by line, or as one where no line of it is known by itself. What the table does not know stays as it came. */
     fun sentences(text: String): String {
         whole[text]?.let { return it }
+        if ('\n' in text) {
+            val told = text.split('\n').joinToString("\n", transform = ::sentences)
+            return if (told == text) say(text) else told
+        }
         val parts = text.split(BREAK)
         if (parts.size == 1) return say(text)
         for (key in across) {

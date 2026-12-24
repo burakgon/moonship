@@ -199,6 +199,12 @@ class EngineWordsTest {
         // One the table does not know stays as it came beside those it does.
         assertEquals("Mesajınızın öncesine dönüldü. Two of them had never been kept at all.",
             words.sentences("Went back to before your message. Two of them had never been kept at all."))
+        // Lines under one another are each said as their sentences.
+        assertEquals("Claude Code başlamadı (exit 1).\nBir daha denemek için yeniden gönderin.",
+            words.sentences("Claude Code did not start (exit 1).\nSend Again to try once more."))
+        assertEquals("Claude Code beklenmedik biçimde sona erdi (exit 1).\nŞimdiye kadar yaptıkları duruyor: bir sonraki mesajınız onu yeniden başlatır.",
+            words.sentences("Claude Code ended unexpectedly (exit 1).\nWhat it did so far is kept: your next message starts it again."))
+        assertEquals("one\n\ntwo", words.sentences("one\n\ntwo"))
         // A key of more than one sentence is taken whole, and one sentence as the table says it.
         assertEquals(words.say("Codex was not started. Its folder is not trusted."), words.sentences("Codex was not started. Its folder is not trusted."))
         assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))
