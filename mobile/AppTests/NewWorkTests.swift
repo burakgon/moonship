@@ -1525,20 +1525,16 @@ import Testing
 
     /// What was asked for before new work came in front does not take it away.
     @Test func whatOpensLateLeavesNewWorkInFront() async throws {
-        let (fleet, computer) = try await scripted(["list": { _ in listed() }, "actions": { _ in nil }])
+        let (fleet, computer) = try await scripted(["list": { _ in listed() }])
         defer { computer.stop() }
         let host = computer.host
         host.select(1)
-        host.terminals[7] = Terminal(id: 7, host: host)
         let work = WorkspaceWork()
         let action = try #require(
             ProjectActions(ChatValue(["actions": [["name": "Test", "command": "make test"]]]))?.actions.first)
-        work.run(host, folder: "/w/notes", action, fleet: fleet)
-        try await computer.until { !computer.asked("actions").isEmpty }
+        work.run(host, action, fleet: fleet)
         fleet.startWorkspace()
-        computer.answers["actions"] = { _ in #"{"version":1,"terminal":7}"# }
-        computer.release()
-        try await computer.until { work.running["Test"] == 7 }
+        try await computer.until { work.running["Test"] == 100 }
         #expect(fleet.newWork && host.selected == 1)
         // Nor a first tab, asked for where none stood in front.
         fleet.leaveNewWork()
@@ -1557,6 +1553,28 @@ import Testing
         }
         try await computer.until { fleet.notice != nil }
         #expect(!told && fleet.notice == WorkspaceIssue.busy.localizedDescription)
+    }
+
+    /// An action runs in the workspace whose tab is in front, though the
+    /// project's own row stands over it with the same folder, and its Terminal
+    /// comes in front.
+    @Test func anActionRunsInTheRowInFront() async throws {
+        let log = row("log", root: "/w/notes", git: false, name: "Read the log", shared: true, terminals: [2])
+        let (fleet, computer) = try await scripted(["list": { _ in listed(log) }])
+        defer { computer.stop() }
+        let host = computer.host
+        host.projects.profiles = []
+        host.terminals[2] = Terminal(id: 2, host: host)
+        host.layout.rows.append(.terminal(2))
+        host.projects.arrange(on: host)
+        host.select(2)
+        let work = WorkspaceWork()
+        let action = try #require(
+            ProjectActions(ChatValue(["actions": [["id": "dev", "name": "Dev", "command": "npm run dev"]]]))?
+                .actions.first)
+        work.run(host, action, fleet: fleet)
+        try await computer.until { host.selected == 100 }
+        #expect(computer.opened == [["action:dev"]] && computer.openedIn == ["log"] && work.running == ["dev": 100])
     }
 
     /// The session in front as the app starts is there before the computer

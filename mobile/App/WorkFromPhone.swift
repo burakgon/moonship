@@ -58,18 +58,18 @@ final class WorkspaceWork {
         }
     }
 
-    func run(_ host: Computer, folder: String, _ action: ProjectAction, fleet: Fleet) {
+    /// Runs an action in a Terminal of the workspace in front, which its row
+    /// names: another can share its folder.
+    func run(_ host: Computer, _ action: ProjectAction, fleet: Fleet) {
         let begun = fleet.newWork
+        let request = host.opening(["action:" + action.id])
         Task {
-            switch await host.projectAnswer(["actions", folder, "run", action.id]) {
-            case .success(let answer):
-                if let id = answer["terminal"]?.int, id > 0 {
-                    running[action.id] = TerminalID(id)
-                    // New work opened meanwhile stays in front.
-                    if fleet.newWork == begun { fleet.select(host, TerminalID(id)) }
-                }
-            case .failure(let why): problem = why.words
-            }
+            do {
+                guard case .opened(let id) = try await host.request(request) else { return }
+                running[action.id] = id
+                // New work opened meanwhile stays in front.
+                if fleet.newWork == begun { host.selectOpened(id) }
+            } catch { problem = error.localizedDescription }
         }
     }
 
@@ -192,7 +192,7 @@ struct ProjectActionItems: View {
                         }
                     } else {
                         Button {
-                            work.run(host, folder: folder, action, fleet: fleet)
+                            work.run(host, action, fleet: fleet)
                         } label: {
                             Label {
                                 Text(verbatim: action.name)
