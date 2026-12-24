@@ -1829,6 +1829,7 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
     holds(&mut app, "agents-account local.claude ", " | Claude Code · Personal | ");
+    settled(&mut app);
     app.click("button agents-add local");
     see(&mut app, "\nagents-new ");
     app.ask("commit Hand");
