@@ -579,10 +579,28 @@ impl Files {
         self.terminal_focus=false;
         self.hover = None;
         self.pressed = None;
+        self.keep_edits(None, true);
         if let Some(e) = self.current_mut() {
             e.field.composing.clear();
             e.field.dragging=false;
             e.gutter_drag=None;
+        }
+    }
+
+    /// It is read there from now on, in the same folder: what it was read
+    /// through is gone.
+    pub fn read_at(&mut self, at: Stand) {
+        (self.call, self.id, self.workspace) = (at.call(), at.terminal, at.workspace);
+    }
+
+    /// Another file was asked for, and this one does not make room for it
+    /// now: it says why, where it asks nothing already.
+    pub fn stays(&mut self) {
+        if let Some(o) = self.opening.as_mut().filter(|o| o.edited()) {
+            o.confirming = true;
+        } else if self.dialog == Dialog::None && self.busy() {
+            let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
+            self.say(if saving { "Still being saved. Try again in a moment." } else { "Still being read. Try again in a moment." });
         }
     }
 

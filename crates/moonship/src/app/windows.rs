@@ -700,6 +700,18 @@ pub struct AtStake {
     /// changes, and with pages of the browser, each by the profile it is in.
     pub documents: bool,
     pub pages: Vec<String>,
+    /// What of the first two is in a repository or a workspace.
+    pub loose: Vec<Loose>,
+}
+
+/// A file with changes that are not saved, or what was written on the page of
+/// a pull request and not sent, as it is said: what to name before its
+/// repository goes from sight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loose {
+    pub computer: String,
+    pub of: String,
+    pub words: Option<String>,
 }
 
 impl AtStake {
@@ -717,6 +729,7 @@ impl AtStake {
             asks: self.asks | other.asks,
             documents: self.documents | other.documents,
             pages: self.pages.into_iter().chain(other.pages).collect(),
+            loose: self.loose.into_iter().chain(other.loose).collect(),
         }
     }
 }

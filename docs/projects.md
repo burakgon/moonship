@@ -45,11 +45,13 @@ repository looks and works as it always did.
 
 A repository can be in two projects, and be a project of its own beside them.
 The **×** on the page takes one out of the project again: nothing on the disk
-changes, and one that was found is not taken again by itself. Added again it is
-the one it was, with what you had written for it; so is one whose folder you
-moved, once you add it from where it is now, and the workspaces that have it go
-on. A project holds up to 32. A submodule comes with the repository it is in,
-and of a worktree the repository itself is added.
+changes, and one that was found is not taken again by itself. Its open files and
+its pull request’s page go with it, and **Undo** has them back; what you did not
+save or send there is named first. Added again it is the one it was, with what
+you had written for it; so is one whose folder you moved, once you add it from
+where it is now, and the workspaces that have it go on. A project holds up to
+32. A submodule comes with the repository it is in, and of a worktree the
+repository itself is added.
 
 **Project Folder** has the agent work in all of them where they are. **New
 Branch** makes a branch in each, all with one name:

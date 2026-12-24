@@ -631,6 +631,8 @@ pub struct ProjectsPage {
     /// The repository whose × asks first, by its folder; and whether the menu
     /// of Add Repository… opens by itself once the project's are read.
     taking_out: Option<String>,
+    /// What of that one is not saved or not sent, in words: the window tells.
+    unsaved_there: String,
     offers: bool,
     /// Archived projects shown in the list, and a change that the lists
     /// are to be read again for (0.31).
@@ -697,6 +699,7 @@ impl ProjectsPage {
             differs: None,
             showing: 0,
             taking_out: None,
+            unsaved_there: String::new(),
             offers: false,
             show_archived: false,
             relist: false,

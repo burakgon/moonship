@@ -177,6 +177,17 @@ impl Bar {
         ws.repositories.iter().find(is).map(|one| one.name.as_str())
     }
 
+    /// What a file read there stands under: its project, or its repository
+    /// where that has several. None once that is gone: it is never what is
+    /// in front since.
+    pub fn called_at(&self, at: &Stand) -> Option<String> {
+        if !self.stands(at) {
+            return None;
+        }
+        let repository = self.repository_at(at).map(str::to_owned);
+        repository.or_else(|| Some(self.projects.workspace(at.terminal)?.project.clone()))
+    }
+
     /// Whether files can still be read there: its Terminal works in that
     /// folder as before, or its workspace is still kept.
     pub fn stands(&self, at: &Stand) -> bool {
@@ -198,8 +209,12 @@ impl Bar {
     /// Whether a file read there has its tab in the strip: beside a Terminal
     /// those of the folder it works in, and beside the page new work is
     /// written on those of its project; and at both those of the other
-    /// repositories of the workspace in front.
+    /// repositories of the workspace in front. One of a repository that was
+    /// taken out of its project has none until that is back.
     pub fn has_file(&self, at: &Stand) -> bool {
+        if at.workspace.as_ref().is_some_and(|id| self.projects.taken_out(id)) {
+            return false;
+        }
         if self.workspace_in_front().is_some_and(|ws| ws.by_repository() && at.workspace.as_ref().is_some_and(|id| ws.holds(id))) {
             return true;
         }

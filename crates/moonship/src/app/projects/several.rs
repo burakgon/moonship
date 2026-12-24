@@ -185,6 +185,25 @@ impl Projects {
     pub fn row_id<'a>(&'a self, id: &'a str) -> &'a str {
         self.row_of(id).map_or(id, |ws| &ws.id)
     }
+
+    /// Notes which repositories are gone from a row that stays, as `rows` is
+    /// the list from now on, and which are back.
+    pub(super) fn note_taken_out(&mut self, rows: &[Workspace]) {
+        let there = |id: &str| rows.iter().any(|row| row.holds(id));
+        self.out.retain(|id| !there(id));
+        let stay = self.workspaces.iter().filter(|ws| rows.iter().any(|row| row.id == ws.id));
+        for one in stay.flat_map(|ws| &ws.repositories).filter(|one| !there(&one.id)) {
+            if !self.out.contains(&one.id) {
+                self.out.push(one.id.clone());
+            }
+        }
+    }
+
+    /// Whether a repository was taken out of its project, and is not back:
+    /// nothing of it shows, and what was open of it waits.
+    pub fn taken_out(&self, id: &str) -> bool {
+        self.out.iter().any(|out| out == id)
+    }
 }
 
 impl Projects {
@@ -278,6 +297,26 @@ mod tests {
         assert_eq!(acme.on(), "");
         acme.repositories[1] = Repository { missing: true, branch: String::new(), ..acme.repositories[1].clone() };
         assert_eq!(acme.on(), "main");
+    }
+
+    /// What was open of a repository that is taken out of a project waits for
+    /// it; a workspace that is deleted takes what was open of its own along.
+    #[test]
+    fn a_repository_taken_out_of_a_project_is_known_until_it_is_back() {
+        let mut projects = listed("beside");
+        let all = projects.workspaces.clone();
+        let [server, of_the_work] = [0, 1].map(|row| all[row].repositories[1].id.clone());
+        let mut list = |rows: &[&Workspace]| {
+            let rows: Vec<Workspace> = rows.iter().map(|&row| row.clone()).collect();
+            projects.note_taken_out(&rows);
+            projects.workspaces = rows;
+            [&server, &of_the_work].map(|id| projects.taken_out(id))
+        };
+        let alone = Workspace { repositories: vec![], ..all[0].clone() };
+        assert_eq!(list(&[&all[0], &all[1]]), [false, false]);
+        assert_eq!(list(&[&alone, &all[1]]), [true, false]);
+        assert_eq!(list(&[&alone]), [true, false]);
+        assert_eq!(list(&[&all[0]]), [false, false]);
     }
 
     /// What the window hands an agent ends as what the computer hands it.

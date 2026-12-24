@@ -209,10 +209,46 @@ impl Viewer {
         }
     }
 
+    /// Whether a file waits, with what is typed in it, until its repository is
+    /// back in the project it was taken out of.
+    pub(super) fn waits_for_repository(&self, file: &Files) -> bool {
+        file.stand().workspace.is_some_and(|id| self.bar_at(&file.connection).is_some_and(|bar| bar.projects.taken_out(&id)))
+    }
+
+    /// What is open of a repository that was taken out of its project goes
+    /// from sight with it. A file and the page of its pull request wait, with
+    /// what was written there, and have their tabs again once it is back. Its
+    /// diff closes.
+    fn put_by_taken_out(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let out = |connection: &Connection, id: &str| connection.same(&self.connection) && bar.projects.taken_out(id);
+        let reviews: Vec<u64> = self.editors.reviews.iter().filter(|review| out(&review.connection, &review.home.of)).map(|review| review.tab).collect();
+        let review = self.changes.as_ref().filter(|changes| out(&changes.connection, &changes.home.of)).map(|changes| changes.tab);
+        let file = self.files.as_ref().filter(|file| file.stand().workspace.is_some_and(|id| out(&file.connection, &id))).map(|file| file.tab);
+        let page = self.pull_page.as_ref().filter(|page| out(&page.connection, &page.id)).map(|_| self.pull_in_front());
+        for key in reviews {
+            self.close_behind(view, key);
+        }
+        if review.is_some() {
+            self.put_away_changes();
+        }
+        if file.is_some() {
+            self.park_editor();
+        }
+        if page.is_some() {
+            self.close_pull_page(view);
+        }
+        if let Some(key) = review.or(file).or(page.flatten()) {
+            self.document_closed(key);
+            view.request_frame();
+        }
+    }
+
     pub(super) fn sync_document_tabs(&mut self, view: View) {
         self.settle_reviews();
         self.bring_back_pull_tabs();
         self.forget_pull_tabs();
+        self.put_by_taken_out(view);
         let workspace_in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
         // A diff page is its workspace's: another workspace in front, it
         // waits in its own workspace's tabs and comes back with it. No
@@ -268,7 +304,7 @@ impl Viewer {
                 .files
                 .iter()
                 .chain(&self.editors.parked)
-                .filter(|f| f.connection.same(&self.connection))
+                .filter(|f| f.connection.same(&self.connection) && !self.waits_for_repository(f))
                 .map(|f| f.tab)
                 .chain(self.changes.iter().chain(&self.editors.reviews).map(|c| c.tab))
                 .chain(pull_tabs::tabs().iter().map(|tab| tab.tab))
@@ -284,15 +320,11 @@ impl Viewer {
             view.request_frame();
         }
         let asks = self.files.as_ref().map(|file| self.ask_label(file.id));
-        // Over a file stands the name it is found under in the list of files:
-        // that of its project, or of its repository where there are several.
-        let project = self.files.as_ref().and_then(|file| {
-            let bar = self.bar.as_ref()?;
-            let repository = bar.repository_at(&file.stand()).map(str::to_owned);
-            repository.or_else(|| Some(bar.projects.workspace(file.id)?.project.clone()))
-        });
+        // Over a file stands the name it is found under in the list of files,
+        // and stays there where that is gone.
+        let project = self.files.as_ref().and_then(|file| self.bar.as_ref()?.called_at(&file.stand()));
         if let Some(file) = &mut self.files {
-            file.project = project;
+            file.project = project.or(file.project.take());
             file.tab_close = self.bar.as_ref().and_then(|bar| bar.close_document(file.tab));
             file.window = self.size;
             file.asks = asks.unwrap_or_default();
@@ -519,25 +551,33 @@ impl Viewer {
         }
     }
 
-    pub(super) fn return_to_file(&mut self, view: View, folder: &str, path: &str, line: usize, within: Option<&Within>) -> bool {
-        let Some(key) = self
+    /// Brings back a file that is open behind another: whether it is in front
+    /// now.
+    pub(super) fn return_to_file(&mut self, view: View, at: &crate::app::sidebar::Stand, path: &str, line: usize, within: Option<&Within>) -> bool {
+        let Some(bar) = &self.bar else { return false };
+        let here = &self.connection;
+        let Some(file) = self
             .editors
             .parked
-            .iter()
-            .find(|f| f.connection.same(&self.connection) && f.folder == folder && f.path() == Some(path) && f.is_within(within))
-            .map(|f| f.tab)
+            .iter_mut()
+            .find(|f| f.connection.same(here) && f.folder == at.folder && f.path() == Some(path) && f.is_within(within))
         else {
             return false;
         };
+        // What it was read through is gone, such as its repository from a
+        // project: it goes on where it is asked for.
+        if !bar.stands(&file.stand()) {
+            file.read_at(at.clone());
+        }
+        let key = file.tab;
         // A picker opened from a shell has no document of its own. Never
         // let it block switching to a real buffer.
         if self.files.as_ref().is_some_and(|f| f.path().is_none() && !f.unsaved()) {
             self.files = None;
         }
         self.show_document(view, key);
-        if let Some(f) = self.files.as_deref_mut().filter(|f| f.tab == key) {
-            f.come_to(line);
-        }
+        let Some(file) = self.files.as_deref_mut().filter(|f| f.tab == key) else { return false };
+        file.come_to(line);
         true
     }
 
@@ -751,7 +791,7 @@ impl Viewer {
             || matches!(event,Event::Command(n) if Command::numbered(*n)==Some(Command::Quit))
         {
             if !self.files.as_ref().is_some_and(|f| f.unsaved())
-                && let Some(i) = self.editors.parked.iter().position(|f| f.unsaved())
+                && let Some(i) = self.editors.parked.iter().position(|f| f.unsaved() && !self.waits_for_repository(f))
             {
                 let mut next = self.editors.parked.remove(i).unwrap();
                 // Cancel must also leave the clean tab that was in front

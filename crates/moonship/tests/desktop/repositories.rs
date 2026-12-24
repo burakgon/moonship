@@ -199,6 +199,35 @@ impl Both {
         until(|| panel_of(&mut self.app).iter().any(|line| line.starts_with("repository ") && line.contains(&format!(" {name}, chosen"))));
     }
 
+    /// Opens notes.txt of server, which is chosen, and types in it: what the
+    /// file says then.
+    #[track_caller]
+    fn typed_in_notes(&mut self) -> String {
+        let at = self.file("notes.txt");
+        self.app.menu_of(&format!("ship-file {at}"));
+        self.app.choose("Open File");
+        until(|| labels(&mut self.app).len() == 1);
+        see(&mut self.app, "\nfile code ");
+        self.app.click("file code");
+        self.app.ask("commit and more");
+        until(|| self.app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true")));
+        let says = super::along::text(&mut self.app);
+        assert!(says.contains("and more"), "{says}");
+        says
+    }
+
+    /// To the project's page in Settings, at its repositories. With no other
+    /// project to add it asks for a folder at once, which is not wanted here.
+    #[track_caller]
+    fn open_its_page(&mut self) {
+        self.app.ask("resize 1736 1100");
+        self.app.ask("command 349");
+        see(&mut self.app, "\nbutton projects-take-out-server ");
+        see(&mut self.app, "\nfolders local ");
+        self.app.ask(ESCAPE);
+        until(|| !self.app.scene().contains("\nfolders local "));
+    }
+
     /// What is written for a commit in the chosen one.
     fn message(&mut self) -> String {
         panel_of(&mut self.app).into_iter().find(|line| line.starts_with("message ")).unwrap_or_default()
@@ -1423,6 +1452,143 @@ fn the_page_of_a_project_has_its_repositories_and_what_is_each_ones_own() {
     until(|| host.ok(&["projects", "settings", server.to_str().unwrap()]).contains(r#""start":"develop""#));
     assert!(!host.ok(&["projects", "settings", web.to_str().unwrap()]).contains(r#""start":"develop""#));
     says(app, "Set for server");
+}
+
+/// What is open of a repository goes from sight as that is taken out of its
+/// project, and nothing of it stands under another's name. The question says
+/// what of it is not saved or not sent, and Undo has all back as it was.
+#[test]
+fn what_is_open_of_a_repository_that_is_taken_out_is_back_with_it() {
+    let mut both = Both::with(|host, web, server| {
+        at_github(host, web, server);
+        std::fs::write(server.join("notes.txt"), "new\n").unwrap();
+    });
+    // A message for its next commit, a reply on the page of its pull request,
+    // and a file that is typed in, which is in front.
+    both.is_chosen("server");
+    both.write_message("Keep the login");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.app.click("ship pull");
+    see(&mut both.app, "\npr tab-conversation ");
+    both.app.click("pr tab-conversation");
+    see(&mut both.app, "\npr reply-0 ");
+    both.app.click("pr reply-0");
+    both.app.ask("paste Because of the rows.");
+    see(&mut both.app, " text Because of the rows.\n");
+    let typed = both.typed_in_notes();
+    assert_eq!((labels(&mut both.app), pull_tabs(&mut both.app)), (vec!["notes.txt".to_owned()], vec!["back server #8 Keep the login".to_owned()]));
+    both.open_its_page();
+    let says = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(&format!(" | {words}"))));
+    both.app.click("button projects-take-out-server");
+    says(&mut both.app, "Take it out of this project? Press × again. Nothing on the disk changes.");
+    says(&mut both.app, "1 open file with changes you did not save. A reply not sent on #8.");
+    both.app.click("button projects-take-out-server");
+    until(|| closing::toasts(&mut both.app).iter().any(|words| words == "server was taken out. Nothing was deleted. | Undo"));
+    both.app.ask(ESCAPE);
+    until(|| !both.app.scene().contains("\nprojects page "));
+    until(|| labels(&mut both.app).is_empty() && pull_tabs(&mut both.app).is_empty());
+    let scene = both.app.scene();
+    assert!(!scene.contains("\nfiles-lines ") && !scene.contains("\npr "), "{scene}");
+    // Back with Undo, each has its tab, and what was written there.
+    closing::press_offer(&mut both.app);
+    until(|| labels(&mut both.app) == ["notes.txt"] && pull_tabs(&mut both.app) == ["back server #8 Keep the login"]);
+    both.is_chosen("server");
+    until(|| both.message().contains("Keep the login"));
+    both.app.click("pull-tab pull1");
+    see(&mut both.app, " text Because of the rows.\n");
+    both.app.click("file-tab server/notes.txt");
+    see(&mut both.app, "\nfiles-lines ");
+    assert_eq!(super::along::text(&mut both.app), typed);
+}
+
+/// The question knows of a file that is open in another window too, and that
+/// window has it again with Undo.
+#[test]
+fn a_repository_is_taken_out_with_what_is_open_of_it_in_another_window() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        terminal_in(host, "Atlas", "Notes");
+    });
+    let own = own_window::open(&mut both.app, &own_window::project(&both.host, "web"));
+    let main = std::mem::replace(&mut both.app.window, own);
+    both.app.click("ship-repository 1");
+    both.is_chosen("server");
+    let typed = both.typed_in_notes();
+    both.app.window = main;
+    let app = &mut both.app;
+    app.ask("focus in");
+    app.ask("resize 1736 1100");
+    app.ask("settings projects");
+    see(app, "\nprojects-row web ");
+    app.click("projects-row web");
+    see(app, "\nprojects-part repositories ");
+    app.click("projects-part repositories");
+    app.click("button projects-take-out-server");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(" | 1 open file with changes you did not save.")));
+    app.click("button projects-take-out-server");
+    until(|| closing::toasts(app).iter().any(|words| words == "server was taken out. Nothing was deleted. | Undo"));
+    own_window::within(app, own, |app| until(|| labels(app).is_empty() && !app.scene().contains("\nfiles-lines ")));
+    closing::press_offer(app);
+    own_window::within(app, own, |app| {
+        until(|| labels(app) == ["notes.txt"]);
+        app.click("file-tab server/notes.txt");
+        see(app, "\nfiles-lines ");
+        assert_eq!(super::along::text(app), typed);
+    });
+}
+
+/// A repository that was taken out can be a project by itself: a file of it
+/// that was open opens there, with what was typed in it.
+#[test]
+fn a_file_of_a_repository_that_was_taken_out_opens_where_that_is_a_project() {
+    let mut both = Both::with(changed);
+    both.app.click("ship-repository 1");
+    both.is_chosen("server");
+    let typed = both.typed_in_notes();
+    let [web, server] = [&both.web, &both.server].map(|folder| folder.to_str().unwrap().to_owned());
+    both.host.ok(&["projects", "repositories", &web, "remove", &server]);
+    until(|| labels(&mut both.app).is_empty() && !both.app.scene().contains("\nfiles-lines "));
+    both.host.ok(&["projects", "add", &server]);
+    until(|| both.app.row("local.server").is_some());
+    both.app.click("workspace local.server");
+    see(&mut both.app, "\nnew-workspace page ");
+    both.app.click("button panel");
+    until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("file ") && line.contains(" notes.txt")));
+    let at = both.file("notes.txt");
+    both.app.menu_of(&format!("ship-file {at}"));
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app) == ["notes.txt"]);
+    see(&mut both.app, "\nfiles-lines ");
+    assert_eq!(super::along::text(&mut both.app), typed);
+    // It can be saved there.
+    both.app.click("file save");
+    until(|| std::fs::read_to_string(both.server.join("notes.txt")).unwrap().contains("and more"));
+}
+
+/// A quit asks nothing of a file whose repository was taken out: that was
+/// said before it went. What was typed is kept, and is in the file as it is
+/// opened once the repository is back.
+#[test]
+fn a_quit_keeps_what_was_typed_in_a_repository_that_was_taken_out() {
+    let mut both = Both::with(changed);
+    both.app.click("ship-repository 1");
+    both.is_chosen("server");
+    let typed = both.typed_in_notes();
+    let [web, server] = [&both.web, &both.server].map(|folder| folder.to_str().unwrap().to_owned());
+    both.host.ok(&["projects", "repositories", &web, "remove", &server]);
+    until(|| labels(&mut both.app).is_empty() && !both.app.scene().contains("\nfiles-lines "));
+    std::io::Write::write_all(both.app.child.stdin.as_mut().unwrap(), b"command 23\n").unwrap();
+    until(|| both.app.child.try_wait().unwrap().is_some());
+    both.host.ok(&["projects", "repositories", &web, "add", &server]);
+    both.app = App::start(&both.host, &["app", "--control"]);
+    both.app.ask("resize 1280 800");
+    both.app.ask("focus in");
+    until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("file ") && line.contains(" notes.txt")));
+    let at = both.file("notes.txt");
+    both.app.menu_of(&format!("ship-file {at}"));
+    both.app.choose("Open File");
+    until(|| labels(&mut both.app).len() == 1);
+    until(|| super::along::text(&mut both.app) == typed);
 }
 
 /// The rows of the tree from the top, a folder with "/" behind its name.

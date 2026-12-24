@@ -990,20 +990,32 @@ impl PullPage {
         self.told.take().map(Outcome::Tell)
     }
 
-    /// Whether words written on it are not sent: none that are on their way,
-    /// nor an edit that changes nothing.
+    /// Whether words written on it are not sent.
     pub fn unsent(&self) -> bool {
+        !self.written().is_empty()
+    }
+
+    /// The same in words: "A reply not sent on #8."
+    pub fn not_sent(&self) -> Option<String> {
+        let all: Vec<String> = self.written().into_iter().map(str::to_owned).collect();
+        let on = if self.number == 0 { "its pull request".to_owned() } else { format!("#{}", self.number) };
+        (!all.is_empty()).then(|| format!("{} not sent on {on}.", super::new_tab::capital_first(&crate::versions::and(&all))))
+    }
+
+    /// What is written on it and not sent: nothing that is on its way, nor an
+    /// edit that changes nothing.
+    fn written(&self) -> Vec<&'static str> {
         let says = |editor: &Editor| !editor.field.value.trim().is_empty();
         let changes = |editor: &Editor, before: &str| editor.field.value != Editor::commit(before.to_owned()).field.value;
         let going = |spot: Spot| self.acting.contains(&spot);
         let page = self.page.as_ref();
         let replying = |id: &str| page.and_then(|page| page.threads.iter().position(|thread| thread.id == id)).is_some_and(|at| going(Spot::Reply(at)));
-        self.replies.iter().any(|(id, reply)| says(reply) && !replying(id))
-            || says(&self.comment) && !going(Spot::Comment)
-            || self.review.as_ref().is_some_and(|review| says(&review.editor) && !review.sending)
-            || self.editing.as_ref().is_some_and(|(title, body)| !going(Spot::Save) && page.is_none_or(|page| changes(title, &page.title) || changes(body, &page.body)))
-            || self.changing.as_ref().is_some_and(|(id, words)| !going(Spot::EditSave) && page.and_then(|page| page.comments.iter().find(|comment| comment.id == *id)).is_none_or(|comment| changes(words, &comment.body)))
-            || self.shared.borrow().unsent()
+        let reply = self.replies.iter().any(|(id, reply)| says(reply) && !replying(id));
+        let comment = says(&self.comment) && !going(Spot::Comment) || self.shared.borrow().unsent();
+        let review = self.review.as_ref().is_some_and(|review| says(&review.editor) && !review.sending);
+        let edit = self.editing.as_ref().is_some_and(|(title, body)| !going(Spot::Save) && page.is_none_or(|page| changes(title, &page.title) || changes(body, &page.body)))
+            || self.changing.as_ref().is_some_and(|(id, words)| !going(Spot::EditSave) && page.and_then(|page| page.comments.iter().find(|comment| comment.id == *id)).is_none_or(|comment| changes(words, &comment.body)));
+        [("a reply", reply), ("a comment", comment), ("a review", review), ("an edit", edit)].into_iter().filter_map(|(what, is)| is.then_some(what)).collect()
     }
 
     /// Shows a page the computer read, without taking away what the person
@@ -2526,13 +2538,15 @@ impl PullPage {
     }
 
     /// What its tab in the workspace's strip is called: "#128 Title", or
-    /// the number alone until the title is read (0.31).
-    pub fn tab_name(&self) -> String {
+    /// the number alone until the title is read (0.31). `of` is its
+    /// repository, where the workspace has several now.
+    pub fn tab_name(&self, of: Option<&str>) -> String {
+        let called = || super::pull_marks::called(of, self.number);
         match (self.number, self.page.as_ref().map(|page| page.title.as_str()).filter(|title| !title.is_empty())) {
             (0, Some(title)) => title.to_owned(),
             (0, None) => "Pull request".to_owned(),
-            (_, Some(title)) => format!("{} {title}", self.called()),
-            (_, None) => self.called(),
+            (_, Some(title)) => format!("{} {title}", called()),
+            (_, None) => called(),
         }
     }
 
@@ -2743,16 +2757,27 @@ mod tests {
     #[test]
     fn a_pull_request_of_several_repositories_says_its_own_and_what_goes_with_it() {
         let mut page = PullPage::new(Connection::default(), "ws".into(), 12, String::new());
-        assert_eq!((page.tab_name().as_str(), page.notice_lines().len()), ("#12", 0));
+        assert_eq!((page.tab_name(None).as_str(), page.notice_lines().len()), ("#12", 0));
         page.repository = Some(crate::app::projects::Repository { name: "web".into(), short: "web".into(), ..Default::default() });
         let beside = |name: &str, number: u64, url: &str| Beside { id: name.into(), name: name.into(), short: name.into(), number, url: url.into() };
         page.beside = vec![beside("server", 8, "https://github.com/acme/server/pull/8")];
         let lines = |page: &PullPage| page.notice_lines().into_iter().map(|(words, _)| words).collect::<Vec<_>>();
-        assert_eq!((page.tab_name().as_str(), lines(&page)), ("web #12", vec!["Goes with acme/server#8.".to_owned()]));
+        assert_eq!((page.tab_name(Some("web")).as_str(), lines(&page)), ("web #12", vec!["Goes with acme/server#8.".to_owned()]));
         assert_eq!(page.beside[0].called(), "server #8");
         // One whose address is not known goes by its own name.
         page.beside.push(beside("docs", 3, ""));
         assert_eq!(lines(&page), ["Goes with acme/server#8 and docs#3."]);
+    }
+
+    /// What is lost with the page is named, for what asks before it goes.
+    #[test]
+    fn what_is_written_on_a_page_and_not_sent_is_named() {
+        let mut page = PullPage::new(Connection::default(), "ws".into(), 8, String::new());
+        assert_eq!((page.unsent(), page.not_sent()), (false, None));
+        page.replies.insert("T1".into(), Editor::commit("Because of the rows.".into()));
+        assert_eq!(page.not_sent().as_deref(), Some("A reply not sent on #8."));
+        (page.comment, page.number) = (Editor::commit("One more.".into()), 0);
+        assert_eq!(page.not_sent().as_deref(), Some("A reply and a comment not sent on its pull request."));
     }
 
     /// A review's card put away keeps what is in it for the next open, also

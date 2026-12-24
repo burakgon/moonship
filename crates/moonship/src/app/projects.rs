@@ -548,6 +548,9 @@ pub struct Projects {
     /// keeps of them could not be read, so that each project has one.
     pub several: bool,
     pub repositories_unread: bool,
+    /// The repositories that were taken out of a project which is there
+    /// still, by their ids, until each is back.
+    out: Vec<String>,
     /// What is changed of those here, until the computer has it.
     changes: arranged::Changes,
     /// A listing brought a workspace, or one is gone: until this is taken.
@@ -907,6 +910,7 @@ impl Projects {
         (self.several, self.repositories_unread) = (rows.several, rows.repositories_unread);
         self.ready = true;
         self.error = None;
+        self.note_taken_out(&rows.workspaces);
         self.workspaces = rows.workspaces;
         self.index();
         self.name_on();

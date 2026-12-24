@@ -268,6 +268,10 @@ impl ProjectsPage {
             if asks {
                 form.y -= form.px(4.);
                 form.words("Take it out of this project? Press × again. Nothing on the disk changes.", Ink::Secondary, Style::Note, 2);
+                if !self.unsaved_there.is_empty() {
+                    form.y -= form.px(4.);
+                    form.words(&self.unsaved_there, Ink::Blocked, Style::Note, 3);
+                }
             }
         }
         match holds {
@@ -324,16 +328,32 @@ impl ProjectsPage {
     /// × of a repository, pressed: asked first, then done by the window.
     pub(super) fn take_out(&mut self, folder: String) -> Outcome {
         if self.taking_out.as_ref() != Some(&folder) {
-            self.taking_out = Some(folder);
+            (self.taking_out, self.unsaved_there) = (Some(folder), String::new());
             return Outcome::Stay;
         }
         self.taking_out = None;
-        let (Some(section), Some(listed)) = (self.section(), self.shown()) else { return Outcome::Stay };
-        let told = section.holds.get(&listed.root).and_then(|holds| holds.as_ref().ok()).map_or(&listed.repositories, |holds| &holds.all);
-        match told.iter().find(|one| one.folder == folder) {
-            Some(one) => Outcome::TakeOut(listed.root.clone(), one.clone()),
+        match self.one_in(&folder) {
+            Some((listed, one)) => Outcome::TakeOut(listed.root.clone(), one.clone()),
             None => Outcome::Stay,
         }
+    }
+
+    /// The repository in `folder`, and the project shown that has it.
+    fn one_in(&self, folder: &str) -> Option<(&Listed, &Its)> {
+        let listed = self.shown()?;
+        let told = self.section()?.holds.get(&listed.root).and_then(|holds| holds.as_ref().ok()).map_or(&listed.repositories, |holds| &holds.all);
+        Some((listed, told.iter().find(|one| one.folder == folder)?))
+    }
+
+    /// The repository whose × asks, by its id.
+    pub fn asks_to_take_out(&self) -> Option<&str> {
+        Some(&self.one_in(self.taking_out.as_deref()?)?.1.id)
+    }
+
+    /// What of it is not saved or not sent in any window, for the question to
+    /// say before it goes.
+    pub fn tell_unsaved(&mut self, there: String) {
+        self.unsaved_there = there;
     }
 
     /// The setup command, and whether the agent waits for it.

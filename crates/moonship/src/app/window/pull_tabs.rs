@@ -163,16 +163,14 @@ impl Viewer {
         let Some(workspace) = workspace else { return Vec::new() };
         tabs()
             .into_iter()
-            .filter(|tab| tab.workspace == workspace && tab.computer == self.connection.name())
+            .filter(|tab| tab.workspace == workspace && tab.computer == self.connection.name() && self.bar.as_ref().is_none_or(|bar| bar.keeps(&tab.of)))
             .map(|tab| {
                 let in_front = self.pull_page.as_ref().is_some_and(|page| page.id == tab.of && page.connection.same(&self.connection));
                 let page = self.pull_page.iter().chain(&self.pull_pages).find(|page| page.id == tab.of && page.connection.same(&self.connection));
-                let called = || {
-                    let row = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&tab.workspace));
-                    let of = row.filter(|ws| ws.several()).and_then(|ws| ws.repository(&tab.of)).map(|of| &*of.short);
-                    if tab.number == 0 { "Pull request".to_owned() } else { crate::app::pull_marks::called(of, tab.number) }
-                };
-                let name = page.map_or_else(called, PullPage::tab_name);
+                let row = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&tab.workspace));
+                let of = row.filter(|ws| ws.several()).and_then(|ws| ws.repository(&tab.of)).map(|of| &*of.short);
+                let called = || if tab.number == 0 { "Pull request".to_owned() } else { crate::app::pull_marks::called(of, tab.number) };
+                let name = page.map_or_else(called, |page| page.tab_name(of));
                 Document { key: tab.tab, review: false, pull: true, path: name, edited: false, active: in_front, split: tab.split }
             })
             .collect()
@@ -221,14 +219,15 @@ impl Viewer {
         }
     }
 
-    /// Tabs of a workspace that is gone go with it, and its pages.
+    /// Tabs of a workspace that is gone go with it, and its pages. Those of a
+    /// repository that was taken out of a project wait until it is back.
     pub(super) fn forget_pull_tabs(&mut self) {
         let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
         let computer = self.connection.name().to_owned();
-        self.pull_pages.retain(|page| !page.connection.same(&self.connection) || bar.keeps(&page.id));
+        self.pull_pages.retain(|page| !page.connection.same(&self.connection) || bar.keeps(&page.id) || bar.projects.taken_out(&page.id));
         let fewer = change(|tabs| {
             let before = tabs.len();
-            tabs.retain(|tab| tab.computer != computer || bar.keeps(&tab.of));
+            tabs.retain(|tab| tab.computer != computer || bar.keeps(&tab.workspace));
             tabs.len() < before
         });
         if fewer {

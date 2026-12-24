@@ -62,6 +62,7 @@ impl Viewer {
             asks: self.confirmation.is_some(),
             documents: self.has_documents(),
             pages: self.own_pages().map(|(_, profile)| profile.to_owned()).collect(),
+            loose: self.loose(),
         }
     }
 

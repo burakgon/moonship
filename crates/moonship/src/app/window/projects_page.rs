@@ -367,6 +367,14 @@ impl Viewer {
                 }
             }
         }
+        if let Some(id) = self.projects_page.as_ref().and_then(|page| page.asks_to_take_out()).map(str::to_owned)
+            && let Some((computer, _)) = self.shown_project()
+        {
+            let there = self.unsaved_there(view, &computer, &id);
+            if let Some(page) = &mut self.projects_page {
+                page.tell_unsaved(there);
+            }
+        }
         // The menu of Add Repository…, asked for from elsewhere, opens under
         // its button.
         let offer = self.projects_page.as_mut().and_then(|page| page.take_offer(self.size, self.glyphs.scale));

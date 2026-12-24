@@ -4,9 +4,12 @@
 use super::*;
 use crate::app::files::Files;
 use crate::app::question::Tone;
+use crate::app::windows::Loose;
 
 impl Viewer {
-    /// How many open files have changes that are not saved.
+    /// How many open files have changes that are not saved. Those of a
+    /// repository that was taken out of its project were told of then, and
+    /// are kept until it is back.
     pub(super) fn unsaved_files(&self) -> usize {
         self.unsaved(|_| true)
     }
@@ -20,7 +23,7 @@ impl Viewer {
 
     fn unsaved(&self, of: impl Fn(&Files) -> bool) -> usize {
         let front = self.files.as_deref().into_iter();
-        front.chain(self.editors.files()).filter(|file| file.unsaved() && of(file)).count()
+        front.chain(self.editors.files()).filter(|file| file.unsaved() && of(file) && !self.waits_for_repository(file)).count()
     }
 
     /// Closes what was open of folders that are gone.
@@ -43,6 +46,23 @@ impl Viewer {
     /// update up for good.
     pub(super) fn unsent_pulls_listed(&self) -> bool {
         self.pulls_unsent(|computer, workspace| self.has(computer, |bar| bar.keeps(workspace)))
+    }
+
+    /// What is not saved or not sent here in each repository.
+    pub(super) fn loose(&self) -> Vec<Loose> {
+        let files = self.files.as_deref().into_iter().chain(self.editors.files()).filter(|file| file.unsaved());
+        let files = files.filter_map(|file| Some(Loose { computer: file.connection.name().to_owned(), of: file.stand().workspace?, words: None }));
+        let pages = self.pull_page.iter().chain(&self.pull_pages).filter_map(|page| {
+            Some(Loose { computer: page.connection.name().to_owned(), of: page.id.clone(), words: Some(page.not_sent()?) })
+        });
+        files.chain(pages).collect()
+    }
+
+    /// The same of one repository in all windows, in words.
+    pub(super) fn unsaved_there(&self, view: View, computer: &str, id: &str) -> String {
+        let there: Vec<Loose> = self.all_at_stake(view).loose.into_iter().filter(|one| one.computer == computer && one.of == id).collect();
+        let files = super::upkeep::unsaved_files(there.iter().filter(|one| one.words.is_none()).count());
+        files.map(|(_, says)| says).into_iter().chain(there.into_iter().filter_map(|one| one.words)).collect::<Vec<_>>().join(" ")
     }
 
     fn pulls_unsent(&self, of: impl Fn(&str, &str) -> bool) -> bool {

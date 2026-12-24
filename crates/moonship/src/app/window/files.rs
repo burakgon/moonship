@@ -57,12 +57,19 @@ impl Viewer {
         self.unveil();
         // It has the keys from now, and no message in the panel.
         self.shipping.let_go();
-        if self.return_to_file(view, &at.folder, &path, line, within.as_ref()) {
+        if self.return_to_file(view, &at, &path, line, within.as_ref()) {
             return;
         }
         let Some(bar) = &self.bar else { return };
         let tree = self.explorer.catalog(&self.connection, bar, &at);
         if let Some(f) = &mut self.files {
+            // It has something to ask, or words for a file still on its way:
+            // that comes first, and is said.
+            if f.path().is_some() && !f.can_switch() || f.path().is_none() && f.unsaved() {
+                f.stays();
+                view.request_frame();
+                return;
+            }
             // One that is being saved goes on with that behind its tab.
             if f.stand() == at && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) && !f.saving() {
                 match tree {
@@ -72,11 +79,7 @@ impl Viewer {
                 view.request_frame();
                 return;
             }
-            // One of another Terminal or folder waits in its tab, unless it
-            // has something to ask or words for a file still on its way.
-            if f.path().is_some() && !f.can_switch() || f.path().is_none() && f.unsaved() {
-                return;
-            }
+            // One of another Terminal or folder waits in its tab.
             self.park_editor();
         }
         self.files = Some(Box::new(Files::open(

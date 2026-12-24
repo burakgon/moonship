@@ -3092,8 +3092,13 @@ mod tests {
         assert!(matches!(page.take_out("/code/orbit/engine".into()), Outcome::Stay));
         assert!(matches!(page.take_out("/code/site".into()), Outcome::Stay));
         assert_eq!(its(&page), format!("{own}Take it out of this project? Press × again. Nothing on the disk changes. | {rest}"));
+        // What of it is not saved is said there, as the window tells it.
+        let site = page.sections[0].holds["/code/orbit"].as_ref().unwrap().all.iter().find(|one| one.name == "site").unwrap().id.clone();
+        assert_eq!(page.asks_to_take_out(), Some(site.as_str()));
+        page.tell_unsaved("1 open file with changes you did not save.".into());
+        assert_eq!(its(&page), format!("{own}Take it out of this project? Press × again. Nothing on the disk changes. | 1 open file with changes you did not save. | {rest}"));
         assert!(matches!(page.take_out("/code/site".into()), Outcome::TakeOut(root, one) if root == "/code/orbit" && one.name == "site"));
-        assert_eq!(its(&page), format!("{own}{rest}"));
+        assert_eq!((its(&page), page.asks_to_take_out()), (format!("{own}{rest}"), None));
         // Kept in a file that does not read, nothing of them is changed.
         let holds = page.sections[0].holds.get_mut("/code/orbit").unwrap().as_mut().unwrap();
         (holds.unread, holds.found) = (true, Vec::new());

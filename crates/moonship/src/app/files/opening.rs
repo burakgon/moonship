@@ -381,6 +381,28 @@ mod tests {
         assert_eq!(files.trouble(), Some("This file is no longer there."));
     }
 
+    /// Another file asked for from elsewhere waits for this one to be done
+    /// with what it is at, and is not dropped without a word.
+    #[test]
+    fn a_file_that_makes_no_room_for_another_says_why() {
+        let mut files = with_in_front(Some("README.md"));
+        let said = |files: &Files| files.notice.map(|(said, _)| said);
+        files.stays();
+        assert_eq!(said(&files), None);
+        let (_answer, rx) = mpsc::channel();
+        // Its own save holds up nobody: only one that goes on to quit does.
+        files.pending = Some(Pending { job: Job::Save(None), rx });
+        assert!(files.can_switch());
+        files.pending.as_mut().unwrap().job = Job::Save(Some(super::super::Goal::Command(23)));
+        assert!(!files.can_switch());
+        files.stays();
+        assert_eq!(said(&files), Some("Still being saved. Try again in a moment."));
+        (files.pending, files.opening) = (None, Some(asked_for("src/closed.txt")));
+        assert!(files.opening.as_mut().unwrap().draft.insert("abc"));
+        files.stays();
+        assert!(files.opening.as_ref().unwrap().confirming);
+    }
+
     #[test]
     fn the_file_in_front_stays_in_view_under_the_card_which_alone_is_pressed() {
         let theme = Theme::named("dark").unwrap();
