@@ -223,6 +223,31 @@ import UIKit
         #expect(shown.height > whole.height - font.lineHeight / 2, "\(shown.height) of \(whole.height)")
     }
 
+    /// The line it is on stays in sight as the room for the lines gets less:
+    /// on a phone on its side the keyboard leaves hardly more than one.
+    @Test func theLineOfANoteStaysInSightWithRoomForOne() async throws {
+        let talk = try await asked()
+        defer { talk.end() }
+        try await talk.appear()
+        talk.feed.note(on: 7...7, of: try plan(talk))
+        try await talk.until { talk.shows("plan-line-7") && talk.shows("plan-note-save") }
+        // It has been brought over the keyboard once, as the page opened.
+        try await Task.sleep(for: .milliseconds(900))
+        let sheet = try #require(talk.sheet?.presentedViewController)
+        let window = try #require(sheet.view.window)
+        let first = try #require(talk.frame("plan-line-5"))
+        let field = try #require(talk.frame("plan-note-field"))
+        #expect(field.minY - first.minY > 120, "\(first) \(field)")
+        // The field stands higher by what is given up under it, whether there
+        // is a keyboard or not.
+        sheet.additionalSafeAreaInsets.bottom =
+            field.minY - first.minY - 60 + window.bounds.height - field.maxY - window.safeAreaInsets.bottom
+        try await talk.until {
+            guard let line = talk.frame("plan-line-7"), let field = talk.frame("plan-note-field") else { return false }
+            return field.minY < first.minY + 70 && line.minY > first.minY - 10 && line.maxY < field.minY + 1
+        }
+    }
+
     // MARK: The answer
 
     /// The card says how many go, and leads with the no that is for them;

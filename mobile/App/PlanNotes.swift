@@ -221,7 +221,14 @@ struct PlanNoteSheet: View {
                 .task {
                     // Over the keyboard, once that is up.
                     try? await Task.sleep(for: .milliseconds(420))
-                    if let last { withAnimation(.snappy) { reader.scrollTo(last.from) } }
+                    show(in: reader)
+                }
+                // And again as the room gets another: on a phone on its side
+                // the keyboard and the field leave hardly more than a line.
+                .onScrollGeometryChange(for: CGFloat.self) {
+                    $0.containerSize.height - $0.contentInsets.bottom
+                } action: { _, _ in
+                    show(in: reader)
                 }
             }
             .background(theme.raisedSheet)
@@ -250,6 +257,11 @@ struct PlanNoteSheet: View {
             // Another view of the chat shows it on where a Duo folds or opens.
             if feed.sheet != .note, !feed.keepNote() { feed.leaveNote() }
         }
+    }
+
+    /// Brings the line it is on into sight.
+    private func show(in reader: ScrollViewProxy) {
+        if let last { withAnimation(.snappy) { reader.scrollTo(last.from) } }
     }
 
     static func title(_ note: PlanNote) -> Text {
