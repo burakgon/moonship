@@ -890,6 +890,9 @@ impl Talk {
             if let Some(said) = asking.and_then(|a| a.said.as_deref()) {
                 let _ = writeln!(out, "talk-refused {} 0 0 0 0 {said}", ask.id);
             }
+            if self.is_answering(&ask.id) {
+                let _ = writeln!(out, "talk-answering {} 0 0 0 0", ask.id);
+            }
             // One's own words, in the field under the card.
             if let Some(r) = self.own_field().map(|_| self.dock.field).filter(|_| !self.writing_own()) {
                 let _ = writeln!(out, "talk-card own {} {} {} {}", r.x, r.y, r.width, r.height);
