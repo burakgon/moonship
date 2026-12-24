@@ -123,7 +123,7 @@ internal class ListPage(
     val connect: (Computer) -> Unit,
 )
 
-/** One row of [host]'s list. [gone] is whether that computer is away: its rows then say what was, and a press reaches for it. */
+/** One row of [host]'s list. [gone] is whether that computer is away: its rows then say what was, and a press reaches for it as well. */
 @Composable
 internal fun ListLine(page: ListPage, host: Computer, row: Row, first: Boolean, gone: Boolean) {
     when (row) {
@@ -387,7 +387,7 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
     val pull = host.board.pull(ws.id)
     val name = visibleText(entry.name)
     val press = {
-        if (!host.interactive) page.connect(host) else {
+        if (page.leads(host)) {
             val term = fleet.search.trim()
             val hit = if (term.isEmpty()) null else host.projects.matchingTabs(ws, term).mapNotNull(host.sessions::get).firstOrNull()
             if (hit != null) {
@@ -614,8 +614,14 @@ private const val PUT = .7f
 
 internal fun faded(row: Row, gone: Boolean) = if (gone) AWAY else if (row.put != null || row.archived) PUT else 1f
 
+/** Whether a row leads where it does now. On a computer that is away it does too, while that is reached; what its way back asks for first is asked here. */
+private fun ListPage.leads(host: Computer): Boolean {
+    if (!host.interactive) connect(host)
+    return host.interactive || host.connecting
+}
+
 private fun ListPage.show(host: Computer, terminal: Int) {
-    if (!host.interactive) return connect(host)
+    if (!leads(host)) return
     fleet.show(host, terminal)
     fleet.search = ""
 }

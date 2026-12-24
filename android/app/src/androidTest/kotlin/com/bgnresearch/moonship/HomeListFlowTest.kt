@@ -195,24 +195,26 @@ internal class HomeListFlowTest : Tour() {
         assertFalse(exists("away-done"))
     }
 
-    @Test fun aRowOfAComputerThatIsAwayReachesForIt() {
+    /** It leads where it always does, not only to the computer, and that is reached meanwhile. */
+    @Test fun aRowOfAComputerThatIsAwayLeadsThereAndReachesForIt() {
         scene()
         val row = agent("Review of render.rs")
+        val id = row.removePrefix("agent-row-").toInt()
         fun away(press: () -> Unit) {
             main { host.disconnect() }
             waitFor("offline") { !host.interactive }
             see(row)
             press()
-            waitFor("there again", 30_000) { host.interactive }
-            ui.waitForIdle()
-            // What it offers could not be done, so nothing was offered; and it opens nothing by itself.
+            // What it offers could not be done, so nothing was offered.
             assertFalse(exists("row-done"))
-            assertNull(ui.runOnUiThread { fleet.selected })
+            waitFor("its Terminal") { fleet.selected === host && host.selected == id }
+            waitFor("there again", 30_000) { host.interactive }
+            settle()
+            assertEquals(id, ui.runOnUiThread { host.selected })
+            main { fleet.home() }
         }
         away { tap(row) }
         away { hold(row) }
-        tap(row)
-        waitFor("its Terminal") { fleet.selected === host }
     }
 
     @Test fun theListStaysWhereThePersonLooks() {
