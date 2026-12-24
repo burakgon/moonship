@@ -706,6 +706,7 @@ fn what_stands_after_the_tests_in_their_own_line_may_have_changed_files() {
         // line.
         (line("cargo test && ./tools/gen.sh", 900.0, &cargo), "then tests ./tools/gen.sh"),
         (line("cargo test && node tools/generate-all-of-the-tables.js --all --again", 900.0, &cargo), "then tests node tools/generate-all-of-the-tables.j…"),
+        (line("cargo test && ./tools/gen.sh > /tmp/gen.log", 900.0, &cargo), "then tests ./tools/gen.sh > /tmp/gen.log"),
         // Nothing changed since the line began, or before it.
         (line("cargo test && cargo fmt", 100.0, &cargo), "passed tests 42"),
         (line("cargo test && ./tools/gen.sh", 100.0, &cargo), "passed tests"),
@@ -826,15 +827,19 @@ fn a_line_that_writes_a_file_itself_is_named_where_nobody_looked() {
         (after("cat > src/a.rs <<'EOF'\nfn a() {}\nEOF", 0), "then tests cat > src/a.rs"),
         (after("cat <<EOF > src/a.rs && git status\nfn a() {}\nEOF\n", 0), "then tests cat > src/a.rs"),
         (after("cd web && jq .a package.json > b.json", 0), "then tests jq > b.json"),
+        (after("./tools/gen.sh --all > src/a.rs", 0), "then tests gen.sh > src/a.rs"),
+        (after("echo x > crates/orbit/src/harbor/lights/of/the/north/pier.rs", 0), "then tests echo > crates/orbit/src/harbor/lights/o…"),
         // None of the chat's folder, or no file at all.
         (after("echo x > /tmp/a.txt", 0), "passed tests 42"),
         (after("cd /tmp && cat > a.txt <<EOF\nx\nEOF", 0), "passed tests 42"),
+        (after("./tools/gen.sh --all > /tmp/gen.log", 0), "passed tests 42"),
         (after("cat /tmp/x 2>/dev/null >/dev/null", 0), "passed tests 42"),
         (after("cat <<EOF\n> src/a.rs\nEOF", 0), "passed tests 42"),
         // What a run printed, kept in a file, changes nothing it was held to.
         (Turn::new().ran("cargo test > log.txt 2>&1; cat log.txt", 0, &passes(42)), "passed tests 42"),
         (Turn::new().ran("cargo test 2>&1 | grep -v x > log.txt", 0, ""), "unknown tests"),
         (Turn::new().ran("pytest 2>&1 | tee log.txt | tail -1", 0, "42 passed in 0.1s"), "passed tests"),
+        (Turn::new().ran("pytest 2>&1 | ./tools/short.sh > log.txt; tail -1 log.txt", 0, "42 passed in 0.1s"), "unknown tests"),
         // The look after it says whether it did.
         (after("echo x > src/a.rs", 0).looked(1, 1500.0), "stale tests passed"),
         (after("echo x > src/a.rs", 0).looked(1, 500.0), "passed tests 42"),

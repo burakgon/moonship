@@ -1510,11 +1510,14 @@ impl Walk<'_> {
         if let Some(file) = &one.file
             && is.checks.is_empty()
             && is.writes.is_none()
-            && !is.unknown
             && !self.follows
         {
-            is.writes = Some(format!("{} > {file}", words.first().map(|w| name_of(w)).unwrap_or_default()));
-            is.away = outside(&into_folder(&here, file), self.folder);
+            let away = outside(&into_folder(&here, file), self.folder);
+            // One nobody knows may have written others besides.
+            if !(is.unknown && away) {
+                is.writes = Some(cut(&plain(&format!("{} > {file}", words.first().map(|w| name_of(w)).unwrap_or_default())), 40));
+                is.away = away;
+            }
         }
         let sight = if one.into.is_empty() { sight } else { Sight::Nothing };
         // Of several in one the end says how all of them went, or that one
