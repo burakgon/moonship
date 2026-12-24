@@ -8,6 +8,9 @@
 //! has the list of everything, and does what is done once in the program.
 //! Each tells here what one sees in it, and hears here what another has to
 //! tell it.
+mod stub;
+pub use stub::{offer, offered, several};
+
 use super::connection::{Connection, Line};
 use super::question::Tone;
 use super::sidebar::Holds;

@@ -1,6 +1,8 @@
 //! What this window is among those of its program: what it says of itself
 //! and hears from the others, and how one of a project or of a workspace
 //! opens beside the main one and closes again.
+mod stub;
+
 use super::*;
 use crate::app::sidebar::{Action, Group, Holds};
 use crate::app::windows::{Front, Word};

@@ -5037,6 +5037,11 @@ impl Viewer {
                     None => reply(Err(format!("no theme {name}: {}", super::theme::available_names().join(", ")))),
                 }
             }
+            ["windows", "on"] => {
+                windows::offer();
+                view.request_frame();
+                reply(Ok(()));
+            }
             ["windows" | "window" | "open-window" | "hold-back" | "round-trip" | "job", ..] => self.obey_windows(view, line),
             _ => reply(Err(format!("unknown control: {line}"))),
         }
