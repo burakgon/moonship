@@ -23,6 +23,11 @@ struct NewsPage: View {
             }
             Section {
                 NewRow(
+                    sign: "checkmark.circle", name: "Did the tests really pass?",
+                    detail:
+                        "Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed."
+                )
+                NewRow(
                     sign: "terminal", name: "Text stays under your finger",
                     detail:
                         "A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it."
@@ -49,7 +54,8 @@ struct NewsPage: View {
                     sign: "flowchart", name: "Diagrams and formulas",
                     detail: "They are drawn in the answer. Tap a diagram to see it large and to share it.")
             } footer: {
-                Text("Groups, going back and notes need Moonship 0.38 on the computer too.")
+                Text(
+                    "What ran needs Moonship 0.39 on the computer too. Groups, going back and notes need 0.38.")
             }
             Section {
                 NavigationLink("Release Notes", value: MoreRoute.notes)

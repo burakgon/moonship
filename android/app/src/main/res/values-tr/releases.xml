@@ -11,7 +11,9 @@
     <string name="release_ahead">GitHub’daki sürüm, yüklü %1$s sürümünden daha yeni.</string>
     <string name="release_equal">Sürüm numarası yüklü %1$s ile aynı.</string>
     <string name="release_behind">Yüklü %1$s sürümü, GitHub’daki sürümden daha yeni.</string>
-    <string name="release_computer">Gruplar, geri dönme ve notlar için bilgisayarda da Moonship 0.38 gerekir.</string>
+    <string name="release_computer">Neyin çalıştığını görmek için bilgisayarda da Moonship 0.39 gerekir; gruplar, geri dönme ve notlar için 0.38 yeter.</string>
+    <string name="release_ran">Testler gerçekten geçti mi?</string>
+    <string name="release_ran_hint">Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.</string>
     <string name="release_scroll">Metin parmağınızın altında kalır</string>
     <string name="release_scroll_hint">Terminal, bağlantı yavaşken de her liste gibi kayar ve bıraktığınız yerde durur.</string>
     <string name="release_groups">Kendi sıranız ve gruplarınız</string>

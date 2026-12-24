@@ -11,7 +11,9 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
-    <string name="release_computer">Groups, going back and notes need Moonship 0.38 on the computer too.</string>
+    <string name="release_computer">What ran needs Moonship 0.39 on the computer too. Groups, going back and notes need 0.38.</string>
+    <string name="release_ran">Did the tests really pass?</string>
+    <string name="release_ran_hint">Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed.</string>
     <string name="release_scroll">Text stays under your finger</string>
     <string name="release_scroll_hint">A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it.</string>
     <string name="release_groups">Your own order, and groups</string>
