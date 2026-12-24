@@ -13,6 +13,7 @@ use super::look::{self as the, Float, Kind as Look, State};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
+use super::pull_marks::{self, Marks};
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::theme::Theme;
@@ -584,14 +585,48 @@ pub fn kind_icon(kind: Kind, theme: &Theme) -> (Icon, Option<[u8; 3]>) {
     }
 }
 
-/// The bell's rows.
-pub fn bell_lines(list: &[Read], theme: &Theme) -> Vec<Line> {
+/// What a notification says in a list or in the system's own: its title, the
+/// place it is of, and its words, in one line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub title: String,
+    pub place: String,
+    pub line: String,
+}
+
+/// News of a pull request is headed by the pull request, by its number and,
+/// where the computer's list has it, its title: what happened to it alone,
+/// "It conflicts with its base", leaves a person guessing which one.
+pub fn said(n: &Read, pulls: &Marks) -> Said {
+    let first = n.body.lines().next().unwrap_or_default();
+    let plain = || Said { title: n.title.clone(), place: n.about.clone(), line: first.to_owned() };
+    if n.kind != Kind::Checks || crate::notifications::from_program(&n.about) {
+        return plain();
+    }
+    let Some((repository, number)) = pull_marks::at(&n.link) else { return plain() };
+    // What its words leave out is in its title: that the agent was not told,
+    // or all of it where it has no words.
+    let line = match first {
+        "" => n.title.clone(),
+        first if n.title.ends_with("the agent was not told") => format!("{}. {first}", n.title),
+        first => first.to_owned(),
+    };
+    let named = pulls.get(&n.workspace).filter(|mark| mark.number == number && !mark.title.is_empty() && pull_marks::at(&mark.url).is_some_and(|(of, _)| of == repository));
+    match named {
+        Some(mark) => Said { title: format!("#{number} {}", mark.title), place: n.about.clone(), line },
+        None => Said { title: format!("#{number} {}", n.about).trim_end().to_owned(), place: String::new(), line },
+    }
+}
+
+/// The bell's rows, with the pull requests of the workspaces it is of.
+pub fn bell_lines(list: &[Read], pulls: &Marks, theme: &Theme) -> Vec<Line> {
     let now = crate::core::seconds();
     list.iter()
         .map(|n| {
             let (icon, ink) = kind_icon(n.kind, theme);
-            let under = [n.about.as_str(), n.body.lines().next().unwrap_or_default()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
-            Line { icon, ink, title: n.title.clone(), end: crate::notifications::age(now, n.at), under, unread: !n.read, buttons: Vec::new() }
+            let Said { title, place, line } = said(n, pulls);
+            let under = [place, line].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ");
+            Line { icon, ink, title, end: crate::notifications::age(now, n.at), under, unread: !n.read, buttons: Vec::new() }
         })
         .collect()
 }
@@ -957,6 +992,46 @@ mod tests {
         assert!(notices.woken(vec![(row(3), 104)], 101).is_empty());
         assert_eq!(notices.woken(Vec::new(), 104), [row(3)]);
         assert!(notices.woken(Vec::new(), 105).is_empty());
+    }
+
+    #[test]
+    fn news_of_a_pull_request_is_headed_by_the_pull_request() {
+        let pulls = pull_marks::parse(
+            r#"{"version":1,"pulls":[{"workspace":"w1","number":12,"title":"Draw less","url":"https://github.com/team/orbit/pull/12","state":"open"}]}"#,
+        )
+        .unwrap();
+        let read = |title: &str, body: &str, workspace: &str, number: u64, about: &str| Read {
+            number: 1,
+            kind: Kind::Checks,
+            title: title.into(),
+            body: body.into(),
+            workspace: workspace.into(),
+            terminal: 4,
+            link: format!("https://github.com/team/orbit/pull/{number}"),
+            about: about.into(),
+            at: 1,
+            read: false,
+        };
+        let says = |n: &Read| {
+            let Said { title, place, line } = said(n, &pulls);
+            (title, place, line)
+        };
+        let three = |title: &str, place: &str, line: &str| (title.to_owned(), place.to_owned(), line.to_owned());
+        let conflict = "It conflicts with main and cannot be merged.";
+        assert_eq!(says(&read("It conflicts with its base", conflict, "w1", 12, "orbit")), three("#12 Draw less", "orbit", conflict));
+        // One the list does not hold, or no more: its workspace says which.
+        assert_eq!(says(&read("Merged", "Merged into main.", "w1", 11, "orbit")), three("#11 orbit", "", "Merged into main."));
+        assert_eq!(says(&read("Merged", "Merged into main.", "w2", 12, "")), three("#12", "", "Merged into main."));
+        // That the agent was not told is said, and why.
+        let untold = read("Checks failed, and the agent was not told", "Terminal 4 holds no conversation.", "w1", 12, "orbit");
+        assert_eq!(says(&untold).2, "Checks failed, and the agent was not told. Terminal 4 holds no conversation.");
+        assert_eq!(says(&read("Checks failed", "", "w1", 12, "orbit")).2, "Checks failed");
+        // What a program says stays its own words, and so does what is of no
+        // pull request.
+        let program = Read { about: "From Terminal 7".into(), ..read("Deployed", "To staging.", "w1", 12, "") };
+        assert_eq!(says(&program), three("Deployed", "From Terminal 7", "To staging."));
+        let done = Read { kind: Kind::Done, link: String::new(), ..read("Claude Code is done", "Fixed.", "w1", 12, "orbit") };
+        assert_eq!(says(&done), three("Claude Code is done", "orbit", "Fixed."));
     }
 
     #[test]

@@ -91,18 +91,19 @@ fn orbit(host: &Client) -> String {
     list[..at].rsplit(r#"{"id":""#).next().and_then(|rest| rest.split('"').next()).unwrap_or_else(|| panic!("{list}")).to_owned()
 }
 
-/// News of Orbit's pull request, as its computer posts what it saw of it.
-pub(super) fn news(host: &Client, title: &str, terminal: &str) {
-    host.ok(&["list", "notify", "checks", title, "test failed", &orbit(host), terminal, PULL, title]);
+/// News of Orbit's pull request that says so, as its computer posts what it
+/// saw of it.
+pub(super) fn news(host: &Client, says: &str, terminal: &str) {
+    host.ok(&["list", "notify", "checks", "Checks failed", says, &orbit(host), terminal, PULL, says]);
 }
 
 /// Opens the only news that is not read from the bell, once its list has it:
-/// the number at the bell is there before.
+/// the number at the bell is there before. The pull request heads it.
 #[track_caller]
-fn press_in_bell(app: &mut App, title: &str) {
+fn press_in_bell(app: &mut App, says: &str) {
     until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 1")));
     app.click("button bell");
-    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains(&format!("unread | {title} |"))));
+    until(|| app.scene().lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("unread | #128 ") && line.ends_with(says)));
     app.click("bell-row 0");
 }
 

@@ -125,7 +125,7 @@ impl Mark {
             match self.what.as_str() {
                 "failing" => "A check failed.",
                 "review" => "A review came.",
-                "conflict" => "It conflicts with its base now.",
+                "conflict" => "It conflicts with its base and cannot be merged.",
                 _ => "It was merged.",
             }
             .to_owned()

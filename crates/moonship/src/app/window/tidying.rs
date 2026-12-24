@@ -7,10 +7,33 @@ use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::icons::Icon;
 use crate::app::projects::ProjectGroup;
+use crate::app::pull_marks::Marks;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
 use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Until, UntilOutcome};
 use crate::notifications::{Kind, Read, Ways};
 use crate::rows::{Put, Row};
+
+/// The pull requests of a computer's workspaces, as its list holds them.
+fn pulls_of(bar: Option<&Bar>) -> &Marks {
+    static NONE: std::sync::LazyLock<Marks> = std::sync::LazyLock::new(Marks::new);
+    bar.map_or(&NONE, |bar| &bar.pulls)
+}
+
+/// The title and the words of the system's own notification, which has no
+/// room of its own for the place: a program's says where it came from before
+/// its words, news of a pull request where that is after them.
+fn shown(notice: &Read, pulls: &Marks) -> (String, String) {
+    use crate::notifications::{TITLE, clip, from_program};
+    if from_program(&notice.about) {
+        return (clip(&format!("{}: {}", notice.about, notice.title), TITLE), notice.body.clone());
+    }
+    let tidy::Said { title, place, line } = tidy::said(notice, pulls);
+    if title == notice.title {
+        return (title, notice.body.clone());
+    }
+    let title = if place.is_empty() { title } else { format!("{title} · {place}") };
+    (clip(&title, TITLE), line)
+}
 
 #[derive(Default)]
 pub(super) struct Tidying {
@@ -641,7 +664,7 @@ impl Viewer {
             return true;
         }
         if let Some(bell) = &mut self.tidying.bell {
-            let lines = tidy::bell_lines(&self.tidying.notices.list, &self.theme);
+            let lines = tidy::bell_lines(&self.tidying.notices.list, pulls_of(self.bar.as_ref()), &self.theme);
             match bell.input(event, &lines, size, scale, above, view) {
                 Outcome::Stay => return matches!(event, Event::Mouse(_) | Event::Scroll(_)),
                 Outcome::Through => {}
@@ -963,13 +986,9 @@ impl Viewer {
                     let identifier = format!("moonship-notice-{}", self.next_notification);
                     // The newest alone carries the sound.
                     let carries = sounds && !std::mem::replace(&mut sound, true);
-                    // A program's says where it came from before its words.
-                    let title = match crate::notifications::from_program(&notice.about) {
-                        true => crate::notifications::clip(&format!("{}: {}", notice.about, notice.title), crate::notifications::TITLE),
-                        false => notice.title.clone(),
-                    };
+                    let (title, body) = shown(notice, pulls_of(self.bar_at(route)));
                     let number = self.number_shown(route, notice);
-                    self.notifications.post(&identifier, number, &title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
+                    self.notifications.post(&identifier, number, &title, &body, if carries { notify::Sound::Default } else { notify::Sound::None });
                 }
                 continue;
             }
@@ -1033,7 +1052,7 @@ impl Viewer {
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
         if let Some(bell) = &self.tidying.bell {
             let notices = &self.tidying.notices;
-            let lines = tidy::bell_lines(&notices.list, &self.theme);
+            let lines = tidy::bell_lines(&notices.list, pulls_of(self.bar.as_ref()), &self.theme);
             let failed = if notices.loaded { None } else { notices.failed.as_deref() };
             let lines = if notices.loaded || failed.is_some() { lines } else { Vec::new() };
             let mut bell = bell;
@@ -1064,7 +1083,7 @@ impl Viewer {
             out.push_str(&format!("notifications {} 0 0 0 0 revision {revision} unread {unread}\n", self.connection.name()));
         }
         if let Some(bell) = &self.tidying.bell {
-            let lines = tidy::bell_lines(&self.tidying.notices.list, &self.theme);
+            let lines = tidy::bell_lines(&self.tidying.notices.list, pulls_of(self.bar.as_ref()), &self.theme);
             out.push_str(&bell.describe("bell", &lines, size, scale, above));
         }
         if let Some(page) = &self.tidying.archived {
