@@ -56,6 +56,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -1166,6 +1167,29 @@ internal class KitTest {
             var folder by remember { mutableStateOf("/work") }
             Field(folder, "Folder", focus = true) { folder = it }
         }
+    }
+
+    /** After a fold, or under a question that was just answered, a window is still on its way to the front as its page comes. */
+    @Test fun aPageMayCloseWhileItsFieldStillWaitsForTheWindow() {
+        var asked by mutableStateOf(true)
+        var page by mutableStateOf(false)
+        var window: WindowInfo? = null
+        draw {
+            window = LocalWindowInfo.current
+            if (page) FindField(remember { TextFieldState() }, "Find", null, {}, {})
+            if (asked) Dialog({}) { Box(Modifier.size(80.dp)) }
+        }
+        assertTrue("the question is in front", within(5_000) { window?.isWindowFocused == false })
+        for (now in listOf(true, false, true)) {
+            ui.runOnUiThread { page = now }
+            settle()
+        }
+        // The next one waits as it should, and is written in.
+        ui.runOnUiThread { asked = false }
+        assertTrue("the page is in front", within(5_000) { window?.isWindowFocused == true })
+        settle()
+        ui.onNodeWithTag("find-field").assertIsFocused().performTextInput("rows")
+        ui.onNodeWithTag("find-field").assertTextContains("rows")
     }
 
     @Test fun aLongNameIsWrappedAtItsHyphensAndReadAsItIs() {

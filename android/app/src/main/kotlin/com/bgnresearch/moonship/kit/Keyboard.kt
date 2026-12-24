@@ -126,7 +126,7 @@ private class StandIn(private var focus: FocusRequester) : Modifier.Node(), Plat
     fun of(other: FocusRequester) {
         onDetach()
         focus = other
-        onAttach()
+        if (isAttached) onAttach()
     }
 
     fun stand(): StandIn {
@@ -142,8 +142,10 @@ private class StandIn(private var focus: FocusRequester) : Modifier.Node(), Plat
         return this
     }
 
-    /** The field takes its place by itself. One that lost the focus meanwhile does not: then this ends too. */
+    /** The field takes its place by itself. One that lost the focus meanwhile does not: then this ends too. With a page that closed before its
+     * window came to the front it has ended already. */
     fun goes() {
+        if (!isAttached) return
         val now = job
         coroutineScope.launch {
             delay(300)
