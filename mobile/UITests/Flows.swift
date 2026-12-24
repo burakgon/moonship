@@ -3791,6 +3791,7 @@ final class Flows: XCTestCase {
     func testTheChoicesOfNewWorkStandOverTheKeyboardOfAPhoneOnItsSide() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["MS_TEST_PROFILES"] == "1")
         try startProjectFixture(list: true)
+        try XCTSkipIf(app.windows.firstMatch.frame.width < 390, "The smallest phones have room for the field alone there.")
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
         let field = newWork()
