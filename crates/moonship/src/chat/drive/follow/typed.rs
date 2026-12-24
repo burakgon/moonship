@@ -17,6 +17,8 @@ use vt::Screen;
 
 /// How many looks at the screen, 20 ms apart, a key has to show there.
 const LOOKS: u32 = 25;
+/// How many a line has, on a busy computer.
+const DRAWS: u32 = 50;
 /// How many the list has to come up.
 const OPENS: u32 = 60;
 /// The most keys that go to a row or a level: a list longer than that is
@@ -34,9 +36,13 @@ const DOWN: &[u8] = b"\x1b[B";
 const RIGHT: &[u8] = b"\x1b[C";
 const LEFT: &[u8] = b"\x1b[D";
 
-/// A line on its way into the prompt, with its Return, in one write. Words
-/// that stand there are put aside first: Claude Code brings them back by
-/// itself once the command is over.
+/// A line on its way into the prompt. Words that stand there are put aside
+/// first: Claude Code brings them back by itself once the command is over.
+///
+/// Its Return goes in once the line stands there alone. A busy computer shows
+/// what a person typed right before the gate was shut later than the look that
+/// found nothing: the line went in behind it, and both would be sent as one
+/// message. It is taken out again then, and their words stay as they were.
 #[derive(Debug)]
 struct Line {
     line: String,
@@ -50,6 +56,10 @@ enum At {
     Looks,
     /// What stood there is being put aside.
     Aside,
+    /// The line went in, and is to show.
+    Shows,
+    /// It is taken out again, from behind a person's words.
+    Out,
     In,
 }
 
@@ -63,9 +73,11 @@ impl Line {
         self.looks += 1;
         Some(match (self.at, prompt::stands(screen)) {
             (At::In, _) => return None,
+            (At::Out, _) => Next::Never(open::unsent()),
+            (At::Shows, _) => self.shown(screen),
             (_, Stands::Empty) => {
-                self.at = At::In;
-                Next::Type(format!("\x1b[200~{}\x1b[201~\r", self.line).into_bytes())
+                (self.at, self.looks) = (At::Shows, 0);
+                Next::Type(format!("\x1b[200~{}\x1b[201~", self.line).into_bytes())
             }
             (At::Looks, Stands::Words) if prompt(screen).is_some_and(|prompt| prompt.stays()) => Next::Never(open::unsent()),
             (At::Looks, Stands::Words) => {
@@ -76,6 +88,27 @@ impl Line {
             (At::Aside, _) if self.looks < LOOKS => Next::Wait,
             (At::Aside, _) => Next::Never(open::unsent()),
         })
+    }
+
+    /// Return, once the line shows. A long one may show its end alone.
+    fn shown(&mut self, screen: &Screen) -> Next {
+        let plain = |text: &str| text.split_whitespace().collect::<String>();
+        let there = prompt(screen).map(|prompt| plain(&prompt.draft));
+        let line = plain(&self.line);
+        match there {
+            Some(there) if !there.is_empty() && line.ends_with(&there) => {}
+            // Behind words, or a `!`, that came before it.
+            Some(there) if there.ends_with(&line) => {
+                self.at = At::Out;
+                return Next::Type(vec![0x7f; self.line.chars().count()]);
+            }
+            _ if self.looks < DRAWS => return Next::Wait,
+            // Nothing of it shows, and nothing else does.
+            Some(there) if there.is_empty() => {}
+            _ => return Next::Never(open::asks()),
+        }
+        self.at = At::In;
+        Next::Type(RETURN.to_vec())
     }
 }
 
@@ -349,6 +382,13 @@ mod tests {
         there("", "  ⏸ manual mode on")
     }
 
+    /// `line` goes in, and its Return once it shows.
+    fn goes_in(errand: &mut dyn Errand, line: &str) {
+        assert_eq!(keys(errand.next(&quiet())), format!("\x1b[200~{line}\x1b[201~"));
+        assert_eq!(errand.next(&quiet()), Next::Wait, "it does not show yet");
+        assert_eq!(keys(errand.next(&there(line, "  ⏸ manual mode on"))), "\r");
+    }
+
     fn keys(next: Next) -> String {
         match next {
             Next::Type(bytes) => String::from_utf8(bytes).unwrap(),
@@ -375,17 +415,17 @@ mod tests {
     }
 
     #[test]
-    fn a_command_goes_in_whole_with_its_return_and_words_that_stand_there_are_put_aside_first() {
+    fn a_command_goes_in_with_its_return_once_it_shows_and_words_that_stand_there_are_put_aside_first() {
         let mut command = Command::resume("a-1");
         assert_eq!(command.next(&there("", "  esc to interrupt")), Next::Later(open::works()));
         assert_eq!(command.next(&screen(&["  Select model"])), Next::Later(open::asks()));
-        assert_eq!(keys(command.next(&quiet())), "\x1b[200~/resume a-1\x1b[201~\r");
+        goes_in(&mut command, "/resume a-1");
         waits(&mut command, &quiet(), 200);
         // Words: Ctrl+S, and the command once they are gone.
         let (mut command, words) = (Command::clear(), there("half a thought", "  ⏸ manual mode on"));
         assert_eq!(keys(command.next(&words)), "\x13");
         waits(&mut command, &words, 3);
-        assert_eq!(keys(command.next(&quiet())), "\x1b[200~/clear\x1b[201~\r");
+        goes_in(&mut command, "/clear");
         // They stay: no command goes among them.
         let mut command = Command::clear();
         command.next(&words);
@@ -400,22 +440,49 @@ mod tests {
         assert_eq!(Command::clear().next(&two), Next::Never(open::unsent()));
     }
 
+    /// What a person typed right before shows only after the command went in:
+    /// it is taken out from behind their words, which stay, and never sent.
+    #[test]
+    fn a_command_that_went_in_behind_a_persons_words_is_taken_out_and_never_sent() {
+        for (theirs, line) in [("half a thought", "/resume a-1"), ("! ls", "/resume a-1"), ("/clear", "/clear")] {
+            let mut command = Command(Line::new(line.to_owned()));
+            assert_eq!(keys(command.next(&quiet())), format!("\x1b[200~{line}\x1b[201~"));
+            assert_eq!(keys(command.next(&there(&format!("{theirs}{line}"), "  ⏸ manual mode on"))), "\x7f".repeat(line.len()));
+            assert_eq!(command.next(&there(theirs, "  ⏸ manual mode on")), Next::Never(open::unsent()));
+        }
+        // A long line shows its end alone where the screen is small.
+        let mut compact = Compact::new("the plan and the names").unwrap();
+        compact.next(&quiet());
+        assert_eq!(keys(compact.next(&there("and the names", "  ⏸ manual mode on"))), "\r");
+        // Something else came up: Return would choose there.
+        let list = screen(&["  Rewind", "  ❯ 1. Before the last message"]);
+        let mut command = Command::clear();
+        command.next(&quiet());
+        waits(&mut command, &list, DRAWS - 1);
+        assert_eq!(command.next(&list), Next::Never(open::asks()));
+        // It shows nothing of it: as it was before.
+        let mut command = Command::clear();
+        command.next(&quiet());
+        waits(&mut command, &quiet(), DRAWS - 1);
+        assert_eq!(keys(command.next(&quiet())), "\r");
+    }
+
     #[test]
     fn a_compacting_is_begun_once_the_prompt_let_the_command_go() {
         let mut compact = Compact::new("the plan,\nand\tthe names").unwrap();
-        assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact the plan, and the names\x1b[201~\r");
+        goes_in(&mut compact, "/compact the plan, and the names");
         // Not drawn yet, still in the prompt, then at it.
         assert_eq!(compact.next(&quiet()), Next::Wait);
         assert_eq!(compact.next(&there("/compact the plan, and the names", "  ⏸ manual mode on")), Next::Wait);
         assert_eq!(compact.next(&there("", "  ⏸ manual mode on · esc to interrupt")), Next::Done);
         // It said at once why there is nothing to do: the prompt is back.
         let mut compact = Compact::new(" ").unwrap();
-        assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact\x1b[201~\r");
+        goes_in(&mut compact, "/compact");
         waits(&mut compact, &quiet(), LOOKS / 2 - 1);
         assert_eq!(compact.next(&quiet()), Next::Done);
         let little = screen(&["❯ /compact", "  ⎿  Not enough messages to compact.", "", RULE, "❯ ", RULE, "  ⏸ manual mode on"]);
         let mut compact = Compact::new("").unwrap();
-        assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact\x1b[201~\r");
+        goes_in(&mut compact, "/compact");
         waits(&mut compact, &little, LOOKS / 2 - 1);
         assert_eq!(compact.next(&little), Next::Never("It could not compact the conversation: Not enough messages to compact.".into()));
         // A long line becomes a mark there, and no command.
@@ -432,7 +499,7 @@ mod tests {
     #[test]
     fn a_model_is_gone_to_a_row_at_a_time_and_taken_for_this_conversation_alone() {
         let mut choice = Choice::new(Pick::Model("Opus 5.5".into()));
-        assert_eq!(keys(choice.next(&quiet())), "\x1b[200~/model\x1b[201~\r");
+        goes_in(&mut choice, "/model");
         assert_eq!(choice.next(&quiet()), Next::Wait);
         assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[A");
         // The key before does not show yet: no second one.
@@ -449,13 +516,13 @@ mod tests {
     #[test]
     fn a_level_is_gone_to_in_the_same_list_and_the_model_stays() {
         let mut choice = Choice::new(Pick::Effort("xhigh".into()));
-        choice.next(&quiet());
+        goes_in(&mut choice, "/model");
         assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[C");
         assert_eq!(keys(choice.next(&models(3, "High"))), "\x1b[C");
         assert_eq!(keys(choice.next(&models(3, "xHigh"))), "s");
         assert_eq!(choice.next(&quiet()), Next::Done);
         let mut choice = Choice::new(Pick::Effort("low".into()));
-        choice.next(&quiet());
+        goes_in(&mut choice, "/model");
         assert_eq!(keys(choice.next(&models(3, "Medium"))), "\x1b[D");
     }
 
@@ -471,7 +538,7 @@ mod tests {
         };
         let begun = |pick: Pick| {
             let mut choice = Choice::new(pick);
-            choice.next(&quiet());
+            goes_in(&mut choice, "/model");
             choice
         };
         let mut nowhere = begun(Pick::Model("Opus 9".into()));

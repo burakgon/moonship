@@ -59,19 +59,22 @@ fn what_is_typed_in_codexs_prompt_and_not_sent_is_seen_also_while_an_answer_runs
     assert!(!shows(""));
 }
 
-/// The command goes in only into an empty prompt, in one write; left there,
-/// as Codex leaves it under an answer that runs, it is taken out once.
+/// The command goes in only into an empty prompt, and its Return once it
+/// stands there; left there, as Codex leaves it under an answer that runs, it
+/// is taken out once.
 #[test]
 fn a_command_goes_into_an_empty_prompt_alone_and_is_taken_out_where_codex_leaves_it() {
     let resume = "/resume 0194b2f0-1a2b-71e3-adb7-0000c5000001";
-    let mut command = Command { words: resume.into(), typed: None, out: false, forks: None };
+    let mut command = Command { words: resume.into(), at: At::Looks, forks: None };
     assert_eq!(command.next(&screen(60, "", "half a")), Next::Later(open::unsent()));
     assert_eq!(command.next(&screen(60, "• Working (3s • esc to interrupt)", "")), Next::Later(open::works()));
-    assert_eq!(command.next(&screen(60, "", "")), Next::Type(format!("\x1b[200~{resume}\x1b[201~\r").into_bytes()));
+    assert_eq!(command.next(&screen(60, "", "")), Next::Type(format!("\x1b[200~{resume}\x1b[201~").into_bytes()));
+    assert_eq!(command.next(&screen(60, "", "")), Next::Wait, "it does not show yet");
+    assert_eq!(command.next(&screen(60, "", resume)), Next::Type(b"\r".to_vec()));
     // It is being taken: nothing else is typed, whatever stands there.
     assert_eq!(command.next(&screen(60, "", resume)), Next::Wait);
     let past = Instant::now().checked_sub(TAKES).unwrap();
-    command.typed = Some(past);
+    command.at = At::Went(past);
     assert_eq!(command.next(&screen(60, "", "")), Next::Wait);
     assert_eq!(command.next(&screen(60, "", &format!("{resume} and more"))), Next::Wait, "never with a person's words behind it");
     // Also where a narrow Terminal breaks it.
@@ -82,12 +85,38 @@ fn a_command_goes_into_an_empty_prompt_alone_and_is_taken_out_where_codex_leaves
     assert_eq!(command.next(&screen(60, "", "")), Next::Never(open::works()), "and never twice: on an empty prompt Ctrl+C ends Codex");
 }
 
+/// What a person typed right before shows only after the command went in: it
+/// is taken out from behind their words, which stay, and never sent.
+#[test]
+fn a_command_that_went_in_behind_a_persons_words_is_taken_out_and_never_sent() {
+    let begun = || {
+        let mut command = Command { words: "/clear".into(), at: At::Looks, forks: None };
+        assert_eq!(command.next(&screen(60, "", "")), Next::Type(b"\x1b[200~/clear\x1b[201~".to_vec()));
+        command
+    };
+    let mut command = begun();
+    assert_eq!(command.next(&screen(60, "", "fix the/clear")), Next::Type(vec![0x7f; 6]));
+    assert_eq!(command.next(&screen(60, "", "fix the")), Next::Never(open::unsent()));
+    // Something else came up: Return would choose there.
+    let mut list = Screen::new(60, 12);
+    list.feed("  Implement this plan?\r\n\r\n› 1. Yes, implement this plan\r\n  2. No, stay in Plan mode\x1b[?25l".as_bytes());
+    let mut command = begun();
+    assert_eq!(command.next(&list), Next::Wait);
+    command.at = At::Shows(Instant::now().checked_sub(SHOWS).unwrap());
+    assert_eq!(command.next(&list), Next::Never(open::asks()));
+    // It shows nothing of it: as it was before.
+    let mut command = begun();
+    command.at = At::Shows(Instant::now().checked_sub(SHOWS).unwrap());
+    assert_eq!(command.next(&screen(60, "", "")), Next::Type(b"\r".to_vec()));
+}
+
 /// Where the server says nothing of it, a copy's own screen does.
 #[test]
 fn a_copy_says_on_its_screen_that_it_is_one() {
-    let mut command = Command { words: "/resume x".into(), typed: None, out: false, forks: Some(0) };
+    let mut command = Command { words: "/resume x".into(), at: At::Looks, forks: Some(0) };
     let before = screen(60, "• Thread forked from an older one", "");
     assert!(matches!(command.next(&before), Next::Type(_)));
+    assert_eq!(command.next(&screen(60, "• Thread forked from an older one", "/resume x")), Next::Type(b"\r".to_vec()));
     assert_eq!(command.next(&before), Next::Wait, "it said so before");
     let after = screen(60, "• Thread forked from an older one\r\n• Thread forked from fix the tests", "");
     assert_eq!(command.next(&after), Next::Done);

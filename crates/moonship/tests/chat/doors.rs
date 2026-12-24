@@ -608,6 +608,21 @@ pub(super) fn last_message(client: &mut Client) -> String {
     page.split(r#"{"id":""#).filter(of).last().unwrap_or_else(|| panic!("no message: {page}")).split('"').next().unwrap().to_owned()
 }
 
+/// One more message typed there: once the chat has it, and with it all that
+/// was typed before, the message that began its turn.
+pub(super) fn one_more(ms: &Moonship, id: &str, client: &mut Client, words: &str) -> String {
+    Keys::of(ms, id).types(words);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let page = client.ask(r#"{"do":"page","count":200}"#);
+        if page.split(r#"{"id":""#).any(|part| part.contains(&format!(r#""text":"{words}""#)) && part.contains(r#""state":"sent""#)) {
+            return last_message(client);
+        }
+        assert!(Instant::now() < deadline, "no {words}: {page}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Five messages, 0.1 s apart, typed in the Terminal while its chat `asks`
 /// for something, again until it is done or cannot be any more (`false`),
 /// from `after` they began: every one is among what `arrived`, once and in
@@ -653,14 +668,14 @@ fn what_is_typed_in_the_terminal_while_it_goes_back_or_undoes_arrives_once_and_i
         for round in 0..rounds() {
             let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
             let at_once = Duration::from_millis((round * 11 + of * 5) as u64 % 30);
-            let to = last_message(&mut client);
+            let to = one_more(&ms, &id, &mut client, &format!("r{round}y"));
             raced += usize::from(typed_meanwhile(&ms, &id, &format!("b{round}x"), after, arrived, || {
                 back(&mut client, &to).1.contains(r#""ok":true"#).then_some(true)
             }));
             // Quiet, then back once more, for Undo.
+            let to = one_more(&ms, &id, &mut client, &format!("q{round}y"));
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
-                let to = last_message(&mut client);
                 let answer = back(&mut client, &to).1;
                 if answer.contains(r#""ok":true"#) {
                     break;

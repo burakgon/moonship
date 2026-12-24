@@ -3,7 +3,7 @@
 //! up to before the message, and the conversation it was stays whole.
 use super::claude::{STAND_IN, log};
 use super::copies::{answer, copy, cut, goes_on, record};
-use super::doors::{Keys, last_message, rounds, typed_meanwhile};
+use super::doors::{Keys, last_message, one_more, rounds, typed_meanwhile};
 use super::follow::{LIST, boxed, claude_terminal, logged_once, offered, say, shows};
 use super::*;
 
@@ -306,14 +306,14 @@ fn what_is_typed_there_while_it_goes_back_or_undoes_arrives_once_and_in_order() 
         let mut raced = 0;
         for round in 0..rounds() {
             let after = Duration::from_millis((round * 37 + of * 53) as u64 % 240);
-            let to = last_message(&mut client);
+            let to = one_more(&ms, &id, &mut client, &format!("r{round}y"));
             raced += usize::from(typed_meanwhile(&ms, &id, &format!("b{round}x"), after, arrived, || {
                 back(&mut client, &to).pop().unwrap().contains(r#""ok":true"#).then_some(true)
             }));
             // Quiet, then back once more, for Undo.
+            let to = one_more(&ms, &id, &mut client, &format!("q{round}y"));
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {
-                let to = last_message(&mut client);
                 let answer = back(&mut client, &to).pop().unwrap();
                 if answer.contains(r#""ok":true"#) {
                     break;
@@ -338,6 +338,33 @@ fn what_is_typed_there_while_it_goes_back_or_undoes_arrives_once_and_in_order() 
     let all = terminals * rounds() * 2;
     println!("{raced} of {all} were done while someone typed");
     assert!(raced * 3 >= all, "{raced} of {all} raced");
+}
+
+/// On a busy computer a person's letter shows only a while after it was typed:
+/// the command for going back waits for that, or is taken out from behind it.
+/// What went in then was sent with the letter as one message.
+#[test]
+fn a_letter_that_shows_late_is_never_sent_with_the_command() {
+    // Before the Core has waited long enough for it to show, and after.
+    for late in ["0.2", "0.7"] {
+        let ms = agents();
+        let (id, mut client, _) = said(&ms, &["the second"]);
+        let said_before = std::fs::read_to_string(ms.dir.join("home/said")).unwrap();
+        let to = last_message(&mut client);
+        std::fs::write(ms.dir.join("home/draws-late"), late).unwrap();
+        ms.ok(&["write", &id, "h"]);
+        let answer = back(&mut client, &to).join("\n");
+        let went = answer.contains(r#""ok":true"#);
+        assert!(went || answer.contains("There is unsent text in the Terminal's own prompt."), "{late}: {answer}");
+        // The letter is there still, alone, and nothing was sent.
+        shows(&ms, &id, "❯ h");
+        assert_eq!(std::fs::read_to_string(ms.dir.join("home/said")).unwrap(), said_before, "{late}: {}", log(&ms));
+        assert_eq!(sessions(&ms).len(), usize::from(went), "{late}: {}", log(&ms));
+        // What a person types on goes to it, and as their own message.
+        std::fs::remove_file(ms.dir.join("home/draws-late")).unwrap();
+        ms.ok(&["write", &id, "ello"]);
+        shows(&ms, &id, "❯ hello");
+    }
 }
 
 /// A session Claude Code runs in the background is shown in the Terminal by

@@ -121,6 +121,8 @@ struct Terminal {
     ticked: u64,
     /// When the Terminal was last written to.
     written: Option<Instant>,
+    /// What was typed there last, and how soon that showed.
+    keyed: Option<gate::Keyed>,
     /// The output offset when a line was last written to the Terminal, after
     /// which a shell may work in another folder.
     line_at: Option<u64>,
@@ -2294,6 +2296,9 @@ impl Core {
             false
         };
         t.received += bytes.len() as u64;
+        if let Some(keyed) = &mut t.keyed {
+            keyed.drew(Instant::now());
+        }
         let events = t.screen.take_events();
         let records_changed = t.screen.records_version() != before;
         let cleared = t.screen.records_cleared() != before_cleared;
@@ -2846,6 +2851,7 @@ impl Core {
                 last_checkpoint: 0,
                 ticked: 0,
                 written: None,
+                keyed: None,
                 line_at: None,
                 typed: Typed::default(),
                 rest: sleep::Rest::default(),
@@ -3102,6 +3108,7 @@ impl Core {
                 last_checkpoint: 0,
                 ticked: t.received,
                 written: None,
+                keyed: None,
                 line_at: None,
                 typed: Typed::default(),
                 rest: sleep::Rest::default(),
@@ -3210,6 +3217,7 @@ fn rebuild(held: Held) -> Terminal {
         last_checkpoint: held.checkpoint.len() as u64,
         ticked: received,
         written: None,
+        keyed: None,
         line_at: None,
         typed: Typed::default(),
         rest: sleep::Rest::default(),

@@ -146,6 +146,8 @@ impl Alone {
                     self.at = Instant::now() + AGAIN;
                     Went::On
                 }
+                // Someone types on and on.
+                Wrote::Not if watch.taken() => Went::Not(open::unsent()),
                 other => Went::Not(unmet(other)),
             };
         }

@@ -720,7 +720,10 @@ impl Follow {
                     (Step::Lands, now + self.lands)
                 })
             }
-            Step::Pastes if now >= until => return self.fail("The Terminal did not take the message.", now),
+            Step::Pastes if now >= until => {
+                let empty = shown.draft.trim().is_empty();
+                return self.fail(if empty { "The Terminal did not take the message." } else { "There is unsent text in the Terminal's own prompt." }, now);
+            }
             _ => Ok((step, until)),
         };
         match result {
@@ -1226,7 +1229,8 @@ fn shows(draft: &str, words: &str, alone: bool) -> bool {
     // The prompt's first row holds the first line, or its start.
     let first = words.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
     let begins: String = squash(first).chars().take(40).collect();
-    draft.contains("[Pasted text #") || (!begins.is_empty() && squash(bare).starts_with(&begins))
+    let there = squash(bare);
+    there.starts_with("[Pasted text #") || (!begins.is_empty() && there.starts_with(&begins))
 }
 
 /// Whether `now` is what `was` told of a Terminal that still asks the same,
@@ -1280,6 +1284,8 @@ mod tests {
         assert!(shows("Run the shell command: sleep 12 && echo over and then some more words that wr", "Run the shell command: sleep 12 && echo over and then some more words that wrap", false));
         assert!(shows("[Pasted text #1 +60 lines]", "line 1\nline 2", false));
         assert!(!shows("half a thought", "from the window", false));
+        // Behind a letter of the person's that a busy computer showed late.
+        assert!(!shows("hfrom the window", "from the window", false) && !shows("h[Pasted text #1 +60 lines]", "line 1\nline 2", false));
         assert!(!shows("", "from the window", false));
         // A picture's path becomes a mark before the words; of pictures
         // alone, nothing else stands there.

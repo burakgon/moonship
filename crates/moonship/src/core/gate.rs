@@ -41,9 +41,45 @@ const CAUGHT_UP: Duration = Duration::from_millis(600);
 /// above those that look for what one shows.
 pub(super) const TIMER: usize = 1 << 41;
 
-/// Why a second connection cannot shut it, nor one while it is still being
-/// caught up with: it is asked again a moment later.
-const TAKEN: &str = "Something else is typed in the Terminal now.";
+/// How long what was typed has to show before nobody waits for that: a
+/// program may show nothing of it.
+const DRAWS: Duration = Duration::from_millis(500);
+
+/// What was typed into a Terminal last, and how soon its program drew after
+/// that. Whoever shuts the gate goes by the screen, and a busy computer shows
+/// a person's words late: a command went in behind them, and both were sent
+/// as one message.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Keyed {
+    at: Instant,
+    drew: Option<Duration>,
+}
+
+impl Keyed {
+    fn new(now: Instant) -> Keyed {
+        Keyed { at: now, drew: None }
+    }
+
+    /// Its program drew something at `now`.
+    pub(super) fn drew(&mut self, now: Instant) {
+        self.drew.get_or_insert(now.saturating_duration_since(self.at));
+    }
+
+    /// Whether the screen may still lack some of it at `now`. What is drawn
+    /// first after it may be of what came before, and it takes a program as
+    /// long once more.
+    fn unseen(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < self.drew.map_or(DRAWS, |drew| (drew * 2).min(DRAWS))
+    }
+}
+
+/// Whether `bytes` are keys, or a paste: a window writes where the mouse is,
+/// whether it is in front, and to Codex when a key is let go of, too, of
+/// which a program may show nothing.
+fn keys(bytes: &[u8]) -> bool {
+    let let_go = bytes.starts_with(b"\x1b[") && matches!(bytes, [.., b':', b'3', _]);
+    !let_go && ![&b"\x1b[<"[..], b"\x1b[M", b"\x1b[I", b"\x1b[O"].iter().any(|told| bytes.starts_with(told))
+}
 
 /// One Terminal's, from when it is shut until all that was kept went on, and
 /// a Return need not wait for that any more.
@@ -144,12 +180,13 @@ impl Core {
             return Reply::Failed { reason };
         }
         // The next Core knows of no gate: none is shut on the way to it.
-        if self.handoff.is_some() || !has && self.gates.get(&id).is_some_and(|gate| !gate.free()) {
-            return Reply::Failed { reason: TAKEN.into() };
+        let unseen = || self.terminals.get(&id).and_then(|t| t.keyed).is_some_and(|keyed| keyed.unseen(Instant::now()));
+        if self.handoff.is_some() || !has && (self.gates.get(&id).is_some_and(|gate| !gate.free()) || unseen()) {
+            return Reply::Failed { reason: wire::TAKEN.into() };
         }
         if !has {
             if self.kq.after(TIMER + id as usize, SIGN).is_err() {
-                return Reply::Failed { reason: TAKEN.into() };
+                return Reply::Failed { reason: wire::TAKEN.into() };
             }
             self.opened.remove(&(client, id));
             let went = self.gates.get(&id).and_then(|gate| gate.went);
@@ -169,12 +206,16 @@ impl Core {
         if let Some(reply) = self.typed_asleep(id, &bytes) {
             return reply;
         }
+        let alone = self.gates.get(&id).is_some_and(|gate| gate.by == Some(client));
         let bytes = match self.gates.get_mut(&id) {
             Some(gate) => gate.write(client, bytes, Instant::now()),
             None => Some(bytes),
         };
         if let Some(bytes) = bytes {
             self.pass_on(id, &bytes);
+            if !alone {
+                self.keyed(id, &bytes);
+            }
         }
         Reply::Done
     }
@@ -215,6 +256,14 @@ impl Core {
         }
         for bytes in next {
             self.pass_on(id, &bytes);
+            self.keyed(id, &bytes);
+        }
+    }
+
+    /// Someone typed `bytes` into Terminal `id`: they are to show.
+    fn keyed(&mut self, id: u32, bytes: &[u8]) {
+        if let Some(t) = self.terminals.get_mut(&id).filter(|_| keys(bytes)) {
+            t.keyed = Some(Keyed::new(Instant::now()));
         }
     }
 
@@ -429,5 +478,36 @@ mod tests {
         assert_eq!(gate.until, later + SIGN);
         gate.write(DRIVER, b"\x1b[B".to_vec(), start + Duration::from_secs(4));
         assert_eq!(gate.until, start + MOST);
+    }
+
+    /// Nobody shuts the gate before what was typed last shows. What is drawn
+    /// first after it may be of what came before: as long once more. A
+    /// program that shows nothing of it holds nobody up for long.
+    #[test]
+    fn what_was_typed_last_is_to_show_before_the_gate_is_shut() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut keyed = Keyed::new(start);
+        assert!(keyed.unseen(at(0)) && keyed.unseen(at(499)) && !keyed.unseen(at(500)));
+        keyed.drew(at(8));
+        assert!(keyed.unseen(at(15)) && !keyed.unseen(at(16)));
+        // What is drawn later says nothing new.
+        keyed.drew(at(300));
+        assert!(!keyed.unseen(at(301)));
+        // On a busy computer, never longer than for one that shows nothing.
+        let mut keyed = Keyed::new(start);
+        keyed.drew(at(120));
+        assert!(keyed.unseen(at(239)) && !keyed.unseen(at(240)));
+        let mut keyed = Keyed::new(start);
+        keyed.drew(at(400));
+        assert!(!keyed.unseen(at(500)));
+        // A window tells of the mouse, of being in front, and of a key that
+        // is let go of, too.
+        for bytes in ["a", "\r", "\x1b[A", "\x1b[97;1:1u", "\x1b[200~at 12:30\x1b[201~", "at 12:30", "\x1b"] {
+            assert!(keys(bytes.as_bytes()), "{bytes:?}");
+        }
+        for bytes in ["\x1b[<35;10;4M", "\x1b[M !!", "\x1b[I", "\x1b[O", "\x1b[97;1:3u", "\x1b[1;1:3A"] {
+            assert!(!keys(bytes.as_bytes()), "{bytes:?}");
+        }
     }
 }

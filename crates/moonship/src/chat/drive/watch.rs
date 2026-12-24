@@ -145,6 +145,8 @@ pub struct Watch {
     core: Option<UnixStream>,
     /// This connection has the Terminal's gate shut.
     shut: bool,
+    /// Something else was typed there as it asked for that last.
+    taken: bool,
     /// What the Core told of the agent as it was asleep: its follower hears
     /// none of it, and gives the watch away for it ([`Watch::slept`]).
     slept: Option<Told>,
@@ -203,7 +205,7 @@ impl Watch {
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, shut: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false, stays: false }
+        Watch { terminal, core, shut: false, taken: false, slept: None, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false, stays: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -325,6 +327,7 @@ impl Watch {
                 if reason == crate::wire::OPENED {
                     self.shut = false;
                 }
+                self.taken = reason == crate::wire::TAKEN;
                 Wrote::Not
             }
             Ok(_) => Wrote::Yes,
@@ -379,12 +382,19 @@ impl Watch {
             Ok(pid) => pid,
             Err(wrote) => return wrote,
         };
+        self.taken = false;
         let wrote = self.told(&Request::Gate { id: self.terminal, pid, shut: true });
         self.shut = wrote == Some(Wrote::Yes);
         wrote.unwrap_or_else(|| match self.front(there) {
             Wrote::Yes => Wrote::Older,
             other => other,
         })
+    }
+
+    /// Whether the gate could not be shut last since something else is typed
+    /// there.
+    pub fn taken(&self) -> bool {
+        self.taken
     }
 
     /// Opens the gate again: what was kept goes on, in its order. Nothing to

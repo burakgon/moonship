@@ -734,7 +734,8 @@ impl Follow {
                 }
             }
             Step::Pastes => {
-                if draft.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+                let words = self.out[0].words.as_str();
+                if draft.as_deref().is_some_and(|draft| !draft.trim().is_empty() && !behind(draft, words)) {
                     // Return as a write of its own, once the paste is in.
                     match self.write(b"\r") {
                         Ok(()) => {
@@ -753,7 +754,8 @@ impl Follow {
                 } else if now >= until {
                     let out = self.out.pop_front();
                     if let Some(out) = out {
-                        self.failed(out, "The Terminal did not take the message.");
+                        let empty = draft.is_none_or(|draft| draft.trim().is_empty());
+                        self.failed(out, if empty { "The Terminal did not take the message." } else { "There is unsent text in the Terminal's own prompt." });
                     }
                     self.next_at(now);
                 } else {
@@ -884,6 +886,18 @@ fn typed<'a>(text: &str, files: impl IntoIterator<Item = &'a J>) -> String {
 /// Words as they compare, whatever their spaces and line ends.
 fn squash(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `words` went into the prompt behind what a person typed right
+/// before, which a busy computer showed only then: together they would be
+/// one message. `draft` begins with other letters than they do. A long paste
+/// has a mark there in its place, and of many rows Pi may show the last ones
+/// alone.
+fn behind(draft: &str, words: &str) -> bool {
+    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (there, words) = (letters(draft), letters(words));
+    let begins: String = words.chars().take(12).collect();
+    !there.starts_with(&begins) && !words.contains(&there) && !draft.trim_start().starts_with("[paste #")
 }
 
 /// What Pi's prompt holds, as its screen shows it: the rows between the
@@ -1213,7 +1227,7 @@ mod tests {
 mod line {
     use super::super::super::{Driver, Event};
     use super::super::super::watch::{Told, Watch};
-    use super::{Follow, Line, Out, Step};
+    use super::{Follow, Line, Out, Step, behind};
     use crate::wire::{Reply, Request};
     use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
@@ -1271,6 +1285,29 @@ mod line {
         follow.woke(&mut watch, &Told { pid: 4343, status: "idle".into(), ..told() }).unwrap();
         assert_eq!((follow.told.pid, follow.told.status.as_str()), (4343, "idle"));
         assert!(watch.hear(start + Duration::from_secs(1)).is_none());
+    }
+
+    /// A message goes out only where nothing of the person's stands before
+    /// it. How Pi shows one is no reason to hold it: a mark for a long one,
+    /// the last rows of many, other spaces, a sign it leaves out.
+    #[test]
+    fn a_message_behind_letters_that_showed_late_is_told_from_one_that_stands_alone() {
+        let long = (1..40).map(|n| format!("line {n} of it")).collect::<Vec<_>>().join("\n");
+        for (draft, words) in [
+            ("fix the tests", "fix the tests"),
+            ("  fix the\n  tests and the docs", "fix the tests\tand the docs"),
+            ("[paste #1 +39 lines]", long.as_str()),
+            ("[paste #12 1400 chars]", long.as_str()),
+            ("line 37 of it\nline 38 of it\nline 39 of it", long.as_str()),
+            ("🚀 ship it", "🚀\u{fe0f} ship it"),
+            ("Şu dosyayı oku", "Şu dosyayı oku"),
+            ("!?", "!?"),
+        ] {
+            assert!(!behind(draft, words), "{draft}");
+        }
+        for (draft, words) in [("hfix the tests", "fix the tests"), ("fix the fix the tests", "fix the tests"), ("half a thoughtls", "ls"), ("b1[paste #1 +39 lines]", long.as_str())] {
+            assert!(behind(draft, words), "{draft}");
+        }
     }
 
     /// Its file does not say that a turn ends, and it may fall asleep before

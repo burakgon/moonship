@@ -315,7 +315,6 @@ fn pictures_of_the_chat_of_a_sleeper() {
     app.click(wake);
     see(&mut app, " asks something in the Terminal.");
     both(&mut app, "asks");
-    std::fs::remove_file(host.0.join("asks")).unwrap();
     host.ok(&["write", &id, "\r"]);
     until(|| !app.scene().contains("\ntalk-note asleep "));
     hold(&host);

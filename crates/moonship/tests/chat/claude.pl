@@ -705,7 +705,8 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($key eq "\x01") { $before = 1; $draw->(); next }
         $before = 0;
         if ($key eq "\x15") { $typed = ''; $draw->(); next }
-        if ($key !~ /[\r\n]/) { $typed .= $key; $draw->(); next }
+        # As on a busy computer: a letter shows that long after it was typed.
+        if ($key !~ /[\r\n]/) { $typed .= $key; if (open my $from, '<', "$ENV{HOME}/draws-late") { select undef, undef, undef, <$from> } $draw->(); next }
         # Told `deaf`, one Return does nothing: the words stay.
         if ($deaf) { $deaf = 0; next }
         my $line = defined $pasted ? $typed =~ s/\[Pasted text #\d+ \+\d+ lines\]/$pasted/r : $typed;

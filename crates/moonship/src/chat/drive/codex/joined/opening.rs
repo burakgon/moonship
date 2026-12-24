@@ -26,6 +26,8 @@ const SOONER: Duration = Duration::from_millis(500);
 /// How long the words of a command may stand in the prompt once they went
 /// in: Codex takes them at once, or leaves them there.
 const TAKES: Duration = Duration::from_millis(600);
+/// How long a command has to show in the prompt, on a busy computer.
+const SHOWS: Duration = Duration::from_secs(1);
 /// How often the Core is asked whether the Terminal shows it.
 const LOOKS: Duration = Duration::from_millis(100);
 /// How long the Core may tell of the conversation before, or of none: it
@@ -150,42 +152,84 @@ pub fn field_begins(screen: &Screen) -> Option<usize> {
     Some(at.checked_sub(1).filter(|&over| prompt::rule(screen, over) || colored(over)).unwrap_or(at))
 }
 
-/// Whether `words` stand in the prompt, and nothing else.
-fn holds(screen: &Screen, words: &str) -> bool {
-    let plain = |text: &str| text.split_whitespace().collect::<String>();
-    begins(screen).is_some_and(|first| plain(&(first..=screen.cursor().row).map(|at| prompt::row(screen, at, 2).1).collect::<String>()) == plain(words))
+/// `text` without its spaces: a row that is full breaks a line anywhere.
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect()
 }
 
-/// A command of Codex's on its way into its prompt.
+/// What is written in the prompt the cursor stands in, up to the cursor.
+fn written(screen: &Screen) -> Option<String> {
+    begins(screen).map(|first| plain(&(first..=screen.cursor().row).map(|at| prompt::row(screen, at, 2).1).collect::<String>()))
+}
+
+/// Whether `words` stand in the prompt, and nothing else.
+fn holds(screen: &Screen, words: &str) -> bool {
+    written(screen).is_some_and(|there| there == plain(words))
+}
+
+/// A command of Codex's on its way into its prompt. Its Return goes in once
+/// it stands there alone: a busy computer shows what a person typed right
+/// before the gate was shut later than the look that found nothing, and the
+/// command would be sent with their words as one message.
 #[derive(Debug)]
 struct Command {
     words: String,
-    typed: Option<Instant>,
-    /// It was left in the prompt, and is taken out of it again.
-    out: bool,
+    at: At,
     /// For a copy: how often the screen said of one that it is, before.
     forks: Option<usize>,
+}
+
+/// How far it is, and since when.
+#[derive(Debug, Clone, Copy)]
+enum At {
+    Looks,
+    /// It went in, and is to show.
+    Shows(Instant),
+    /// It is taken out again, from behind a person's words.
+    Behind,
+    /// Its Return went in.
+    Went(Instant),
+    /// It was left in the prompt, and is taken out of it again.
+    Left,
 }
 
 impl Errand for Command {
     fn next(&mut self, screen: &Screen) -> Next {
         let forks = || screen.rows().iter().filter(|row| row.contains(FORKED)).count();
-        let Some(typed) = self.typed else {
-            if let Some(why) = stands(screen).refusal() {
-                return Next::Later(why);
+        let typed = match self.at {
+            At::Looks => {
+                if let Some(why) = stands(screen).refusal() {
+                    return Next::Later(why);
+                }
+                self.at = At::Shows(Instant::now());
+                self.forks = self.forks.map(|_| forks());
+                return Next::Type(format!("\x1b[200~{}\x1b[201~", self.words).into_bytes());
             }
-            self.typed = Some(Instant::now());
-            self.forks = self.forks.map(|_| forks());
-            return Next::Type(format!("\x1b[200~{}\x1b[201~\r", self.words).into_bytes());
+            At::Shows(since) => {
+                let words = plain(&self.words);
+                match written(screen) {
+                    Some(there) if there == words => {}
+                    Some(there) if there.ends_with(&words) => {
+                        self.at = At::Behind;
+                        return Next::Type(vec![0x7f; self.words.chars().count()]);
+                    }
+                    _ if since.elapsed() < SHOWS => return Next::Wait,
+                    // Nothing of it shows, and nothing else does.
+                    Some(there) if there.is_empty() => {}
+                    _ => return Next::Never(open::asks()),
+                }
+                self.at = At::Went(Instant::now());
+                return Next::Type(b"\r".to_vec());
+            }
+            At::Behind => return Next::Never(open::unsent()),
+            At::Went(typed) => typed,
+            At::Left => return if holds(screen, &self.words) { Next::Wait } else { Next::Never(open::works()) },
         };
-        if self.out {
-            return if holds(screen, &self.words) { Next::Wait } else { Next::Never(open::works()) };
-        }
         // Under an answer that runs Codex refuses it and leaves its words
         // there, where what is typed next would be joined to them. Ctrl+C
         // takes them out; on an empty prompt it would end Codex.
         if typed.elapsed() >= TAKES && holds(screen, &self.words) {
-            self.out = true;
+            self.at = At::Left;
             return Next::Type(vec![3]);
         }
         if self.forks.is_some_and(|before| forks() > before) && stands(screen) == Stands::Empty {
@@ -381,7 +425,7 @@ impl Joined {
         let pid = *pid;
         if !shows.went && shows.alone.is_none() {
             let words = shows.session.as_ref().map_or_else(|| "/clear".to_owned(), |session| format!("/resume {session}"));
-            shows.alone = Some(Alone::new(Box::new(Command { words, typed: None, out: false, forks: shows.copy.then_some(0) }), now));
+            shows.alone = Some(Alone::new(Box::new(Command { words, at: At::Looks, forks: shows.copy.then_some(0) }), now));
         }
         if let Some(mut alone) = shows.alone.take() {
             // Begun or asked meanwhile, by whoever else is on it.

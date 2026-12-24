@@ -85,6 +85,11 @@ pub const ELSEWHERE: &str = "The Terminal shows something else now.";
 /// type.
 pub const OPENED: &str = "The gate of the Terminal is open again.";
 
+/// Why nobody can shut the gate of a Terminal right now: another has it shut,
+/// what was kept by it still goes on, or what was typed last does not show
+/// yet. It is asked again a moment later.
+pub const TAKEN: &str = "Something else is typed in the Terminal now.";
+
 /// Why words for `agent`, a title such as Claude Code, are not typed in
 /// Terminal `id`: it is stopped, as Ctrl-Z stops it, or another program has
 /// the Terminal in front.
