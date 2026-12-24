@@ -3,6 +3,7 @@
 //! interface, Claude does not ask, and a folder's settings, hooks and
 //! servers can run commands.
 use super::claude::{log, quiet, STAND_IN};
+use super::several::{example, members};
 use super::*;
 
 fn untrusted() -> Moonship {
@@ -331,6 +332,8 @@ fn one_card_asks_for_every_folder_not_trusted() {
     assert!(both.contains(&format!(r#""trust":true,"what":"{web}, {server}","#)) && both.contains(&format!(r#""folders":["{web}","{server}"]"#)), "{both}");
     assert!(both.contains("Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking."), "{both}");
     assert!(both.contains(r#"{"id":"trust","name":"Trust and Go On","main":true}"#) && both.contains(r#"{"id":"deny","name":"Don’t Trust","no":true}"#), "{both}");
+    // In the form of the example the viewers' tests read.
+    assert_eq!(members(&both), members(example("trust")), "{both}");
     // The no starts nothing, keeps nothing and says for which.
     let answer = |card: &str, choice: &str| format!(r#"{{"do":"answer","ask":"{}","choice":"{choice}"}}"#, field(card, "id").unwrap());
     let said = client.ask_lines(&answer(&both, "deny")).join("\n");

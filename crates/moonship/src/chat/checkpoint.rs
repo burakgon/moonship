@@ -1218,10 +1218,17 @@ impl Repo {
     /// a file left out of either, or one Git ignores now or once taken back,
     /// stays as the person has it. HEAD, the index and every branch stay as
     /// they are.
+    #[cfg(test)]
     pub fn restore(&self, conversation: &str, to: &str, what: &str) -> Result<Restored, String> {
+        Ok(self.go(self.restoring(conversation, to, what)?))
+    }
+
+    /// The same up to where the first file changes, which [`Repo::go`] does:
+    /// so that several repositories go back, or none.
+    pub fn restoring(&self, conversation: &str, to: &str, what: &str) -> Result<Going, String> {
         let record = self.record(conversation, to).filter(|_| self.has(to)).ok_or(LOST)?;
         let before = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was taken back ({why})."))?;
-        self.lay(to, &record, before, None, true)
+        self.ready(to, &record, before, None, true)
     }
 
     /// Undoes a going back that took the files from `back` (as they were
@@ -1229,6 +1236,11 @@ impl Repo {
     /// where it is still as the going back left it. One changed since stays
     /// as it is, and is named (`changed_since`).
     pub fn undo(&self, conversation: &str, back: &str, to: &str, what: &str) -> Result<Restored, String> {
+        Ok(self.go(self.undoing(conversation, back, to, what)?))
+    }
+
+    /// The same up to where the first file changes.
+    pub fn undoing(&self, conversation: &str, back: &str, to: &str, what: &str) -> Result<Going, String> {
         let record = self.record(conversation, back).filter(|_| self.has(back) && self.has(to)).ok_or("The files of before the going back are no longer kept.")?;
         let now = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was undone ({why})."))?;
         let changed = self.names(back, to)?;
@@ -1236,10 +1248,10 @@ impl Repo {
         let since = self.names(to, &now.tree)?;
         let wanted: HashSet<String> = changed.intersection(&not_back).cloned().collect();
         let only: HashSet<String> = wanted.difference(&since).cloned().collect();
-        let mut restored = self.lay(back, &record, now, Some(&only), true)?;
-        restored.changed_since = wanted.intersection(&since).cloned().collect();
-        restored.changed_since.sort();
-        Ok(restored)
+        let mut going = self.ready(back, &record, now, Some(&only), true)?;
+        going.restored.changed_since = wanted.intersection(&since).cloned().collect();
+        going.restored.changed_since.sort();
+        Ok(going)
     }
 
     /// The paths of the scope that differ between trees `a` and `b`.
@@ -1351,22 +1363,27 @@ impl Repo {
 
     /// Writes tree `to` over the work tree, whose files are as `before`
     /// keeps them; with `only`, no other paths than those. Only the scope's
-    /// files are touched. Everything is read from Git first: where Git
-    /// fails, nothing has changed. Then what goes is removed and what comes
-    /// is written, each file on its own, byte for byte as kept: one that
-    /// cannot be stays as it was and is named, and the files as they were
-    /// are kept in `before` for an undo all the same. A file either the
+    /// files are touched. Everything is read from Git first (`ready`): where
+    /// Git fails, nothing has changed. Then what goes is removed and what
+    /// comes is written (`go`), each file on its own, byte for byte as kept:
+    /// one that cannot be stays as it was and is named, and the files as they
+    /// were are kept in `before` for an undo all the same. A file either the
     /// ignore rules of `to` or those of now ignore is never removed, and the
     /// `.gitignore` files of `to` are written first. With `guard`, a file
     /// changed since `before` was taken stays as it is.
     fn lay(&self, to: &str, record: &Record, before: Taken, only: Option<&HashSet<String>>, guard: bool) -> Result<Restored, String> {
+        Ok(self.go(self.ready(to, record, before, only, guard)?))
+    }
+
+    /// What `lay` does before the first file changes.
+    fn ready(&self, to: &str, record: &Record, before: Taken, only: Option<&HashSet<String>>, guard: bool) -> Result<Going, String> {
         let mut restored = Restored { before: before.clone(), new_left: before.new_left || record.unsure, ..Restored::default() };
         // What either end left out is in neither tree, and stays as it is.
         let left: HashSet<&str> = before.left.iter().chain(&record.left).map(String::as_str).filter(|p| self.holds(p) && only.is_none_or(|only| only.contains(*p))).collect();
         restored.left_out = left.iter().map(|p| (*p).to_owned()).collect();
         restored.left_out.sort();
         if before.tree == to {
-            return Ok(restored);
+            return Ok(Going { restored, ..Going::default() });
         }
         let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--raw", to, &before.tree, "--", &self.spec()], &[], None)?;
         // Each change: its status, whether either end holds a repository of
@@ -1488,8 +1505,17 @@ impl Repo {
         let ignored_then = self.ignored_in(to, &remove)?;
         let (remove, ignored): (Vec<String>, Vec<String>) = remove.into_iter().partition(|p| !ignored_now.contains(p) && !ignored_then.contains(p));
         restored.kept_as_they_are.extend(ignored);
-        // From here on files change. Nothing fails as a whole any more.
-        let seen = if guard { Some(self.seen.borrow().clone()) } else { None };
+        let seen = guard.then(|| self.seen.borrow().clone());
+        // A repository's folder whose files were let be, once.
+        restored.kept_as_they_are.extend(untouched.into_iter().filter(|folder| !restored.left_out.contains(folder)));
+        restored.gone = gone;
+        Ok(Going { restored, remove, staged, aside: Some(aside), seen, dirs })
+    }
+
+    /// Changes the files, each on its own. Nothing fails as a whole any more.
+    pub fn go(&self, going: Going) -> Restored {
+        let Going { mut restored, remove, staged, aside, seen, mut dirs } = going;
+        let Some(aside) = aside else { return restored };
         let rules = |p: &str| p == ".gitignore" || p.ends_with("/.gitignore");
         // The ignore rules of `to` first: its .gitignore files written, and
         // those it does not have removed.
@@ -1510,14 +1536,10 @@ impl Repo {
                 self.place(path, *fresh, entry, &aside.0.join(n.to_string()), seen.as_ref(), &mut dirs, &mut restored);
             }
         }
-        restored.gone = gone;
-        // A repository's folder whose files were let be, once.
-        let named: HashSet<String> = restored.left_out.iter().cloned().collect();
-        restored.kept_as_they_are.extend(untouched.into_iter().filter(|folder| !named.contains(folder)));
         restored.kept_as_they_are.sort();
         restored.kept_as_they_are.dedup();
         restored.failed.sort();
-        Ok(restored)
+        restored
     }
 
     /// Reads the blob of each of `staged` into a file of `aside` named by
@@ -1730,6 +1752,23 @@ impl Repo {
         std::fs::create_dir_all(&inside).map_err(|e| format!("The conversation's folder could not be made there ({e})."))?;
         Ok(inside)
     }
+}
+
+/// Files about to be taken back ([`Repo::go`]): all that Git is asked was
+/// asked, the bytes of each lie beside, and nothing changed yet. One that is
+/// let go of leaves everything as it is.
+#[derive(Debug, Default)]
+pub struct Going {
+    /// What is known of it already.
+    restored: Restored,
+    remove: Vec<String>,
+    /// Paths to write, each with whether nothing stood there just before.
+    staged: Vec<(String, bool, Entry)>,
+    /// Holds the bytes of each of them; none where nothing is to change.
+    aside: Option<Aside>,
+    /// Each file as it was kept just before, where one changed since stays.
+    seen: Option<HashMap<String, Stamp>>,
+    dirs: Dirs,
 }
 
 /// What a tree holds at a path.
@@ -1973,7 +2012,7 @@ fn index_stat(text: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
 /// Which folders of the work tree are folders, not links nor files: a path
 /// below a link is not the repository's (Git says so too), and nothing is
 /// written or removed through one. With when each last changed.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Dirs(HashMap<PathBuf, Option<(i64, i64)>>);
 
 /// When something was last made or removed in the folder `meta` is of, or
@@ -2139,6 +2178,7 @@ fn sweep(git_dir: &Path) {
 /// A folder of Moonship's own for a while, removed with all it holds. Its
 /// lock is held as long as it is: a sweep removes only one whose lock it
 /// can take, never one in use however old it looks.
+#[derive(Debug)]
 struct Aside(PathBuf, #[allow(dead_code)] std::fs::File);
 
 impl Aside {

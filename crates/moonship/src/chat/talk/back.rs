@@ -6,7 +6,10 @@
 //! makes the going back final, and the files as they were are a checkpoint.
 
 use super::*;
+use crate::chat::checkpoint::Restored;
 use crate::chat::drive::open::{self, Refusal};
+use crate::chat::several::{Backs, Place, named};
+use crate::chat::turns::{Way, sentence};
 
 /// What a turn's checkpoints are told by in its item, and what a driver's
 /// own `set` of the item must not take away.
@@ -28,30 +31,38 @@ pub enum Mark {
     Ended { turn: String, checkpoint: J, began: f64 },
 }
 
+/// How a repository's files go back: to which checkpoint, or why that is not
+/// known.
+type Goes = (Option<Place>, Result<String, String>);
+/// Repositories whose files stay as they are, each with why where it was
+/// asked for too.
+pub type Stay = Vec<(Place, Option<String>)>;
+
 /// What taking the files back did, for the conversation to tell.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Files {
-    /// The checkpoint the files were kept in just before: what an undo
-    /// brings back.
-    pub before: String,
-    /// The checkpoint they were taken back to.
-    pub to: String,
-    /// Those that stayed as they are.
-    pub stayed: Vec<String>,
-    /// Those that could not be written or removed, and stay as they were.
-    pub failed: Vec<String>,
-    /// New files were too many or too large in all to keep: they stay as
-    /// they are.
-    pub new_left: bool,
-    /// Files a checkpoint left out (over 10 MB, unreadable, not a regular
-    /// file): they stay as they are.
-    pub left_out: Vec<String>,
-    /// Files the checkpoint of then did not hold, which may be some it left
-    /// out without naming them: they stay as they are.
-    pub unnamed: Vec<String>,
-    /// Repositories inside at that checkpoint that are no longer there:
-    /// files made since stayed as they are, as some may be theirs.
-    pub gone: Vec<String>,
+    /// In each repository they were taken back in: the checkpoint they were
+    /// kept in just before, which an undo brings back, the one they were
+    /// taken to, and what stayed as it is.
+    pub backs: Backs,
+    pub stay: Stay,
+    /// Whether the first of `backs` is the first of the conversation's.
+    pub first: bool,
+}
+
+impl Files {
+    /// What the project's one repository had taken back, or the first.
+    pub fn trees(&self) -> Option<(String, String)> {
+        let (_, one) = self.backs.0.first()?;
+        Some((one.before.tree.clone(), one.to.clone().unwrap_or_default()))
+    }
+
+    /// As another program kept it that went back in the project's one
+    /// repository, from checkpoint `before` to `to`.
+    pub fn kept(before: &str, to: &str) -> Files {
+        let taken = crate::chat::checkpoint::Taken { tree: before.to_owned(), ..Default::default() };
+        Files { backs: Backs(vec![(None, Restored { before: taken, to: Some(to.to_owned()), ..Restored::default() })]), stay: Vec::new(), first: true }
+    }
 }
 
 /// What a note says where new files were left out of a checkpoint.
@@ -64,13 +75,38 @@ pub struct Back {
     pub message: J,
     /// The turn it began, if it began one.
     pub turn: Option<String>,
-    /// The checkpoint of that turn: what the files go back to.
+    /// The checkpoint of that turn: what the files of the first repository go
+    /// back to.
     pub before: Option<String>,
+    /// What the files of each repository go back to, the first first: as the
+    /// first of the turns that go began, among those it is told in; or why
+    /// that is not known.
+    pub ways: Vec<Goes>,
     /// The turn before it, if one was.
     pub previous: Option<String>,
     /// It and all that came after it.
     pub gone: Vec<String>,
 }
+
+impl Back {
+    /// How the files go back with it: in `all` repositories in which that is
+    /// known, or in the first alone, as whoever tells a person of no other
+    /// asks. And those that stay as they are.
+    pub fn files(&self, all: bool) -> Result<(Vec<Way>, Stay), String> {
+        let (mut ways, mut stay) = (Vec::new(), Vec::new());
+        for (n, (place, to)) in self.ways.iter().enumerate() {
+            match (to, place) {
+                (Ok(to), place) if all || n == 0 => ways.push(Way { place: place.clone(), to: to.clone(), from: None }),
+                (to, Some(place)) => stay.push((place.clone(), to.as_ref().err().filter(|_| all).cloned())),
+                (_, None) => {}
+            }
+        }
+        if ways.is_empty() { Err(NO_FILES.into()) } else { Ok((ways, stay)) }
+    }
+}
+
+/// Why no files go back with a turn.
+pub const NO_FILES: &str = "This turn has no checkpoint of its files.";
 
 impl Talk {
     /// Turns that began or ended since the last call.
@@ -100,6 +136,7 @@ impl Talk {
     /// turn's item, `checkpoint` merged with what it said before.
     pub fn checkpointed(&mut self, turn: &str, checkpoint: J, counts: Option<(u64, u64, u64)>) {
         let Some(mut item) = self.item(turn).filter(|i| i.str("kind") == Some("turn")) else { return };
+        self.outside_git = false;
         let mut merged = item.get(CHECKPOINT).cloned().filter(|c| matches!(c, J::Obj(_))).unwrap_or_else(J::obj);
         for (key, value) in checkpoint.members() {
             merged.set(key, value.clone());
@@ -163,7 +200,34 @@ impl Talk {
         let turn = self.entries.iter().find(|e| e.at > at && e.kind == "turn").map(|e| e.id.clone());
         let before = turn.as_deref().and_then(|turn| self.item(turn)).and_then(|turn| turn.get(CHECKPOINT)?.str("before").map(str::to_owned));
         let previous = self.entries.iter().rev().find(|e| e.at < at && e.at >= self.since && e.kind == "turn").map(|e| e.id.clone());
-        Ok(Back { message, turn, before, previous, gone })
+        let ways = self.ways_back(&gone);
+        Ok(Back { message, turn, before, ways, previous, gone })
+    }
+
+    /// What the files of each repository go back to as the turns among `gone`
+    /// go: to the first of them that has it. One that joined the project since
+    /// goes back to where it did.
+    fn ways_back(&self, gone: &[String]) -> Vec<Goes> {
+        let folder = std::path::Path::new(self.head.str("folder").unwrap_or_default());
+        // Each by its folder: none of the one the conversation is in, which
+        // no name was told of while the project had it alone.
+        let mut ways: Vec<(Option<std::path::PathBuf>, Goes)> = Vec::new();
+        let turns = gone.iter().filter_map(|id| self.ids.get(id).map(|&k| &self.entries[k])).filter(|entry| entry.kind == "turn");
+        for (id, turn) in turns.filter_map(|entry| Some((entry.id.as_str(), self.item(&entry.id)?))) {
+            let checkpoint = turn.get(CHECKPOINT).cloned().unwrap_or_default();
+            for (n, told) in std::iter::once(&checkpoint).chain(checkpoint.arr("others")).enumerate() {
+                let place = Place::of(told);
+                let of = place.as_ref().map(|place| place.folder.clone()).filter(|top| n > 0 || !folder.starts_with(top));
+                if let Some((_, (known, _))) = ways.iter_mut().find(|(known, _)| *known == of) {
+                    *known = known.take().or(place);
+                    continue;
+                }
+                let note = || self.item(&format!("unrecorded-{id}")).filter(|_| n == 0)?.str("why").map(str::to_owned);
+                let to = told.str("before").map(str::to_owned).ok_or_else(|| told.str("why").map(str::to_owned).or_else(note).unwrap_or_else(|| NO_FILES.to_owned()));
+                ways.push((of, (place, to)));
+            }
+        }
+        ways.into_iter().map(|(_, goes)| goes).collect()
     }
 
     /// Goes back to before the message of `back`: it and all that came
@@ -210,11 +274,36 @@ impl Talk {
         let undo = J::obj().with("id", "undo").with("name", "Undo");
         self.put(J::obj().with("id", note.as_str()).with("kind", "note").with("tone", "plain").with("text", went_text(message, files)).with("action", undo));
         let mut record = J::obj().with("message", message.str("id").unwrap_or_default()).with("note", note);
-        if let Some(files) = files {
-            record.set("files", files.before.as_str());
-            record.set("to", files.to.as_str());
+        let mut others = Vec::new();
+        for (n, (place, one)) in files.iter().flat_map(|files| &files.backs.0).enumerate() {
+            let mut told = place.as_ref().map_or_else(J::obj, Place::json).with("files", one.before.tree.as_str());
+            if let Some(to) = &one.to {
+                told.set("to", to.as_str());
+            }
+            if n > 0 || files.is_some_and(|files| !files.first) {
+                others.push(told);
+                continue;
+            }
+            for (key, value) in told.members() {
+                record.set(key, value.clone());
+            }
+        }
+        if !others.is_empty() {
+            record.set("others", J::Arr(others));
         }
         record
+    }
+
+    /// How the files come back that the going back which waits took: in each
+    /// repository it took them back in. None where it left them as they were.
+    pub fn ways_again(&self) -> Result<Vec<Way>, String> {
+        const NO_WAY: &str = "The files of this going back cannot be undone: go back from the message again instead.";
+        let record = self.rewound().cloned().unwrap_or_default();
+        let way = |told: &J| {
+            let to = told.str("files")?.to_owned();
+            Some(told.str("to").map(|from| Way { place: Place::of(told), to, from: Some(from.to_owned()) }).ok_or_else(|| NO_WAY.to_owned()))
+        };
+        std::iter::once(&record).chain(record.arr("others")).filter_map(way).collect()
     }
 
     /// The going back that waits for the next message, if one does: its
@@ -227,7 +316,7 @@ impl Talk {
     /// goes on where it was, and the note goes. The files are the host's
     /// to bring back first; `files` is what that did: a note names those
     /// it left as they are.
-    pub fn undo_back(&mut self, driver: &mut dyn Driver, files: Option<&crate::chat::checkpoint::Restored>) -> Result<(), String> {
+    pub fn undo_back(&mut self, driver: &mut dyn Driver, files: Option<&Restored>) -> Result<(), String> {
         let record = self.rewound().cloned().ok_or("There is nothing to undo: a message went since.")?;
         if self.running.is_some() || driver.busy() {
             return Err("It works now: stop it first.".into());
@@ -263,7 +352,7 @@ impl Talk {
     }
 
     /// Says what an undo left of the files as it is, if it left any.
-    pub(super) fn undone(&mut self, files: Option<&crate::chat::checkpoint::Restored>) {
+    pub(super) fn undone(&mut self, files: Option<&Restored>) {
         let Some(files) = files else { return };
         let since = &files.changed_since;
         let other: Vec<String> = files.kept_as_they_are.iter().chain(&files.failed).filter(|p| !since.contains(p)).cloned().collect();
@@ -284,49 +373,65 @@ impl Talk {
         }
     }
 
-    /// Says, after turn `turn`, that its new files were not kept: going
-    /// back leaves them as they are.
-    pub fn unkept(&mut self, turn: &str) {
-        let id = format!("unkept-{turn}");
+    /// The id of the note that says `what` of turn `turn` in the repository
+    /// `place`: of the first without its name, as in a project with one.
+    fn note_of(&self, what: &str, turn: &str, place: Option<&Place>) -> String {
+        let first = || self.item(turn).and_then(|turn| Place::of(turn.get(CHECKPOINT)?));
+        match place.filter(|place| first().is_none_or(|first| first.folder != place.folder)) {
+            Some(place) => format!("{what}-{turn}-{}", place.key()),
+            None => format!("{what}-{turn}"),
+        }
+    }
+
+    /// Says, after turn `turn`, that its new files were not kept, in the
+    /// repository `place` where there are several: going back leaves them as
+    /// they are.
+    pub fn unkept(&mut self, turn: &str, place: Option<&Place>) {
+        let id = self.note_of("unkept", turn, place);
         if self.ids.contains_key(&id) {
             return;
         }
-        let text = format!("New files of this turn were not kept: {NEW_LEFT}. Taking its files back leaves new files as they are.");
+        let (within, there) = place.map_or_else(Default::default, |place| (format!(" in {}", place.name), " there"));
+        let text = format!("New files of this turn{within} were not kept: {NEW_LEFT}. Taking its files back leaves new files{there} as they are.");
         self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
     }
 
     /// Says once, after turn `turn`, that a checkpoint of its beginning, or
-    /// of its `end`, could not be made, and `why`.
-    pub fn unrecorded(&mut self, turn: &str, why: &str, end: bool) {
-        let id = format!("unrecorded-{turn}");
+    /// of its `end`, could not be made, and `why`: in the repository `place`,
+    /// or in any.
+    pub fn unrecorded(&mut self, turn: &str, place: Option<&Place>, why: &str, end: bool) {
+        let id = self.note_of("unrecorded", turn, place);
         if self.ids.contains_key(&id) {
             return;
         }
-        let why = why.trim();
-        let stop = if why.ends_with(['.', '!', '?']) { "" } else { "." };
-        let text = if end {
-            format!("The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: {why}{stop}")
-        } else {
-            format!("This turn could not be recorded, so it cannot be taken back: {why}{stop}")
+        let why = place.map_or_else(|| sentence(why), |place| place.why(&sentence(why)));
+        let text = match (place, end) {
+            (None, true) => format!("The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: {why}"),
+            (None, false) => format!("This turn could not be recorded, so it cannot be taken back: {why}"),
+            (Some(place), true) => format!("The end of this turn could not be recorded in {}, so its changes there cannot be shown: {why}", place.name),
+            (Some(place), false) => format!("This turn could not be recorded in {}, so its files there cannot be taken back: {why}", place.name),
         };
         // In its own turn, also where the next one runs by now; why its
         // beginning was not, for the question before going back (0.29).
         let mut note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text);
         if !end {
-            note.set("why", format!("{why}{stop}"));
+            note.set("why", why);
         }
         self.put(note);
     }
 
     /// Says once that this conversation's turns cannot be taken back with
-    /// their files, and why.
-    pub fn checkpoints_off(&mut self, why: &str) {
-        const NOTE: &str = "checkpoints-off";
-        if self.ids.contains_key(NOTE) {
+    /// their files, in the repository `place` or in any, and why.
+    pub fn checkpoints_off(&mut self, place: Option<&Place>, why: &str) {
+        let id = place.map_or_else(|| "checkpoints-off".to_owned(), |place| format!("checkpoints-off-{}", place.key()));
+        if self.ids.contains_key(&id) {
             return;
         }
-        let text = format!("Turns here cannot be taken back with their files. {why}");
-        self.put(J::obj().with("id", NOTE).with("kind", "note").with("tone", "plain").with("text", text));
+        let text = match place {
+            Some(place) => format!("Turns here cannot be taken back with their files in {}. {}", place.name, place.why(why)),
+            None => format!("Turns here cannot be taken back with their files. {why}"),
+        };
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
     }
 
     /// A message goes after a going back: it is final, and its note says
@@ -414,37 +519,53 @@ fn went_text(message: &J, files: Option<&Files>) -> String {
         None => format!("“{first}”"),
     };
     let mut text = format!("Went back to before {quoted}.");
-    match files {
-        Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
-        Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as {}: {}.", count(files.stayed.len(), "file"), if files.stayed.len() == 1 { "it is" } else { "they are" }, list(&files.stayed))),
-        None => text.push_str(" The files stay as they are."),
+    let Some(files) = files else {
+        text.push_str(" The files stay as they are.");
+        return text;
+    };
+    let all = files.backs.joined(&files.stay.iter().map(|(place, _)| place).collect::<Vec<_>>());
+    // Named are those in which anything was to go back.
+    let within = files.backs.names(|one| one.changed > 0 || !one.kept_as_they_are.is_empty() || !one.failed.is_empty()).map(|names| format!(", in {names}")).unwrap_or_default();
+    let stayed = &all.kept_as_they_are;
+    if stayed.is_empty() {
+        text.push_str(&format!(" The files were taken back too{within}."));
+    } else {
+        text.push_str(&format!(" The files were taken back too{within}, but for {} that stayed as {}: {}.", count(stayed.len(), "file"), if stayed.len() == 1 { "it is" } else { "they are" }, list(stayed)));
     }
-    if files.is_some_and(|f| f.new_left) {
-        text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
+    // Of the other repositories: those nobody asked for, then each that could
+    // not follow.
+    let unasked: Vec<&str> = files.stay.iter().filter(|(_, why)| why.is_none()).map(|(place, _)| place.name.as_str()).collect();
+    if !unasked.is_empty() {
+        text.push_str(&format!(" Those in {} stay as they are.", named(unasked)));
     }
-    if let Some(files) = files {
-        // Folders of a repository of their own (`x/`), and files.
-        let (own, single): (Vec<String>, Vec<String>) = files.left_out.iter().filter(|p| !files.gone.contains(p)).cloned().partition(|p| p.ends_with('/'));
-        if !single.is_empty() {
-            let one = single.len() == 1;
-            text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", single.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&single)));
-        }
-        if !own.is_empty() {
-            let one = own.len() == 1;
-            text.push_str(&format!(" {} inside this one {} not kept and {}: {}.", if one { "1 repository".to_owned() } else { format!("{} repositories", own.len()) }, if one { "was" } else { "were" }, if one { "stays as it is" } else { "stay as they are" }, list(&own)));
-        }
-        if !files.gone.is_empty() {
-            let one = files.gone.len() == 1;
-            text.push_str(&format!(" {} inside this folder at that checkpoint, {}, {} no longer there: files made since were kept, as some may be {}.", if one { "A repository" } else { "Repositories" }, list(&files.gone), if one { "is" } else { "are" }, if one { "its own" } else { "theirs" }));
-        }
+    for (place, why) in files.stay.iter().filter_map(|(place, why)| Some((place, why.as_ref()?))) {
+        text.push_str(&format!(" Those in {} stay as they are: {}", place.name, sentence(why)));
     }
-    if let Some(files) = files.filter(|f| !f.unnamed.is_empty()) {
-        let one = files.unnamed.len() == 1;
-        text.push_str(&format!(" {} the checkpoint did not hold {} as {}, as it left out more files than it could name: {}.", capital(&count(files.unnamed.len(), "file")), if one { "stays" } else { "stay" }, if one { "it is" } else { "they are" }, list(&files.unnamed)));
+    if all.new_left {
+        let within = files.backs.names(|one| one.new_left).map(|names| format!(" in {names}")).unwrap_or_default();
+        text.push_str(&format!(" New files{within} were not taken back: {NEW_LEFT}."));
     }
-    if let Some(files) = files.filter(|f| !f.failed.is_empty()) {
-        let one = files.failed.len() == 1;
-        text.push_str(&format!(" {} could not be taken back and {}: {}.", capital(&count(files.failed.len(), "file")), if one { "stays as it was" } else { "stay as they were" }, list(&files.failed)));
+    // Folders of a repository of their own (`x/`), and files.
+    let (own, single): (Vec<String>, Vec<String>) = all.left_out.iter().filter(|p| !all.gone.contains(p)).cloned().partition(|p| p.ends_with('/'));
+    if !single.is_empty() {
+        let one = single.len() == 1;
+        text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", single.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&single)));
+    }
+    if !own.is_empty() {
+        let one = own.len() == 1;
+        text.push_str(&format!(" {} inside this one {} not kept and {}: {}.", if one { "1 repository".to_owned() } else { format!("{} repositories", own.len()) }, if one { "was" } else { "were" }, if one { "stays as it is" } else { "stay as they are" }, list(&own)));
+    }
+    if !all.gone.is_empty() {
+        let one = all.gone.len() == 1;
+        text.push_str(&format!(" {} inside this folder at that checkpoint, {}, {} no longer there: files made since were kept, as some may be {}.", if one { "A repository" } else { "Repositories" }, list(&all.gone), if one { "is" } else { "are" }, if one { "its own" } else { "theirs" }));
+    }
+    if !all.unnamed.is_empty() {
+        let one = all.unnamed.len() == 1;
+        text.push_str(&format!(" {} the checkpoint did not hold {} as {}, as it left out more files than it could name: {}.", capital(&count(all.unnamed.len(), "file")), if one { "stays" } else { "stay" }, if one { "it is" } else { "they are" }, list(&all.unnamed)));
+    }
+    if !all.failed.is_empty() {
+        let one = all.failed.len() == 1;
+        text.push_str(&format!(" {} could not be taken back and {}: {}.", capital(&count(all.failed.len(), "file")), if one { "stays as it was" } else { "stay as they were" }, list(&all.failed)));
     }
     text
 }

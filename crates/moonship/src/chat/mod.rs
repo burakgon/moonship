@@ -424,7 +424,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         }
         ["rewind", id, message, "--files"] => {
             person()?;
-            simple(id, J::obj().with("do", "rewind").with("id", *message).with("files", true))
+            simple(id, J::obj().with("do", "rewind").with("id", *message).with("files", true).with("all", true))
         }
         ["undo", id] => {
             person()?;
@@ -1441,15 +1441,20 @@ fn list() -> Result<(), String> {
 
 /// Each turn of the conversation, a line each: its item, how many files it
 /// changed, lines added and removed, and the checkpoints of its files
-/// before and after it (0.29).
+/// before and after it (0.29). Where its project has several repositories
+/// each has a line, which ends with its name.
 fn turns(id: &str) -> Result<(), String> {
     let (_, items) = everything(id)?;
     let mut out = std::io::stdout().lock();
     for (n, turn) in items.iter().filter(|i| i.str("kind") == Some("turn")).enumerate() {
-        let number = |key: &str| turn.num(key).filter(|n| n.is_finite() && *n >= 0.0).map_or_else(|| "-".to_owned(), |n| format!("{}", n as u64));
-        let checkpoint = turn.get(talk::CHECKPOINT);
-        let tree = |key: &str| checkpoint.and_then(|c| c.str(key)).unwrap_or("-").to_owned();
-        let _ = writeln!(out, "{}\t{}\t{}\t+{}\t-{}\t{}\t{}", n + 1, turn.str("id").unwrap_or_default(), number("files"), number("add"), number("del"), tree("before"), tree("after"));
+        let none = J::obj();
+        let checkpoint = turn.get(talk::CHECKPOINT).unwrap_or(&none);
+        for (counts, told) in std::iter::once((turn, checkpoint)).chain(checkpoint.arr("others").iter().map(|other| (other, other))) {
+            let number = |key: &str| counts.num(key).filter(|n| n.is_finite() && *n >= 0.0).map_or_else(|| "-".to_owned(), |n| format!("{}", n as u64));
+            let tree = |key: &str| told.str(key).unwrap_or("-");
+            let name = told.str("name").map(|name| format!("\t{name}")).unwrap_or_default();
+            let _ = writeln!(out, "{}\t{}\t{}\t+{}\t-{}\t{}\t{}{name}", n + 1, turn.str("id").unwrap_or_default(), number("files"), number("add"), number("del"), tree("before"), tree("after"));
+        }
     }
     Ok(())
 }

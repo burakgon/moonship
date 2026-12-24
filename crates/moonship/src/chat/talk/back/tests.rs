@@ -167,12 +167,101 @@ fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
     let mut driver = Back::default();
     let back = talk.back_to("u3", &driver).unwrap();
     let left_out: Vec<String> = (0..502).map(|n| format!("big/f{n}.bin")).collect();
-    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()], gone: Vec::new() };
+    let mut files = Files::kept("ee", "cc");
+    (files.backs.0[0].1.left_out, files.backs.0[0].1.unnamed) = (left_out, vec!["by-the-turn.txt".into()]);
     talk.go_back(back, Some(files), &mut driver).unwrap();
     let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
     let text = talk.item(&note).unwrap().str("text").unwrap().to_owned();
     assert!(text.contains(" 502 files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: big/f0.bin, big/f1.bin, big/f2.bin and 499 more."), "{text}");
     assert!(text.contains(" 1 file the checkpoint did not hold stays as it is, as it left out more files than it could name: by-the-turn.txt."), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `lab`, whose second and third turn were in a project with another
+/// repository: `server`, in which the second changed two files. Its docs
+/// were not kept as the second began.
+fn several(name: &str) -> (Talk, std::path::PathBuf) {
+    let (mut talk, dir) = lab(name);
+    talk.head.set("folder", "/dev/web/src");
+    let told = |before: &str, after: &str, server: &str, docs: &str| J::parse(&format!(r#"{{"id":"a1","name":"web","folder":"/dev/web","before":"{before}","after":"{after}","others":[{{"id":"b2","name":"server","folder":"/dev/server",{server}}},{{"id":"c3","name":"docs","folder":"/dev/docs",{docs}}}]}}"#)).unwrap();
+    talk.checkpointed("t2", told("bb", "cc", r#""before":"s2","after":"s3","files":2,"add":5,"del":0"#, r#""why":"Git could not keep the files.""#), Some((1, 1, 1)));
+    talk.checkpointed("t3", told("cc", "dd", r#""before":"s3","after":"s4","files":0,"add":0,"del":0"#, r#""before":"d3","after":"d3","files":0,"add":0,"del":0"#), Some((0, 0, 0)));
+    (talk, dir)
+}
+
+/// Each repository goes back to where the first of the turns that go has it,
+/// also one that joined since; the first alone where no more is asked.
+#[test]
+fn each_repository_goes_back_to_where_the_first_turn_that_goes_found_it() {
+    let (talk, dir) = several("ways");
+    let driver = Back::default();
+    let ways = |message: &str, all: bool| {
+        let (ways, stay) = talk.back_to(message, &driver).unwrap().files(all).unwrap();
+        let ways: Vec<String> = ways.iter().map(|way| format!("{} {}", way.place.as_ref().map_or("-", |place| &place.name), way.to)).collect();
+        let stay: Vec<String> = stay.iter().map(|(place, why)| format!("{}: {}", place.name, why.as_deref().unwrap_or("-"))).collect();
+        (ways, stay)
+    };
+    assert_eq!(ways("u3", true), (vec!["web cc".into(), "server s3".into(), "docs d3".into()], vec![]));
+    // Before the second it is not known of the docs, and of the first turn
+    // no name was told: the same repository all the same.
+    assert_eq!(ways("u2", true), (vec!["web bb".into(), "server s2".into()], vec!["docs: Git could not keep the files.".into()]));
+    assert_eq!(ways("u1", true).0, ["web aa", "server s2"]);
+    assert_eq!(ways("u1", false), (vec!["web aa".into()], vec!["server: -".into(), "docs: -".into()]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_going_back_in_several_repositories_says_in_which_and_its_undo_is_of_those() {
+    use crate::chat::checkpoint::{Restored, Taken};
+    use crate::chat::several::Backs;
+    let (mut talk, dir) = several("several");
+    let mut driver = Back::default();
+    let went = |before: &str, to: &str, changed: usize| Restored { before: Taken { tree: before.into(), ..Taken::default() }, to: Some(to.into()), changed, ..Restored::default() };
+    let mut goes = |talk: &mut Talk, all: bool, stayed: &[&str]| {
+        let back = talk.back_to("u2", &driver).unwrap();
+        let (ways, stay) = back.files(all).unwrap();
+        let backs = ways.into_iter().enumerate().map(|(n, way)| (way.place, Restored { kept_as_they_are: stayed.iter().filter(|_| n == 1).map(|path| (*path).to_owned()).collect(), ..went(&format!("now{n}"), &way.to, 1) })).collect();
+        talk.go_back(back, Some(Files { backs: Backs(backs), stay, first: true }), &mut driver).unwrap();
+        let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
+        let text = talk.item(&note).unwrap().str("text").unwrap().to_owned();
+        let ways = talk.ways_again().unwrap();
+        talk.undo_back(&mut driver, None).unwrap();
+        let ways: Vec<String> = ways.iter().map(|way| format!("{} {} {}", way.place.as_ref().map_or("-", |place| &place.name), way.from.as_deref().unwrap(), way.to)).collect();
+        (text, ways)
+    };
+    let (text, ways) = goes(&mut talk, true, &[]);
+    assert_eq!(text, "Went back to before “Two”. The files were taken back too, in web and server. Those in docs stay as they are: Git could not keep the files.");
+    assert_eq!(ways, ["web bb now0", "server s2 now1"]);
+    let (text, ways) = goes(&mut talk, true, &["src/a.rs"]);
+    assert!(text.contains(" The files were taken back too, in web and server, but for 1 file that stayed as it is: server/src/a.rs."), "{text}");
+    assert_eq!(ways.len(), 2);
+    let (text, ways) = goes(&mut talk, false, &[]);
+    assert_eq!(text, "Went back to before “Two”. The files were taken back too, in web. Those in server and docs stay as they are.");
+    assert_eq!(ways, ["web bb now0"]);
+    // One a program of before went back in, in the project's one repository.
+    let back = talk.back_to("u3", &driver).unwrap();
+    talk.go_back(back, Some(Files::kept("ee", "cc")), &mut driver).unwrap();
+    assert_eq!(talk.rewound().unwrap().members().iter().map(|(key, _)| key.as_str()).filter(|key| !matches!(*key, "message" | "note" | "items" | "was")).collect::<Vec<_>>(), ["files", "to"]);
+    assert_eq!(talk.ways_again().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn what_could_not_be_kept_in_one_of_several_repositories_is_said_of_that_one() {
+    use crate::chat::several::tests::place;
+    let (mut talk, dir) = several("named");
+    let (web, server) = (place("a1", "web", std::path::Path::new("/dev/web")), place("b2", "server", std::path::Path::new("/dev/server")));
+    talk.unrecorded("t3", Some(&server), "Git could not keep the files", false);
+    talk.unrecorded("t3", Some(&server), "Git could not keep the files", true);
+    talk.unkept("t3", Some(&server));
+    talk.checkpoints_off(Some(&server), "This folder is in a partial clone, whose files Git may fetch from the network to read them.");
+    // The first has the ids it always had.
+    talk.unrecorded("t3", Some(&web), "its files were not yet kept when it began.", false);
+    let text = |id: &str| talk.item(id).unwrap_or_else(|| panic!("no {id}")).str("text").unwrap().to_owned();
+    assert_eq!(text("unrecorded-t3-b2"), "This turn could not be recorded in server, so its files there cannot be taken back: Git could not keep the files.");
+    assert_eq!(text("unkept-t3-b2"), format!("New files of this turn in server were not kept: {}. Taking its files back leaves new files there as they are.", super::NEW_LEFT));
+    assert_eq!(text("checkpoints-off-b2"), "Turns here cannot be taken back with their files in server. server is in a partial clone, whose files Git may fetch from the network to read them.");
+    assert_eq!(text("unrecorded-t3"), "This turn could not be recorded in web, so its files there cannot be taken back: its files were not yet kept when it began.");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -182,12 +271,12 @@ fn a_turn_whose_checkpoint_could_not_be_made_says_so_once() {
     // Told while the turn after it runs: it stands in its own.
     talk.put(J::parse(r#"{"id":"u4","kind":"user","text":"Four","state":"sent","key":"k4"}"#).unwrap());
     talk.put(J::parse(r#"{"id":"t4","kind":"turn","began":4}"#).unwrap());
-    talk.unrecorded("t3", "Git could not keep the files.", false);
-    talk.unrecorded("t3", "Git could not keep the files.", true);
+    talk.unrecorded("t3", None, "Git could not keep the files.", false);
+    talk.unrecorded("t3", None, "Git could not keep the files.", true);
     let note = talk.item("unrecorded-t3").unwrap();
     assert_eq!(note.str("text"), Some("This turn could not be recorded, so it cannot be taken back: Git could not keep the files."));
     assert_eq!(note.str("turn"), Some("t3"));
-    talk.unkept("t3");
+    talk.unkept("t3", None);
     assert_eq!(talk.item("unkept-t3").unwrap().str("turn"), Some("t3"));
     let _ = std::fs::remove_dir_all(&dir);
 }

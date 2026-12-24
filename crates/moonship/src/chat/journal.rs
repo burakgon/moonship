@@ -70,14 +70,38 @@ fn sweep_in(folder: &Path, saved: &[u8]) {
             continue;
         }
         // Its checkpoints go with it (0.29), from the repository of the
-        // folder its head names.
-        let head = std::io::BufRead::lines(std::io::BufReader::new(std::io::Read::take(&file, 64 << 10))).next().and_then(Result::ok).and_then(|line| J::parse(&line));
-        if let Some(repo) = head.as_ref().and_then(|h| h.str("folder")).and_then(|f| super::checkpoint::Repo::of(Path::new(f))) {
+        // folder its head names and from each other its turns tell of.
+        for repo in repositories(&entry.path()).iter().filter_map(|folder| super::checkpoint::Repo::of(folder)) {
             let _ = repo.forget(chat);
         }
         let _ = std::fs::remove_dir_all(folder.join(chat));
         let _ = std::fs::remove_file(entry.path());
     }
+}
+
+/// The folders the conversation kept at `path` has checkpoints in: its own,
+/// and the repositories its turns tell of.
+fn repositories(path: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = Vec::new();
+    let mut add = |told: &J| {
+        if let Some(folder) = told.str("folder").map(PathBuf::from).filter(|folder| folder.is_absolute() && !all.contains(folder)) {
+            all.push(folder);
+        }
+    };
+    let _ = walk(path, |line, text| {
+        match &line {
+            Line::Head(head) => add(head),
+            Line::Item { kind, .. } if kind == "turn" => {
+                if let Some(told) = J::parse(text).as_ref().and_then(|item| item.get(super::talk::CHECKPOINT)) {
+                    add(told);
+                    told.arr("others").iter().for_each(&mut add);
+                }
+            }
+            Line::Item { .. } => {}
+        }
+        true
+    });
+    all
 }
 
 /// The agent of chat `chat` and the session of its own it goes on with.
@@ -341,6 +365,27 @@ mod tests {
         drop(journal);
         let _ = std::fs::remove_dir_all(&folder);
         assert_eq!(read, (Some(("claude".into(), "b".into())), None));
+    }
+
+    #[test]
+    fn a_conversation_has_checkpoints_in_its_folder_and_in_every_repository_a_turn_of_it_told_of() {
+        let folder = std::env::temp_dir().join(format!("ms-journal-repositories-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let path = folder.join("c.jsonl");
+        let mut journal = Journal::create(&path, &J::obj().with("agent", "claude").with("folder", "/dev/web/src")).unwrap();
+        for line in [
+            r#"{"id":"t1","kind":"turn","at":1,"checkpoint":{"before":"aa"}}"#,
+            r#"{"id":"s1","kind":"step","at":2,"checkpoint":{"folder":"/dev/not-a-turn"}}"#,
+            r#"{"id":"t2","kind":"turn","at":3,"checkpoint":{"id":"a","name":"web","folder":"/dev/web","before":"bb","others":[{"id":"b","name":"server","folder":"/dev/server","before":"cc"}]}}"#,
+            r#"{"id":"t2","kind":"turn","at":3,"checkpoint":{"id":"a","name":"web","folder":"/dev/web","before":"bb","others":[{"id":"b","name":"server","folder":"/dev/server","before":"cc"},{"id":"c","name":"docs","folder":"/dev/docs"}]}}"#,
+            r#"{"id":"t2","kind":"gone","at":3}"#,
+        ] {
+            journal.append(line, false).unwrap();
+        }
+        let found = repositories(&path);
+        drop(journal);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(found, ["/dev/web/src", "/dev/web", "/dev/server", "/dev/docs"].map(PathBuf::from));
     }
 
     #[test]

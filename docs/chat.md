@@ -704,7 +704,18 @@ has no `turn`; a message sent into a running turn has it.
             since they last were."), also in its `why` (0.29), which a client's question before going back says. A
             turn typed in the Terminal form comes in whole once the chat is back, with no `before` and a note that
             says so ("it was typed in the Terminal, where its files are not kept as a turn begins."); the files are
-            kept then for the turns after it. Where the folder is in no Git repository, the hello has `"git":false`.
+            kept then for the turns after it. Where the folder is in no Git repository, and its project has none
+            either, the hello has `"git":false`.
+            In a project with several repositories (docs/projects.md) the files are kept in each of them, four at a
+            time, and every telling has all: `files`, `add`, `del` and the members of `checkpoint` are the first
+            one's, that of the conversation's folder (above them all, the project's first), beside its `id`, `name`
+            and `folder`; the rest are in
+            `"others":[{"id","name","folder","before"?,"head"?,"after"?,"then"?,"base"?,"unkept"?,"why"?,"files"?,"add"?,"del"?}]`,
+            in the project's order. A client adds them up; one that does not know `others` shows the first. A turn has
+            the repositories the project had as it began. One whose files could not be kept has its reason in `why`,
+            and the turn goes on: the notes `unrecorded-TURN-ID`, `unkept-TURN-ID` and `checkpoints-off-ID` name it,
+            ID being the repository's; the first has those without, and so do all where one reason holds for each. A
+            repository inside another is left alone by that one's checkpoints, and has its own.
             The turns of a conversation that goes on in its Terminal have a `checkpoint` too (0.38), `files`, `add` and
             `del` with it, also those that ran while nobody read it: "The files of agents in Terminals" below. What
             has no `before` says so in `why` alone, with no note.
@@ -973,7 +984,7 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      form is terminal, a panel's request the agent's
                                                                      own program would answer is refused: bring the
                                                                      chat back first
-    {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
+    {"key","do":"rewind","id":MESSAGE,"files"?:true,"all"?:true}     (0.29, where `can` has "rewind") back to before a
                                                                      message that began a turn: it and all after it go
                                                                      (`gone`), the agent goes back too (Claude Code from
                                                                      the record before it, Codex with `thread/rollback`,
@@ -1000,6 +1011,14 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      and where that cannot be told within 2 seconds.
                                                                      If the agent then cannot go back, the files are
                                                                      put back first and the error says how that went.
+                                                                     With `all`, those of every repository of the
+                                                                     turns that go (`others`): in each or in none, "server
+                                                                     could not be taken back: … Nothing was changed."
+                                                                     Without it those of the first alone, as a client
+                                                                     asks that shows no other, and the note says that
+                                                                     the others stay. One that no checkpoint of before
+                                                                     is known of stays, and the note says why. `undo`
+                                                                     brings back what went, and no more
                                                                      A note `back-…` says what
                                                                      happened, with the action `undo`; refused while it
                                                                      works or asks, or a message is on its way. While

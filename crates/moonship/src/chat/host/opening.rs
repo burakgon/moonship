@@ -12,9 +12,9 @@
 use super::files::{Kept, Over};
 use super::takeback::{Later, Pending};
 use super::*;
-use crate::chat::checkpoint::Restored;
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::{ELSEWHERE, Event};
+use crate::chat::several::Backs;
 use crate::chat::talk::{Back, Files, STAYED};
 use crate::chat::went::{self, Found, Went};
 
@@ -28,7 +28,7 @@ pub(super) enum What {
     /// asked.
     Back(Back, Option<Files>),
     /// The conversation before, with what bringing the files back did.
-    Undo(Option<Restored>),
+    Undo(Option<Backs>),
     New,
 }
 
@@ -121,11 +121,11 @@ impl Host {
         // is kept before one of them changes: whoever finds this cut short
         // puts them back.
         let kept = Kept(Box::new(move |before, to| Went { files: Some((before.to_owned(), to.to_owned())), ..went }.begins(&agent)));
-        let check = self.no_other_agent();
+        let check = self.no_other_agent(&[]);
         if let Some(there) = self.taking.there.as_mut() {
             there.over(Over { key: key.to_owned(), session: from, told, first, what: format!("files as they were before going back to {id}"), check, kept });
         }
-        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, None) });
+        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back { back, first: true, stay: Vec::new() } });
         Ok(())
     }
 
@@ -142,7 +142,7 @@ impl Host {
             self.open_there(fd, key, What::Undo(None));
             return Ok(());
         };
-        let check = self.no_other_agent();
+        let check = self.no_other_agent(&[]);
         if let Some(there) = self.taking.there.as_mut() {
             there.undo(key, &went.from, (&before, &to), "files as they were before an undo", check);
         }
@@ -210,7 +210,7 @@ impl Host {
             && let Some(went) = self.opens.went.as_mut()
         {
             went.to = Some(session);
-            went.files = files.as_ref().map(|files| (files.before.clone(), files.to.clone()));
+            went.files = files.as_ref().and_then(Files::trees);
             // Not kept: a reader of the copy would not know of it, and this
             // one does.
             let _ = went.begins(&agent).and_then(|()| went.copied(&agent));
@@ -232,7 +232,7 @@ impl Host {
             What::Back(back, files) => {
                 if let Some(went) = self.opens.went.as_mut() {
                     went.to = Some(session.clone());
-                    went.files = files.as_ref().map(|files| (files.before.clone(), files.to.clone()));
+                    went.files = files.as_ref().and_then(Files::trees);
                     let _ = went.there(&agent);
                 }
                 let answer = self.talk.went_there(&back, files.as_ref(), &session);
@@ -245,7 +245,7 @@ impl Host {
                 if let Some(went) = self.opens.went.take() {
                     went.over(&agent);
                 }
-                self.talk.undid_there(files.as_ref());
+                self.talk.undid_there(files.map(|files| files.joined(&[])).as_ref());
                 J::obj().with("session", session)
             }
             What::New => {
@@ -265,8 +265,8 @@ impl Host {
     fn stays(&mut self, asked: Asked, refusal: Refusal) {
         let went = self.opens.went.as_ref();
         let changed = match &asked.what {
-            What::Back(_, Some(files)) => Some((files.before.clone(), files.to.clone(), "going back")),
-            What::Undo(Some(restored)) => went.and_then(|went| went.files.clone()).map(|(before, _)| (restored.before.tree.clone(), before, "undo")),
+            What::Back(_, Some(files)) => files.trees().map(|(before, to)| (before, to, "going back")),
+            What::Undo(Some(Backs(files))) => files.first().zip(went.and_then(|went| went.files.clone())).map(|((_, restored), (before, _))| (restored.before.tree.clone(), before, "undo")),
             _ => None,
         };
         if let Some((back, to, by)) = changed
@@ -404,7 +404,7 @@ impl Host {
             // Something was typed there while nobody read it.
             Some(Found::There(went)) if self.talk.followed_by_more(went.previous.as_deref()) => went.over(&agent),
             Some(Found::There(went)) => {
-                let files = went.files.as_ref().map(|(before, to)| Files { before: before.clone(), to: to.clone(), ..Files::default() });
+                let files = went.files.as_ref().map(|(before, to)| Files::kept(before, to));
                 self.talk.note_of_back(&went.message, files.as_ref());
                 // The one it went back in is not one cut short.
                 let _ = went.there(&agent);
@@ -412,7 +412,7 @@ impl Host {
                 self.opens.went = Some(went);
             }
             Some(Found::Cut(went)) => {
-                let check = self.no_other_agent();
+                let check = self.no_other_agent(&[]);
                 let Some((before, to)) = went.files.clone() else {
                     return self.cut_there(&went, None);
                 };
@@ -429,16 +429,17 @@ impl Host {
     }
 
     /// The files of a going back cut short are put back, or not, for why.
-    pub(super) fn put_right(&mut self, went: &Went, result: &Result<Restored, String>) {
+    pub(super) fn put_right(&mut self, went: &Went, result: &Result<Backs, String>) {
         let came = if self.elsewhere() { Err(ELSEWHERE) } else { Ok(()) };
         self.opens.elsewhere = false;
-        self.cut_there(went, Some(result.as_ref().map_err(String::as_str)));
+        let all = result.as_ref().map(|files| files.joined(&[]));
+        self.cut_there(went, Some(all.as_ref().map_err(|why| why.as_str())));
         self.changed(came);
     }
 
     /// A going back was cut short, and it is said what became of its files:
     /// the one before it can be undone again, if there was one.
-    fn cut_there(&mut self, went: &Went, files: Option<Result<&Restored, &str>>) {
+    fn cut_there(&mut self, went: &Went, files: Option<Result<&crate::chat::checkpoint::Restored, &str>>) {
         went.cut(&self.agent().0);
         self.talk.cut_short(files);
         if went.first.is_some() {

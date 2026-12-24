@@ -1125,6 +1125,15 @@ sub turn {
     system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode);
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
     my $msg = 'msg_' . $messages;
+    # The files it writes, each `PATH WORDS`, a comma between two.
+    if ($text =~ /^writes (.+)$/) {
+        for (split /, /, $1) {
+            my ($path, $words) = /^(\S+) (.+)$/ or next;
+            open my $to, '>', $path or die "$path: $!";
+            print $to "$words\n";
+            close $to;
+        }
+    }
     if ($word eq 'die') { exit 3 }
     if ($word eq 'spawn') {
         # Leaves a process of its own behind, in a session of its own.

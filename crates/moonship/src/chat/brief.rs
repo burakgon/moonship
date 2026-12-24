@@ -98,7 +98,7 @@ fn turns(items: &[J]) -> Vec<Said> {
                 let at = all.len().checked_sub(1);
                 if let (Some(id), Some(at)) = (item.str("id"), at) {
                     by_turn.insert(id, at);
-                    all[at].files = item.num("files").filter(|n| *n >= 0.0 && n.is_finite()).map_or(0, |n| n as u64);
+                    all[at].files = super::several::sums(item)[0].unwrap_or_default();
                 }
             }
             (Some(kind), Some(turn)) => {

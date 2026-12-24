@@ -19,7 +19,15 @@ impl Lab {
     pub(crate) fn new(name: &str) -> Lab {
         let base = std::env::temp_dir().join(format!("ms-checkpoint-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let dir = base.join("repo");
+        Lab::begun(base.join("repo"), base)
+    }
+
+    /// Another in folder `name` of this one, which has a Git of its own.
+    pub(crate) fn inside(&self, name: &str) -> Lab {
+        Lab::begun(self.dir.join(name), self.dir.join(name))
+    }
+
+    fn begun(dir: PathBuf, base: PathBuf) -> Lab {
         std::fs::create_dir_all(&dir).unwrap();
         let lab = Lab { dir, base };
         lab.git(&["init", "-q", "-b", "main"]);
@@ -541,7 +549,8 @@ fn a_repository_of_the_whole_home_folder_keeps_no_checkpoints() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(matches!(done[..], [crate::chat::turns::Done::Nothing]), "{done:?}");
-    assert!(turns.off().is_some_and(|why| why.contains("home folder")));
+    assert!(matches!(&turns.off()[..], [(None, why)] if why.contains("home folder")));
+    assert!(turns.none() && turns.off().is_empty());
     assert_eq!(lab.git(&["for-each-ref", "refs/moonship"]), "");
 }
 

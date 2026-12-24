@@ -8,19 +8,21 @@ use super::opening::What;
 use super::*;
 use crate::chat::checkpoint::Restored;
 use crate::chat::drive::open::{self, Refusal};
-use crate::chat::talk::{Back, Files, Mark};
+use crate::chat::several::{self, Backs, Place};
+use crate::chat::talk::{Back, Files, Mark, Stay};
 use crate::chat::went::Went;
-use crate::chat::turns::{Check, Done, Start, Turns};
+use crate::chat::turns::{Check, Done, Start, Turns, Way};
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 
 /// Answers kept by their keys: the same request again gets the same.
 const ANSWERS: usize = 64;
 
 #[derive(Debug)]
 pub(super) enum Pending {
-    /// With the checkpoint the files go back to, where there is one: what
-    /// turns in a Terminal changed goes back file by file.
-    Back(Back, Option<String>),
+    /// The files go back in its first repository, or not (`first`), and stay
+    /// as they are in others.
+    Back { back: Back, first: bool, stay: Stay },
     Undo,
     /// The files are put back as they were, as the conversation did not
     /// follow a going back or its undo (`by`) for `why`: the answer to
@@ -55,8 +57,6 @@ pub(super) struct Taking {
     /// Keeping them took long this many times in a row, the last then: no
     /// message waits for them for a while.
     slow: (u8, Option<Instant>),
-    /// Why no checkpoints are kept here was told.
-    off_told: bool,
     /// Files kept ahead of messages asked and not done yet: only the last
     /// one's lets its message go.
     aheads: usize,
@@ -78,20 +78,22 @@ impl Taking {
         let keeps = !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
         let folder = talk.head.str("folder").unwrap_or_default().to_owned();
         // As the checkpoints' thread tells a folder in Git, without Git.
-        talk.outside_git = !folder.is_empty() && !std::path::Path::new(&folder).ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
-        let folder = folder.as_str();
+        let at = Path::new(&folder);
+        talk.outside_git = !folder.is_empty() && !at.ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
         if driver.follows() {
             talk.reads_there();
             // A Helper's are of the turn it is asked in.
-            let there = (keeps && !talk.outside_git && !driver.helper()).then(|| There::new(talk.head.str("agent")?, folder)).flatten();
+            let there = (keeps && !talk.outside_git && !driver.helper()).then(|| There::new(talk.head.str("agent")?, &folder)).flatten();
             if there.is_some() {
                 talk.keep_times();
             }
             return Taking { there, ..Taking::default() };
         }
+        // It may have repositories in it, all the same.
+        talk.outside_git = talk.outside_git && several::of(at).is_empty();
         // The files as they are first, to tell whether they changed before
         // a turn whose files are kept only once it began.
-        let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder));
+        let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, &folder));
         if let Some(turns) = turns.as_mut() {
             turns.quiet();
         }
@@ -285,16 +287,19 @@ impl Host {
 
     /// `{"do":"rewind","id":MESSAGE,"files":true}`: back to before the
     /// message, and the files back to the checkpoint of its turn as well,
-    /// unless another agent works in the folder now.
+    /// unless another agent works in the folder now. With `"all":true` those
+    /// of every repository of the project; else, as a client asks that shows
+    /// one, those of the first alone.
     fn rewind(&mut self, fd: RawFd, key: &str, value: &J) -> Result<Option<J>, Refusal> {
         let id = value.str("id").unwrap_or_default();
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         if value.flag("files") {
-            let to = back.before.clone().ok_or("This turn has no checkpoint of its files.")?;
-            let check = self.no_other_agent();
+            let (ways, stay) = back.files(value.flag("all"))?;
+            let first = ways[0].place == back.ways[0].0;
+            let check = self.no_other_agent(&ways);
             let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
-            turns.restore(key, &to, &format!("files as they were before going back to {id}"), check);
-            self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, Some(to)) });
+            turns.back(key, ways, &format!("files as they were before going back to {id}"), check);
+            self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back { back, first, stay } });
             self.wait_for_it();
             return Ok(None);
         }
@@ -305,17 +310,17 @@ impl Host {
     /// before the going back, and the files it took back, each where it is
     /// still as the going back left it.
     fn undo(&mut self, fd: RawFd, key: &str) -> Result<Option<J>, String> {
-        let record = self.talk.rewound().cloned().ok_or(open::TOO_LATE)?;
+        self.talk.rewound().ok_or(open::TOO_LATE)?;
         if self.talk.working() || self.driver.busy() {
             return Err("It works now: stop it first.".into());
         }
-        let Some(back) = record.str("files") else {
+        let ways = self.talk.ways_again()?;
+        if ways.is_empty() {
             return self.talk.undo_back(self.driver.as_mut(), None).map(|()| Some(J::obj()));
-        };
-        let to = record.str("to").ok_or("The files of this going back cannot be undone: go back from the message again instead.")?;
-        let check = self.no_other_agent();
+        }
+        let check = self.no_other_agent(&ways);
         let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
-        turns.undo(key, back, to, "files as they were before an undo", check);
+        turns.back(key, ways, "files as they were before an undo", check);
         self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
         self.wait_for_it();
         Ok(None)
@@ -332,17 +337,18 @@ impl Host {
     /// What holds before files are written: that no agent but this
     /// conversation's works in its folder now, in a Terminal of this
     /// computer's Moonship, whether it is a chat or an agent typed into a
-    /// shell. Asked of this computer's Core on the checkpoints' thread.
-    /// The program that follows a conversation is in no Terminal itself:
-    /// its socket has the number of the one it follows.
-    pub(super) fn no_other_agent(&self) -> Option<Check> {
+    /// shell. Of a project with several repositories, in none of those the
+    /// files go back in. Asked of this computer's Core on the checkpoints'
+    /// thread. The program that follows a conversation is in no Terminal
+    /// itself: its socket has the number of the one it follows.
+    pub(super) fn no_other_agent(&self, ways: &[Way]) -> Option<Check> {
         // A test of this program's parts has no Core to ask.
         if cfg!(test) {
             return None;
         }
-        let folder = self.talk.head.str("folder").map(str::to_owned);
+        let folder = self.talk.head.str("folder").unwrap_or_default();
         let own = if self.driver.follows() { self.path.file_stem().and_then(|name| name.to_str()?.parse().ok()) } else { std::env::var("MOONSHIP_TERMINAL").ok().and_then(|t| t.parse::<u32>().ok()) };
-        Some(other_agent_check(folder, own, || crate::cli::local_connection(false).ok().flatten()))
+        Some(other_agent_check(folders(folder, ways), own, || crate::cli::local_connection(false).ok().flatten()))
     }
 
     #[cfg(test)]
@@ -381,11 +387,8 @@ impl Host {
     fn marked(&mut self, marks: Vec<Mark>) {
         let resting = self.taking.resting();
         let Some(turns) = self.taking.turns.as_mut() else { return self.talk.none_looks() };
-        if !self.taking.off_told
-            && let Some(why) = turns.off()
-        {
-            self.taking.off_told = true;
-            self.talk.checkpoints_off(why);
+        for (place, why) in turns.off() {
+            self.talk.checkpoints_off(place.as_ref(), &why);
         }
         let mut marks = marks.into_iter().peekable();
         while let Some(mark) = marks.next() {
@@ -416,17 +419,17 @@ impl Host {
                         self.talk.looked(&turn, look);
                     }
                     self.talk.checkpointed(&turn, checkpoint, counts);
-                    if unkept {
-                        self.talk.unkept(&turn);
+                    for place in unkept {
+                        self.talk.unkept(&turn, place.as_ref());
                     }
                 }
-                Done::Unrecorded { turn, why, end } => {
-                    if end {
+                Done::Unrecorded { turn, place, why, end } => {
+                    if end && place.is_none() {
                         self.talk.looked(&turn, None);
                     }
-                    self.talk.unrecorded(&turn, &why, end);
+                    self.talk.unrecorded(&turn, place.as_ref(), &why, end);
                 }
-                Done::Restored { key, result } => self.restored(&key, result.map(|restored| *restored)),
+                Done::Restored { key, result } => self.restored(&key, result),
                 Done::Ahead { slow } => self.kept_ahead(slow),
                 Done::Nothing => {}
             }
@@ -449,7 +452,7 @@ impl Host {
     }
 
     /// The files are taken back, or not, for the request `key`.
-    pub(super) fn restored(&mut self, key: &str, result: Result<Restored, String>) {
+    pub(super) fn restored(&mut self, key: &str, result: Result<Backs, String>) {
         if let Some(later) = self.taking.later.take_if(|later| later.key == key) {
             self.finish(later, result);
         }
@@ -462,14 +465,14 @@ impl Host {
     /// to tell whether they changed since.
     pub(super) fn typed(&mut self, turns: &[String]) {
         // Where none is kept at all, that is the reason, said as such.
-        let Some(kept) = self.taking.turns.as_mut().filter(|kept| kept.off().is_none()) else { return };
+        let Some(kept) = self.taking.turns.as_mut().filter(|kept| !kept.none()) else { return };
         if turns.is_empty() || self.talk.outside_git {
             return;
         }
         for turn in turns {
             let before = self.talk.item(turn).is_some_and(|item| item.get(crate::chat::talk::CHECKPOINT).and_then(|c| c.str("before")).is_some());
             if !before {
-                self.talk.unrecorded(turn, crate::chat::turns::TYPED, false);
+                self.talk.unrecorded(turn, None, crate::chat::turns::TYPED, false);
             }
         }
         kept.quiet();
@@ -477,22 +480,21 @@ impl Host {
 
     /// Files were taken back for a request that waited: the conversation
     /// follows, and the answer goes once what it changed was told.
-    fn finish(&mut self, later: Later, result: Result<Restored, String>) {
+    fn finish(&mut self, later: Later, result: Result<Backs, String>) {
         let there = self.driver.follows();
         let answer = match (later.what, result) {
             // The conversation did not follow and the files are put back:
             // its answer says how that went.
             (Pending::Mend { key, why, by }, result) => {
-                let refusal = mended(why, by, result, there);
+                let refusal = mended(why, by, result.map(|backs| backs.joined(&[])), there);
                 self.stayed();
                 return self.answer_there(later.fd, &key, Err(refusal));
             }
             (Pending::Cut(went), result) => return self.put_right(&went, &result),
             (_, Err(why)) => Err(why.into()),
-            (Pending::Back(back, to), Ok(restored)) => {
-                let kept = restored.before.tree.clone();
-                let to = restored.to.or(to).unwrap_or_default();
-                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left, left_out: restored.left_out, unnamed: restored.unnamed, gone: restored.gone };
+            (Pending::Back { back, first, stay }, Ok(backs)) => {
+                let again: Vec<Way> = backs.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: None }).collect();
+                let files = Files { backs, stay, first };
                 if there {
                     return self.open_there(later.fd, &later.key, What::Back(back, Some(files)));
                 }
@@ -502,15 +504,15 @@ impl Host {
                     // back as they were, too, and the answer waits for that.
                     (Err(why), Some(turns)) => {
                         let mend = format!("{}-mend", later.key);
-                        turns.restore(&mend, &kept, "files put back after a going back failed", None);
+                        turns.back(&mend, again, "files put back after a going back failed", None);
                         self.taking.later = Some(Later { fd: later.fd, key: mend, what: Pending::Mend { key: later.key, why: why.into(), by: "going back" } });
                         return;
                     }
                     (Err(why), None) => Err(format!("{why} The files stay as the going back left them.").into()),
                 }
             }
-            (Pending::Undo, Ok(restored)) if there => return self.open_there(later.fd, &later.key, What::Undo(Some(restored))),
-            (Pending::Undo, Ok(restored)) => self.talk.undo_back(self.driver.as_mut(), Some(&restored)).map(|()| J::obj()).map_err(Refusal::from),
+            (Pending::Undo, Ok(backs)) if there => return self.open_there(later.fd, &later.key, What::Undo(Some(backs))),
+            (Pending::Undo, Ok(backs)) => self.talk.undo_back(self.driver.as_mut(), Some(&backs.joined(&[]))).map(|()| J::obj()).map_err(Refusal::from),
         };
         if answer.is_ok() { self.changed(Ok(())) } else { self.stayed() }
         self.answer_there(later.fd, &later.key, answer);
@@ -561,28 +563,45 @@ fn mended(why: Refusal, by: &str, result: Result<Restored, String>, there: bool)
 /// whether another agent works in the folder.
 const UNSURE: &str = "Moonship could not tell whether another agent works in this folder now, so the files were not taken back. Try again in a moment.";
 
+/// The folders whose files go the `ways` of a conversation in `folder`: its
+/// own, and each other repository's by its name.
+fn folders(folder: &str, ways: &[Way]) -> Vec<(PathBuf, Option<String>)> {
+    let own = PathBuf::from(folder);
+    // It is in the innermost of those around it.
+    let holds = |place: &&Place| own.starts_with(&place.folder) && !own.ancestors().take_while(|at| *at != place.folder).any(|at| at.join(".git").symlink_metadata().is_ok());
+    let others = ways.iter().filter_map(|way| way.place.as_ref()).filter(|place| !holds(place));
+    let others: Vec<_> = others.map(|place| (place.folder.clone(), Some(place.name.clone()))).collect();
+    // Above them all it is in none, nor does one of its own go back.
+    let here = (ways.is_empty() || others.len() < ways.len()).then_some((own, None));
+    here.into_iter().chain(others).collect()
+}
+
 /// The check that no agent but the conversation's own (in Terminal `own`)
-/// works in `folder` now, asked of the Core `connect` reaches: refused where
-/// that cannot be told, or the folder is not a path from the root.
-pub(crate) fn other_agent_check(folder: Option<String>, own: Option<u32>, connect: impl FnOnce() -> Option<std::os::unix::net::UnixStream> + Send + 'static) -> Check {
+/// works in one of the `folders` now, each with the name it is told by, asked
+/// of the Core `connect` reaches: refused where that cannot be told, or a
+/// folder is not a path from the root.
+pub(crate) fn other_agent_check(folders: Vec<(PathBuf, Option<String>)>, own: Option<u32>, connect: impl FnOnce() -> Option<std::os::unix::net::UnixStream> + Send + 'static) -> Check {
     Check(Box::new(move || {
-        let folder = folder.filter(|f| f.starts_with('/')).ok_or(UNSURE)?;
-        match others_working(connect(), &folder, own) {
+        if folders.is_empty() || folders.iter().any(|(folder, _)| !folder.is_absolute()) {
+            return Err(UNSURE.into());
+        }
+        let paths: Vec<&Path> = folders.iter().map(|(folder, _)| folder.as_path()).collect();
+        match others_working(connect(), &paths, own) {
             Ok(others) => match others.first() {
                 None => Ok(()),
-                Some(who) => Err(format!("{who} works in this folder now: the files can be taken back once it stops.")),
+                Some((who, at)) => Err(format!("{who} works in {} now: the files can be taken back once it stops.", folders[*at].1.as_deref().unwrap_or("this folder"))),
             },
             Err(()) => Err(UNSURE.into()),
         }
     }))
 }
 
-/// The agents at work in `folder`, or in a folder in it or around it, in
-/// Terminals of this computer's Moonship other than `own`, as the Sidebar
-/// names them, told by the Core at `stream`. Not known (an error) where
-/// there is no Core, or it does not tell what each of its Terminals does
-/// within two seconds.
-fn others_working(stream: Option<std::os::unix::net::UnixStream>, folder: &str, own: Option<u32>) -> Result<Vec<String>, ()> {
+/// The agents at work in one of `folders`, or in a folder in it or around
+/// it, in Terminals of this computer's Moonship other than `own`, as the
+/// Sidebar names them, each with which of the folders that is, told by the
+/// Core at `stream`. Not known (an error) where there is no Core, or it does
+/// not tell what each of its Terminals does within two seconds.
+fn others_working(stream: Option<std::os::unix::net::UnixStream>, folders: &[&Path], own: Option<u32>) -> Result<Vec<(String, usize)>, ()> {
     use crate::wire::{Reply, Request};
     let mut stream = stream.ok_or(())?;
     let until = Instant::now() + Duration::from_secs(2);
@@ -615,21 +634,22 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folder: &str, 
             _ => {}
         }
     }
-    // The folder as given and as the disk names it (`/tmp` is
+    // Each folder as given and as the disk names it (`/tmp` is
     // `/private/tmp` on a Mac): the Core tells the latter.
-    let real = std::fs::canonicalize(folder).ok().and_then(|p| p.to_str().map(str::to_owned));
-    let heres: Vec<&str> = [Some(folder), real.as_deref()].into_iter().flatten().map(|f| f.trim_end_matches('/')).filter(|f| !f.is_empty()).collect();
+    let heres: Vec<(usize, PathBuf)> = folders.iter().enumerate().flat_map(|(at, folder)| [Some(folder.to_path_buf()), std::fs::canonicalize(folder).ok()].into_iter().flatten().map(move |here| (at, here))).collect();
     let within = |a: &str| {
-        let a = a.trim_end_matches('/');
-        !a.is_empty() && heres.iter().any(|here| a == *here || a.starts_with(&format!("{here}/")) || here.starts_with(&format!("{a}/")))
+        let a = Path::new(a);
+        let one = heres.iter().filter(|(_, here)| here.parent().is_some()).find(|(_, here)| a.starts_with(here) || here.starts_with(a));
+        one.filter(|_| a.parent().is_some()).map(|(at, _)| *at)
     };
     let mut ids: Vec<&u32> = facts.keys().collect();
     ids.sort();
     Ok(ids
         .into_iter()
         .filter_map(|id| facts.get(id))
-        .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && !(f.status == "working" && crate::claude::left_running(&f.message)) && within(&f.folder))
-        .map(|f| {
+        .filter(|f| Some(f.id) != own && f.exited.is_none() && matches!(f.status.as_str(), "working" | "blocked") && !(f.status == "working" && crate::claude::left_running(&f.message)))
+        .filter_map(|f| Some((f, within(&f.folder)?)))
+        .map(|(f, at)| {
             let agent = match f.app() {
                 "claude" => "Claude Code",
                 "codex" => "Codex",
@@ -640,10 +660,11 @@ fn others_working(stream: Option<std::os::unix::net::UnixStream>, folder: &str, 
             }
             .to_owned();
             let label = [&f.name, &f.title].into_iter().find(|t| !t.trim().is_empty()).map(|t| t.trim().chars().take(40).collect::<String>());
-            match label {
+            let who = match label {
                 Some(label) if label != agent => format!("{agent} in “{label}”"),
                 _ => format!("{agent} in Terminal {}", f.id),
-            }
+            };
+            (who, at)
         })
         .collect())
 }
@@ -654,6 +675,7 @@ mod tests {
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
     use crate::chat::drive::{Event, Message};
+    use crate::chat::several::tests::{place, tell};
     use crate::chat::talk::STAYED;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -683,15 +705,15 @@ mod tests {
         let before = checkpoint.str("before").unwrap().to_owned();
         lab.write("src/a.rs", "fn a() { by the turn }\n");
         lab.write("src/new.rs", "fn new() {}\n");
-        let check = other_agent_check(Some(lab.dir.to_str().unwrap().to_owned()), None, move || std::os::unix::net::UnixStream::connect(&socket).ok());
+        let check = other_agent_check(vec![(lab.dir.clone(), None)], None, move || std::os::unix::net::UnixStream::connect(&socket).ok());
         turns.restore("k1", &before, "back", Some(check));
         let Done::Restored { result, .. } = next(&mut turns) else { panic!("not answered") };
         assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
         assert_eq!(lab.read("src/new.rs").as_deref(), Some("fn new() {}\n"));
         assert_eq!(result.err().as_deref(), Some(UNSURE));
         // No Core, and a folder that is not a path from the root: the same.
-        assert_eq!((other_agent_check(Some(lab.dir.to_str().unwrap().to_owned()), None, || None).0)().err().as_deref(), Some(UNSURE));
-        assert_eq!((other_agent_check(Some("folder".into()), None, || None).0)().err().as_deref(), Some(UNSURE));
+        assert_eq!((other_agent_check(vec![(lab.dir.clone(), None)], None, || None).0)().err().as_deref(), Some(UNSURE));
+        assert_eq!((other_agent_check(vec![("folder".into(), None)], None, || None).0)().err().as_deref(), Some(UNSURE));
     }
 
     /// A Core at `socket` that answers a Sidebar request with Terminals
@@ -724,10 +746,10 @@ mod tests {
         let before = checkpoint.str("before").unwrap().to_owned();
         lab.write("src/a.rs", "fn a() { by the turn }\n");
         lab.write("src/new.rs", "fn new() {}\n");
-        let check = other_agent_check(Some(folder), Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
+        let check = other_agent_check(vec![(lab.dir.clone(), None)], Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
         turns.restore("k1", &before, "back", Some(check));
         let Done::Restored { result, .. } = next(&mut turns) else { panic!("not answered") };
-        (lab, result.map(|restored| *restored))
+        (lab, result.map(|backs| backs.joined(&[])))
     }
 
     fn facts(id: u32, status: &str, app: &str, folder: &str, name: &str) -> crate::wire::Facts {
@@ -865,6 +887,87 @@ mod tests {
         chat.ends(how);
         assert_eq!((chat.had(), chat.state_of(&waits).0.as_str()), (vec!["Change it".to_owned()], "waiting"));
         (chat, first, waits)
+    }
+
+    /// A chat in `web`, whose project has `server` beside it: its one turn
+    /// changed a file in each. The message it began with.
+    fn turned_in_both(web: &Lab, server: &Lab) -> (Read<Own>, String) {
+        tell(&[place("a1", "web", &web.dir), place("b2", "server", &server.dir)]);
+        let head = J::obj().with("agent", "claude").with("name", "Claude Code").with("folder", web.dir.to_str().unwrap()).with("session", "one");
+        let mut chat = begun(head, Own::default(), &web.dir.with_extension("sock"));
+        let key = chat.ask(send("Change it"));
+        chat.files_done();
+        web.write("src/a.rs", TURNED);
+        server.write("src/a.rs", TURNED);
+        let first = chat.answer(&key).unwrap().str("id").unwrap().to_owned();
+        chat.ends("done");
+        chat.files_done();
+        (chat, first)
+    }
+
+    fn both(web: &Lab, server: &Lab) -> [String; 2] {
+        [web, server].map(|lab| lab.read("src/a.rs").unwrap())
+    }
+
+    #[test]
+    fn files_go_back_and_come_again_in_the_repositories_that_were_asked_for() {
+        for all in [true, false] {
+            let (web, server) = (Lab::new(&format!("own-web-{all}")), Lab::new(&format!("own-server-{all}")));
+            let (mut chat, first) = turned_in_both(&web, &server);
+            let key = chat.ask(rewind(&first).with("files", true).with("all", all));
+            chat.files_done();
+            assert_eq!(chat.answer(&key).unwrap().str("error"), None);
+            assert_eq!(both(&web, &server), [BEFORE, if all { BEFORE } else { TURNED }], "all: {all}");
+            server.write("README", "since\n");
+            let key = chat.ask(undo());
+            chat.files_done();
+            assert_eq!(chat.answer(&key).unwrap().str("error"), None);
+            assert_eq!((both(&web, &server), server.read("README").as_deref()), ([TURNED, TURNED].map(str::to_owned), Some("since\n")), "all: {all}");
+        }
+    }
+
+    /// Neither the files nor the conversation go back where one repository
+    /// cannot, nor the files where the conversation cannot.
+    #[test]
+    fn nothing_goes_back_where_one_repository_or_the_conversation_cannot() {
+        let (web, server) = (Lab::new("own-none-web"), Lab::new("own-none-server"));
+        let (mut chat, first) = turned_in_both(&web, &server);
+        chat.there.0.borrow_mut().lost = true;
+        let request = || rewind(&first).with("files", true).with("all", true);
+        let key = chat.ask(request());
+        chat.files_done();
+        assert_eq!(chat.answer(&key).unwrap().str("error"), Some("It has no record of that message. The files are put back as they were."));
+        assert_eq!(both(&web, &server), [TURNED, TURNED]);
+        chat.there.0.borrow_mut().lost = false;
+        std::fs::remove_dir_all(server.dir.join(".git/refs/moonship")).unwrap();
+        let key = chat.ask(request());
+        chat.files_done();
+        let why = chat.answer(&key).unwrap().str("error").unwrap().to_owned();
+        assert!(why.starts_with("server could not be taken back: ") && why.ends_with(" Nothing was changed."), "{why}");
+        assert_eq!((both(&web, &server), chat.had().len(), chat.undoes()), ([TURNED, TURNED].map(str::to_owned), 1, false));
+    }
+
+    #[test]
+    fn an_agent_at_work_in_another_repository_that_is_taken_back_is_named_with_it() {
+        let own = std::path::Path::new("/dev/web/src");
+        let of = |name: &str| place(name, name, &std::path::Path::new("/dev").join(name));
+        let way = |place: Option<Place>| Way { place, to: String::new(), from: None };
+        let named = |ways: &[Way]| folders(own.to_str().unwrap(), ways).into_iter().map(|(at, name)| format!("{} {}", at.display(), name.as_deref().unwrap_or("-"))).collect::<Vec<_>>();
+        // In a project with one, the conversation's own folder, as ever.
+        assert_eq!(named(&[]), ["/dev/web/src -"]);
+        assert_eq!(named(&[way(None)]), ["/dev/web/src -"]);
+        assert_eq!(named(&[way(Some(of("web"))), way(Some(of("server")))]), ["/dev/web/src -", "/dev/server server"]);
+        assert_eq!(named(&[way(Some(of("server")))]), ["/dev/server server"]);
+        // In one inside another, that is another.
+        let (web, engine) = (Lab::new("agent-around"), "engine");
+        let engine = web.inside(engine);
+        let ways = [way(Some(place("c", "engine", &engine.dir))), way(Some(place("a", "web", &web.dir)))];
+        assert_eq!(folders(engine.dir.join("src").to_str().unwrap(), &ways), [(engine.dir.join("src"), None), (web.dir.clone(), Some("web".to_owned()))]);
+        let lab = Lab::new("agent-beside");
+        let (folder, socket) = (lab.dir.to_str().unwrap().to_owned(), lab.dir.with_extension("sock"));
+        core(&socket, vec![1, 2], vec![facts(1, "idle", "claude", "/dev/web", ""), facts(2, "working", "codex", &format!("{folder}/src"), "")]);
+        let check = other_agent_check(vec![("/dev/web".into(), None), (lab.dir.clone(), Some("server".into()))], Some(1), move || std::os::unix::net::UnixStream::connect(&socket).ok());
+        assert_eq!((check.0)().err().as_deref(), Some("Codex in Terminal 2 works in server now: the files can be taken back once it stops."));
     }
 
     /// Resume; Send Now on the message sent with `key`, and its removal.

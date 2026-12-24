@@ -415,8 +415,11 @@ fn render_alone(item: &J) -> Option<String> {
                 ("unknown", _) => "  Lost unseen".to_owned(),
                 (end, _) => format!("  {end}"),
             };
-            let line = match (item.num("files"), item.num("add"), item.num("del")) {
-                (Some(files), Some(add), Some(del)) if files > 0. => format!("{line} · {files} {} +{add} −{del}", if files == 1. { "file" } else { "files" }),
+            let line = match super::several::sums(item) {
+                [Some(files), Some(add), Some(del)] if files > 0 => {
+                    let within = super::several::changed_in(item).map(|names| format!(" in {}", clean(&names))).unwrap_or_default();
+                    format!("{line} · {files} {}{within} +{add} −{del}", if files == 1 { "file" } else { "files" })
+                }
                 _ => line,
             };
             match item.get("ran").and_then(super::ran::words) {

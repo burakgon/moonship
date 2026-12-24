@@ -378,7 +378,7 @@ impl Talk {
             Facts {
                 agent: self.head.str("agent").unwrap_or_default(),
                 end: item.str("end").unwrap_or_default(),
-                files: item.num("files").map(|n| n as u64),
+                files: crate::chat::several::files(&item),
                 look: self.ran.looks.get(&id).copied(),
                 ended: item.num("began").zip(item.num("ms")).map(|(began, ms)| began + ms),
                 steps,

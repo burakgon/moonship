@@ -1,13 +1,18 @@
 //! The checkpoints of a conversation's turns, taken on a thread of their
 //! own so that the program of the chat never waits for Git: one as a turn
-//! begins, one as it ends, and what the turn changed between them. Taking
-//! files back runs there too, one thing at a time, in order.
+//! begins, one as it ends, and what the turn changed between them, in each
+//! repository of the project. Taking files back runs there too, one thing at
+//! a time, in order: in every repository it is asked for, or in none.
 
-use super::checkpoint::{Repo, Restored, TOO_MANY, Taken};
+use super::checkpoint::{Going, Repo, TOO_MANY, Taken};
 use super::js::J;
 use super::ran::Look;
+use super::several::{self, Backs, Place, each};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime};
 
 /// How long a message waits for the files to be kept before it goes
 /// anyway; one that waited longer may find the agent's first changes in the
@@ -31,6 +36,9 @@ pub const TYPED: &str = "it was typed in the Terminal, where its files are not k
 /// Why a turn has none where Git took too long to list the repository's
 /// settings, which the next turn asks again.
 const SLOW: &str = "Git took longer than 8 seconds to list this repository’s settings, so Moonship ran no Git there as the turn began. The next turn tries again.";
+
+/// Why one of several repositories has none where its folder is still there.
+const NO_GIT: &str = "Git finds no repository there.";
 
 /// Why no checkpoint was made where `why` is what the repository's settings
 /// could not be read for.
@@ -56,8 +64,8 @@ pub enum Start {
 /// and when it was done.
 struct Quiet {
     tree: String,
-    began: std::time::SystemTime,
-    done: std::time::SystemTime,
+    began: SystemTime,
+    done: SystemTime,
 }
 
 /// What must hold before files are written, asked on the thread, as it
@@ -70,6 +78,18 @@ impl std::fmt::Debug for Check {
     }
 }
 
+/// A going back of the files of one repository, or its undo.
+#[derive(Debug, Clone)]
+pub struct Way {
+    /// Which it is, where the project has several.
+    pub place: Option<Place>,
+    /// The checkpoint its files go to.
+    pub to: String,
+    /// Of an undo: the one the going back took them to. Only what differs
+    /// between the two goes, each file where it is still as that left it.
+    pub from: Option<String>,
+}
+
 /// What the thread is asked.
 #[derive(Debug)]
 enum Job {
@@ -79,232 +99,88 @@ enum Job {
     /// later whether they changed before a turn whose files were kept late.
     Quiet,
     /// Turn `turn` began, its files kept as `start` says; `seen`: when.
-    Began { turn: String, start: Start, seen: std::time::SystemTime },
+    Began { turn: String, start: Start, seen: SystemTime },
     Ended { turn: String, checkpoint: J, began: f64 },
-    /// Files back to tree `to`, for the request `key`.
-    Restore { key: String, to: String, what: String, check: Option<Check> },
-    /// A going back from tree `back` to tree `to` undone, for the request
-    /// `key`: only what it changed, where it is still as it left it.
-    Undo { key: String, back: String, to: String, what: String, check: Option<Check> },
+    /// Files go each of the `ways`, for the request `key`.
+    Back { key: String, ways: Vec<Way>, what: String, check: Option<Check> },
 }
 
 /// What the thread did.
 #[derive(Debug)]
 pub enum Done {
     /// A turn's checkpoint, as its item tells it, and what the turn changed
-    /// once it ended: files, lines added and removed; `unkept`: its new
-    /// files were too many or too large to keep, and the turn before's were
-    /// not; `look`: what the files after it say of when they changed.
-    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: bool, look: Option<Look> },
+    /// once it ended, in the first repository: files, lines added and
+    /// removed; `unkept`: the repositories in which its new files were too
+    /// many or too large to keep, and the turn before's were not; `look`:
+    /// what the files after it say of when they changed.
+    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: Vec<Option<Place>>, look: Option<Look> },
     /// The checkpoint of turn `turn`'s beginning, or of its `end`, could
-    /// not be made, for `why`.
-    Unrecorded { turn: String, why: String, end: bool },
-    Restored { key: String, result: Result<Box<Restored>, String> },
+    /// not be made in the repository `place`, or in any, for `why`.
+    Unrecorded { turn: String, place: Option<Place>, why: String, end: bool },
+    Restored { key: String, result: Result<Backs, String> },
     /// The files are kept ahead of a turn; whether that took long.
     Ahead { slow: bool },
     /// Nothing to tell: no Git here, or Git could not keep the files.
     Nothing,
 }
 
+/// Why no checkpoints are kept in repositories that are in Git, as the
+/// thread found out since it was asked last; and whether none are kept in any.
+#[derive(Debug, Default)]
+struct Off {
+    found: Vec<(Option<Place>, String)>,
+    all: bool,
+}
+
 #[derive(Debug)]
 pub struct Turns {
     jobs: Sender<Job>,
-    done: Receiver<Done>,
+    done: Receiver<Vec<Done>>,
     /// Asked and not done yet.
     owed: usize,
-    /// Why no checkpoints are kept in a repository that is in Git, once
-    /// the thread found that none are.
-    off: Arc<OnceLock<String>>,
+    off: Arc<Mutex<Off>>,
 }
 
 impl Turns {
     /// The checkpoints of conversation `conversation`, whose files are in
-    /// `folder`. A folder outside Git has none: nothing is ever done.
+    /// `folder` and in the other repositories of its project. A folder
+    /// outside Git that has none has no checkpoints: nothing is ever done.
     pub fn new(conversation: &str, folder: &str) -> Turns {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|h| h.is_absolute());
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute());
         Turns::at(conversation, folder, home)
     }
 
     /// As `new`, with `home` as the home folder: a repository whose work
     /// tree is it, or the whole disk, has no checkpoints (`off` says why).
-    pub fn at(conversation: &str, folder: &str, home: Option<std::path::PathBuf>) -> Turns {
+    pub fn at(conversation: &str, folder: &str, home: Option<PathBuf>) -> Turns {
         let (jobs, asked) = channel::<Job>();
         let (tell, done) = channel();
-        let off = Arc::new(OnceLock::new());
-        let found = off.clone();
-        let (conversation, folder) = (conversation.to_owned(), std::path::PathBuf::from(folder));
+        let off = Arc::<Mutex<Off>>::default();
+        let (conversation, folder, found) = (conversation.to_owned(), PathBuf::from(folder), off.clone());
+        let places = several::reader(&folder);
         let spawned = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
             // What a program of before that ended part way left.
             super::checkpoint::sweep_scratch();
-            // No folder for temporary files: no checkpoint at all, said
-            // where the folder is in Git.
-            let refused = super::checkpoint::scratch_refused();
-            if let Some(why) = &refused
-                && folder.ancestors().any(|f| f.join(".git").symlink_metadata().is_ok())
-            {
-                let _ = found.set(why.clone());
-            }
-            // Where the repository's settings could not be read, why: they
-            // are asked again at every job, and the checkpoints begin as soon
-            // as they can be.
-            let find = |unread: &mut Option<String>| match Repo::found(&folder) {
-                Ok(repo) => {
-                    *unread = None;
-                    repo.filter(|repo| match repo.keeps(home.as_deref()) {
-                        Ok(()) => true,
-                        Err(why) => {
-                            let _ = found.set(why);
-                            false
-                        }
-                    })
-                }
-                Err(why) => {
-                    *unread = Some(self::unread(why));
-                    None
-                }
+            let mut keeper = Keeper {
+                all: vec![One::of(folder)],
+                over: vec![(None, 0)],
+                turns: HashMap::new(),
+                refused: super::checkpoint::scratch_refused(),
+                conversation,
+                home,
+                places: Box::new(places),
+                off: found,
             };
-            let mut unread = None;
-            let mut repo = if refused.is_none() { find(&mut unread) } else { None };
-            let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
-            let mut ahead: Option<(Taken, std::time::Instant)> = None;
-            // Why the files could not be kept ahead of the last message.
-            let mut ahead_failed: Option<String> = None;
-            // The last turn's new files were too many or too large to keep.
-            let mut unkept = false;
-            // The last checkpoint done before a turn began, as far as is
-            // known: kept at the program's start, at each turn's end and
-            // after files were taken back.
-            let mut quiet: Option<Quiet> = None;
-            // A repository too large to list at every message: no more
-            // checkpoints are tried.
-            let too_many = std::cell::Cell::new(false);
-            let take = |repo: &Repo, what: &str| {
-                repo.take(&conversation, what).inspect_err(|why| too_many.set(why == TOO_MANY))
-            };
-            // A checkpoint that could not be made is told, but where the
-            // repository is too large for any: that is told once, as such.
-            let unrecorded = |turn: String, why: String, end: bool| (why != TOO_MANY).then_some(Done::Unrecorded { turn, why, end });
-            let quietly = |repo: &Repo, what: &str| {
-                let began = std::time::SystemTime::now();
-                take(repo, what).ok().map(|taken| Quiet { tree: taken.tree, began, done: std::time::SystemTime::now() })
-            };
+            keeper.find();
+            keeper.look_over();
             for job in asked {
-                if repo.is_none() && unread.is_some() {
-                    repo = find(&mut unread);
+                keeper.find();
+                let mut done = keeper.does(job);
+                keeper.tell_off();
+                if done.is_empty() {
+                    done.push(Done::Nothing);
                 }
-                // Files taken back: kept again once that is done.
-                let taking_back = matches!(job, Job::Restore { .. } | Job::Undo { .. });
-                let done = (|| match job {
-                    Job::Quiet => {
-                        quiet = quietly(repo.as_ref()?, "while no turn ran");
-                        None
-                    }
-                    Job::Ahead => {
-                        let start = std::time::Instant::now();
-                        (ahead, ahead_failed) = match repo.as_ref().map(|repo| take(repo, "before a message")) {
-                            Some(Ok(taken)) => (Some((taken, start)), None),
-                            Some(Err(why)) => (None, Some(why)),
-                            None => (None, None),
-                        };
-                        Some(Done::Ahead { slow: start.elapsed() > AHEAD_MOST })
-                    }
-                    Job::Began { turn, start, seen } => {
-                        let Some(repo) = repo.as_ref() else { return unrecorded(turn, unread.clone()?, false) };
-                        let kept = ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
-                        let failed = ahead_failed.take();
-                        let taken = match (start, kept) {
-                            (Start::Kept, Some(taken)) => taken,
-                            (Start::Kept, None) => return unrecorded(turn, failed.unwrap_or_else(|| NOT_YET.to_owned()), false),
-                            (Start::Resting, _) => return unrecorded(turn, NOT_YET.to_owned(), false),
-                            // Kept late, or now: the agent may have changed
-                            // files already. They are the files before the
-                            // turn only where they are the tree of the last
-                            // checkpoint done before it was seen to begin and
-                            // no file of them changed in any way since that
-                            // one began: then nothing did meanwhile, by the
-                            // agent or anyone.
-                            (Start::Late, kept) => {
-                                let taken = match kept {
-                                    Some(taken) => taken,
-                                    None => match take(repo, &format!("turn {turn} began")) {
-                                        Ok(taken) => taken,
-                                        Err(why) => return unrecorded(turn, why, false),
-                                    },
-                                };
-                                let since = |at: std::time::SystemTime| at.duration_since(std::time::UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
-                                match &quiet {
-                                    // None was done before it began (one
-                                    // turn right after another).
-                                    Some(q) if q.done > seen => return unrecorded(turn, NOT_YET.to_owned(), false),
-                                    Some(q) if q.tree == taken.tree && taken.latest < since(q.began) => taken,
-                                    Some(_) => return unrecorded(turn, CHANGED.to_owned(), false),
-                                    None => return unrecorded(turn, NOT_YET.to_owned(), false),
-                                }
-                            }
-                        };
-                        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                        let checkpoint = told(&taken, "before", "head");
-                        began.insert(turn.clone(), (taken, at));
-                        Some(Done::Turn { turn, checkpoint, counts: None, unkept: false, look: None })
-                    }
-                    Job::Ended { turn, checkpoint, began: began_ms } => {
-                        let repo = repo.as_ref()?;
-                        let taking = std::time::SystemTime::now();
-                        let after = match take(repo, &format!("turn {turn} ended")) {
-                            Ok(after) => after,
-                            Err(why) => return unrecorded(turn, why, true),
-                        };
-                        quiet = Some(Quiet { tree: after.tree.clone(), began: taking, done: std::time::SystemTime::now() });
-                        let mut told_now = told(&after, "after", "then");
-                        if after.new_left {
-                            told_now.set("unkept", true);
-                        }
-                        let newly = after.new_left && !unkept;
-                        unkept = after.new_left;
-                        // Its beginning, as kept here or as its item says.
-                        let start = began.remove(&turn).map(|(taken, at)| (taken.tree, taken.head, at)).or_else(|| {
-                            let tree = checkpoint.str("before")?.to_owned();
-                            Some((tree, checkpoint.str("head").map(str::to_owned), (began_ms / 1000.0) as u64))
-                        });
-                        let mut counts = None;
-                        if let Some((tree, head, at)) = start
-                            && let Ok(changed) = repo.turn(&conversation, &tree, head.as_deref(), &after.tree, after.head.as_deref(), at)
-                        {
-                            if changed.from != tree {
-                                told_now.set("base", changed.from.as_str());
-                            }
-                            counts = Some((changed.files, changed.add, changed.del));
-                        }
-                        Some(Done::Turn { turn, checkpoint: told_now, counts, unkept: newly, look: Some(repo.look(&after, None)) })
-                    }
-                    Job::Restore { key, to, what, check } => {
-                        let result = match &repo {
-                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore(&conversation, &to, &what)),
-                            None => Err(none(found.get(), unread.as_deref())),
-                        };
-                        Some(Done::Restored { key, result: result.map(Box::new) })
-                    }
-                    Job::Undo { key, back, to, what, check } => {
-                        let result = match &repo {
-                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.undo(&conversation, &back, &to, &what)),
-                            None => Err(none(found.get(), unread.as_deref())),
-                        };
-                        Some(Done::Restored { key, result: result.map(Box::new) })
-                    }
-                })();
-                if too_many.get() {
-                    let _ = found.set(TOO_MANY.to_owned());
-                    repo = None;
-                }
-                // Taken back: kept again before that is told, while nothing
-                // else is sent.
-                if taking_back
-                    && matches!(done, Some(Done::Restored { result: Ok(_), .. }))
-                    && let Some(repo) = repo.as_ref()
-                {
-                    quiet = quietly(repo, "after taking files back");
-                }
-                if tell.send(done.unwrap_or(Done::Nothing)).is_err() {
+                if tell.send(done).is_err() {
                     return;
                 }
             }
@@ -312,15 +188,21 @@ impl Turns {
         // No checkpoint is made without its thread: said, as for a folder
         // that keeps none.
         if let Err(e) = spawned {
-            let _ = off.set(format!("Moonship could not start keeping its files ({e})."));
+            let why = format!("Moonship could not start keeping its files ({e}).");
+            *off.lock().unwrap_or_else(|held| held.into_inner()) = Off { found: vec![(None, why)], all: true };
         }
         Turns { jobs, done, owed: 0, off }
     }
 
-    /// Why this conversation keeps no checkpoints though its folder is in
-    /// Git, once that is known.
-    pub fn off(&self) -> Option<&str> {
-        self.off.get().map(String::as_str)
+    /// Why this conversation keeps no checkpoints though a repository is in
+    /// Git: each reason once, with the repository where there are several.
+    pub fn off(&mut self) -> Vec<(Option<Place>, String)> {
+        std::mem::take(&mut self.off.lock().unwrap_or_else(|held| held.into_inner()).found)
+    }
+
+    /// Whether it is known that it keeps none at all, though it is in Git.
+    pub fn none(&self) -> bool {
+        self.off.lock().unwrap_or_else(|held| held.into_inner()).all
     }
 
     /// Keeps the files as they are, for the turn a message about to go
@@ -337,7 +219,7 @@ impl Turns {
 
     /// Turn `turn` began, its files kept as `start` says.
     pub fn began(&mut self, turn: &str, start: Start) {
-        self.ask(Job::Began { turn: turn.to_owned(), start, seen: std::time::SystemTime::now() });
+        self.ask(Job::Began { turn: turn.to_owned(), start, seen: SystemTime::now() });
     }
 
     /// The files kept ahead of a message, and turn `turn` begun by it once
@@ -352,16 +234,16 @@ impl Turns {
         self.ask(Job::Ended { turn: turn.to_owned(), checkpoint, began });
     }
 
-    /// Takes the files back to tree `to`, once `check` holds; told as
-    /// `Done::Restored` with `key`.
-    pub fn restore(&mut self, key: &str, to: &str, what: &str, check: Option<Check>) {
-        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
+    /// Takes the files each of the `ways`, once `check` holds: all of them,
+    /// or none and says why; told as `Done::Restored` with `key`.
+    pub fn back(&mut self, key: &str, ways: Vec<Way>, what: &str, check: Option<Check>) {
+        self.ask(Job::Back { key: key.to_owned(), ways, what: what.to_owned(), check });
     }
 
-    /// Undoes a going back that took the files from tree `back` to tree
-    /// `to`, once `check` holds; told as `Done::Restored` with `key`.
-    pub fn undo(&mut self, key: &str, back: &str, to: &str, what: &str, check: Option<Check>) {
-        self.ask(Job::Undo { key: key.to_owned(), back: back.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
+    /// Takes the files of a project's one repository back to tree `to`.
+    #[cfg(test)]
+    pub fn restore(&mut self, key: &str, to: &str, what: &str, check: Option<Check>) {
+        self.back(key, vec![Way { place: None, to: to.to_owned(), from: None }], what, check);
     }
 
     fn ask(&mut self, job: Job) {
@@ -383,7 +265,7 @@ impl Turns {
             match self.done.try_recv() {
                 Ok(done) => {
                     self.owed = self.owed.saturating_sub(1);
-                    all.push(done);
+                    all.extend(done);
                 }
                 Err(TryRecvError::Empty) => break,
                 // The thread is gone, or there is no Git here: nothing more
@@ -396,6 +278,482 @@ impl Turns {
         }
         all
     }
+}
+
+/// A repository whose files the thread keeps.
+struct One {
+    /// Where Git is asked about it: of the conversation's own its folder,
+    /// so that only the files in that are kept; of another its top.
+    folder: PathBuf,
+    /// None until it was looked for, where there is none, and where no
+    /// checkpoints are kept.
+    repo: Option<Repo>,
+    looked: bool,
+    /// Its top as the disk names it, once found, checkpoints or not.
+    top: Option<PathBuf>,
+    /// Why its settings could not be read: they are asked again at every
+    /// job, and the checkpoints begin as soon as they can be.
+    unread: Option<String>,
+    /// Why no checkpoints are kept of it; and whether that was told.
+    off: Option<String>,
+    told_off: bool,
+    ahead: Option<(Taken, Instant)>,
+    /// Why the files could not be kept ahead of the last message.
+    ahead_failed: Option<String>,
+    /// The last turn's new files were too many or too large to keep.
+    unkept: bool,
+    /// The last checkpoint done before a turn began, as far as is known:
+    /// kept at the program's start, at each turn's end and after files were
+    /// taken back.
+    quiet: Option<Quiet>,
+}
+
+/// What a turn's end was in a repository.
+struct End {
+    /// As its item tells it.
+    told: J,
+    counts: Option<(u64, u64, u64)>,
+    unkept: bool,
+    look: Look,
+}
+
+impl One {
+    fn of(folder: PathBuf) -> One {
+        One { folder, repo: None, looked: false, top: None, unread: None, off: None, told_off: false, ahead: None, ahead_failed: None, unkept: false, quiet: None }
+    }
+
+    /// Looks for the repository. `refused`: Moonship has no folder for
+    /// temporary files, so there is no checkpoint at all.
+    fn find(&mut self, home: Option<&Path>, refused: Option<&str>) {
+        self.looked = true;
+        if let Some(why) = refused {
+            let git = self.folder.ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
+            self.off = git.then(|| why.to_owned());
+            return;
+        }
+        (self.repo, self.unread) = match Repo::found(&self.folder) {
+            Ok(repo) => (repo, None),
+            Err(why) => (None, Some(unread(why))),
+        };
+        self.top = self.repo.as_ref().map(|repo| real(&repo.top));
+        if let Some(Err(why)) = self.repo.as_ref().map(|repo| repo.keeps(home)) {
+            (self.repo, self.off) = (None, Some(why));
+        }
+    }
+
+    /// A checkpoint of its files as they are. One too large to list at
+    /// every message is tried no more (`off`).
+    fn take(&mut self, conversation: &str, what: &str) -> Result<Taken, String> {
+        let taken = self.repo.as_ref().ok_or(NOT_YET)?.take(conversation, what);
+        if taken.as_ref().is_err_and(|why| why == TOO_MANY) {
+            (self.repo, self.off) = (None, Some(TOO_MANY.to_owned()));
+        }
+        taken
+    }
+
+    fn quietly(&mut self, conversation: &str, what: &str) {
+        let began = SystemTime::now();
+        if self.repo.is_some() {
+            self.quiet = self.take(conversation, what).ok().map(|taken| Quiet { tree: taken.tree, began, done: SystemTime::now() });
+        }
+    }
+
+    fn keep_ahead(&mut self, conversation: &str) {
+        let start = Instant::now();
+        (self.ahead, self.ahead_failed) = match self.repo.is_some().then(|| self.take(conversation, "before a message")) {
+            Some(Ok(taken)) => (Some((taken, start)), None),
+            Some(Err(why)) => (None, Some(why)),
+            None => (None, None),
+        };
+    }
+
+    /// The files as they were before turn `turn`, or why that is not known;
+    /// none where none are kept of it.
+    fn began(&mut self, conversation: &str, turn: &str, start: Start, seen: SystemTime) -> Option<Result<Taken, String>> {
+        if self.repo.is_none() {
+            return self.unread.clone().map(Err);
+        }
+        let kept = self.ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
+        let failed = self.ahead_failed.take();
+        let taken = match (start, kept) {
+            (Start::Kept, Some(taken)) => return Some(Ok(taken)),
+            (Start::Kept, None) => return Some(Err(failed.unwrap_or_else(|| NOT_YET.to_owned()))),
+            (Start::Resting, _) => return Some(Err(NOT_YET.to_owned())),
+            (Start::Late, Some(taken)) => taken,
+            (Start::Late, None) => match self.take(conversation, &format!("turn {turn} began")) {
+                Ok(taken) => taken,
+                Err(_) if self.off.is_some() => return None,
+                Err(why) => return Some(Err(why)),
+            },
+        };
+        // Kept late, or now: the agent may have changed files already. They
+        // are the files before the turn only where they are the tree of the
+        // last checkpoint done before it was seen to begin and no file of
+        // them changed in any way since that one began: then nothing did
+        // meanwhile, by the agent or anyone.
+        let since = |at: SystemTime| at.duration_since(std::time::UNIX_EPOCH).map_or((0, 0), |d| (d.as_secs() as i64, i64::from(d.subsec_nanos())));
+        Some(match &self.quiet {
+            // None was done before it began (one turn right after another).
+            Some(q) if q.done > seen => Err(NOT_YET.to_owned()),
+            Some(q) if q.tree == taken.tree && taken.latest < since(q.began) => Ok(taken),
+            Some(_) => Err(CHANGED.to_owned()),
+            None => Err(NOT_YET.to_owned()),
+        })
+    }
+
+    /// The files as turn `turn` left them, which began `at` (s) with them as
+    /// `told` says; or why they could not be kept; none where none are.
+    fn ended(&mut self, conversation: &str, turn: &str, told: &J, at: u64) -> Option<Result<End, String>> {
+        self.repo.as_ref()?;
+        let taking = SystemTime::now();
+        let after = match self.take(conversation, &format!("turn {turn} ended")) {
+            Ok(after) => after,
+            Err(_) if self.off.is_some() => return None,
+            Err(why) => return Some(Err(why)),
+        };
+        self.quiet = Some(Quiet { tree: after.tree.clone(), began: taking, done: SystemTime::now() });
+        let mut end = self::told(&after, "after", "then");
+        if after.new_left {
+            end.set("unkept", true);
+        }
+        let unkept = after.new_left && !std::mem::replace(&mut self.unkept, after.new_left);
+        let repo = self.repo.as_ref()?;
+        let mut counts = None;
+        if let Some(tree) = told.str("before")
+            && let Ok(changed) = repo.turn(conversation, tree, told.str("head"), &after.tree, after.head.as_deref(), at)
+        {
+            if changed.from != tree {
+                end.set("base", changed.from.as_str());
+            }
+            counts = Some((changed.files, changed.add, changed.del));
+        }
+        Some(Ok(End { told: end, counts, unkept, look: repo.look(&after, None) }))
+    }
+
+    /// Everything of a going back but the writing.
+    fn ready(&self, conversation: &str, way: &Way, what: &str) -> Result<Going, String> {
+        let repo = self.repo.as_ref().ok_or(NOT_YET)?;
+        match &way.from {
+            None => repo.restoring(conversation, &way.to, what),
+            Some(from) => repo.undoing(conversation, &way.to, from, what),
+        }
+    }
+}
+
+/// A repository of a turn: where it is among all, and what was told of it.
+struct Of {
+    place: Option<Place>,
+    one: usize,
+    told: J,
+}
+
+/// What the thread has.
+struct Keeper {
+    conversation: String,
+    home: Option<PathBuf>,
+    /// Why no checkpoint can be made of anything.
+    refused: Option<String>,
+    /// The repositories the project has now.
+    places: Box<dyn Fn() -> Vec<Place> + Send>,
+    /// Every one it had: first that of the conversation's folder.
+    all: Vec<One>,
+    /// Those it had when it was last asked, each by where it is among all.
+    over: Vec<(Option<Place>, usize)>,
+    /// The turns that run: when each began (s), and its repositories, which
+    /// stay the same through it.
+    turns: HashMap<String, (u64, Vec<Of>)>,
+    off: Arc<Mutex<Off>>,
+}
+
+impl Keeper {
+    /// Looks for the repositories that were not found yet.
+    fn find(&mut self) {
+        let (home, refused) = (self.home.as_deref(), self.refused.as_deref());
+        each(self.all.iter_mut().filter(|one| !one.looked || one.unread.is_some()).collect(), |one| one.find(home, refused));
+    }
+
+    /// Asks which repositories the project has now.
+    fn look_over(&mut self) {
+        let mut over: Vec<(Option<Place>, usize)> = Vec::new();
+        for place in (self.places)() {
+            let at = self.at(&place);
+            if over.iter().all(|(_, known)| *known != at) {
+                over.push((Some(place), at));
+            }
+        }
+        if over.is_empty() {
+            over.push((None, 0));
+        }
+        self.over = over;
+        self.find();
+    }
+
+    /// Where the repository `place` is among all: the first is that of the
+    /// conversation's folder, which may be a folder in it.
+    fn at(&mut self, place: &Place) -> usize {
+        let own = &self.all[0];
+        // Not known yet, it is taken for the one its folder lies in.
+        let is_own = match &own.top {
+            Some(top) => *top == real(&place.folder),
+            None => own.unread.is_some() && own.folder.starts_with(&place.folder),
+        };
+        if is_own {
+            return 0;
+        }
+        self.all.iter().position(|one| one.folder == place.folder).unwrap_or_else(|| {
+            self.all.push(One::of(place.folder.clone()));
+            self.all.len() - 1
+        })
+    }
+
+    fn does(&mut self, job: Job) -> Vec<Done> {
+        match job {
+            Job::Quiet => {
+                self.look_over();
+                let (of, conversation) = (self.over.iter().map(|(_, one)| *one).collect::<Vec<_>>(), &self.conversation);
+                each(pick(&mut self.all, &of), |one| one.quietly(conversation, "while no turn ran"));
+                Vec::new()
+            }
+            Job::Ahead => {
+                let start = Instant::now();
+                self.look_over();
+                let (of, conversation) = (self.over.iter().map(|(_, one)| *one).collect::<Vec<_>>(), &self.conversation);
+                each(pick(&mut self.all, &of), |one| one.keep_ahead(conversation));
+                vec![Done::Ahead { slow: start.elapsed() > AHEAD_MOST }]
+            }
+            Job::Began { turn, start, seen } => self.began(turn, start, seen),
+            Job::Ended { turn, checkpoint, began } => self.ended(turn, &checkpoint, began),
+            Job::Back { key, ways, what, check } => vec![Done::Restored { key, result: self.back(ways, &what, check) }],
+        }
+    }
+
+    fn began(&mut self, turn: String, start: Start, seen: SystemTime) -> Vec<Done> {
+        // Kept ahead of its message: in those there were then.
+        if start != Start::Kept {
+            self.look_over();
+        }
+        let (over, conversation) = (self.over.clone(), &self.conversation);
+        let came = each(pick(&mut self.all, &over.iter().map(|(_, one)| *one).collect::<Vec<_>>()), |one| one.began(conversation, &turn, start, seen));
+        let at = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut failed = Vec::new();
+        let mut of: Vec<Of> = Vec::new();
+        for ((place, one), came) in over.into_iter().zip(came) {
+            let mut told = place.as_ref().map_or_else(J::obj, Place::json);
+            match came {
+                Some(Ok(taken)) => merge(&mut told, &self::told(&taken, "before", "head")),
+                Some(Err(why)) => failed.push((of.len(), why)),
+                None => {}
+            }
+            of.push(Of { place, one, told });
+        }
+        self.say_why(&mut of, &failed);
+        let mut done = Vec::new();
+        if of.iter().any(|of| of.place.is_some() || of.told.get("before").is_some()) {
+            done.push(Done::Turn { turn: turn.clone(), checkpoint: whole(&of), counts: None, unkept: Vec::new(), look: None });
+        }
+        done.extend(unrecorded(&turn, &of, failed, false));
+        self.turns.insert(turn, (at, of));
+        done
+    }
+
+    fn ended(&mut self, turn: String, checkpoint: &J, began: f64) -> Vec<Done> {
+        // Its beginning, as kept here or as its item says.
+        let (at, mut of) = self.turns.remove(&turn).unwrap_or_else(|| ((began / 1000.0) as u64, self.told_of(checkpoint)));
+        let conversation = &self.conversation;
+        let work: Vec<(&mut One, &J)> = pick(&mut self.all, &of.iter().map(|of| of.one).collect::<Vec<_>>()).into_iter().zip(of.iter().map(|of| &of.told)).collect();
+        let came = each(work, |(one, told)| one.ended(conversation, &turn, told, at));
+        let (mut failed, mut unkept, mut looks, mut counts, mut new) = (Vec::new(), Vec::new(), Vec::new(), None, None);
+        for (n, came) in came.into_iter().enumerate() {
+            match came {
+                Some(Ok(end)) => {
+                    merge(&mut of[n].told, &end.told);
+                    if let Some((files, add, del)) = end.counts.filter(|_| n > 0) {
+                        merge(&mut of[n].told, &J::obj().with("files", files).with("add", add).with("del", del));
+                    }
+                    if end.unkept {
+                        unkept.push(of[n].place.clone());
+                    }
+                    if n == 0 {
+                        (counts, new) = (end.counts, Some(end.told));
+                    }
+                    looks.push(end.look);
+                }
+                Some(Err(why)) => failed.push((n, why)),
+                None => {}
+            }
+        }
+        self.say_why(&mut of, &failed);
+        // All of them after it: one that could not be looked at may have
+        // changed at any time.
+        let look = looks.iter().map(|look| look.latest).reduce(f64::max).map(|latest| Look { latest, whole: looks.len() == of.len() && looks.iter().all(|look| look.whole) });
+        let checkpoint = if of.iter().any(|of| of.place.is_some()) { Some(whole(&of)) } else { new };
+        let mut done: Vec<Done> = checkpoint.map(|checkpoint| Done::Turn { turn: turn.clone(), checkpoint, counts, unkept, look }).into_iter().collect();
+        done.extend(unrecorded(&turn, &of, failed, true));
+        done
+    }
+
+    /// The repositories of a turn that began before this program did, as its
+    /// item tells them; where it tells none, those there are now.
+    fn told_of(&mut self, checkpoint: &J) -> Vec<Of> {
+        let Some(first) = Place::of(checkpoint) else {
+            if checkpoint.get("before").is_some() {
+                return vec![Of { place: None, one: 0, told: checkpoint.clone() }];
+            }
+            self.look_over();
+            return self.over.iter().map(|(place, one)| Of { place: place.clone(), one: *one, told: place.as_ref().map_or_else(J::obj, Place::json) }).collect();
+        };
+        let mut own = checkpoint.clone();
+        own.remove("others");
+        let others = checkpoint.arr("others").iter().filter_map(|told| Some((Place::of(told)?, told.clone())));
+        let mut of: Vec<Of> = Vec::new();
+        for (place, told) in std::iter::once((first, own)).chain(others) {
+            let one = self.at(&place);
+            if of.iter().all(|of| of.one != one) {
+                of.push(Of { place: Some(place), one, told });
+            }
+        }
+        self.find();
+        of
+    }
+
+    /// Says in what is told of a repository beside others why a checkpoint of
+    /// it is not there.
+    fn say_why(&self, of: &mut [Of], failed: &[(usize, String)]) {
+        for (n, of) in of.iter_mut().enumerate() {
+            let Some(place) = &of.place else { continue };
+            let one = &self.all[of.one];
+            let failed = failed.iter().find(|(at, _)| *at == n).map(|(_, why)| why.as_str());
+            if let Some(why) = failed.or(one.off.as_deref()).or(one.repo.is_none().then_some(NO_GIT)) {
+                of.told.set("why", place.why(&sentence(why)));
+            }
+        }
+    }
+
+    /// Takes the files each of the `ways`, in every repository or in none:
+    /// all that can fail as a whole is done before the first file changes.
+    fn back(&mut self, ways: Vec<Way>, what: &str, check: Option<Check>) -> Result<Backs, String> {
+        // Each once: two would not be all or none.
+        let mut at: Vec<usize> = Vec::new();
+        let ways: Vec<Way> = ways
+            .into_iter()
+            .filter(|way| {
+                let one = way.place.as_ref().map_or(0, |place| self.at(place));
+                let new = !at.contains(&one);
+                at.extend(new.then_some(one));
+                new
+            })
+            .collect();
+        self.find();
+        let refused = |way: &Way, why: String| match &way.place {
+            Some(place) => format!("{} could not be {}: {} Nothing was changed.", place.name, if way.from.is_some() { "put back" } else { "taken back" }, place.why(&sentence(&why))),
+            None => why,
+        };
+        for (way, &at) in ways.iter().zip(&at) {
+            let one = &self.all[at];
+            if one.repo.is_none() {
+                let why = one.off.as_ref().or(one.unread.as_ref());
+                return Err(refused(way, match way.place {
+                    None => none(one.off.as_ref(), one.unread.as_deref()),
+                    Some(_) => why.cloned().unwrap_or_else(|| NO_GIT.to_owned()),
+                }));
+            }
+        }
+        check.map_or(Ok(()), |check| (check.0)())?;
+        let conversation = &self.conversation;
+        let work: Vec<(&mut One, &Way)> = pick(&mut self.all, &at).into_iter().zip(&ways).collect();
+        let ready = each(work, |(one, way)| one.ready(conversation, way, what));
+        let ready: Vec<Going> = ready.into_iter().zip(&ways).map(|(ready, way)| ready.map_err(|why| refused(way, why))).collect::<Result<_, _>>()?;
+        let work: Vec<((&mut One, Going), &Way)> = pick(&mut self.all, &at).into_iter().zip(ready).zip(&ways).collect();
+        let went = each(work, |((one, going), way)| {
+            let mut went = one.repo.as_ref().map(|repo| repo.go(going)).unwrap_or_default();
+            went.to.get_or_insert_with(|| way.to.clone());
+            went
+        });
+        let mut result = Ok(());
+        // Not one of its files could be written, as on a disk that is full or
+        // read only: the others are put back as they were.
+        if ways.len() > 1
+            && let Some(n) = went.iter().position(|one| one.changed == 0 && !one.failed.is_empty())
+        {
+            let mut stays = Vec::new();
+            for ((way, &at), went) in ways.iter().zip(&at).zip(&went).filter(|(_, went)| went.changed > 0) {
+                let from = went.to.as_deref().unwrap_or(&way.to);
+                let again = self.all[at].repo.as_ref().map(|repo| repo.undo(conversation, &went.before.tree, from, "files put back as another repository could not follow"));
+                if !matches!(again, Some(Ok(again)) if again.failed.is_empty()) {
+                    stays.extend(way.place.as_ref().map(|place| place.name.as_str()));
+                }
+            }
+            let why = refused(&ways[n], "none of its files could be written.".into());
+            result = Err(if stays.is_empty() { why } else { why.replace("Nothing was changed.", &format!("What went in {} could not all be put back.", several::named(stays))) });
+        }
+        // Kept again before that is told, while nothing else is sent.
+        each(pick(&mut self.all, &at), |one| one.quietly(conversation, "after taking files back"));
+        result.map(|()| Backs(ways.into_iter().map(|way| way.place).zip(went).collect()))
+    }
+
+    /// Tells why no checkpoints are kept in a repository, once found.
+    fn tell_off(&mut self) {
+        let mut new: Vec<(Option<Place>, String)> = Vec::new();
+        for (place, one) in &self.over {
+            let one = &mut self.all[*one];
+            if let Some(why) = one.off.clone()
+                && !std::mem::replace(&mut one.told_off, true)
+            {
+                new.push((place.clone(), why));
+            }
+        }
+        // One reason for all of them is told once, of none by its name.
+        if new.len() == self.over.len() && new.iter().all(|(_, why)| *why == new[0].1) {
+            new.truncate(1);
+            new[0].0 = None;
+        }
+        let mut off = self.off.lock().unwrap_or_else(|held| held.into_inner());
+        off.all = self.over.iter().all(|(_, one)| self.all[*one].off.is_some());
+        off.found.append(&mut new);
+    }
+}
+
+/// `folder` as the disk names it.
+fn real(folder: &Path) -> PathBuf {
+    std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned())
+}
+
+/// The repositories at `at`, each told once, in that order.
+fn pick<'a>(all: &'a mut [One], at: &[usize]) -> Vec<&'a mut One> {
+    let mut all: Vec<Option<&mut One>> = all.iter_mut().map(Some).collect();
+    at.iter().filter_map(|at| all.get_mut(*at)?.take()).collect()
+}
+
+fn merge(told: &mut J, more: &J) {
+    for (key, value) in more.members() {
+        told.set(key, value.clone());
+    }
+}
+
+/// A turn's checkpoint as its item tells it: the first repository's, and in
+/// it the others'.
+fn whole(of: &[Of]) -> J {
+    let Some((first, others)) = of.split_first() else { return J::obj() };
+    let mut told = first.told.clone();
+    if !others.is_empty() {
+        told.set("others", J::Arr(others.iter().map(|of| of.told.clone()).collect()));
+    }
+    told
+}
+
+/// What is said of the checkpoints of turn `turn` that could not be made:
+/// for each repository, but once where all have none for one reason.
+fn unrecorded(turn: &str, of: &[Of], failed: Vec<(usize, String)>, end: bool) -> Vec<Done> {
+    let same = failed.len() == of.len() && failed.windows(2).all(|two| two[0].1 == two[1].1);
+    let count = if same { 1 } else { failed.len() };
+    let told = |(n, why): (usize, String)| Done::Unrecorded { turn: turn.to_owned(), place: of[n].place.clone().filter(|_| !same), why, end };
+    failed.into_iter().take(count).map(told).collect()
+}
+
+/// `why` with a stop at its end.
+pub fn sentence(why: &str) -> String {
+    let why = why.trim();
+    if why.ends_with(['.', '!', '?']) { why.to_owned() } else { format!("{why}.") }
 }
 
 /// Why files cannot be taken back where there are no checkpoints: also
@@ -422,6 +780,7 @@ fn told(taken: &Taken, tree: &str, head: &str) -> J {
 mod tests {
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
+    use crate::chat::several::tests::{place, tell};
 
     /// What the thread did, once it did `count` things, within half a minute;
     /// the files kept ahead of a message not counted.
@@ -444,7 +803,7 @@ mod tests {
         // checkpoint was taken before.
         turns.ahead();
         turns.began("t1", Start::Late);
-        let [Done::Unrecorded { turn, why, end: false }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
+        let [Done::Unrecorded { turn, place: None, why, end: false }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
         assert_eq!((turn.as_str(), why.as_str()), ("t1", NOT_YET));
         // In a folder resting from slow checkpoints: none is tried.
         turns.began("t2", Start::Resting);
@@ -550,7 +909,7 @@ mod tests {
         lab.write(".git/refs/moonship", "in the way\n");
         let mut turns = Turns::new("c48", lab.dir.to_str().unwrap());
         turns.began_as_kept("t1");
-        let [Done::Unrecorded { turn, why, end: false }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
+        let [Done::Unrecorded { turn, place: None, why, end: false }] = &wait(&mut turns, 1)[..] else { panic!("not told") };
         assert_eq!(turn, "t1");
         assert!(!why.is_empty());
         turns.ended("t1", J::Null, 0.0);
@@ -574,9 +933,203 @@ mod tests {
         assert!(ended.str("after").is_some_and(|after| after != before) && ended.get("base").is_none());
         turns.restore("k1", &before, "back", None);
         let [Done::Restored { key, result: Ok(restored) }] = &wait(&mut turns, 1)[..] else { panic!("not restored") };
-        assert_eq!((key.as_str(), restored.changed), ("k1", 2));
+        assert_eq!((key.as_str(), restored.joined(&[]).changed), ("k1", 2));
         assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
         assert!(lab.read("src/new.rs").is_none());
+    }
+
+    /// Two repositories side by side, `web` and `server`, as the project of
+    /// what the test begins from here on.
+    fn two(name: &str) -> (Lab, Lab) {
+        let (web, server) = (Lab::new(&format!("{name}-web")), Lab::new(&format!("{name}-server")));
+        tell(&[place("a1", "web", &web.dir), place("b2", "server", &server.dir)]);
+        (web, server)
+    }
+
+    /// The checkpoint the thread told next.
+    fn told(turns: &mut Turns) -> J {
+        match &wait(turns, 1)[..] {
+            [Done::Turn { checkpoint, .. }] => checkpoint.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The way the files of the repository `told` go to the checkpoint its
+    /// `key` names; of an undo, from the one `from` names.
+    fn way(told: &J, key: &str, from: Option<&str>) -> Way {
+        Way { place: Place::of(told), to: told.str(key).unwrap().to_owned(), from: from.map(|from| told.str(from).unwrap().to_owned()) }
+    }
+
+    fn back(turns: &mut Turns, ways: Vec<Way>) -> Result<Backs, String> {
+        turns.back("k", ways, "back", None);
+        let [Done::Restored { result, .. }] = &wait(turns, 1)[..] else { panic!("not answered") };
+        result.clone()
+    }
+
+    const AS_IT_WAS: &str = "fn a() {}\n";
+    const TURNED: &str = "fn a() { by the turn }\n";
+
+    #[test]
+    fn a_turn_is_kept_and_counted_in_each_repository_and_its_files_go_back_and_come_again_in_all_of_them() {
+        let (web, server) = two("each");
+        let mut turns = Turns::new("c60", web.dir.join("src").to_str().unwrap());
+        turns.began_as_kept("t1");
+        let began = told(&mut turns);
+        // The first where it always was, though the conversation is in a
+        // folder of it; the other beside it, each with its own.
+        assert_eq!((began.str("id"), began.str("name"), began.str("folder")), (Some("a1"), Some("web"), web.dir.to_str()));
+        let [other] = began.arr("others") else { panic!("{}", began.text()) };
+        assert_eq!((other.str("name"), other.str("folder"), other.str("before")), (Some("server"), server.dir.to_str(), Some(server.git(&["rev-parse", "HEAD^{tree}"]).as_str())));
+        assert_eq!(other.str("head"), Some(server.git(&["rev-parse", "HEAD"]).as_str()));
+        web.write("src/a.rs", TURNED);
+        server.write("src/a.rs", TURNED);
+        server.write("src/new.rs", "fn new() {}\n");
+        turns.ended("t1", J::Null, 0.0);
+        let [Done::Turn { checkpoint, counts, look, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
+        assert_eq!((*counts, look.is_some_and(|look| look.whole)), (Some((1, 1, 1)), true));
+        let [other] = checkpoint.arr("others") else { panic!("{}", checkpoint.text()) };
+        assert_eq!((other.num("files"), other.num("add"), other.num("del")), (Some(2.0), Some(2.0), Some(1.0)));
+        // Whole each time, the beginning with the end.
+        assert!([checkpoint, other].iter().all(|told| told.str("before").is_some() && told.str("after").is_some() && told.str("before") != told.str("after")));
+        let went = back(&mut turns, vec![way(checkpoint, "before", None), way(other, "before", None)]).unwrap();
+        assert_eq!((went.joined(&[]).changed, went.names(|_| true).as_deref()), (3, Some("web and server")));
+        assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref(), server.read("src/new.rs")), (Some(AS_IT_WAS), Some(AS_IT_WAS), None));
+        let again = went.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: one.to.clone() }).collect();
+        assert_eq!(back(&mut turns, again).unwrap().joined(&[]).changed, 3);
+        assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref()), (Some(TURNED), Some(TURNED)));
+        assert!(server.read("src/new.rs").is_some());
+        // The first alone, as whoever shows no other asks.
+        back(&mut turns, vec![way(checkpoint, "before", None)]).unwrap();
+        assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref()), (Some(AS_IT_WAS), Some(TURNED)));
+    }
+
+    #[test]
+    fn files_go_back_in_every_repository_or_in_none() {
+        let (web, server) = two("none");
+        let mut turns = Turns::new("c61", web.dir.to_str().unwrap());
+        turns.began_as_kept("t1");
+        let began = told(&mut turns);
+        web.write("src/a.rs", TURNED);
+        server.write("src/a.rs", TURNED);
+        let ways = || vec![way(&began, "before", None), way(&began.arr("others")[0], "before", None)];
+        // One that Git cannot give back: nothing is written in the other.
+        let mut lost = ways();
+        lost[1].to = "0".repeat(40);
+        let why = back(&mut turns, lost).unwrap_err();
+        assert!(why.starts_with("server could not be taken back: ") && why.ends_with(". Nothing was changed."), "{why}");
+        // One in which nothing can be written: the other is put back.
+        let locked = |mode: u32| std::fs::set_permissions(server.dir.join("src"), std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        locked(0o555);
+        // As root nothing is refused.
+        let refused = std::fs::write(server.dir.join("src/probe"), "").is_err();
+        let went = refused.then(|| back(&mut turns, ways()));
+        locked(0o755);
+        if let Some(went) = went {
+            assert_eq!(went.unwrap_err(), "server could not be taken back: none of its files could be written. Nothing was changed.");
+        }
+        assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref()), (Some(TURNED), Some(TURNED)));
+        // One whose folder went meanwhile.
+        std::fs::remove_dir_all(&server.dir).unwrap();
+        let why = back(&mut turns, ways()).unwrap_err();
+        assert!(why.starts_with("server could not be taken back: ") && why.ends_with("Nothing was changed."), "{why}");
+        assert_eq!(web.read("src/a.rs").as_deref(), Some(TURNED));
+    }
+
+    #[test]
+    fn a_repository_whose_files_cannot_be_kept_is_named_and_the_others_are() {
+        let (web, server) = two("named");
+        // A file where Git keeps the checkpoints' folder: none can be kept.
+        server.write(".git/refs/moonship", "in the way\n");
+        let mut turns = Turns::new("c62", web.dir.to_str().unwrap());
+        turns.began_as_kept("t1");
+        let [Done::Turn { checkpoint, .. }, Done::Unrecorded { place: Some(place), why, end: false, .. }] = &wait(&mut turns, 2)[..] else { panic!("not told") };
+        assert_eq!(place.name, "server");
+        let [other] = checkpoint.arr("others") else { panic!("{}", checkpoint.text()) };
+        assert!(checkpoint.str("before").is_some() && checkpoint.get("why").is_none());
+        assert!(other.get("before").is_none() && other.str("why").is_some_and(|told| told.starts_with(why.as_str()) && told.ends_with('.')), "{}", other.text());
+        web.write("src/a.rs", TURNED);
+        turns.ended("t1", checkpoint.clone(), 0.0);
+        let [Done::Turn { counts: Some((1, 1, 1)), look: Some(look), .. }, Done::Unrecorded { place: Some(_), end: true, .. }] = &wait(&mut turns, 2)[..] else { panic!("not told") };
+        // What changed in the one nobody could look at is not known.
+        assert!(!look.whole);
+        // In none of them, for one reason: told once, of none by its name.
+        turns.began("t2", Start::Resting);
+        let [Done::Turn { .. }, Done::Unrecorded { place: None, why, .. }] = &wait(&mut turns, 2)[..] else { panic!("not told once") };
+        assert_eq!(why, NOT_YET);
+    }
+
+    #[test]
+    fn a_repository_that_joins_is_in_the_turns_that_begin_from_then_on() {
+        let (web, server) = two("joins");
+        tell(&[]);
+        let mut turns = Turns::new("c63", web.dir.to_str().unwrap());
+        turns.began_as_kept("t1");
+        let alone = told(&mut turns);
+        // Of the only one nothing more is told than ever.
+        assert_eq!(alone.members().iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["before", "head"]);
+        tell(&[place("a1", "web", &web.dir), place("b2", "server", &server.dir)]);
+        server.write("src/a.rs", TURNED);
+        turns.ended("t1", J::Null, 0.0);
+        let ended = told(&mut turns);
+        assert!(ended.get("others").is_none() && ended.get("name").is_none(), "{}", ended.text());
+        turns.began_as_kept("t2");
+        let both = told(&mut turns);
+        assert_eq!((both.str("name"), both.arr("others").len()), (Some("web"), 1));
+        web.write("src/a.rs", TURNED);
+        // Its end is found by what its item tells, also by a program that did
+        // not see it begin, and though the project has the one no longer.
+        tell(&[]);
+        drop(turns);
+        let mut turns = Turns::new("c63", web.dir.to_str().unwrap());
+        turns.ended("t2", both, 0.0);
+        let ended = told(&mut turns);
+        let [other] = ended.arr("others") else { panic!("{}", ended.text()) };
+        assert_eq!((other.str("name"), other.num("files"), other.str("after").is_some()), (Some("server"), Some(0.0), true));
+    }
+
+    #[test]
+    fn a_repository_inside_another_is_left_alone_by_its_and_goes_back_with_its_own() {
+        let web = Lab::new("inside");
+        let engine = web.inside("engine");
+        tell(&[place("a1", "web", &web.dir), place("c3", "engine", &engine.dir)]);
+        let mut turns = Turns::new("c64", web.dir.to_str().unwrap());
+        turns.began_as_kept("t1");
+        let began = told(&mut turns);
+        assert!(!web.git(&["ls-tree", "-r", "--name-only", began.str("before").unwrap()]).contains("engine"));
+        web.write("src/a.rs", TURNED);
+        engine.write("src/a.rs", TURNED);
+        engine.write("made.rs", "fn made() {}\n");
+        turns.ended("t1", J::Null, 0.0);
+        let [Done::Turn { counts, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
+        assert_eq!(*counts, Some((1, 1, 1)));
+        // The outer one alone: not a file of the inner one is touched.
+        let outer = back(&mut turns, vec![way(&began, "before", None)]).unwrap();
+        assert_eq!((web.read("src/a.rs").as_deref(), engine.read("src/a.rs").as_deref(), engine.read("made.rs").is_some()), (Some(AS_IT_WAS), Some(TURNED), true));
+        assert_eq!(outer.joined(&[]).left_out, ["web/engine/"]);
+        // Both: each its own, and the outer one says nothing of the inner.
+        web.write("src/a.rs", TURNED);
+        let both = back(&mut turns, vec![way(&began, "before", None), way(&began.arr("others")[0], "before", None)]).unwrap();
+        assert_eq!((web.read("src/a.rs").as_deref(), engine.read("src/a.rs").as_deref(), engine.read("made.rs")), (Some(AS_IT_WAS), Some(AS_IT_WAS), None));
+        assert!(both.joined(&[]).left_out.is_empty());
+        assert!(engine.git(&["status", "--porcelain"]).is_empty());
+    }
+
+    #[test]
+    fn a_folder_without_git_keeps_the_repositories_in_it() {
+        let (web, server) = two("above");
+        let above = web.dir.parent().unwrap().parent().unwrap().to_owned();
+        let mut turns = Turns::new("c65", above.to_str().unwrap());
+        turns.quiet();
+        assert!(matches!(wait(&mut turns, 1)[..], [Done::Nothing]));
+        turns.began("t1", Start::Late);
+        let began = told(&mut turns);
+        assert_eq!((began.str("name"), began.arr("others").len()), (Some("web"), 1));
+        server.write("src/a.rs", TURNED);
+        turns.ended("t1", J::Null, 0.0);
+        assert_eq!(told(&mut turns).arr("others")[0].num("files"), Some(1.0));
+        back(&mut turns, vec![way(&began.arr("others")[0], "before", None)]).unwrap();
+        assert_eq!(server.read("src/a.rs").as_deref(), Some(AS_IT_WAS));
+        assert!(turns.off().is_empty() && !turns.none());
     }
 
     #[test]

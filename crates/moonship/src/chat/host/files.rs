@@ -7,6 +7,7 @@
 use super::*;
 use crate::chat::checkpoint::{Repo, Restored};
 use crate::chat::kept::{self, All, Record, Told};
+use crate::chat::several::Backs;
 use crate::chat::turns::{AHEAD_MOST, Check, none, unread};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::SystemTime;
@@ -50,7 +51,7 @@ enum Job {
 pub(super) enum Did {
     /// The files are kept ahead of a message; whether that took long.
     Ahead { slow: bool },
-    Restored { key: String, result: Result<Restored, String> },
+    Restored { key: String, result: Result<Backs, String> },
     GoesOn,
     Counted { all: All, changed: Option<Changed> },
 }
@@ -218,11 +219,11 @@ impl Files {
                     }
                     Did::Ahead { slow: began.elapsed() > AHEAD_MOST }
                 }
-                Job::Over(over) => Did::Restored { key: over.key.clone(), result: self.over(over) },
+                Job::Over(over) => Did::Restored { key: over.key.clone(), result: self.over(over).map(|one| Backs(vec![(None, one)])) },
                 Job::Undo { key, session, back, to, what, check } => {
                     let name = self.name(&session);
                     let result = check.map_or(Ok(()), |check| (check.0)()).and_then(|()| self.repo()?.undo(&name?, &back, &to, &what));
-                    Did::Restored { key, result }
+                    Did::Restored { key, result: result.map(|one| Backs(vec![(None, one)])) }
                 }
                 Job::GoesOn { from, to, stay } => {
                     let names = self.name(&from).and_then(|from| Ok((from, self.name(&to)?)));
