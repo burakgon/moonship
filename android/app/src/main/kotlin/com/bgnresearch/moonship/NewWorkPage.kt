@@ -169,7 +169,8 @@ private fun reads(page: NewWork, now: StartNow, host: Computer?): Boolean {
     }
     /** The connection the computer can be asked on now. */
     val link = host?.connectionId?.takeIf { host.interactive && now.known }
-    LaunchedEffect(host, link, source?.id) {
+    // They are read again as the project gets another repository, or has one less.
+    LaunchedEffect(host, link, source?.id, now.home?.repositories?.map { it.id }) {
         if (host == null || link == null || source == null || now.gone || !source.hasGit) return@LaunchedEffect
         val read = ask { ProjectDirectory(host::request).bases(source.id) } ?: return@LaunchedEffect
         val before = page.branches?.takeIf { it.computer == host.id && it.root == source.root }

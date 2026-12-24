@@ -10,7 +10,10 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -195,6 +198,25 @@ internal class RepositoriesFlowTest : Tour() {
         assertEquals(listOf("web" to branch, "server" to branch), work("Turn the pages")!!.repositories.map { it.name to it.branch })
         waitFor("its Terminal", 40_000) { fleet.panel == null && host.projects.active?.name == "Turn the pages" && host.selectedSession?.view?.inputEnabled == true }
         holds("[ -e ../server/src/next.py ] && [ ! -e ../docs ]", "STARTED")
+    }
+
+    /** A project gets its repositories in the window or on the command line, and the page may stand open meanwhile. */
+    @Test fun whatTheProjectGetsMeanwhileIsThereOnTheOpenPage() {
+        begin(workspaces = 5)
+        val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == "web" } }
+        val docs = project.repositories.first { it.name == "docs" }.source
+        fun told(word: String) = runBlocking(Dispatchers.Main) { ProjectDirectory(host::request).answer("repositories", project.root, word, docs) }
+        fun read(names: List<String>) = waitFor("where it can start in $names", 30_000) { fleet.newWork?.branches?.repositories?.map { it.name } == names }
+        main { fleet.openProject(host, project) }
+        read(listOf("web", "server", "docs"))
+        told("remove")
+        try {
+            read(listOf("web", "server"))
+        } finally {
+            told("add")
+        }
+        read(listOf("web", "server", "docs"))
+        assertTrue(ui.runOnUiThread<Boolean> { fleet.panel is NewWork })
     }
 
     @Test fun oneMoreRepositoryJoinsAPieceOfWork() {
