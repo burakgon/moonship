@@ -513,7 +513,9 @@ private final class WhatRanMarker {}
         #expect(opened(.hide) == ["t", "fold-a", "h"])
         #expect(shown(.hide, opened(.hide)) == ["a", "b", "h", "e"])
         #expect(opened(.everything, ["t"]).isEmpty)
+        // Of the messages alone only this brings steps, not a press on the turn's line.
         #expect(shown(.messages, opened(.messages)) == ["a", "b", "c", "d", "h", "e"])
+        #expect(shown(.messages, ["t"]).isEmpty)
     }
 
     // MARK: In the conversation

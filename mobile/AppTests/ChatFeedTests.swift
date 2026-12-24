@@ -69,8 +69,9 @@ import Testing
         #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "foot-t1"])
     }
 
-    /// "Chats Show". With the messages alone a finished turn has no head, but
-    /// one that was opened keeps it, to be folded again.
+    /// "Chats Show". With the messages alone a turn that went well has no
+    /// head, but one that was opened keeps it, to be folded again; its steps
+    /// are there only where they were asked for.
     @Test func howMuchOfTheWorkShowsIsChosen() {
         func shown(_ shows: ChatShows, _ opened: Set<String> = []) -> [String] {
             ids(ChatFeed.rows(finished, state: nil, opened: opened, shows: shows))
@@ -80,7 +81,8 @@ import Testing
         #expect(shown(.everything) == whole)
         #expect(shown(.everything, ["t1"]) == ["u1", "turn-t1", "b", "foot-t1"])
         #expect(shown(.messages) == ["u1", "b", "foot-t1"])
-        #expect(shown(.messages, ["t1"]) == whole)
+        #expect(shown(.messages, ["t1"]) == ["u1", "turn-t1", "a", "b", "foot-t1"])
+        #expect(shown(.messages, ["t1", "steps-t1"]) == whole)
         // What goes on in the background stands under the last words of a
         // turn that is folded, and only in its place in one that is not.
         let left = item(["id": "r", "kind": "step", "at": 4, "turn": "t1", "verb": "run", "state": "doing"])
@@ -181,8 +183,10 @@ import Testing
     /// One that was stopped or failed says so over what it said; there is
     /// something to press only where a folded turn leaves something out.
     @Test func aTurnFoldsOnlyWhatIsOutOfSightThen() {
-        func folds(_ more: [String: Any]..., shows: ChatShows = .hide, opened: Set<String> = []) -> Bool? {
-            var all: [[String: Any]] = [["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 4000, "end": "failed"]]
+        func folds(
+            _ more: [String: Any]..., end: String = "failed", shows: ChatShows = .hide, opened: Set<String> = []
+        ) -> Bool? {
+            var all: [[String: Any]] = [["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 4000, "end": end]]
             all += more.map { ["id": "m", "at": 2, "turn": "t"].merging($0) { $1 } }
             all.append(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Half an ans"])
             let rows = ChatFeed.rows(all.map(item), state: nil, opened: opened, shows: shows)
@@ -191,9 +195,19 @@ import Testing
         }
         let ran: [String: Any] = ["kind": "step", "verb": "run", "state": "done"]
         let refused = ran.merging(["state": "refused"]) { $1 }
-        #expect(folds() == false && folds(ran) == true && folds(["kind": "thought", "text": "Hm.", "ms": 900]) == true)
-        // What went wrong stays in sight, where only the messages show it does not.
-        #expect(folds(refused) == false && folds(refused, shows: .messages) == true)
+        #expect(folds() == false && folds(ran) == true)
+        // What went wrong stays in sight. A thought is hidden with what worked, in an open turn too.
+        let thought: [String: Any] = ["kind": "thought", "text": "Hm.", "ms": 9000]
+        #expect(folds(refused) == false && folds(thought) == false && folds(thought, shows: .everything) == true)
+        // Of the messages alone, how it ended stands there, and a press brings none of its steps.
+        for end in ["failed", "stopped"] {
+            #expect(folds(refused, end: end, shows: .messages) == false, "\(end)")
+            #expect(folds(ran, thought, end: end, shows: .messages) == false, "\(end)")
+            #expect(folds(["kind": "text", "text": "First"], end: end, shows: .messages) == true, "\(end)")
+        }
+        #expect(folds(ran, end: "done", shows: .messages) == nil)
+        // Those that were asked for can be folded away again.
+        #expect(folds(ran, shows: .messages, opened: ["t", "steps-t"]) == true)
         // Its plan stands over the field, what goes on under its words, and what is blank nowhere.
         #expect(folds(["kind": "plan"]) == false && folds(ran.merging(["state": "doing"]) { $1 }) == false)
         #expect(folds(["kind": "text", "text": " \n"]) == false && folds(["kind": "text", "text": "First"]) == true)

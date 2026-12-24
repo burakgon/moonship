@@ -474,6 +474,8 @@ final class ChatFeed {
             return opened
         }
         opened.insert(turn)
+        // Of the messages alone an open turn has no steps, unless they are asked for.
+        if shows == .messages { opened.insert("steps-" + turn) }
         var within = [String: String]()
         for item in all { within[item.id] = item["in"]?.string }
         let seen = all.filter { $0.turn == turn && $0.kind == "step" && wanted($0) }
@@ -542,18 +544,24 @@ final class ChatFeed {
             default: ChatAsk.decided(item)
             }
         }
+        /// With the messages alone a step has a line only where a person asked for it: for all of
+        /// its turn, or for it while it went on by itself.
+        func asked(_ step: ChatItem) -> Bool {
+            opened.contains(step.id) || opened.contains("steps-" + (step.turn ?? ""))
+        }
         /// The turns that have something to fold away, or to show again.
         var folds = Set<String>()
         for item in items where !waits(item) {
             guard let turn = item.turn.flatMap({ turns[$0] }), !stays(item, in: turn) else { continue }
             // What has no line in an open turn either is not missed in a folded one, nor a step that
-            // goes on: it stands under the last words.
+            // goes on: it stands under the last words. A thought went with what worked, and is only
+            // folded away again where the turn stands open.
             let seen =
                 switch item.kind {
                 case "user", "plan": false
                 case "text": item.text.contains { !$0.isWhitespace }
-                case "thought": shows != .messages
-                case "step": item.state != "doing"
+                case "thought": shows == .everything || shows == .hide && opened.contains(turn.id)
+                case "step": item.state != "doing" && (shows != .messages || asked(item))
                 case "note", "ask": true
                 default: item["title"]?.string != nil
                 }
@@ -591,8 +599,7 @@ final class ChatFeed {
             let id = steps[0].id
             switch shows {
             case .messages:
-                // Only those of a turn that a person opened, and what asks.
-                let kept = steps.filter { opened.contains($0.id) || opened.contains($0.turn ?? "") }
+                let kept = steps.filter(asked)
                 if !kept.isEmpty { rows.append(.steps(id: id, folded: [], shown: kept.flatMap(lines))) }
             case .everything:
                 rows.append(.steps(id: id, folded: [], shown: steps.flatMap(lines)))
@@ -627,14 +634,14 @@ final class ChatFeed {
             case "turn":
                 let open = item["end"] == nil || stands(item.id)
                 // One that did nothing but answer has no head; with only
-                // messages shown, a finished turn has none either, but one
-                // that was opened, to fold it again.
+                // messages shown, one that went well has none either, but
+                // where it was opened, to fold it again.
                 let headed = item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id)
-                let quiet = shows == .messages && !open && item["end"]?.string != "failed"
+                let quiet = shows == .messages && !open && item["end"]?.string == "done"
                 if headed && !quiet {
                     rows.append(
                         .turn(
-                            item, open: open, pictures: open ? [] : pictures[item.id] ?? [],
+                            item, open: open, pictures: open || shows == .messages ? [] : pictures[item.id] ?? [],
                             steps: counted[item.id] ?? 0, folds: folds.contains(item.id)))
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
