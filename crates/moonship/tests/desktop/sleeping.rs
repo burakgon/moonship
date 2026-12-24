@@ -781,10 +781,30 @@ fn pictures_of_what_puts_agents_to_sleep() {
         send_key(&mut app, ESCAPE, 0);
         until(|| !app.scene().contains("\nmenu shown "));
     }
-    app.menu_of("computer local");
-    take(&mut app, &folder, "menu-computer");
+    for (what, name) in [("computer local", "menu-computer"), ("workspace local.Orbit", "menu-project"), ("workspace local.Atlas", "menu-workspace")] {
+        app.menu_of(what);
+        take(&mut app, &folder, name);
+        send_key(&mut app, ESCAPE, 0);
+        until(|| !app.scene().contains("\nmenu shown "));
+    }
+    for (what, name) in [(format!("tab {login}"), "menu-tab"), (format!("pane {login}"), "menu-text")] {
+        app.menu_of(&what);
+        take(&mut app, &folder, name);
+        send_key(&mut app, ESCAPE, 0);
+        until(|| !app.scene().contains("\nmenu shown "));
+    }
+    for (at, id) in [&server, &sort].iter().enumerate() {
+        super::list::press_with_command(&mut app, &format!("agent local.{id}"));
+        // The row in front is chosen with the first.
+        until(|| super::list::chosen(&mut app).as_deref() == Some(if at == 0 { "2" } else { "3" }));
+    }
+    app.click("button list-chosen-more");
+    until(|| !app.menu().is_empty());
+    take(&mut app, &folder, "menu-chosen");
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nmenu shown "));
+    send_key(&mut app, ESCAPE, 0);
+    until(|| super::list::chosen(&mut app).is_none());
     app.menu_of(&format!("agent local.{server}"));
     app.choose("Put to Sleep");
     see(&mut app, "\nsleep card ");
