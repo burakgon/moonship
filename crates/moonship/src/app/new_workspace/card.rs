@@ -65,10 +65,11 @@ const DOT_ROOM: f64 = 14.;
 /// How high it is with nothing written and a line in each half, in points.
 pub(super) const EMPTY: f64 = UPPER + 1. + 2. * PAD + HALF;
 
-/// Words in lines no wider than `room` pixels, broken between words.
+/// Words in lines no wider than `room` pixels, broken between words: the
+/// blank between them stands on neither line.
 pub(super) fn wrapped(style: Style, words: &str, room: i32, scale: f64) -> Vec<String> {
     let lines = crate::app::multiline::wrap(words, f64::from(room.max(1)), |text| style.wide(text) * scale);
-    lines.into_iter().map(|line| words[line].trim_end().to_owned()).collect()
+    lines.into_iter().map(|line| words[line].trim().to_owned()).collect()
 }
 
 /// What the agent's chip says: who starts, the model it starts with, and

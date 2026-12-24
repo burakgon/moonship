@@ -2519,6 +2519,16 @@ mod tests {
     }
 
     #[test]
+    fn no_line_of_a_sentence_begins_or_ends_with_the_blank_it_was_broken_at() {
+        let words = "Works in /tmp/lab/Orbit itself, on studio-in-the-cellar-behind-the-kitchen. Without Git there are no branches.";
+        for room in 60..500 {
+            let lines = super::card::wrapped(Style::Entry, words, room, 1.);
+            assert!(lines.iter().all(|line| !line.is_empty() && line.trim() == line), "{room}: {lines:?}");
+            assert_eq!(lines.concat().replace(' ', ""), words.replace(' ', ""));
+        }
+    }
+
+    #[test]
     fn narrow_the_model_goes_from_the_line_first_then_the_arrow_of_start() {
         let (bar, mut card) = (bar(), opened());
         card.models = true;
