@@ -41,6 +41,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
@@ -53,6 +54,7 @@ import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.StepLine
 import com.bgnresearch.moonship.kit.Type
 import kotlin.math.abs
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -190,6 +192,29 @@ internal class FootPiecesTest {
         assertEquals(px(Measure.target), bounds("chat-end").width, 1f)
         ui.onNodeWithTag("chat-end").performTouchInput { click(Offset(3f, center.y)) }
         assertEquals(1, pressed)
+    }
+
+    /** It never lies over what waits at the conversation's end and can be pressed there: with that in sight one is as good as at the end. */
+    @Test fun theWayToTheEndGivesWayToWhatWaitsThere() {
+        lateinit var chat: ToldChat
+        fun mine(id: String, text: String) = JSONObject().put("id", id).put("kind", "user").put("text", text)
+        ui.runOnUiThread {
+            chat = ToldChat(ui.activity, "queue", "steer", "stop", "move")
+            chat.tells(*Array(30) { mine("u$it", "Question $it") }, mine("q1", "Run the tests"), mine("q2", "Then measure it"),
+                more = JSONObject().put("phase", "working").put("turn", JSONObject().put("began", 1)).put("queue", JSONArray(listOf("q1", "q2"))))
+        }
+        draw { InWindow(360.dp, 560.dp, 2f) { chat.Screen() } }
+        ui.onNodeWithTag("queue-send-all").assertExists()
+        fun up(by: Dp) {
+            ui.onNodeWithTag("chat-list").performTouchInput { swipe(Offset(centerX, 20f), Offset(centerX, 20f + px(by)), 600) }
+            ui.waitForIdle()
+        }
+        up(110.dp)
+        ui.onNodeWithTag("chat-queue-list", useUnmergedTree = true).assertExists()
+        ui.onNodeWithTag("chat-end").assertDoesNotExist()
+        repeat(6) { up(200.dp) }
+        ui.onNodeWithTag("chat-queue-list", useUnmergedTree = true).assertDoesNotExist()
+        ui.onNodeWithTag("chat-end").assertExists()
     }
 
     // A window with little height.

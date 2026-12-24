@@ -77,6 +77,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     val density = LocalDensity.current
     val slack = with(density) { 48.dp.roundToPx() }
     val atEnd by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= slack } }
+    // What waits for the end is in sight there: the way to it would lie over that, and lead nowhere else.
+    val nearEnd by remember(waits.size) { derivedStateOf { list.firstVisibleItemIndex < waits.size } }
     // The end is followed until someone scrolls up, and again once they are back at it.
     var follow by rememberSaveable(room) { mutableStateOf(true) }
     LaunchedEffect(atEnd, list.isScrollInProgress) { if (list.isScrollInProgress || atEnd) follow = atEnd }
@@ -157,7 +159,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 }
                 if (room.items.isEmpty() && waits.isEmpty()) NothingSaid(room, session)
                 // Not over the one line a phone held sideways keeps while one writes.
-                if (!atEnd && rows.isNotEmpty() && !crowdedWhileWriting()) ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
+                if (!atEnd && !nearEnd && rows.isNotEmpty() && !crowdedWhileWriting()) ToEnd(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)) {
                     follow = true
                     scope.launch { list.animateScrollToItem(0) }
                 }
