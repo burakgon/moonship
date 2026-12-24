@@ -408,8 +408,18 @@ impl Computer {
         self.follow(waker);
     }
 
+    /// No value stays readable, nor one that is still to come for its eye.
+    pub fn close_eyes(&mut self) {
+        self.values.clear();
+        self.open.iter_mut().for_each(|open| open.fields.close_eyes(false));
+        // The form is still there while it is on its way.
+        self.form.iter_mut().for_each(Form::close_eyes);
+    }
+
     /// The open server is put away, with what was typed there.
     fn put_open_away(&mut self) {
+        // The values asked for are of this one.
+        self.values.clear();
         if let Some(mut open) = self.open.take().filter(|open| open.fields.any_typed()) {
             open.fields.close_eyes(false);
             self.left.push(open);
@@ -1080,6 +1090,14 @@ impl Computer {
         computer.chosen = told.servers.first().map(|server| Pick::Server(server.name.clone()));
         computer.told = Some(told);
         computer
+    }
+
+    /// The eye of `name` was pressed: its value comes by what this gives.
+    pub fn asks_for(&mut self, name: &str) -> mpsc::Sender<Result<String, String>> {
+        let (tx, rx) = mpsc::channel();
+        let server = self.open.as_ref().map(|open| open.server.clone()).unwrap_or_default();
+        self.values.push((server, name.to_owned(), rx));
+        tx
     }
 
     /// Opens a server as `mcp-servers` beside the fixture has it.

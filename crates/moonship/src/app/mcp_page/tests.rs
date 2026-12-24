@@ -301,6 +301,27 @@ fn a_row_names_no_agent_that_was_not_given_the_server() {
     assert_eq!((says(true, false), says(false, true)), ("Claude Code".to_owned(), "Every agent".to_owned()));
 }
 
+/// The eye of a value is pressed, and its page is left before the computer has
+/// answered: nothing stands open there when it is shown again.
+#[test]
+fn a_value_that_comes_late_for_its_eye_stays_dotted() {
+    let another = |page: &mut McpPage| {
+        page.computers[0].choose(Pick::Found("claude".into(), "browser".into()), &Waker::default());
+        show(page, server("search"));
+    };
+    let ways: [(&str, bool, &dyn Fn(&mut McpPage)); 3] = [("it is there still", true, &|_| {}), ("another section", false, &|page| page.leave(&Waker::default())), ("another server", false, &another)];
+    for (way, opens, leave) in ways {
+        let mut page = every_state();
+        show(&mut page, server("search"));
+        let answer = page.computers[0].asks_for("SEARCH_API_KEY");
+        leave(&mut page);
+        let _ = answer.send(Ok(r#"{"version":1,"name":"SEARCH_API_KEY","value":"sk-made-up-0001"}"#.into()));
+        page.poll(&Waker::default());
+        let row = &page.fields().unwrap().rows[0];
+        assert_eq!((row.open, row.value.text() == "sk-made-up-0001"), (opens, opens), "{way}");
+    }
+}
+
 /// Add Variable, and then its value before its name.
 #[test]
 fn a_new_variables_value_may_be_written_before_its_name() {

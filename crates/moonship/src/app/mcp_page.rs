@@ -667,11 +667,7 @@ impl McpPage {
         self.blur(waker);
         self.put_form_away();
         self.wants = None;
-        for computer in &mut self.computers {
-            computer.open.iter_mut().for_each(|open| open.fields.close_eyes(false));
-            // One that is on its way was not put away.
-            computer.form.iter_mut().for_each(Form::close_eyes);
-        }
+        self.computers.iter_mut().for_each(Computer::close_eyes);
     }
 
     /// The way to a computer of the page.
