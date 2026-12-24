@@ -202,6 +202,17 @@ pub struct Computer {
     came: Vec<String>,
 }
 
+/// What stands on the page and is kept nowhere: it goes with the window.
+#[derive(Debug, Default, PartialEq)]
+pub struct Unkept {
+    /// A server is written in a form and not added.
+    pub form: bool,
+    /// The servers with a change that is typed and not saved.
+    pub servers: Vec<String>,
+    /// A change is on its way to its computer still.
+    pub going: bool,
+}
+
 /// In place of a computer's answers, those in a folder, for the window's
 /// tests: `list.json` and so on, by the word asked, or `list.orbit.json` for
 /// the computer of that name alone. An empty one is an answer on its way: it
@@ -416,6 +427,19 @@ impl Computer {
         self.form.iter_mut().for_each(Form::close_eyes);
     }
 
+    /// Whether changes are on their way.
+    pub fn sends(&self) -> bool {
+        self.sent.is_some()
+    }
+
+    /// Adds what a quit would take along of this computer's.
+    pub fn unkept(&self, all: &mut Unkept) {
+        all.form |= self.form.iter().filter(|_| !self.adding()).chain(&self.draft).any(Form::written);
+        all.going |= self.sends();
+        let typed = self.open.iter().chain(&self.left).filter(|open| open.fields.any_typed() && self.server(&open.server).is_some());
+        all.servers.extend(typed.map(|open| open.server.clone()));
+    }
+
     /// The open server is put away, with what was typed there.
     fn put_open_away(&mut self) {
         // The values asked for are of this one.
@@ -581,15 +605,19 @@ impl Computer {
     /// Tries `server`, after those that are being tried.
     pub fn try_it(&mut self, server: &str, waker: &Waker) {
         self.refused = None;
+        self.is_to_be_tried(server);
+        self.start_tries(waker);
+    }
+
+    fn is_to_be_tried(&mut self, server: &str) {
         if !self.to_try.iter().any(|(name, _)| name == server) {
             self.to_try.push_back((server.to_owned(), Instant::now()));
         }
-        self.start_tries(waker);
     }
 
     /// Starts those that are to be tried, a few at a time: one that is being
     /// changed once its last change is kept, else it is started for nothing.
-    fn start_tries(&mut self, waker: &Waker) {
+    pub fn start_tries(&mut self, waker: &Waker) {
         while self.trying.len() < TRIES
             && let Some(at) = self.to_try.iter().position(|(name, _)| !self.trying.iter().any(|trying| trying.server == *name) && !self.changing(name))
         {
@@ -650,7 +678,7 @@ impl Computer {
     // --- Answers
 
     /// Takes in what was answered: whether anything was, and what the window
-    /// has to do for it.
+    /// has to do for it. Those that are to be tried now are started after it.
     pub fn poll(&mut self, waker: &Waker) -> (bool, Vec<Happened>) {
         let mut happened = Vec::new();
         let mut any = false;
@@ -719,7 +747,6 @@ impl Computer {
             any = true;
             self.take_list(answer, tried.at, Some(&tried.server), waker);
         }
-        self.start_tries(waker);
         for at in (0..self.signed.len()).rev() {
             let Some(answer) = came(&self.signed[at].2) else { continue };
             let (_, asked, _) = self.signed.remove(at);
@@ -825,7 +852,7 @@ impl Computer {
         }
         for name in added.iter().chain(&named) {
             if self.server(name).is_some_and(|server| server.answered.is_none()) {
-                self.try_it(name, waker);
+                self.is_to_be_tried(name);
             }
         }
         self.came.extend(added);

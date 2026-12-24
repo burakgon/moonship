@@ -822,6 +822,112 @@ fn what_is_typed_is_kept_or_stays_with_why() {
     see(&mut app, " chosen=row-memories\n");
 }
 
+/// Asks the window to quit, which is answered by its end where nothing holds
+/// it up.
+fn quit(app: &mut App) {
+    std::io::Write::write_all(app.child.stdin.as_mut().unwrap(), b"command 23\n").unwrap();
+}
+
+/// A server being written is this window's alone until it is added: a quit
+/// asks first, with its form open and with another section in front.
+#[test]
+fn a_quit_asks_before_a_server_half_written_is_lost() {
+    let host = Client::new();
+    let mut app = with_agents(&host);
+    says(&mut app, "No MCP servers yet");
+    app.click("mcp-button first-add");
+    see(&mut app, " form\n");
+    app.ask("commit /nowhere/notes-server --stdio");
+    reads(&mut app, "mcp-field name ", " | notes");
+    for there in [true, false] {
+        if !there {
+            app.ask("settings agents");
+            see(&mut app, "\nagents page ");
+        }
+        app.ask("command 23");
+        see(&mut app, "An MCP server you did not add is lost.");
+        app.click("quit stay");
+        until(|| !app.scene().contains("\nquit "));
+        assert!(!there || app.scene().contains(" form\n"), "the form stays as it was: {}", app.scene());
+    }
+    // It is there again, and once it is added there is nothing to ask about.
+    app.ask("settings mcp-servers");
+    see(&mut app, "\nmcp-sheet ");
+    app.click("mcp-button first-add");
+    reads(&mut app, "mcp-field name ", " | notes");
+    press(&mut app, "save");
+    see(&mut app, "\nmcp-button row-notes ");
+    quit(&mut app);
+    until(|| app.child.try_wait().unwrap().is_some());
+    assert!(kept(&host).contains("/nowhere/notes-server"), "{}", kept(&host));
+}
+
+/// What stands typed in a field as Moonship quits is kept as leaving the field
+/// keeps it, and what cannot be is asked about.
+#[test]
+fn what_is_typed_as_moonship_quits_is_kept_or_asked_about() {
+    for _ in 0..3 {
+        let host = Client::new();
+        private(&host.0.join("config/mcp-servers"), FILE);
+        let mut app = with_agents(&host);
+        press(&mut app, "row-memory");
+        reads(&mut app, "mcp-field command ", " | /opt/tools/memory-server");
+        write(&mut app, "command", "/opt/tools/memory-server --quiet");
+        reads(&mut app, "mcp-field command ", " | /opt/tools/memory-server --quiet");
+        quit(&mut app);
+        until(|| app.child.try_wait().unwrap().is_some());
+        assert!(kept(&host).contains("--quiet"), "{}", kept(&host));
+    }
+    let host = Client::new();
+    private(&host.0.join("config/mcp-servers"), FILE);
+    let mut app = with_agents(&host);
+    press(&mut app, "row-memory");
+    reads(&mut app, "mcp-field name ", " | memory");
+    write(&mut app, "name", "github");
+    app.ask("command 23");
+    see(&mut app, "A change to the MCP server memory that was not saved is lost.");
+    app.click("quit stay");
+    until(|| !app.scene().contains("\nquit "));
+    // It stands there as it was typed, with why, and the keys in it.
+    says(&mut app, "There is a “github” in your list already.");
+    reads(&mut app, "mcp-field name ", " | github");
+    // Also where another question stands there.
+    press(&mut app, "remove");
+    see(&mut app, "\nmcp-remove remove ");
+    app.ask("command 23");
+    see(&mut app, "A change to the MCP server memory that was not saved is lost.");
+    assert!(!app.scene().contains("\nmcp-remove remove "), "{}", app.scene());
+    app.click("quit stay");
+    until(|| !app.scene().contains("\nquit "));
+    write(&mut app, "name", "memories");
+    quit(&mut app);
+    until(|| app.child.try_wait().unwrap().is_some());
+    assert!(kept(&host).contains(r#""name": "memories""#), "{}", kept(&host));
+}
+
+/// One that is still on its way as the window quits is waited for, and after
+/// a while asked about.
+#[test]
+fn a_change_that_is_still_on_its_way_holds_a_quit_up() {
+    let host = Client::new();
+    let answers = Answers::of(&host, EVERY);
+    answers.say("set", "");
+    let mut app = window(&host);
+    page(&mut app, &answers);
+    press(&mut app, "row-new");
+    see(&mut app, "\nmcp-field command ");
+    write(&mut app, "command", "uvx mcp-server-time --utc");
+    app.ask("command 23");
+    see(&mut app, "A change to your MCP servers is still being saved.");
+    answers.was_asked(r#"local set new 1 {"command":["uvx","mcp-server-time","--utc"]}"#);
+    app.click("quit stay");
+    until(|| !app.scene().contains("\nquit "));
+    answers.say("set", &revised(EVERY, "new", 2));
+    see(&mut app, "\nmcp-saved ");
+    quit(&mut app);
+    until(|| app.child.try_wait().unwrap().is_some());
+}
+
 /// A new variable whose value is pressed, or reached with Tab, before it has a
 /// name: its row stays, and both are kept.
 #[test]
@@ -1345,5 +1451,13 @@ fn pictures_of_what_the_agents_bring() {
     app.click("mcp-remove remove");
     says(&mut app, "is out of your list, but still in");
     pictures.take(&mut app, "live-kept");
+    press(&mut app, "add");
+    see(&mut app, " form\n");
+    app.ask("commit npx -y notes-server");
+    reads(&mut app, "mcp-field name ", " | notes");
+    app.ask("command 23");
+    see(&mut app, "An MCP server you did not add is lost.");
+    pictures.take(&mut app, "live-asks-quit");
+    app.click("quit stay");
     may(0o600);
 }

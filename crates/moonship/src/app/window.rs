@@ -4357,6 +4357,7 @@ impl Viewer {
         super::talk::let_go_pending();
         super::line_notes::flush_waiting();
         self.keep_shipping_words();
+        self.settle_mcp(view);
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }

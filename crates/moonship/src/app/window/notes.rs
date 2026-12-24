@@ -202,6 +202,7 @@ impl Viewer {
         self.unsaved_files()
             || self.unsent_pulls_listed()
             || self.unmade_tasks_listed()
+            || self.unkept_servers_listed()
             || self.shipping.busy()
             || self.holds_a_close()
     }

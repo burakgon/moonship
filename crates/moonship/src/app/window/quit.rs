@@ -2,6 +2,7 @@
 //! not saved, and what was written on a page and not sent. What stands in a
 //! chat's field is kept, and is there again in the next window.
 use super::*;
+use crate::app::question::Tone;
 
 impl Viewer {
     pub(super) fn unsaved_files(&self) -> bool {
@@ -55,6 +56,30 @@ impl Viewer {
 
     fn tasks_unmade(&self, of: impl Fn(&str) -> bool) -> bool {
         self.tasks_page.as_ref().is_some_and(|page| page.unmade()) || crate::app::tasks_page::unmade(of)
+    }
+
+    /// What was written on the page of the MCP servers and is kept nowhere,
+    /// and what is on its way to be kept.
+    pub(super) fn mcp_costs(&self) -> Vec<(Tone, String)> {
+        let unkept = self.mcp_page.unkept(|_| true);
+        let mut lines = Vec::new();
+        if unkept.form {
+            lines.push((Tone::Lost, "An MCP server you did not add is lost.".to_owned()));
+        }
+        match unkept.servers.as_slice() {
+            [] => {}
+            [one] => lines.push((Tone::Lost, format!("A change to the MCP server {one} that was not saved is lost."))),
+            many => lines.push((Tone::Lost, format!("Changes to the MCP servers {} that were not saved are lost.", crate::versions::and(many)))),
+        }
+        if unkept.going {
+            lines.push((Tone::Busy, "A change to your MCP servers is still being saved.".to_owned()));
+        }
+        lines
+    }
+
+    /// Whether there is any of it, of the computers still in the list.
+    pub(super) fn unkept_servers_listed(&self) -> bool {
+        self.mcp_page.unkept(|computer| self.has(computer, |_| true)) != Default::default()
     }
 
     /// Whether a computer is there and its list has what `has` looks for.

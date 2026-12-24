@@ -12,7 +12,7 @@ use crate::app::{icons::Icon, sidebar::Stood, talk::{self, Written}};
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(8);
 /// How long a window that quits waits for its computers to say that they
 /// ended what was closed: a request still on its way would go with it.
-const LAST_WORD: Duration = Duration::from_secs(2);
+pub(super) const LAST_WORD: Duration = Duration::from_secs(2);
 /// How long a page has to say whether its site asks before it is left, and
 /// to go once it is told to.
 const PAGE_SAYS: Duration = Duration::from_millis(400);

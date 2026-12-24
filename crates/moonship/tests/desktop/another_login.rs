@@ -510,6 +510,29 @@ fn edits_that_are_not_saved_are_saved_first_and_then_it_starts_again() {
     assert!(!given(&mut app).is_empty());
 }
 
+/// An MCP server written in Settings and not added is the window's alone, as
+/// what is typed in a file is.
+#[test]
+fn a_server_half_written_is_finished_first() {
+    let home = Home::new();
+    home.opened(&["sh", "-i"]);
+    let mut app = home.window();
+    app.ask("resize 1280 800");
+    see(&mut app, "\nagain card ");
+    app.click("again later");
+    app.ask("settings mcp-servers");
+    see(&mut app, "\nmcp-button first-add ");
+    app.click("mcp-button first-add");
+    see(&mut app, " form\n");
+    app.ask("commit /nowhere/notes-server");
+    until(|| app.scene().lines().any(|line| line.starts_with("mcp-field name ") && line.ends_with(" | notes")));
+    app.ask("command 7");
+    until(|| !app.scene().contains("\nmcp-sheet "));
+    app.click("button notice");
+    see(&mut app, "\nagain card ");
+    assert_eq!(said(&mut app)[..2], [WHERE, "Failed Save edits and finish drafts first."]);
+}
+
 #[test]
 fn what_began_since_the_question_is_said_before_it_ends() {
     let home = Home::new();

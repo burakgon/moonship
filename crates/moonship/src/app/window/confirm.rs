@@ -194,6 +194,7 @@ impl Viewer {
         if self.unmade_tasks() {
             lines.push((Tone::Lost, "A new scheduled task you did not save is lost.".into()));
         }
+        lines.extend(self.mcp_costs());
         if self.starting.underway() {
             lines.push((Tone::Busy, "A workspace is still being made. It would stay half done.".into()));
         }
@@ -204,12 +205,18 @@ impl Viewer {
     pub(super) fn confirmation_input(&mut self, view: View, event: &Event) -> bool {
         let command = if let Event::Command(number) = event { Command::numbered(*number) } else { None };
         let quitting = matches!(event, Event::Close) || command == Some(Command::Quit);
+        // Another question gives way to a quit, which asks its own.
+        if quitting && self.confirmation.as_ref().is_some_and(|asked| !matches!(asked.matter, Matter::Quit)) {
+            self.confirmation = None;
+            view.request_frame();
+        }
         let Some(asked) = &mut self.confirmation else {
             // Finish any outstanding document prompts first. Their final
             // action routes Quit back here. Cancel always leaves drafts intact.
             if !quitting || self.unsaved_files() {
                 return false;
             }
+            self.settle_mcp(view);
             let costs = self.quit_costs();
             if costs.is_empty() {
                 return false;

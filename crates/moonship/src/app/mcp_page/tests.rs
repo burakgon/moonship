@@ -376,6 +376,32 @@ fn a_form_on_its_way_takes_nothing_more() {
     assert!(!page.computers[0].form.as_ref().unwrap().paste.field.value.contains("more"));
 }
 
+/// What a quit would take along: a server written in the form, there or put
+/// away, and what stands typed over a server's own.
+#[test]
+fn what_is_kept_nowhere_is_known() {
+    let mut page = every_state();
+    show(&mut page, server("memory"));
+    let unkept = |page: &McpPage| page.unkept(|_| true);
+    assert_eq!(unkept(&page), Unkept::default());
+    page.focus = Some(Spot::Field(Field::Name));
+    page.field_mut().unwrap().select_all();
+    page.write("github", false, &Waker::default());
+    assert_eq!(unkept(&page), Unkept { servers: vec!["memory".into()], ..Unkept::default() });
+    // Its name is taken: the page says so, and the quit is asked about.
+    assert!(page.settle(Instant::now(), &Waker::default()).is_empty());
+    assert_eq!((page.focus.clone(), unkept(&page).servers.len()), (Some(Spot::Field(Field::Name)), 1));
+    assert!(page.fields().unwrap().refused(Field::Name).is_some_and(|why| why.contains("already")));
+    page.begin(&Waker::default());
+    assert!(!unkept(&page).form, "nothing is written in it yet");
+    page.write("npx -y notes-server", true, &Waker::default());
+    assert!(unkept(&page).form);
+    page.leave(&Waker::default());
+    assert_eq!(unkept(&page), Unkept { form: true, servers: vec!["memory".into()], going: false });
+    // One of a computer that left the list is on no page any more.
+    assert_eq!(page.unkept(|computer| computer != "local"), Unkept::default());
+}
+
 /// The menu of a row has the words its page has on its buttons.
 #[test]
 fn a_rows_menu_says_what_the_buttons_of_its_page_say() {

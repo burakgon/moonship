@@ -27,7 +27,7 @@ use super::{
 };
 use crate::mcp_list::{self, told};
 use add::Form;
-use computer::{Computer, Happened, Job, On, Step, What};
+use computer::{Computer, Happened, Job, On, Step, Unkept, What};
 pub use computer::{Known, Pick, pretend};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, Waker, modifiers};
 use fields::{Field, Fields, Own, Typed};
@@ -670,6 +670,32 @@ impl McpPage {
         self.computers.iter_mut().for_each(Computer::close_eyes);
     }
 
+    /// The window is about to quit, and what is on its way would go with it:
+    /// what stands typed in a field is sent as leaving the field sends it, and
+    /// the answers are waited for till `until`. The keys stay where they are,
+    /// for a quit that is called off.
+    pub fn settle(&mut self, until: Instant, waker: &Waker) -> Vec<Outcome> {
+        let focus = self.focus.clone();
+        self.blur_to(focus.as_ref(), waker);
+        self.focus = focus;
+        let mut outcomes = Vec::new();
+        while self.computers.iter().chain(&self.elsewhere).any(Computer::sends) && Instant::now() < until {
+            // A program that is started to be tried would only be ended again.
+            outcomes.extend(self.take_in(false, waker).1);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        outcomes
+    }
+
+    /// What a quit would take along, of the computers that `of` takes.
+    pub fn unkept(&self, of: impl Fn(&str) -> bool) -> Unkept {
+        let mut all = Unkept::default();
+        self.computers.iter().chain(&self.elsewhere).filter(|computer| of(&computer.name)).for_each(|computer| computer.unkept(&mut all));
+        all.servers.sort_unstable();
+        all.servers.dedup();
+        all
+    }
+
     /// The way to a computer of the page.
     pub fn way_to(&self, computer: &str) -> Option<Connection> {
         self.computers.iter().chain(&self.elsewhere).find(|known| known.name == computer).map(|known| known.connection.clone())
@@ -857,6 +883,11 @@ impl McpPage {
     /// Takes in what the computers answered: whether anything changed, and
     /// what the window has to do.
     pub fn poll(&mut self, waker: &Waker) -> (bool, Vec<Outcome>) {
+        self.take_in(true, waker)
+    }
+
+    /// The same; servers that wait to be tried are started only with `tries`.
+    fn take_in(&mut self, tries: bool, waker: &Waker) -> (bool, Vec<Outcome>) {
         let (mut any, mut outcomes) = (false, Vec::new());
         let shown = self.inside.map(|_| self.tab);
         // Rows come and go with an answer, and so does the server whose
@@ -869,6 +900,9 @@ impl McpPage {
         for (at, computer) in self.computers.iter_mut().chain(&mut self.elsewhere).enumerate() {
             computer.seen = shown == Some(at);
             let (changed, happened) = computer.poll(waker);
+            if tries {
+                computer.start_tries(waker);
+            }
             any |= changed;
             for happened in happened {
                 match happened {

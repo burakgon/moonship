@@ -92,6 +92,14 @@ impl Viewer {
         false
     }
 
+    /// Before the window quits, what was typed on the page is kept, and what
+    /// is on its way gets there.
+    pub(super) fn settle_mcp(&mut self, view: View) {
+        for outcome in self.mcp_page.settle(Instant::now() + super::closing::LAST_WORD, &view.waker()) {
+            self.mcp_outcome(view, outcome);
+        }
+    }
+
     /// The page says some things only after a while, and others only so
     /// long.
     fn wake_for_mcp(&self, view: View) {
