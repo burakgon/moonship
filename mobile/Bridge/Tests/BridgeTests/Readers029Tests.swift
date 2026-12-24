@@ -632,6 +632,7 @@ private func line(_ json: String) -> [String: ChatValue] {
             "Terminal 2 sent this.": "Bunu Terminal 2 gönderdi.",
             "Moonship sent this.": "Bunu Moonship gönderdi.",
             "MacBook sent this.": "Bunu MacBook gönderdi.",
+            "A program outside Moonship sent this.": "Bunu Moonship dışındaki bir program gönderdi.",
             "Moonship sent this at the plan's reset.": "Bunu Moonship, plan sıfırlanınca gönderdi.",
             "Scheduled task “Nightly” sent this.": "Bunu “Nightly” zamanlanmış görevi gönderdi.",
         ]
@@ -641,6 +642,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(words.sender("Scheduled task “Nightly”") == "“Nightly” zamanlanmış görevi")
         #expect(words.sender("A program in a Terminal") == "Bir Terminal’deki bir program")
         #expect(words.sender("Moonship at the reset") == "Moonship (sıfırlanınca)")
+        #expect(words.sender("A program outside Moonship") == "Moonship dışındaki bir program")
         for name in ["MacBook", "Terminal 2", "Moonship"] { #expect(words.sender(name) == name) }
         // A maker after a colon keeps its capital.
         #expect(words.local("Made by a program in a Terminal") == "Oluşturan: Bir Terminal’deki bir program")

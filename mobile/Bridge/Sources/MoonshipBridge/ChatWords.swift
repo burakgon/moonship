@@ -221,7 +221,7 @@ public struct ChatWords: Sendable {
     }
 
     /// The senders the table says whole, read only where a sender stands.
-    static let senderKeys: Set<String> = ["Pull requests", "Moonship at the reset"]
+    static let senderKeys: Set<String> = ["Pull requests", "Moonship at the reset", "A program outside Moonship"]
 
     /// A name in the table's words where a sentence goes on: one whose row
     /// begins with "Bir " (a) has it small, as Android says it ("Bunu bir
