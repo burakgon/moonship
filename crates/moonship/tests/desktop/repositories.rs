@@ -660,8 +660,11 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
         at_github(host, web, server);
         terminal_in(host, "Atlas", "Notes");
     });
-    both.says("repository 0 web, chosen, No changes, #12 Checks passed");
-    both.says("repository 1 server, No changes, #8 Checks failing");
+    // That nothing changed is said once, for both.
+    both.says("empty No changes since the last commit.");
+    both.says("repository 0 web, chosen, #12 Checks passed");
+    both.says("repository 1 server, #8 Checks failing");
+    assert!(!both.app.scene().contains("Nothing to commit"), "{}", both.app.scene());
     let (x, y) = both.app.center_of("workspace local.web");
     both.app.ask(&format!("mouse move 0 {x} {y}"));
     until(|| both.app.ask("tip").contains("web #12 Checks passed · server #8 Checks failing"));

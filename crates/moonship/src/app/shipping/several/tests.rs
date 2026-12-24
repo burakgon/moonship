@@ -188,6 +188,41 @@ fn the_list_is_read_anew_once_for_a_folder_that_goes_or_comes_back() {
     assert!(lists(&mut panel, true) && hears(&mut panel, false));
 }
 
+/// With nothing changed anywhere that is said once, over the button: not by
+/// it again, nor at each name. What waits all the same stands there.
+#[test]
+fn that_nothing_changed_is_said_once_for_all() {
+    let quiet = |why: &str| {
+        let (ones, light) = many(&[("web", 0), ("server", 0)]);
+        let panel = panel_of("row", ones, light, &[("branch", "\"main\""), ("next", "\"commit\""), ("why", &format!("\"{why}\""))]);
+        words(&panel, 360)
+    };
+    for (why, reason) in [("Nothing to commit.", None), ("Nothing to commit. Everything is pushed.", Some("web: Everything is pushed.")), ("Nothing to commit. This repository has no remote.", Some("web: This repository has no remote."))] {
+        let words = quiet(why);
+        assert_eq!(said(&words, "ship empty"), "No changes since the last commit.");
+        assert_eq!(words.lines().find_map(|line| line.strip_prefix("ship reason ")).map(|line| line.splitn(5, ' ').nth(4).unwrap()), reason, "{words}");
+        assert_eq!([said(&words, "ship-repository 0"), said(&words, "ship-repository 1")], ["web, chosen", "server"]);
+    }
+    // With nothing under it the button stands over the names, as one does
+    // that has something to do.
+    let top = |words: &str| {
+        let line = words.lines().find_map(|line| line.strip_prefix("ship next ")).unwrap();
+        line.split(' ').nth(1).unwrap().parse::<i32>().unwrap()
+    };
+    let (ones, light) = many(&[("web", 0), ("server", 0)]);
+    let push = panel_of("row", ones, light, &[("next", "\"push\""), ("ahead", "1")]);
+    assert_eq!(top(&quiet("Nothing to commit.")), top(&words(&push, 360)));
+    // Where another has changes each says what is so of it.
+    let (ones, light) = many(&[("web", 0), ("server", 2)]);
+    let mut panel = panel_of("row", ones, light, &[("branch", "\"main\""), ("next", "\"commit\""), ("files", "2"), ("changes", &files_of(&[file("a.rs", 'M', false, true), file("b.rs", 'M', false, true)]))]);
+    let web = format!("{:032x}", 0);
+    read_whole(&mut panel, &web, &[("branch", "\"main\""), ("next", "\"commit\""), ("why", "\"Nothing to commit.\"")]);
+    panel.turn_to(&web, Instant::now());
+    let words = words(&panel, 360);
+    assert_eq!([said(&words, "ship empty"), said(&words, "ship-repository 0")], ["No changes in web.", "web, chosen, No changes"]);
+    assert!(!words.contains("Nothing to commit."), "{words}");
+}
+
 /// Whose own programs wait for a yes, and whose have it, is said by name:
 /// what would run is shown before anybody can say yes to it.
 #[test]

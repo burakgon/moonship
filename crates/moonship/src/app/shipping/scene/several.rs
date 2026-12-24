@@ -16,6 +16,9 @@ const LEFT: f64 = SIDE + 2. + 16. + 7.;
 /// list begins at the same place, so that a choice moves nothing in it.
 const TOP: f64 = 2. + 36. + 34. + 6. + FIELD + 40. + 4.;
 
+/// The room that one line needs which says that nothing changed.
+const CALM: f64 = 20.;
+
 /// What the part over the list says otherwise where there are several.
 #[derive(Default)]
 pub struct Among {
@@ -25,6 +28,8 @@ pub struct Among {
     /// where it has none to write.
     pub spare: i32,
     pub calm: String,
+    /// That stands there: nothing under it says it again.
+    pub told: bool,
     /// What a step for several is doing.
     pub busy: Option<&'static str>,
     /// What was done last, where the choice went on by itself.
@@ -101,11 +106,14 @@ pub(super) fn tick(d: &mut Draft<'_>, square: Rect, tick: Tick, state: looks::St
 
 /// In the place of the message, where there is none to write.
 pub(super) fn calm(d: &mut Draft<'_>, area: Rect) {
-    let Some(words) = d.among.as_ref().map(|among| among.calm.clone()) else { return };
+    let Some(words) = d.among.as_ref().map(|among| among.calm.clone()).filter(|_| area.height >= d.px(CALM)) else { return };
+    if let Some(among) = &mut d.among {
+        among.told = true;
+    }
     // Where it is low, its words alone.
     if area.height >= d.px(66.) {
         middle(d, area, Icon::Check, &words, false, None);
-    } else if area.height >= d.px(20.) {
+    } else {
         d.p.text(area, &words, Style::Quiet, Align::Center, d.theme.chrome.secondary);
         d.say(format_args!("ship empty"), area, &words);
     }
@@ -188,6 +196,8 @@ struct Head<'a> {
     beside: &'a str,
     /// What it is doing while another is chosen.
     doing: Option<&'static str>,
+    /// Over the list stands that nothing changed in any of them.
+    told: bool,
 }
 
 impl Shipping {
@@ -205,12 +215,16 @@ impl Shipping {
         let briefs = self.briefs(several);
         let Some(chosen) = several.place(&work.id) else { return Under::default() };
         let quiet = !briefs.iter().flatten().any(Brief::changed);
-        let room = self.room(d, area, several, &briefs, look.step);
-        let natural = self.measured(d, area, several, &briefs, chosen, look.step);
+        let room = self.room(d, area, several, &briefs);
+        // That nothing changed stands over the button where that leaves it the
+        // room, and then not under it.
+        let told = self.measured(d, area, several, &briefs, chosen, true);
+        let natural = if room - told >= d.px(CALM) { told } else { self.measured(d, area, several, &briefs, chosen, false) };
         let spare = (room - natural).max(0);
         d.among = Some(self.among(several, chosen, spare, quiet));
         let (y, caret) = self.over(d, area, several, &briefs, chosen, look.step);
-        d.among = Some(self.among(several, chosen, 0, quiet));
+        let told = quiet && d.among.as_ref().is_some_and(|among| among.told);
+        d.among = Some(Among { told, ..self.among(several, chosen, 0, quiet) });
         // Where Git waits there is no message to take the room.
         let y = if caret.is_none() { y.max(area.y + room.min(natural + spare)) } else { y };
         let list = Rect { y, height: (area.y + area.height - y).max(0), ..area };
@@ -246,7 +260,7 @@ impl Shipping {
         let name = visible(&several.ones[at].of.name);
         let calm = if quiet { "No changes since the last commit.".to_owned() } else { format!("No changes in {name}.") };
         let busy = several.at_it().map(|(push, _)| if push { Doing::Push.says() } else { Doing::Commit.says() });
-        Among { name, spare, calm, busy, said: several.said.clone() }
+        Among { name, spare, calm, told: false, busy, said: several.said.clone() }
     }
 
     /// Draws what stands over the list, with the one at `at` as the chosen
@@ -309,8 +323,9 @@ impl Shipping {
     }
 
     /// How high the part over the list is with the one at `at` chosen, and
-    /// no more room than it needs.
-    fn measured(&self, d: &Draft<'_>, area: Rect, several: &Several, briefs: &[Option<Brief>], at: usize, step: u8) -> i32 {
+    /// no more room than it needs: where it says over the button that nothing
+    /// changed (`told`), or under it.
+    fn measured(&self, d: &Draft<'_>, area: Rect, several: &Several, briefs: &[Option<Brief>], at: usize, told: bool) -> i32 {
         let (mut marks, mut hits, mut words) = (Vec::new(), Vec::new(), String::new());
         let mut aside = Draft {
             p: Paint { marks: &mut marks, scale: d.p.scale },
@@ -326,15 +341,15 @@ impl Shipping {
             of: None,
             pale: false,
             front: false,
-            among: Some(self.among(several, at, 0, false)),
+            among: Some(Among { told, ..self.among(several, at, 0, false) }),
         };
-        self.over(&mut aside, area, several, briefs, at, step).0 - area.y
+        self.over(&mut aside, area, several, briefs, at, 0).0 - area.y
     }
 
     /// How high the part over the list is, whichever of them is chosen: as
     /// high as the one needs that needs most, but no more than half the
     /// panel. Measured anew as another is chosen or read.
-    fn room(&self, d: &Draft<'_>, area: Rect, several: &Several, briefs: &[Option<Brief>], step: u8) -> i32 {
+    fn room(&self, d: &Draft<'_>, area: Rect, several: &Several, briefs: &[Option<Brief>]) -> i32 {
         let looks = several.ones.iter().filter_map(|one| self.work_of(&one.of.id)).map(|work| work.looks).sum::<u64>();
         let key = (several.chosen.clone(), [area.width, area.height, (d.p.scale * 100.) as i32], looks);
         if let Some((known, high)) = &*several.room.borrow()
@@ -350,7 +365,7 @@ impl Shipping {
             work.map_or(0, |work| d.px(23.) + if work.branch_first() { d.px(41.) } else if work.offers_branch() { d.px(24.) } else { 0 })
         };
         let least = d.px(TOP) + (0..several.ones.len()).map(|at| lines(&at)).max().unwrap_or(0);
-        let most = all.map(|at| self.measured(d, area, several, briefs, at, step)).max().unwrap_or(0);
+        let most = all.map(|at| self.measured(d, area, several, briefs, at, false)).max().unwrap_or(0);
         let high = least.max(most).min(area.height / 2);
         several.room.replace(Some((key, high)));
         high
@@ -440,7 +455,8 @@ impl Shipping {
                 let stage = state.filter(|_| d.away.is_none()).map(|state| if left_out(state) { ("Stage All", Action::StageAll) } else { ("Unstage All", Action::UnstageAll) });
                 let at_it = several.at_it().filter(|(_, id)| *id == one.of.id).map(|(push, _)| if push { Doing::Push.says() } else { Doing::Commit.says() });
                 let doing = its.and_then(Work::doing).filter(|doing| *doing != Doing::Stage).map(Doing::says).or(at_it).filter(|_| !chosen);
-                heading(d, rect, &Head { at, one, brief: briefs[at].as_ref(), chosen, open: several.opened(at), stage, beside, doing }, look.step);
+                let told = d.among.as_ref().is_some_and(|among| among.told);
+                heading(d, rect, &Head { at, one, brief: briefs[at].as_ref(), chosen, open: several.opened(at), stage, beside, doing, told }, look.step);
             }
             What::File(at) => {
                 let one = &several.ones[at];
@@ -616,7 +632,7 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
             + if fit.waits || held_up { waits_wide } else { 0. }
     };
     let (number, cut_name) = (brief.files.to_string(), short(&full));
-    let what = if !there || !changed && !problem.is_empty() { problem.to_owned() } else if changed { if brief.files > 0 { files } else { String::new() } } else if head.brief.is_some() { "No changes".into() } else { String::new() };
+    let what = if !there || !changed && !problem.is_empty() { problem.to_owned() } else if changed { if brief.files > 0 { files } else { String::new() } } else if head.brief.is_some() && !head.told { "No changes".into() } else { String::new() };
     let fewer = if changed && brief.files > 0 { number } else { String::new() };
     let fits = |name: &str, files: &str, branch: bool, lines: bool, waits: bool| Fit { name: name.to_owned(), files: files.to_owned(), branch: branch && other, lines, waits };
     let tries = [
@@ -678,7 +694,7 @@ impl Head<'_> {
             words.push(files(brief.files));
         } else if !problem.is_empty() {
             words.push(problem.trim_end_matches('.').to_owned());
-        } else if self.brief.is_some() && !brief.changed() && self.one.there() {
+        } else if self.brief.is_some() && !brief.changed() && !self.told && self.one.there() {
             words.push("No changes".into());
         }
         words.extend(other.map(|branch| format!("on {branch}")));

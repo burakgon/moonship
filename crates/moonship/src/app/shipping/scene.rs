@@ -666,6 +666,14 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
     }
     let trouble = work.trouble.as_ref().map(|(reason, _)| reason.as_str());
     let why = if state.why.is_empty() || state.next.is_none() && !state.reason.is_empty() { state.reason.as_str() } else { state.why.as_str() };
+    // That nothing changed stands over the button where there are several:
+    // what else is said is of the chosen one alone.
+    let told = d.among.as_ref().is_some_and(|among| among.told);
+    let why = match why.strip_prefix("Nothing to commit.").filter(|_| told).map(str::trim_start) {
+        Some("") => String::new(),
+        Some(more) => d.reason(more),
+        None => why.to_owned(),
+    };
     if let Some(reason) = trouble.or(work.unread.as_deref()).filter(|reason| !reason.is_empty()) {
         let (top, reason) = (y, d.reason(reason));
         y = d.sentence(area, y, &reason, d.theme.status_label("error"));
@@ -688,8 +696,8 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
     // While Git waits, the block above says what there is to do.
     if trouble.is_none() && work.unread.is_none() && !why.is_empty() && state.paused.is_none() && !publish && state.programs.is_none() {
         let top = y;
-        y = d.sentence(area, y, why, c.secondary);
-        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, why);
+        y = d.sentence(area, y, &why, c.secondary);
+        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, &why);
     }
     if state.unlisted {
         let top = y;
