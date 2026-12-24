@@ -1053,6 +1053,41 @@ fn each_try_that_fails_is_told_as_the_first_was() {
     }
 }
 
+/// The computer restarted, and as the tabs came back the records of the agents
+/// asleep could not be written, as on a full disk. They are once there is room
+/// again, and what the Keeper before had of them is not gone before that.
+#[test]
+fn one_brought_back_on_a_full_disk_sleeps_on_through_all_that_comes_after() {
+    use std::os::unix::fs::PermissionsExt;
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    claude.falls_asleep();
+    let asleep = |claude: &Claude, after: &str| assert_eq!(state(&ms, &claude.id)[0], "asleep", "{after}: {:?} {}", files(&ms), ms.ok(&["layout"]));
+    let restarts = || {
+        ms.reboot();
+        ms.open(&["cat"]);
+        ms.ok(&["restore"]).lines().last().unwrap().to_owned()
+    };
+    ms.reboot();
+    let folder = ms.dir.join("state/asleep");
+    let may = |mode: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    may(0o500);
+    ms.open(&["cat"]);
+    claude.id = ms.ok(&["restore"]).lines().last().unwrap().to_owned();
+    asleep(&claude, "as it was brought back");
+    may(0o700);
+    until("its record", || wanted(has_record(&ms, &claude.id), || format!("{:?}", files(&ms))));
+    ms.crash_core();
+    asleep(&claude, "after a crash");
+    ms.install_update();
+    ms.ok(&["handoff"]);
+    asleep(&claude, "after an update");
+    claude.id = restarts();
+    asleep(&claude, "after another restart");
+    assert_eq!(starts(&ms).len(), 1);
+    claude.wakes(2);
+}
+
 /// Who follows an agent for its chat is never told that there is none: that
 /// would end the page of it for good.
 #[test]

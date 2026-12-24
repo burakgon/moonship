@@ -63,6 +63,9 @@ pub(super) struct Rest {
     /// The record of its agent while that sleeps, and after it woke until it
     /// is back in its conversation.
     pub sleeper: Option<Box<Sleeper>>,
+    /// Its record could not be written, and is to be written again: whether
+    /// the disk was full.
+    unkept: Option<bool>,
     /// How often something was typed there.
     pub typed: u64,
     /// What its agent came to before it slept, which nobody has looked at:
@@ -472,14 +475,28 @@ impl Core {
         !left.is_empty()
     }
 
-    /// Writes the record of the sleeper in Terminal `id` as it is now. On a
-    /// disk that is full it is as it was before, which wakes the same agent.
+    /// Writes the record of the sleeper in Terminal `id` as it is now. One that
+    /// cannot be written, as on a full disk, is as it was before, which wakes
+    /// the same agent, and is written again ([`Core::keep_sleepers`]).
     fn keep_sleeper(&mut self, id: u32) {
-        let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) else { return };
-        match sleeper.write() {
-            Ok(()) => self.flush_kept(),
-            Err(e) => eprintln!("moonship: what the agent asleep in Terminal {id} came to is not kept: {e}"),
+        let Some(t) = self.terminals.get_mut(&id) else { return };
+        let before = t.rest.unkept.take();
+        let Some(sleeper) = t.rest.sleeper.as_deref() else { return };
+        let Err(e) = sleeper.write() else { return self.flush_kept() };
+        t.rest.unkept = Some(sys::is_full(&e));
+        if before.is_none() {
+            eprintln!("moonship: what the agent asleep in Terminal {id} came to is not kept yet: {e}");
         }
+        self.keeps_again();
+    }
+
+    /// Writes the records again that could not be written: whether the disk has
+    /// room for all of them. One brought back after a restart has that of the
+    /// Keeper before until then.
+    pub(super) fn keep_sleepers(&mut self) -> bool {
+        let unkept: Vec<u32> = self.terminals.iter().filter(|(_, t)| t.rest.unkept.is_some()).map(|(&id, _)| id).collect();
+        unkept.into_iter().for_each(|id| self.keep_sleeper(id));
+        !self.terminals.values().any(|t| t.rest.unkept == Some(true))
     }
 
     /// Keeps the screen of the sleeper in Terminal `id` as it is now: nobody

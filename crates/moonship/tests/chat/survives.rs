@@ -626,6 +626,32 @@ fn restarted_on_a_full_disk(ms: &Moonship, disk: &Disk) {
     disk.fill();
 }
 
+/// One that slept as the computer went down comes back asleep on a full disk
+/// too, and sleeps on: its record of now is there before the file of the tabs
+/// is, with which that of the Keeper before goes.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_asleep_comes_back_on_a_full_disk_and_sleeps_on_under_the_next_engine() {
+    Disk::with("chat::survives::an_agent_asleep_comes_back_on_a_full_disk_and_sleeps_on_under_the_next_engine", |disk| {
+        let ms = disk.person("linux");
+        std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
+        let mut claude = Claude::begins(&ms, &[]);
+        claude.falls_asleep();
+        restarted_on_a_full_disk(&ms, disk);
+        let kept = layouts(&ms);
+        claude.id = ms.ok(&["restore"]).trim().to_owned();
+        assert_eq!(state(&ms, &claude.id)[0], "asleep");
+        disk.make_room();
+        wait("the layout of now on the disk", || {
+            let [now, sure] = layouts(&ms);
+            wanted(now != kept[0] && now == sure, || format!("{now:?} {sure:?}"))
+        });
+        kill_the_engine(&ms);
+        assert_eq!(state(&ms, &claude.id)[0], "asleep", "{:?} {}", files(&ms), ms.ok(&["layout"]));
+        claude.wakes(2);
+    });
+}
+
 /// Until there is room, the file tells of the tabs as if they waited to come
 /// back: whoever takes over by then, after a crash or an update, knows better
 /// and keeps them from there on.

@@ -545,9 +545,14 @@ impl Core {
 
     /// Writes what comes back after a reboot, if it changed, unless the
     /// file tells of Terminals that wait to be restored. The serve loop
-    /// does at each turn, before the turn's requests are heard.
+    /// does at each turn, before the turn's requests are heard. The records of
+    /// the agents asleep come first: with this file goes what the Keeper before
+    /// kept of them.
     fn keep_restorable(&mut self) {
         self.restore_changed = false;
+        if !self.keep_sleepers() {
+            return;
+        }
         let (Some(path), Some(kept)) = (&self.restore_path, &self.kept) else { return };
         let bytes = restore::encode(self.owner, &self.restorable());
         if bytes == *kept {
@@ -558,10 +563,14 @@ impl Core {
             self.taken = false;
             self.flush_kept();
         } else {
-            // A full disk has room again at some time, and nothing else may
-            // change until then.
-            let _ = self.kq.after(KEEP, KEEP_AGAIN);
+            self.keeps_again();
         }
+    }
+
+    /// Writes once more in a while what could not be written: a full disk has
+    /// room again at some time, and nothing else may change until then.
+    fn keeps_again(&self) {
+        let _ = self.kq.after(KEEP, KEEP_AGAIN);
     }
 
     /// Has what was written of what comes back put on the disk itself, a
