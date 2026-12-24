@@ -58,3 +58,23 @@ fn a_key_kept_or_forgotten_in_settings_is_so_in_every_window() {
     keys_to(&mut app, Some(own));
     within(&mut app, own, |app| until(|| talks(app) == "Add your Groq key in Settings, Voice."));
 }
+
+/// Settings say and offer what their own window found, whatever another one
+/// draws meanwhile: that one has looked for no microphone.
+#[test]
+fn settings_offer_the_microphones_while_another_window_draws() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = voice(&host, true);
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    keys_to(&mut app, Some(1));
+    until(|| {
+        let rows = app.menu_from("setting voice-microphone");
+        app.answer("context-choose The system's own");
+        rows.iter().any(|row| row.ends_with("Desk Microphone"))
+    });
+    let drawn = host.0.join("own.png");
+    within(&mut app, own, |app| app.ask(&format!("frame {}", drawn.display())));
+    let rows = app.menu_from("setting voice-microphone");
+    assert!(rows.iter().any(|row| row.ends_with("Desk Microphone")), "{rows:?}");
+}

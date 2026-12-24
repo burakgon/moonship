@@ -27,7 +27,7 @@ fn services() -> String {
 pub(super) fn voice(host: &Client, recognizes: bool) -> App {
     let script = host.0.join("voice.txt");
     let recognition = if recognizes { "recognition allowed\nlanguage en-US English (United States)\n" } else { "recognition none\n" };
-    std::fs::write(&script, format!("microphone allowed\n{recognition}keyboard en\npreferred en-US\nregion US\n")).unwrap();
+    std::fs::write(&script, format!("microphone allowed\n{recognition}microphones Desk Microphone\nkeyboard en\npreferred en-US\nregion US\n")).unwrap();
     let mut command = host.command(&["app", "--control"]);
     command.env("PATH", format!("{}:/usr/bin:/bin", host.0.display()));
     command.env("MOONSHIP_VOICE_SCRIPT", script).env("MOONSHIP_HEARING_AT", services());

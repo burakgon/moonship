@@ -782,9 +782,7 @@ fn level_line(bars: &[f32]) -> String {
     bars.iter().rev().take(24).rev().map(|b| BLOCKS.get((b.clamp(0., 1.).sqrt() * 7.).round() as usize).copied().unwrap_or('▁')).collect()
 }
 
-thread_local! {
-    static KNOWN: RefCell<Known> = RefCell::default();
-}
+static KNOWN: Each<RefCell<Known>> = Each::new();
 static LOOK: Each<RefCell<Look>> = Each::new();
 static HITS: Each<RefCell<Vec<(Hit, Rect)>>> = Each::new();
 
