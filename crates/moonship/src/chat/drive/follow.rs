@@ -152,6 +152,9 @@ pub struct Follow {
     /// that one, while it is read in silence.
     going: Option<shows::Going>,
     opened: Option<shows::Opened>,
+    /// When the conversation that is read took another's place, from here or
+    /// there.
+    came: Option<Instant>,
     quiet: Option<super::transcript::Ended>,
     /// The copy that a going back from here opened last, and those that may
     /// be opened yet.
@@ -209,6 +212,7 @@ impl Follow {
             chosen: chosen::Chosen::default(),
             going: None,
             opened: None,
+            came: None,
             quiet: None,
             copied: None,
             late: Vec::new(),
@@ -235,9 +239,6 @@ impl Follow {
     /// Status asks or no longer does.
     fn heard(&mut self, mut told: Told) {
         told.session = self.read_now(&told);
-        if told.status == "working" && self.opens() {
-            told.status = "idle".into();
-        }
         // Blocked but for a sign-in: it asks the person something.
         let asks = told.status == "blocked" && told.kind != "auth";
         let anew = counted_anew(&self.told, &told, self.asking);
@@ -253,6 +254,7 @@ impl Follow {
                 self.grow();
                 self.reader.finish("done");
                 self.tell();
+                self.came = Some(Instant::now());
             }
             // Under a note, where another went before it (`host::opening`).
             self.events.push(Event::Session(told.session.clone()));
@@ -265,6 +267,7 @@ impl Follow {
             self.stopped = None;
         }
         self.grow();
+        self.opening_is_no_work();
         if anew {
             self.asking = Some(self.told.reports);
         }

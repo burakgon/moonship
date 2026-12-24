@@ -3,7 +3,7 @@
 //! and the chat knows what fills the context.
 use super::claude::log;
 use super::follow::{boxed, claude_terminal, logged_once, say, shows};
-use super::gone_back::{back, began_with, message, said, sessions, transcript, undo};
+use super::gone_back::{back, began_with, message, said, sessions, transcript};
 use super::*;
 
 /// A Moonship whose person said yes to the mod.
@@ -35,7 +35,7 @@ fn the_mod_goes_back_and_undoes_it_without_a_key_and_leaves_every_draft_where_it
     let lines = back(&mut client, &message(&first, "the second"));
     let new = field(lines.last().unwrap(), "session").unwrap_or_else(|| panic!("{lines:#?}"));
     assert!(lines.last().unwrap().contains(r#""ok":true"#) && lines.join("\n").contains("Went back to before “the second”."), "{lines:#?}");
-    let undone = undo(&mut client);
+    let undone = client.ask_lines(r#"{"do":"undo"}"#);
     assert!(undone.last().unwrap().contains(&format!(r#""ok":true,"session":"{old}""#)), "{undone:#?}");
     assert_eq!(message(&undone.join("\n"), "the second"), message(&first, "the second"));
     assert_eq!(sessions(&ms), [new.as_str(), old.as_str()]);

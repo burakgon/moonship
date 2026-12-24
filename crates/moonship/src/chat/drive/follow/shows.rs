@@ -24,10 +24,10 @@ const LOOK: Duration = Duration::from_millis(20);
 /// How long after it showed it the Core may tell the one before: the hook
 /// that tells it comes a moment later, and a slow one later still.
 const TOLD: Duration = Duration::from_secs(5);
-/// How long after it opened one what it says of work may be of that alone:
-/// for some hundredths of a second it does, and the Core is asked four times
-/// a second.
-const OPENS: Duration = Duration::from_millis(250);
+/// How long after it opened a conversation what it says of work may be of
+/// that alone: for some hundredths of a second it does, on a busy computer for
+/// longer, and the Core is asked four times a second.
+const OPENS: Duration = Duration::from_secs(2);
 
 const NAME: &str = "Claude Code";
 
@@ -107,9 +107,8 @@ impl Going {
 /// The conversation that was opened from here, until the Core tells of it.
 #[derive(Debug)]
 pub(super) struct Opened {
-    /// What the Core told as it was opened, and when that was.
+    /// What the Core told as it was opened.
     said: String,
-    at: Instant,
     /// Once it told the right one: until when it may still tell another
     /// that was opened on the way.
     settled: Option<Instant>,
@@ -150,7 +149,7 @@ impl Follow {
         }
         // Right after it opened another from here, it draws itself at work for
         // a moment.
-        while matches!(&shown, Ok(Some(prompt)) if prompt.works) && self.opens() {
+        while matches!(&shown, Ok(Some(prompt)) if prompt.works) && self.only_opens() {
             std::thread::sleep(LOOK);
             shown = look();
         }
@@ -285,7 +284,8 @@ impl Follow {
         }
         self.grow();
         let known: HashSet<String> = self.reader.told().map(str::to_owned).collect();
-        self.opened = Some(Opened { said: std::mem::replace(&mut self.told.session, session.clone()), at: Instant::now(), settled: None });
+        self.opened = Some(Opened { said: std::mem::replace(&mut self.told.session, session.clone()), settled: None });
+        self.came = Some(Instant::now());
         self.begins();
         self.ended.clear();
         self.quiet = Some(Ended::default());
@@ -311,6 +311,7 @@ impl Follow {
         }
         self.chosen.again();
         self.measured_anew();
+        self.opening_is_no_work();
         self.tell_state();
     }
 
@@ -394,10 +395,20 @@ impl Follow {
         told.session.clone()
     }
 
-    /// Whether work that it tells of is its opening of the conversation from
-    /// here, and no turn.
-    pub(super) fn opens(&self) -> bool {
-        !self.reader.running() && self.opened.as_ref().is_some_and(|opened| opened.at.elapsed() < OPENS)
+    /// Whether work that it tells of is its opening of the conversation, and
+    /// no turn: none is in the record, as one is however soon it began, and
+    /// nothing is on its way there from here.
+    fn only_opens(&self) -> bool {
+        !self.reader.running() && self.out.is_empty() && self.came.is_some_and(|at| at.elapsed() < OPENS)
+    }
+
+    /// It does not work while it only opens a conversation: nobody could
+    /// stop that, and what is asked right then would be refused for it. The
+    /// record is read by now.
+    pub(super) fn opening_is_no_work(&mut self) {
+        if self.told.status == "working" && self.only_opens() {
+            self.told.status = "idle".into();
+        }
     }
 
     /// Why this Claude Code never goes back for a chat: its version is of
@@ -449,7 +460,7 @@ mod tests {
     #[test]
     fn the_conversation_opened_from_here_is_read_while_the_core_tells_the_one_before() {
         let mut reader = reader("new");
-        let opened = || Some(Opened { said: "old".into(), at: Instant::now(), settled: None });
+        let opened = || Some(Opened { said: "old".into(), settled: None });
         reader.opened = opened();
         for said in ["old", "new", "old"] {
             assert_eq!(reader.read_now(&told(said)), "new", "the Core said {said}");
@@ -473,12 +484,19 @@ mod tests {
     fn the_work_it_tells_of_as_it_opens_a_conversation_is_no_turn() {
         let mut reader = reader("new");
         let works = || Told { status: "working".into(), ..told("new") };
-        reader.opened = Some(Opened { said: "old".into(), at: Instant::now(), settled: None });
-        reader.heard(works());
-        assert_eq!(reader.told.status, "idle");
-        reader.opened.as_mut().unwrap().at -= OPENS;
+        // The first that is read took no other's place.
         reader.heard(works());
         assert_eq!(reader.told.status, "working");
+        // One opened from here.
+        reader.came = Some(Instant::now());
+        reader.heard(works());
+        assert_eq!(reader.told.status, "idle");
+        reader.came = Instant::now().checked_sub(OPENS);
+        reader.heard(works());
+        assert_eq!(reader.told.status, "working");
+        // One opened there, as by /resume.
+        reader.heard(Told { status: "working".into(), ..told("another") });
+        assert_eq!((reader.told.session.as_str(), reader.told.status.as_str()), ("another", "idle"));
     }
 
     #[test]
