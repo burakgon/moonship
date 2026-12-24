@@ -19,6 +19,9 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     /** Nothing of the app's own stands over the work: a hand on it means the work. */
     val undisturbed get() = fleet.inFront(host) && rename == null && closing == null && attaching == null && paste == null && link == null
 
+    /** The tab whose chat or Terminal a person has in sight, with nothing over it, as long as its computer has it for unseen. */
+    val unseen get() = host.selectedSession?.takeIf { undisturbed && host.interactive && it.document == null && it.id in host.sidebar.unseen }?.id
+
     /** The keys speak to the program: no field is open in their place. */
     val keyBarAvailable get() = undisturbed && host.selectedSession?.field == null
 

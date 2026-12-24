@@ -383,6 +383,8 @@ class Request private constructor(
             verify(frame.size <= 8 * 1024, Failure.Overflow)
             return Request(130, frame, null, null, null)
         }
+        /** A person looks at a Terminal: what came there is seen, on every device (0.40). No window goes there by it, as by [focus]. */
+        fun seen(id: Int) = list("seen", "$id")
         internal fun write(id: Int, data: ByteArray) = command(4, id) { blob(data) }
         internal fun resize(id: Int, size: GridSize) = command(8, id) { grid(size) }
         fun attach(id: Int) = command(9, id)

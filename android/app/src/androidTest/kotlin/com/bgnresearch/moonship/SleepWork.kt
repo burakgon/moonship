@@ -20,8 +20,8 @@ internal abstract class SleepWork : Tour() {
     protected fun sleeps(id: Int, how: Sleep) = waitFor("$id is $how", 20_000) { sleep(id) == how }
 
     /** Claude Code in the workspace [name], which it has to itself: it said one thing, and ended its turn with [last] while the list was in front. Its Terminal,
-     * and the tag of its row. */
-    protected fun claude(name: String, last: String): Pair<Int, String> {
+     * and the tag of its row. [sleeps]: once its computer says that it can be put to sleep. */
+    protected fun claude(name: String, last: String, sleeps: Boolean = true): Pair<Int, String> {
         val workspace = ask { host.projects.listing.workspaces.first { it.name == name || it.folder.endsWith("/$name") && it.folder == it.root } }
         val id = terminal(workspace.folder, "Claude in $name")
         for (other in workspace.terminals) runBlocking(Dispatchers.Main) { host.request(Request.close(other, emptyList())) }
@@ -33,7 +33,7 @@ internal abstract class SleepWork : Tour() {
         waitFor("its answer", 20_000) { session.screen?.text?.contains("answered") == true }
         main { session.write("in 2 status done msg=${Base64.encodeToString(last.toByteArray(), Base64.NO_WRAP)}\r".toByteArray()) }
         list()
-        waitFor("the end of its turn") { host.facts[id]?.let { it.status == "done" && it.sleep == Sleep.Can } == true }
+        waitFor("the end of its turn") { host.facts[id]?.let { it.status == "done" && (!sleeps || it.sleep == Sleep.Can) } == true }
         // In a project's own folder it has a row under the project's heading, which opens the project's page.
         return id to if (workspace.folder == workspace.root) "agent-row-$id" else "workspace-${workspace.id}"
     }

@@ -26,6 +26,7 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
     val active = host.selectedSession
     KeyboardWatch(host)
     ShipWatch(host)
+    SeenWatch(state)
     // Panes of a Split are tabs on a phone; a wide screen shows the Split. The width comes from the layout, as
     // BoxWithConstraints would compose all of this inside a measure pass: when the tab on screen changes in the frame
     // that a sheet closes with its keyboard, a Terminal holding the focus would leave there, and Android hands the
@@ -78,6 +79,14 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
             Modifier.overFoot(edge, margin = Measure.margin - RIM, atEnd = true), "exit-full") { host.full() }
     }
     WorkspaceDialogs(state)
+}
+
+/** What a person looks at they have seen, as in the computer's own window: an answer or a question that comes while its session is in sight, as a chat or in its
+ * Terminal, waits nowhere as new. Under a page, a sheet, a menu or a question of the app's or of Android's nothing is read: then as that goes. */
+@Composable
+private fun SeenWatch(state: WorkspaceState) {
+    val window = LocalWindowInfo.current
+    LaunchedEffect(state) { snapshotFlow { state.unseen.takeIf { window.isWindowFocused } }.collect { if (it != null) state.host.seen(it) } }
 }
 
 /** A Terminal remembers whether its keyboard is up, and brings it back when it is seen anew; who puts it away has it away. Android takes

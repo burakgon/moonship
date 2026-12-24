@@ -342,6 +342,7 @@ class ProtocolTest {
     @Test fun theBellsListIsReadEntryByEntryAndAskedInTheListsWords() {
         assertArrayEquals(Writer().apply { tag(130, 3); blob("snooze".encodeToByteArray()); blob("w2".encodeToByteArray()); blob("+3600".encodeToByteArray()) }.frame(),
             Request.list("snooze", "w2", "+3600").frame)
+        assertArrayEquals(Writer().apply { tag(130, 2); blob("seen".encodeToByteArray()); blob("7".encodeToByteArray()) }.frame(), Request.seen(7).frame)
         val text = """{"version":1,"unread":2,"revision":31,"notifications":[
             {"number":9,"kind":"asks","title":"Asks you","body":"Allow cargo bench?","workspace":"w2","terminal":4,"link":"","about":"","at":1797000000,"read":false},
             {"number":8,"kind":"checks","title":"Checks failed","body":"lint","workspace":"","terminal":0,"link":"javascript:alert(1)","about":"From Terminal 3","at":1796999000,"read":true},

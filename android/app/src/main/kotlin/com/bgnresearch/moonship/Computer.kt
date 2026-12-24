@@ -160,6 +160,7 @@ internal class Computer(
     private var automaticAttempt = false
     private val retry = Retry()
     private var focused: Int? = null
+    private val looked = Looked()
     private var openedAt = 0L
     private var liveSince: Long? = null
     private var lostAt: Long? = null
@@ -696,6 +697,7 @@ internal class Computer(
         probe?.cancel()
         verificationAt = null
         focused = null
+        looked.keep(emptySet())
         liveSince = null
         opening = null
         link = null
@@ -765,6 +767,7 @@ internal class Computer(
         if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
         val before = sidebar
         sidebar = layout.byClock(System.currentTimeMillis() / 1000)
+        looked.keep(sidebar.unseen)
         for ((id, room) in rooms) if (room.keeper == profile.greeting) sidebar.talks[id]?.let(room::goesOn)
         // A tone that waited for this answer: its plan's stop, where it names one, decides.
         for (id in hold.answered()) attend(id)
@@ -860,6 +863,12 @@ internal class Computer(
         shouldFit = true
         reconcile()
         if (visible && interactive && profile.isBridge) perform(Request.focus(id))
+    }
+
+    /** A person looks at tab [id]: what came there while it was open waits nowhere as new any more. Said once for each time something came. A computer of before
+     * 0.40 does not know it, and nothing is said of that. */
+    fun seen(id: Int) {
+        if (interactive && sidebar.list != null && looked.tells(id, sidebar.unseen)) bridge?.submit(Request.seen(id))
     }
 
     fun showWorkspace(value: Boolean) {
@@ -1339,6 +1348,7 @@ internal class Computer(
         probe?.cancel()
         verificationAt = null
         focused = null
+        looked.keep(emptySet())
         liveSince = null
         finishClose()
         sessions.values.toList().forEach(Session::detach)
@@ -1385,6 +1395,16 @@ internal class Computer(
         clearSessions()
         scope.cancel()
     }
+}
+
+/** Of the tabs that a computer has for unseen those a person looked at since: each is told once, however often it comes in sight, until it is there no more. */
+internal class Looked {
+    private val told = mutableSetOf<Int>()
+
+    /** Whether [id], which is in sight, is to be told. */
+    fun tells(id: Int, unseen: Set<Int>) = id in unseen && told.add(id)
+
+    fun keep(unseen: Set<Int>) { told.retainAll(unseen) }
 }
 
 /** A moment without a name is no end of a chat: a computer's Terminals may only be starting anew. */
