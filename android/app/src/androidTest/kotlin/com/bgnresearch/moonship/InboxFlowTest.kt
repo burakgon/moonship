@@ -224,10 +224,17 @@ internal class InboxFlowTest : SceneTour() {
         wait("inbox-list")
         ui.waitForIdle()
         val row = tag("inbox-row-pull-")
-        main { host.disconnect() }
+        main {
+            host.disconnect()
+            // And the phone has no network for a moment.
+            host.network(ready = false, limited = false, changed = false)
+        }
         waitFor("offline") { !host.interactive }
         tap(row)
         waitFor("its page") { fleet.below is PullPage }
+        ui.waitForIdle()
+        assertFalse("it waits for its computer", ui.runOnUiThread { (fleet.below as PullPage).read })
+        main { host.network(ready = true, limited = false, changed = false) }
         // Its computer says it, and not this phone that it has no connection.
         val own = Failure.entries.map { words(it.message()) }
         waitFor("what its computer says of it", 40_000) { (fleet.below as? PullPage)?.let { it.read && it.words !in own } == true }
