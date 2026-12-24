@@ -1544,10 +1544,10 @@ Enter a group name on one line, up to 512 bytes.	Grubun adını tek satırda, en
 This group is not in the list any more. Refresh Projects.	Bu grup artık listede değil. Projeler’i yenileyin.
 A workspace stays in its project.	Bir çalışma alanı kendi projesinde kalır.
 Cannot read the order of your projects. Check your Moonship state folder and version.	Projelerinizin sırası okunamıyor. Moonship’in durum klasörünü ve sürümünü denetleyin.
-It works in /%@	Çalıştığı yer: /%@
+It works in /%s	Çalıştığı yer: /%s
 For a sub-agent	Bir alt ajan için
-%@ no longer knows whether it works.	%@, çalışıp çalışmadığını artık bilmiyor.
-%@’s sub-agents are not made from here.	Buradan alt ajanı oluşturulmaz: %@.
-Could not make %1$@: %2$@	Oluşturulamadı: %1$@ (%2$@)
-Could not write %1$@: %2$@	Yazılamadı: %1$@ (%2$@)
+%s no longer knows whether it works.	%s, çalışıp çalışmadığını artık bilmiyor.
+%s’s sub-agents are not made from here.	Buradan alt ajanı oluşturulmaz: %s.
+Could not make %1$s: %2$s	Oluşturulamadı: %1$s (%2$s)
+Could not write %1$s: %2$s	Yazılamadı: %1$s (%2$s)
 No new sub-agent is made here: %1$s leads out of this project, to %2$s.	Burada yeni alt ajan oluşturulmaz: %1$s bu projenin dışına, %2$s konumuna gidiyor.

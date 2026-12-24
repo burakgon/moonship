@@ -15,6 +15,8 @@ class EngineWordsTest {
 
     @Test fun everyLineOfTheTableIsSaidInTurkish() {
         assertTrue("the table has its lines", rows.size > 10)
+        // The iPhone's table writes its places another way: a row taken over from there as it stands is never said.
+        assertEquals(emptyList<String>(), rows.map { it.first }.filter { "%@" in it || "\$@" in it })
         val numbered = Regex("%(\\d)\\\$s")
         for ((english, turkish) in rows) {
             if (english in MAKERS) {
