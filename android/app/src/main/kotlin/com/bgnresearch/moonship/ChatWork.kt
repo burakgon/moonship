@@ -216,16 +216,16 @@ internal fun WordButton(words: String, tag: String, modifier: Modifier = Modifie
 
 /** What stands for work that is folded away: in as many lines as its [words] need at their size, and with its arrow. A turn's words begin where an answer's do
  * and have the arrow after them; [among] its steps the arrow stands where their signs do, and the words under theirs. What [waits] for its plan says so with
- * the clock, in the waiting ink: never a failure's sign. */
+ * the clock, in the waiting ink: never a failure's sign. Without a [press] there is nothing to open: it has no arrow and is no button. */
 @Composable
-private fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: Boolean = false, waits: Boolean = false, press: () -> Unit) {
+private fun FoldLine(words: String, open: Boolean, modifier: Modifier, among: Boolean = false, waits: Boolean = false, press: (() -> Unit)?) {
     val tint = if (waits) ink.warning else ink.muted
     val arrow = @Composable { Glyph(G.ChevronRight, Modifier.rotate(if (open) 90f else 0f), tint = tint, size = 14.dp.grown()) }
     val sign = @Composable { StatusGlyph(Status.Limit, size = Work.mark.grown(), silent = true) }
-    WorkRow(modifier, if (among) arrow else if (waits) sign else null, press, folded(open)) {
+    WorkRow(modifier, if (among) arrow else if (waits) sign else null, press, if (press != null) folded(open) else null) {
         Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(words, Modifier.weight(1f, fill = false), color = tint, style = Type.row)
-            if (!among) AtFirstLine(Type.row, width = 14.dp, content = arrow)
+            if (!among && press != null) AtFirstLine(Type.row, width = 14.dp, content = arrow)
         }
     }
 }
@@ -238,7 +238,7 @@ internal fun TurnRow(room: ChatRoom, row: ChatRow.Fold) {
     val how = if (ms < 1_000) t(ended.plainly) else t(ended.after, duration(ms))
     Column {
         FoldLine(if (row.steps > 0) how + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else how, row.open,
-            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan) { room.opened[row.turn.id] = !row.open }
+            Modifier.testTag("fold-${row.turn.id}"), waits = ended == Ended.Plan, press = { room.opened[row.turn.id] = !row.open }.takeIf { row.opens })
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 6.dp)) { room.opened[row.turn.id] = true }
     }
 }

@@ -7,6 +7,7 @@ import com.bgnresearch.moonship.kit.Status
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The rows a conversation makes, from lines as the computer says them. */
@@ -62,6 +63,25 @@ class ChatRowsTest {
             """{"id":"x1","kind":"text","at":5,"text":"Seen.","turn":"t1"}"""
         assertEquals(listOf("fold one.png two.png", "words Seen.", "foot Seen."), rows(set))
         assertEquals(listOf("fold", "step s1", "step s2", "words Seen.", "foot Seen."), rows(set, mapOf("t1" to true)))
+    }
+
+    @Test fun aTurnWithAllOfItInSightHasNothingToOpen() {
+        fun opens(vararg set: String, end: String = "stopped", shows: String = Shows.EVERYTHING, open: Boolean = false) =
+            chatRows(items((listOf("""{"id":"t","kind":"turn","at":1,"began":0,"end":"$end"}""") + set).joinToString(",")), mapOf("t" to open), working = false, shows)
+                .filterIsInstance<ChatRow.Fold>().single().opens
+        val words = """{"id":"x","kind":"text","turn":"t","at":9,"text":"Half an ans"}"""
+        val ran = step("a", 3, """"turn":"t","state":"done"""")
+        assertFalse(opens())
+        assertFalse(opens(words))
+        assertFalse(opens("""{"id":"n","kind":"note","turn":"t","at":4,"tone":"bad","text":"It ran out of memory."}""", end = "failed"))
+        // Words that never came are nothing to see, and a step that goes on in the background is in sight.
+        assertFalse(opens("""{"id":"y","kind":"text","turn":"t","at":2,"text":" "}""", words, step("b", 10, """"turn":"t","state":"doing"""")))
+        assertTrue(opens(ran, words))
+        assertTrue(opens("""{"id":"h","kind":"thought","turn":"t","at":2,"ms":9000,"text":"Hm"}""", words))
+        // An open one is closed by a press.
+        assertTrue(opens(words, open = true))
+        // Where only messages show, its steps do not, opened or not.
+        assertFalse(opens(ran, words, shows = Shows.MESSAGES))
     }
 
     @Test fun whatATurnCameToIsCopiedRightUnderItsWordsOrBesideItsFiles() {

@@ -500,8 +500,10 @@ internal sealed interface ChatRow {
     data class Step(val item: ChatItem, val depth: Int) : ChatRow { override val key get() = "s" + item.id }
     /** Steps in a row beyond the last three of a running turn; or, where what worked is hidden, a run of it, [open] by a press. */
     data class Run(val id: String, val items: List<ChatItem>, val open: Boolean = false) : ChatRow { override val key get() = "r" + id }
-    /** A finished turn, folded with the pictures of its work or open, and how many steps it holds. */
-    data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0) : ChatRow { override val key get() = "f" + turn.id }
+    /** A finished turn, folded with the pictures of its work or open, and how many steps it holds. [opens]: a press shows more than is in sight. */
+    data class Fold(val turn: ChatItem, val open: Boolean, val pictures: List<ChatPicture>, val steps: Int = 0, val opens: Boolean = true) : ChatRow {
+        override val key get() = "f" + turn.id
+    }
     /** Under a finished turn's last words: the files it changed, what ran in it, and the buttons that copy those [words] and go on from them. [newest]: the
      * last of these. */
     data class Foot(val turn: ChatItem, val words: ChatItem?, val newest: Boolean = false) : ChatRow { override val key get() = "c" + turn.id }
@@ -648,6 +650,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                     // that went well.
                     val plain = item.json.optString("end") == "done" &&
                         (messages || own.all { it.kind == "text" || it.kind == "user" || quick(it) || decided(it) || compacted(it) })
+                    val line = rows.size
                     if (!plain || open) rows.add(ChatRow.Fold(item, open,
                         if (open || messages) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of),
                         own.count { it.kind == "step" }))
@@ -692,6 +695,12 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                                 under()
                                 after = true
                             }
+                        }
+                        // Where all it has is in sight already, there is nothing to open.
+                        if (!plain) {
+                            val seen = rows.drop(line).mapTo(HashSet()) { it.key }
+                            val all = ArrayList<ChatRow>().also { addAll(it, own, agents, opened, running = false, shows) }
+                            if (all.none { it.key !in seen && !(it is ChatRow.Words && it.item.text.isBlank()) }) rows[line] = (rows[line] as ChatRow.Fold).copy(opens = false)
                         }
                     }
                     // One its plan stopped waits for its plan: its line says so, and nothing failed. What the agent says of its failure itself is said once.

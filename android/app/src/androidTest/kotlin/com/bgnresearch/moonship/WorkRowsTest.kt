@@ -15,8 +15,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
@@ -151,6 +155,18 @@ internal class WorkRowsTest {
         main { shown = Shown(language = "tr") }
         ui.onNodeWithTag("fold-t1").assertTextEquals("1 dk 12 sn sonra durduruldu · 1 adım")
         ui.onNodeWithTag("fold-t2").assertTextEquals("1 dk 12 sn sonra başarısız oldu · 2 adım")
+    }
+
+    /** With all of it in sight a press would open nothing: then the line is no button, and says nothing of being folded. */
+    @Test fun aTurnsLineHasAnArrowOnlyWhereThereIsSomethingToOpen() {
+        draw {
+            tells(turn("t1").put("at", 1).put("end", "stopped"), words("x1", "t1", "Half an ans").put("at", 2), turn("t2").put("at", 3).put("end", "stopped"),
+                JSONObject().put("id", "h").put("kind", "thought").put("turn", "t2").put("at", 4).put("ms", 9_000), words("x2", "t2", "Half an ans").put("at", 5))
+        }
+        for (id in listOf("fold-t1", "fold-t2")) ui.onNodeWithTag(id).assertTextEquals("Stopped after 1 m 12 s")
+        ui.onNodeWithTag("fold-t1").assertHasNoClickAction().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        ui.onNodeWithTag("fold-t2").assertHasClickAction().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
+        assertEquals("the arrow and what is free before it", 18f, (line("fold-t2").width - line("fold-t1").width) / dp(), 1f)
     }
 
     /** Who one can talk to there stands in the middle of the room, and where that is low as much of it as is whole there. */
