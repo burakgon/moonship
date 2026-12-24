@@ -1067,6 +1067,40 @@ fn a_terminal_in_another_repository_of_its_workspace_has_the_projects_variables(
     assert_eq!((told(&acme, &acme), told(&acme, &api), told(&api, &api)), ("of-acme".to_owned(), "of-acme".to_owned(), "-".to_owned()));
 }
 
+/// The four words of `moonship review` read any repository of the project.
+#[test]
+fn an_agent_reads_any_repository_of_its_project_by_name() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    add(&host, &web);
+    std::fs::write(web.join("page"), "one\n").unwrap();
+    std::fs::write(server.join("draw"), "two\n").unwrap();
+    let asks = |words: &str| in_a_terminal(&host, &web, &format!("\"$MOONSHIP_EXE\" review {words}")).trim_end().to_owned();
+    // With one there is nothing to choose, and nothing is said of it.
+    let alone = asks("changes");
+    assert!(alone.contains(r#""path":"page""#) && !alone.contains("repository"), "{alone}");
+    of(&host, &web, &["add", server.to_str().unwrap()]);
+    let first = asks("changes");
+    assert!(first.starts_with(r#"{"repository":"web","others":["server"],"#) && first.contains(r#""path":"page""#) && !first.contains("draw"), "{first}");
+    let second = asks("changes --repository server");
+    assert!(second.starts_with(r#"{"repository":"server","others":["web"],"#) && second.contains(r#""path":"draw""#) && !second.contains("page"), "{second}");
+    let patch = asks(&format!("patch {} --repository server", field(&second, "change")));
+    assert!(patch.contains("+two"), "{patch}");
+    // A key is of its repository alone.
+    assert!(asks(&format!("patch {}", field(&second, "change"))).contains("moonship: "));
+    git(&server, &["branch", "topic"]);
+    assert!(asks("revisions --repository server").contains(r#""name":"topic""#) && !asks("revisions").contains("topic"));
+    assert!(asks("changes --repository docs").contains("This project has no repository of that name."));
+    // In the folder above them all it is the first one.
+    let acme = host.0.join("acme");
+    for name in ["acme/api", "acme/ui"] {
+        std::fs::write(repository(&host, name, "main").join("new"), "one\n").unwrap();
+    }
+    add(&host, &acme);
+    let above = in_a_terminal(&host, &acme, "\"$MOONSHIP_EXE\" review changes");
+    assert!(above.starts_with(r#"{"repository":"api","others":["ui"],"#) && above.contains(r#""path":"new""#), "{above}");
+}
+
 /// GitHub CLI that answers for the pull request of `team/server`: a check
 /// failed. How often it was asked for the page is written down.
 const FAILING: &str = r#"#!/bin/sh

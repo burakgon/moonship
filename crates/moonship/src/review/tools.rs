@@ -11,18 +11,21 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 const HELP: &str = "moonship review [changes|revisions|worktrees] [--json]
-moonship review changes [--revision KEY] [--json]
-moonship review patch CHANGE [--revision KEY] [--json]
+moonship review changes [--revision KEY] [--repository NAME] [--json]
+moonship review patch CHANGE [--revision KEY] [--repository NAME] [--json]
 
 Run in the Terminal being reviewed. Start with changes for the working
 tree, or pass a revision key from revisions to compare a commit or branch.
 Use the change key from that list to read one patch. Pass the same
 revision to both commands. Continue a page with --offset N --snapshot KEY.
+Where the project has several repositories, the answer says which one it is
+of and names the others: read one with --repository NAME on every command.
 Output is JSON. Review never stages files, changes branches or fetches.";
 const DENIED: &str = "Open a live local Moonship Terminal in the project to review it.";
 const MOVED: &str = "The project or review changed. Start again with the first page.";
 const BAD_KEY: &str = "Use the complete 64-character lowercase key returned by Moonship.";
 const BAD_PAGE: &str = "Use the next offset and snapshot from the preceding page.";
+const NO_SUCH: &str = "This project has no repository of that name. An answer without a name lists them all.";
 const PAGE: usize = 24 << 10;
 const ROWS: usize = 50;
 const MAX_OFFSET: usize = super::LIMIT;
@@ -53,9 +56,39 @@ fn folder(client: &ToolClient) -> Result<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Project(pub(super) [u8; 32]);
 
+/// A project's repositories, as an agent in `here` sees them: the folder of
+/// the one asked for, which is the first where none is, and, where there
+/// are several, its name and those of the others.
+struct Chosen {
+    folder: PathBuf,
+    names: Option<(String, Vec<String>)>,
+}
+
+impl Chosen {
+    fn of(here: &Path, name: Option<&str>) -> Result<Self> {
+        let whole = here.to_str().ok_or(UNSUPPORTED)?;
+        let of = crate::projects::repositories::of(whole);
+        // The one the Terminal works in comes first, and above them all the
+        // one that the project lists first.
+        let first = of.repositories.iter().filter(|one| here.starts_with(&one.folder)).max_by_key(|one| one.folder.len()).or(of.repositories.first());
+        let Some(first) = first.filter(|_| of.several()) else {
+            return if name.is_none_or(|name| of.repositories.iter().any(|one| one.name == name)) { Ok(Self { folder: here.into(), names: None }) } else { Err(NO_SUCH) };
+        };
+        let one = match name {
+            Some(name) => of.repositories.iter().find(|one| one.name == name).ok_or(NO_SUCH)?,
+            None => first,
+        };
+        let others = of.repositories.iter().filter(|other| *other != one).map(|other| other.name.clone()).collect();
+        let folder = if here.starts_with(&one.folder) { here.into() } else { PathBuf::from(&one.folder) };
+        Ok(Self { folder, names: Some((one.name.clone(), others)) })
+    }
+}
+
 impl Project {
     pub fn open(client: &ToolClient) -> Result<Self> {
-        Self::at(&folder(client)?)
+        let here = folder(client)?;
+        // A folder without Git can hold the project's repositories.
+        Self::at(&here).or_else(|why| if why == NOT_REPO { Self::at(&Chosen::of(&here, None)?.folder) } else { Err(why) })
     }
 
     pub(super) fn at(folder: &Path) -> Result<Self> {
@@ -124,8 +157,11 @@ enum View {
     Patch([u8; 32]),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Query {
+    /// The name of one of the project's repositories: the first, where none
+    /// is said.
+    repository: Option<String>,
     view: View,
     revision: Option<[u8; 32]>,
     offset: usize,
@@ -163,6 +199,7 @@ impl Query {
         revision: Option<&str>,
         offset: Option<&str>,
         snapshot: Option<&str>,
+        repository: Option<&str>,
     ) -> Result<Self> {
         let view = match (name, change) {
             ("changes", None) => View::Changes,
@@ -181,6 +218,7 @@ impl Query {
             return Err(BAD_PAGE);
         }
         Ok(Self {
+            repository: repository.map(str::to_owned),
             view,
             revision,
             offset,
@@ -189,17 +227,20 @@ impl Query {
     }
 
     pub fn read(&self, client: &ToolClient, project: Project) -> Result<String> {
-        let here = folder(client)?;
-        if Project::at(&here)? != project {
-            return Err(MOVED);
-        }
-        let data = self.render(&here, project)?;
-        // A slow file read can outlive the originating Terminal or a
-        // checkout. Never publish into another turn or a new repository.
         if Project::open(client)? != project {
             return Err(MOVED);
         }
-        Ok(data)
+        let chosen = Chosen::of(&folder(client)?, self.repository.as_deref())?;
+        let one = Project::at(&chosen.folder)?;
+        let data = self.render(&chosen.folder, one)?;
+        // A slow file read can outlive the originating Terminal or a
+        // checkout. Never publish into another turn or a new repository.
+        if Project::open(client)? != project || Project::at(&chosen.folder)? != one {
+            return Err(MOVED);
+        }
+        let Some((name, others)) = chosen.names else { return Ok(data) };
+        let others = others.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+        Ok(format!(r#"{{"repository":{},"others":[{others}],{}"#, quoted(&name), data.strip_prefix('{').unwrap_or(&data)))
     }
 
     fn render(&self, folder: &Path, project: Project) -> Result<String> {
@@ -379,7 +420,7 @@ fn parse(args: &[&str]) -> Result<Query> {
         ("patch", [s, tail @ ..]) => (Some(*s), tail),
         _ => (None, rest),
     };
-    let (mut revision, mut offset, mut snapshot, mut json) = (None, None, None, false);
+    let (mut revision, mut offset, mut snapshot, mut repository, mut json) = (None, None, None, None, false);
     while !args.is_empty() {
         args = match args {
             ["--json", tail @ ..] if !json => {
@@ -398,10 +439,14 @@ fn parse(args: &[&str]) -> Result<Query> {
                 snapshot = Some(*key);
                 tail
             }
+            ["--repository", name, tail @ ..] if repository.is_none() => {
+                repository = Some(*name);
+                tail
+            }
             _ => return Err(HELP),
         };
     }
-    Query::new(name, change, revision, offset, snapshot)
+    Query::new(name, change, revision, offset, snapshot, repository)
 }
 
 pub fn run(args: &[&str]) -> std::result::Result<(), String> {
