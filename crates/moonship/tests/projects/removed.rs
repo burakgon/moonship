@@ -12,14 +12,14 @@ const READING: &str = "2122232425262728292a2b2c2d2e2f30";
 const SCOUT: &str = "3132333435363738393a3b3c3d3e3f40";
 
 /// A message or a file, field by field.
-struct Frame(Vec<u8>);
+pub(super) struct Frame(Vec<u8>);
 
 impl Frame {
-    fn new(tag: u8) -> Self {
+    pub fn new(tag: u8) -> Self {
         Self(vec![tag])
     }
 
-    fn n(mut self, n: u32) -> Self {
+    pub fn n(mut self, n: u32) -> Self {
         self.0.extend(n.to_le_bytes());
         self
     }
@@ -30,7 +30,7 @@ impl Frame {
         self
     }
 
-    fn s(self, text: &str) -> Self {
+    pub fn s(self, text: &str) -> Self {
         self.bytes(text.as_bytes())
     }
 
@@ -48,12 +48,12 @@ impl Frame {
         ids.iter().fold(self.n(ids.len() as u32), |frame, &id| frame.n(id))
     }
 
-    fn file(self) -> Vec<u8> {
+    pub fn file(self) -> Vec<u8> {
         [(self.0.len() as u32).to_le_bytes().to_vec(), self.0].concat()
     }
 }
 
-fn private(path: &Path, bytes: &[u8]) {
+pub(super) fn private(path: &Path, bytes: &[u8]) {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let _ = std::fs::DirBuilder::new().mode(0o700).create(path.parent().unwrap());
     std::fs::write(path, bytes).unwrap();

@@ -828,6 +828,9 @@ pub(crate) struct Catalog {
     /// and one row on a drive that does not answer would hold up every
     /// Terminal.
     roots: BTreeMap<String, String>,
+    /// The rows that left the list as it was read, each with the one that it
+    /// is ([`Self::put_right`]).
+    instead: BTreeMap<String, String>,
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
     /// A worker choosing a task name can still be busy creating its checkout.
@@ -944,6 +947,7 @@ impl Catalog {
             ports,
             repositories,
             roots,
+            instead: BTreeMap::new(),
             leaving: Vec::new(),
             starting: BTreeMap::new(),
             heads: Default::default(),
@@ -951,8 +955,33 @@ impl Catalog {
             unpublished: false,
         };
         // An earlier version may have changed the catalog since.
+        catalog.put_right();
         catalog.follow_order();
         catalog
+    }
+
+    /// Takes the rows out that stand in another repository of a work: that
+    /// has one row, whichever of its folders a Terminal opens in. Where this
+    /// cannot be written it is done at the next start.
+    fn put_right(&mut self) {
+        let kept = self.repositories.kept();
+        let beside = |w: &Workspace| Some((w.id.clone(), kept.row_beside(&w.id, &w.folder)?.to_owned()));
+        let instead: BTreeMap<String, String> = self.data.workspaces.iter().filter(|w| !w.additional).filter_map(beside).collect();
+        if instead.is_empty() {
+            return;
+        }
+        let mut data = self.data.clone();
+        data.workspaces.retain(|w| !instead.contains_key(&w.id));
+        if self.save(data).is_ok() {
+            self.instead = instead;
+        }
+    }
+
+    /// Row `id` as an earlier Core knew it, or the one that it is now. None
+    /// where it is gone.
+    pub fn row_now(&self, id: &str) -> Option<String> {
+        let id = self.instead.get(id).map_or(id, String::as_str);
+        self.contains(id).then(|| id.to_owned())
     }
 
     /// The order follows what was added to the catalog and what left it, and
@@ -1357,6 +1386,11 @@ impl Catalog {
         let path = Path::new(cwd).canonicalize().map_err(|_| DIRECTORY)?;
         let folder =
             super::checkout::folder(&path).to_str().filter(|s| path.is_dir() && path_ok(s)).ok_or(DIRECTORY)?;
+        // A work has one row, wherever in it this is.
+        if let Some(row) = self.repositories.kept().work_row(folder).map(str::to_owned) {
+            self.stands(&row)?;
+            return Ok(row);
+        }
         self.insert(folder)
     }
 

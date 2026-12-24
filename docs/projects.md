@@ -56,7 +56,8 @@ Branch** makes a branch in each, all with one name:
 
 - The new workspace is a folder with a worktree of each repository in it, where
   they stand as they stand on your disk. So `../server` is there for an agent in
-  `web` as it always was, and a script that knows the way still finds it.
+  `web` as it always was, and a script that knows the way still finds it. It is
+  one row in the list: a Terminal you open in any of its folders is a tab of it.
 - **Repositories**, under the line that says what the branch starts from, has a
   tick for each. The next new branch is made in the same ones. The project’s own
   is always among them, and each starts from its own usual branch unless you

@@ -478,9 +478,9 @@ impl Core {
         // Upgrading from before Projects, the first known folder is the
         // best available launch location. Parents always precede Helpers.
         for &id in &ids {
-            if !self.layout.workspaces.get(&id).is_some_and(|w| self.projects.contains(w))
-                && let Some(folder) = self.layout.folder(id).map(String::from)
-            {
+            if let Some(row) = self.layout.workspaces.get(&id).and_then(|w| self.projects.row_now(w)) {
+                self.layout.workspaces.insert(id, row);
+            } else if let Some(folder) = self.layout.folder(id).map(String::from) {
                 self.remember_workspace(id, self.layout.opener(id), &folder);
             }
         }
@@ -1116,7 +1116,7 @@ impl Core {
         for old in saved.terminals() {
             // An agent that slept sleeps on: nothing is started.
             if let Some(sleeper) = asleep.remove(&old) {
-                let workspace = saved.workspaces.get(&old).filter(|workspace| self.projects.contains(workspace)).cloned();
+                let workspace = saved.workspaces.get(&old).and_then(|workspace| self.projects.row_now(workspace));
                 let id = self.lay_back(sleeper, lasting.as_deref(), (saved.profile(old), saved.extras(old)), workspace);
                 if saved.unseen(old) {
                     self.layout.waits_on(id);
@@ -1154,8 +1154,8 @@ impl Core {
             // Older layouts have no workspace IDs. Parents are restored
             // first, so a Helper can inherit its opener's new association.
             let parent = saved.opener(old).and_then(|p| opened.get(&p));
-            let workspace = saved.workspaces.get(&old).filter(|w| self.projects.contains(w))
-                .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p))).cloned();
+            let workspace = saved.workspaces.get(&old).and_then(|w| self.projects.row_now(w))
+                .or_else(|| parent.and_then(|p| self.layout.workspaces.get(p)).cloned());
             if let Ok(id) = self.open_in(&program, &folder, &env, None, workspace.as_deref(), through) {
                 if let Some(name) = &lasting {
                     self.layout.set_program(id, name.clone());

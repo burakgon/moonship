@@ -2,6 +2,7 @@
 //! CLI, Core and Git: a worktree of each, made together and taken back
 //! together, one more that joins, and a deletion of all of it.
 use super::deletion::says;
+use super::removed::{self, Frame};
 use super::repositories::{add, asked, id_of, repository, row};
 use super::worktrees::{branch, filled, head, place, private, spoil, stands, text, why_not};
 use super::*;
@@ -1075,6 +1076,59 @@ fn a_deletion_that_stops_halfway_keeps_its_row() {
     two.host.ok(&["projects", "delete", &row, field(&seen, "key")]);
     assert!(!place.exists());
     assert!(!two.host.ok(&["projects", "list"]).contains(&row));
+}
+
+/// Also one that a person opens there from another program.
+#[test]
+fn a_terminal_that_opens_anywhere_in_a_work_is_in_its_one_row() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    fs::create_dir(place.join("notes")).unwrap();
+    fs::create_dir(place.join("server/src")).unwrap();
+    let opens = |folder: &Path| {
+        let out = two.host.command(&["open", "--", "cat"]).current_dir(folder).output().unwrap();
+        assert!(out.status.success(), "{}: {}", folder.display(), String::from_utf8_lossy(&out.stderr));
+    };
+    for folder in ["server", "server/src", "web", "notes", ""] {
+        opens(&place.join(folder));
+    }
+    two.host.ok(&["projects", "add", text(&place.join("server"))]);
+    let rows = || two.host.ok(&["projects", "list"]).matches(r#""stage":"#).count();
+    assert_eq!(rows(), 2);
+    let made = self::row(&two.host.ok(&["projects", "list"]), &place.join("web")).to_owned();
+    assert!(made.contains(r#""terminals":[1,2,3,4,5,6]"#), "{made}");
+    let seen = two.host.ok(&["projects", "delete", &row]);
+    assert!(seen.contains(r#""terminals":[1,2,3,4,5,6]"#), "{seen}");
+    // A checkout there that is none of its repositories is by itself.
+    let other = place.join("other");
+    git(&two.server, &["worktree", "add", "--quiet", text(&other)]);
+    opens(&other);
+    assert_eq!(rows(), 3);
+    assert!(self::row(&two.host.ok(&["projects", "list"]), &other).contains(r#""terminals":[7]"#));
+}
+
+/// A version that knows no work over several repositories makes a row for a
+/// Terminal in its second one, and keeps what it does not read.
+#[test]
+fn a_row_that_an_earlier_version_made_in_a_work_is_that_work_again() {
+    let host = Host::new();
+    let (web, server) = (filled(&host, "code/web", "main"), filled(&host, "code/server", "main"));
+    let place = host.0.join("work");
+    let (first, second) = (place.join("web"), place.join("server"));
+    git(&web, &["worktree", "add", "--quiet", text(&first)]);
+    git(&server, &["worktree", "add", "--quiet", text(&second)]);
+    add(&host, &web);
+    let rows = [&first, &second].map(|folder| add(&host, folder));
+    rows.iter().for_each(|row| drop(host.ok(&["projects", "open", row])));
+    let work = Frame::new(1).n(0).n(1).s(&rows[0]).s(text(&web)).s(text(&place)).n(1).s(&"ab".repeat(16)).s(text(&second)).s(text(&server));
+    removed::private(&host.0.join("state/restore.projects.repositories"), &work.file());
+    for _ in 0..2 {
+        host.ok(&["handoff"]);
+        let list = host.ok(&["projects", "list"]);
+        assert!(!list.contains(&rows[1]) && list.matches(r#""stage":"#).count() == 2, "{list}");
+        assert!(row(&list, &first).contains(r#""terminals":[1,2]"#), "{list}");
+    }
 }
 
 /// One that ends after it set all aside and before the first is deleted

@@ -250,6 +250,15 @@ impl Kept {
         self.work_of(folder).map(|work| work.row.as_str())
     }
 
+    /// The row of the work of which row `id` has another repository, or the
+    /// folder around them all: it was made for a Terminal opened there, by a
+    /// version that knows no such work. By what is kept alone, as the list is
+    /// read with it.
+    pub fn row_beside(&self, id: &str, folder: &str) -> Option<&str> {
+        let work = self.works.iter().find(|work| work.place == folder || work.parts.iter().any(|part| part.folder == folder))?;
+        (work.row != id && work.start != folder).then_some(work.row.as_str())
+    }
+
     /// Whether `folder` goes with the work of row `id`, whoever it is of.
     pub fn goes_with(&self, id: &str, folder: &str) -> bool {
         self.works.iter().any(|work| work.row == id && work.around(folder))
