@@ -35,17 +35,20 @@ class TerminalPointerTest {
     private class Touches(private val scenario: ActivityScenario<TerminalTestActivity>) {
         private val instrument = InstrumentationRegistry.getInstrumentation()
         private var time = 0L
+        private var last = 0L
         private val origin = IntArray(2)
 
-        fun send(action: Int, vararg points: Pair<Float, Float>) {
+        /** [apart] is the most there may be between the last point and this one, in milliseconds, however long the computer takes. */
+        fun send(action: Int, vararg points: Pair<Float, Float>, apart: Long? = null) {
             scenario.onActivity {
                 check(it.hasWindowFocus() && it.top.isShown && it.top.isAttachedToWindow)
                 if (action == MotionEvent.ACTION_DOWN) it.top.getLocationOnScreen(origin)
             }
             // From two points within 20 ms the platform reckons where the finger is by now. These are to come as they are sent.
             if (action == MotionEvent.ACTION_MOVE) SystemClock.sleep(24)
-            val now = SystemClock.uptimeMillis()
+            val now = SystemClock.uptimeMillis().let { if (apart == null) it else minOf(it, last + apart) }
             if (action == MotionEvent.ACTION_DOWN) time = now
+            last = now
             val ids = Array(points.size) { i ->
                 MotionEvent.PointerProperties().apply { id = i + 4; toolType = MotionEvent.TOOL_TYPE_FINGER }
             }
@@ -327,9 +330,12 @@ class TerminalPointerTest {
                 start = pane.width * 0.50f to pane.height * 0.20f
             }
             touches.send(MotionEvent.ACTION_DOWN, start)
-            for (step in 1..6) touches.send(MotionEvent.ACTION_MOVE, start.first to start.second + step * row)
-            touches.send(MotionEvent.ACTION_UP, start.first to start.second + 6 * row)
+            // For the platform a finger stands still after 40 ms, and nothing glides off one that does. A busy computer takes longer than that
+            // from one point to the next, and may be told of the lift when the glide is over: where it began is read before.
+            for (step in 1..6) touches.send(MotionEvent.ACTION_MOVE, start.first to start.second + step * row, apart = 24)
+            awaitFrames(2)
             val lifted = top()
+            touches.send(MotionEvent.ACTION_UP, start.first to start.second + 6 * row, apart = 24)
             awaitFrames(8)
             val gliding = top()
             assertTrue("from $lifted to $gliding", gliding < lifted - 0.5)
