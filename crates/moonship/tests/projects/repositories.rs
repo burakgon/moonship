@@ -1170,6 +1170,12 @@ fn an_agent_reads_any_repository_of_its_project_by_name() {
     add(&host, &acme);
     let above = in_a_terminal(&host, &acme, "\"$MOONSHIP_EXE\" review changes");
     assert!(above.starts_with(r#"{"repository":"api","others":["ui"],"#) && above.contains(r#""path":"new""#), "{above}");
+    // A worktree somebody made of one of them has itself alone.
+    let fix = host.0.join("api-fix");
+    git(&acme.join("api"), &["worktree", "add", "-q", "-b", "fix", fix.to_str().unwrap()]);
+    std::fs::write(fix.join("mended"), "one\n").unwrap();
+    let apart = in_a_terminal(&host, &fix, "\"$MOONSHIP_EXE\" review changes");
+    assert!(apart.contains(r#""path":"mended""#) && !apart.contains("repository") && !apart.contains(r#""path":"new""#), "{apart}");
 }
 
 /// GitHub CLI that answers for the pull request of `team/server`: a check

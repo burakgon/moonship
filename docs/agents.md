@@ -150,6 +150,8 @@ One that you add to the project while an agent has its conversation is there for
 
 Under each turn stands what it changed in all of them, and those files go back together: in every repository, or in none where one of them cannot. This holds for a conversation in a terminal too.
 
+An agent that works in a worktree you or an agent made with Git itself, such as `.claude/worktrees/fix`, or in a clone inside a repository, has that one alone, wherever it stands. Only what it changed there is counted and goes back.
+
 | Agent | In the other repositories |
 |---|---|
 | Claude Code, Codex, Antigravity, Qwen Code | They read and change files there as in the one they start in |

@@ -5,7 +5,7 @@ use super::copies::{answered, copy, goes_on};
 use super::doors::{draws, message, told};
 use super::files::terminal;
 use super::folders::trusts;
-use super::follow::say;
+use super::follow::{boxed, say};
 use super::joined::{anew, talks};
 use super::*;
 
@@ -172,13 +172,13 @@ fn an_older_viewers_undo_takes_back_what_it_shows() {
     assert_eq!(files(&all), ["one", "mine", "notes.txt one.txt"]);
 }
 
-/// The last turn in the Terminal `id`, with what it changed in two
+/// The last turn in the Terminal `id`, with what it changed in `many`
 /// repositories, and a client of its chat with all it was told by then.
-fn changed(ms: &Moonship, id: &str) -> (Client, String, String) {
+fn changed(ms: &Moonship, id: &str, many: usize) -> (Client, String, String) {
     talks(ms, id);
     let (mut client, first) = Client::reach(ms, id);
     let last = |line: &str| line.rsplit_once(r#"","kind":"turn""#).map_or_else(String::new, |(_, turn)| turn.to_owned());
-    let whole = |line: &str| last(line).matches(r#""after":""#).count() == 2;
+    let whole = |line: &str| last(line).matches(r#""after":""#).count() == many;
     let told = first.iter().find(|line| whole(line)).cloned().unwrap_or_else(|| client.until(whole).pop().unwrap());
     (client, first.join("\n"), last(&told))
 }
@@ -198,7 +198,7 @@ fn a_turn_in_a_terminal_goes_back_in_both_repositories_and_comes_again() {
     say(&ms, &id, "hello", "• You said: hello", 1);
     let words = "writes ../server/notes.txt one, ../server/one.txt made, notes.txt one";
     say(&ms, &id, words, "• wrote one", 1);
-    let (mut client, first, turn) = changed(&ms, &id);
+    let (mut client, first, turn) = changed(&ms, &id, 2);
     assert_eq!(shape(&turn), shape(example("turn")), "{turn}");
     let (own, others) = turn.split_once(r#""others":["#).unwrap();
     assert!(own.contains(r#""name":"web""#) && turn.contains(r#""files":1,"add":1,"del":1"#), "{turn}");
@@ -234,12 +234,91 @@ fn a_turn_of_an_agent_above_its_repositories_has_the_files_of_each() {
     let id = terminal(&ms, "claude");
     let words = "writes api/notes.txt one, web/notes.txt one";
     say(&ms, &id, words, "wrote one", 1);
-    let (mut client, first, turn) = changed(&ms, &id);
+    let (mut client, first, turn) = changed(&ms, &id, 2);
     let (own, others) = turn.split_once(r#""others":["#).unwrap();
     assert!(own.contains(r#""name":"api""#) && others.contains(r#""name":"web""#) && turn.matches(r#""files":1,"add":1,"del":0"#).count() == 2, "{turn}");
     let (lines, answer) = asks(&mut client, &format!(r#"{{"do":"rewind","id":"{}","files":true,"all":true}}"#, message(&first, words)));
     assert!(answer.contains(r#""ok":true"#) && lines.contains("The files were taken back too, in api and web."), "{lines}\n{answer}");
     assert!(all.iter().all(|at| !at.join("notes.txt").exists()));
+}
+
+/// A project's folder with repositories in it, and a piece of work in both.
+/// Worktrees that a person or an agent makes of those, and a clone, are none
+/// of them, wherever they stand: an agent that starts in one is given no other
+/// folder, counts its own files, and takes back nothing that somebody wrote in
+/// the others meanwhile.
+#[test]
+fn an_agent_in_a_checkout_nobody_told_of_has_that_one_alone() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let acme = folder.join("acme");
+    let [api, docs] = ["api", "docs"].map(|name| {
+        let at = repository(&acme.join(name));
+        std::fs::write(at.join("notes.txt"), "as committed\n").unwrap();
+        git_in(&at, &["add", "-A"]);
+        git_in(&at, &["commit", "-q", "-m", "Notes"]);
+        at
+    });
+    project(&ms, &acme, &[]);
+    let root = acme.to_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"docs""#) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["projects", "repositories", root]));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let list = ms.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":""#).find(|row| row.contains(&format!(r#""folder":"{root}""#))).unwrap().split('"').next().unwrap();
+    ms.ok(&["projects", "create", row, "Fix login"]);
+    let list = ms.ok(&["projects", "list"]);
+    let place = PathBuf::from(format!("/{}", list.split_once(r#""place":"/"#).unwrap().1.split('"').next().unwrap()));
+    let (its_api, its_docs) = (place.join("api"), place.join("docs"));
+    let theirs = [&api, &docs, &its_api, &its_docs];
+    let worktree = |of: &PathBuf, at: PathBuf| {
+        git_in(of, &["worktree", "add", "-q", "-b", &format!("own-{}", at.to_str().unwrap().len()), at.to_str().unwrap()]);
+        at
+    };
+    let lib = its_docs.join("vendor/lib");
+    git_in(&folder, &["clone", "-q", docs.to_str().unwrap(), lib.to_str().unwrap()]);
+    let all = [
+        worktree(&api, folder.join("api-fix")),
+        worktree(&api, api.join(".claude/worktrees/fix")),
+        worktree(&its_api, its_api.join(".claude/worktrees/more")),
+        worktree(&its_docs, place.join("docs-of-its-own")),
+        lib,
+    ];
+    let in_a_terminal = worktree(&docs, folder.join("docs-in-a-terminal"));
+    trusts(&ms, &theirs.into_iter().chain(&all).chain([&acme, &in_a_terminal]).collect::<Vec<_>>());
+    let notes = |at: &PathBuf| std::fs::read_to_string(at.join("notes.txt")).unwrap().trim().to_owned();
+    let goes_back = |client: &mut Client, message: &str, at: &PathBuf| {
+        assert_eq!(notes(at), "one");
+        for other in theirs {
+            std::fs::write(other.join("notes.txt"), format!("mine as {}\n", at.display())).unwrap();
+        }
+        let (lines, answer) = asks(client, &format!(r#"{{"do":"rewind","id":"{message}","files":true,"all":true}}"#));
+        assert!(answer.contains(r#""ok":true"#), "{}: {lines}\n{answer}", at.display());
+        let mine = format!("mine as {}", at.display());
+        assert_eq!((notes(at).as_str(), theirs.map(notes)), ("as committed", theirs.map(|_| mine.clone())), "{lines}\n{answer}");
+    };
+    let exe = ms.dir.join("moonship");
+    for at in &all {
+        let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent claude", at.display(), exe.display())]);
+        let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+        let message = send(&mut client, "writes notes.txt one");
+        let told = client.until(|l| l.contains(r#""after":""#)).pop().unwrap();
+        assert!(told.contains(r#""files":1,"add":1,"del":1"#) && !told.contains(r#""others":"#), "{}: {told}", at.display());
+        goes_back(&mut client, &message, at);
+    }
+    // The agent's own program too.
+    let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec claude", in_a_terminal.display())]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    boxed(&ms, &id);
+    let words = "writes notes.txt one";
+    say(&ms, &id, words, "wrote one", 1);
+    let (mut client, first, turn) = changed(&ms, &id, 1);
+    assert!(turn.contains(r#""files":1,"add":1,"del":1"#) && !turn.contains(r#""others":"#), "{turn}");
+    goes_back(&mut client, &message(&first, words), &in_a_terminal);
+    assert!(!log(&ms).contains("--add-dir"), "{}", log(&ms));
 }
 
 /// The id of the turn that a line tells of.

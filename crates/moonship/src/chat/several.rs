@@ -78,8 +78,13 @@ pub fn of(folder: &Path) -> Vec<Place> {
     project(folder).map_or_else(Vec::new, |project| of_project(project, folder))
 }
 
-/// Those of `project`, for a conversation in `folder`.
+/// Those of `project`, for a conversation in `folder`: none where that is in
+/// a checkout which is none of them. Its files are its own then, and going
+/// back in it touches no repository that it is not in.
 pub fn of_project(project: Of, folder: &Path) -> Vec<Place> {
+    if project.apart(folder) {
+        return Vec::new();
+    }
     let all = project.repositories.into_iter().map(|one| Place { id: one.id, name: one.name, folder: one.folder.into() });
     first(folder, all.collect())
 }

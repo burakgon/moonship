@@ -42,7 +42,7 @@ impl Kept {
         if !starts || !own && parts.is_empty() || self.meets(row, place) {
             return Err(UNCHECKED.into());
         }
-        self.works.push(Work { row: row.to_owned(), root: root.to_owned(), place: place.to_owned(), parts: Vec::new() });
+        self.works.push(Work { row: row.to_owned(), start: start.to_owned(), root: root.to_owned(), place: place.to_owned(), parts: Vec::new() });
         parts.iter().map(|[id, folder]| self.put(row, id, folder)).collect()
     }
 
@@ -75,7 +75,7 @@ impl Kept {
         if !worktree(folder, root) || self.meets(row, folder) {
             return Err(ALONE.into());
         }
-        self.works.push(Work { row: row.to_owned(), root: root.to_owned(), place: folder.to_owned(), parts: Vec::new() });
+        self.works.push(Work { row: row.to_owned(), start: folder.to_owned(), root: root.to_owned(), place: folder.to_owned(), parts: Vec::new() });
         Ok(())
     }
 

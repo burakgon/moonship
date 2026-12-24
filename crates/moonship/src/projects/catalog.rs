@@ -373,6 +373,9 @@ impl Snapshot {
                 return None;
             }
         }
+        if let Some(kept) = &mut repositories {
+            Kept::stand(kept, rows.iter().map(|(w, _)| (w.id.as_str(), w.folder.as_str())));
+        }
         Some(Self { rows, titles, temps, arranged, tens, repositories })
     }
 
@@ -405,7 +408,7 @@ impl Snapshot {
         // Read each folder once, so that a HEAD that moves meanwhile cannot
         // tell two branches for one folder.
         let mut folders = BTreeMap::new();
-        let project = |w: &Workspace| self.repositories.as_ref().and_then(|kept| kept.work_root(&w.folder));
+        let project = |w: &Workspace| self.repositories.as_ref().and_then(|kept| kept.work_root(&w.id, &w.folder)).map(str::to_owned);
         for (w, _) in self.saved() {
             folders.entry(w.folder.as_str()).or_insert_with(|| (Checkout::read(&w.folder, project(w)), 0)).1 += 1;
         }
@@ -962,8 +965,8 @@ impl Catalog {
         // it, also where an earlier version took it for one of its own. One
         // whose project nobody has seen yet stands last until somebody has.
         let project = |w: &Workspace| {
-            let kept = self.repositories.kept().work_root(&w.folder);
-            kept.or_else(|| of.get(w.id.as_str()).copied().or_else(|| self.known(w)).map(str::to_owned))
+            let kept = self.repositories.kept().work_root(&w.id, &w.folder);
+            kept.or_else(|| of.get(w.id.as_str()).copied()).or_else(|| self.known(w)).map(str::to_owned)
         };
         let rows: Vec<_> = self.data.workspaces.iter().filter_map(|w| Some((w.id.as_str(), project(w)?))).collect();
         let mut next = order.clone();
@@ -1654,7 +1657,7 @@ impl Catalog {
         self.stands(id)?;
         let kept = self.repositories.kept();
         // Of a work of several that goes, whatever is in any of its folders.
-        let there = |folder: &str| Path::new(folder).starts_with(&entry.folder) || !entry.additional && kept.work_row(folder) == Some(id);
+        let there = |folder: &str| Path::new(folder).starts_with(&entry.folder) || !entry.additional && kept.goes_with(id, folder);
         let others = self.data.workspaces.iter().filter(|w| w.id != id && there(&w.folder));
         Ok(super::Facts {
             folder: entry.folder.clone(),

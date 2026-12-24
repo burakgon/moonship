@@ -18,7 +18,7 @@ use super::valid_id;
 use crate::json::quoted;
 use crate::restore;
 use crate::wire::{Reader, Writer};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 mod finding;
@@ -82,13 +82,36 @@ impl Listed {
 /// A piece of work by the id of its row, in a folder of its own that
 /// Moonship made. The repository its row's folder is has the row's id and
 /// is not among its parts.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 struct Work {
     row: String,
+    /// The folder of that row, as the catalog has it. The file does not say
+    /// it: it is empty until the rows were told.
+    start: String,
     /// The folder of the project it is of.
     root: String,
     place: String,
     parts: Vec<Part>,
+}
+
+impl Work {
+    /// Whether `folder` is in its place, or in a worktree that stands beside
+    /// it.
+    fn around(&self, folder: &str) -> bool {
+        holds(&self.place, folder) || self.parts.iter().any(|part| holds(&part.folder, folder))
+    }
+
+    /// Whether the checkout in `folder` is one of its repositories.
+    fn has(&self, folder: &str) -> bool {
+        self.start == folder || self.parts.iter().any(|part| part.folder == folder)
+    }
+}
+
+/// As the file says them.
+impl PartialEq for Work {
+    fn eq(&self, other: &Self) -> bool {
+        (&self.row, &self.root, &self.place, &self.parts) == (&other.row, &other.root, &other.place, &other.parts)
+    }
 }
 
 /// A worktree of a work, and the folder of its repository in the project.
@@ -172,7 +195,7 @@ impl Kept {
             .map(|_| {
                 let (row, root, place) = (id(r)?, path(r)?, path(r)?);
                 let parts = (0..count(r, MOST)?).map(|_| Some(Part { id: id(r)?, folder: path(r)?, source: path(r)? })).collect::<Option<_>>()?;
-                Some(Work { row, root, place, parts })
+                Some(Work { row, start: String::new(), root, place, parts })
             })
             .collect::<Option<Vec<_>>>()?;
         let mut later = Vec::new();
@@ -185,20 +208,51 @@ impl Kept {
         once.then_some(Self { projects, works, later })
     }
 
-    /// The work a folder is in: at its place or below it, or in a worktree
-    /// that stands beside it.
-    fn work_at(&self, folder: &str) -> Option<&Work> {
-        self.works.iter().find(|work| holds(&work.place, folder) || work.parts.iter().any(|part| holds(&part.folder, folder)))
+    /// Tells each work the folder of its row, by the catalog's rows with
+    /// their folders.
+    pub fn stand<'a>(&mut self, rows: impl Iterator<Item = (&'a str, &'a str)>) {
+        if self.works.is_empty() {
+            return;
+        }
+        let folders: BTreeMap<&str, &str> = rows.collect();
+        for work in &mut self.works {
+            if let Some(folder) = folders.get(work.row.as_str()) {
+                work.start = (*folder).to_owned();
+            }
+        }
+    }
+
+    /// The work whose folders `folder` is in, whatever stands between.
+    fn work_around(&self, folder: &str) -> Option<&Work> {
+        self.works.iter().find(|work| work.around(folder))
+    }
+
+    /// The work that `folder` is of: in one of its repositories, or in what
+    /// stands beside them and has no Git. A checkout in between that is none
+    /// of them, as a worktree an agent made for itself or a clone, is of no
+    /// work, with all that is in it.
+    fn work_of(&self, folder: &str) -> Option<&Work> {
+        let work = self.work_around(folder)?;
+        let own = checkout::nearest(Path::new(folder)).and_then(Path::to_str);
+        // One around the whole work, as of a home folder that is a
+        // repository, says nothing.
+        own.is_none_or(|own| work.start.is_empty() || work.has(own) || !work.around(own)).then_some(work)
     }
 
     /// The work row `id` in `folder` is, or the one whose folder it shares.
+    /// Any other row in the work's place is a piece of work by itself.
     fn work(&self, id: &str, folder: &str) -> Option<&Work> {
-        self.works.iter().find(|work| work.row == id).or_else(|| self.work_at(folder))
+        self.works.iter().find(|work| work.row == id).or_else(|| self.works.iter().find(|work| work.start == folder))
     }
 
-    /// The row of the work a folder is in.
+    /// The row of the work that `folder` is of.
     pub fn work_row(&self, folder: &str) -> Option<&str> {
-        self.work_at(folder).map(|work| work.row.as_str())
+        self.work_of(folder).map(|work| work.row.as_str())
+    }
+
+    /// Whether `folder` goes with the work of row `id`, whoever it is of.
+    pub fn goes_with(&self, id: &str, folder: &str) -> bool {
+        self.works.iter().any(|work| work.row == id && work.around(folder))
     }
 
     /// The project without Git that has the repository at `root` in its
@@ -213,13 +267,13 @@ impl Kept {
     /// reads no file and looks at no folder for it.
     pub fn perhaps_several(&self, folder: &str) -> bool {
         let has = |project: &Project| project.listed.iter().filter(|listed| !listed.has(TAKEN_OUT)).any(|listed| holds(&project.root, folder) || holds(&listed.folder, folder));
-        self.work_at(folder).is_some() || self.projects.iter().any(has)
+        self.work_around(folder).is_some() || self.projects.iter().any(has)
     }
 
-    /// The project of the work a folder is in: none where Moonship laid out
-    /// no work there.
-    pub fn work_root(&self, folder: &str) -> Option<String> {
-        self.work_at(folder).map(|work| work.root.clone())
+    /// The project of the work that row `id` in `folder` is: none where
+    /// Moonship laid out no work there.
+    pub fn work_root(&self, id: &str, folder: &str) -> Option<&str> {
+        self.work(id, folder).map(|work| work.root.as_str())
     }
 
     /// The project that what starts in `folder` from the row `id` in `own`
@@ -228,8 +282,7 @@ impl Kept {
     /// own. By what is kept alone, as the Core asks it.
     pub fn project_from(&self, id: &str, own: &str, folder: &str) -> Option<&str> {
         if let Some(work) = self.work(id, own) {
-            let within = holds(&work.place, folder) || work.parts.iter().any(|part| holds(&part.folder, folder));
-            return within.then_some(&work.root);
+            return work.around(folder).then_some(&work.root);
         }
         let project = self.projects.iter().find(|project| project.root == own)?;
         project.listed.iter().any(|listed| !listed.has(TAKEN_OUT) && holds(&listed.folder, folder)).then_some(&project.root)
@@ -240,7 +293,7 @@ impl Kept {
     /// it is.
     pub fn root_at(&self, id: &str, folder: &str) -> Option<&str> {
         let own = || self.projects.iter().find(|project| project.root == folder).map(|project| project.root.as_str());
-        self.work(id, folder).map(|work| work.root.as_str()).or_else(own)
+        self.work_root(id, folder).or_else(own)
     }
 
     /// The project row `id` in `folder` is of, as the list tells it.
@@ -372,8 +425,13 @@ impl Kept {
             if rows.iter().any(|(id, ..)| *id == work.row) {
                 return true;
             }
-            let shares = rows.iter().find(|(_, folder, _)| holds(&work.place, folder));
-            shares.map(|(id, ..)| work.row = (*id).to_owned()).is_some()
+            // Where it was is not known if an earlier version forgot it: at
+            // the place, or in the repository there that is no part.
+            let inside = |folder: &str| folder == work.place || Path::new(folder).parent() == Some(Path::new(&work.place));
+            let its = |folder: &str| if work.start.is_empty() { inside(folder) && !work.has(folder) } else { work.start == folder };
+            let Some((id, folder, _)) = rows.iter().find(|(_, folder, _)| its(folder)) else { return false };
+            (work.row, work.start) = ((*id).to_owned(), (*folder).to_owned());
+            true
         });
     }
 
@@ -404,6 +462,7 @@ impl Kept {
         }
         for work in &mut self.works {
             follow(&mut work.root);
+            follow(&mut work.start);
             follow(&mut work.place);
             for part in &mut work.parts {
                 follow(&mut part.folder);
@@ -579,6 +638,13 @@ impl Of {
         Self { root, start: start.to_owned(), place, repositories }
     }
 
+    /// Whether `folder` is in a checkout that is none of these repositories.
+    /// One around them all says nothing.
+    pub fn apart(&self, folder: &Path) -> bool {
+        let own = checkout::nearest(folder).and_then(Path::to_str);
+        own.is_some_and(|own| !holds(own, &self.start) && self.repositories.iter().all(|one| one.folder != own))
+    }
+
     /// Whether anything is to be told of repositories here: there is more
     /// than one, or the row's folder is none itself.
     pub fn several(&self) -> bool {
@@ -671,6 +737,7 @@ impl Store {
         if self.kept.projects.is_empty() && self.kept.works.is_empty() {
             return false;
         }
+        self.kept.stand(rows.iter().map(|(id, folder, _)| (*id, *folder)));
         let mut next = self.kept.clone();
         next.follow(rows);
         self.save(next).unwrap_or(false)
@@ -762,7 +829,12 @@ fn file() -> Option<PathBuf> {
 /// is no file, or it does not read.
 pub(super) fn now() -> Kept {
     let read = file().and_then(|file| read_private(&file, MAX_BYTES).ok().flatten());
-    read.and_then(|bytes| Kept::decode(&bytes)).unwrap_or_default()
+    let mut kept = read.and_then(|bytes| Kept::decode(&bytes)).unwrap_or_default();
+    if !kept.works.is_empty() {
+        let rows = super::catalog::rows_now();
+        kept.stand(rows.iter().map(|(id, folder)| (id.as_str(), folder.as_str())));
+    }
+    kept
 }
 
 /// Whether there is a file that does not read.
@@ -779,18 +851,18 @@ pub(super) fn unread() -> bool {
 /// that is none of them.
 pub(crate) fn root_of(folder: &str) -> Option<String> {
     let kept = now();
-    if let Some(work) = kept.work_at(folder) {
+    if let Some(work) = kept.work_of(folder) {
         return Some(work.root.clone());
     }
     let (root, _) = describe(folder)?;
-    let above = kept.around(&root).filter(|_| !super::catalog::rows_now().iter().any(|(_, at)| *at == root));
-    Some(above.map_or(root.clone(), |project| project.root.clone()))
+    let above = kept.around(folder).filter(|_| !super::catalog::rows_now().iter().any(|(_, at)| at == folder));
+    Some(above.map_or(root, |project| project.root.clone()))
 }
 
-/// Of the work that `folder` is in the folder of its project, and the one
+/// Of the work that `folder` is of the folder of its project, and the one
 /// Moonship made for it: none where it laid out no work there.
 pub(crate) fn work_of(folder: &str) -> Option<(String, String)> {
-    now().work_at(folder).map(|work| (work.root.clone(), work.place.clone()))
+    now().work_of(folder).map(|work| (work.root.clone(), work.place.clone()))
 }
 
 /// The project whose folder is `root`, with all its repositories, also where
@@ -810,7 +882,10 @@ pub(super) fn inside(root: &str) -> Vec<PathBuf> {
 
 /// What `folder`, or the nearest above it that says, is of: a work, by its
 /// place, or a project. Its repositories are told with the ids of the
-/// catalog's rows and of what is kept.
+/// catalog's rows and of what is kept. A folder in a checkout that is none of
+/// them has that one alone, wherever it stands: a worktree somebody made of
+/// one, or that an agent made inside one, and a clone. Who starts there works
+/// in it, and what is counted and taken back there is of no other.
 pub(crate) fn of(folder: &str) -> Of {
     let kept = now();
     let rows = super::catalog::rows_now();
@@ -821,14 +896,13 @@ fn of_rows(kept: &Kept, rows: &[(String, String)], folder: &str) -> Of {
     let folder = Path::new(folder).components().as_path().to_str().unwrap_or(folder);
     // The row that tells of a folder: its own, or none.
     let row = |folder: &str| rows.iter().find(|(_, at)| at == folder).map_or("", |(id, _)| id.as_str());
-    if let Some(work) = kept.work_at(folder) {
-        let start = rows.iter().find(|(id, _)| *id == work.row).map_or(work.place.as_str(), |(_, folder)| folder);
-        return kept.row(&work.row, start);
+    if let Some(work) = kept.work_of(folder) {
+        return kept.row(&work.row, if work.start.is_empty() { &work.place } else { &work.start });
     }
     let own = checkout::folder(Path::new(folder)).to_str().unwrap_or(folder);
     // A repository that is a project itself is of that one.
     let above = match describe(own) {
-        Some((root, _)) => kept.around(&root).filter(|_| row(&root).is_empty()),
+        Some(_) => kept.around(own).filter(|_| row(own).is_empty()),
         None => kept.projects.iter().filter(|project| holds(&project.root, folder)).max_by_key(|project| project.root.len()),
     };
     let start = above.map_or(own, |project| &project.root);
@@ -859,8 +933,8 @@ pub(super) mod tests {
                 Project { root: "/dev/acme".into(), listed: vec![listed(0xb1, "/dev/acme/web", FOUND), listed(0xb2, "/dev/acme/api", TAKEN_OUT)] },
             ],
             works: vec![
-                Work { row: id(0x01), root: "/dev/web".into(), place: "/w/web/fix".into(), parts: vec![part(0xc1, "/w/web/fix/server", "/dev/server")] },
-                Work { row: id(0x02), root: "/dev/acme".into(), place: "/w/acme/fix".into(), parts: vec![part(0xc2, "/w/acme/fix/web", "/dev/acme/web")] },
+                Work { row: id(0x01), start: String::new(), root: "/dev/web".into(), place: "/w/web/fix".into(), parts: vec![part(0xc1, "/w/web/fix/server", "/dev/server")] },
+                Work { row: id(0x02), start: String::new(), root: "/dev/acme".into(), place: "/w/acme/fix".into(), parts: vec![part(0xc2, "/w/acme/fix/web", "/dev/acme/web")] },
             ],
             later: vec![],
         }
@@ -969,6 +1043,90 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         dir.canonicalize().unwrap()
+    }
+
+    /// A repository in `at`, as far as it is looked at here.
+    fn repository(at: &Path) {
+        std::fs::create_dir_all(at.join(".git")).unwrap();
+        std::fs::write(at.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    }
+
+    /// A worktree of the one in `of`, in `at`, as Git makes it.
+    fn worktree(of: &Path, at: &Path) {
+        let all = of.join(".git/worktrees");
+        std::fs::create_dir_all(&all).unwrap();
+        let kept = all.join(std::fs::read_dir(&all).unwrap().count().to_string());
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(at).unwrap();
+        for (file, text) in [("HEAD", "ref: refs/heads/fix".to_owned()), ("commondir", "../..".to_owned()), ("gitdir", at.join(".git").display().to_string())] {
+            std::fs::write(kept.join(file), format!("{text}\n")).unwrap();
+        }
+        std::fs::write(at.join(".git"), format!("gitdir: {}\n", kept.display())).unwrap();
+    }
+
+    #[test]
+    fn a_checkout_that_is_none_of_the_repositories_has_itself_alone() {
+        let dir = scratch("apart");
+        let at = |way: &str| dir.join(way).to_str().unwrap().to_owned();
+        let (api, docs, place) = (dir.join("acme/api"), dir.join("acme/docs"), dir.join("work/fix"));
+        repository(&api);
+        repository(&docs);
+        for (of, to) in [(&api, "work/fix/api"), (&docs, "work/fix/docs")] {
+            worktree(of, &dir.join(to));
+        }
+        for way in ["acme/notes", "acme/api/src", "work/fix/notes", "work/fix/docs/src"] {
+            std::fs::create_dir_all(dir.join(way)).unwrap();
+        }
+        let mut kept = Kept {
+            projects: vec![Project { root: at("acme"), listed: vec![listed(0xa1, &at("acme/api"), FOUND), listed(0xa2, &at("acme/docs"), 0)] }],
+            works: vec![Work { row: id(1), start: String::new(), root: at("acme"), place: at("work/fix"), parts: vec![part(0xc1, &at("work/fix/api"), &at("acme/api")), part(0xc2, &at("work/fix/docs"), &at("acme/docs"))] }],
+            later: vec![],
+        };
+        let rows = [(id(1), at("work/fix")), (id(2), at("acme"))];
+        kept.stand(rows.iter().map(|(id, folder)| (id.as_str(), folder.as_str())));
+        let of = |way: &str| of_rows(&kept, &rows, &at(way));
+        // Those of the project and of the work, from wherever they are asked,
+        // also in what stands beside them and has no Git.
+        for way in ["acme", "acme/notes", "acme/api", "acme/api/src", "acme/docs"] {
+            let of = of(way);
+            assert_eq!((of.root, of.place, of.repositories.len()), (at("acme"), String::new(), 2), "{way}");
+        }
+        for way in ["work/fix", "work/fix/notes", "work/fix/api", "work/fix/docs/src"] {
+            let of = of(way);
+            assert_eq!((of.root, of.place, of.repositories.len()), (at("acme"), at("work/fix"), 2), "{way}");
+            assert!(!of_rows(&kept, &rows, &at("work/fix")).apart(&dir.join(way)), "{way}");
+        }
+        // Each of these is a worktree or a clone that nobody told of.
+        worktree(&api, &dir.join("api-fix"));
+        worktree(&api, &api.join(".claude/worktrees/fix"));
+        worktree(&api, &place.join("api/.claude/worktrees/fix"));
+        worktree(&docs, &place.join("docs-fix"));
+        repository(&place.join("api/vendor/lib"));
+        repository(&dir.join("acme/docs/vendor/lib"));
+        for (way, root) in [
+            ("api-fix", "acme/api"), ("acme/api/.claude/worktrees/fix", "acme/api"), ("work/fix/api/.claude/worktrees/fix", "acme/api"),
+            ("work/fix/docs-fix", "acme/docs"), ("work/fix/api/vendor/lib", "work/fix/api/vendor/lib"), ("acme/docs/vendor/lib", "acme/docs/vendor/lib"),
+        ] {
+            let inside = format!("{way}/src");
+            std::fs::create_dir_all(dir.join(&inside)).unwrap();
+            // Asked for a folder, and told as a row of its own.
+            for of in [of(way), of(&inside), kept.row(&id(9), &at(way))] {
+                assert_eq!((of.root.as_str(), of.start.as_str(), of.place.as_str(), of.repositories.len(), of.several()), (at(root).as_str(), at(way).as_str(), "", 1, false), "{way}");
+            }
+            assert_eq!((kept.work_row(&at(&inside)), kept.root_at(&id(9), &at(way))), (None, None), "{way}");
+            for whole in ["acme", "work/fix"] {
+                assert!(of(whole).apart(&dir.join(&inside)), "{way} {whole}");
+            }
+        }
+        // One whose repository is away does not read as one, and a home folder
+        // that is a repository is around every work.
+        std::fs::create_dir_all(place.join("lost")).unwrap();
+        std::fs::write(place.join("lost/.git"), "gitdir: /nowhere/.git/worktrees/lost\n").unwrap();
+        repository(&dir);
+        for way in ["work/fix/lost", "work/fix/notes", "work/fix"] {
+            assert_eq!((of(way).place, kept.work_row(&at(way))), (at("work/fix"), Some(id(1).as_str())), "{way}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn private(file: &Path, bytes: &[u8]) {

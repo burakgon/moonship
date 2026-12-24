@@ -13,7 +13,12 @@ use std::path::{Path, PathBuf};
 /// Find the nearest checkout only once, at launch. A later `cd` or a
 /// parent folder gaining a repository must not transfer an existing card.
 pub(super) fn folder(path: &Path) -> &Path {
-    path.ancestors().find(|p| checkout(p)).unwrap_or(path)
+    nearest(path).unwrap_or(path)
+}
+
+/// The checkout that `path` is in, where it is in one.
+pub(super) fn nearest(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|p| checkout(p))
 }
 
 fn checkout(path: &Path) -> bool {
