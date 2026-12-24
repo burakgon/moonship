@@ -74,7 +74,8 @@ Branch** makes a branch in each, all with one name:
 **Delete…** takes all of them, and names the repository of each file that would
 be lost. Every one is looked at first: while one of them has a merge under way,
 nothing is deleted. What was made or changed beside them is named too, since no
-Git keeps it.
+Git keeps it, also in a folder called `build` or `out`: only what a tool fetches
+again, as `node_modules`, goes without a word.
 
 The variables, the actions, the name and the mark are the project’s. The setup,
 the folders brought along, what new work starts from and the programs you
@@ -557,6 +558,9 @@ anything happens.
 - The branch goes once each of its commits is somewhere else too.
 - Files you haven’t committed go to Git’s stash, under the workspace’s name.
 - Ignored files that are only there are named, because they would be lost.
+- Another Git repository in it stops the deletion until you moved that one out,
+  also where Git ignores its folder, as `vendor`. One that a tool cloned goes, if
+  nothing in it is only there.
 - What you wrote in its chats and did not send goes into the project’s drafts.
 
 A project’s own folder is never deleted: **Remove from Moonship…** takes the
@@ -670,8 +674,11 @@ moonship projects remove FOLDER [--look | KEY]
   confirm. Of a workspace with several repositories its counts are of all of
   them and `lost` has the repository’s name before each file. `repositories`
   has the same of each, with its `folder`, and `loose` what was made or changed
-  beside them; those too are in `lost`. Once it is deleted, `repositories` says
-  of each what was kept: its `stash` and its `branch`.
+  beside them, whatever its folder is called, but for what only tools fill, as
+  `node_modules` and `.venv`; those too are in `lost`. Once it is deleted,
+  `repositories` says of each what was kept: its `stash` and its `branch`. The
+  workspace of a scheduled run goes by itself only where nothing at all was made
+  or changed beside them.
 - `setup` says the setup of the project that the folder is in:
   `{"command","on","from"}`, where `from` is the file it was proposed from and
   empty for your own command, or `{}`. `--on` ticks what is shown, and with a

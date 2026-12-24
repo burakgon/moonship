@@ -553,6 +553,59 @@ fn a_run_in_several_repositories_has_a_branch_in_each_and_counts_the_files_of_al
     }
 }
 
+/// A project without Git, `api` and `web` in it. Nobody looks at what such a
+/// run leaves beside them before its workspace would go.
+#[test]
+fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspace() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"]).args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let write = |at: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    let acme = ms.dir.join("folder").canonicalize().unwrap().join("acme");
+    let (api, web) = (acme.join("api"), acme.join("web"));
+    for repository in [&api, &web] {
+        std::fs::create_dir_all(repository).unwrap();
+        git(repository, &["init", "-q", "-b", "main"]);
+        git(repository, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    }
+    write(&acme.join("build/deploy.sh"), "first\n");
+    super::folders::trusts(&ms, &[&acme, &api, &web]);
+    let root = acme.to_str().unwrap();
+    ms.ok(&["projects", "add", root]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"web""#) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["projects", "repositories", root]));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let task = field(&ms.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "wait", "--project", root, "--may", "edits"]), "id").unwrap();
+    for at in ["", "reports/report.md", "out/report.md", "build/deploy.sh", "node_modules/x.js", "run.log"] {
+        let before = log(&ms).matches("turn wait").count();
+        start_now(&ms, &task);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while log(&ms).matches("turn wait").count() == before {
+            assert!(Instant::now() < deadline, "{at}: {}\n{}", log(&ms), newest(&ms, &task));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let workspace = field(&newest(&ms, &task), "workspace").unwrap();
+        let list = ms.ok(&["projects", "list"]);
+        let row = list.split(r#"{"id":""#).find(|w| w.starts_with(&format!("{workspace}\""))).unwrap_or_else(|| panic!("{list}"));
+        let place = std::path::PathBuf::from(field(row, "folder").unwrap());
+        assert!(place.join("web/.git").is_file() && place.join("build/deploy.sh").is_file(), "{row}");
+        if !at.is_empty() {
+            write(&place.join(at), "What the person asked for\n");
+        }
+        ms.ok(&["tasks", "stop", &task]);
+        let run = ended(&ms, &task);
+        assert_eq!((place.exists(), run.contains("It changed nothing, so its workspace was deleted.")), (!at.is_empty(), at.is_empty()), "{at}: {run}");
+    }
+}
+
 #[test]
 fn a_run_starts_from_the_projects_usual_branch_and_leaves_the_persons_profile_and_last_start_as_they_were() {
     let ms = agents();

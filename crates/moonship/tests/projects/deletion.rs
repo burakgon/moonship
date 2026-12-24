@@ -245,6 +245,32 @@ fn ignored_files_that_are_only_there_are_named_first() {
     assert_eq!(std::fs::read_to_string(task.repo.join(".env")).unwrap(), "SAME=1\n");
 }
 
+/// Git ignores the folder, and its name is one that tools use: what somebody
+/// did in a repository there is nowhere else all the same.
+#[test]
+fn a_repository_in_what_tools_make_again_is_never_lost_unsaid() {
+    let task = Task::new();
+    let at = task.folder.join("target/_deps/lib");
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    git(&task.repo, &["clone", "--quiet", ".", at.to_str().unwrap()]);
+    git(&at, &["checkout", "--quiet", "--detach"]);
+    // As a tool fetched it.
+    let seen = task.look();
+    assert!(seen.contains(r#""lost":[],"more":0"#), "{seen}");
+    let why = "There is another Git repository in target/_deps/lib. Move it out first.";
+    std::fs::write(at.join("notes"), "an hour of work\n").unwrap();
+    task.refused(why);
+    git(&at, &["commit", "--quiet", "-a", "-m", "An hour of work"]);
+    task.refused(why);
+    let reason = task.host.fails(&["projects", "delete", &task.id, field(&seen, "key")]);
+    assert!(reason.contains(why), "{reason}");
+    task.stands();
+    assert!(at.join(".git").is_dir());
+    std::fs::rename(&at, task.repo.with_file_name("lib")).unwrap();
+    task.delete(&task.look());
+    task.gone();
+}
+
 #[test]
 fn a_terminal_the_user_has_not_seen_is_never_closed() {
     let task = Task::new();

@@ -1,3 +1,4 @@
+use super::removal::{has_own, repositories};
 use super::*;
 use std::process::Command;
 
@@ -61,6 +62,40 @@ impl Drop for Example {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.home);
     }
+}
+
+#[test]
+fn a_clone_has_something_of_its_own_only_once_somebody_worked_in_it() {
+    let ex = Example::new(true);
+    ex.git(&["tag", "v1"]);
+    let lib = ex.home.join("lib");
+    let git = |args: &[&str]| ex.git(&[&["-C", lib.to_str().unwrap()], args].concat());
+    ex.git(&["clone", "-q", ".", lib.to_str().unwrap()]);
+    assert!(!has_own(&lib), "as cloned");
+    git(&["checkout", "-q", "--detach", "v1"]);
+    git(&["branch", "-q", "-D", "main"]);
+    assert!(!has_own(&lib), "at a tag, as a tool leaves it");
+    let file = |name: &str, text: &str| fs::write(lib.join(name), text).unwrap();
+    file("new", "mine");
+    assert!(has_own(&lib), "a new file");
+    fs::remove_file(lib.join("new")).unwrap();
+    file("title", "after");
+    assert!(has_own(&lib), "a file changed");
+    git(&["stash", "-q"]);
+    assert!(has_own(&lib), "a stash");
+    git(&["stash", "drop", "-q"]);
+    assert!(!has_own(&lib));
+    git(&["commit", "-q", "--allow-empty", "-m", "Mine"]);
+    assert!(has_own(&lib), "a commit on no branch");
+    git(&["switch", "-q", "-c", "mine"]);
+    git(&["checkout", "-q", "--detach", "v1"]);
+    assert!(has_own(&lib), "a commit on a branch that is not out");
+    git(&["push", "-q", "origin", "mine"]);
+    assert!(!has_own(&lib), "a remote has it");
+    // One that Git can't read, and one within another that it can.
+    let broken = lib.join("broken");
+    fs::create_dir_all(broken.join(".git")).unwrap();
+    assert!(has_own(&broken));
 }
 
 #[test]

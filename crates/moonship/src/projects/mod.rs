@@ -38,7 +38,7 @@ pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot, read_private, temps_now};
 pub(crate) use creation::{First, creation_slot, first_after, in_each, open_created};
-pub(crate) use deletion::Facts;
+pub(crate) use deletion::{Facts, untouched};
 pub(crate) use making::folder_name;
 pub(crate) use shipping::{CHANGED, TEXT, UNPUSHED, UNSURE};
 pub(crate) use names::first_line;

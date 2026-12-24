@@ -184,6 +184,25 @@ struct Whole {
     made: Option<(i64, i64)>,
 }
 
+/// Whether nothing at all was made or changed beside the worktrees of the
+/// workspace `id`, whatever its name: more than a person is told who deletes
+/// it, for when nobody looks.
+pub(crate) fn untouched(mut core: UnixStream, id: &str) -> bool {
+    let Ok(of) = super::repositories::of_id(&mut core, id) else { return false };
+    let place = Path::new(&of.place);
+    if of.place.is_empty() || !place.is_dir() || describe(&of.place).is_some() {
+        return true;
+    }
+    let there: Vec<&Path> = of.repositories.iter().map(|one| Path::new(&one.folder)).filter(|folder| folder.join(".git").symlink_metadata().is_ok()).collect();
+    loose::untouched(place, describe(&of.root).is_none().then_some(Path::new(&of.root)), made(&of), &there)
+}
+
+/// When the first of its worktrees was made. What stands beside them was
+/// copied before that.
+fn made(of: &Of) -> Option<(i64, i64)> {
+    of.repositories.iter().filter_map(|one| super::checkout::made_at(&one.folder)).min()
+}
+
 impl Whole {
     /// Nothing goes unless all of it can.
     fn plan(id: &str, facts: &Facts, of: &Of) -> Result<Self, String> {
@@ -219,7 +238,7 @@ impl Whole {
             around: (work.is_dir() && describe(&of.place).is_none()).then(|| work.into()),
             loose: Vec::new(),
             copied: describe(&of.root).is_none().then(|| of.root.clone().into()),
-            made: there.iter().filter_map(|(_, one)| super::checkout::made_at(&one.folder)).min(),
+            made: made(of),
         };
         whole.loose = match &whole.around {
             Some(around) => whole.beside(around)?,

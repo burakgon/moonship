@@ -204,7 +204,9 @@ fn also(why: &mut String, said: &str) {
 /// What a run that made its own workspace leaves: its agent and Terminal
 /// end with it, its conversation stays in the history; a workspace that
 /// holds nothing of its own is deleted as Delete deletes one, and the why
-/// says so. One the person went on in is left as it is.
+/// says so. One the person went on in is left as it is, and so is one of
+/// several repositories where anything at all was made beside them: nobody
+/// looks at what would be lost.
 fn wind_up(run: &mut Run, why: &mut String) {
     // One that cannot be read is left to the person too.
     if Chat::reach_now(run.terminal).map_or(true, |mut chat| chat.taken_over()) {
@@ -214,7 +216,8 @@ fn wind_up(run: &mut Run, why: &mut String) {
     let plan = if run.workspace.is_empty() { None } else { ask(&["delete", &run.workspace]) };
     // Nothing of its own, and no Terminal but the run's at work there.
     let alone = |plan: &J| plan.arr("terminals").iter().all(|t| t.as_num() == Some(f64::from(run.terminal)));
-    let nothing = |plan: &J| plan.num("uncommitted") == Some(0.0) && plan.num("commits") == Some(0.0) && plan.arr("lost").is_empty() && plan.num("more") == Some(0.0) && alone(plan);
+    let untouched = || crate::cli::connect().is_ok_and(|core| crate::projects::untouched(core, &run.workspace));
+    let nothing = |plan: &J| plan.num("uncommitted") == Some(0.0) && plan.num("commits") == Some(0.0) && plan.arr("lost").is_empty() && plan.num("more") == Some(0.0) && alone(plan) && untouched();
     match plan.as_ref().map(|plan| (plan.str("folder").unwrap_or_default(), nothing(plan), plan.str("key").unwrap_or_default())) {
         // A worktree of its own that holds nothing: as Delete deletes it.
         Some(("deleted", true, key)) if ask(&["delete", &run.workspace, key]).is_some() => {

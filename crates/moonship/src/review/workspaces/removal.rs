@@ -25,6 +25,9 @@ const SUBMODULES: &str =
 
 /// Reading a large repository whose files aren't in memory takes a while.
 const SLOW: Duration = Duration::from_secs(30);
+/// How far below a folder that tools make again another repository is looked
+/// for: `vendor/lib` and `node_modules/@x/lib` are.
+const BENEATH: usize = 2;
 /// Git compresses what goes into the stash, and keeps it until it's dropped.
 const STASH: u64 = 256 << 20;
 
@@ -116,8 +119,7 @@ pub(crate) fn plan(going: &Going<'_>) -> Result<Plan> {
     }
     let changes = changes(dir, going.inner)?;
     if let Some(nested) = changes.iter().find(|c| c.path.as_os_str().as_bytes().ends_with(b"/")) {
-        let name = visible(nested.path.components().as_path().as_os_str());
-        return Err(format!("There is another Git repository in {name}. Move it out first."));
+        return Err(another(&nested.path));
     }
     let size: u64 = changes.iter().filter_map(|c| dir.join(&c.path).symlink_metadata().ok()).map(|m| m.len()).sum();
     if size > STASH {
@@ -194,19 +196,23 @@ fn changes(dir: &Path, inner: &[&Path]) -> Result<Vec<Change>> {
 }
 
 /// What Git was told not to track and the main folder has no copy of. And
-/// tracked files whose edits it was told not to see.
+/// tracked files whose edits it was told not to see. A repository that has
+/// anything of its own is never passed over as what tools make again.
 fn lost(dir: &Path, main: &Path, inner: &[&Path]) -> Result<Vec<String>> {
     let list = |args: &[&str]| git_with_limit(dir, args, None, FAILED, SLOW).map_err(|_| UNREADABLE);
     let ignored = list(&[
         "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory",
     ])?;
     let flagged = list(&["ls-files", "-z", "-v"])?;
-    let mut search = Search { dir, main, inner, entries: 4096, bytes: 64 << 20 };
+    let mut search = Search { dir, main, inner, entries: 4096, bytes: 64 << 20, theirs: None };
     let mut rows: Vec<_> = ignored
         .split(|b| *b == 0)
         .map(|path| Path::new(OsStr::from_bytes(path)))
         .filter(|path| !path.as_os_str().is_empty() && search.only_here(path))
         .collect();
+    if let Some(theirs) = &search.theirs {
+        return Err(another(theirs.strip_prefix(dir).unwrap_or(theirs)));
+    }
     rows.extend(flagged.split(|b| *b == 0).filter_map(|row| {
         let &[flag, b' ', ref path @ ..] = row else { return None };
         let path = Path::new(OsStr::from_bytes(path));
@@ -225,11 +231,17 @@ struct Search<'a> {
     inner: &'a [&'a Path],
     entries: usize,
     bytes: u64,
+    /// A repository in what tools make again that has anything of its own.
+    theirs: Option<PathBuf>,
 }
 
 impl Search<'_> {
     fn only_here(&mut self, path: &Path) -> bool {
         if built(path) || path.file_name().is_some_and(|last| last == "bin") && self.dir.join(path).with_file_name("obj").is_dir() {
+            let folder = self.dir.join(path);
+            if self.theirs.is_none() && folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                self.theirs = repositories(&folder, BENEATH, self.inner).into_iter().find(|found| has_own(found));
+            }
             return false;
         }
         let Ok(meta) = self.dir.join(path).symlink_metadata() else { return false };
@@ -267,22 +279,60 @@ const REBUILT: [&str; 58] = [
     "node_modules", "obj", "out", "storybook-static", "target", "vendor", "venv", "xcuserdata", "zig-cache",
 ];
 
-fn built(path: &Path) -> bool {
+/// Whether a folder on the way of `path` has a name of those.
+pub(crate) fn built(path: &Path) -> bool {
     path.components().any(|part| part.as_os_str().to_str().is_some_and(|part| REBUILT.contains(&part)))
-}
-
-/// Whether nobody misses what is at `path`, by its name.
-pub(crate) fn rebuilt(path: &Path) -> bool {
-    built(path) || leftover(path)
 }
 
 /// Files that tools or the system leave behind. The last one holds what
 /// Claude Code was allowed to do in this folder alone.
-fn leftover(path: &Path) -> bool {
+pub(crate) fn leftover(path: &Path) -> bool {
     let name = path.file_name().and_then(OsStr::to_str).unwrap_or("");
     matches!(name, ".DS_Store" | "Thumbs.db" | ".eslintcache" | ".stylelintcache")
         || [".log", ".pid", ".pyc", ".pyo", ".swp", ".tsbuildinfo"].iter().any(|end| name.ends_with(end))
         || path.ends_with(".claude/settings.local.json")
+}
+
+/// The folders right in `folder`, by name; a link to one is none.
+pub(crate) fn folders(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut folders: Vec<_> = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()).collect();
+    folders.sort_unstable();
+    folders
+}
+
+/// The Git repositories in `folder`, itself or down to `levels` below it,
+/// but for `known` and what is in one of them.
+pub(crate) fn repositories(folder: &Path, levels: usize, known: &[&Path]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut waiting = vec![(folder.to_path_buf(), 0)];
+    while let Some((folder, level)) = waiting.pop() {
+        if known.contains(&folder.as_path()) {
+            continue;
+        }
+        if folder.join(".git").symlink_metadata().is_ok() {
+            found.push(folder);
+        } else if level < levels {
+            waiting.extend(folders(&folder).into_iter().rev().map(|folder| (folder, level + 1)));
+        }
+    }
+    found
+}
+
+/// Whether the repository in `folder` has anything that is nowhere else.
+/// What a tool cloned there itself has not: nothing uncommitted, no stash,
+/// and every commit of a branch or of HEAD is a remote's or a tag's too.
+/// Where Git can't tell, it has.
+pub(crate) fn has_own(folder: &Path) -> bool {
+    // Named, or Git would take the one around a broken one for it.
+    let nothing = |args: &[&str]| git_with_limit(folder, &[&["--git-dir=.git"], args].concat(), None, FAILED, SLOW).is_ok_and(|told| told.is_empty());
+    !nothing(&["rev-list", "--max-count=1", "--all", "--not", "--remotes", "--tags"])
+        || !nothing(&["status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none"])
+}
+
+/// Why nothing goes while there is another repository at `name`.
+pub(crate) fn another(name: &Path) -> String {
+    format!("There is another Git repository in {}. Move it out first.", visible(name.components().as_path().as_os_str()))
 }
 
 /// A name on one visible line, without marks that could disguise it.

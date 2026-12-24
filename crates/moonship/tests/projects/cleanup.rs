@@ -162,9 +162,22 @@ fn a_workspace_of_several_repositories_is_safe_once_every_one_is_merged() {
     age(&web);
     assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#), "server changed today");
     age(&server);
-    std::fs::write(place.join("notes.md"), "Ask about the limits\n").unwrap();
-    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#), "what stands beside them is nowhere else");
-    std::fs::remove_file(place.join("notes.md")).unwrap();
+    // What stands beside them is nowhere else, also in a folder of a name
+    // that tools use, and as old as they are.
+    let (at, _) = days_ago();
+    let old = |path: &std::path::Path| std::fs::File::open(path).unwrap().set_modified(at).unwrap();
+    for name in ["notes.md", "out/report.md"] {
+        let file = place.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "Ask about the limits\n").unwrap();
+        old(&file);
+        old(file.parent().unwrap());
+        old(&place);
+        assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#), "{name}");
+        std::fs::remove_file(&file).unwrap();
+    }
+    std::fs::remove_dir(place.join("out")).unwrap();
+    old(&place);
     assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":["Fix login"]"#));
     assert!(!place.exists());
 }

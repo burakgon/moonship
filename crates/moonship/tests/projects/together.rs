@@ -698,6 +698,69 @@ fn a_deletion_plans_all_before_it_removes_one() {
     refused("“Reading” uses this folder too. Delete it first.");
 }
 
+/// A folder of a name that tools use holds somebody's work all the same.
+#[test]
+fn a_repository_cloned_beside_the_worktrees_never_goes_with_them_unsaid() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let look = || two.host.ok(&["projects", "delete", &row]);
+    // One that a tool fetched has nothing that is not where it came from.
+    let fetched = place.join(".build/checkouts/server");
+    fs::create_dir_all(fetched.parent().unwrap()).unwrap();
+    git(&two.server, &["clone", "--quiet", ".", text(&fetched)]);
+    git(&fetched, &["checkout", "--quiet", "--detach"]);
+    let seen = look();
+    assert!(seen.contains(r#""loose":[]"#), "{seen}");
+    // One in which somebody worked meanwhile, and another.
+    git(&fetched, &["commit", "--quiet", "--allow-empty", "-m", "An hour of work"]);
+    let refused = |at: &str| {
+        let why = format!("There is another Git repository in {at}. Move it out first.");
+        assert_eq!(why_not(&two.host, &["projects", "delete", &row]), why);
+        assert_eq!(why_not(&two.host, &["projects", "delete", &row, field(&seen, "key")]), why);
+        let clean = two.host.ok(&["projects", "cleanup", text(&two.web)]);
+        assert!(!clean.contains(r#""safe":true"#), "{clean}");
+    };
+    refused(".build/checkouts/server");
+    fs::remove_dir_all(place.join(".build")).unwrap();
+    let lib = place.join("vendor/lib");
+    fs::create_dir_all(&lib).unwrap();
+    git(&lib, &["init", "--quiet", "-b", "main"]);
+    git(&lib, &["commit", "--quiet", "--allow-empty", "-m", "Days of work"]);
+    refused("vendor/lib");
+    fs::remove_dir_all(place.join("vendor")).unwrap();
+    two.host.ok(&["projects", "delete", &row, field(&look(), "key")]);
+    assert!(!place.exists());
+}
+
+#[test]
+fn what_was_written_beside_the_worktrees_is_named_whatever_its_folder_is_called() {
+    let host = Host::new();
+    let acme = host.0.join("code/acme");
+    for name in ["api", "web"] {
+        filled(&host, &format!("code/acme/{name}"), "main");
+    }
+    fs::create_dir(acme.join("build")).unwrap();
+    fs::write(acme.join("build/deploy.sh"), "#!/bin/sh\necho first\n").unwrap();
+    let project = add(&host, &acme);
+    host.ok(&["projects", "create", &project, "Fix login"]);
+    let place = place(&host, &project, "fix-login");
+    let work = id_of(&host.ok(&["projects", "list"]), &place);
+    let loose = || {
+        let seen = host.ok(&["projects", "delete", &work]);
+        seen.split_once(r#""loose":["#).unwrap().1.split_once(']').unwrap().0.to_owned()
+    };
+    assert_eq!(loose(), "", "as it came along");
+    fs::write(place.join("build/deploy.sh"), "#!/bin/sh\necho an hour of work\n").unwrap();
+    fs::create_dir(place.join("out")).unwrap();
+    fs::write(place.join("out/report.md"), "What the person asked for\n").unwrap();
+    fs::create_dir(place.join("node_modules")).unwrap();
+    fs::write(place.join("node_modules/fetched.js"), "again\n").unwrap();
+    assert_eq!(loose(), r#""build/deploy.sh","out/""#);
+    let clean = host.ok(&["projects", "cleanup", text(&acme)]);
+    assert!(!clean.contains(r#""safe":true"#), "{clean}");
+}
+
 #[test]
 fn a_deletion_that_stops_halfway_keeps_its_row() {
     let two = Two::new();
