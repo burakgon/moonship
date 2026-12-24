@@ -263,6 +263,8 @@ final class ProgramScroll {
     private func take(_ now: TimeInterval) {
         isDirty = false
         taken = grid.fed
+        // The next frame has its own time to become whole. One that never does is read on.
+        if !grid.synchronized { unfinished = nil }
         let rows = painter.rows(of: grid)
         if isHalf {
             (isHalf, changed, text) = (false, true, ReelText(rows))

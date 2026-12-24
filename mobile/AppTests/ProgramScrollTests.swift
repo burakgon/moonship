@@ -211,11 +211,13 @@ struct ProgramScrollTests {
         }
     }
 
-    /// Any other: a row for each notch, drawn at once, and it does not say when.
+    /// Any other: a row for each notch, drawn at once. Codex says when that is done,
+    /// most others do not.
     final class Pager: Program {
+        var tells = false
         private var target: Int?
         private var next = 0.0
-        override var says: Bool { false }
+        override var says: Bool { tells }
         override func wheel(_ notches: Int, at time: Double) {
             target = max(0, min(text.count - view, (target ?? top) - notches))
             next = max(next, time + 0.005)
@@ -312,13 +314,18 @@ struct ProgramScrollTests {
             facts.app = app
             session.terminal.host?.facts[session.terminal.id] = facts
             session.screen.feed(Data("\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h".utf8))
-            feed(program.grid)
+            for piece in pieces(program.grid) { feed(piece) }
         }
 
-        func feed(_ grid: [Row]) {
-            let rows = grid.enumerated().map { "\u{1B}[\($0 + 1);1H\($1.escaped)\u{1B}[K" }.joined()
-            session.screen.feed(Data((program.says ? "\u{1B}[?2026h\(rows)\u{1B}[?2026l" : rows).utf8))
+        /// What the program writes for a frame: in two pieces where it is `cut`.
+        func pieces(_ grid: [Row], cut: Int? = nil) -> [String] {
+            let rows = grid.enumerated().map { "\u{1B}[\($0 + 1);1H\($1.escaped)\u{1B}[K" }
+            let (start, end) = program.says ? ("\u{1B}[?2026h", "\u{1B}[?2026l") : ("", "")
+            guard let cut else { return [start + rows.joined() + end] }
+            return [start + rows[..<cut].joined(), rows[cut...].joined() + end]
         }
+
+        func feed(_ piece: String) { session.screen.feed(Data(piece.utf8)) }
 
         private static func words(_ row: DrawnRow) -> String {
             let (grid, number) = (row.ink.grid, row.ink.row)
@@ -394,10 +401,11 @@ struct ProgramScrollTests {
     }
 
     /// One drag, 60 frames a second, and `others` while its text still goes. `trip`
-    /// is how long the way to the computer and back takes. It is over soon after the
-    /// last finger was `lifted`.
+    /// is how long the way to the computer and back takes, and `cut` how often a frame
+    /// of the program comes in two pieces. It is over soon after the last finger was
+    /// `lifted`.
     private func drag(
-        _ finger: Finger, then others: [Finger] = [], _ stage: Stage, trip: Double,
+        _ finger: Finger, then others: [Finger] = [], _ stage: Stage, trip: Double, cut: Double = 0,
         memory: ProgramScroll.Memory? = nil, lifted: Double = 4.8
     ) throws -> Seen {
         let (program, session) = (stage.program, stage.session)
@@ -405,7 +413,8 @@ struct ProgramScrollTests {
         let wheel = try #require(session.start(memory))
         var seen = Seen()
         var out = [(time: Double, notches: Int)]()
-        var back = [(time: Double, grid: [Row])]()
+        var back = [(time: Double, piece: String)]()
+        var dice = Dice(state: 11)
         var way = 0.0
         var place = wheel.place
         let begin = place
@@ -434,13 +443,18 @@ struct ProgramScrollTests {
                     out.removeFirst()
                 } else {
                     program.draw()
-                    back.append((at + trip / 2, program.grid))
+                    let grid = program.grid
+                    var comes = max(at + trip / 2, back.last?.time ?? 0)
+                    for piece in stage.pieces(grid, cut: dice.next() < cut ? 1 + dice.next(grid.count - 1) : nil) {
+                        back.append((comes, piece))
+                        comes += dice.next() * 0.012
+                    }
                 }
             }
-            while let grid = back.first, grid.time <= time {
-                stage.feed(grid.grid)
+            while let next = back.first, next.time <= time {
+                stage.feed(next.piece)
                 back.removeFirst()
-                if program.says { wheel.frameEnded(now: time) }
+                if program.says, !session.screen.synchronized { wheel.frameEnded(now: time) }
                 wheel.outputChanged(now: time)
             }
             let sign: Double = finger.turns.map { gone > $0 } == true ? -1 : 1
@@ -475,7 +489,7 @@ struct ProgramScrollTests {
                     #expect(abs(wheel.place - wheel.place.rounded()) < 0.006)
                 }
                 // What is on its way yet comes to the program's own screen.
-                for grid in back { stage.feed(grid.grid) }
+                for next in back { stage.feed(next.piece) }
                 break
             }
             seen.frames += 1
@@ -685,7 +699,7 @@ struct ProgramScrollTests {
             defer { stage.session.fleet.shutdown() }
             // Not at its end, where it could not go down.
             stage.program.top -= 200
-            stage.feed(stage.program.grid)
+            for piece in stage.pieces(stage.program.grid) { stage.feed(piece) }
             let seen = try drag(finger, stage, trip: trip)
             #expect(seen.wrong == 0, "\(finger.name): \(seen.wrong), \(seen.first)")
             #expect(seen.back < 1.1, "\(finger.name): \(seen.back) rows back")
@@ -749,6 +763,26 @@ struct ProgramScrollTests {
         #expect(wheel.shows)
         let whole = wheel.painter.rows(of: stage.session.screen)
         #expect(zip(wheel.text.grid, whole).allSatisfy { $0.row == $1.row })
+    }
+
+    /// A frame comes in as many pieces as the program writes it in, and the display
+    /// can fall between two of them: new rows stand above old ones then. That is no
+    /// answer yet, in the first such frame of a drag and in any later one.
+    @Test(arguments: ["claude-code", "codex"], [0.012, 0.09])
+    func aFrameThatComesInPiecesIsReadOnceItIsWhole(app: String, trip: Double) throws {
+        for seed in 1...4 as ClosedRange<UInt64> {
+            let text = Self.conversation(700, seed: seed)
+            let pager = Pager(text, view: 33)
+            pager.tells = true
+            let stage = try Stage(app == "codex" ? pager : Claude(text, view: 33), app: app)
+            defer { stage.session.fleet.shutdown() }
+            var memory: ProgramScroll.Memory?
+            for finger in Finger.all {
+                let seen = try drag(finger, stage, trip: trip, cut: 0.7, memory: memory)
+                #expect(seen.wrong == 0, "\(finger.name): \(seen.wrong) of \(seen.frames) frames: \(seen.first)")
+                memory = seen.memory
+            }
+        }
     }
 
     @Test(arguments: Finger.all) func anyOtherProgramScrollsTheSameWay(_ finger: Finger) throws {
