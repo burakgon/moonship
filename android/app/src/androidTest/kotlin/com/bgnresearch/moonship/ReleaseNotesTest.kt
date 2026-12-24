@@ -26,25 +26,18 @@ internal class ReleaseNotesTest : EmulatorClient() {
         waitFor("settings") { fleet.panel == Panel.Settings }
     }
 
-    @Test fun settingsExplainsThisBuildAndThePreviousAndroidReleaseOffline() {
+    @Test fun settingsSaysWhatIsNewInThisBuild() {
         settings()
         ui.onNodeWithTag("settings-release").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithTag("release-version").assertIsDisplayed()
             .assertTextContains("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", substring = true)
         capture("release")
-        for (name in listOf("scroll", "stay", "letters", "quote", "list", "start", "ship", "preview", "host")) {
+        for (name in listOf("scroll", "groups", "back", "notes", "said", "drawn", "preview", "host")) {
             ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
         }
-        ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()
-            .assertTextContains("0.15.8-dev (6)", substring = true)
-        ui.onNodeWithTag("release-paste").performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("0.15.6-dev (5)", substring = true).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("0.15.5-dev (4)", substring = true).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithTag("earlier-release").performScrollTo().assertIsDisplayed()
-            .assertTextContains("0.15.2-dev (3)", substring = true)
         // Nothing names what left in 0.17.
         for (gone in listOf("Board", "Bots", "Tasks")) ui.onNodeWithText(gone, substring = true).assertDoesNotExist()
-        capture("previous-release")
+        capture("release-end")
     }
 
     @Test fun openingHistoryDoesNotFetchAndOnlyExplicitRetryLoadsAnotherPreview() {

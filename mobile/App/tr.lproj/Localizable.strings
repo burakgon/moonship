@@ -1617,7 +1617,6 @@
 "%lld keys" = "%lld tuş";
 "A project’s name is one line, up to 512 bytes." = "Proje adı tek satırdır, en çok 512 bayt olur.";
 "A workspace opens one from its changes." = "Pull request, bir çalışma alanının değişikliklerinden açılır.";
-"A workspace starts from one field: write what the agent should do." = "Çalışma alanı tek alandan başlar: ajanın ne yapacağını yazın.";
 "Access Ends" = "Erişim Bitişi";
 "Add keys" = "Tuş ekleme";
 "Add the one your agents run on: Moonship there shows a code to scan." = "Ajanlarınızın çalıştığı bilgisayarı ekleyin: oradaki Moonship taranacak bir kod gösterir.";
@@ -1627,7 +1626,6 @@
 "Arrow key and held keys" = "Yön tuşu ve basılı tutulan tuşlar";
 "Backup Address" = "Yedek Adres";
 "By code" = "Kodla";
-"Changes name the next step: commit, push or pull request." = "Değişiklikler sıradaki adımı adıyla söyler: commit, push ya da pull request.";
 "Close the project’s Terminal first: 1 is open." = "Önce projenin Terminal’ini kapatın: 1 tanesi açık.";
 "Close the project’s Terminals first: %lld are open." = "Önce projenin Terminallerini kapatın: %lld tanesi açık.";
 "Colors" = "Renkler";
@@ -1641,7 +1639,6 @@
 "Direct Only" = "Yalnızca Direct";
 "Direct connections from this device end. Your Terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları biter. Terminalleriniz Mac’te açık kalır.";
 "Direct did not answer. Check the address, and UDP on the Mac." = "Direct yanıt vermedi. Adresi ve Mac’te UDP’yi denetleyin.";
-"Every workspace of every computer is in one list; the one that waits for you says so." = "Her bilgisayarın her çalışma alanı tek listede; sizi bekleyen bunu söyler.";
 "Expired" = "Süresi doldu";
 "For SSH: Remote Login is on" = "SSH için: Uzaktan Oturum Açma açık";
 "Function Keys" = "İşlev Tuşları";
@@ -2048,3 +2045,18 @@
 "Keep Planning with 1 Note" = "1 Notla Plana Devam Et";
 "Keep Planning with %lld Notes" = "%lld Notla Plana Devam Et";
 "%@ answered it already. What you wrote for it is in the field." = "%@ zaten yanıtladı. Onun için yazdıklarınız alanda.";
+
+/* What is new in 0.38, on the page of that name */
+"Text stays under your finger" = "Metin parmağınızın altında kalır";
+"A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it." = "Terminal, bağlantı yavaşken de her liste gibi kayar ve bıraktığınız yerde durur.";
+"Your own order, and groups" = "Kendi sıranız ve gruplarınız";
+"Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour." = "Yerini değiştirmek için bir projeye, çalışma alanına ya da gruba basılı tutun. Projeleri adı ve rengi olan gruplarda toplayın.";
+"Go back in a conversation" = "Konuşmada geri dönün";
+"Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back." = "Buradan Düzenle, Terminal’de çalışan Claude Code, Codex ve Pi’nin sohbetinde de var. Geri Al her şeyi geri getirir.";
+"Notes on a plan" = "Plana notlar";
+"Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along." = "Sizi bekleyen bir planın satırına dokunup neyin değişmesi gerektiğini yazın. Yanıtınız notları da götürür.";
+"Find what was said" = "Söylenenleri bulun";
+"Resume a Conversation looks into the conversations too, not only at their titles." = "Konuşmayı Sürdür, başlıkların yanında konuşmaların içinde de arar.";
+"Diagrams and formulas" = "Diyagramlar ve formüller";
+"They are drawn in the answer. Tap a diagram to see it large and to share it." = "Yanıtın içinde çizilirler. Büyük görmek ve paylaşmak için diyagrama dokunun.";
+"Groups, going back and notes need Moonship 0.38 on the computer too." = "Gruplar, geri dönme ve notlar için bilgisayarda da Moonship 0.38 gerekir.";

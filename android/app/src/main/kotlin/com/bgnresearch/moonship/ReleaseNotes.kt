@@ -61,28 +61,24 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
                 .padding(horizontal = 9.dp, vertical = 4.dp), color = ink.good,
                 fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
         }
-        CopyText(t(R.string.release_offline_hint), Modifier.padding(horizontal = 5.dp))
         Group {
             Detail(t(R.string.release_scroll), Modifier.testTag("release-scroll"),
                 subtitle = t(R.string.release_scroll_hint), icon = icon(G.SquareTerminal))
             Rule(inset)
-            Detail(t(R.string.release_stay), Modifier.testTag("release-stay"),
-                subtitle = t(R.string.release_stay_hint), icon = icon(G.Pin))
+            Detail(t(R.string.release_groups), Modifier.testTag("release-groups"),
+                subtitle = t(R.string.release_groups_hint), icon = icon(G.Folders))
             Rule(inset)
-            Detail(t(R.string.release_letters), Modifier.testTag("release-letters"),
-                subtitle = t(R.string.release_letters_hint), icon = icon(G.Keyboard))
+            Detail(t(R.string.release_back), Modifier.testTag("release-back"),
+                subtitle = t(R.string.release_back_hint), icon = icon(G.Undo2))
             Rule(inset)
-            Detail(t(R.string.release_quote), Modifier.testTag("release-quote"),
-                subtitle = t(R.string.release_quote_hint), icon = icon(G.MessagesSquare))
+            Detail(t(R.string.release_notes), Modifier.testTag("release-notes"),
+                subtitle = t(R.string.release_notes_hint), icon = icon(G.ListChecks))
             Rule(inset)
-            Detail(t(R.string.release_list), Modifier.testTag("release-list"),
-                subtitle = t(R.string.release_list_hint), icon = icon(G.Folders))
+            Detail(t(R.string.release_said), Modifier.testTag("release-said"),
+                subtitle = t(R.string.release_said_hint), icon = icon(G.TextSearch))
             Rule(inset)
-            Detail(t(R.string.release_start), Modifier.testTag("release-start"),
-                subtitle = t(R.string.release_start_hint), icon = icon(G.FolderOpen))
-            Rule(inset)
-            Detail(t(R.string.release_ship), Modifier.testTag("release-ship"),
-                subtitle = t(R.string.release_ship_hint), icon = icon(G.GitCommitHorizontal))
+            Detail(t(R.string.release_drawn), Modifier.testTag("release-drawn"),
+                subtitle = t(R.string.release_drawn_hint), icon = icon(G.Network))
             Rule(inset)
             Detail(t(R.string.release_preview), Modifier.testTag("release-preview"),
                 subtitle = t(R.string.release_github_hint), icon = icon(G.BookOpen),
@@ -92,25 +88,6 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
             ) { preview = true }
         }
         CopyText(t(R.string.release_computer), Modifier.testTag("release-host").padding(horizontal = 5.dp))
-        Section(t(R.string.release_previous, "0.15.8-dev (6)"), Modifier.testTag("previous-release"))
-        Group {
-            Detail(t(R.string.release_paste), Modifier.testTag("release-paste"),
-                subtitle = t(R.string.release_paste_hint), icon = icon(G.ClipboardPaste))
-        }
-        Section(t(R.string.release_previous, "0.15.6-dev (5)"))
-        Group {
-            Detail(t(R.string.release_comparison), subtitle = t(R.string.release_comparison_hint), icon = icon(G.BookOpen))
-        }
-        Section(t(R.string.release_previous, "0.15.5-dev (4)"))
-        Group {
-            Detail(t(R.string.release_history), subtitle = t(R.string.release_history_hint), icon = icon(G.Info))
-        }
-        Section(t(R.string.release_previous, "0.15.2-dev (3)"), Modifier.testTag("earlier-release"))
-        Group {
-            Detail(t(R.string.release_input), subtitle = t(R.string.release_input_hint), icon = icon(G.PanelsTopLeft))
-            Rule(inset)
-            Detail(t(R.string.release_focus), subtitle = t(R.string.release_focus_hint), icon = icon(G.MessagesSquare))
-        }
     }
 }
 

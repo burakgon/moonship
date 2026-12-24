@@ -22,9 +22,34 @@ struct NewsPage: View {
                 .accessibilityIdentifier("installed-release")
             }
             Section {
-                Text("Every workspace of every computer is in one list; the one that waits for you says so.")
-                Text("Changes name the next step: commit, push or pull request.")
-                Text("A workspace starts from one field: write what the agent should do.")
+                NewRow(
+                    sign: "terminal", name: "Text stays under your finger",
+                    detail:
+                        "A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it."
+                )
+                NewRow(
+                    sign: "folder", name: "Your own order, and groups",
+                    detail:
+                        "Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour."
+                )
+                NewRow(
+                    sign: "arrow.uturn.backward", name: "Go back in a conversation",
+                    detail:
+                        "Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back."
+                )
+                NewRow(
+                    sign: "checklist", name: "Notes on a plan",
+                    detail:
+                        "Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along."
+                )
+                NewRow(
+                    sign: "text.magnifyingglass", name: "Find what was said",
+                    detail: "Resume a Conversation looks into the conversations too, not only at their titles.")
+                NewRow(
+                    sign: "flowchart", name: "Diagrams and formulas",
+                    detail: "They are drawn in the answer. Tap a diagram to see it large and to share it.")
+            } footer: {
+                Text("Groups, going back and notes need Moonship 0.38 on the computer too.")
             }
             Section {
                 NavigationLink("Release Notes", value: MoreRoute.notes)
@@ -35,6 +60,27 @@ struct NewsPage: View {
         .accessibilityIdentifier("news-page")
         .navigationTitle("What’s New").navigationBarTitleDisplayMode(.inline)
         .onAppear { readVersion = Diagnostics.version }
+    }
+}
+
+/// One thing that is new: what it is, and under it what one does or sees.
+private struct NewRow: View {
+    let sign: String
+    let name: LocalizedStringKey
+    let detail: LocalizedStringKey
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if !type.isAccessibilitySize {
+                Image(systemName: sign).foregroundStyle(Ink.secondary).frame(width: 26).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                Text(detail).font(.subheadline).foregroundStyle(Ink.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
