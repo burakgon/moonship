@@ -6,34 +6,11 @@
 use super::super::checkout::describe;
 use super::super::pulls::Note;
 use super::super::repositories::{self, Of, Repository};
+use super::super::tools::each;
 use super::{merged, quoted};
 use crate::review::ship;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-
-/// So many are looked at together, each by one Git after another.
-const AT_ONCE: usize = 4;
-
-/// What `one` says of each of `all`, in their order, a few at a time.
-fn each<T: Sync, A: Send>(all: &[T], one: impl Fn(&T) -> A + Sync) -> Vec<A> {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let next = AtomicUsize::new(0);
-    let said: Mutex<Vec<(usize, A)>> = Mutex::new(Vec::with_capacity(all.len()));
-    std::thread::scope(|scope| {
-        for _ in 0..all.len().min(AT_ONCE) {
-            scope.spawn(|| {
-                while let Some((at, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|at| Some((at, all.get(at)?))) {
-                    let answer = one(item);
-                    said.lock().unwrap_or_else(|held| held.into_inner()).push((at, answer));
-                }
-            });
-        }
-    });
-    let mut said = said.into_inner().unwrap_or_else(|held| held.into_inner());
-    said.sort_unstable_by_key(|(at, _)| *at);
-    said.into_iter().map(|(_, answer)| answer).collect()
-}
 
 /// One repository as it is now.
 struct Look {
@@ -137,28 +114,5 @@ pub(in crate::projects) fn open_beside(of: &Of, folder: &str) -> Option<String> 
         [one] => Some(format!("{one} is still open.")),
         [one, two] => Some(format!("{one} and {two} are still open.")),
         more => Some(format!("{} other repositories are still open.", more.len())),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
-
-    #[test]
-    fn no_more_than_four_are_looked_at_together_and_each_keeps_its_place() {
-        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let all: Vec<usize> = (0..11).collect();
-        let said = each(&all, |n| {
-            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
-            // The first ones take longest.
-            std::thread::sleep(Duration::from_millis(12 - *n as u64));
-            now.fetch_sub(1, Ordering::SeqCst);
-            n * 2
-        });
-        assert_eq!(said, all.iter().map(|n| n * 2).collect::<Vec<_>>());
-        assert_eq!(most.into_inner(), AT_ONCE);
-        assert_eq!(each(&[] as &[usize], |n| *n), Vec::<usize>::new());
     }
 }

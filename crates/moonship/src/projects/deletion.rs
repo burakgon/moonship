@@ -2,12 +2,20 @@
 //! Moonship made it. The first call tells what goes and what is kept, the
 //! second brings the key of that answer back. The computer that has the
 //! folder does all of it, for every client. ADR 0014 has the rules.
+//!
+//! A piece of work in several repositories goes as a whole: all of it is
+//! planned before anything is touched, and what one of them refuses keeps
+//! the others too.
+use super::checkout::describe;
+use super::loose;
+use super::repositories::Of;
 use super::shipping::merged;
+use super::tools::each;
 use crate::json::quoted;
-use crate::review::workspaces::{home, removal};
+use crate::review::workspaces::{home, removal::{self, Going}};
 use crate::sys;
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// As many names of lost files as a card can show.
@@ -45,7 +53,7 @@ impl Facts {
         if !self.title.is_empty() {
             return self.title.clone();
         }
-        let branch = super::checkout::describe(&self.folder).map(|(_, branch)| branch).filter(|b| !b.is_empty());
+        let branch = describe(&self.folder).map(|(_, branch)| branch).filter(|b| !b.is_empty());
         branch.unwrap_or_else(|| Path::new(&self.folder).file_name().map_or("/".into(), |n| n.to_string_lossy().into_owned()))
     }
 }
@@ -71,19 +79,32 @@ impl Fate {
         }
     }
 
-    fn of(facts: &Facts) -> Result<Self, String> {
+    /// `of` is what the row has. What is kept as a work of its own is one
+    /// that Moonship made, whatever its folder.
+    fn of(facts: &Facts, of: &Of) -> Result<Self, String> {
         let folder = Path::new(&facts.folder);
-        let root = super::checkout::describe(&facts.folder).map(|(root, _)| root).unwrap_or_default();
-        let made = home().is_some_and(|home| removal::made(folder, &home, &root));
         if facts.shared {
             return Ok(Self::Shared);
         }
+        if !of.place.is_empty() {
+            let work = Path::new(&of.place);
+            let mut outer: Vec<&Path> = of.repositories.iter().map(|one| Path::new(&one.folder)).collect();
+            // An outer one stands again before those inside it.
+            outer.sort_by_key(|folder| folder.components().count());
+            for folder in outer {
+                removal::recover(folder, Some(work))?;
+            }
+            let there = work.is_dir() || of.repositories.iter().any(|one| Path::new(&one.folder).is_dir());
+            return Ok(if there { Self::Deleted } else { Self::Missing });
+        }
+        let root = describe(&facts.folder).map(|(root, _)| root).unwrap_or_default();
+        let made = home().is_some_and(|home| removal::made(folder, &home, &root));
         if made {
-            removal::recover(folder)?;
+            removal::recover(folder, None)?;
         }
         Ok(if !folder.is_dir() {
             Self::Missing
-        } else if made && super::checkout::describe(&facts.folder).is_some_and(|(root, _)| root != facts.folder) {
+        } else if made && describe(&facts.folder).is_some_and(|(root, _)| root != facts.folder) {
             Self::Deleted
         } else {
             Self::Kept
@@ -91,43 +112,245 @@ impl Fate {
     }
 }
 
+/// A worktree that goes with its row, and what its deletion takes and keeps.
+struct Part {
+    id: String,
+    /// The repository's name where the row is a work of several.
+    name: String,
+    /// Its place among them, as the project lists them.
+    at: usize,
+    folder: String,
+    /// Others of the same work that stand inside this one.
+    inner: Vec<PathBuf>,
+    plan: removal::Plan,
+    merged: Option<String>,
+}
+
+impl Part {
+    /// `folder` as the deletion would take it, in `work` where it has others
+    /// beside it.
+    fn look(at: usize, [id, name, folder]: [&str; 3], inner: Vec<PathBuf>, work: Option<&Path>) -> Result<Self, String> {
+        let mut part = Self { id: id.to_owned(), name: name.to_owned(), at, folder: folder.to_owned(), inner, plan: removal::Plan::default(), merged: None };
+        let mut plan = part.going(work, |going| removal::plan(&going)).map_err(|why| part.said(why))?;
+        // A merge learned between preview and confirmation must never
+        // turn "keep the branch" into "delete it" without another look.
+        if plan.commits > 0 && let Some(head) = merged::tip(id, folder, &plan.branch) {
+            plan.commits = 0;
+            part.merged = Some(head);
+        }
+        part.plan = plan;
+        Ok(part)
+    }
+
+    fn going<A>(&self, work: Option<&Path>, then: impl FnOnce(Going<'_>) -> A) -> A {
+        let inner: Vec<&Path> = self.inner.iter().map(PathBuf::as_path).collect();
+        then(Going { folder: &self.folder, work, inner: &inner, lost: &self.plan.lost })
+    }
+
+    /// `why` of this one, by its name among several.
+    fn said(&self, why: String) -> String {
+        if self.name.is_empty() { why } else { format!("{}: {why}", self.name) }
+    }
+
+    fn json(&self) -> String {
+        let (lost, more) = names(&self.plan.lost);
+        format!(
+            r#"{{"id":{},"name":{},"folder":{},"uncommitted":{},"branch":{},"commits":{},"lost":[{lost}],"more":{more}}}"#,
+            quoted(&self.id), quoted(&self.name), quoted(&self.folder), self.plan.uncommitted, quoted(&self.plan.branch), self.plan.commits,
+        )
+    }
+}
+
+/// As many names as a card can show, and how many more there are.
+fn names(all: &[String]) -> (String, usize) {
+    let shown: Vec<_> = all.iter().take(NAMES).map(|name| quoted(name)).collect();
+    (shown.join(","), all.len() - shown.len())
+}
+
+/// All that goes with a row whose folders Moonship made.
+#[derive(Default)]
+struct Whole {
+    /// Its worktrees, in the order they are deleted in.
+    parts: Vec<Part>,
+    /// The folder of a work of several.
+    work: Option<PathBuf>,
+    /// The same where it is only a folder around the worktrees, and what was
+    /// made or changed beside them there.
+    around: Option<PathBuf>,
+    loose: Vec<String>,
+    /// The project without Git that the work has copies of, and when the
+    /// first worktree was made, after those.
+    copied: Option<PathBuf>,
+    made: Option<(i64, i64)>,
+}
+
+impl Whole {
+    /// Nothing goes unless all of it can.
+    fn plan(id: &str, facts: &Facts, of: &Of) -> Result<Self, String> {
+        if of.place.is_empty() {
+            return Ok(Self { parts: vec![Part::look(0, [id, "", &facts.folder], Vec::new(), None)?], ..Self::default() });
+        }
+        let mut there = Vec::new();
+        for (at, one) in of.repositories.iter().enumerate() {
+            // One that a person took away is no more to be deleted. What is
+            // in its place by now is looked at as anything else in the
+            // work's folder.
+            if Path::new(&one.folder).join(".git").symlink_metadata().is_err() {
+                continue;
+            }
+            if describe(&one.folder).is_none_or(|(source, _)| source != one.source) {
+                return Err(format!("{}: Git can’t read this worktree. Check {} in a Terminal.", one.name, one.folder));
+            }
+            there.push((at, one));
+        }
+        // One inside another goes before that, and the row's own last.
+        let inside = |folder: &str, other: &str| folder != other && Path::new(folder).starts_with(other);
+        let depth = |folder: &str| there.iter().filter(|(_, other)| inside(folder, &other.folder)).count();
+        let mut order: Vec<_> = there.iter().map(|&(at, one)| (std::cmp::Reverse(depth(&one.folder)), one.folder == facts.folder, at, one)).collect();
+        order.sort_by_key(|&(depth, own, at, _)| (depth, own, at));
+        let work = Path::new(&of.place);
+        let parts = each(&order, |&(_, _, at, one)| {
+            let inner = there.iter().filter(|(_, other)| inside(&other.folder, &one.folder)).map(|(_, other)| other.folder.clone().into()).collect();
+            Part::look(at, [&one.id, &one.name, &one.folder], inner, Some(work))
+        });
+        let mut whole = Self {
+            parts: parts.into_iter().collect::<Result<_, _>>()?,
+            work: Some(work.into()),
+            around: (work.is_dir() && describe(&of.place).is_none()).then(|| work.into()),
+            loose: Vec::new(),
+            copied: describe(&of.root).is_none().then(|| of.root.clone().into()),
+            made: there.iter().filter_map(|(_, one)| super::checkout::made_at(&one.folder)).min(),
+        };
+        whole.loose = match &whole.around {
+            Some(around) => whole.beside(around)?,
+            None => Vec::new(),
+        };
+        Ok(whole)
+    }
+
+    fn beside(&self, around: &Path) -> Result<Vec<String>, String> {
+        let worktrees: Vec<&Path> = self.parts.iter().map(|part| Path::new(&part.folder)).collect();
+        loose::changed(around, self.copied.as_deref(), self.made, &worktrees)
+    }
+
+    /// What the key of an answer stands for: what is kept can still change
+    /// until then, as it's kept all the same.
+    fn seen<'a>(&'a self, seen: &mut Vec<&'a str>) {
+        if self.work.is_none() {
+            for part in &self.parts {
+                if let Some(head) = &part.merged {
+                    seen[0] = "delete-merged";
+                    seen.push(head);
+                }
+                seen.extend(part.plan.lost.iter().map(String::as_str));
+            }
+            return;
+        }
+        seen[0] = "delete-several";
+        for part in &self.parts {
+            seen.extend(["part", &part.id, &part.folder, part.merged.as_deref().unwrap_or_default()]);
+            seen.extend(part.plan.lost.iter().map(String::as_str));
+        }
+        seen.push("loose");
+        seen.extend(self.loose.iter().map(String::as_str));
+    }
+
+    /// The parts as the project lists them.
+    fn listed(&self) -> Vec<&Part> {
+        let mut parts: Vec<&Part> = self.parts.iter().collect();
+        parts.sort_by_key(|part| part.at);
+        parts
+    }
+
+    /// Every file that would be lost: among several with its repository.
+    fn lost(&self) -> Vec<String> {
+        let of = |part: &Part, name: &String| if part.name.is_empty() { name.clone() } else { format!("{}/{name}", part.name) };
+        self.listed().into_iter().flat_map(|part| part.plan.lost.iter().map(move |name| of(part, name))).chain(self.loose.iter().cloned()).collect()
+    }
+
+    /// The branch that is told where one is: one that stays before the rest.
+    fn branch(&self) -> &str {
+        let parts = self.listed();
+        let made = || parts.iter().filter(|part| !part.plan.branch.is_empty());
+        made().find(|part| part.plan.commits > 0).or_else(|| made().next()).map_or("", |part| &part.plan.branch)
+    }
+
+    /// Deletes all of it. Every worktree is set aside first, and where one
+    /// cannot be all are in their places again. Told is what was kept of
+    /// each of the parts.
+    fn delete(&self, title: &str) -> Result<Vec<removal::Kept>, String> {
+        // One inside another finds that one's folder there again.
+        let back = |aside: &[removal::Aside], why: String| aside.iter().rev().fold(why, |why, one| one.back(why));
+        let work = self.work.as_deref();
+        let mut aside = Vec::new();
+        for part in &self.parts {
+            match part.going(work, |going| removal::aside(&going, title)) {
+                Ok(one) => aside.push(one),
+                Err(why) => return Err(back(&aside, part.said(why))),
+            }
+        }
+        let as_seen = |around: &Path| self.beside(around).is_ok_and(|loose| loose == self.loose);
+        if self.around.as_deref().is_some_and(|around| !as_seen(around)) {
+            return Err(back(&aside, removal::BUSY.into()));
+        }
+        let mut kept = Vec::new();
+        for (at, part) in self.parts.iter().enumerate() {
+            match aside[at].delete(part.merged.as_deref()) {
+                Ok(one) => kept.push(one),
+                Err(why) if at == 0 => return Err(back(&aside, part.said(why))),
+                Err(_) => {
+                    let gone: Vec<&str> = self.parts[..at].iter().map(|part| part.name.as_str()).collect();
+                    return Err(back(&aside[at..], format!("Git couldn’t delete the folder of {}. Deleted so far: {}.", part.name, gone.join(", "))));
+                }
+            }
+        }
+        if let Some(around) = &self.around {
+            // What came there in this moment stays, and the row with it.
+            let gone = removal::gone(around).ok_or("The folder of this workspace could not be deleted. Its worktrees are gone.")?;
+            if !as_seen(&gone) && std::fs::rename(&gone, around).is_ok() {
+                return Err(removal::BUSY.into());
+            }
+        }
+        Ok(kept)
+    }
+}
+
 pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Result<String, String> {
     let facts = super::exchange(&mut core, false, &["deletion", id])?;
     let facts = Facts::read(&facts).ok_or(super::UPDATE)?;
-    let fate = Fate::of(&facts)?;
-    let mut plan = if fate == Fate::Deleted {
+    let of = super::repositories::now().row(id, &facts.folder);
+    let fate = Fate::of(&facts, &of)?;
+    let whole = if fate == Fate::Deleted {
         if let Some(other) = facts.others.first() {
             return Err(format!("“{other}” uses this folder too. Delete it first."));
         }
-        removal::plan(&facts.folder)?
+        Whole::plan(id, &facts, &of)?
     } else {
-        removal::Plan::default()
+        Whole::default()
     };
-    // What is kept can still change until then: it's kept all the same.
     let mut seen = vec!["delete", id, fate.word(), &facts.folder, &facts.terminals];
-    // A merge learned between preview and confirmation must never
-    // turn "keep the branch" into "delete it" without another look.
-    let merged = if plan.commits > 0 { merged::tip(id, &facts.folder, &plan.branch) } else { None };
-    if let Some(head) = &merged {
-        plan.commits = 0;
-        seen[0] = "delete-merged";
-        seen.push(head);
-    }
-    seen.extend(plan.lost.iter().map(String::as_str));
+    whole.seen(&mut seen);
     let seen: String = sys::sha256(seen.join("\0").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let name = facts.name();
     // The actions a person said run before it goes: where its folder is
     // there and no other workspace has it.
-    let first = if matches!(fate, Fate::Deleted | Fate::Kept) { super::actions::deleting(&facts.folder) } else { vec![] };
+    let first = if matches!(fate, Fate::Deleted | Fate::Kept) && Path::new(&facts.folder).is_dir() { super::actions::deleting(&facts.folder) } else { vec![] };
     let Some(key) = key else {
-        let lost: Vec<_> = plan.lost.iter().take(NAMES).map(|name| quoted(name)).collect();
+        let (lost, more) = names(&whole.lost());
         // Since 0.29 the actions that run first, where there are any.
         let runs: Vec<_> = first.iter().map(|action| quoted(&action.name)).collect();
         let runs = if runs.is_empty() { String::new() } else { format!(r#","runs":[{}]"#, runs.join(",")) };
+        // Each repository of a work of several, and the files beside them.
+        let several = if whole.work.is_some() {
+            let parts: Vec<String> = whole.listed().into_iter().map(Part::json).collect();
+            format!(r#","repositories":[{}],"loose":[{}]"#, parts.join(","), names(&whole.loose).0)
+        } else {
+            String::new()
+        };
+        let sum = |count: fn(&removal::Plan) -> usize| whole.parts.iter().map(|part| count(&part.plan)).sum::<usize>();
         return Ok(format!(
-            r#"{{"version":1,"key":"{seen}","workspace":{},"name":{},"folder":"{}","terminals":[{}],"uncommitted":{},"branch":{},"commits":{},"lost":[{}],"more":{}{runs}}}"#,
-            quoted(id), quoted(&name), fate.word(), facts.terminals, plan.uncommitted, quoted(&plan.branch), plan.commits,
-            lost.join(","), plan.lost.len() - lost.len(),
+            r#"{{"version":1,"key":"{seen}","workspace":{},"name":{},"folder":"{}","terminals":[{}],"uncommitted":{},"branch":{},"commits":{},"lost":[{lost}],"more":{more}{several}{runs}}}"#,
+            quoted(id), quoted(&name), fate.word(), facts.terminals, sum(|plan| plan.uncommitted), quoted(whole.branch()), sum(|plan| plan.commits),
         ));
     };
     if key != seen {
@@ -144,17 +367,19 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     // connection ends.
     let groups = super::exchange(&mut core, false, &["deleting", id, fate.word(), &facts.terminals])?;
     wait(&groups);
-    let kept = if fate == Fate::Deleted {
-        removal::remove(&facts.folder, &name, &plan.lost, merged.as_deref())?
-    } else {
-        removal::Kept::default()
-    };
+    let kept = whole.delete(&name)?;
     super::exchange(&mut core, false, &["deleted", id])?;
     merged::forget(id);
+    whole.parts.iter().for_each(|part| merged::forget(&part.id));
     if fate == Fate::Deleted {
-        removal::sweep(&facts.folder);
+        removal::sweep(if of.place.is_empty() { &facts.folder } else { &of.place });
     }
-    Ok(format!(r#"{{"version":1,"deleted":true,"stash":{},"branch":{}}}"#, quoted(&kept.stash), quoted(&kept.branch)))
+    let first = |of: fn(&removal::Kept) -> &String| kept.iter().map(of).find(|kept| !kept.is_empty()).map_or("", String::as_str);
+    let mut each: Vec<(&Part, &removal::Kept)> = whole.parts.iter().zip(&kept).collect();
+    each.sort_by_key(|(part, _)| part.at);
+    let each: Vec<String> = each.into_iter().map(|(part, kept)| format!(r#"{{"id":{},"name":{},"stash":{},"branch":{}}}"#, quoted(&part.id), quoted(&part.name), quoted(&kept.stash), quoted(&kept.branch))).collect();
+    let several = if whole.work.is_some() { format!(r#","repositories":[{}]"#, each.join(",")) } else { String::new() };
+    Ok(format!(r#"{{"version":1,"deleted":true,"stash":{},"branch":{}{several}}}"#, quoted(first(|kept| &kept.stash)), quoted(first(|kept| &kept.branch))))
 }
 
 /// A program that was told to leave may still save its work. The Keeper

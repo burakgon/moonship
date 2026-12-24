@@ -5,6 +5,7 @@
 use super::{Result, UNREADABLE, shift, stash, sys, visible};
 use crate::review::history;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 const CHECK: &str = "An interrupted deletion needs attention. Check this worktree and Git’s stash in a Terminal.";
@@ -15,24 +16,35 @@ pub(super) struct Waiting {
     tag: String,
 }
 
-fn prefix(folder: &Path) -> Result<String> {
-    let name = folder.file_name().and_then(|s| s.to_str()).ok_or(UNREADABLE)?;
-    Ok(format!(".deleting-{name}"))
+/// Where a folder waits, and how its name begins there: beside itself; and
+/// one in the folder of a `work` beside that, by a sign of its way in it, so
+/// that it never stands in another repository.
+fn beside(folder: &Path, work: Option<&Path>) -> Result<(PathBuf, String)> {
+    let way = work.and_then(|work| Some((work, folder.strip_prefix(work).ok().filter(|way| !way.as_os_str().is_empty())?)));
+    let (at, sign) = match way {
+        Some((work, way)) => {
+            let [a, b, c, d, ..] = sys::sha256(way.as_os_str().as_bytes());
+            (work, format!(".{a:02x}{b:02x}{c:02x}{d:02x}"))
+        }
+        None => (folder, String::new()),
+    };
+    let name = at.file_name().and_then(|s| s.to_str()).ok_or(UNREADABLE)?;
+    Ok((at.parent().ok_or(UNREADABLE)?.into(), format!(".deleting-{name}{sign}")))
 }
 
 impl Waiting {
-    pub fn new(folder: &Path) -> Result<Self> {
-        if let Some(earlier) = Self::find(folder)? {
+    pub fn new(folder: &Path, work: Option<&Path>) -> Result<Self> {
+        if let Some(earlier) = Self::find(folder, work)? {
             return Err(format!("An earlier deletion left {}. Check that folder first.", visible(earlier.dir.as_os_str())));
         }
         let tag = crate::consult::receipt().map_err(|_| UNREADABLE)?;
-        let dir = folder.with_file_name(format!("{}.{tag}", prefix(folder)?));
-        Ok(Self { dir, tag })
+        let (at, prefix) = beside(folder, work)?;
+        Ok(Self { dir: at.join(format!("{prefix}.{tag}")), tag })
     }
 
-    fn find(folder: &Path) -> Result<Option<Self>> {
-        let prefix = prefix(folder)?;
-        let entries = match fs::read_dir(folder.parent().ok_or(UNREADABLE)?) {
+    fn find(folder: &Path, work: Option<&Path>) -> Result<Option<Self>> {
+        let (at, prefix) = beside(folder, work)?;
+        let entries = match fs::read_dir(at) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             other => other.map_err(|_| CHECK)?,
         };
@@ -87,6 +99,11 @@ impl Waiting {
 
     pub fn back(&self, from: &Path, folder: &Path) -> Result<()> {
         let restored = self.restore();
+        // An empty folder may keep its place in a repository around it.
+        let _ = fs::remove_dir(folder);
+        if let Some(parent) = folder.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
         if shift(from, &self.dir, folder).is_err() {
             return Err(format!("{CHECK} The folder is at {}.", visible(self.dir.as_os_str())));
         }
@@ -94,11 +111,14 @@ impl Waiting {
     }
 }
 
-pub(crate) fn recover(folder: &Path) -> Result<()> {
-    if folder.symlink_metadata().is_ok() {
+/// Puts a worktree back that a deletion set aside and did not finish. Of
+/// several in one `work` an outer one is asked for before those inside it.
+pub(crate) fn recover(folder: &Path, work: Option<&Path>) -> Result<()> {
+    let empty = || fs::read_dir(folder).is_ok_and(|mut names| names.next().is_none());
+    if folder.symlink_metadata().is_ok() && !(work.is_some() && empty()) {
         return Ok(());
     }
-    let Some(waiting) = Waiting::find(folder)? else { return Ok(()) };
+    let Some(waiting) = Waiting::find(folder, work)? else { return Ok(()) };
     // Two clients may request a preview together after a crash.
     let dir = sys::document::folder(&waiting.dir).map_err(|_| CHECK)?;
     if !sys::try_lock(&dir).unwrap_or(false)

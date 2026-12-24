@@ -9,14 +9,15 @@ use super::{FOLDER, checkouts, making, repository, sys};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, String>;
 
 pub(crate) const CHANGED: &str = "This workspace changed. Look again at what would be deleted.";
-const BUSY: &str = "Files here still changed while it closed. Stop what writes to this folder, then look again.";
+pub(crate) const BUSY: &str = "Files here still changed while it closed. Stop what writes to this folder, then look again.";
 const UNREADABLE: &str = "Git can’t read this workspace. Check the folder in a Terminal.";
 const CROWDED: &str = "There are too many uncommitted files here for Git’s stash. Commit or delete some first.";
 const SUBMODULES: &str =
@@ -46,6 +47,29 @@ pub(crate) struct Kept {
     pub branch: String,
 }
 
+/// A worktree that goes, and what it is of: by itself, or one of a piece of
+/// work in several repositories.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Going<'a> {
+    pub folder: &'a str,
+    /// The folder of a work with others: its own, which they stand in or
+    /// beside.
+    pub work: Option<&'a Path>,
+    /// Those of them that stand inside this one. Each is deleted by itself,
+    /// before it.
+    pub inner: &'a [&'a Path],
+    /// What the user saw would be lost.
+    pub lost: &'a [String],
+}
+
+impl Going<'_> {
+    /// Whether its branch may be told by the folder's name, as an earlier
+    /// Moonship named it: only the one a workspace was made with alone.
+    fn alone(&self) -> bool {
+        self.work.is_none_or(|work| work == Path::new(self.folder))
+    }
+}
+
 /// Whether `folder` is where Moonship puts the worktrees it makes: in
 /// Moonship Workspaces, or since 0.29 in the folder Moonship names for the
 /// project at `root` wherever its settings put them.
@@ -63,8 +87,8 @@ fn shift(dir: &Path, from: &Path, to: &Path) -> Result<()> {
     git_with_limit(dir, &["worktree", "move", "--", from, to], None, FAILED, SLOW).map(drop).map_err(str::to_owned)
 }
 
-pub(crate) fn plan(folder: &str) -> Result<Plan> {
-    let dir = Path::new(folder);
+pub(crate) fn plan(going: &Going<'_>) -> Result<Plan> {
+    let (folder, dir) = (going.folder, Path::new(going.folder));
     if repository(dir).as_deref() != Ok(folder) {
         return Err(UNREADABLE.into());
     }
@@ -90,7 +114,7 @@ pub(crate) fn plan(folder: &str) -> Result<Plan> {
     if private.join("modules").is_dir() {
         return Err(SUBMODULES.into());
     }
-    let changes = changes(dir)?;
+    let changes = changes(dir, going.inner)?;
     if let Some(nested) = changes.iter().find(|c| c.path.as_os_str().as_bytes().ends_with(b"/")) {
         let name = visible(nested.path.components().as_path().as_os_str());
         return Err(format!("There is another Git repository in {name}. Move it out first."));
@@ -107,15 +131,15 @@ pub(crate) fn plan(folder: &str) -> Result<Plan> {
             n => return Err(format!("{n} commits here are on no branch. Make a branch for them first.")),
         }
     }
-    let branch = branch(dir, dir).filter(|made| !rows.iter().any(|c| !c.current && c.branch == *made)).unwrap_or_default();
+    let branch = branch(dir, dir, going.alone()).filter(|made| !rows.iter().any(|c| !c.current && c.branch == *made)).unwrap_or_default();
     let commits = if branch.is_empty() { 0 } else { only_on(dir, &format!("refs/heads/{branch}"), Some(&branch))? };
-    Ok(Plan { uncommitted: changes.len(), branch, commits, lost: lost(dir, Path::new(&main))? })
+    Ok(Plan { uncommitted: changes.len(), branch, commits, lost: lost(dir, Path::new(&main), going.inner)? })
 }
 
 /// The branch that was made along with `folder`, whatever is checked out
 /// there now: the one Git notes was made for it since 0.29, else `ms/` and
-/// its name.
-fn branch(dir: &Path, folder: &Path) -> Option<String> {
+/// its name where that is `usual`.
+fn branch(dir: &Path, folder: &Path, usual: bool) -> Option<String> {
     let noted = git(dir, &["config", "--local", "--null", "--get-regexp", r"^branch\..*\.moonshipfolder$"], None, FAILED).ok().and_then(|found| {
         let folder = folder.to_str()?;
         found.split(|b| *b == 0).filter_map(|row| std::str::from_utf8(row).ok()).find_map(|row| {
@@ -123,7 +147,11 @@ fn branch(dir: &Path, folder: &Path) -> Option<String> {
             (value == folder).then(|| key.strip_prefix("branch.")?.strip_suffix(".moonshipfolder").map(str::to_owned))?
         })
     });
-    let name = noted.unwrap_or(format!("ms/{}", folder.file_name()?.to_str()?));
+    let name = match noted {
+        Some(name) => name,
+        None if usual => format!("ms/{}", folder.file_name()?.to_str()?),
+        None => return None,
+    };
     let full = format!("refs/heads/{name}");
     git(dir, &["show-ref", "--verify", "--quiet", &full], None, FAILED).is_ok().then_some(name)
 }
@@ -145,8 +173,9 @@ struct Change {
     path: PathBuf,
 }
 
-/// What is not committed, files Git doesn't know yet one by one.
-fn changes(dir: &Path) -> Result<Vec<Change>> {
+/// What is not committed, files Git doesn't know yet one by one. Git tells
+/// another repository by its folder: those of `inner` go by themselves.
+fn changes(dir: &Path, inner: &[&Path]) -> Result<Vec<Change>> {
     let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"];
     let data = git_with_limit(dir, &args, None, FAILED, SLOW).map_err(|e| if e == MANY { CROWDED } else { UNREADABLE })?;
     let mut parts = data.split(|b| *b == 0).filter(|part| !part.is_empty());
@@ -156,20 +185,23 @@ fn changes(dir: &Path) -> Result<Vec<Change>> {
         if [x, y].iter().any(|s| matches!(s, b'R' | b'C')) {
             parts.next();
         }
-        rows.push(Change { state: [x, y], path: OsStr::from_bytes(path).into() });
+        let path = PathBuf::from(OsStr::from_bytes(path));
+        if inner.iter().all(|inner| *inner != dir.join(&path)) {
+            rows.push(Change { state: [x, y], path });
+        }
     }
     Ok(rows)
 }
 
 /// What Git was told not to track and the main folder has no copy of. And
 /// tracked files whose edits it was told not to see.
-fn lost(dir: &Path, main: &Path) -> Result<Vec<String>> {
+fn lost(dir: &Path, main: &Path, inner: &[&Path]) -> Result<Vec<String>> {
     let list = |args: &[&str]| git_with_limit(dir, args, None, FAILED, SLOW).map_err(|_| UNREADABLE);
     let ignored = list(&[
         "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory", "--no-empty-directory",
     ])?;
     let flagged = list(&["ls-files", "-z", "-v"])?;
-    let mut search = Search { dir, main, entries: 4096, bytes: 64 << 20 };
+    let mut search = Search { dir, main, inner, entries: 4096, bytes: 64 << 20 };
     let mut rows: Vec<_> = ignored
         .split(|b| *b == 0)
         .map(|path| Path::new(OsStr::from_bytes(path)))
@@ -189,19 +221,21 @@ fn lost(dir: &Path, main: &Path) -> Result<Vec<String>> {
 struct Search<'a> {
     dir: &'a Path,
     main: &'a Path,
+    /// Repositories of the same work, which are looked at by themselves.
+    inner: &'a [&'a Path],
     entries: usize,
     bytes: u64,
 }
 
 impl Search<'_> {
     fn only_here(&mut self, path: &Path) -> bool {
-        let name = |part: &OsStr, names: &[&str]| part.to_str().is_some_and(|part| names.contains(&part));
-        if path.components().any(|part| name(part.as_os_str(), &REBUILT))
-            || path.file_name().is_some_and(|last| name(last, &["bin"])) && self.dir.join(path).with_file_name("obj").is_dir()
-        {
+        if built(path) || path.file_name().is_some_and(|last| last == "bin") && self.dir.join(path).with_file_name("obj").is_dir() {
             return false;
         }
         let Ok(meta) = self.dir.join(path).symlink_metadata() else { return false };
+        if self.inner.iter().any(|inner| *inner == self.dir.join(path)) {
+            return false;
+        }
         if meta.is_dir() {
             let Ok(entries) = fs::read_dir(self.dir.join(path)) else { return true };
             return entries.flatten().any(|entry| {
@@ -233,6 +267,15 @@ const REBUILT: [&str; 58] = [
     "node_modules", "obj", "out", "storybook-static", "target", "vendor", "venv", "xcuserdata", "zig-cache",
 ];
 
+fn built(path: &Path) -> bool {
+    path.components().any(|part| part.as_os_str().to_str().is_some_and(|part| REBUILT.contains(&part)))
+}
+
+/// Whether nobody misses what is at `path`, by its name.
+pub(crate) fn rebuilt(path: &Path) -> bool {
+    built(path) || leftover(path)
+}
+
 /// Files that tools or the system leave behind. The last one holds what
 /// Claude Code was allowed to do in this folder alone.
 fn leftover(path: &Path) -> bool {
@@ -243,40 +286,79 @@ fn leftover(path: &Path) -> bool {
 }
 
 /// A name on one visible line, without marks that could disguise it.
-fn visible(name: &OsStr) -> String {
+pub(crate) fn visible(name: &OsStr) -> String {
     let hidden = |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     name.to_string_lossy().chars().map(|c| if hidden(c) { '\u{fffd}' } else { c }).collect()
 }
 
-/// Deletes the worktree after the Terminals in it have closed. `lost` is
-/// what the user saw would go. If anything fails, it is back in its place.
-pub(crate) fn remove(folder: &str, title: &str, lost: &[String], merged: Option<&str>) -> Result<Kept> {
-    const PLACE: &str = "Git couldn’t set this folder aside. Nothing was deleted.";
-    let dir = Path::new(folder);
-    let (main, _) = checkouts(folder).map_err(|_| UNREADABLE)?;
-    let main = Path::new(&main);
-    let waiting = Waiting::new(dir)?;
-    shift(main, dir, &waiting.dir).map_err(|_| PLACE)?;
-    let back = |reason: String| match waiting.back(main, dir) {
-        Ok(()) => reason,
-        Err(problem) => format!("{reason} {problem}"),
-    };
+const PLACE: &str = "Git couldn’t set this folder aside. Nothing was deleted.";
+
+/// A worktree set aside, under a name that nobody has open: what was not
+/// committed is in the stash, and nothing else would be lost with it.
+pub(crate) struct Aside {
+    main: PathBuf,
+    folder: PathBuf,
+    waiting: Waiting,
+    stash: String,
+    alone: bool,
+}
+
+/// Sets it aside after the Terminals in it have closed. If anything fails,
+/// it is back in its place.
+pub(crate) fn aside(going: &Going<'_>, title: &str) -> Result<Aside> {
+    let folder = Path::new(going.folder);
+    let (main, _) = checkouts(going.folder).map_err(|_| UNREADABLE)?;
+    let waiting = Waiting::new(folder, going.work)?;
+    let mut aside = Aside { main: main.into(), folder: folder.into(), waiting, stash: String::new(), alone: going.alone() };
+    shift(&aside.main, folder, &aside.waiting.dir).map_err(|_| PLACE)?;
+    if going.work.is_some_and(|work| folder != work && folder.starts_with(work)) {
+        // A repository around it that counts it as its own misses the
+        // folder, not what is in it.
+        let _ = fs::DirBuilder::new().mode(0o700).create(folder);
+    }
     // Nothing finds the folder by its path any more, so that what Git says
     // of it now is all there is.
-    let stash = keep(&waiting, main, title, lost).map_err(back)?;
-    // A third name, which Git doesn't know, stands for a folder that has
-    // nothing left to keep. Git drops the entry of the missing folder.
-    let gone = crate::consult::receipt()
-        .ok()
-        .map(|id| dir.with_file_name(format!("{GONE}{id}")))
-        .filter(|gone| fs::rename(&waiting.dir, gone).is_ok());
-    let Some(gone) = gone else { return Err(back(PLACE.into())) };
-    if git(main, &["worktree", "remove", "--", waiting.dir.to_str().ok_or(UNREADABLE)?], None, FAILED).is_err() {
-        let _ = fs::rename(&gone, &waiting.dir);
-        return Err(back(PLACE.into()));
+    match keep(&aside.waiting, &aside.main, title, going.lost) {
+        Ok(stash) => {
+            aside.stash = stash;
+            Ok(aside)
+        }
+        Err(why) => Err(aside.back(why)),
     }
-    crate::chat::checkpoint::forget_folder(main, folder);
-    Ok(Kept { stash, branch: drop_branch(main, dir, merged) })
+}
+
+impl Aside {
+    /// Puts it back in its place: told is `why`, and what went wrong with
+    /// that.
+    pub fn back(&self, why: String) -> String {
+        match self.waiting.back(&self.main, &self.folder) {
+            Ok(()) => why,
+            Err(problem) => format!("{why} {problem}"),
+        }
+    }
+
+    /// Deletes it: one that cannot be waits as it did. `merged` is the last
+    /// commit of its branch where that is known to be merged.
+    pub fn delete(&self, merged: Option<&str>) -> Result<Kept> {
+        let _turn = making::Turn::of(&self.main, Instant::now() + Duration::from_secs(20));
+        // A third name, which Git doesn't know, stands for a folder that has
+        // nothing left to keep. Git drops the entry of the missing folder.
+        let gone = gone(&self.waiting.dir).ok_or(PLACE)?;
+        if git(&self.main, &["worktree", "remove", "--", self.waiting.dir.to_str().ok_or(UNREADABLE)?], None, FAILED).is_err() {
+            let _ = fs::rename(&gone, &self.waiting.dir);
+            return Err(PLACE.into());
+        }
+        if let Some(folder) = self.folder.to_str() {
+            crate::chat::checkpoint::forget_folder(&self.main, folder);
+        }
+        Ok(Kept { stash: self.stash.clone(), branch: drop_branch(&self.main, &self.folder, self.alone, merged) })
+    }
+}
+
+/// Gives a folder the name of one whose files the sweep removes: that name.
+pub(crate) fn gone(folder: &Path) -> Option<PathBuf> {
+    let gone = folder.with_file_name(format!("{GONE}{}", crate::consult::receipt().ok()?));
+    fs::rename(folder, &gone).is_ok().then_some(gone)
 }
 
 /// Moves uncommitted files to the stash, and makes sure that they were all
@@ -284,7 +366,7 @@ pub(crate) fn remove(folder: &str, title: &str, lost: &[String], merged: Option<
 fn keep(waiting: &Waiting, main: &Path, title: &str, lost: &[String]) -> Result<String> {
     const FULL: &str = "Git couldn’t put the uncommitted files in its stash. Nothing was deleted. Stop what writes to this folder, then look again.";
     let dir = &waiting.dir;
-    let found = changes(dir)?;
+    let found = changes(dir, &[])?;
     let mut stash = String::new();
     if !found.is_empty() {
         // The stash refuses a file that was only announced to Git.
@@ -295,7 +377,7 @@ fn keep(waiting: &Waiting, main: &Path, title: &str, lost: &[String]) -> Result<
         stash = format!("Moonship workspace \"{title}\"");
         waiting.push(&stash).map_err(|_| FULL)?;
     }
-    if !changes(dir)?.is_empty() || self::lost(dir, main)? != lost {
+    if !changes(dir, &[])?.is_empty() || self::lost(dir, main, &[])? != lost {
         return Err(BUSY.into());
     }
     Ok(stash)
@@ -309,8 +391,8 @@ fn stash(dir: &Path, args: &[&str]) -> std::result::Result<Vec<u8>, &'static str
 
 /// Deletes the branch made along with `folder`, unless it has commits that
 /// are nowhere else or is checked out again. Returns the one that stays.
-fn drop_branch(main: &Path, folder: &Path, merged: Option<&str>) -> String {
-    let Some(name) = branch(main, folder) else { return String::new() };
+fn drop_branch(main: &Path, folder: &Path, usual: bool, merged: Option<&str>) -> String {
+    let Some(name) = branch(main, folder, usual) else { return String::new() };
     let full = format!("refs/heads/{name}");
     let drop = || -> Option<()> {
         let head = git(main, &["rev-parse", "--verify", "--quiet", &full], None, FAILED).ok()?;

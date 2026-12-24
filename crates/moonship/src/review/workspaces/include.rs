@@ -142,7 +142,7 @@ fn copy(from: &File, to: &File, path: &str) -> io::Result<()> {
 /// Check the destination as well. Another branch might track that file
 /// or have dropped its ignore rule. Keep copying after any individual
 /// failure, and report a partial copy without exposing private filenames.
-pub(super) fn setup(main: &str, destination: &str) -> io::Result<()> {
+pub(crate) fn setup(main: &str, destination: &str) -> io::Result<()> {
     let root = Path::new(main);
     let from = document::folder(root)?;
     let selected = selected(root, &from)?;

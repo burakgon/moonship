@@ -1,24 +1,33 @@
 //! CLI presentation of the same host-pinned workspace picker as the App.
+use super::together::{self, Project};
 use crate::json::quoted;
-use crate::review::workspaces::{self, Answer, Call, Checkout, Issue, Launch, Target, slug};
+use crate::review::workspaces::{self, Answer, Call, Checkout, From, Issue, Key, Launch, Target, slug};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::time::Duration;
 
 pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     let folder = super::saved_place(&mut core, id)?;
-    let changed = uncommitted(&folder);
-    let call = Call::saved(id, &folder).with_default();
-    let Answer::Project(project) = workspaces::run(core, false, call).map_err(|issue| issue.message())? else {
+    // A folder without Git has the repositories that stand in it by now.
+    if super::checkout::describe(&folder).is_none() {
+        super::repositories::look_in(&mut core, &folder);
+    }
+    // The starting points of a repository that is asked for by its own id
+    // are that one's alone.
+    let project = Project::of(&mut core, id)?;
+    let several = project.several() && project.row.repositories.iter().all(|one| one.id != id || one.folder == project.row.start);
+    let changed = uncommitted(if several { project.all.repositories.iter().map(|one| one.folder.clone()).collect() } else { vec![folder.clone()] });
+    let told = if several { Some(together::told(&project)?) } else { None };
+    let (id, folder) = told.as_ref().map_or((id, folder.as_str()), |told| (&told.id, &told.folder));
+    let call = Call::saved(id, folder).with_default();
+    let Answer::Project(mut project) = workspaces::run(core, false, call).map_err(|issue| issue.message())? else {
         return Err(super::UPDATE.into());
     };
-    let bases = project.bases.iter().map(|base| {
-        let key = base.key.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        format!(
-            r#"{{"key":"{key}","name":{},"detail":{},"short":{}}}"#,
-            quoted(&base.name), quoted(&base.detail), quoted(&base.short)
-        )
-    }).collect::<Vec<_>>().join(",");
+    let several = told.map(|told| {
+        (project.name, project.destination) = (told.name, told.destination);
+        told.repositories
+    });
+    let bases = project.bases.iter().map(together::base).collect::<Vec<_>>().join(",");
     // Earlier clients reject unfamiliar names in the binary picker.
     // The Projects list can also offer Antigravity for interactive work.
     let agy = crate::directory::ANTIGRAVITY;
@@ -26,21 +35,22 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     let agents = project.agents.iter().map(String::as_str).chain(extra).map(quoted).collect::<Vec<_>>().join(",");
     let changed = changed.recv_timeout(COUNTING).ok().flatten().map(|files| format!(r#","changed":{files}"#)).unwrap_or_default();
     Ok(format!(
-        r#"{{"version":1,"name":{},"destination":{},"bases":[{bases}],"agents":[{agents}]{changed}}}"#,
-        quoted(&project.name), quoted(&project.destination),
+        r#"{{"version":1,"name":{},"destination":{},"bases":[{bases}],"agents":[{agents}]{changed}{}}}"#,
+        quoted(&project.name), quoted(&project.destination), several.unwrap_or_default(),
     ))
 }
 
 /// The longest the branches wait for how many files are not committed.
 const COUNTING: Duration = Duration::from_secs(2);
 
-/// How many files of a project's own folder are not committed: work that
-/// goes in the folder itself has them before it. Counted while the
+/// How many files of a project's own folders are not committed: work that
+/// goes in the folders themselves has them before it. Counted while the
 /// branches are read, and not told where Git takes long over it.
-fn uncommitted(folder: &str) -> mpsc::Receiver<Option<usize>> {
+fn uncommitted(folders: Vec<String>) -> mpsc::Receiver<Option<usize>> {
     let (tx, rx) = mpsc::channel();
-    let folder = folder.to_owned();
-    let _ = std::thread::Builder::new().name("uncommitted".into()).spawn(move || tx.send(crate::review::uncommitted(std::path::Path::new(&folder))));
+    // One after another: the branches are read beside it.
+    let count = move || folders.iter().filter_map(|folder| crate::review::uncommitted(std::path::Path::new(folder))).reduce(|all, one| all + one);
+    let _ = std::thread::Builder::new().name("uncommitted".into()).spawn(move || tx.send(count()));
     rx
 }
 
@@ -89,34 +99,63 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
     Ok(text)
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--repositories ID,ID] [--from ID KEY|HASH]... [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
 #[derive(Default)]
-struct Options<'a> {
-    base: Option<&'a str>,
-    latest: bool,
-    agent: &'a str,
-    task: Option<&'a str>,
-    choice: crate::models::Choice,
+pub(super) struct Options<'a> {
+    /// The branch it starts from, by the key `projects bases` tells, and
+    /// whether at its newest: of several repositories the first one's.
+    pub base: Option<Key>,
+    pub latest: bool,
+    pub agent: &'a str,
+    pub task: Option<&'a str>,
+    pub choice: crate::models::Choice,
     /// The branch's whole name, and a commit to start from (0.31).
-    branch: Option<&'a str>,
-    commit: Option<&'a str>,
+    pub branch: Option<&'a str>,
+    pub commit: Option<&'a str>,
+    /// The repositories that get the branch, by their ids: else the ones
+    /// that are ticked.
+    pub repositories: Option<Vec<&'a str>>,
+    /// What each of these starts from, by its id: a branch at its newest, or
+    /// a commit.
+    pub from: Vec<(&'a str, From<'a>)>,
+}
+
+/// A starting point's key, as `projects bases` tells it.
+fn key(text: &str) -> Result<Key, String> {
+    const CHOOSE: &str = "Choose a starting point from projects bases.";
+    if text.len() != 64 || !text.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(CHOOSE.into());
+    }
+    let mut bytes = [0; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).map_err(|_| CHOOSE)?;
+    }
+    Ok(bytes)
 }
 
 fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     let usage = if create { CREATE } else { SHARE };
     let mut result = Options::default();
-    let (pairs, rest) = args.as_chunks::<2>();
-    for &[flag, value] in pairs {
+    let mut rest = args;
+    while let [flag, value, after @ ..] = rest {
+        let (flag, value) = (*flag, *value);
+        rest = after;
         // No model is something to say: the agent's own choice this time.
         if value.is_empty() && flag != "--model" {
             return Err(usage.into());
         }
         match flag {
             "--base" | "--latest" if create && result.base.is_none() && result.commit.is_none() => {
-                result.base = Some(value);
+                result.base = Some(key(value)?);
                 result.latest = flag == "--latest";
+            }
+            "--repositories" if create && result.repositories.is_none() => result.repositories = Some(value.split(',').collect()),
+            "--from" if create && let [of, after @ ..] = rest && result.from.iter().all(|(id, _)| *id != value) => {
+                rest = after;
+                let commit = (4..=40).contains(&of.len()) && of.bytes().all(|c| c.is_ascii_hexdigit());
+                result.from.push((value, if commit { From::Commit(of) } else { From::Key(key(of)?) }));
             }
             "--branch" if create && result.branch.is_none() => {
                 crate::projects::settings::branch_name_ok(value)?;
@@ -163,9 +202,22 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
 }
 
 pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str]) -> Result<String, String> {
-    let options = options(args, true)?;
+    let mut options = options(args, true)?;
     if (title.is_empty() && options.task.is_none()) || !super::valid_label(title, 512) {
         return Err(Issue::Invalid.message().into());
+    }
+    let project = Project::of(&mut core, id)?;
+    if project.several() {
+        return together::create(core, title, id, &options, &project);
+    }
+    // The one it has is named as any other.
+    for one in options.repositories.iter().flatten().chain(options.from.iter().map(|(id, _)| id)) {
+        project.find(one)?;
+    }
+    match options.from.first() {
+        Some((_, From::Key(key))) if options.base.is_none() && options.commit.is_none() => (options.base, options.latest) = (Some(*key), true),
+        Some((_, From::Commit(hash))) if options.base.is_none() && options.commit.is_none() => options.commit = Some(hash),
+        _ => {}
     }
     let folder = super::saved_place(&mut core, id)?;
     // Copies that would outlast the wait are refused before anything is
@@ -177,14 +229,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
     }
     let call = Call::saved(id, &folder);
     let base = if let Some(key) = options.base {
-        if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Err("Choose a starting point from projects bases.".into());
-        }
-        let mut bytes = [0; 32];
-        for (i, byte) in bytes.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&key[i * 2..i * 2 + 2], 16).map_err(|_| CREATE)?;
-        }
-        bytes
+        key
     } else {
         // None said: the project's usual branch, as every new work starts
         // from it, never what happens to be checked out.
@@ -224,6 +269,28 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
     Err(Issue::Conflict.message().into())
 }
 
+/// One more repository for a piece of work that is there.
+pub(super) fn join(core: UnixStream, row: &str, id: &str, options: &[&str]) -> Result<String, String> {
+    match options {
+        [] => together::join(core, row, id, None),
+        ["--from", from] => together::join(core, row, id, Some(key(from)?)),
+        _ => Err("Use projects join ID REPOSITORY [--from KEY].".into()),
+    }
+}
+
+/// New work an earlier window or phone asks for by the binary picker, which
+/// knows of one repository: where the project of row `id` has several, it is
+/// made in each that is ticked. None where it has one, which the picker
+/// makes itself.
+pub(crate) fn in_each(core: &mut UnixStream, id: &str, title: &str, base: Key, agent: &str) -> Option<Result<u32, Issue>> {
+    let project = Project::of(core, id).ok().filter(Project::several)?;
+    let options = Options { base: Some(base), agent, ..Options::default() };
+    let Ok(stream) = core.try_clone() else { return Some(Err(Issue::Offline)) };
+    // Its answer holds no words, only what kind of trouble it is.
+    let made = together::create(stream, title, id, &options, &project).map_err(|why| if why.contains(" already") { Issue::Conflict } else { Issue::Check });
+    Some(made.and_then(|made| crate::chat::js::J::parse(&made).and_then(|made| made.num("terminal")).map(|terminal| terminal as u32).ok_or(Issue::Check)))
+}
+
 /// The computer that has the folder finds the agent, as for a checkout.
 pub(super) fn share(mut core: UnixStream, id: &str, title: &str, options: &[&str]) -> Result<String, String> {
     let Options { agent, task, choice, .. } = self::options(options, false)?;
@@ -252,7 +319,7 @@ impl First<'_> {
     /// for none said.
     /// A mode, which only a run of a scheduled task gives, goes fourth: no
     /// model there is the profile's own.
-    fn told(&self) -> Vec<&str> {
+    pub fn told(&self) -> Vec<&str> {
         if !self.choice.mode.is_empty() {
             return vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort, &self.choice.mode];
         }

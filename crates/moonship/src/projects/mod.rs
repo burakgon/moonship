@@ -15,6 +15,7 @@ pub(crate) mod host;
 mod names;
 pub(crate) mod pulls;
 mod tail;
+mod together;
 pub(crate) mod watch;
 pub(crate) mod writer;
 mod resuming;
@@ -26,6 +27,7 @@ mod asked;
 pub(crate) mod bring;
 mod cleanup;
 mod cloning;
+mod loose;
 mod making;
 pub(crate) mod order;
 pub(crate) mod ports;
@@ -35,7 +37,7 @@ pub(crate) mod tools;
 pub(crate) mod variables;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot, read_private, temps_now};
-pub(crate) use creation::{First, creation_slot, first_after, open_created};
+pub(crate) use creation::{First, creation_slot, first_after, in_each, open_created};
 pub(crate) use deletion::Facts;
 pub(crate) use making::folder_name;
 pub(crate) use shipping::{CHANGED, TEXT, UNPUSHED, UNSURE};
@@ -127,7 +129,15 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         start a separate workspace using the same files
   bases ID                              list starting branches and installed agents
   create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM] [--task TEXT]
-                                        create a worktree and open its first tab
+                                        create a worktree and open its first tab; in a
+                                        project with several repositories one of each
+                                        that is ticked, all on a branch of one name
+  create ID NAME [--repositories ID,ID] [--from ID KEY]...
+                                        in the project's own and in these instead,
+                                        which are ticked from then on, each from a
+                                        starting point of its own
+  join ID REPOSITORY [--from KEY]       one more repository of the project for a
+                                        workspace that is there, on the same branch
   rename ID NAME                        change the workspace name, keeping folder and branch
   ship ID [--refresh]                   show the next step, optionally checking GitHub
   ship ID --repositories                what waits in each repository of a workspace,
@@ -420,7 +430,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
+        ["with-temps" | "with-tasks" | "with-titles" | "folder" | "place" | "repositories-of" | "repository-add" | "repository-remove" | "repositories-found" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "ports-of" | "ports-in" | "ports-other" | "open-created" | "open-created-with" | "repositories-ticked" | "repository-join" | "creation-slot" | "deletion" | "deleting" | "deleted" | "leaving" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access" | "pull-access" | "publish-access" | "git-access" | "moved" | "list-changed" | "sleep-look" | "sleep-now" | "wake-now" | "woke", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -584,6 +594,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
+    }
+    if !remote && let ["join", row, id, options @ ..] = args {
+        return creation::join(stream, row, id, options);
     }
     if !remote && let ["share", id, name, options @ ..] = args {
         return creation::share(stream, id, name, options);
@@ -878,7 +891,7 @@ fn patience(remote: bool, args: &[&str]) -> Duration {
     Duration::from_secs(match (remote, args) {
         // An agent writes for two and a half minutes at most.
         (true, ["write", ..]) => 180,
-        (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
+        (true, ["create" | "join" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // The other computer waits for its Terminal's opening up to 15.
         (true, ["actions", _, "run", ..] | ["actions", _, _, "run", ..]) => 25,
         // Git can merge, rebase or switch a large tree, and run hooks.

@@ -1,0 +1,763 @@
+//! New work in several repositories of a project at once, through the real
+//! CLI, Core and Git: a worktree of each, made together and taken back
+//! together, one more that joins, and a deletion of all of it.
+use super::deletion::says;
+use super::repositories::{add, asked, id_of, repository, row};
+use super::worktrees::{branch, filled, head, place, private, stands, text, why_not};
+use super::*;
+use std::fs;
+use std::path::Path;
+
+/// A project of `code/web` with `code/server` beside it, which a person
+/// added.
+pub(super) struct Two {
+    pub host: Host,
+    pub web: PathBuf,
+    pub server: PathBuf,
+    /// The id of the project's row, which its own repository goes by.
+    pub row: String,
+    pub other: String,
+}
+
+impl Two {
+    pub fn new() -> Self {
+        let host = Host::new();
+        let (web, server) = (filled(&host, "code/web", "main"), filled(&host, "code/server", "develop"));
+        let row = add(&host, &web);
+        let other = join_in(&host, &web, &server);
+        Self { host, web, server, row, other }
+    }
+
+    pub fn create(&self, name: &str, more: &[&str]) -> String {
+        self.host.ok(&[&["projects", "create", &self.row, name], more].concat())
+    }
+
+    #[track_caller]
+    fn refused(&self, name: &str, more: &[&str]) -> String {
+        why_not(&self.host, &[&["projects", "create", &self.row, name], more].concat())
+    }
+
+    /// The folder of the work called `label`.
+    pub fn place(&self, label: &str) -> PathBuf {
+        place(&self.host, &self.row, label)
+    }
+
+    /// The row of the work whose agents start in `label`'s `web`.
+    fn work(&self, label: &str) -> String {
+        id_of(&self.host.ok(&["projects", "list"]), &self.place(label).join("web"))
+    }
+
+    /// Neither has anything of a work: one worktree and one branch each, and
+    /// no folder.
+    #[track_caller]
+    fn nothing_made(&self, but: &[&str]) {
+        for (folder, own) in [(&self.web, "main"), (&self.server, "develop")] {
+            assert_eq!(says(folder, &["worktree", "list", "--porcelain"]).matches("worktree ").count(), 1, "{}", folder.display());
+            let branches = says(folder, &["branch", "--format=%(refname:short)"]);
+            let left: Vec<&str> = branches.lines().filter(|branch| *branch != own && !but.contains(branch)).collect();
+            assert!(left.is_empty(), "{left:?} in {}", folder.display());
+            assert!(!fs::read_to_string(folder.join(".git/config")).unwrap().contains("moonship"));
+        }
+        let place = self.place("x");
+        let left: Vec<_> = fs::read_dir(place.parent().unwrap()).into_iter().flatten().flatten().map(|entry| entry.file_name()).collect();
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(self.host.ok(&["projects", "list"]).matches(r#""stage":"#).count(), 1);
+    }
+}
+
+/// Puts `folder` into the project at `root` as a person does: its id there.
+fn join_in(host: &Host, root: &Path, folder: &Path) -> String {
+    field(&host.ok(&["projects", "repositories", root.to_str().unwrap(), "add", folder.to_str().unwrap()]), "added").to_owned()
+}
+
+#[test]
+fn a_new_branch_stands_in_each_as_on_the_disk() {
+    let two = Two::new();
+    let answer = two.create("Fix login", &[]);
+    let place = two.place("fix-login");
+    let (web, server) = (place.join("web"), place.join("server"));
+    stands(&web, &two.web, "ms/fix-login", "main");
+    stands(&server, &two.server, "ms/fix-login", "develop");
+    let list = two.host.ok(&["projects", "list"]);
+    let made = row(&list, &web);
+    assert!(made.contains(r#""deletable":true"#) && made.contains(&format!(r#""place":"{}""#, place.display())) && made.contains(r#""name":"Fix login""#), "{made}");
+    assert!(made.contains(r#""terminals":[1]"#), "its Terminal opened there: {made}");
+    let id = id_of(&list, &web);
+    let (_, parts) = made.split_once(r#""repositories":["#).unwrap();
+    let other = field(parts.split_once("},{").unwrap().1, "id").to_owned();
+    assert_eq!(
+        answer,
+        format!(
+            concat!(
+                r#"{{"version":1,"terminal":1,"name":"Fix login","head":"{0}","baseStatus":"local","workspace":"{2}","#,
+                r#""repositories":[{{"id":"{2}","name":"web","head":"{0}","baseStatus":"local"}},{{"id":"{3}","name":"server","head":"{1}","baseStatus":"local"}}]}}"#
+            ),
+            head(&two.web), head(&two.server), id, other,
+        )
+    );
+    assert!(parts.contains(r#""at":"../server""#), "{parts}");
+    // Its id is good for what a workspace's is.
+    fs::write(server.join("new.rs"), "one\n").unwrap();
+    assert!(two.host.ok(&["projects", "ship", &id, "--repositories"]).contains(r#""files":1"#));
+
+    // One inside another, and one beside both a folder further down.
+    let host = Host::new();
+    let (app, engine, tools) = (filled(&host, "code/app", "main"), filled(&host, "code/app/engine", "main"), filled(&host, "code/more/tools", "main"));
+    let row_of = add(&host, &app);
+    join_in(&host, &app, &engine);
+    join_in(&host, &app, &tools);
+    host.ok(&["projects", "create", &row_of, "Fix login"]);
+    let place = self::place(&host, &row_of, "fix-login");
+    stands(&place.join("app"), &app, "ms/fix-login", "main");
+    stands(&place.join("app/engine"), &engine, "ms/fix-login", "main");
+    stands(&place.join("more/tools"), &tools, "ms/fix-login", "main");
+    assert!(row(&host.ok(&["projects", "list"]), &place.join("app")).contains(r#""at":"../more/tools""#));
+}
+
+#[test]
+fn a_work_of_a_folder_without_git_has_what_stands_beside_its_repositories() {
+    let host = Host::new();
+    let (api, web) = (filled(&host, "code/acme/api", "main"), filled(&host, "code/acme/web", "main"));
+    let acme = host.0.join("code/acme");
+    fs::write(acme.join("README.md"), "one\n").unwrap();
+    fs::create_dir(acme.join("docs")).unwrap();
+    fs::write(acme.join("docs/guide.md"), "two\n").unwrap();
+    fs::create_dir(acme.join("assets")).unwrap();
+    fs::File::create(acme.join("assets/film.mov")).unwrap().set_len((200 << 20) + 1).unwrap();
+    let project = add(&host, &acme);
+    let bases = host.ok(&["projects", "bases", &project]);
+    assert!(bases.contains(r#""loose":["README.md","docs"],"large":["assets"]"#), "{bases}");
+    assert!(bases.starts_with(r#"{"version":1,"name":"acme","#), "{bases}");
+    host.ok(&["projects", "create", &project, "Fix login"]);
+    let place = place(&host, &project, "fix-login");
+    stands(&place.join("api"), &api, "ms/fix-login", "main");
+    stands(&place.join("web"), &web, "ms/fix-login", "main");
+    assert_eq!(fs::read_to_string(place.join("docs/guide.md")).unwrap(), "two\n");
+    assert!(!place.join("assets").exists());
+    // Its agents start above them, and a change to a copy stays there.
+    let made = row(&host.ok(&["projects", "list"]), &place);
+    assert!(made.contains(r#""git":false"#) && made.contains(r#""terminals":[1]"#), "{made}");
+    fs::write(place.join("README.md"), "changed\n").unwrap();
+    assert_eq!(fs::read_to_string(acme.join("README.md")).unwrap(), "one\n");
+}
+
+#[test]
+fn repositories_all_over_the_home_folder_stand_beside_each_other_by_their_names() {
+    let host = Host::new();
+    let (web, one, two) = (filled(&host, "web", "main"), filled(&host, "one/server", "main"), filled(&host, "two/server", "main"));
+    let project = add(&host, &web);
+    join_in(&host, &web, &one);
+    join_in(&host, &web, &two);
+    let answer = host.ok(&["projects", "create", &project, "Fix login"]);
+    let place = place(&host, &project, "fix-login");
+    stands(&place.join("web"), &web, "ms/fix-login", "main");
+    stands(&place.join("server"), &one, "ms/fix-login", "main");
+    stands(&place.join("server-2"), &two, "ms/fix-login", "main");
+    assert!(answer.contains(r#""name":"one/server""#) && answer.contains(r#""name":"two/server""#), "{answer}");
+}
+
+#[test]
+fn a_name_that_one_has_is_passed_over_for_all() {
+    let two = Two::new();
+    git(&two.server, &["branch", "ms/fix-login"]);
+    // A name a person wrote is theirs to change.
+    let why = two.refused("Fix login", &[]);
+    assert_eq!(why, "server has a branch ms/fix-login already. Write another name, or untick server.");
+    assert_eq!(two.refused("Other", &["--branch", "MS/Fix-Login"]), why);
+    git(&two.web, &["branch", "topic/deep"]);
+    assert_eq!(two.refused("Other", &["--branch", "topic"]), "web has a branch topic/deep already. Write another name.");
+    git(&two.web, &["branch", "-D", "topic/deep"]);
+    two.nothing_made(&["ms/fix-login"]);
+    // One that Moonship made of a task goes on to the next, in both.
+    two.host.install("bin/codex", "#!/bin/sh\nexec /bin/cat\n");
+    let answer = two.create("", &["--agent", "codex", "--task", "Fix login"]);
+    assert_eq!(field(&answer, "name"), "Fix login 2");
+    let place = two.place("fix-login-2");
+    stands(&place.join("web"), &two.web, "ms/fix-login-2", "main");
+    stands(&place.join("server"), &two.server, "ms/fix-login-2", "develop");
+    assert!(!two.place("fix-login").exists());
+    assert_eq!(says(&two.web, &["branch", "--list", "ms/fix-login"]), "");
+}
+
+#[test]
+fn where_one_cannot_be_made_none_stays() {
+    let two = Two::new();
+    // Git cannot write one file of server's: its object is gone.
+    let object = says(&two.server, &["rev-parse", "HEAD:notes"]);
+    let object = two.server.join(".git/objects").join(&object[..2]).join(&object[2..]);
+    fs::remove_file(&object).unwrap();
+    let why = two.refused("Fix login", &[]);
+    assert!(why.starts_with("server: Git could not make its folder") && why.ends_with(" Nothing was made."), "{why}");
+    two.nothing_made(&[]);
+    // One without a commit takes no part, and says why where it is asked
+    // for by name.
+    let empty = two.host.0.join("code/empty");
+    fs::create_dir(&empty).unwrap();
+    git(&empty, &["init", "--quiet"]);
+    let id = join_in(&two.host, &two.web, &empty);
+    assert_eq!(two.refused("Fix login", &["--repositories", &id]), "empty: Make the first commit there to start branches.");
+    let bases = two.host.ok(&["projects", "bases", &two.row]);
+    assert!(bases.contains(r#""name":"empty","ticked":false,"why":"Make the first commit there to start branches.""#), "{bases}");
+    two.nothing_made(&[]);
+}
+
+#[test]
+fn an_older_create_makes_every_ticked_one() {
+    let two = Two::new();
+    // As a phone of before asks: with the branch it listed, which is the
+    // project's own repository's.
+    let bases = two.host.ok(&["projects", "bases", &two.row]);
+    two.create("From a phone", &["--base", field(&bases, "key")]);
+    let place = two.place("from-a-phone");
+    stands(&place.join("web"), &two.web, "ms/from-a-phone", "main");
+    stands(&place.join("server"), &two.server, "ms/from-a-phone", "develop");
+
+    // And by the binary picker of an earlier window on another computer.
+    let here = Host::new();
+    here.bridge_to(&two.host);
+    let key = bytes_of(field(&bases, "key"));
+    assert_eq!(picked(&here, &two.row, &two.web, "From a window", &key), (2, 2));
+    let place = two.place("from-a-window");
+    stands(&place.join("web"), &two.web, "ms/from-a-window", "main");
+    stands(&place.join("server"), &two.server, "ms/from-a-window", "develop");
+    // The kind of trouble is all that it can be told: the name is taken.
+    assert_eq!(picked(&here, &two.row, &two.web, "From a window", &key), (0, 5));
+}
+
+/// What the binary picker over the Bridge of `here` answers for a new
+/// branch: 2 with its Terminal, or 0 with the number of what went wrong.
+fn picked(here: &Host, row: &str, folder: &Path, title: &str, key: &[u8]) -> (u8, u32) {
+    let mut call = vec![46];
+    let number = |call: &mut Vec<u8>, n: u32| call.extend(n.to_le_bytes());
+    let bytes = |call: &mut Vec<u8>, bytes: &[u8]| {
+        call.extend((bytes.len() as u32).to_le_bytes());
+        call.extend(bytes);
+    };
+    number(&mut call, 0);
+    bytes(&mut call, &sha256(text(folder)));
+    number(&mut call, 5);
+    for word in [row, "", title] {
+        bytes(&mut call, word.as_bytes());
+    }
+    number(&mut call, 2);
+    bytes(&mut call, key);
+    bytes(&mut call, title.to_lowercase().replace(' ', "-").as_bytes());
+    bytes(&mut call, b"");
+    let mut client = here.frame(&call);
+    client.0.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+    let reply = client.read();
+    (reply[0], u32::from_le_bytes(reply[1..5].try_into().unwrap()))
+}
+
+fn bytes_of(hex: &str) -> Vec<u8> {
+    (0..32).map(|n| u8::from_str_radix(&hex[n * 2..n * 2 + 2], 16).unwrap()).collect()
+}
+
+fn sha256(text: &str) -> Vec<u8> {
+    let tool = if cfg!(target_os = "macos") { ("/usr/bin/shasum", vec!["-a", "256"]) } else { ("/usr/bin/sha256sum", vec![]) };
+    let mut child = Command::new(tool.0).args(tool.1).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), text.as_bytes()).unwrap();
+    bytes_of(&String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap())
+}
+
+/// The starting point a repository's entry of `projects bases` tells under
+/// `which`: its key.
+#[track_caller]
+fn starts<'a>(bases: &'a str, id: &str, which: &str) -> &'a str {
+    let (_, repositories) = bases.split_once(r#""repositories":["#).unwrap_or_else(|| panic!("{bases}"));
+    let (_, one) = repositories.split_once(&format!(r#"{{"id":"{id}""#)).unwrap_or_else(|| panic!("no {id} in {bases}"));
+    field(one.split_once(&format!(r#""{which}":{{"#)).unwrap().1, "key")
+}
+
+/// Whether the repository is ticked for the next new branch.
+fn ticked(host: &Host, row: &str, id: &str) -> bool {
+    let bases = host.ok(&["projects", "bases", row]);
+    let (_, repositories) = bases.split_once(r#""repositories":["#).unwrap();
+    repositories.split_once(&format!(r#"{{"id":"{id}""#)).unwrap().1.split_once(r#""ticked":"#).unwrap().1.starts_with("true")
+}
+
+#[test]
+fn the_next_new_branch_is_made_in_the_ones_the_last_was() {
+    let two = Two::new();
+    assert!(ticked(&two.host, &two.row, &two.other));
+    // In the project's own alone, still in a folder that has room for the
+    // other.
+    let answer = two.create("Only web", &["--repositories", &two.row]);
+    let place = two.place("only-web");
+    stands(&place.join("web"), &two.web, "ms/only-web", "main");
+    assert!(!place.join("server").exists() && !answer.contains(r#""name":"server""#), "{answer}");
+    assert!(!ticked(&two.host, &two.row, &two.other));
+    two.create("Again", &[]);
+    assert!(two.place("again").join("web").exists() && !two.place("again").join("server").exists());
+    // The project's own always takes part, whoever is named.
+    two.create("Both", &["--repositories", &two.other]);
+    assert!(two.place("both").join("web").exists() && two.place("both").join("server").exists());
+    assert!(ticked(&two.host, &two.row, &two.other));
+    // From a piece of work it is made in those that one has.
+    let (only, both) = (two.work("only-web"), two.work("both"));
+    two.host.ok(&["projects", "create", &only, "From web"]);
+    assert!(two.place("from-web").join("web").exists() && !two.place("from-web").join("server").exists());
+    two.host.ok(&["projects", "create", &both, "From both"]);
+    assert!(two.place("from-both").join("server").exists());
+    assert!(ticked(&two.host, &two.row, &two.other), "nobody said in which");
+    assert_eq!(two.refused("Other", &["--repositories", &"ab".repeat(16)]), "This repository is not in the project any more. Refresh Projects.");
+}
+
+#[test]
+fn each_repository_starts_where_it_is_said_to() {
+    let two = Two::new();
+    let release = head(&two.server);
+    git(&two.server, &["branch", "release"]);
+    git(&two.server, &["commit", "--quiet", "--allow-empty", "-m", "Later"]);
+    // Its own list has every branch of it.
+    let all = two.host.ok(&["projects", "bases", &two.other]);
+    let (before, _) = all.split_once(r#","name":"release""#).unwrap();
+    let key = field(&before[before.rfind('{').unwrap()..], "key").to_owned();
+    let answer = two.create("Fix login", &["--from", &two.other, &key]);
+    let place = two.place("fix-login");
+    let (web, server) = (place.join("web"), place.join("server"));
+    stands(&web, &two.web, "ms/fix-login", "main");
+    assert_eq!(head(&server), release);
+    assert_eq!(says(&two.server, &["config", "--local", "--get", "branch.ms/fix-login.moonshipBase"]), "release");
+    assert!(answer.contains(&format!(r#""name":"server","head":"{release}""#)), "{answer}");
+
+    // On from there: each from the branch of the piece of work, whether a
+    // window says so for each or one of before for the first alone.
+    let work = two.work("fix-login");
+    for folder in [&web, &server] {
+        git(folder, &["commit", "--quiet", "--allow-empty", "-m", "Work"]);
+    }
+    let bases = two.host.ok(&["projects", "bases", &work]);
+    let other = field(row(&two.host.ok(&["projects", "list"]), &web).split_once("},{").unwrap().1, "id").to_owned();
+    assert_eq!(field(&bases, "key"), starts(&bases, &two.row, "here"));
+    let (first, second) = (starts(&bases, &two.row, "here"), starts(&bases, &two.other, "here"));
+    two.host.ok(&["projects", "create", &work, "On top", "--base", first, "--from", &other, second]);
+    two.host.ok(&["projects", "create", &work, "On top too", "--base", first]);
+    for label in ["on-top", "on-top-too"] {
+        for (name, from, source) in [("web", &web, &two.web), ("server", &server, &two.server)] {
+            assert_eq!(head(&two.place(label).join(name)), head(from), "{name} of {label}");
+            assert_eq!(says(source, &["config", "--local", "--get", &format!("branch.ms/{label}.moonshipBase")]), "ms/fix-login");
+        }
+    }
+    // At a commit of the first, as a conversation goes on from one of its
+    // turns: the others from where they are in that work, and all of them to
+    // go back to their usual branch.
+    let earlier = says(&web, &["rev-parse", "HEAD~1"]);
+    two.host.ok(&["projects", "create", &work, "A turn", "--commit", &earlier]);
+    let turn = two.place("a-turn");
+    assert_eq!((head(&turn.join("web")), head(&turn.join("server"))), (earlier, head(&server)));
+    two.create("At a commit", &["--from", &two.other, &release]);
+    assert_eq!((head(&two.place("at-a-commit").join("web")), head(&two.place("at-a-commit").join("server"))), (head(&two.web), release));
+    for (source, label, base) in [(&two.web, "a-turn", "main"), (&two.web, "at-a-commit", "main"), (&two.server, "at-a-commit", "develop")] {
+        assert_eq!(says(source, &["config", "--local", "--get", &format!("branch.ms/{label}.moonshipBase")]), base);
+    }
+    assert_eq!(two.refused("No such", &["--from", &two.other, "abcdef0123"]), "server: No commit abcdef0123 in this repository. Fetch it first, or check the hash.");
+    // One that gets no branch starts nowhere.
+    let why = two.refused("Third", &["--repositories", &two.row, "--from", &two.other, &key]);
+    assert_eq!(why, "server gets no branch here. Name it in --repositories too.");
+}
+
+#[test]
+fn one_more_repository_joins_a_work_that_is_there() {
+    let two = Two::new();
+    two.create("Only web", &["--repositories", &two.row]);
+    let (place, work) = (two.place("only-web"), two.work("only-web"));
+    let server = place.join("server");
+    let join = |row: &str, more: &[&str]| [&["projects", "join", row, &two.other], more].concat().into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let refused = |row: &str| {
+        let args = join(row, &[]);
+        why_not(&two.host, &args.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    assert_eq!(refused(&two.row), "Only a workspace on a branch of its own takes another repository.");
+    git(&two.server, &["branch", "ms/only-web"]);
+    assert_eq!(refused(&work), "server has a branch ms/only-web already. Rename or delete it there first.");
+    git(&two.server, &["branch", "-D", "ms/only-web"]);
+    // Every agent of the work gets the folder: only a person says so.
+    let said = super::repositories::in_a_terminal(&two.host, &two.web, &format!("'{}' projects join {work} {}", env!("CARGO_BIN_EXE_moonship"), two.other));
+    assert!(said.contains("only a person can give a workspace another repository") || said.contains("give a workspace another repository"), "{said}");
+    assert!(!server.exists());
+
+    // Its setup runs in a tab of its own there, and nowhere else.
+    fs::write(two.server.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    two.host.install("bin/pnpm", "#!/bin/sh\npwd -P >> \"$HOME/setup-ran\"\n");
+    two.host.ok(&["projects", "setup", text(&two.server), "--on"]);
+    let answer = two.host.ok(&["projects", "join", &work, &two.other]);
+    stands(&server, &two.server, "ms/only-web", "develop");
+    let list = two.host.ok(&["projects", "list"]);
+    let made = row(&list, &place.join("web"));
+    let id = field(made.split_once("},{").unwrap().1, "id");
+    assert_eq!(
+        answer,
+        format!(
+            r#"{{"version":1,"id":"{id}","name":"server","folder":"{}","branch":"ms/only-web","head":"{}","baseStatus":"local","terminal":3}}"#,
+            server.display(), head(&two.server),
+        )
+    );
+    assert!(made.contains(r#""terminals":[1,3]"#), "{made}");
+    until(|| fs::read_to_string(two.host.0.join("setup-ran")).is_ok_and(|ran| ran.trim_end() == text(&server)));
+    assert_eq!(refused(&work), "server is in this workspace already.");
+}
+
+/// A work of a project of one repository is a worktree by itself. What joins
+/// it stands beside it, and goes with it.
+#[test]
+fn a_repository_joins_a_work_of_before_beside_it() {
+    let host = Host::new();
+    let (web, server) = (filled(&host, "code/web", "main"), filled(&host, "code/server", "develop"));
+    let project = add(&host, &web);
+    host.ok(&["projects", "create", &project, "Fix login"]);
+    let first = place(&host, &project, "fix-login");
+    stands(&first, &web, "ms/fix-login", "main");
+    assert!(!host.0.join("state/restore.projects.repositories").exists(), "nothing new is kept for one");
+    let other = join_in(&host, &web, &server);
+    let work = id_of(&host.ok(&["projects", "list"]), &first);
+    host.ok(&["projects", "join", &work, &other]);
+    let second = first.with_file_name("fix-login-server");
+    stands(&second, &server, "ms/fix-login", "develop");
+    let made = row(&host.ok(&["projects", "list"]), &first);
+    assert!(made.contains(r#""at":"../fix-login-server""#) && made.contains(r#""deletable":true"#), "{made}");
+    for folder in [&first, &second] {
+        fs::write(folder.join("draft"), "half\n").unwrap();
+    }
+    let seen = host.ok(&["projects", "delete", &work]);
+    assert!(seen.contains(r#""uncommitted":2,"#) && seen.contains(r#""loose":[]"#), "{seen}");
+    host.ok(&["projects", "delete", &work, field(&seen, "key")]);
+    assert!(!first.exists() && !second.exists());
+    assert_eq!((stashed(&web), stashed(&server)), (vec!["draft".to_owned()], vec!["draft".to_owned()]));
+    until(|| fs::read_dir(first.parent().unwrap()).unwrap().next().is_none());
+}
+
+/// What a stand-in installer and a stand-in agent say of where they ran.
+const PNPM: &str = "#!/bin/sh\necho \"$(pwd -P) root=$MOONSHIP_PROJECT_ROOT name=$MOONSHIP_WORKSPACE_NAME\" >> \"$HOME/setup-ran\"\n";
+const AGENT: &str = "#!/bin/sh\necho \"$(pwd -P) setup=$(cat \"$HOME/setup-ran\" 2>/dev/null | wc -l | tr -d ' ')\" > \"$HOME/agent-started\"\nexec /bin/cat\n";
+
+#[test]
+fn the_setup_of_a_second_repository_runs_in_its_folder_before_the_agent_starts_in_the_first() {
+    let two = Two::new();
+    fs::write(two.server.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    two.host.install("bin/pnpm", PNPM);
+    two.host.install("bin/codex", AGENT);
+    two.host.ok(&["projects", "setup", text(&two.server), "--on"]);
+    two.create("Fix login", &["--agent", "codex", "--task", "Go"]);
+    until(|| two.host.0.join("agent-started").exists());
+    let place = two.place("fix-login");
+    let ran = fs::read_to_string(two.host.0.join("setup-ran")).unwrap();
+    assert_eq!(ran.trim_end(), format!("{} root={} name=Fix login", place.join("server").display(), two.server.display()));
+    let started = fs::read_to_string(two.host.0.join("agent-started")).unwrap();
+    assert_eq!(started.trim_end(), format!("{} setup=1", place.join("web").display()));
+}
+
+/// What the stash of the repository at `folder` holds, by name.
+fn stashed(folder: &Path) -> Vec<String> {
+    if says(folder, &["stash", "list"]).is_empty() {
+        return Vec::new();
+    }
+    let mut names: Vec<String> = says(folder, &["stash", "show", "--include-untracked", "--name-only", "--format="]).lines().map(str::to_owned).collect();
+    names.sort();
+    names
+}
+
+/// The Core keeps folders by which a deletion goes later. It looks at each
+/// by itself: whoever speaks to it as its worker does may say anything.
+#[test]
+fn a_work_is_kept_only_where_its_folders_are_what_is_said_of_them() {
+    const UNCHECKED: &str = "Moonship could not check the new folders.";
+    let two = Two::new();
+    let host = &two.host;
+    let (place, link, elsewhere) = (two.place("by-hand"), two.place("a-link"), host.0.join("elsewhere"));
+    let (web, server, plain) = (place.join("web"), place.join("server"), place.join("plain"));
+    fs::create_dir_all(&plain).unwrap();
+    std::os::unix::fs::symlink(&place, &link).unwrap();
+    for (source, branch, folder) in [(&two.web, "ms/by-hand", &web), (&two.server, "ms/by-hand", &server), (&two.server, "elsewhere", &elsewhere)] {
+        git(source, &["worktree", "add", "--quiet", "-b", branch, text(folder)]);
+    }
+    let kept = || (host.ok(&["projects", "list"]), fs::read(host.0.join("state/restore.projects.repositories")).unwrap());
+    let ask = |start: &Path, place: &Path, id: &str, folder: &Path| asked(host, &["open-created-with", &two.row, text(start), text(place), "1", id, text(folder), "", "", "By hand"]);
+    let before = kept();
+    for (start, at, folder) in [
+        // No worktree, one of another repository, one that is elsewhere, and
+        // the repository itself.
+        (&web, &place, &plain), (&web, &place, &web), (&web, &place, &elsewhere), (&web, &place, &two.server),
+        // An agent starts in the project's own, in the folder of the work.
+        (&server, &place, &server), (&plain, &place, &server), (&place, &place, &server), (&two.web, &place, &server),
+        // Not where Moonship makes any, and never by way of a link.
+        (&two.web, &two.web.parent().unwrap().to_path_buf(), &two.server), (&link.join("web"), &link, &link.join("server")),
+    ] {
+        assert_eq!(ask(start, at, &two.other, folder), Err(UNCHECKED.into()), "{} {} {}", start.display(), at.display(), folder.display());
+    }
+    assert_eq!(ask(&web, &place, &"ab".repeat(16), &server), Err("This repository is not in the project any more. Refresh Projects.".into()));
+    assert_eq!(ask(&web, &place, &two.row, &server), Err("This repository is not in the project any more. Refresh Projects.".into()));
+    assert_eq!(kept(), before);
+
+    // As they are; and then no other work has any of it.
+    let told = ask(&web, &place, &two.other, &server).unwrap();
+    let work = told.split('\n').nth(1).unwrap().to_owned();
+    assert!(ask(&web, &place, &two.other, &server).is_err());
+    two.create("Another", &["--repositories", &two.row]);
+    let another = two.work("another");
+    let before = kept();
+    let join = |row: &str, folder: &Path| asked(host, &["repository-join", row, &two.other, text(folder)]);
+    for folder in [&server, &elsewhere, &two.server, &two.place("another"), &two.place("another").join("web")] {
+        assert_eq!(join(&another, folder), Err(UNCHECKED.into()), "{}", folder.display());
+    }
+    assert_eq!(join(&work, &server), Err("server is in this workspace already.".into()));
+    assert_eq!(join(&two.row, &elsewhere), Err("Only a workspace on a branch of its own takes another repository.".into()));
+    // A worktree a person made is none that Moonship deletes with others.
+    let theirs = host.0.join("theirs");
+    git(&two.web, &["worktree", "add", "--quiet", "-b", "theirs", text(&theirs)]);
+    let row = add(host, &theirs);
+    let before_theirs = kept();
+    assert_eq!(join(&row, &elsewhere), Err("Only a workspace on a branch of its own takes another repository.".into()));
+    assert_eq!(kept(), before_theirs);
+    assert_eq!(before.1, before_theirs.1);
+}
+
+/// The answers of this computer as any other's: `/home/dev`, and ids, keys
+/// and commits counted as they come.
+#[derive(Default)]
+struct AnyOther(std::collections::BTreeMap<String, usize>);
+
+impl AnyOther {
+    fn says(&mut self, host: &Host, answer: &str) -> String {
+        let answer = answer.replace(host.0.to_str().unwrap(), "/home/dev");
+        let mut parts: Vec<String> = answer.split('"').map(str::to_owned).collect();
+        for at in 0..parts.len() {
+            let long = parts[at].len();
+            if matches!(long, 32 | 40 | 64) && parts[at].bytes().all(|b| b.is_ascii_hexdigit()) {
+                let next = self.0.keys().filter(|known| known.len() == long).count() + 1;
+                parts[at] = format!("{:0long$}", self.0.entry(parts[at].clone()).or_insert(next));
+            } else if at > 1 && parts[at - 2] == "short" {
+                parts[at] = "0".repeat(long);
+            }
+        }
+        let mut answer = parts.join("\"");
+        // The folder of a project's works has eight digits of where that is.
+        let digits = |name: &str| answer.split_once(&format!("Moonship Workspaces/{name}-")).map(|(_, rest)| format!("{name}-{}", &rest[..8]));
+        for (name, whole) in ["web", "acme"].map(|name| (name, digits(name))) {
+            answer = whole.map_or(answer.clone(), |whole| answer.replace(&whole, &format!("{name}-0000")));
+        }
+        let (before, agents) = answer.split_once(r#""agents":["#).unwrap_or((&answer, ""));
+        if agents.is_empty() { answer } else { format!(r#"{before}"agents":[{}"#, &agents[agents.find(']').unwrap()..]) }
+    }
+}
+
+/// The window's and the phones' tests read these answers from one file:
+/// this computer gives them to the byte.
+#[test]
+fn work_in_several_is_told_as_the_other_tests_have_it() {
+    let mut told = Vec::new();
+    let (two, mut any) = (Two::new(), AnyOther::default());
+    let host = &two.host;
+    // Something half done is checked out in the one, the other goes its own
+    // way, and a third has no commit yet.
+    git(&two.web, &["switch", "--quiet", "-c", "half-done"]);
+    git(&two.server, &["commit", "--quiet", "--allow-empty", "-m", "Limits"]);
+    let notes = repository(host, "code/notes", "main");
+    git(&notes, &["update-ref", "-d", "HEAD"]);
+    let third = join_in(host, &two.web, &notes);
+    let mut say = |which: &str, answer: &str| told.push(format!("\"{which}\": {}", any.says(host, answer)));
+    say("bases", &host.ok(&["projects", "bases", &two.row]));
+    say("created", &two.create("Fix login", &[]));
+    git(&notes, &["commit", "--quiet", "--allow-empty", "-m", "First"]);
+    let work = two.work("fix-login");
+    say("joined", &host.ok(&["projects", "join", &work, &third]));
+    let place = two.place("fix-login");
+    git(&place.join("web"), &["commit", "--quiet", "--allow-empty", "-m", "Work"]);
+    fs::write(place.join("server/draft"), "half\n").unwrap();
+    fs::write(place.join("server/.env.local"), "KEY=1\n").unwrap();
+    fs::write(place.join("notes.md"), "Ask about the limits\n").unwrap();
+    let seen = host.ok(&["projects", "delete", &work]);
+    say("deletion", &seen);
+    say("deleted", &host.ok(&["projects", "delete", &work, field(&seen, "key")]));
+
+    // A folder without Git, with what stands beside the two in it.
+    let (host, mut any) = (Host::new(), AnyOther::default());
+    let acme = host.0.join("acme");
+    for name in ["api", "web"] {
+        let folder = filled(&host, &format!("acme/{name}"), "main");
+        git(&folder, &["commit", "--quiet", "--allow-empty", "-m", name]);
+    }
+    fs::create_dir(acme.join("docs")).unwrap();
+    fs::write(acme.join("docs/limits.md"), "Ten a second\n").unwrap();
+    fs::write(acme.join("README.md"), "Both of them\n").unwrap();
+    fs::File::create(acme.join("recording.mov")).unwrap().set_len(300 << 20).unwrap();
+    let row = add(&host, &acme);
+    let mut say = |which: &str, answer: &str| told.push(format!("\"{which}\": {}", any.says(&host, answer)));
+    say("bases in a folder", &host.ok(&["projects", "bases", &row]));
+    say("created in a folder", &host.ok(&["projects", "create", &row, "Fix login"]));
+
+    let (_, works) = include_str!("../repositories/told.json").split_once("\"works\": {\n").unwrap_or_default();
+    let told = told.join(",\n");
+    assert!(told == works.split_once("\n  }").unwrap_or_default().0, "this computer tells it so:\n{told}\n");
+}
+
+#[test]
+fn what_is_lost_is_told_by_repository() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let (web, server) = (place.join("web"), place.join("server"));
+    // Ignored files in both, one made beside them, and in server a commit
+    // that is nowhere else and three files that are in none.
+    fs::write(web.join("notes.db"), "rows\n").unwrap();
+    fs::write(server.join(".env.local"), "KEY=1\n").unwrap();
+    fs::write(place.join("notes.md"), "mine\n").unwrap();
+    fs::write(server.join("idea"), "one\n").unwrap();
+    git(&server, &["add", "idea"]);
+    git(&server, &["commit", "--quiet", "-m", "Idea"]);
+    for name in ["a", "b", "c"] {
+        fs::write(server.join(name), "draft\n").unwrap();
+    }
+    let list = two.host.ok(&["projects", "list"]);
+    let other = field(self::row(&list, &web).split_once(r#"},{"#).unwrap().1, "id").to_owned();
+    let seen = two.host.ok(&["projects", "delete", &row]);
+    assert_eq!(
+        seen.replace(field(&seen, "key"), "KEY"),
+        format!(
+            concat!(
+                r#"{{"version":1,"key":"KEY","workspace":"{0}","name":"Fix login","folder":"deleted","terminals":[1],"#,
+                r#""uncommitted":3,"branch":"ms/fix-login","commits":1,"lost":["web/notes.db","server/.env.local","notes.md"],"more":0,"#,
+                r#""repositories":[{{"id":"{0}","name":"web","folder":"{2}","uncommitted":0,"branch":"ms/fix-login","commits":0,"lost":["notes.db"],"more":0}},"#,
+                r#"{{"id":"{1}","name":"server","folder":"{3}","uncommitted":3,"branch":"ms/fix-login","commits":1,"lost":[".env.local"],"more":0}}],"#,
+                r#""loose":["notes.md"]}}"#
+            ),
+            row, other, web.display(), server.display(),
+        )
+    );
+    // What came since is looked at again: here, one more beside them.
+    fs::write(place.join("later.md"), "mine\n").unwrap();
+    assert_eq!(why_not(&two.host, &["projects", "delete", &row, field(&seen, "key")]), "This workspace changed. Look again at what would be deleted.");
+    fs::remove_file(place.join("later.md")).unwrap();
+
+    let answer = two.host.ok(&["projects", "delete", &row, field(&seen, "key")]);
+    assert_eq!(
+        answer,
+        format!(
+            concat!(
+                r#"{{"version":1,"deleted":true,"stash":"Moonship workspace \"Fix login\"","branch":"ms/fix-login","#,
+                r#""repositories":[{{"id":"{}","name":"web","stash":"","branch":""}},"#,
+                r#"{{"id":"{}","name":"server","stash":"Moonship workspace \"Fix login\"","branch":"ms/fix-login"}}]}}"#
+            ),
+            row, other,
+        )
+    );
+    // Each kept in its own repository, and nothing else is left.
+    assert_eq!((stashed(&two.web), stashed(&two.server)), (vec![], vec!["a".to_owned(), "b".into(), "c".into()]));
+    assert_eq!(says(&two.server, &["log", "-1", "--format=%s", "ms/fix-login"]), "Idea");
+    until(|| fs::read_dir(place.parent().unwrap()).unwrap().next().is_none());
+    git(&two.server, &["branch", "-D", "ms/fix-login"]);
+    two.nothing_made(&[]);
+}
+
+#[test]
+fn a_deletion_plans_all_before_it_removes_one() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let (web, server) = (place.join("web"), place.join("server"));
+    fs::write(web.join("draft"), "half\n").unwrap();
+    let refused = |why: &str| {
+        assert_eq!(why_not(&two.host, &["projects", "delete", &row]), why);
+        assert_eq!(fs::read_to_string(web.join("draft")).unwrap(), "half\n");
+        assert!(server.join("notes").exists() && stashed(&two.web).is_empty());
+    };
+    let merge = private(&server).join("MERGE_HEAD");
+    fs::write(&merge, format!("{}\n", head(&server))).unwrap();
+    refused("server: Finish or abort the merge or rebase in this workspace first.");
+    fs::remove_file(merge).unwrap();
+    // A repository that somebody made beside them is theirs.
+    let lib = place.join("tools/lib");
+    fs::create_dir_all(&lib).unwrap();
+    git(&lib, &["init", "--quiet"]);
+    refused("There is another Git repository in tools/lib. Move it out first.");
+    fs::remove_dir_all(place.join("tools")).unwrap();
+    // Nor does it go while another row uses one of its folders.
+    two.host.ok(&["projects", "share", &row, "Reading"]);
+    refused("“Reading” uses this folder too. Delete it first.");
+}
+
+#[test]
+fn a_deletion_that_stops_halfway_keeps_its_row() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let (web, server) = (place.join("web"), place.join("server"));
+    for folder in [&web, &server] {
+        fs::write(folder.join("draft"), "half\n").unwrap();
+    }
+    // Another Git holds the project's own, which goes last: the first one is
+    // in its place again, with what it had.
+    let lock = private(&web).join("index.lock");
+    fs::write(&lock, "").unwrap();
+    let seen = two.host.ok(&["projects", "delete", &row]);
+    let why = why_not(&two.host, &["projects", "delete", &row, field(&seen, "key")]);
+    assert!(why.starts_with("web: Git couldn’t put the uncommitted files in its stash."), "{why}");
+    let whole = || {
+        for folder in [&web, &server] {
+            assert_eq!(fs::read_to_string(folder.join("draft")).unwrap(), "half\n", "{}", folder.display());
+            assert_eq!(branch(folder), "ms/fix-login");
+        }
+        let beside: Vec<_> = fs::read_dir(place.parent().unwrap()).unwrap().flatten().map(|entry| entry.file_name()).collect();
+        assert_eq!(beside, ["fix-login"]);
+        assert!(two.host.ok(&["projects", "list"]).contains(&row));
+    };
+    whole();
+    fs::remove_file(&lock).unwrap();
+
+    // One that a killed Moonship had set aside is back at the next look.
+    let sign: String = sha256("server")[..4].iter().map(|b| format!("{b:02x}")).collect();
+    let aside = place.with_file_name(format!(".deleting-fix-login.{sign}.{}", "ab".repeat(16)));
+    git(&two.server, &["worktree", "move", text(&server), text(&aside)]);
+    two.host.ok(&["projects", "delete", &row]);
+    whole();
+
+    // One that is gone, as a person removed it, holds up nothing.
+    git(&two.server, &["worktree", "remove", "--force", text(&server)]);
+    let seen = two.host.ok(&["projects", "delete", &row]);
+    assert!(seen.contains(r#""uncommitted":1"#) && !seen.contains(r#""name":"server""#), "{seen}");
+    two.host.ok(&["projects", "delete", &row, field(&seen, "key")]);
+    assert!(!place.exists());
+    assert!(!two.host.ok(&["projects", "list"]).contains(&row));
+}
+
+/// What Git says of the inner one in the outer one's folder differs: it is
+/// one it does not know, one it ignores, or a link it keeps.
+#[test]
+fn one_inside_another_is_deleted_by_itself_and_never_as_a_file_of_that() {
+    for how in ["unknown", "ignored", "linked"] {
+        let host = Host::new();
+        let (app, engine) = (filled(&host, "code/app", "main"), filled(&host, "code/app/engine", "main"));
+        match how {
+            "ignored" => {
+                fs::write(app.join(".gitignore"), "/engine/\n*.db\n").unwrap();
+                git(&app, &["commit", "--quiet", "--all", "-m", "Ignore"]);
+            }
+            "linked" => {
+                git(&app, &["-c", "advice.addEmbeddedRepo=false", "add", "engine"]);
+                git(&app, &["commit", "--quiet", "-m", "Link"]);
+            }
+            _ => {}
+        }
+        let project = add(&host, &app);
+        join_in(&host, &app, &engine);
+        host.ok(&["projects", "create", &project, "Fix login"]);
+        let place = place(&host, &project, "fix-login");
+        let (outer, inner) = (place.join("app"), place.join("app/engine"));
+        stands(&inner, &engine, "ms/fix-login", "main");
+        assert_eq!(branch(&outer), "ms/fix-login");
+        let row = id_of(&host.ok(&["projects", "list"]), &outer);
+        for (folder, name) in [(&outer, "of-app"), (&inner, "of-engine")] {
+            fs::write(folder.join(name), "draft\n").unwrap();
+            fs::write(folder.join("rows.db"), name).unwrap();
+        }
+        let seen = host.ok(&["projects", "delete", &row]);
+        assert!(seen.contains(r#""uncommitted":2,"#) && seen.contains(r#""lost":["app/rows.db","engine/rows.db"]"#), "{how}: {seen}");
+        host.ok(&["projects", "delete", &row, field(&seen, "key")]);
+        assert_eq!((stashed(&app), stashed(&engine)), (vec!["of-app".to_owned()], vec!["of-engine".to_owned()]), "{how}");
+        assert!(!place.exists(), "{how}");
+        for folder in [&app, &engine] {
+            assert_eq!(says(folder, &["branch", "--format=%(refname:short)"]), "main", "{how}");
+        }
+        until(|| fs::read_dir(place.parent().unwrap()).unwrap().next().is_none());
+    }
+}

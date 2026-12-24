@@ -1318,7 +1318,9 @@ impl Catalog {
         if !path_ok(folder) || !title.is_empty() && !super::valid_title(title) {
             return Err(DIRECTORY.into());
         }
-        if self.data.workspaces.iter().any(|w| w.folder == folder) {
+        // A piece of work in several repositories has its folder around the
+        // one its row starts in.
+        if self.data.workspaces.iter().any(|w| Path::new(&w.folder).starts_with(folder)) {
             return Ok(false);
         }
         // The encoded count has fixed width, as does a receipt. Include
@@ -1367,6 +1369,62 @@ impl Catalog {
             return Err(STALE.into());
         }
         self.add(folder, title, false)
+    }
+
+    /// A new piece of work in several repositories: its folder `place`, where
+    /// an agent starts in it, and the worktrees beside that one, each by the
+    /// id of its repository. The ids of the new row and of those. What it has
+    /// is kept before the row is: a row by itself would be a plain folder.
+    pub fn remember_work(&mut self, source: &str, [start, place]: [&str; 2], parts: &[[&str; 2]], title: &str) -> Result<(String, Vec<String>), String> {
+        use crate::review::workspaces::{home, removal, slug};
+        self.saved(source)?;
+        let root = self.repositories.kept().project_of(source, &self.folder(source)?);
+        let path = Path::new(place);
+        let label = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        if !path_ok(place) || path.canonicalize().as_deref().ok() != Some(path)
+            || !home().is_some_and(|home| removal::made(path, &home, &root))
+            || !title.is_empty() && (!super::valid_title(title) || slug(title) != label)
+            || self.data.workspaces.iter().any(|w| Path::new(&w.folder).starts_with(path))
+        {
+            return Err(super::repositories::UNCHECKED.into());
+        }
+        let id = crate::consult::receipt().map_err(|_| STORAGE)?;
+        let parts = self.repositories.lay(&id, &root, [start, place], parts)?;
+        if let Err(why) = self.put(id.clone(), start, title, false) {
+            self.repositories.follow(&self.data.places());
+            return Err(why);
+        }
+        Ok((id, parts))
+    }
+
+    /// One more repository for a piece of work that is there: `id` is that
+    /// of the project's, `folder` its new worktree.
+    pub fn join(&mut self, row: &str, id: &str, folder: &str) -> Result<String, String> {
+        self.saved(row)?;
+        let at = self.folder(row)?;
+        if self.data.workspaces.iter().any(|w| Path::new(&w.folder).starts_with(folder)) {
+            return Err(super::repositories::UNCHECKED.into());
+        }
+        // What shares the folder is of the work of the one that has it.
+        let own = self.data.workspaces.iter().filter(|w| w.folder == at).min_by_key(|w| w.additional).map_or(row, |w| &w.id);
+        let row = self.repositories.kept().work_row(&at).unwrap_or(own).to_owned();
+        let root = self.repositories.kept().project_of(&row, &at);
+        // Never beside a worktree a person made: a deletion would take that
+        // one as Moonship's own.
+        let made = |home: std::path::PathBuf| crate::review::workspaces::removal::made(Path::new(&at), &home, &root);
+        if self.repositories.kept().work_row(&at).is_none() && !crate::review::workspaces::home().is_some_and(made) {
+            return Err(super::repositories::ALONE.into());
+        }
+        let id = self.repositories.join(&row, &at, &root, [id, folder])?;
+        self.changed();
+        Ok(id)
+    }
+
+    /// The repositories the next new branch of the project at `root` is made
+    /// in.
+    pub fn tick(&mut self, root: &str, ids: &[&str]) -> Result<(), String> {
+        self.project(root)?;
+        self.repositories.tick(root, ids)
     }
 
     fn insert(&mut self, folder: &str) -> Result<String, String> {
@@ -1497,17 +1555,23 @@ impl Catalog {
 
     fn add(&mut self, folder: &str, title: &str, additional: bool) -> Result<String, String> {
         let id = crate::consult::receipt().map_err(|_| STORAGE)?;
+        self.put(id.clone(), folder, title, additional).map(|()| id)
+    }
+
+    fn put(&mut self, id: String, folder: &str, title: &str, additional: bool) -> Result<(), String> {
         let mut data = self.data.clone();
-        data.workspaces.push(Workspace { id: id.clone(), folder: folder.into(), title: title.into(), additional, temp: false });
-        self.save(data)?;
-        Ok(id)
+        data.workspaces.push(Workspace { id, folder: folder.into(), title: title.into(), additional, temp: false });
+        self.save(data)
     }
 
     /// What goes with a workspace.
     pub fn facts(&self, id: &str, terminals: &[u32]) -> Result<super::Facts, String> {
         let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
         self.stands(id)?;
-        let others = self.data.workspaces.iter().filter(|w| w.id != id && Path::new(&w.folder).starts_with(&entry.folder));
+        let kept = self.repositories.kept();
+        // Of a work of several that goes, whatever is in any of its folders.
+        let there = |folder: &str| Path::new(folder).starts_with(&entry.folder) || !entry.additional && kept.work_row(folder) == Some(id);
+        let others = self.data.workspaces.iter().filter(|w| w.id != id && there(&w.folder));
         Ok(super::Facts {
             folder: entry.folder.clone(),
             title: entry.title.clone(),

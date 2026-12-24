@@ -455,6 +455,12 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             launch(&mut core, &c.path, argv, env).map(Answer::Opened)
         }
         Target::New { base, name } => {
+            if !creation.copies_checked && let Some(saved) = &call.saved {
+                let title = if saved.title.is_empty() { &name } else { &saved.title };
+                if let Some(opened) = crate::projects::in_each(&mut core, &saved.id, title, base, &plan.agent) {
+                    return opened.map(Answer::Opened);
+                }
+            }
             // Copies too large for the wait are refused before anything is
             // made, from a phone of an older kind too. Its answer holds no
             // words, only what kind of trouble it is: the project's page

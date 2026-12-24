@@ -22,8 +22,10 @@ use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 mod finding;
+mod works;
 pub(crate) use finding::start;
-pub(super) use finding::{LOOK, USAGE, after_saving, answer, beneath, look_in, none_in, of_id, older_there, once};
+pub(super) use works::{ALONE, UNCHECKED};
+pub(super) use finding::{LOOK, USAGE, above_home, after_saving, answer, beneath, look_in, none_in, of_id, older_there, once, update};
 
 const VERSION: u8 = 1;
 /// How many a project has beside its own, and a work.
@@ -43,7 +45,7 @@ pub(super) const FOUND: u32 = 4;
 /// project goes on with one repository.
 pub(crate) const UNREAD: &str = "The list of repositories could not be read. It was left as it is.";
 /// Of an id that is none of the project's repositories.
-const GONE: &str = "This repository is not in the project any more. Refresh Projects.";
+pub(super) const GONE: &str = "This repository is not in the project any more. Refresh Projects.";
 
 /// What is kept of all projects and works that have more than one, or that
 /// Moonship laid out in a folder of their own.
@@ -675,6 +677,13 @@ pub(crate) fn root_of(folder: &str) -> Option<String> {
     let (root, _) = describe(folder)?;
     let above = kept.around(&root).filter(|_| !super::catalog::rows_now().iter().any(|(_, at)| *at == root));
     Some(above.map_or(root.clone(), |project| project.root.clone()))
+}
+
+/// The project whose folder is `root`, with all its repositories, also where
+/// that folder stands in another project's.
+pub(super) fn project(root: &str) -> Of {
+    let row = super::catalog::rows_now().into_iter().find(|(_, at)| at == root).map(|(id, _)| id).unwrap_or_default();
+    now().row(&row, root)
 }
 
 /// The ways from the folder of the project at `root` to the repositories

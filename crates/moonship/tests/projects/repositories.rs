@@ -47,7 +47,7 @@ fn rows(list: &str) -> Vec<String> {
 
 /// The row whose folder is `folder`.
 #[track_caller]
-fn row(list: &str, folder: &Path) -> String {
+pub(super) fn row(list: &str, folder: &Path) -> String {
     let wanted = format!(r#","folder":"{}","git":"#, folder.display());
     rows(list).into_iter().find(|row| row.contains(&wanted)).unwrap_or_else(|| panic!("no {} in {list}", folder.display()))
 }
@@ -62,23 +62,23 @@ pub(super) fn add(host: &Host, folder: &Path) -> String {
 }
 
 /// An id a test gives.
-fn id(of: u8) -> String {
+pub(super) fn id(of: u8) -> String {
     format!("{of:02x}").repeat(16)
 }
 
 /// A repository of a project: its id, its folder and its flags.
-type Listed<'a> = (String, &'a Path, u32);
+pub(super) type Listed<'a> = (String, &'a Path, u32);
 /// One of a work: its id, its folder and its source.
-type Part<'a> = (String, &'a Path, &'a Path);
+pub(super) type Part<'a> = (String, &'a Path, &'a Path);
 
 /// The private file of the repositories, written as every version writes
 /// it: what a test keeps there stands for what Moonship kept.
 #[derive(Default)]
-struct Kept<'a> {
+pub(super) struct Kept<'a> {
     /// Each project by its folder.
-    projects: Vec<(&'a Path, Vec<Listed<'a>>)>,
+    pub projects: Vec<(&'a Path, Vec<Listed<'a>>)>,
     /// Each work by the id of its row, its project's folder and its own.
-    works: Vec<(&'a str, &'a Path, &'a Path, Vec<Part<'a>>)>,
+    pub works: Vec<(&'a str, &'a Path, &'a Path, Vec<Part<'a>>)>,
 }
 
 fn number(bytes: &mut Vec<u8>, n: usize) {
@@ -123,7 +123,7 @@ impl Kept<'_> {
     }
 
     /// Kept while no Core runs: the next one reads it.
-    fn keep(&self, host: &Host) {
+    pub fn keep(&self, host: &Host) {
         host.ok(&["shutdown"]);
         write(&file(host), &self.bytes());
     }
@@ -140,7 +140,7 @@ fn write(file: &Path, bytes: &[u8]) {
 }
 
 /// What the Core answers its worker: the text, or why not.
-fn asked(host: &Host, args: &[&str]) -> Result<String, String> {
+pub(super) fn asked(host: &Host, args: &[&str]) -> Result<String, String> {
     let frame = host.core(args);
     let text = String::from_utf8(frame[5..].to_vec()).unwrap();
     match frame[0] {
@@ -680,7 +680,7 @@ fn which_repositories_a_project_has_is_a_persons_to_say_and_anyone_may_read_it()
 
 /// What `script` prints in a Terminal in `folder`. A Terminal is not told
 /// where this test's Moonship keeps its files.
-fn in_a_terminal(host: &Host, folder: &Path, script: &str) -> String {
+pub(super) fn in_a_terminal(host: &Host, folder: &Path, script: &str) -> String {
     let out = host.0.join("said");
     let _ = std::fs::remove_file(&out);
     let script = format!("export MOONSHIP_RESTORE='{1}/state/restore'; {{ {script}; }} > '{0}.part' 2>&1; mv '{0}.part' '{0}'", out.display(), host.0.display());

@@ -311,6 +311,8 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["repositories"], 3, Need::Person(REPOSITORIES)),
     line(Request::PROJECTS_TAG, &["repository-add"], 1, Need::Person(REPOSITORIES)),
     line(Request::PROJECTS_TAG, &["repository-remove"], 1, Need::Person(REPOSITORIES)),
+    line(Request::PROJECTS_TAG, &["join"], 1, Need::Person(JOIN)),
+    line(Request::PROJECTS_TAG, &["repository-join"], 1, Need::Person(JOIN)),
     // The order of the list and its groups are the person's own.
     line(Request::PROJECTS_TAG, &["order"], 2, Need::Person("arrange the list")),
     line(Request::PROJECTS_TAG, &["groups"], 2, Need::Person("arrange the list")),
@@ -454,6 +456,9 @@ fn push_replaces(words: &[&str]) -> bool {
 
 /// What the refusal of a change of a project's repositories says it was.
 const REPOSITORIES: &str = "change which repositories a project has";
+
+/// What the refusal of a repository for a piece of work says it was.
+const JOIN: &str = "give a workspace another repository";
 
 /// What the refusal of a pull request's act says it was.
 const PULL_PERSON: &str = "act on a pull request in your name";

@@ -298,9 +298,10 @@ enum Source {
 }
 
 struct Core {
-    /// The setup the next Terminal opened runs before its program: the
-    /// command, the project's root, the workspace's folder and its name.
-    begin: Option<[String; 4]>,
+    /// The setups the next Terminal opened runs before its program, one after
+    /// the other: of each the command, the folder of its repository in the
+    /// project, the one it runs in and the workspace's name.
+    begin: Vec<[String; 4]>,
     runtime: Runtime,
     /// The path this Core was started from. A Handoff executes whatever
     /// binary is at this path at that moment.
@@ -1190,7 +1191,7 @@ impl Core {
         let exe = std::env::current_exe()?;
         let exe = if exe.is_absolute() { exe } else { std::env::current_dir()?.join(exe) };
         let mut core = Core {
-            begin: None,
+            begin: Vec::new(),
             runtime,
             exe,
             kq: Kqueue::new()?,
@@ -2868,14 +2869,16 @@ impl Core {
             start.splice(..1, [exe, "exec-agent", "--here", path].map(str::to_owned));
         }
         // A new workspace's setup runs first, in the same Terminal; a chat
-        // runs it as its first step.
-        if let Some([command, root, path, name]) = self.begin.take() {
+        // runs it as its first step. Of several repositories each one's,
+        // which begins with its command.
+        let setups = std::mem::take(&mut self.begin);
+        if !setups.is_empty() {
+            let words = if chat.is_some() { ["--setup", "--setup-root", "--setup-path", "--setup-name"] } else { ["--setup", "--root", "--path", "--name"] };
+            let told = setups.into_iter().flat_map(|setup| words.map(str::to_owned).into_iter().zip(setup)).flat_map(|(word, value)| [word, value]);
             if chat.is_some() {
-                start.extend(["--setup".into(), command, "--setup-root".into(), root, "--setup-path".into(), path, "--setup-name".into(), name]);
+                start.extend(told);
             } else {
-                let mut begin = vec![exe.to_owned(), "begin".into(), "--setup".into(), command, "--root".into(), root, "--path".into(), path, "--name".into(), name, "--".into()];
-                begin.append(&mut start);
-                start = begin;
+                start = [exe.to_owned(), "begin".into()].into_iter().chain(told).chain(["--".into()]).chain(start).collect();
             }
         }
         let path = start.first().and_then(|name| find_program(name, &env)).ok_or_else(|| {

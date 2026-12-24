@@ -102,6 +102,14 @@ pub(super) fn describe(folder: &str) -> Option<(String, String)> {
     Some((main().unwrap_or_else(|| folder.into()), current(&dir)?))
 }
 
+/// When Git made the worktree in `folder`: it writes down its repository
+/// then, and never again.
+pub(super) fn made_at(folder: &str) -> Option<(i64, i64)> {
+    let (dir, _) = git_dir(Path::new(folder))?;
+    let meta = document::read(&dir, "commondir").ok()?.metadata().ok()?;
+    Some((meta.mtime(), meta.mtime_nsec()))
+}
+
 /// The folder of the repository that `folder` is a submodule of, where it
 /// is one: Git keeps a submodule's Git folder within that one's.
 pub(super) fn submodule_of(folder: &str) -> Option<String> {

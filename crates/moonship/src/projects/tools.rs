@@ -24,6 +24,31 @@ pub(crate) fn git_command(folder: &Path) -> Result<Command, &'static str> {
     Ok(command)
 }
 
+/// So many repositories of a project are asked together, each by one Git
+/// after another.
+const AT_ONCE: usize = 4;
+
+/// What `one` says of each of `all`, in their order, a few at a time.
+pub(super) fn each<T: Sync, A: Send>(all: &[T], one: impl Fn(&T) -> A + Sync) -> Vec<A> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let said: Mutex<Vec<(usize, A)>> = Mutex::new(Vec::with_capacity(all.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..all.len().min(AT_ONCE) {
+            scope.spawn(|| {
+                while let Some((at, item)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|at| Some((at, all.get(at)?))) {
+                    let answer = one(item);
+                    said.lock().unwrap_or_else(|held| held.into_inner()).push((at, answer));
+                }
+            });
+        }
+    });
+    let mut said = said.into_inner().unwrap_or_else(|held| held.into_inner());
+    said.sort_unstable_by_key(|(at, _)| *at);
+    said.into_iter().map(|(_, answer)| answer).collect()
+}
+
 /// Writes the file at `path` whole or not at all, for its user alone to
 /// read: through a name of its own beside it, so that two writers at once
 /// never put each other's half-written file in its place.
@@ -178,5 +203,27 @@ pub(crate) fn tilde(path: &Path) -> String {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn no_more_than_four_are_asked_together_and_each_keeps_its_place() {
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let all: Vec<usize> = (0..11).collect();
+        let said = each(&all, |n| {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            // The first ones take longest.
+            std::thread::sleep(Duration::from_millis(12 - *n as u64));
+            now.fetch_sub(1, Ordering::SeqCst);
+            n * 2
+        });
+        assert_eq!(said, all.iter().map(|n| n * 2).collect::<Vec<_>>());
+        assert_eq!(most.into_inner(), AT_ONCE);
+        assert_eq!(each(&[] as &[usize], |n| *n), Vec::<usize>::new());
     }
 }

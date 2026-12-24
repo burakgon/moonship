@@ -15,9 +15,10 @@ mod protocol;
 pub(crate) mod removal;
 pub use folders::{Browse, Folders};
 pub use protocol::{Call, run, serve};
+pub(crate) use include::setup as env_files;
 pub(crate) use protocol::{Creation, start};
 
-type Key = [u8; 32];
+pub(crate) type Key = [u8; 32];
 type Result<T> = std::result::Result<T, Issue>;
 /// The folder in the home folder that holds every worktree Moonship makes.
 const FOLDER: &str = "Moonship Workspaces";
@@ -492,16 +493,29 @@ fn mark_default(root: &str, main: &str, bases: &mut [Base]) {
 }
 
 fn ensure_parent(project: &Project, home: &Path) -> Result<()> {
-    let path = Path::new(&project.destination);
-    let parent = path.parent().ok_or(Issue::NoAccess)?;
     let primary = project.checkouts.iter().find(|c| c.main).map_or("", |c| c.path.as_str());
+    ensure(Path::new(&project.destination), primary, project.checkouts.iter().map(|c| c.path.as_str()), home)
+}
+
+/// Where the new branches of the project at `root` go, a folder for each.
+pub(crate) fn destination(root: &str) -> Result<PathBuf> {
+    Ok(base(root, &home().ok_or(Issue::NoAccess)?).join(destination_name(root)))
+}
+
+/// The same made ready, inside none of the project's repositories.
+pub(crate) fn ready<'a>(root: &str, repositories: impl Iterator<Item = &'a str>) -> Result<PathBuf> {
+    let path = destination(root)?;
+    ensure(&path, root, repositories, &home().ok_or(Issue::NoAccess)?)?;
+    Ok(path)
+}
+
+fn ensure<'a>(path: &Path, primary: &str, mut checkouts: impl Iterator<Item = &'a str>, home: &Path) -> Result<()> {
+    let parent = path.parent().ok_or(Issue::NoAccess)?;
     if parent != home.join(FOLDER) && parent != base(primary, home) || !home.is_absolute() || !parent.is_absolute() {
         return Err(Issue::NoAccess);
     }
-    for c in &project.checkouts {
-        if path.starts_with(&c.path) {
-            return Err(Issue::InProject);
-        }
+    if checkouts.any(|checkout| path.starts_with(checkout)) {
+        return Err(Issue::InProject);
     }
     // A folder the settings chose is made where it is not yet, as Moonship
     // Workspaces is.
@@ -602,6 +616,81 @@ pub(crate) fn newest_commits(folder: &str, most: usize) -> Result<Vec<(String, S
     history::newest(&root, most).map_err(|_| Issue::Broken)
 }
 
+/// What new work in a repository starts from.
+#[derive(Clone, Copy)]
+pub(crate) enum From<'a> {
+    /// The project's usual branch, as every new work.
+    Usual,
+    /// What is checked out in the folder that is asked.
+    Here,
+    /// The commit of that, to go back to the usual branch.
+    Head,
+    /// The branch of this key, as [`run`] tells them there.
+    Key(Key),
+    /// A commit by its hash; the usual branch is where it goes back to.
+    Commit(&'a str),
+}
+
+/// Where new work can start in one repository: a commit, and the branch that
+/// is of.
+#[derive(Clone)]
+pub(crate) struct Point {
+    /// The checkout that was asked, and the repository's own folder.
+    dir: String,
+    main: String,
+    pub head: String,
+    pub base: Base,
+    /// What is checked out in the folder that was asked.
+    pub here: Base,
+}
+
+impl Point {
+    /// In the repository whose checkout is `folder`.
+    pub fn of(folder: &str, from: From<'_>) -> Result<Self> {
+        let root = repository(Path::new(folder)).map_err(not_repo)?;
+        if root != folder {
+            return Err(Issue::Changed);
+        }
+        let project = describe(&root, &home().ok_or(Issue::NoAccess)?)?;
+        let main = project.checkouts.iter().find(|c| c.main).map_or_else(|| root.clone(), |c| c.path.clone());
+        let here = project.bases.first().cloned().ok_or(Issue::NoHistory)?;
+        // Marking one hides where it is.
+        let usual = || {
+            let mut marked = project.clone();
+            mark_default(&root, &main, &mut marked.bases);
+            marked.usual().map_or(here.key, |base| base.key)
+        };
+        let head = project.checkouts.iter().find(|c| c.current).map_or("", |c| c.head.as_str());
+        let (key, commit) = match from {
+            From::Usual => (usual(), None),
+            From::Here => (here.key, None),
+            From::Head => (usual(), Some(head)),
+            From::Key(key) => (key, None),
+            From::Commit(hash) => (usual(), Some(hash)),
+        };
+        let (base, head) = aim(&root, &project, key, commit)?;
+        Ok(Self { dir: root, main, head, base, here })
+    }
+
+    /// Its usual branch as the list of its repository has it: marked there,
+    /// where it is not the one that is checked out.
+    pub fn usual(&self) -> Base {
+        let detail = if self.base.key == self.here.key { &self.base.detail } else { DEFAULT };
+        Base { detail: detail.into(), ..self.base.clone() }
+    }
+
+    /// Its branch at its newest, where that is one of a server: how that
+    /// went.
+    pub fn newest(&mut self) -> &'static str {
+        newest(Path::new(&self.dir), &self.base, &mut self.head)
+    }
+
+    /// A worktree in the folder `work` to be made from here.
+    pub fn sought(&self, work: &Path, path: PathBuf, branch: &str) -> making::Sought {
+        making::Sought { dir: self.main.clone().into(), path, work: Some(work.into()), branch: branch.into(), head: self.head.clone(), base: self.base.branch() }
+    }
+}
+
 /// The starting point of this key among those `project` was told with, and
 /// its commit now; or the commit of a hash, as Git finds it in this
 /// repository: never a name Git could take for an option or a range.
@@ -659,7 +748,7 @@ fn create(
     }
     creation.status = if creation.latest { newest(dir, &base, &mut head) } else { "local" };
     ensure_parent(project, home)?;
-    let sought = making::Sought { dir: dir.into(), path: target.clone(), branch: branch.clone(), head: head.clone(), base: base.branch() };
+    let sought = making::Sought { dir: dir.into(), path: target.clone(), work: None, branch: branch.clone(), head: head.clone(), base: base.branch() };
     making::make(&sought, std::time::Instant::now() + making::PATIENCE).map_err(|unmade| match unmade {
         making::Unmade::Taken => Issue::Conflict,
         making::Unmade::Busy => Issue::Busy,

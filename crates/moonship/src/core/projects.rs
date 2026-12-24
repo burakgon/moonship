@@ -177,6 +177,32 @@ impl Core {
                 }
                 Reply::Text { text: terminal.to_string() }
             }),
+            // Asked before the first worktree of several is made, or one
+            // more: a Core of before knows neither.
+            ["open-created-with"] | ["repository-join"] => Ok(Reply::Text { text: String::new() }),
+            ["open-created-with", source, start, place, count, rest @ ..] => {
+                let parts = count.parse().ok().and_then(|count: usize| rest.split_at_checked(count.checked_mul(2)?));
+                match parts {
+                    Some((parts, [agent, executable, title, after @ ..])) if crate::projects::first_after(after).is_some() => {
+                        let (task, choice) = crate::projects::first_after(after).unwrap_or_default();
+                        self.projects.remember_work(source, [start, place], parts.as_chunks::<2>().0, title).map(|(id, parts)| {
+                            // The row survives a missing or changed startup
+                            // program.
+                            let terminal = startup(agent, executable, task, &choice).and_then(|program| self.open_new_workspace(&id, program, title)).unwrap_or(0);
+                            if terminal != 0 && !self.is_run(client) {
+                                self.note_start(start, started(agent), Some(crate::projects::started::BRANCH));
+                            }
+                            // The Terminal, the row, then each of the parts.
+                            let ids: String = parts.iter().map(|id| format!("\n{id}")).collect();
+                            Reply::Text { text: format!("{terminal}\n{id}{ids}") }
+                        })
+                    }
+                    _ => Err(crate::projects::UNKNOWN.into()),
+                }
+            }
+            // What a scheduled task's run chose is no choice of the person's.
+            ["repositories-ticked", root, ids @ ..] => if self.is_run(client) { Ok(()) } else { self.projects.tick(root, ids) }.map(|()| Reply::Text { text: String::new() }),
+            ["repository-join", row, id, folder] => self.join_repository(row, id, folder),
             _ => self.projects.apply(args, &self.layout.workspaces).map(Reply::ProjectSnapshot),
         };
         // A temp project kept: its Terminals come back after a reboot from
@@ -329,24 +355,37 @@ impl Core {
         Ok(Reply::Text { text: String::new() })
     }
 
-    /// A workspace just made: its project's setup runs first, where a
-    /// person saved and ticked one, then its program, in one Terminal.
+    /// A workspace just made: the setup of each of its repositories runs
+    /// first, where a person saved and ticked one, one after the other in
+    /// its own folder, then its program, all in one Terminal.
     fn open_new_workspace(&mut self, id: &str, program: Startup, title: &str) -> Result<u32, String> {
         let folder = self.projects.folder(id)?;
-        let setup = crate::projects::setup::root_of(&folder)
-            .filter(|root| *root != folder)
-            .and_then(|root| crate::projects::setup::runs(&root).map(|command| (command, root)));
-        let Some((command, root)) = setup else {
-            let opened = self.open_workspace(id, program);
-            self.open_made_actions(id, &folder);
-            return opened;
-        };
         let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
-        self.begin = Some([command, root, folder.clone(), name]);
+        let of = self.projects.repositories_of(id)?;
+        let new = of.repositories.into_iter().filter(|one| one.source != one.folder);
+        self.begin = new.filter_map(|one| Some([crate::projects::setup::runs(&one.source)?, one.source, one.folder, name.clone()])).collect();
         let opened = self.open_workspace(id, program);
-        self.begin = None;
+        self.begin.clear();
         self.open_made_actions(id, &folder);
         opened
+    }
+
+    /// A repository joins a piece of work that is there. Its setup runs in a
+    /// tab of its own there, which is told: the agents at work go on.
+    fn join_repository(&mut self, row: &str, id: &str, folder: &str) -> Result<Reply, String> {
+        let part = self.projects.join(row, id, folder)?;
+        let one = self.projects.repositories_of(row)?.repositories.into_iter().find(|one| one.id == part);
+        let setup = one.and_then(|one| Some((crate::projects::setup::runs(&one.source)?, one.source)));
+        let terminal = setup.and_then(|(command, source)| {
+            let (shell, env) = startup("", "", None, &Default::default()).ok()?;
+            let name = self.projects.workspace_title(row).unwrap_or_default();
+            self.begin = vec![[command, source, folder.to_owned(), name]];
+            let opened = self.open_in(&shell, folder, &env, None, Some(row), None).ok();
+            self.begin.clear();
+            self.keep_layout_now();
+            opened
+        });
+        Ok(Reply::Text { text: format!("{part}\n{}", terminal.unwrap_or(0)) })
     }
 
     /// The actions a person said run when a workspace is made, each in a

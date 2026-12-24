@@ -5,7 +5,7 @@
 use super::super::checkout::{describe, submodule_of};
 use super::super::tools::expand;
 use super::super::{Route, UNKNOWN, asked, exchange, saved_folder, saved_place, setup_root, valid_id};
-use super::{Of, UNTICKED, named, now, path_ok};
+use super::{Of, named, now, path_ok};
 use crate::json::quoted;
 use crate::review::workspaces::home;
 use std::os::unix::net::UnixStream;
@@ -24,7 +24,7 @@ const NO_FOLDER: &str = "Choose an existing folder on this computer.";
 pub(in crate::projects) const USAGE: &str = "Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.";
 
 /// Whether the home folder is `folder` or below it.
-fn above_home(folder: &str) -> bool {
+pub(in crate::projects) fn above_home(folder: &str) -> bool {
     home().is_some_and(|home| home.starts_with(folder))
 }
 
@@ -176,7 +176,7 @@ pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&
     found.retain(|folder| of.repositories.iter().all(|one| one.folder != *folder));
     let all: Vec<String> = of.repositories.iter().map(|one| {
         let own = one.json();
-        format!(r#"{},"ticked":{}}}"#, own.strip_suffix('}').unwrap_or(&own), !kept.flagged(&one.id, UNTICKED))
+        format!(r#"{},"ticked":{}}}"#, own.strip_suffix('}').unwrap_or(&own), kept.ticked(&one.id))
     }).collect();
     let found: Vec<String> = found.iter().map(|folder| quoted(folder)).collect();
     let added = added.map(|id| format!(r#","added":{}"#, quoted(&id))).unwrap_or_default();
@@ -185,7 +185,7 @@ pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&
 }
 
 /// Where the Moonship of `computer` has one repository for each project.
-fn update(computer: &str) -> String {
+pub(in crate::projects) fn update(computer: &str) -> String {
     format!("Update Moonship on {computer} to have several repositories in a project.")
 }
 

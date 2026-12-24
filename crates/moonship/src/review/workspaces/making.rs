@@ -28,6 +28,10 @@ pub(crate) struct Sought {
     /// A checkout of the repository: Git is asked there.
     pub dir: PathBuf,
     pub path: PathBuf,
+    /// The folder of a work of several repositories, made for it alone:
+    /// folders on the way from there are made as well, and an empty one may
+    /// be its place already, as a repository around it can have one.
+    pub work: Option<PathBuf>,
     pub branch: String,
     /// The commit it starts from.
     pub head: String,
@@ -95,6 +99,23 @@ pub(crate) fn free(dir: &Path, branch: &str) -> Result<bool, &'static str> {
     Ok(!above && git(dir, &same, None, FAILED)?.is_empty())
 }
 
+/// Every branch of the repository at `dir`.
+pub(crate) fn branches(dir: &Path) -> Result<Vec<String>, &'static str> {
+    let said = git(dir, &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], None, FAILED)?;
+    Ok(String::from_utf8_lossy(&said).lines().map(str::to_owned).collect())
+}
+
+/// The one of these branches that a new `branch` cannot stand beside, as
+/// [`free`] asks Git: for many repositories and names without asking again.
+pub(crate) fn clash<'a>(branches: &'a [String], branch: &str) -> Option<&'a str> {
+    let below = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let wanted = branch.to_lowercase();
+    branches.iter().map(String::as_str).find(|known| {
+        let known = known.to_lowercase();
+        below(&known, &wanted) || below(&wanted, &known)
+    })
+}
+
 /// Makes it, `until` then at most: a folder of its own that only this user
 /// can open, the branch at its commit, and what is noted of the branch.
 pub(crate) fn make(it: &Sought, until: Instant) -> Result<(), Unmade> {
@@ -120,11 +141,23 @@ pub(crate) fn make(it: &Sought, until: Instant) -> Result<(), Unmade> {
 }
 
 /// Reserves its folder before Git writes there: never the place of an
-/// earlier worktree, and never by way of a link.
+/// earlier worktree, and never by way of a link, which a repository around
+/// it can have on the way.
 fn place(it: &Sought) -> Result<(), Unmade> {
+    let make = |folder: &Path| fs::DirBuilder::new().recursive(it.work.is_some()).mode(0o700).create(folder);
     let real = |folder: &Path| folder.canonicalize().ok().as_deref() == Some(folder);
     let no_access = |_| Unmade::Why("Its folder could not be made: check that you can write there.".into());
     let parent = it.path.parent().ok_or(Unmade::Taken)?;
+    if let Some(work) = &it.work {
+        let there = parent.ancestors().find(|above| above.symlink_metadata().is_ok()).ok_or(Unmade::Taken)?;
+        if !there.starts_with(work) || !real(there) {
+            return Err(Unmade::Taken);
+        }
+        make(parent).map_err(no_access)?;
+        if it.path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) && fs::read_dir(&it.path).is_ok_and(|mut names| names.next().is_none()) {
+            return Ok(());
+        }
+    }
     match fs::DirBuilder::new().mode(0o700).create(&it.path) {
         Ok(()) if real(parent) => Ok(()),
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(no_access(e)),
@@ -153,6 +186,15 @@ fn note(it: &Sought, path: &str) {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
+}
+
+/// Takes back one that was made just now, while other repositories of the
+/// same work could not be: whether all of it is gone.
+pub(crate) fn unmake(it: &Sought) -> bool {
+    let turn = Turn::of(&it.dir, Instant::now() + Duration::from_secs(20));
+    let gone = take_back(it);
+    drop(turn);
+    gone
 }
 
 /// The worktree, also one Git did not finish and holds locked; its branch,
@@ -222,6 +264,17 @@ pub(crate) fn finish(dir: &Path, private: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_is_free_where_none_has_its_name_nor_one_above_or_below_it() {
+        let all = ["main", "ms/Fix", "ms/logs/research"].map(str::to_owned);
+        for (wanted, known) in [
+            ("main", Some("main")), ("ms/fix", Some("ms/Fix")), ("ms/fix/deep", Some("ms/Fix")), ("ms", Some("ms/Fix")), ("ms/logs", Some("ms/logs/research")),
+            ("ms/log", None), ("ms/fix-2", None), ("m", None),
+        ] {
+            assert_eq!(clash(&all, wanted), known, "{wanted}");
+        }
+    }
 
     #[test]
     fn why_a_worktree_was_not_made_is_said_as_git_says_it() {
