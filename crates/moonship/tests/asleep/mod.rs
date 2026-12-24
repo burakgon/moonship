@@ -832,6 +832,23 @@ fn what_was_typed_after_the_look_keeps_it_awake() {
     claude.falls_asleep();
 }
 
+/// What a person typed right before is asked about also where its program is
+/// slow to show it: the screen looked at has nothing of it yet.
+#[test]
+fn what_was_typed_right_before_is_asked_about_though_it_shows_late() {
+    let ms = person();
+    let claude = Claude::begins(&ms, &[]);
+    let late = ms.dir.join("home/draws-late");
+    std::fs::write(&late, "0.25").unwrap();
+    claude.types("x");
+    let (slept, said) = claude.sleep(&[]);
+    assert!(!slept && said.contains(" and did not send is lost."), "{said}");
+    assert!(files(&ms).is_empty() && still_running(&claude.pid), "{:?}", files(&ms));
+    std::fs::remove_file(&late).unwrap();
+    claude.types("\x15");
+    claude.falls_asleep();
+}
+
 #[test]
 fn several_at_once_lose_nothing_and_say_who_stays() {
     let ms = person();
@@ -1501,9 +1518,10 @@ fn a_command_a_person_runs_in_a_pi_is_named_and_ends_with_it() {
     says("hello");
     until("its answer", || { let screen = ms.ok(&["read", &id]); wanted(screen.contains("You said: hello"), || screen) });
     says("!sleep 600");
+    let runs = || !Command::new("pgrep").args(["-f", "^/bin/bash -c sleep 600; :"]).output().unwrap().stdout.is_empty();
+    until("its command", || wanted(runs(), || "it does not run".into()));
     let asked = format!("Terminal {id} stays awake, because something would be lost:\n  sleep is still running, and ends.\nWith --anyway it is put to sleep all the same.\n");
     until("its command named", || { let said = ms.run(&["sleep", &id]).stdout; let said = String::from_utf8_lossy(&said).into_owned(); wanted(said == asked, || said) });
-    let runs = || !Command::new("pgrep").args(["-f", "^/bin/bash -c sleep 600; :"]).output().unwrap().stdout.is_empty();
     assert!(runs());
     ms.ok(&["sleep", &id, "--anyway"]);
     until("its end", || wanted(!runs(), || "it runs on".into()));

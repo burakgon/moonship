@@ -144,12 +144,25 @@ struct Looked {
 fn look(core: &mut UnixStream, terminal: u32, knowing: &[&str]) -> Result<Option<Looked>, String> {
     let (id, kinds) = (terminal.to_string(), knowing.join(","));
     let words: &[&str] = if kinds.is_empty() { &["sleep-look", &id] } else { &["sleep-look", &id, "knowing", &kinds] };
-    let told = J::parse(&projects::access_with(core, words)?).unwrap_or_default();
+    let mut ask = || Ok::<_, String>(J::parse(&projects::access_with(core, words)?).unwrap_or_default());
+    let mut told = ask()?;
+    // Neither its screen nor its Status may know yet of what was typed there
+    // right before.
+    for _ in 1..TRIES {
+        if !told.flag("just") {
+            break;
+        }
+        std::thread::sleep(AGAIN);
+        told = ask()?;
+    }
     if told.flag("asleep") {
         return Ok(None);
     }
     if let Some(why) = told.str("why") {
         return Err(why.to_owned());
+    }
+    if told.flag("just") {
+        return Err(BEGAN.to_owned());
     }
     let pid = |name: &str| told.num(name).map(|pid| pid as Pid).filter(|pid| *pid > 1);
     let looked = || Some((told.str("agent").and_then(Agent::offered)?, pid("pid")?, told.num("started")? as u64, pid("top")?));

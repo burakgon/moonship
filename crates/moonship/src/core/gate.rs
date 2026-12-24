@@ -65,6 +65,12 @@ impl Keyed {
         self.drew.get_or_insert(now.saturating_duration_since(self.at));
     }
 
+    /// Whether that was right before `now`: its program may not have shown it
+    /// yet, nor begun what it is to begin.
+    pub(super) fn just(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.at) < DRAWS
+    }
+
     /// Whether the screen may still lack some of it at `now`. What is drawn
     /// first after it may be of what came before, and it takes a program as
     /// long once more.
@@ -489,6 +495,7 @@ mod tests {
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut keyed = Keyed::new(start);
         assert!(keyed.unseen(at(0)) && keyed.unseen(at(499)) && !keyed.unseen(at(500)));
+        assert!(keyed.just(at(499)) && !keyed.just(at(500)));
         keyed.drew(at(8));
         assert!(keyed.unseen(at(15)) && !keyed.unseen(at(16)));
         // What is drawn later says nothing new.

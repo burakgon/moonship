@@ -317,6 +317,7 @@ impl Core {
             .with("path", path.to_string_lossy().into_owned())
             .with("reports", t.screen.records_version())
             .with("keys", t.rest.typed)
+            .with("just", t.keyed.is_some_and(|keyed| keyed.just(Instant::now())))
             .with("tells", self.tells(id))
             .with("drawn", t.received)
             .text())
