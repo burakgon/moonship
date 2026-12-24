@@ -2092,13 +2092,29 @@ impl Waker {
         Box::into_raw(Box::new(self.clone())).cast()
     }
 
-    /// The window hears it while it is open, and those it handed its wakes
-    /// to since. One handed back wakes nobody in a circle: it goes only to
-    /// what was handed on later than it was. On the main thread.
+    /// The window hears it while it is open, and so does each other one it
+    /// is for: once, however many windows it went through. On the main
+    /// thread.
     fn arrive(&self) {
         self.wake.tell(Event::Wake);
-        let with: Vec<Waker> = self.wake.handed().iter().skip(self.since).cloned().collect();
-        with.iter().for_each(Waker::wake);
+        // Should one close before it comes there, it goes on as any other.
+        self.goes_on_in().into_iter().for_each(|to| to.waker().wake());
+    }
+
+    /// The other open windows it is for: those this one handed its wakes to
+    /// since, and those they handed them on to later than they got them. So
+    /// one that was handed back goes in no circle.
+    fn goes_on_in(&self) -> Vec<View> {
+        let (mut all, mut at) = (vec![self.clone()], 0);
+        while let Some(Waker { wake, since }) = all.get(at).cloned() {
+            for to in wake.handed().iter().skip(since) {
+                if !all.iter().any(|known| Arc::ptr_eq(&known.wake, &to.wake) && known.since <= to.since) {
+                    all.push(to.clone());
+                }
+            }
+            at += 1;
+        }
+        all.iter().filter(|to| !Arc::ptr_eq(&to.wake, &self.wake)).filter_map(|to| to.wake.view().map(View)).collect()
     }
 }
 

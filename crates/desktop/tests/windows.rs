@@ -39,6 +39,7 @@ const CASES: &[(&str, fn())] = &[
     ("a_wake_for_a_window_that_went_does_nothing", a_wake_for_a_window_that_went_does_nothing),
     ("a_window_that_closes_hands_its_wakes_on", a_window_that_closes_hands_its_wakes_on),
     ("what_goes_on_in_another_window_wakes_both", what_goes_on_in_another_window_wakes_both),
+    ("a_wake_is_heard_once_however_many_windows_it_went_through", a_wake_is_heard_once_however_many_windows_it_went_through),
     ("a_window_closes_in_the_middle_of_its_own_event", a_window_closes_in_the_middle_of_its_own_event),
     ("a_window_opened_after_one_closed_starts_clean", a_window_opened_after_one_closed_starts_clean),
     ("each_window_shows_its_own_tip", each_window_shows_its_own_tip),
@@ -316,6 +317,23 @@ fn a_window_that_closes_hands_its_wakes_on() {
     Waker::default().wake();
     system::turn(Duration::from_millis(50));
     assert_eq!(heard.of("other"), [""; 0]);
+    // The next one closes while a wake is on its way there: that goes on too.
+    let next = Rc::new(RefCell::new(Some(open("next", &heard))));
+    let goes = next.clone();
+    let last = open_to("last", &heard, move |view, event| {
+        if matches!(event, Event::Wake)
+            && let Some(next) = goes.take()
+        {
+            next.view().hand_wakes(view);
+        }
+    });
+    other.view().hand_wakes(next.borrow().as_ref().unwrap().view());
+    drop(other);
+    waker.wake();
+    last.view().waker().wake();
+    system::turn(Duration::from_millis(100));
+    assert!(next.borrow().is_none());
+    assert_eq!(heard.of("last"), ["wake", "wake"]);
 }
 
 fn what_goes_on_in_another_window_wakes_both() {
@@ -371,6 +389,33 @@ fn what_goes_on_in_another_window_wakes_both() {
     drop(two);
     old.wake();
     assert!(!heard.once("one", "wake").is_empty());
+}
+
+/// What was begun in a window goes on in each that is given something of it,
+/// and back as that closes.
+fn a_wake_is_heard_once_however_many_windows_it_went_through() {
+    let heard = Heard::default();
+    let one = open("one", &heard);
+    let old = one.view().waker();
+    for _ in 0..10 {
+        let own = open("own", &heard);
+        one.view().hand_wakes(own.view());
+        own.view().hand_wakes(one.view());
+    }
+    // And each that is open yet hears it once, whichever way it came.
+    let (two, three) = (open("two", &heard), open("three", &heard));
+    for (from, to) in [(&one, &two), (&one, &three), (&three, &two)] {
+        from.view().hand_wakes(to.view());
+    }
+    let names = ["one", "two", "three"];
+    let ways: [&dyn Fn(); 2] = [&|| old.wake(), &|| old.wake_after(Duration::from_millis(1))];
+    for way in ways {
+        system::turn(Duration::from_millis(50));
+        let _ = names.map(|name| heard.of(name));
+        way();
+        system::turn(Duration::from_millis(200));
+        assert_eq!(names.map(|name| heard.of(name).iter().filter(|event| *event == "wake").count()), [1; 3]);
+    }
 }
 
 fn a_window_closes_in_the_middle_of_its_own_event() {

@@ -343,18 +343,32 @@ impl Waker {
     fn sent(&self) -> Ptr {
         Box::into_raw(Box::new(self.clone())).cast()
     }
-    /// The window hears it while it is open, and those it handed its wakes
-    /// to since. One handed back wakes nobody in a circle: it goes only to
-    /// what was handed on later than it was.
+    /// The window hears it while it is open, and so does each other one it
+    /// is for: once, however many windows it went through.
     fn arrive(&self) {
         if let Some(_here) = Here::of(self.window as usize as Ptr) {
             emit(Event::Wake);
         }
-        let with: Vec<Waker> = HANDED.with_borrow(|handed| {
-            let of_it = handed.iter().filter(|(window, _)| *window == self.window);
-            of_it.skip(self.since).map(|(_, to)| to.clone()).collect()
+        // Should one close before it comes there, it goes on as any other.
+        self.goes_on_in().into_iter().for_each(|to| to.waker().wake());
+    }
+    /// The other open windows it is for: those this one handed its wakes to
+    /// since, and those they handed them on to later than they got them. So
+    /// one that was handed back goes in no circle.
+    fn goes_on_in(&self) -> Vec<View> {
+        let mut all = vec![self.clone()];
+        HANDED.with_borrow(|handed| {
+            let mut at = 0;
+            while let Some(Waker { window, since, .. }) = all.get(at).cloned() {
+                for (_, to) in handed.iter().filter(|(of, _)| *of == window).skip(since) {
+                    if !all.iter().any(|known| known.window == to.window && known.since <= to.since) {
+                        all.push(to.clone());
+                    }
+                }
+                at += 1;
+            }
         });
-        with.iter().for_each(Waker::wake);
+        windows().into_iter().filter(|view| view.0 != self.window && all.iter().any(|to| to.window == view.0)).collect()
     }
 }
 
