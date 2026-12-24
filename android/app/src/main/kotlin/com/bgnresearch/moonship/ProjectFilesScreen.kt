@@ -122,7 +122,8 @@ private fun EmptyProjectPanel(page: ProjectFilesPage) {
             Glyph(G.FileCode, size = 48.dp)
             Text(t(R.string.doc_title), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
             Text(t(R.string.doc_tip), color = ink.muted)
-            CopyText(visibleText(page.catalog?.root ?: page.folder))
+            // Of several repositories the picker beside says which: this is one's folder alone.
+            if (page.among.size < 2) CopyText(visibleText(page.catalog?.root ?: page.folder))
         }
     }
 }
