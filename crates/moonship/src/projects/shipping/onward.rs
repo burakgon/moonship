@@ -250,6 +250,9 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             let label = format!("Discarded from {}", if name.trim().is_empty() { p.branch.trim() } else { name.trim() });
             let (kept, count) = ship::discard(p, rest.get(2..), &name)?;
             let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
+            if kept.is_empty() {
+                return Ok(message(format!("Discarded {files}.")));
+            }
             Ok(format!(
                 r#"{{"version":1,"message":{},"kept":"{kept}","stash":{}}}"#,
                 quoted(&format!("Discarded {files}. They are in Git’s stash as “{}”.", label.trim_end_matches(' '))), quoted(&label),

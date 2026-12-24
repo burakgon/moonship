@@ -110,8 +110,8 @@ data class GitPaused(
 /** A preview of one of 0.29's Git steps: its [key] binds the yes to the branch as the preview found it. */
 class GitPreview internal constructor(val workspace: String, val verb: String, internal val key: String, val json: JSONObject)
 
-/** What a discard kept: Git's stash entry, and how it is named there. */
-data class Discarded(val stash: String, val label: String, val message: String)
+/** What a discard kept: Git's stash entry, and how it is named there. No entry where nothing was left to keep. */
+data class Discarded(val stash: String?, val label: String, val message: String)
 
 /** [added] and [removed] are null where the computer could not count a file's lines. */
 data class ShipFile(
@@ -233,8 +233,8 @@ class Shipping(private val send: suspend (Request) -> Reply) {
         verify(preview.verb == "discard" && paths.size <= 10_000 && paths.all { it.safeLabel(4096) })
         val named = if (paths.isEmpty()) emptyList() else listOf("--") + paths
         return directory.call("discard", preview.workspace, preview.key, *named.toTypedArray()) {
-            val stash = text("kept").also { verify((it.length == 40 || it.length == 64) && it.hexId()) }
-            Discarded(stash, text("stash").take(512), optString("message", "").take(1024))
+            val stash = if (has("kept")) text("kept").also { verify((it.length == 40 || it.length == 64) && it.hexId()) } else null
+            Discarded(stash, if (stash == null) "" else text("stash").take(512), optString("message", "").take(1024))
         }
     }
 

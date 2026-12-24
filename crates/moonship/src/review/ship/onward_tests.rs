@@ -177,6 +177,57 @@ fn undo_stages_again_what_was_staged_though_the_folder_had_the_file_as_the_last_
     });
 }
 
+/// As `git rm --cached` leaves it, with the file in the folder as it was: its
+/// row went, and what was said was that nothing was discarded.
+#[test]
+fn a_file_taken_out_of_the_index_alone_is_discarded_with_nothing_to_keep() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.save("settings", "mine\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        for alone in [true, false] {
+            repo.git(&["rm", "-q", "--cached", "settings"]);
+            if !alone {
+                repo.save("a", "one changed\n");
+            }
+            let preview = discard_preview(root).unwrap();
+            assert_eq!(preview.files.last().unwrap(), &("settings".to_owned(), String::new(), "changed"));
+            let (kept, count) = discard(preview, None, "x").unwrap();
+            assert_eq!((kept.is_empty(), count), (alone, if alone { 1 } else { 2 }));
+            assert_eq!(repo.git(&["status", "--porcelain"]), "");
+            assert_eq!(fs::read_to_string(repo.0.join("settings")).unwrap(), "mine\n");
+            assert_eq!(repo.git(&["stash", "list"]).lines().count(), usize::from(!alone));
+        }
+    });
+}
+
+/// Added and then deleted, or staged and then changed back: Git kept it in its
+/// stash and failed over it, for in the folder nothing was to do.
+#[test]
+fn what_is_only_staged_is_discarded_and_comes_back() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        for (name, then, back) in [("a", Some("one\n"), "MM a\n"), ("new", None, "A  new\n")] {
+            repo.save(name, "staged\n");
+            repo.git(&["add", name]);
+            match then {
+                Some(text) => repo.save(name, text),
+                None => fs::remove_file(repo.0.join(name)).unwrap(),
+            }
+            let (kept, count) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+            assert_eq!((count, repo.git(&["status", "--porcelain"]).as_str()), (1, ""), "{name}");
+            assert_eq!(restore(root, &kept), Ok((1, vec![])), "{name}");
+            assert_eq!((repo.git(&["status", "--porcelain"]).as_str(), repo.git(&["show", &format!(":{name}")]).as_str()), (back, "staged\n"));
+            repo.git(&["reset", "-q", "--hard"]);
+        }
+    });
+}
+
 /// The entry is known by its words. Where Git had them otherwise, the files
 /// were in the stash, and what was said was that nothing was discarded.
 #[test]

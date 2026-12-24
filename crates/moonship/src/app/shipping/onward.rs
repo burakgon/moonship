@@ -251,7 +251,8 @@ pub fn discard(connection: &Connection, id: &str, key: &str, files: &[String]) -
         Err(reason) => return Done::Failed(reason),
     };
     let Some(root) = read(&body) else { return Done::Failed(UPDATE.into()) };
-    let (Some(stash), Some(label)) = (text(&root, "kept"), text(&root, "stash")) else { return Done::Failed(UPDATE.into()) };
+    // With nothing kept there is no way back to offer.
+    let (Some(stash), Some(label)) = (text(&root, "kept"), text(&root, "stash")) else { return said(connection, id, &body) };
     let state = match made(connection, id) {
         Done::Made(state) => state,
         _ => None,

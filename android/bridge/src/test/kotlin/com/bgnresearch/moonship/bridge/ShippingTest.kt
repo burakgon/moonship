@@ -127,8 +127,11 @@ class ShippingTest {
         // Without names it is all that the preview showed.
         shipping.discard(discard)
         assertArrayEquals(Request.projects(arrayOf("discard", "w1", key)).frame, seen.last().frame)
+        // Nothing was left to keep, as of a file that was taken out of the index alone.
+        reply = """{"version":1,"message":"Discarded 1 file."}"""
+        assertEquals(Discarded(null, "", "Discarded 1 file."), shipping.discard(discard))
         reply = """{"version":1,"message":"Brought back 1 file."}"""
-        shipping.restore("w1", kept.stash)
+        shipping.restore("w1", kept.stash!!)
         assertArrayEquals(Request.projects(arrayOf("restore", "w1", "c".repeat(40))).frame, seen.last().frame)
         // A verb this phone does not take, and a stash that is not one, never leave it.
         val sent = seen.size

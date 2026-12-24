@@ -237,23 +237,24 @@ moonship projects switch WORKSPACE KEY sound-effects keep
 moonship projects switch WORKSPACE KEY sound new carry
 ```
 
-The discard preview lists in `files` each changed file with what a
-discard does to it (`kind` is `new`, `deleted` or `changed`). A discard
-first keeps the changes in Git's stash as "Discarded from" the
-workspace's name; its answer gives the stash, and `restore` brings it
-back. What was staged or committed in between stays as it is. Both find
-and drop a stash entry by its commit, never by its place, so that an
+The discard preview lists in `files` each changed file with what a discard
+does to it (`kind` is `new`, `deleted` or `changed`). A discard first
+keeps the changes in Git's stash as "Discarded from" the workspace's name;
+its answer gives the stash, and `restore` brings it back. The answer gives
+none where nothing was left to keep, as of a file that was only taken out
+of the index. What was staged or committed in between stays as it is. Both
+find and drop a stash entry by its commit, never by its place, so that an
 entry another program makes meanwhile is never taken. `amend` with `--`
 alone changes only the message; its preview says in `on` which remote
-branch has the commit already. `branches` lists the
-branches of the project's own folder, local and on its remotes, and in
-`held` those checked out in other folders, which a switch refuses.
-`switch` with `keep` stashes the changed files on the branch left, and
-the answer of `ship` offers them back in `kept` on return; with `carry`
-they go along as Git takes them. A switch that fails brings back the
-entry it made, only that one and only on the branch it was made on;
-otherwise the files stay in the stash and the answer says so. A workspace
-with a folder of its own keeps its branch. No step goes into a submodule.
+branch has the commit already. `branches` lists the branches of the
+project's own folder, local and on its remotes, and in `held` those
+checked out in other folders, which a switch refuses. `switch` with `keep`
+stashes the changed files on the branch left, and the answer of `ship`
+offers them back in `kept` on return; with `carry` they go along as Git
+takes them. A switch that fails brings back the entry it made, only that
+one and only on the branch it was made on; otherwise the files stay in the
+stash and the answer says so. A workspace with a folder of its own keeps
+its branch. No step goes into a submodule.
 
 ## Stage, the commits' menu and the stash
 

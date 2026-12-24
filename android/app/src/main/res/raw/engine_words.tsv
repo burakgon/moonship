@@ -649,6 +649,8 @@ Nothing to commit. Everything is pushed.	Commit edilecek bir şey yok. Her şey 
 Nothing to commit.	Commit edilecek bir şey yok.
 Brought back 1 file.	1 dosya geri getirildi.
 Brought back %s files.	%s dosya geri getirildi.
+Discarded 1 file.	1 dosya silindi.
+Discarded %s files.	%s dosya silindi.
 Write a commit message of up to 24 KB.	En fazla 24 KB’lık bir commit mesajı yazın.
 Choose fewer files for one commit.	Bir commit için daha az dosya seçin.
 Choose fewer files to discard at once.	Bir seferde silmek için daha az dosya seçin.

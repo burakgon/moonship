@@ -969,6 +969,34 @@ fn the_button_follows_the_pull_request_on_github() {
     assert!(ship.panel().contains(&"next View #128".to_owned()), "{:?}", ship.panel());
 }
 
+/// A discard offers its Undo with the name of what was kept, and none where
+/// nothing was left to keep: a file that was taken out of the index alone.
+#[test]
+fn a_discard_offers_undo_for_what_it_kept_and_none_where_it_kept_nothing() {
+    let mut ship = Ship::new();
+    let discards = |ship: &mut Ship, says: &str| {
+        ship.stir();
+        ship.see("\nship-file 0 ");
+        ship.app.click("ship more");
+        ship.app.choose("Discard All Changes…");
+        ship.see("\nship question ");
+        ship.app.click("ship confirm");
+        ship.see(says);
+        until(|| !ship.app.scene().contains("\nship-file 0 "));
+    };
+    ship.git(&["rm", "-q", "--cached", "README.md"]);
+    discards(&mut ship, "Discarded 1 file.");
+    let scene = ship.app.scene();
+    assert!(!scene.contains("\nship undo ") && !scene.contains("\nship kept "), "{scene}");
+    assert_eq!(ship.git(&["status", "--porcelain"]), "");
+    ship.write("README.md", "two\n");
+    discards(&mut ship, "\nship undo ");
+    ship.see("Kept in Git’s stash as “Discarded from ");
+    ship.app.click("ship undo");
+    ship.see("Brought back 1 file.");
+    assert_eq!(std::fs::read_to_string(ship.folder.join("README.md")).unwrap(), "two\n");
+}
+
 #[test]
 fn a_merged_workspace_is_deleted_from_the_button() {
     let mut ship = Ship::at_github("MERGED SUCCESS");

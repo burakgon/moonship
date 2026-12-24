@@ -38,9 +38,15 @@ impl Discard {
     }
 }
 
-fn status(root: &str) -> Result<String> {
-    read(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"])
-        .map_err(|e| if e == super::super::LARGE { super::super::MANY } else { e })
+/// What changed here, by the index or by a `copy` of it.
+fn status(root: &str, copy: Option<&Path>) -> Result<String> {
+    let mut git = command(root)?;
+    git.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"]);
+    if let Some(copy) = copy {
+        git.env("GIT_INDEX_FILE", copy);
+    }
+    let listed = capture(&mut git, None, Duration::from_secs(8), LIMIT, false, READ).map_err(|e| if e == super::super::LARGE { super::super::MANY } else { e })?;
+    String::from_utf8(listed).map_err(|_| INVALID)
 }
 
 pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
@@ -55,14 +61,19 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
     let branch = read(root, &["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
     let branch = branch.trim().strip_prefix("refs/heads/").unwrap_or_default().to_owned();
     let head = read(root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).map_err(|_| "Make a commit first: there is nothing to go back to.")?;
-    let listed = status(root)?;
+    let listed = status(root, None)?;
     let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
     if rows.iter().any(super::super::Row::conflict) {
         return Err(CONFLICTS);
     }
     let mut paths: Vec<String> = Vec::new();
-    let mut files = Vec::new();
+    let mut files: Vec<(String, String, &'static str)> = Vec::new();
     for row in &rows {
+        // Taken out of the index and still in the folder, a file has two.
+        if paths.contains(&row.path) && let Some(file) = files.iter_mut().find(|file| file.0 == row.path) {
+            file.2 = "changed";
+            continue;
+        }
         for path in row.from.iter().chain([&row.path]) {
             if !paths.contains(path) {
                 paths.push(path.clone());
@@ -107,16 +118,13 @@ pub(super) fn entries(root: &str) -> Vec<(String, String)> {
 
 /// Keeps the files in the stash, all of them or those named, and puts them
 /// back as the last commit has them. A new file goes from the folder. What
-/// was kept, and how many files.
+/// was kept, empty where there was nothing to keep, and how many files.
 pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> Result<(String, usize)> {
     let root = preview.root.clone();
     if discard_preview(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
-    let chosen: Vec<&str> = match files {
-        Some(files) => files.iter().copied().filter(|path| preview.paths.iter().any(|known| known == path)).collect(),
-        None => preview.paths.iter().map(String::as_str).collect(),
-    };
+    let chosen: Vec<&str> = preview.paths.iter().map(String::as_str).filter(|path| files.is_none_or(|files| files.contains(path))).collect();
     if chosen.is_empty() {
         return Err(NONE_LEFT);
     }
@@ -138,15 +146,24 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     stage_as(&root, Some(&copy.0), "HEAD", &aside, KEEP_FAILED)?;
     let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
-    // Stopped after Git kept them, the files may have left the folder for
-    // the stash: that is said, with the entry.
     if update(git.env("GIT_INDEX_FILE", &copy.0), Some(&literal(&chosen)), 60, KEEP_FAILED).is_err() {
-        return Err(if pushed(&root, &before, &preview.branch, &message).is_some() { super::KEPT_CUT } else { KEEP_FAILED });
+        if pushed(&root, &before, &preview.branch, &message).is_none() {
+            return Err(KEEP_FAILED);
+        }
+        // Stopped after Git kept them, the files may have left the folder for
+        // the stash: that is said, with the entry. It fails so, too, where the
+        // folder had them all as the last commit does: then it is done.
+        let listed = status(&root, Some(&copy.0)).map_err(|_| super::KEPT_CUT)?;
+        let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes()).map_err(|_| super::KEPT_CUT)?;
+        if rows.iter().any(|row| row.from.iter().chain([&row.path]).any(|path| chosen.contains(&path.as_str()))) {
+            return Err(super::KEPT_CUT);
+        }
     }
     // The folder has them as the last commit does, and now the index, too.
     stage_as(&root, None, "HEAD", &staged(&|_, path| chosen.contains(&path)), super::KEPT_CUT)?;
-    let kept = pushed(&root, &before, &preview.branch, &message).ok_or(KEEP_FAILED)?;
-    Ok((kept, chosen.len()))
+    // Nothing was left to keep where a file was taken out of the index alone
+    // and is as the last commit has it.
+    Ok((pushed(&root, &before, &preview.branch, &message).unwrap_or_default(), chosen.len()))
 }
 
 /// Has the index, or a `copy` of it, hold `paths` as `source` has them.
@@ -278,7 +295,7 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
     }
     let (tracked, new) = held(root, id)?;
     let holds = |path: &String| tracked.contains(path) || new.contains(path);
-    let listed = status(root)?;
+    let listed = status(root, None)?;
     let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
     if rows.iter().any(|row| holds(&row.path) || row.from.as_ref().is_some_and(holds)) {
         return Err(MOVED);
