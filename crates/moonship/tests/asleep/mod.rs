@@ -35,7 +35,7 @@ fn wanted(there: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
 /// conversations where Claude Code does.
 pub fn person() -> Moonship {
     let ms = Moonship::with_agents();
-    write_program(&ms.dir.join("bin/claude"), include_bytes!("../chat/claude.pl"));
+    write_program(&ms.dir.join("bin/claude"), crate::telling(&ms, include_str!("../chat/claude.pl")).as_bytes());
     std::fs::create_dir_all(ms.dir.join("home")).unwrap();
     std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
     ms
