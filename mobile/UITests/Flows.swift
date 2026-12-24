@@ -4659,6 +4659,19 @@ final class Flows: XCTestCase {
         app.descendants(matching: .any)[identifier].firstMatch
     }
 
+    /// The scene in which the lab's stand-in answers for GitHub.
+    private let gitHub: KeyValuePairs = [
+        "MS_TEST_SCENE": "list", "MS_TEST_CHAT_PLAY": "round", "MS_TEST_STAND_INS": "1", "MS_TEST_GH": "lab",
+    ]
+
+    /// Skips a flow whose fixture was made without one of these.
+    private func needs(_ fixture: KeyValuePairs<String, String>) throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard fixture.allSatisfy({ environment[$0.key] == $0.value }) else {
+            throw XCTSkip("Use " + fixture.map { "\($0.key)=\($0.value)" }.joined(separator: " ") + ".")
+        }
+    }
+
     /// The window's scene of 0.24 (MS_TEST_SCENE=list): orbit with four
     /// agents in its own folder, a task with two Helpers and one that failed,
     /// atlas with one done, notes with a shell only.
@@ -7388,9 +7401,7 @@ final class Flows: XCTestCase {
     /// The pull request's thread is a page: a reply being written outlives
     /// it, and a line's field without words is put away with its Cancel.
     func testThePullRequestKeepsAReplyAndPutsAwayAnEmptyComment() throws {
-        guard ProcessInfo.processInfo.environment["MS_TEST_GH"] == "lab" else {
-            throw XCTSkip("Use the scene with the lab's GitHub (MS_TEST_GH=lab).")
-        }
+        try needs(gitHub)
         _ = try startScene()
         openPlayed("Draw less", chat: false)
         XCTAssertTrue(openPullRequest(), app.debugDescription)
@@ -8648,11 +8659,9 @@ final class Flows: XCTestCase {
     }
 
     /// A pull request opens from More's list of them, over it or beside, and
-    /// the way back leads to that list (MS_TEST_GH=lab, as below).
+    /// the way back leads to that list.
     func testAPullRequestOpensFromMoreAndComesBack() throws {
-        guard ProcessInfo.processInfo.environment["MS_TEST_GH"] == "lab" else {
-            throw XCTSkip("Use the scene with the lab's GitHub (MS_TEST_GH=lab).")
-        }
+        try needs(gitHub)
         try start(list: true)
         openMore("more-pulls")
         let row = app.buttons["pull-row-128"].firstMatch
@@ -8820,14 +8829,12 @@ final class Flows: XCTestCase {
             XCTWaiter().wait(for: [badge], timeout: 10), .completed, "\(String(describing: place("inbox").value))")
     }
 
-    /// Tasks (MS_TEST_SCENE=list, MS_TEST_TASKS=1, MS_TEST_CHAT_PLAY=round): a
-    /// form that is put away keeps its words, Cancel asks before it lets them
-    /// go, the task is made once, and Delete names it.
+    /// Tasks: a form that is put away keeps its words, Cancel asks before it
+    /// lets them go, the task is made once, and Delete names it.
     func testATasksFormKeepsItsWordsAndMakesItOnce() throws {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_TASKS"] == "1" else {
-            throw XCTSkip("Use MS_TEST_SCENE=list MS_TEST_TASKS=1 MS_TEST_CHAT_PLAY=round.")
-        }
+        try needs([
+            "MS_TEST_SCENE": "list", "MS_TEST_CHAT_PLAY": "round", "MS_TEST_TASKS": "1", "MS_TEST_CHAT_AGENT": "1",
+        ])
         try start(list: true)
         homeTab("tasks")
         XCTAssertTrue(placeRow("task-", "Nightly tests").waitForExistence(timeout: 20), app.debugDescription)
