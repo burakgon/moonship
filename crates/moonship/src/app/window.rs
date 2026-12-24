@@ -3723,7 +3723,7 @@ impl Viewer {
     fn describe(&self) -> String {
         // As the next frame will have it: a card may have closed since the last.
         if let Some(bar) = &self.bar {
-            bar.covered.set(self.starting.in_front());
+            bar.covered.set(self.starting.in_front() || self.connection.identity_notice().is_some());
             bar.lit.set(self.agent_picker_lit());
         }
         self.tell_chat_lines(false);
@@ -4017,7 +4017,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.spin(step);
             bar.measure(&mut self.glyphs);
-            bar.covered.set(self.starting.in_front());
+            bar.covered.set(self.starting.in_front() || self.connection.identity_notice().is_some());
             bar.lit.set(lit);
             bar.named.open = super::sidebar::named::open_page(self.pulls_page.is_some(), self.tasks_page.is_some());
         }

@@ -612,6 +612,8 @@ fn after_a_restart_with_a_full_disk_that_has_the_files_of_the_login_too_the_wind
         let mut app = AppWindow::open_app(&ms);
         let scene = shows(&mut app, "why nothing is there", |scene| scene.contains("\nkeeper unverified The disk of this "));
         assert!(!scene.contains("keep running"), "{scene}");
+        // Nothing can be started, and what was open is not gone.
+        assert!(!scene.contains("\nbutton start-folder "), "{scene}");
         disk.make_room();
         shows(&mut app, "the tabs", |scene| has_two_tabs(scene) && !scene.contains("\nkeeper unverified "));
     });

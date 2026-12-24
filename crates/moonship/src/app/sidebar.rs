@@ -579,8 +579,9 @@ pub struct Bar {
     home: String,
     /// Whether it lists another computer, which does not tell its home.
     pub away: bool,
-    /// Whether a page such as New Work stands over the window: the
-    /// empty page then says nothing of its own.
+    /// Whether a page such as New Work stands over the window, or it does
+    /// not know what is open here, as on a full disk: the empty page then
+    /// says nothing of its own.
     pub covered: Cell<bool>,
     /// The button whose card stands open under it, lit as while pressed.
     pub lit: Cell<Option<Button>>,
