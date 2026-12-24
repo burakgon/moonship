@@ -32,7 +32,7 @@ fn answers(app: &mut App) -> bool {
 /// Waits until a window has the Terminal of this name in front, and what is
 /// typed there reaches it.
 #[track_caller]
-fn works(app: &mut App, host: &Client, name: &str, words: &str) {
+pub(super) fn works(app: &mut App, host: &Client, name: &str, words: &str) {
     until(|| front(app) == name && answers(app));
     let id = tabs(app).1;
     see(app, &format!("\npane {id} "));

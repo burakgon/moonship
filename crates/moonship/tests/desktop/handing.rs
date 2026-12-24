@@ -19,14 +19,14 @@ exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
 "#;
 
 /// A project with a file nobody has committed, its shell in front.
-fn project(host: &Client) {
+pub(super) fn project(host: &Client) {
     install_in(host, ".local/bin/codex", AGENT);
     github_fixture(host);
     std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
 }
 
 /// An agent in the project's folder, once it has said what it does.
-fn agent(host: &Client, name: &str, state: &str) -> String {
+pub(super) fn agent(host: &Client, name: &str, state: &str) -> String {
     let program = host.0.join(".local/bin/codex");
     let out = host.command(&["open", "--tab", "--", program.to_str().unwrap(), name, state]).current_dir(host.0.join("Orbit")).output().unwrap();
     assert!(out.status.success(), "{out:?}");
@@ -79,7 +79,7 @@ fn takes(app: &mut App, host: &Client, id: &str, wanted: &[&str]) {
 }
 
 /// A window on the project, with its first Terminal in front.
-fn window(host: &Client, state: &str) -> App {
+pub(super) fn window(host: &Client, state: &str) -> App {
     host.ok(&["focus", "1"]);
     let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
@@ -322,7 +322,7 @@ pub(super) fn file_notes(app: &mut App) -> Vec<String> {
 }
 
 /// The words of the card that says notes were sent, while it shows.
-fn sent_card(app: &mut App) -> Option<String> {
+pub(super) fn sent_card(app: &mut App) -> Option<String> {
     let scene = app.scene();
     scene.lines().find_map(|line| line.strip_prefix("notes-sent ")).map(|line| line.split(' ').skip(4).collect::<Vec<_>>().join(" "))
 }

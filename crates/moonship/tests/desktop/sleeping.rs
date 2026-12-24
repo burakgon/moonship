@@ -101,7 +101,7 @@ pub(super) fn hold(host: &Client) {
     std::fs::write(host.0.join("waits"), "").unwrap();
 }
 
-fn let_go_on(host: &Client) {
+pub(super) fn let_go_on(host: &Client) {
     std::fs::remove_file(host.0.join("waits")).unwrap();
 }
 
@@ -411,7 +411,7 @@ fn offered(app: &mut App, what: &str) -> [String; 2] {
 
 /// Waits until the menu of what is named so has this row. One that has just
 /// come back can be put to sleep again once it told its conversation.
-fn until_offered(app: &mut App, what: &str, row: &str) {
+pub(super) fn until_offered(app: &mut App, what: &str, row: &str) {
     until(|| {
         app.menu_of(what);
         let there = menu_rows(app).iter().any(|offered| offered == row);
@@ -809,7 +809,7 @@ fn a_conversation_to_resume_that_sleeps_is_gone_to_and_wakes() {
 
 /// An agent that sleeps in the project's folder, with a file there that
 /// nobody has committed, and the shell in front.
-fn beside_a_shell(host: &Client) -> (App, String) {
+pub(super) fn beside_a_shell(host: &Client) -> (App, String) {
     std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
     let login = agent(host, "Orbit", "Fix the login", "Fixed the login test.", "");
     let mut app = window(host, 1280, 800);

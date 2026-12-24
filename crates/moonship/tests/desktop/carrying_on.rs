@@ -19,7 +19,7 @@ fn two(host: &Client) {
 
 /// The two, and a window with a session of Work in front, once it knows
 /// both plans.
-fn used_up(host: &Client) -> App {
+pub(super) fn used_up(host: &Client) -> App {
     two(host);
     started(host, "claude@work");
     let mut app = window(host, true);
@@ -29,7 +29,7 @@ fn used_up(host: &Client) -> App {
 
 /// What the stand-ins were started with, each with how much of its plan is
 /// used: 100 for Work, 10 for Personal.
-fn starts(host: &Client) -> Vec<String> {
+pub(super) fn starts(host: &Client) -> Vec<String> {
     let all = std::fs::read_to_string(host.0.join("plans-started")).unwrap_or_default();
     all.lines().map(|line| line.trim().to_owned()).collect()
 }
@@ -63,7 +63,7 @@ fn a_workspace_on_a_pull_requests_branch_starts_the_default_accounts_fallback_an
 
 /// Waits for what the window says over the Terminal in front.
 #[track_caller]
-fn says(app: &mut App) {
+pub(super) fn says(app: &mut App) {
     see(app, "\nprofiles fallen ");
     let scene = app.scene();
     let said = scene.lines().find_map(|line| line.strip_prefix("profiles fallen ")?.split_once(" | ")).unwrap().1.to_owned();

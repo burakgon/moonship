@@ -2384,7 +2384,7 @@ fn a_chat_shows_its_terminal_from_the_tabs_menu() {
 
 /// Claude Code typed in a shell, as most people start it: only its own word
 /// names it. The Terminal's id, and what types there and waits for an answer.
-fn typed_claude(host: &Client) -> (String, impl Fn(&str, &str)) {
+pub(super) fn typed_claude(host: &Client) -> (String, impl Fn(&str, &str)) {
     let (id, say) = typed(host, "claude", include_str!("../chat/claude.pl"));
     say("claude", "Stand-in Claude Code in a terminal");
     say("begun in a terminal", "answered");
@@ -2408,7 +2408,7 @@ pub(super) fn typed(host: &Client, name: &str, script: &str) -> (String, impl Fn
 }
 
 /// Waits until the agent in Terminal `id` is told of with `status`.
-fn told(host: &Client, id: &str, status: &str) {
+pub(super) fn told(host: &Client, id: &str, status: &str) {
     until(|| host.ok(&["agents"]).contains(&format!("live\t{id}\tclaude-code\t{status}\t")));
 }
 

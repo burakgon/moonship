@@ -211,6 +211,27 @@ fn a_link_to_a_server_in_a_terminal_of_another_computer_opens_it_here_with_its_p
     assert!(answer(connect(here), "GET /x HTTP/1.0\r\nHost: localhost\r\n\r\n").starts_with("HTTP/1.0 200"));
 }
 
+/// One pressed right before its workspace goes to another window opens all
+/// the same.
+#[test]
+fn a_link_to_a_server_of_another_computer_opens_though_its_terminal_went_on() {
+    if !can_look() {
+        return;
+    }
+    let pair = Pair::new();
+    let server = Server::on(0, &pair);
+    let link = format!("http://localhost:{}/page", server.port);
+    let mut app = at_studio(&pair, &link);
+    until(|| pair.there.ok(&["read", "1"]).contains("http://localhost"));
+    let [x, y, ..] = rect_of(&app.scene(), "pane 1 ");
+    until(|| {
+        app.ask(&format!("mouse move 0 {} {} 1 command", x + 28, y + 8));
+        app.ask("link").trim() == format!("ok {link}")
+    });
+    app.at_once(&[format!("click {} {} 0 command", x + 28, y + 8), super::along::then_round_trip(&super::along::workspace(&pair.there, "Atlas"))]);
+    until(|| app.ask("links").trim().starts_with("ok http://127.0.0.1:"));
+}
+
 /// A page is of this computer: a server of another one opens in Moonship
 /// beside a Terminal here, and in the default browser with Shift, each
 /// through a port of this computer, never as this computer's own localhost.
