@@ -713,14 +713,15 @@ impl Browsers {
     }
 
     /// Puts them in as they are. One whose row key is that of another page
-    /// here gets a new one: which, and what it is now.
+    /// here gets a new one, which none that comes with it has either: which,
+    /// and what it is now.
     pub fn join(&mut self, part: Part, used: impl Fn(u32) -> bool) -> Vec<(u32, u32)> {
         let Part { mut pages, mut hidden, mut closed, closing } = part;
+        let coming: Vec<u32> = pages.iter().chain(hidden.iter().map(|hidden| &hidden.page)).map(|page| page.key).collect();
         let mut turned: Vec<(u32, u32)> = Vec::new();
         for page in pages.iter_mut().chain(hidden.iter_mut().map(|hidden| &mut hidden.page)) {
-            let taken = |key: u32| used(key) || turned.iter().any(|(_, now)| *now == key);
-            if taken(page.key) || self.all().any(|(key, ..)| key == page.key) {
-                let now = self.free_key(taken);
+            if used(page.key) || self.all().any(|(key, ..)| key == page.key) {
+                let now = self.free_key(|key| used(key) || coming.contains(&key) || turned.iter().any(|(_, now)| *now == key));
                 turned.push((page.key, now));
                 page.key = now;
             }
@@ -850,6 +851,21 @@ mod tests {
         assert_eq!(browsers.title(key), Some("Docs"));
         browsers.set_title(700, "  ", None);
         assert_eq!(browsers.title(key), Some("New Page"));
+    }
+
+    /// A page that comes from another window with a row key in use here gets
+    /// one that no page has, nor one that comes with it and keeps its own.
+    #[test]
+    fn every_page_has_a_row_key_of_its_own_as_those_of_another_window_come() {
+        let mut there = pages(&[701, 702]);
+        there.close(701, None);
+        there.open(703, 1, Some("orbit".into()), Dock::Tab(Place::Last), |_| false);
+        let mut here = pages(&[700]);
+        assert_eq!(here.key(700), there.key(703));
+        let turned = here.join(Part { pages: std::mem::take(&mut there.pages), ..Part::default() }, |_| false);
+        let keys = [700, 702, 703].map(|number| here.key(number).unwrap());
+        assert_eq!(keys.map(|key| here.page(key)), [Some(700), Some(702), Some(703)]);
+        assert_eq!(turned, [(keys[0], keys[2])]);
     }
 
     /// The pages of two workspaces of one project have the same title: the

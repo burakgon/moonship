@@ -731,6 +731,39 @@ fn pages_of_the_browser_go_along_and_an_agents_opens_where_the_agent_is() {
     assert!(!done.contains("close ") && done.matches("new ").count() == 1, "{done}");
 }
 
+/// A page opened in a window of its own beside one that came along there is a
+/// tab of its own in the main window too, once that window closes and what it
+/// has comes where another workspace has a page.
+#[test]
+fn a_page_opened_in_a_window_of_its_own_is_a_tab_of_its_own_once_that_closes() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Editor");
+    let notes = terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", &notes]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("page on");
+    app.ask("focus in");
+    for (row, count) in [("local.Atlas", 1), ("local.Orbit", 2)] {
+        app.back_to(row);
+        app.add_tab("Browser");
+        until(|| pages(&mut app).len() == count);
+    }
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    let numbers_of = |app: &mut App| pages(app).into_iter().map(|(_, page, _)| page).collect::<Vec<_>>();
+    within(&mut app, own, |app| {
+        app.ask("focus in");
+        app.add_tab("Browser");
+        until(|| numbers_of(app) == ["500002", "500003"]);
+        app.ask("quit");
+    });
+    until(|| numbers(&mut app) == [1]);
+    until(|| numbers_of(&mut app) == ["500001", "500002", "500003"]);
+    let mut keys: Vec<String> = pages(&mut app).into_iter().map(|(key, ..)| key).collect();
+    keys.dedup();
+    assert_eq!(keys.len(), 3, "{}", app.scene());
+}
+
 /// Another chat with the same words behind it, in a folder of its own.
 fn chat_in(host: &Client, folder: &str) -> String {
     let path = host.0.join(folder);
