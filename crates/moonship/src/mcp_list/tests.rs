@@ -195,7 +195,7 @@ fn what_is_pasted_goes_in_whole_or_not_at_all() {
 fn no_value_no_argument_and_no_path_is_told_with_the_list() {
     let kept = Kept::new("told");
     let list = r#"{"mcp":1,"servers":[
-      {"name":"a","command":["/opt/tools/serve","--token","secret-one"],"variables":{"PLAIN":"secret-two","API_KEY":"secret-three"},"tried":{"at":1,"state":"failed","why":"It ended at once.","said":"bad key secret-three given","tools":[]}},
+      {"name":"a","command":["/opt/tools/serve","--token","secret-one"],"variables":{"PLAIN":"secret-two","API_KEY":"secret-three","ALL_HEADERS":"{\"Authorization\":\"Bearer secret-eight\"}"},"tried":{"at":1,"state":"failed","why":"It ended at once.","said":"bad key secret-three given","tools":[]}},
       {"name":"b","url":"https://user:secret-four@b.example/secret-five/mcp?key=secret-six","headers":{"X-Plain":"secret-seven"}}]}"#;
     let path = kept.put(list);
     let text = answer(&path, &["list"], &here()).unwrap();
@@ -207,7 +207,7 @@ fn no_value_no_argument_and_no_path_is_told_with_the_list() {
     let entry = answer(&path, &["entry", "b"], &here()).unwrap();
     assert!(!entry.contains("secret-seven"));
     let entry = Entry::parse(&answer(&path, &["entry", "a"], &here()).unwrap()).unwrap();
-    assert_eq!(entry.values, [("PLAIN".to_owned(), Some("secret-two".to_owned())), ("API_KEY".to_owned(), None)]);
+    assert_eq!(entry.values, [("PLAIN".to_owned(), Some("secret-two".to_owned())), ("API_KEY".to_owned(), None), ("ALL_HEADERS".to_owned(), None)]);
     // Its eye tells that one.
     assert!(answer(&path, &["value", "b", "x-plain"], &here()).unwrap().contains("secret-seven"));
     assert_eq!(answer(&path, &["value", "b", "Other"], &here()).unwrap_err(), "b has no Other.");

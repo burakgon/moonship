@@ -477,11 +477,26 @@ pub fn looks_secret(name: &str) -> bool {
 /// whatever its variable is called.
 const ISSUED: [&str; 11] = ["sk-", "ghp_", "gho_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "AKIA", "AIza", "hf_"];
 
+/// Whether a key stands within `value`: after a name of one, as in a row of
+/// headers (`{"Authorization":"Bearer …"}`) or in what an address asks for,
+/// or as a word that begins as those that services issue do.
+fn holds_a_key(value: &str) -> bool {
+    let is_of_a_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let quotes = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\');
+    value.split(|c| !is_of_a_name(c)).any(|word| word.len() >= 16 && ISSUED.iter().any(|start| word.starts_with(start)))
+        || value.match_indices([':', '=']).any(|(at, _)| {
+            let name = value[..at].trim_end_matches(quotes).rsplit(|c| !is_of_a_name(c)).next().unwrap_or_default().replace('-', "_").to_ascii_lowercase();
+            let says = value[at + 1..].trim_start_matches(quotes).starts_with(|c| !matches!(c, ',' | ';' | '&' | '}'));
+            says && (looks_secret(&name) || ["authorization", "proxy_authorization", "cookie"].contains(&name.as_str()))
+        })
+}
+
 /// Whether the variable `name` holding `value` is hidden until it is asked
 /// for alone: its name looks like a key's, or its value begins as keys that
-/// services issue do, or is an address with a password in it.
+/// services issue do, is an address with a password in it, or has a key
+/// within it.
 pub fn hidden(name: &str, value: &str) -> bool {
-    looks_secret(name) || ISSUED.iter().any(|start| value.starts_with(start)) || has_password(value)
+    looks_secret(name) || ISSUED.iter().any(|start| value.starts_with(start)) || has_password(value) || holds_a_key(value)
 }
 
 /// Whether `value` is an address with a password before its host, as a
@@ -2084,6 +2099,13 @@ mod tests {
         }
         for value in ["postgresql://db.example/data", "ssh://git@a.example/me/it.git", "http://a.example:3128/@scope/it", "https://a.example/@scope/it", "me:word@a.example", "https://me:@a.example"] {
             assert!(!hidden("DATABASE_URI", value), "{value}");
+        }
+        // And one that has a key within it.
+        for value in [r#"{"Authorization": "Bearer made-up", "Notion-Version": "2022-06-28"}"#, r#"{\"X-Api-Key\":\"1\"}"#, "https://a.example/mcp?all=1&token=2", "Cookie: me", "--header Proxy-Authorization=x", "as sk-ant-0123456789"] {
+            assert!(hidden("OPENAPI_MCP_HEADERS", value), "{value}");
+        }
+        for value in [r#"{"Notion-Version":"2022-06-28","Authorization":""}"#, "https://a.example/mcp?token=&all=1", "/usr/bin:/opt/bin", "a task-sk-of-sixteen or sk-1", "über=1:ß=é", "= : ="] {
+            assert!(!hidden("OPENAPI_MCP_HEADERS", value), "{value}");
         }
         let text = "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x OPENAI_BASE=sk-1 GH_PAT=y\n";
         assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true},{"name":"GH_PAT","hidden":true}]}"#);
