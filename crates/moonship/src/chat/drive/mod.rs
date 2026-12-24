@@ -19,6 +19,7 @@ pub mod dialect;
 pub mod open;
 pub mod pi;
 pub mod prompt;
+pub mod servers;
 pub mod setup;
 pub mod socket;
 pub mod transcript;
@@ -406,6 +407,12 @@ pub trait Driver {
     }
     /// A message waits for the agent, which may not start: it asks.
     fn waiting(&mut self) {}
+    /// Whether the agent began with other MCP servers than the person's list
+    /// gives it now, and takes them only as it begins: it rests before the
+    /// next message then, where nothing runs, and begins with these.
+    fn outdated(&mut self) -> bool {
+        false
+    }
     /// The descriptors the program waits on for this driver.
     fn fds(&self) -> Vec<RawFd> {
         Vec::new()

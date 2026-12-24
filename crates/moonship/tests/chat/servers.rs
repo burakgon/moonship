@@ -1,0 +1,238 @@
+//! The person's MCP servers in a chat: its agent has them with the first
+//! message, and what changed in their list with the next one.
+use super::claude::{STAND_IN, logged, quiet, send};
+use super::*;
+
+const MEMORY: &str = r#"{"name":"memory","command":["npx","-y","server-memory"],"variables":{"TOKEN":"hunter-two"},"revision":3}"#;
+const LINEAR: &str = r#"{"name":"linear","url":"https://mcp.linear.app/mcp","headers":{"Authorization":"Bearer hunter-two"},"revision":1}"#;
+
+/// The list has `servers` from now on, in a file put in the place of the one
+/// before, as Moonship writes it.
+fn list(ms: &Moonship, servers: &[&str]) {
+    use std::os::unix::fs::PermissionsExt;
+    let file = ms.dir.join("config/mcp-servers");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let next = file.with_extension("next");
+    std::fs::write(&next, format!(r#"{{"mcp":1,"servers":[{}]}}"#, servers.join(","))).unwrap();
+    std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::rename(&next, &file).unwrap();
+}
+
+/// A chat with `agent`, whose program is `stand_in`.
+fn chat(ms: &Moonship, agent: &str, program: &str, stand_in: &str) -> Client {
+    write_program(&ms.dir.join("bin").join(program), stand_in.as_bytes());
+    let kept = ms.dir.join("home/.local/state/moonship");
+    std::fs::create_dir_all(&kept).unwrap();
+    std::fs::write(kept.join("trusted"), format!("{}\n", ms.dir.join("folder").canonicalize().unwrap().display())).unwrap();
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", agent]);
+    Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#).0
+}
+
+fn claude(ms: &Moonship) -> Client {
+    chat(ms, "claude", "claude", STAND_IN)
+}
+
+fn gemini(ms: &Moonship) -> Client {
+    chat(ms, "gemini", "gemini", include_str!("acp.pl"))
+}
+
+/// What a stand-in wrote down.
+fn log(ms: &Moonship, of: &str) -> String {
+    std::fs::read_to_string(ms.dir.join(format!("home/{of}.log"))).unwrap_or_default()
+}
+
+/// What happened to the stand-in `of`, in its order: that it began, what
+/// servers it was given, `some` or `none`, and what it was said.
+fn order(ms: &Moonship, of: &str) -> Vec<String> {
+    let given = |line: &str| {
+        line.strip_prefix("servers ").or_else(|| line.strip_prefix("control mcp_set_servers {\"servers\":")).map(|servers| if servers.starts_with("[]") || servers.starts_with("{}") { "none".to_owned() } else { "some".to_owned() })
+    };
+    let said = |line: &str| line.strip_prefix("turn ").or_else(|| line.strip_prefix("prompt ")).map(str::to_owned);
+    log(ms, of).lines().filter_map(|line| line.starts_with("pid ").then(|| "begins".to_owned()).or_else(|| given(line)).or_else(|| said(line))).collect()
+}
+
+#[test]
+fn the_list_is_set_before_the_first_message() {
+    let ms = agents();
+    list(&ms, &[MEMORY, LINEAR]);
+    let mut client = claude(&ms);
+    send(&mut client, "hello there");
+    assert!(quiet(&mut client).contains("You said: hello there"));
+    let log = log(&ms, "claude");
+    assert!(log.find("control initialize").unwrap() < log.find("control mcp_set_servers").unwrap(), "{log}");
+    assert_eq!(order(&ms, "claude"), ["begins", "some", "hello there"], "{log}");
+    let (exe, file) = (ms.dir.join("moonship"), ms.dir.join("config/mcp-servers"));
+    let (exe, file) = (exe.to_str().unwrap(), file.to_str().unwrap());
+    assert!(log.contains(&format!(r#""memory":{{"args":["mcp","run","memory","3","--list","{file}"],"command":"{exe}","type":"stdio"}}"#)), "{log}");
+    assert!(log.contains(&format!(r#""linear":{{"headersHelper":"{exe} mcp headers linear 1 --list {file}","type":"http","url":"https://mcp.linear.app/mcp"}}"#)), "{log}");
+    // Neither a value nor a file of servers on its command line.
+    assert!(!log.contains("hunter") && !log.contains("--mcp-config"), "{log}");
+}
+
+/// Claude Code is told them while it runs; an agent that has them only from
+/// its start begins again in the same conversation; and one whose list is
+/// empty again has none.
+#[test]
+fn a_change_is_there_with_the_next_message() {
+    let ms = agents();
+    let mut client = claude(&ms);
+    send(&mut client, "first");
+    quiet(&mut client);
+    // Nothing is said of servers where there are none.
+    assert!(!log(&ms, "claude").contains("mcp_set_servers"), "{}", log(&ms, "claude"));
+    list(&ms, &[MEMORY]);
+    send(&mut client, "second");
+    quiet(&mut client);
+    send(&mut client, "third");
+    quiet(&mut client);
+    list(&ms, &[]);
+    send(&mut client, "fourth");
+    quiet(&mut client);
+    assert_eq!(order(&ms, "claude"), ["begins", "first", "some", "second", "third", "none", "fourth"], "{}", log(&ms, "claude"));
+
+    let ms = agents();
+    let mut client = chat(&ms, "pi", "pi", include_str!("pi.pl"));
+    for (servers, text) in [(&[][..], "first"), (&[MEMORY], "second"), (&[MEMORY], "third"), (&[], "fourth")] {
+        list(&ms, servers);
+        send(&mut client, text);
+        assert!(quiet(&mut client).contains(&format!("You said: {text}")), "{}", log(&ms, "pi"));
+    }
+    let said = log(&ms, "pi");
+    let begun: Vec<(bool, &str)> = said.lines().filter(|line| line.starts_with("argv ")).map(|line| (line.contains("--extension"), line.split("--session-id ").nth(1).unwrap())).collect();
+    assert_eq!(begun.iter().map(|(given, _)| *given).collect::<Vec<_>>(), [false, true, false], "{said}");
+    assert!(begun.iter().all(|(_, session)| *session == begun[0].1), "{said}");
+    let extension = said.split("--extension ").nth(1).unwrap().split(' ').next().unwrap();
+    let extension = std::fs::read_to_string(extension).unwrap();
+    assert!(extension.contains("registerMcpServer") && extension.contains(r#""run","memory","3""#) && !extension.contains("hunter"), "{extension}");
+
+    let ms = agents();
+    let mut client = gemini(&ms);
+    for (servers, text) in [(&[][..], "first"), (&[MEMORY], "second"), (&[MEMORY], "third")] {
+        list(&ms, servers);
+        send(&mut client, text);
+        assert!(quiet(&mut client).contains(&format!("You said: {text}")), "{}", log(&ms, "acp"));
+    }
+    let said = log(&ms, "acp");
+    assert_eq!(order(&ms, "acp"), ["begins", "none", "first", "begins", "some", "second", "third"], "{said}");
+    assert!(said.contains("session session/new") && said.contains("session session/resume"), "{said}");
+}
+
+#[test]
+fn a_rule_against_it_ends_no_chat() {
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    let how = ms.dir.join("home/servers");
+    std::fs::write(&how, "refuse Your organization does not allow that\n").unwrap();
+    let mut client = claude(&ms);
+    send(&mut client, "first");
+    let told = quiet(&mut client);
+    assert!(told.contains("You said: first") && told.contains(r#""end":"done""#), "{told}");
+    // Said once, and not asked again for the same list.
+    send(&mut client, "second");
+    assert!(quiet(&mut client).contains("You said: second"));
+    let (_, all) = Client::hello(&ms, "1", r#"{"hello":1,"app":"test","last":40}"#);
+    assert_eq!(all.concat().matches("Claude Code did not take your MCP servers. It says: Your organization does not allow that").count(), 1, "{all:?}");
+    assert_eq!(log(&ms, "claude").matches("control mcp_set_servers").count(), 1);
+    // Nor where Claude Code ends over it: it goes on without them.
+    std::fs::write(&how, "fall\n").unwrap();
+    list(&ms, &[MEMORY, LINEAR]);
+    send(&mut client, "third");
+    let told = quiet(&mut client);
+    assert!(told.contains("You said: third") && told.contains(r#""end":"done""#) && !told.contains("ended unexpectedly"), "{told}");
+
+    // An agent over ACP that opens no conversation with them opens one
+    // without.
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    std::fs::write(ms.dir.join("home/servers"), "refuse mcpServers: not allowed here\n").unwrap();
+    let mut client = gemini(&ms);
+    send(&mut client, "first");
+    let told = quiet(&mut client);
+    assert!(told.contains("You said: first"), "{told}");
+    send(&mut client, "second");
+    quiet(&mut client);
+    assert_eq!(order(&ms, "acp"), ["begins", "some", "none", "first", "second"], "{}", log(&ms, "acp"));
+}
+
+/// A server that says nothing for a minute: the message goes after five
+/// seconds, by an agent that began again without the servers, and they are
+/// there from the next turn.
+#[test]
+fn a_slow_server_holds_a_message_five_seconds() {
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    let how = ms.dir.join("home/servers");
+    std::fs::write(&how, "slow 60\n").unwrap();
+    let mut client = claude(&ms);
+    logged(&ms, "control mcp_set_servers");
+    // The next one answers.
+    std::fs::remove_file(&how).unwrap();
+    let began = Instant::now();
+    send(&mut client, "first");
+    assert!(quiet(&mut client).contains("You said: first"));
+    let took = began.elapsed();
+    assert!((Duration::from_millis(4900)..Duration::from_secs(40)).contains(&took), "{took:?}");
+    send(&mut client, "second");
+    assert!(quiet(&mut client).contains("You said: second"));
+    let said = log(&ms, "claude");
+    assert_eq!(order(&ms, "claude"), ["begins", "some", "begins", "first", "some", "second"], "{said}");
+
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    let how = ms.dir.join("home/servers");
+    std::fs::write(&how, "slow 60\n").unwrap();
+    let mut client = gemini(&ms);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !log(&ms, "acp").contains("servers [{") {
+        assert!(Instant::now() < deadline, "{}", log(&ms, "acp"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_file(&how).unwrap();
+    let began = Instant::now();
+    send(&mut client, "first");
+    assert!(quiet(&mut client).contains("You said: first"));
+    let took = began.elapsed();
+    assert!((Duration::from_millis(4900)..Duration::from_secs(40)).contains(&took), "{took:?}");
+    send(&mut client, "second");
+    assert!(quiet(&mut client).contains("You said: second"));
+    let said = log(&ms, "acp");
+    assert_eq!(order(&ms, "acp"), ["begins", "some", "begins", "none", "first", "begins", "some", "second"], "{said}");
+}
+
+#[test]
+fn an_agent_that_cannot_resume_is_not_begun_again() {
+    let ms = agents();
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/begins-anew"), "").unwrap();
+    let mut client = gemini(&ms);
+    send(&mut client, "first");
+    quiet(&mut client);
+    list(&ms, &[MEMORY]);
+    send(&mut client, "second");
+    assert!(quiet(&mut client).contains("You said: second"));
+    assert_eq!(order(&ms, "acp"), ["begins", "none", "first", "second"], "{}", log(&ms, "acp"));
+}
+
+/// With its headers as they are, since it fills in nothing itself: in its
+/// pipe, which nobody else reads.
+#[test]
+fn an_address_goes_only_to_an_agent_that_takes_one() {
+    for takes in [false, true] {
+        let ms = agents();
+        std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+        if takes {
+            std::fs::write(ms.dir.join("home/takes-addresses"), "").unwrap();
+        }
+        list(&ms, &[MEMORY, LINEAR]);
+        let mut client = gemini(&ms);
+        send(&mut client, "first");
+        quiet(&mut client);
+        let said = log(&ms, "acp");
+        let given = said.lines().find_map(|line| line.strip_prefix("servers ")).unwrap();
+        assert!(given.contains(r#""env":[],"name":"memory""#), "{given}");
+        let linear = r#"{"headers":[{"name":"Authorization","value":"Bearer hunter-two"}],"name":"linear","type":"http","url":"https://mcp.linear.app/mcp"}"#;
+        assert_eq!(given.contains(linear), takes, "{given}");
+        assert_eq!(given.contains("linear"), takes, "{given}");
+    }
+}

@@ -17067,6 +17067,7 @@ mod awake;
 mod hangup;
 mod chat;
 mod consultations;
+mod mcp_list;
 #[cfg(target_os = "macos")]
 #[path = "harness/bundle.rs"]
 mod bundle;

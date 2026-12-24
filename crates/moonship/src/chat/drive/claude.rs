@@ -6,6 +6,7 @@
 
 pub mod cut;
 mod parity;
+mod servers;
 
 pub(super) use parity::context;
 
@@ -186,6 +187,8 @@ pub struct Claude {
     called: String,
     /// What the chat's panels asked and what they show (0.29).
     parity: parity::Parity,
+    /// What it was told of the person's MCP servers.
+    told: servers::Told,
     /// The conversation this one begins as a copy of, up to an answer:
     /// Claude Code makes the copy as it takes the next message.
     fork: Option<super::back::Fork>,
@@ -250,6 +253,7 @@ impl Claude {
             said_inside: HashMap::new(),
             called: String::new(),
             parity: Default::default(),
+            told: Default::default(),
             fork: None,
         };
         // One taken up again has its name already.
@@ -378,6 +382,7 @@ impl Claude {
         self.process = Some(process);
         self.ready = false;
         self.booted = Some(Instant::now());
+        self.begins_without_servers();
         self.events.push(Event::State(J::obj().with("phase", "starting")));
         let initialize = J::obj().with("type", "control_request").with("request_id", "initialize").with("request", J::obj().with("subtype", "initialize").with("hooks", J::Null));
         if let Some(process) = self.process.as_mut() {
@@ -454,7 +459,7 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
-        if self.heard_for_panel(&response) {
+        if self.heard_for_panel(&response) || self.heard_of_servers(&response) {
             return;
         }
         if response.str("request_id") != Some("initialize") {
@@ -471,6 +476,15 @@ impl Claude {
             self.current_mode = told_mode(mode);
         }
         self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
+        self.told_at_its_start();
+        if self.ready {
+            self.let_go();
+        }
+    }
+
+    /// It reads what it is given: what was held for that goes to it.
+    fn let_go(&mut self) {
+        self.ready = true;
         let held = std::mem::take(&mut self.held);
         if let Some(process) = self.process.as_mut() {
             for line in held {
@@ -1340,6 +1354,7 @@ impl Claude {
         self.events.push(Event::State(J::obj().with("doing", J::Null).with("phase", J::Null)));
         self.events.push(Event::Ended(how));
         self.called();
+        self.told_after_a_turn();
     }
 
     /// What Claude Code or a person named the conversation, from its record.
@@ -1354,6 +1369,9 @@ impl Claude {
     /// The process is gone: what it was doing is said, and nothing it was
     /// given is sent again.
     fn lost(&mut self) {
+        if self.lost_over_servers() {
+            return self.begin_again_without_servers();
+        }
         let Some(process) = self.process.take() else { return };
         self.panels_lost();
         self.stop_behind();
@@ -1456,7 +1474,7 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).chain(self.servers_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1472,6 +1490,7 @@ impl Driver for Claude {
             }
             self.lost();
         }
+        self.servers_tick(now);
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -1480,6 +1499,9 @@ impl Driver for Claude {
 
     fn send(&mut self, message: &Message) -> Result<bool, String> {
         self.start()?;
+        if !message.steer {
+            self.told_before_a_message();
+        }
         let uuid = uuid_of(message.key);
         let mut content: Vec<J> = Vec::new();
         let (pictures, words) = super::given(message.files, true);
@@ -1514,6 +1536,7 @@ impl Driver for Claude {
             self.own = false;
             self.result = false;
             self.running = false;
+            self.waits_for_servers();
             if let Some(p) = self.process.as_mut() {
                 p.turn(true);
             }
@@ -1597,6 +1620,9 @@ impl Driver for Claude {
             return Ok(());
         }
         self.stopping = true;
+        if self.stopped_between_two() {
+            return Ok(());
+        }
         if hard {
             if let Some(process) = self.process.as_mut() {
                 process.end();
@@ -1610,7 +1636,7 @@ impl Driver for Claude {
 
     fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
         let value = value.as_str().ok_or("Choose one of the choices.")?.to_owned();
-        let live = self.process.is_some() && self.ready;
+        let live = self.process.is_some() && (self.ready || self.reads_later());
         match id {
             "model" => {
                 if live {
@@ -1708,6 +1734,7 @@ impl Driver for Claude {
                         .with("session_id", self.session.as_str()),
                 );
                 self.working = true;
+                self.waits_for_servers();
                 Ok(())
             }
             // Begins anew (0.29), as `/clear` does in Claude Code: another
@@ -1745,7 +1772,10 @@ impl Driver for Claude {
         self.booted = None;
         let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
-        command.args(profile_words());
+        let words = profile_words();
+        // The person's MCP servers, before every other word.
+        let given = crate::mcp_list::given::to_a_terminal(&mut command, crate::agents::Agent::Claude, std::path::Path::new(&self.folder), &words, None).unwrap_or_default();
+        command.args(given).args(words);
         if self.begun || transcript(&self.session).is_some() {
             command.args(["--resume", &self.session]);
         } else {

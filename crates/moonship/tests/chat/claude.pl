@@ -1377,6 +1377,14 @@ while (defined(my $in = take())) {
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
                 current_permission_mode => $mode, pid => $$ } } });
+        } elsif ($sub eq 'mcp_set_servers' && open my $how, '<', "$ENV{HOME}/servers") {
+            # How it takes the servers it is told: after `slow N` seconds, in which it reads nothing, not at all, with
+            # the words after `refuse`, or by an end of its own, `fall`.
+            my ($word, $rest) = <$how> =~ /^(\S+) ?(.*)$/;
+            exit 3 if $word eq 'fall';
+            select undef, undef, undef, $rest if $word eq 'slow';
+            my $answer = $word eq 'refuse' ? { subtype => 'error', error => $rest } : { subtype => 'success', response => { added => [sort keys %{ $in->{request}{servers} }], removed => [], errors => {} } };
+            out({ type => 'control_response', response => { request_id => $in->{request_id}, %$answer } });
         } else {
             $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });

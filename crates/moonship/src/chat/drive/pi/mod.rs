@@ -159,6 +159,8 @@ pub struct Pi {
     /// Pi told its state, and what was chosen is set.
     ready: bool,
     booted: Option<Instant>,
+    /// What it was given of the person's MCP servers.
+    servers: super::servers::Servers,
     next: u64,
     pending: HashMap<String, &'static str>,
     /// What waits for Pi to be ready.
@@ -232,6 +234,7 @@ impl Pi {
             after_since: None,
             ready: false,
             booted: None,
+            servers: Default::default(),
             next: 0,
             pending: HashMap::new(),
             held: Vec::new(),
@@ -318,11 +321,14 @@ impl Pi {
             self.after = None;
         }
         let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
-        let goes_back = self.back.as_ref().map(|_| crate::launch::extension("pi-back", include_str!("back.mjs"))).transpose()?;
+        let goes_back = self.back.as_ref().map(|_| crate::launch::adapter("pi-back", "mjs", include_str!("back.mjs"))).transpose()?;
         let mut command = crate::agents::command(&path);
+        self.servers.none_yet();
+        let servers = if self.servers_changed() { self.servers.give().clone() } else { J::Null };
         // What the profile adds comes first.
         command
             .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
+            .args(servers.as_arr().iter().filter_map(J::as_str))
             .args(["--mode", "rpc"])
             .args(self.words())
             .args(goes_back.iter().flat_map(|file| ["--extension", file]))
@@ -336,6 +342,13 @@ impl Pi {
             self.call(J::obj().with("type", kind), what, true);
         }
         Ok(())
+    }
+
+    /// Whether the list gives it other MCP servers than it has. It loads them
+    /// as it begins: a server that is slow or silent holds nothing up there.
+    fn servers_changed(&mut self) -> bool {
+        let folder = std::path::Path::new(&self.folder);
+        self.servers.changed(|| crate::mcp_list::given::to_pis_chat(folder))
     }
 
     /// Sends a command to Pi: now, or once it is ready.
@@ -1143,8 +1156,12 @@ impl Driver for Pi {
         let length = file.as_ref().and_then(|f| std::fs::metadata(f).ok()).map_or(0, |m| m.len());
         self.handed = Some((file, length));
         let mut command = crate::agents::command(&path);
+        let words = crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words);
+        // The person's MCP servers.
+        let given = crate::mcp_list::given::to_a_terminal(&mut command, Agent::Pi, std::path::Path::new(&self.folder), &words, None).unwrap_or_default();
         command
-            .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
+            .args(given)
+            .args(words)
             .args(["--session-id", &self.session])
             .current_dir(&self.folder)
             .env("PWD", &self.folder)
@@ -1191,6 +1208,10 @@ impl Driver for Pi {
         // One conversation, at most one Pi: the Terminal's goes first, for
         // ten seconds at most; then the message is told why not.
         super::process::leaving() || self.after.is_some_and(|pid| crate::sys::process(pid).is_some() && self.after_since.is_none_or(|since| since.elapsed() < Duration::from_secs(10)))
+    }
+
+    fn outdated(&mut self) -> bool {
+        self.process.is_some() && self.servers_changed()
     }
 
     fn fds(&self) -> Vec<std::os::fd::RawFd> {

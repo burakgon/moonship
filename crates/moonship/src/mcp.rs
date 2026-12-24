@@ -48,6 +48,9 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return Ok(());
     }
+    if crate::mcp_list::run::is(args) {
+        return crate::mcp_list::run::run(args);
+    }
     if crate::mcp_list::command::is(args) {
         if matches!(args.last(), Some(&("--help" | "-h"))) && !args.contains(&"--") {
             println!("{}", crate::mcp_list::command::USAGE);

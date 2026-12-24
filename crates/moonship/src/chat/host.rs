@@ -690,10 +690,22 @@ impl Host {
         }
     }
 
+    /// Before a message begins a turn: an agent that has other MCP servers
+    /// than the person's list gives it now, and takes them only as it begins,
+    /// rests where nothing of it runs, and begins again for the message.
+    fn freshen(&mut self) {
+        if !self.talk.working() && !self.driver.busy() && self.driver.outdated() {
+            self.driver.rest();
+        }
+    }
+
     /// Takes in what the driver told, then tells everyone what changed.
     fn settle(&mut self) {
         // Going on at a reset waits as a message does, and asks as one.
         self.talk.go_on_if_due(self.driver.as_mut());
+        if self.talk.next_goes(self.driver.as_ref()) {
+            self.freshen();
+        }
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
             self.ahead_of_next();
@@ -923,6 +935,9 @@ impl Host {
                 } else if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
                     Some(self.form(&value))
                 } else {
+                    if value.str("do") == Some("send") {
+                        self.freshen();
+                    }
                     Some(self.talk.request(&who, &value, self.driver.as_mut()))
                 };
                 // One answered later goes to whoever asked last by its key:
@@ -1018,6 +1033,7 @@ impl Host {
         let key = super::journal::new_id().unwrap_or_default();
         let request = J::obj().with("key", key).with("do", "send").with("text", text).with("when", "now");
         let who = Who { inside: true, by: String::new() };
+        self.freshen();
         let answer = self.talk.request(&who, &request, self.driver.as_mut());
         if let Some(error) = J::parse(&answer).and_then(|a| a.str("error").map(str::to_owned)) {
             self.show.items(vec![J::obj().with("id", "error").with("kind", "note").with("tone", "bad").with("text", error)]);

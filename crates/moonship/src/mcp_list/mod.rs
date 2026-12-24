@@ -15,7 +15,11 @@
 pub mod asked;
 pub mod client;
 pub mod command;
+pub mod given;
+mod own;
 pub mod paste;
+mod read;
+pub mod run;
 pub mod signing;
 pub mod told;
 
@@ -40,6 +44,9 @@ const MOST_SAID: usize = 2000;
 const FILE_MOST: usize = 4 << 20;
 /// The version of the file, its first member.
 const VERSION: u64 = 1;
+/// Why a try failed that had no answer: such a server is given to no chat,
+/// whose agent may answer nothing before every server did.
+pub const SILENT: &str = "No answer within a minute.";
 
 /// How a server is reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -651,9 +658,25 @@ fn shown_command(words: &[String]) -> String {
     rest.get(at).filter(package).map_or_else(|| program.to_owned(), |package| format!("{program} {package}"))
 }
 
+/// The name of the list's file.
+const FILE: &str = "mcp-servers";
+
 /// Where the list is: beside the settings.
 pub fn path() -> Option<PathBuf> {
-    Some(crate::settings::path()?.with_file_name("mcp-servers"))
+    Some(crate::settings::path()?.with_file_name(FILE))
+}
+
+/// Where it is unless something says otherwise: there a program an agent
+/// started finds it, whatever that agent left of its environment.
+fn usual() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())?;
+    Some(home.join(".config/moonship").join(FILE))
+}
+
+/// Where a start finds it: beside the settings, else in the usual place. A
+/// shell may have a place for settings that the App never heard of.
+fn started_with() -> Option<PathBuf> {
+    path().filter(|path| path.exists()).or_else(usual)
 }
 
 /// The list in the file at `path`, or why that does not read. Only a file

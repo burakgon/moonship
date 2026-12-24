@@ -17,6 +17,7 @@
 //! sub-agents it names (`helpers`).
 
 mod helpers;
+mod servers;
 mod took;
 mod voice;
 
@@ -78,6 +79,8 @@ pub struct Acp {
     resume: Option<&'static str>,
     /// Its prompt takes pictures.
     images: bool,
+    /// What it was given of the person's MCP servers.
+    told: servers::Told,
     /// A conversation is being loaded: what it tells is the conversation so
     /// far, shown where the chat has none of it yet (`replay`).
     loading: bool,
@@ -127,6 +130,7 @@ impl Acp {
             commands: Vec::new(),
             resume: None,
             images: true,
+            told: servers::Told::default(),
             loading: false,
             replay: false,
             nonce: crate::chat::journal_id().chars().take(8).collect(),
@@ -187,6 +191,7 @@ impl Acp {
         self.helpers.forget();
         self.ready = false;
         self.booted = Some(Instant::now());
+        self.begins_without_servers();
         self.events.push(Event::State(J::obj().with("phase", "starting")));
         let capabilities = J::obj().with("fs", J::obj().with("readTextFile", false).with("writeTextFile", false)).with("terminal", false).with("subagents", J::obj());
         let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
@@ -410,19 +415,11 @@ impl Acp {
                     (false, false) => None,
                 };
                 self.images = capabilities.get("promptCapabilities").and_then(|p| p.get("image")).is_none_or(|image| *image == J::Bool(true)) && dialect::takes_pictures(self.who.name());
-                let params = J::obj().with("cwd", self.folder.as_str()).with("mcpServers", J::Arr(Vec::new()));
-                match self.resume.filter(|_| !self.session.is_empty()) {
-                    Some(method) => {
-                        self.loading = method == "session/load";
-                        self.call(method, params.with("sessionId", self.session.as_str()), "session", true);
-                    }
-                    None => {
-                        if !self.session.is_empty() {
-                            self.note("plain", &format!("{} cannot go on with a conversation it had: this one begins anew.", self.title()));
-                        }
-                        self.call("session/new", params, "session", true);
-                    }
+                if self.resume.is_none() && !self.session.is_empty() {
+                    self.note("plain", &format!("{} cannot go on with a conversation it had: this one begins anew.", self.title()));
                 }
+                let servers = self.servers_for(&capabilities);
+                self.open(servers);
             }
             "session" => {
                 // What a load told is whole by its answer.
@@ -430,8 +427,14 @@ impl Acp {
                     self.close_words();
                 }
                 self.loading = false;
+                let with_servers = self.opened();
                 if let Some(error) = error {
-                    if dialect::signed_out(self.who.name(), message.get("error").unwrap_or(&J::Null)) {
+                    let signed_out = dialect::signed_out(self.who.name(), message.get("error").unwrap_or(&J::Null));
+                    if with_servers && !signed_out {
+                        self.refuses_servers(&error);
+                        return self.open(J::Arr(Vec::new()));
+                    }
+                    if signed_out {
                         self.signed_out();
                     } else {
                         self.note("bad", &format!("{} could not open this conversation: {error}", self.title()));
@@ -467,14 +470,9 @@ impl Acp {
                 self.ready = true;
                 self.choose_all();
                 self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", self.can())));
-                for line in std::mem::take(&mut self.held) {
-                    let line = match line.get("params") {
-                        Some(p) => line.clone().with("params", p.clone().with("sessionId", self.session.as_str())),
-                        None => line,
-                    };
-                    if let Some(p) = self.process.as_mut() {
-                        p.say(&line.text());
-                    }
+                self.ready = !self.waits_for_tools();
+                if self.ready {
+                    self.let_go();
                 }
             }
             "config" => {
@@ -523,6 +521,35 @@ impl Acp {
                 self.end(how);
             }
             _ => {}
+        }
+    }
+
+    /// Asks for its conversation, with `servers`: the one it had, where it can
+    /// take that up, else a new one.
+    fn open(&mut self, servers: J) {
+        let params = J::obj().with("cwd", self.folder.as_str()).with("mcpServers", servers);
+        match self.resume.filter(|_| !self.session.is_empty()) {
+            Some(method) => {
+                self.loading = method == "session/load";
+                self.call(method, params.with("sessionId", self.session.as_str()), "session", true);
+            }
+            None => {
+                self.call("session/new", params, "session", true);
+            }
+        }
+    }
+
+    /// Its conversation is open: what was held for that goes to it.
+    fn let_go(&mut self) {
+        self.ready = true;
+        for line in std::mem::take(&mut self.held) {
+            let line = match line.get("params") {
+                Some(p) => line.clone().with("params", p.clone().with("sessionId", self.session.as_str())),
+                None => line,
+            };
+            if let Some(p) = self.process.as_mut() {
+                p.say(&line.text());
+            }
         }
     }
 
@@ -833,6 +860,9 @@ impl Acp {
     }
 
     fn lost(&mut self) {
+        if self.lost_over_servers() {
+            return self.begin_again_without_servers();
+        }
         let Some(process) = self.process.take() else { return };
         self.ready = false;
         self.booted = None;
@@ -927,6 +957,10 @@ impl Driver for Acp {
         }
     }
 
+    fn outdated(&mut self) -> bool {
+        self.begins_with_others()
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.process.as_ref().map(Process::fds).unwrap_or_default()
     }
@@ -941,7 +975,7 @@ impl Driver for Acp {
 
     fn wake(&self) -> Option<Instant> {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
-        closed.into_iter().chain(self.booted.map(|at| at + BOOT)).chain(self.own_over()).min()
+        closed.into_iter().chain(self.booted.map(|at| at + BOOT)).chain(self.own_over()).chain(self.servers_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -955,6 +989,7 @@ impl Driver for Acp {
         } else if self.own_over().is_some_and(|at| now >= at) {
             self.end(if self.stopping { "stopped" } else { "done" });
         }
+        self.servers_tick(now);
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -975,6 +1010,7 @@ impl Driver for Acp {
         self.prompts += 1;
         let id = self.call("session/prompt", J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt)), "prompt", false);
         self.prompt = Some((id, message.id.to_owned(), false));
+        self.waits_for_servers();
         if let Some(p) = self.process.as_mut() {
             p.turn(true);
         }
@@ -1024,6 +1060,9 @@ impl Driver for Acp {
             return Ok(());
         }
         self.stopping = true;
+        if self.stopped_between_two() {
+            return Ok(());
+        }
         if hard {
             if let Some(process) = self.process.as_mut() {
                 process.end();
@@ -1042,7 +1081,7 @@ impl Driver for Acp {
 
     fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
         let value = value.as_str().ok_or("Choose one of the choices.")?.to_owned();
-        let live = self.ready;
+        let live = self.is_open();
         match id {
             "model" => self.model = Some(value.clone()),
             "mode" => self.mode = Some(value.clone()),

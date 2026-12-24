@@ -2654,11 +2654,10 @@ impl Core {
         let mut start = self.launch_argv(argv, profile.is_some())?;
         // Codex's own program goes through the launcher by its word too, as
         // that shell has it: it is not to run its commands with the
-        // variables and the ports of another project.
-        let codex = crate::agents::Agent::Codex.name();
-        if start.first().is_some_and(|word| word == codex)
-            && let Some(path) = find_program(codex, &env).as_deref().and_then(Path::to_str)
-        {
+        // variables and the ports of another project. So does one that the
+        // person's list gives MCP servers.
+        let word = start.first().filter(|word| *word == crate::agents::Agent::Codex.name() || crate::mcp_list::given::gives(word));
+        if let Some(path) = word.and_then(|word| find_program(word, &env)).as_deref().and_then(Path::to_str) {
             start.splice(..1, [exe, "exec-agent", "--here", path].map(str::to_owned));
         }
         // A new workspace's setup runs first, in the same Terminal; a chat

@@ -157,6 +157,16 @@ impl Claude {
         }
     }
 
+    /// The same where another process is given what is held: what the panels
+    /// asked with that has its answer yet to come.
+    pub(super) fn panels_lost_but_held(&mut self) {
+        let held = std::mem::take(&mut self.parity.looks);
+        let (held, lost) = held.into_iter().partition(|(id, _)| self.held.iter().any(|line| line.contains(&format!(r#""request_id":"{id}""#))));
+        self.parity.looks = lost;
+        self.panels_lost();
+        self.parity.looks = held;
+    }
+
     /// A request of the chat's panels.
     pub(super) fn panel_asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
         match (what, request.str("at").unwrap_or_default()) {

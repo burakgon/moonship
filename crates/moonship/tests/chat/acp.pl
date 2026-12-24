@@ -9,6 +9,7 @@ $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 sub logged { open my $log, '>>', "$ENV{HOME}/acp.log" or return; print $log "@_\n"; close $log }
 logged('argv', @ARGV);
+logged('pid', $$);
 # A message `checks EXIT LINE` has a stand-in tell of a command it does not run: it printed what `printed` in its
 # home holds, and while `changes` is there a file of its folder changes after it.
 sub printed { open my $from, '<', "$ENV{HOME}/printed" or return "done\n"; local $/; return scalar <$from> }
@@ -50,10 +51,21 @@ while (defined(my $in = take())) {
     my $id = $in->{id};
     if ($method eq 'initialize') {
         $names = ref($in->{params}{clientCapabilities}{subagents}) eq 'HASH';
-        out({ id => $id, result => { protocolVersion => 1, agentCapabilities => { loadSession => JSON::PP::true, sessionCapabilities => { resume => {} } }, agentInfo => { name => 'Stand-in ACP' } } });
+        # Told so in its home, it takes MCP servers at an address, too, or takes up no conversation again.
+        my %can = -e "$ENV{HOME}/begins-anew" ? () : (loadSession => JSON::PP::true, sessionCapabilities => { resume => {} });
+        $can{mcpCapabilities} = { http => JSON::PP::true, sse => JSON::PP::false } if -e "$ENV{HOME}/takes-addresses";
+        out({ id => $id, result => { protocolVersion => 1, agentCapabilities => \%can, agentInfo => { name => 'Stand-in ACP' } } });
     } elsif ($method eq 'session/new' || $method eq 'session/resume') {
         $session = $in->{params}{sessionId} // sprintf('0db659c0-9820-4d54-a333-%012x', $$);
         logged('session', $method, $session);
+        logged('servers', $json->encode($in->{params}{mcpServers}));
+        # How it takes servers: after `slow N` seconds, in which it reads nothing, or not at all, with the words after
+        # `refuse`.
+        if (@{ $in->{params}{mcpServers} } && open my $how, '<', "$ENV{HOME}/servers") {
+            my ($word, $rest) = <$how> =~ /^(\S+) ?(.*)$/;
+            select undef, undef, undef, $rest if $word eq 'slow';
+            if ($word eq 'refuse') { out({ id => $id, error => { code => -32602, message => $rest } }); next }
+        }
         out({ id => $id, result => { sessionId => $session, models => { availableModels => [{ modelId => 'neon-low', name => 'Neon (Low)' }], currentModelId => 'neon-low' },
             modes => { currentModeId => 'default', availableModes => [{ id => 'default', name => 'Default' }, { id => 'accept-edits', name => 'Accept edits' }, { id => 'plan', name => 'Plan' }] } } });
     } elsif ($method eq 'session/prompt') {

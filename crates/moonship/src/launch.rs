@@ -5,8 +5,10 @@ mod tab;
 use crate::{
     agents::{self, Agent},
     capabilities::Snapshot,
+    chat::js::J,
     codex,
     json::{self, Kind, quoted},
+    mcp_list::given,
     questions,
     runtime::Runtime,
 };
@@ -94,24 +96,35 @@ pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     };
     let mut command = agents::command(&path);
     let words: Vec<String> = told.words.into_iter().chain(args.iter().map(|arg| (*arg).to_owned())).collect();
+    let folder = std::env::current_dir().unwrap_or_default();
     if name == Agent::Codex.name() {
-        codex::start::apart(&mut command, &words, &std::env::current_dir().unwrap_or_default());
+        codex::start::apart(&mut command, &words, &folder);
     }
-    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(words).exec();
+    // The person's MCP servers, before every other word. An agent starts as
+    // well where they could not be kept for it.
+    let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == name);
+    let given = agent.and_then(|agent| given::to_a_terminal(&mut command, agent, &folder, &words, None).ok()).unwrap_or_default();
+    let e = command.env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(words).exec();
     Err(format!("Could not start {name}. {e}"))
 }
 
-/// Codex's own program where it is opened by its word alone, from a shell:
-/// the `program` that one finds, with all that it exports, such as a key of
-/// a moment ago, which a startup file would put back. Its commands go
-/// without another project's variables as well.
+/// An agent's own program where it is opened by its word alone, from a
+/// shell: the `program` that one finds, with all that it exports, such as a
+/// key of a moment ago, which a startup file would put back. Codex's commands
+/// go without another project's variables as well.
 pub fn exec_here(program: &str, args: &[&str]) -> Result<(), String> {
     crate::sys::launcher_signals();
+    let name = std::path::Path::new(program).file_name().and_then(|name| name.to_str());
+    let agent = agents::OFFERED.into_iter().find(|agent| Some(agent.name()) == name).ok_or("Unknown agent")?;
     let mut command = Command::new(program);
     command.env_clear().envs(std::env::vars_os());
     let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    codex::start::apart(&mut command, &words, &std::env::current_dir().unwrap_or_default());
-    Err(format!("Could not start Codex. {}", command.args(words).exec()))
+    let folder = std::env::current_dir().unwrap_or_default();
+    if agent == Agent::Codex {
+        codex::start::apart(&mut command, &words, &folder);
+    }
+    let given = given::to_a_terminal(&mut command, agent, &folder, &words, None).unwrap_or_default();
+    Err(format!("Could not start {}. {}", agent.title(), command.args(given).args(words).exec()))
 }
 
 pub fn run(args: &[&str]) -> Result<(), String> {
@@ -137,7 +150,11 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     if agent == Agent::Codex {
         crate::projects::ports::withhold(&mut command);
     }
-    command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(told.words);
+    // The person's MCP servers, and Claude Code's Moonship among them.
+    let words: Vec<String> = told.words.iter().cloned().chain(extra.iter().map(|word| (*word).to_owned())).collect();
+    let moonships = (agent == Agent::Claude).then(|| (SERVER, J::obj().with("command", exe).with("args", J::Arr(std::iter::once("mcp").chain(options.tools()).map(J::from).collect()))));
+    let given = given::to_a_terminal(&mut command, agent, &std::env::current_dir().unwrap_or_default(), &words, moonships)?;
+    command.env("MOONSHIP_EXE", exe).env_remove(crate::profiles::PROGRAM).env_remove(crate::profiles::ARGUMENTS).args(given).args(told.words);
     attach(&mut command, exe, agent, options)?;
     command.args(extra);
     let e = command.exec();
@@ -151,18 +168,11 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
         .collect::<Vec<_>>()
         .join(",");
     let path = quoted(exe);
-    let server = format!(r#"{{"command":{path},"args":[{mcp}]}}"#);
     let alerts = options.questions && !questions::enabled(agent);
     match agent {
         Agent::Claude => {
-            // Place variadic --mcp-config before fixed arity options so a
-            // positional prompt cannot be mistaken for another config.
-            command.args([
-                "--mcp-config",
-                &format!(r#"{{"mcpServers":{{"{SERVER}":{server}}}}}"#),
-                "--append-system-prompt",
-                GUIDANCE,
-            ]);
+            // Its tools were given with the person's servers, in one file.
+            command.args(["--append-system-prompt", GUIDANCE]);
             if alerts {
                 command.args(["--settings", &claude_events()?]);
             }
@@ -179,7 +189,7 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
             }
         }
         Agent::Pi => {
-            let file = extension("pi", include_str!("launch/pi.mjs"))?;
+            let file = adapter("pi", "mjs", include_str!("launch/pi.mjs"))?;
             command.args(["--extension", &file, "--append-system-prompt", GUIDANCE]);
             command.env(
                 "MOONSHIP_TAB_BROWSER",
@@ -214,7 +224,7 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
 
 /// Append to a JSON object without reserializing or changing a caller's
 /// other preferences. Refuse to replace a server of the same name.
-fn insert(source: &str, path: &[&str], value: &str) -> Result<String, String> {
+pub(crate) fn insert(source: &str, path: &[&str], value: &str) -> Result<String, String> {
     let invalid = "OpenCode configuration is not a JSON object. Start OpenCode normally and use moonship capabilities";
     let root = json::parse(source).ok_or(invalid)?;
     let mut node = &root;
@@ -266,7 +276,7 @@ fn codex_events(cmd: &mut Command) -> Result<(), String> {
 /// Store executable adapters only in the per-user runtime directory. The
 /// name includes their digest, so concurrent tabs do not replace a script
 /// that a running client might reload. There is no per-turn content here.
-pub(crate) fn extension(name: &str, body: &str) -> Result<String, String> {
+pub(crate) fn adapter(name: &str, ending: &str, body: &str) -> Result<String, String> {
     let root = Runtime::locate();
     root.ensure_private().map_err(|e| e.to_string())?;
     let digest = crate::sys::sha256(body.as_bytes());
@@ -274,7 +284,7 @@ pub(crate) fn extension(name: &str, body: &str) -> Result<String, String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    let dest = root.dir.join(format!("moonship-{name}-{hash}.mjs"));
+    let dest = root.dir.join(format!("moonship-{name}-{hash}.{ending}"));
     let path = dest.to_str().ok_or("Use a UTF-8 runtime folder")?;
     let verify = || {
         if std::fs::symlink_metadata(&dest)

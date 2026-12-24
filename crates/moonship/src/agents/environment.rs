@@ -65,6 +65,15 @@ pub(crate) fn login_variable(name: &str) -> Option<OsString> {
     LOGIN.get_or_init(probe).as_ref()?.exports.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
 }
 
+/// Gives `command` all that a login shell exports, over what it has: for a
+/// program that is started by one which was given next to nothing itself.
+/// Without such a shell it finds at least the folders a Terminal looks in.
+pub(crate) fn as_a_shell(command: &mut Command) {
+    let login = LOGIN.get_or_init(probe).as_ref();
+    let path = launch_path(Path::new(command.get_program()), login, &std::env::var_os("PATH").unwrap_or_default());
+    command.envs(login.map(|login| login.exports.iter().map(|(name, value)| (name, value))).into_iter().flatten()).env("PATH", path);
+}
+
 /// Resume trusts only a bare name. Never run a path from a report.
 pub fn resolve(agent: &str) -> Option<PathBuf> {
     LOGIN.get_or_init(probe).as_ref().and_then(|login| {

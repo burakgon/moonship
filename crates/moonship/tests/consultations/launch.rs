@@ -3,6 +3,7 @@ use super::*;
 fn capture(ms: &Moonship, name: &str, options: &[&str]) -> String {
     let script = r#"#!/bin/sh
 printf '%s\n' "$@" >"$HOME/args-$MOONSHIP_TERMINAL"
+case "$1" in --mcp-config=*) cat "${1#--mcp-config=}" >>"$HOME/args-$MOONSHIP_TERMINAL" ;; esac
 printf '%s' "$OPENCODE_CONFIG_CONTENT" >>"$HOME/args-$MOONSHIP_TERMINAL"
 printf '\nreview=%s\n' "$MOONSHIP_TAB_REVIEW" >>"$HOME/args-$MOONSHIP_TERMINAL"
 printf '%s' "$MOONSHIP_GUIDE" >>"$HOME/args-$MOONSHIP_TERMINAL"
@@ -22,7 +23,7 @@ read -r _
 fn bring_tools_to_the_agent_without_a_global_config_or_a_shell_interpreter() {
     let ms = Moonship::with_agents();
     for (name, flag) in [
-        ("claude", "--mcp-config"),
+        ("claude", "--mcp-config="),
         ("codex", "mcp_servers."),
         ("pi", "--extension"),
         ("opencode", "--standalone"),
