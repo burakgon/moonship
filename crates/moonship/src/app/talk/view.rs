@@ -263,6 +263,9 @@ pub struct Talk {
     /// Why the answer before did not go, as it is said over the field.
     pub(super) not_taken: Option<String>,
     pub(super) card_hits: Vec<(super::asking::Pick, Rect)>,
+    /// The folders the card asks about where they are several: where each
+    /// stands, whole and as it is shown.
+    pub(super) card_folders: Vec<(Rect, String, String)>,
     pub(super) card_hover: Option<super::asking::Pick>,
     pub(super) card_pressed: Option<(Option<String>, super::asking::Pick)>,
     /// Questions answered here whose card went before their answer was
@@ -487,6 +490,7 @@ impl Talk {
             answer_sent: None,
             not_taken: None,
             card_hits: vec![],
+            card_folders: vec![],
             card_hover: None,
             card_pressed: None,
             answering: Vec::new(),

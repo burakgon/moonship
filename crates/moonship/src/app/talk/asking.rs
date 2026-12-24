@@ -131,9 +131,11 @@ pub const ROW: f64 = 19.;
 /// it, nothing cut.
 pub struct Approval {
     title: Vec<String>,
-    /// The place it asks about, beside the title, or in lines under it.
+    /// The place it asks about, beside the title, or in lines under it;
+    /// where it asks about several folders, each whole, a line of its own.
     beside: String,
     under: Vec<String>,
+    folders: Vec<String>,
     /// How many notes on its plan go with any answer, in words.
     goes: Vec<String>,
     pub code: Vec<String>,
@@ -175,9 +177,12 @@ impl Approval {
         let inner = width - 32.;
         let room = inner - 26.;
         let title = text::wrap_words(&prose(ask.str("title")), Style::Strong, room);
-        let place = text::as_is(ask.str("what")).replace("␊\n", "␊");
+        let one = |place: &str| text::as_is(place).replace("␊\n", "␊");
+        let folders = folders_of(ask).map(one).collect::<Vec<_>>();
+        let place = if folders.is_empty() { one(ask.str("what")) } else { String::new() };
         let fits = title.len() == 1 && text::wide(Style::Strong, &title[0]) + 12. + text::wide(Style::Message, &place) <= room;
         let (beside, under) = if place.is_empty() || fits { (place, vec![]) } else { (String::new(), text::wrap_code(&place, Style::Message, room)) };
+        let under = if folders.is_empty() { under } else { folders.iter().map(|folder| text::folder(folder, Style::Message, room)).collect() };
         let mut changed = vec![];
         let code = if let Some((source, numbered)) = edit_of(ask) {
             let mut path = ask.str("what");
@@ -227,7 +232,7 @@ impl Approval {
         let names = choices_of(ask);
         let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
         let tall = rows.iter().map(|row| 32. + 17. * (row.iter().map(lines).max().unwrap_or(1) - 1) as f64).collect();
-        Approval { title, beside, under, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall }
+        Approval { title, beside, under, folders, goes, code, cut: ask.j.flag("cut"), partial, diff: changed, why, rows, tall }
     }
 
     /// How many rows of the command are in sight, with room for at most
@@ -695,6 +700,7 @@ impl Talk {
         let mut hits = vec![];
         let mut y = foot;
         self.card_rect = None;
+        self.card_folders.clear();
         let hover = self.card_hover.clone();
         if let Some(ask) = self.ask_shown().map(Cow::into_owned) {
             let allow = ask.str("of") == "allow";
@@ -759,7 +765,11 @@ impl Talk {
                 if !a.under.is_empty() {
                     at += px(2.);
                     for (k, words) in a.under.iter().enumerate() {
-                        p.text(Rect { y: at + px(18. * k as f64), height: px(18.), ..line(0, 18.) }, words, Style::Message, Align::Start, c.tertiary);
+                        let row = Rect { y: at + px(18. * k as f64), height: px(18.), ..line(0, 18.) };
+                        p.text(row, words, Style::Message, Align::Start, c.tertiary);
+                        if let Some(folder) = a.folders.get(k) {
+                            self.card_folders.push((seen(row), folder.clone(), words.clone()));
+                        }
                     }
                     at += px(18. * a.under.len() as f64);
                 }
@@ -921,6 +931,9 @@ impl Talk {
             let cut = self.card_cap.get().map_or(0., |cap| self.card_full - cap);
             let _ = writeln!(out, "talk-card card {} {} {} {} cut {} scrolled {}", r.x, r.y, r.width, r.height, cut.round(), self.card_scroll.round());
         }
+        for (n, (r, folder, _)) in self.card_folders.iter().enumerate() {
+            let _ = writeln!(out, "talk-folder {n} {} {} {} {} {folder}", r.x, r.y, r.width, r.height);
+        }
         for (pick, r) in &self.card_hits {
             let name = match pick {
                 Pick::Choice(id) => format!("choice-{id}"),
@@ -932,6 +945,12 @@ impl Talk {
             let _ = writeln!(out, "talk-card {name} {} {} {} {}", r.x, r.y, r.width, r.height);
         }
     }
+}
+
+/// The folders it asks about, where it is more than one: `what` has them in
+/// one line then.
+pub(super) fn folders_of(ask: &super::model::Item) -> impl Iterator<Item = &str> {
+    ask.j.arr("folders").iter().filter_map(J::as_str)
 }
 
 /// Whether it asks for trust in the folder, before the agent begins. No
@@ -1112,6 +1131,38 @@ pub(super) mod tests {
             }
             assert_eq!(card.rows.iter().flatten().count(), 3, "{width}");
         }
+    }
+
+    /// Several folders stand under the title, a line each: one too long for
+    /// its line loses its middle and never its own name, which is what tells
+    /// it from the others. One folder is said as it always was.
+    #[test]
+    fn each_folder_asked_about_has_a_line_and_its_whole_name() {
+        let ask = |what: &str, folders: &str| {
+            let j = J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"allow","trust":true,"state":"open","title":"Do you trust these folders?","what":"{what}"{folders},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}"#)).unwrap();
+            super::super::model::Item::of(j, 1).unwrap()
+        };
+        let all = ["/Users/ada/Developer/customers/north/web", "/Users/ada/Developer/customers/north/çalışma-alanı-sunucusu", "/srv/api"];
+        let several = ask(&all.join(", "), &format!(r#","folders":["{}"]"#, all.join(r#"",""#)));
+        let title = |card: &Approval| card.title.len();
+        for width in (240..900).step_by(7).map(f64::from) {
+            let card = Approval::of(&several, width);
+            assert_eq!((card.beside.as_str(), card.under.len(), &card.folders[..]), ("", 3, &all.map(str::to_owned)[..]), "{width}");
+            for (shown, whole) in card.under.iter().zip(all) {
+                assert!(text::wide(Style::Message, shown) <= width - 58., "{width}: {shown}");
+                let name = &whole[whole.rfind('/').unwrap()..];
+                if text::wide(Style::Message, &format!("…{name}")) <= width - 58. {
+                    assert!(shown.ends_with(name) && (shown == whole || shown.contains('…')), "{width}: {shown}");
+                }
+            }
+            // Each has its height.
+            let none = Approval::of(&ask("", ""), width);
+            assert_eq!(card.height(0) - none.height(0), 2. + 18. * 3. + 20. * (title(&card) - title(&none)) as f64, "{width}");
+        }
+        assert_eq!(Approval::of(&several, 700.).under, all);
+        assert_eq!(Approval::of(&several, 300.).under[2], "/srv/api");
+        let one = Approval::of(&ask("/srv/api", ""), 700.);
+        assert_eq!((one.beside.as_str(), one.under.len(), one.folders.len()), ("/srv/api", 0, 0));
     }
 
     /// How many notes go along is said whole on a card of any width, and what

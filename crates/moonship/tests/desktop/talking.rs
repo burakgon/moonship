@@ -2271,6 +2271,40 @@ fn what_is_written_while_trust_is_asked_waits_for_the_agent_and_answers_nothing(
     see(&mut app, " Trusted orbit · you, here");
 }
 
+/// The folders of a project with several repositories are asked about on one
+/// card, each on a line of its own; one that lost its middle is said whole
+/// under the pointer. One yes is for all of them, and names them.
+#[test]
+fn trust_is_asked_for_each_folder_of_a_project_on_one_card() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
+{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","trust":true,"title":"Do you trust these folders?","what":"FIRST, SECOND","folders":["FIRST","SECOND"],"why":"Claude Code can read, change and run files here, and settings kept in a folder can run commands without asking.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"i4","kind":"text","text":"Here."}]}
+"#;
+    let second = format!("/Users/ada/{}server", "customers/north/2026/".repeat(12));
+    let id = play(&host, &script.replace("FIRST", "/Users/ada/web").replace("SECOND", &second));
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-card choice-trust ");
+    let scene = app.scene();
+    let rows = [rect_of(&scene, "talk-folder 0 "), rect_of(&scene, "talk-folder 1 ")];
+    assert!(scene.contains(" /Users/ada/web\n") && scene.contains(&format!(" {second}\n")), "{scene}");
+    let card = rect_of(&scene, "talk-card card ");
+    assert!(rows[1][1] >= rows[0][1] + rows[0][3], "one under the other: {rows:?}");
+    assert!(rows.iter().all(|row| row[0] >= card[0] && row[0] + row[2] <= card[0] + card[2] && row[1] + row[3] <= card[1] + card[3]), "{rows:?} in {card:?}");
+    let mut tip = |[x, y, _, height]: [i32; 4]| {
+        app.ask(&format!("mouse move 0 {} {}", x + 20, y + height / 2));
+        app.ask("tip").trim().to_owned()
+    };
+    until(|| tip(rows[1]) == format!("ok {second}"));
+    // The one that is there whole has nothing to add.
+    until(|| tip(rows[0]) == "ok");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    app.click("talk-card choice-trust");
+    until(|| answer_of(&host, &id, "trust-1").is_some_and(|a| a.contains(r#""choice":"trust""#)));
+    see(&mut app, " Trusted web and server · you, here");
+}
+
 #[test]
 fn words_written_while_an_approval_waits_go_with_its_no() {
     let host = Client::new();

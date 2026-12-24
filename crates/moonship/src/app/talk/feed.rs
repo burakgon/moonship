@@ -3,7 +3,7 @@
 //! folded to one line and their last words. Built from the items, laid out
 //! to the column's width, and kept until either changes.
 
-use super::asking::of_trust;
+use super::asking::{folders_of, of_trust};
 use super::drawing;
 use super::under::{self, Action, Under};
 use crate::chat::diff;
@@ -1046,9 +1046,14 @@ impl<'a> Builder<'a> {
         };
         // A change goes by its file's name.
         let whole = allowed(item);
+        let last = |folder: &str| folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
+        let several = crate::app::page::names(&folders_of(item).map(last).collect::<Vec<_>>());
+        let one = last(item.str("what"));
         let line = match change_allowed(item) {
+            // The names of all that were asked about.
+            _ if of_trust(item) && !several.is_empty() => several.as_str(),
             Some(_) => item.str("what"),
-            None if of_trust(item) => item.str("what").trim_end_matches('/').rsplit('/').next().unwrap_or_default(),
+            None if of_trust(item) => one.as_str(),
             None => item.j.str("short").filter(|s| !s.is_empty() && !whole.is_empty()).unwrap_or(whole),
         };
         let code = text::as_is(line).lines().next().unwrap_or_default().to_owned();
@@ -2176,6 +2181,13 @@ mod tests {
         let ask = |choice: &str| format!(r#"{{"n":1,"set":[{{"id":"trust-1","kind":"ask","at":1,"of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","state":"answered","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}]}}"#);
         let said = |choice: &str| build(&conversation(&[&ask(choice)]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>();
         assert_eq!((said("trust"), said("deny")), (vec!["Trusted orbit · you, on Ada".to_owned()], vec!["Not trusted: orbit · you, on Ada".to_owned()]));
+        // Several by the names of all of them.
+        let said = |choice: &str, folders: &[&str]| {
+            let several = ask(choice).replace(r#""what":"/Users/ada/Developer/orbit""#, &format!(r#""what":"{}","folders":["{}"]"#, folders.join(", "), folders.join(r#"",""#)));
+            build(&conversation(&[&several]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>()
+        };
+        assert_eq!(said("trust", &["/dev/web", "/dev/server"]), ["Trusted web and server · you, on Ada"]);
+        assert_eq!(said("deny", &["/dev/web", "/dev/server", "/dev/docs/"]), ["Not trusted: web, server and docs · you, on Ada"]);
     }
 
     #[test]

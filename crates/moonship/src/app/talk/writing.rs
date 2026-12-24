@@ -394,6 +394,11 @@ impl Talk {
         self.card_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(pick, _)| pick.clone())
     }
 
+    /// A folder of the card that is shown without its middle, whole.
+    pub fn card_tip(&self, x: f64, y: f64) -> Option<String> {
+        self.card_folders.iter().find(|(r, whole, shown)| whole != shown && r.contains(x, y)).map(|(_, whole, _)| whole.clone())
+    }
+
     /// The composer in words: its field and what it holds, its controls,
     /// and what waits.
     pub fn describe_writing(&self, out: &mut String) {

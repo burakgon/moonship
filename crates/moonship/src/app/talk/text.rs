@@ -595,6 +595,25 @@ pub fn paragraph(spans: &[Span], look: Look, room: f64, x: f64, top: f64, out: &
     y - top
 }
 
+/// A folder in one line. Where it is too long its middle goes: its own name
+/// at the end stays whole, and with it as many of the folders before as leave
+/// room for where it begins.
+pub fn folder(path: &str, style: Style, room: f64) -> String {
+    if wide(style, path) <= room {
+        return path.to_owned();
+    }
+    let ends = path.trim_end_matches('/').rmatch_indices('/').map(|(at, _)| at);
+    let own = ends.clone().next().unwrap_or(0);
+    let from = ends.take_while(|&at| wide(style, &path[at..]) <= room * 0.6).last().unwrap_or(own);
+    let left = room - wide(style, "…") - wide(style, &path[from..]);
+    if left > 0. && from > 0 {
+        return format!("{}…{}", &path[..cut(&path[..from], style, left)], &path[from..]);
+    }
+    // Its name alone is wider than the line: the end of that.
+    let rest = path.char_indices().map(|(at, _)| at).find(|&at| wide(style, "…") + wide(style, &path[at..]) <= room);
+    format!("…{}", &path[rest.unwrap_or(path.len())..])
+}
+
 /// How many bytes of `text` fit in `room` points, at least one character.
 fn cut(text: &str, style: Style, room: f64) -> usize {
     let ends: Vec<usize> = text.char_indices().skip(1).map(|(i, _)| i).chain([text.len()]).collect();

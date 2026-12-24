@@ -743,7 +743,7 @@ impl Talks {
                     let lit = hit.filter(|h| !matches!(h, Hit::Text(_)));
                     let dock = dock.filter(|d| *d != composer::Press::Field);
                     let over = if dock.is_some() || in_dock { None } else { talk.over_at(&frame, m.x, m.y) };
-                    let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { None };
+                    let panel_tip = if talk.panel_at(m.x, m.y) { talk.panel.as_ref().and_then(|open| open.panel.tip(m.x, m.y)) } else { talk.card_tip(m.x, m.y) };
                     if talk.hover != lit || talk.dock_hover != dock || talk.panel_tip != panel_tip {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
