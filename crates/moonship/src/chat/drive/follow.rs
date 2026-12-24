@@ -857,6 +857,12 @@ impl Follow {
             self.read += n as u64;
             self.tell();
         }
+        // What waited in an earlier process of the conversation went with it.
+        // One left to the background goes on in another process itself.
+        if self.from.is_none() && !self.behind {
+            self.reader.unread(self.began as f64 / 1000.0);
+            self.tell();
+        }
     }
 }
 

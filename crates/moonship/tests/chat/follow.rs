@@ -1904,6 +1904,46 @@ fn a_follower_with_a_message_waiting_and_nobody_there_costs_no_processor_also_on
     assert!(kept.iter().any(|k| k.contains("waits with nobody there") && k.contains(why)), "{kept:?}");
 }
 
+/// The conversation in which `words` were said.
+fn session_with(ms: &Moonship, words: &str) -> String {
+    let mut files = std::fs::read_dir(ms.dir.join("home/.claude/projects/stand-in")).unwrap().flatten().map(|file| file.path());
+    let file = files.find(|file| std::fs::read_to_string(file).unwrap().contains(words)).unwrap();
+    file.file_stem().unwrap().to_str().unwrap().to_owned()
+}
+
+/// The conversation of a Terminal that was closed, opened again in a new one:
+/// that one's id.
+fn opened_again(ms: &Moonship) -> String {
+    // When a process began is known to the second on Linux.
+    std::thread::sleep(Duration::from_millis(1100));
+    let id = ms.open(&["claude", "--resume", &session_with(ms, "begun in the terminal")]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    id
+}
+
+/// A message that Claude Code took while it worked waits in its process, and
+/// is gone with that. Its transcript has the words, and nothing that says so:
+/// the chat of the conversation opened again does.
+#[test]
+fn a_message_that_claude_code_had_taken_and_not_read_as_its_terminal_closed_is_shown_not_sent_where_the_conversation_goes_on() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status working", "told", 1);
+    client.until(|l| l.contains(r#""phase":"working""#));
+    let taken = send(&mut client, "read this next");
+    client.until(|l| item(l, &taken).is_some_and(|i| i.contains(r#""state":"sent""#)));
+    // It waits there: another chat of this Terminal does not say otherwise.
+    let of = |first: &[String]| first.iter().flat_map(|line| line.split(r#"{"id":""#).map(str::to_owned).collect::<Vec<_>>()).filter(|item| item.contains(r#""text":"read this next""#)).collect::<Vec<_>>();
+    let shown = of(&Client::reach(&ms, &id).1);
+    assert!(shown.len() == 1 && shown[0].contains(r#""state":"sent""#), "{shown:?}");
+    drop(client);
+    ms.ok(&["close", &id]);
+    let shown = of(&Client::reach(&ms, &opened_again(&ms)).1);
+    assert!(shown.len() == 1 && shown[0].contains(r#""state":"failed""#) && shown[0].contains(r#""why":"Claude Code ended before it read this.""#), "{shown:?}");
+}
+
 /// A follower an older Moonship started gives way to this one's as a client
 /// comes, only while it holds nothing of its own: with a card open it stays,
 /// and the card with it (0.31.1).

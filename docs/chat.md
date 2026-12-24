@@ -462,7 +462,10 @@ has no `turn`; a message sent into a running turn has it.
             meant to be): {"do":"picture"} gives it, the same way for one sent from the chat and for one typed into
             the Terminal, whose mark (`[Image #1]`) is not among the words then. One without them may still be a
             picture at `path`, from before 0.20.0.
-            waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+            waiting = in the queue. unsure = it may have arrived: never sent again by itself. What an agent in its own
+            program had taken as it worked goes with its process: where that ended before it read a message, the chat
+            of the conversation that goes on has it `failed` (0.38), "Claude Code ended before it read this." or, of
+            Pi, "It was not sent."
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
             ("Pull requests"), "A program outside Moonship" (0.30; the computer's name before) for words given with

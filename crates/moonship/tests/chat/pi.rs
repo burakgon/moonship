@@ -309,6 +309,26 @@ fn shown_not_sent(lines: &[String], waiting: &str) {
     assert!(shown.contains(r#""text":"kept through two chats""#) && shown.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{shown}");
 }
 
+/// A message that Pi took into its own queue while it worked, and had not
+/// read as its Terminal closed, is nowhere in Pi's file: the next chat of the
+/// conversation has it, not sent.
+#[test]
+fn a_message_that_a_typed_pi_had_taken_and_not_read_as_its_terminal_closed_is_shown_not_sent_where_its_conversation_goes_on() {
+    let ms = agents();
+    let id = pi_terminal(&ms, &[]);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "wait for it\r"]);
+    client.until(|l| l.contains(r#""phase":"working""#));
+    let taken = send(&mut client, "read this next");
+    client.until(|l| item(l, &taken).is_some_and(|i| i.contains(r#""state":"sent""#)));
+    ms.ok(&["close", &id]);
+    client.until(|l| item(l, &taken).is_some_and(|i| i.contains(r#""state":"failed""#)));
+    let (_, first) = Client::reach(&ms, &pi_terminal(&ms, &["--session", TYPED]));
+    let first = first.join("\n");
+    let shown = item(&first, &taken).unwrap_or_else(|| panic!("{first}"));
+    assert!(shown.contains(r#""text":"read this next""#) && shown.contains(r#""state":"failed","why":"It was not sent.""#), "{shown}");
+}
+
 /// A message not sent that a chat took in is kept again when that chat
 /// ends: a person who looked at it once and looked away finds it in the
 /// next chat of the conversation still.

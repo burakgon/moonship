@@ -99,13 +99,19 @@ pub struct Transcript {
 }
 
 /// A message typed while Claude worked: its words as Claude keeps them, its
-/// item, and whether that is a client's.
+/// item, whether that is a client's, and when it was typed.
 #[derive(Debug)]
 struct Queued {
     words: String,
     item: J,
     ours: bool,
+    when: f64,
 }
+
+/// Why a message that Claude Code had taken was never read: what waits in it
+/// goes with its process, and one that goes on with the conversation knows
+/// nothing of it.
+pub const UNREAD: &str = "Claude Code ended before it read this.";
 
 /// What Claude puts before the words the person gave with a no.
 const REFUSED: &str = "The user doesn't want to proceed with this tool use.";
@@ -541,6 +547,11 @@ impl Transcript {
         if record.flag("isMeta") || record.flag("isCompactSummary") || words.trim().is_empty() || words.starts_with('<') {
             return;
         }
+        // Typed at a prompt at rest, where nothing waits: what still does
+        // here waited in a process that ended.
+        if record.str("promptSource") == Some("typed") {
+            self.unread(f64::INFINITY);
+        }
         self.next(record);
         // A turn still open ended unseen.
         self.end("unknown", when, None);
@@ -753,19 +764,29 @@ impl Transcript {
         }
     }
 
+    /// What was typed before `began` and waits still was never read, and says
+    /// so: the process that it waited in has ended.
+    pub fn unread(&mut self, began: f64) {
+        let (left, queued) = std::mem::take(&mut self.queued).into_iter().partition(|queued: &Queued| queued.when < began);
+        self.queued = queued;
+        for Queued { item, .. } in left {
+            self.set(item.with("state", "failed").with("why", UNREAD));
+        }
+    }
+
     fn queue(&mut self, record: &J, when: f64) {
         let words = unpaste(record.str("content").unwrap_or_default());
         match record.str("operation") {
             Some("enqueue") if !words.starts_with('<') && !words.trim().is_empty() => {
                 let name = format!("q-{}-{}", when as u64, self.queued.len());
                 if let Some(item) = self.claim(&words, &name, true) {
-                    self.queued.push(Queued { words, item, ours: true });
+                    self.queued.push(Queued { words, item, ours: true, when });
                     return;
                 }
                 // Read again, a client's is the client's still.
                 if let Some(item) = self.named(&name, false) {
                     self.set(item.clone());
-                    self.queued.push(Queued { words, item, ours: true });
+                    self.queued.push(Queued { words, item, ours: true, when });
                     return;
                 }
                 let mut user = self.typed(name, &words, None, &[], "");
@@ -773,7 +794,7 @@ impl Transcript {
                     user.set("turn", turn);
                 }
                 self.set(user.clone());
-                self.queued.push(Queued { words, item: user, ours: false });
+                self.queued.push(Queued { words, item: user, ours: false, when });
             }
             // It begins the next turn as a message of its own.
             Some("dequeue") if !self.queued.is_empty() => {
@@ -893,6 +914,8 @@ pub fn items(reader: &mut Transcript, book: Option<&Book>, lines: impl Iterator<
         start += line.len() as u64 + 1;
         ended.take(reader.take());
     }
+    // Whoever reads it whole goes on with it in a process of its own.
+    reader.unread(f64::INFINITY);
     reader.finish("unknown");
     ended.take(reader.take());
     ended.items()
@@ -1288,6 +1311,30 @@ mod tests {
         assert_eq!(read(&[says(1, None, "Look at it"), queue("enqueue", "One", 1), queue("enqueue", "From the chat", 2), queue("popAll", "One\\nFrom the chat", 3)]), ["Look at it"]);
         let sent = record(2, Some(1), r#""promptSource":"queued","type":"user","message":{"role":"user","content":"From the chat"}"#);
         assert_eq!(read(&[queue("enqueue", "From the chat", 4), queue("dequeue", "", 5), sent]), ["From the chat"]);
+    }
+
+    /// What waits in a Claude Code goes with its process, and no line says so:
+    /// the next message was typed at a prompt at rest, or the process that has
+    /// the conversation now began after it.
+    #[test]
+    fn what_waited_in_a_claude_code_that_ended_was_not_read() {
+        let queue = |operation: &str, words: &str, n: u32| format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-17T10:26:{n:02}.000Z","content":"{words}"}}"#);
+        let from = |n: u32, parent: u32, words: &str, source: &str| record(n, Some(parent), &format!(r#""promptSource":"{source}","type":"user","message":{{"role":"user","content":"{words}"}}"#));
+        let mut reader = Transcript::new("/tmp/orbit");
+        let mut read = |lines: &[String], began: f64| {
+            let mut ended = Ended::default();
+            lines.iter().for_each(|line| reader.line(line.as_bytes()));
+            reader.unread(began);
+            ended.take(reader.take());
+            let how = |item: &J| Some(format!("{}: {}", item.str("text")?, item.str("why").or_else(|| item.str("state"))?));
+            ended.items().iter().filter(|item| item.str("kind") == Some("user")).filter_map(how).collect::<Vec<_>>()
+        };
+        let began = iso_ms("2026-12-17T10:26:10.000Z").unwrap();
+        let first = [from(1, 0, "Look at it", "typed"), queue("enqueue", "One", 1), from(2, 1, "Go on", "typed"), queue("enqueue", "Two", 2), queue("dequeue", "", 3), from(3, 2, "Two", "queued"), queue("enqueue", "Three", 4)];
+        assert_eq!(read(&first, began), ["Look at it: sent", &format!("One: {UNREAD}"), "Go on: sent", "Two: sent", &format!("Three: {UNREAD}")]);
+        // One that waits in the process that has it now.
+        assert_eq!(read(&[queue("enqueue", "Four", 11)], began), ["Four: sent"]);
+        assert_eq!(read(&[queue("dequeue", "", 12), from(4, 3, "Four", "queued")], began), ["Four: sent"]);
     }
 
     #[test]

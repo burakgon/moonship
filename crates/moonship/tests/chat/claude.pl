@@ -882,7 +882,9 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($swallow) { $swallow = 0; $draw->(); next }
         # Drawn as Claude Code draws, it keeps what comes while it works.
         if ($working && $box) {
-            $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => '2026-12-16T15:00:05.000Z', sessionId => $session, content => $line }) . "\n");
+            require POSIX;
+            my $now = POSIX::strftime('%Y-%m-%dT%H:%M:%S', gmtime) . sprintf '.%03dZ', Time::HiRes::time() * 1000 % 1000;
+            $write->($json->encode({ type => 'queue-operation', operation => 'enqueue', timestamp => $now, sessionId => $session, content => $line }) . "\n");
             $waiting++; $say->('queued'); $draw->(); next
         }
         $keeps->() if $tells;

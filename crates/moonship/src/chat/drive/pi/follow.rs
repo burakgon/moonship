@@ -536,6 +536,14 @@ impl Follow {
                 _ => self.failed(out, why),
             }
         }
+        // What Pi had taken and not read yet went with it: its file has none
+        // of it, nor a command of Pi's own, which is no message.
+        if why == CLOSED || crate::sys::process(self.told.pid).is_none() {
+            self.grow();
+            for sent in std::mem::take(&mut self.expected).into_iter().filter(|sent| !sent.words.starts_with('/')) {
+                self.events.push(Event::NotSent(sent.id));
+            }
+        }
         self.watch.let_go();
         self.over = true;
     }
