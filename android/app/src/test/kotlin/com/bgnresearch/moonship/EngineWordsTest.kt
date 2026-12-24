@@ -279,6 +279,17 @@ class EngineWordsTest {
                 "server deposundakiler olduğu gibi kalıyor: Git dosyaları tutamadı.",
             "Those in server stay as they are: fatal: bad object." to
                 "server deposundakiler olduğu gibi kalıyor: fatal: bad object.",
+            // What an agent was told of them: our words to it stay as it got them.
+            "Kimi was told: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits." to
+                "Kimi ajanına şu söylendi: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits.",
+            "Kimi was told where server is. It may ask before it changes files there." to
+                "server deposunun yeri Kimi ajanına söylendi. Oradaki dosyaları değiştirmeden önce sorabilir.",
+            "Kimi was told where api, server and docs are. It may ask before it changes files there." to
+                "api, server ve docs depolarının yeri Kimi ajanına söylendi. Oradaki dosyaları değiştirmeden önce sorabilir.",
+            "This Codex works in one folder. It may ask before it changes files in server." to
+                "Bu Codex tek bir klasörde çalışıyor. server deposundaki dosyaları değiştirmeden önce sorabilir.",
+            "This Codex works in one folder. It may ask before it changes files in api, server and docs." to
+                "Bu Codex tek bir klasörde çalışıyor. api, server ve docs depolarındaki dosyaları değiştirmeden önce sorabilir.",
         )) assertEquals(turkish, words.sentences(english))
         // The title of a setup's step names it, whatever its verb would say.
         assertEquals("server kuruluyor", words.step("Setting up server", "run", "doing"))

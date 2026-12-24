@@ -244,6 +244,27 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
                 "Those in server stay as they are: fatal: bad object.",
                 "server deposundakiler olduğu gibi kalıyor: fatal: bad object."
             ),
+            // What an agent was told of them: our words to it stay as it got them.
+            (
+                "Kimi was told: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits.",
+                "Kimi ajanına şu söylendi: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits."
+            ),
+            (
+                "Kimi was told where server is. It may ask before it changes files there.",
+                "server deposunun yeri Kimi ajanına söylendi. Oradaki dosyaları değiştirmeden önce sorabilir."
+            ),
+            (
+                "Kimi was told where api, server and docs are. It may ask before it changes files there.",
+                "api, server ve docs depolarının yeri Kimi ajanına söylendi. Oradaki dosyaları değiştirmeden önce sorabilir."
+            ),
+            (
+                "This Codex works in one folder. It may ask before it changes files in server.",
+                "Bu Codex tek bir klasörde çalışıyor. server deposundaki dosyaları değiştirmeden önce sorabilir."
+            ),
+            (
+                "This Codex works in one folder. It may ask before it changes files in api, server and docs.",
+                "Bu Codex tek bir klasörde çalışıyor. api, server ve docs depolarındaki dosyaları değiştirmeden önce sorabilir."
+            ),
         ] {
             #expect(words.sentences(english) == turkish)
         }
