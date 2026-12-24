@@ -124,10 +124,12 @@ fn a_terminal_closed_once_its_program_ended_leaves_the_job_that_program_left_and
 #[cfg(target_os = "linux")]
 pub(super) fn in_a_container(ms: &Moonship, number: &str, script: &str) -> Option<Child> {
     // Each terminal has the lowest number that is free. The last is given to
-    // a session of its own, and this waits for what runs there.
+    // a session of its own, and this waits for what runs there. All of the
+    // computer's together have a limit: at it, it waits until one is free.
     const ON_ITS_TERMINAL: &str = r#"use POSIX; my ($wanted, @program) = @ARGV; my ($number, @held) = (-1);
         while ($number < $wanted) {
-            open my $held, "+<", "/dev/pts/ptmx" or die "no terminal: $!"; push @held, $held; my ($locked, $told) = (pack("i", 0), pack("I", 0));
+            my $held; until (open $held, "+<", "/dev/pts/ptmx") { $!{ENOSPC} or die "no terminal: $!"; select undef, undef, undef, 0.05 }
+            push @held, $held; my ($locked, $told) = (pack("i", 0), pack("I", 0));
             ioctl($held, 0x40045431, $locked) && ioctl($held, 0x80045430, $told) or die "no terminal: $!"; $number = unpack "I", $told;
         }
         defined(my $child = fork) or die;
@@ -161,7 +163,7 @@ fn a_terminal_closed_leaves_a_program_in_a_container_whose_own_terminal_has_the_
     let (id, number) = numbered(&ms);
     let ready = ms.dir.join("ready");
     let Some(mut container) = in_a_container(&ms, &number, &format!("tty > '{}'; exec sleep 1000", ready.display())) else { return };
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while std::fs::read_to_string(&ready).ok().is_none_or(|told| told.trim() != format!("/dev/pts/{number}")) {
         assert!(Instant::now() < deadline && container.try_wait().unwrap().is_none(), "no program on terminal {number} of a container");
         std::thread::sleep(Duration::from_millis(20));
