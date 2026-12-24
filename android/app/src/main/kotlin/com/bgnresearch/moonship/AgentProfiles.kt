@@ -218,7 +218,9 @@ internal class ProfileChoices(val profile: AgentProfile, private val list: List<
 }
 
 /** One choice of a menu: what it is, and what it says. */
-internal data class MenuChoice(val id: String, val title: String)
+internal data class MenuChoice(val id: String, val title: String,
+    /** Why it cannot be chosen now. */
+    val why: String? = null)
 
 /** What a form opens with where nothing was chosen in it: the default agent of the project, else of the computer, else the first that is
  * offered; and so the default place. A computer of before tells no default: there it is what the project was last started with, where that

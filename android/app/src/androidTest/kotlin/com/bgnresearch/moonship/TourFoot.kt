@@ -112,7 +112,7 @@ internal class TourFoot : Tour() {
             back()
             tap("chat-options")
             tap("access-plan")
-            waitFor("it plans first") { Access.of(room.state)?.plan?.second == true }
+            waitFor("it plans first") { Access.of(room.state)?.plan?.on == true }
             shot("foot-plans", 400)
             main { room.option("mode", "default") }
         }

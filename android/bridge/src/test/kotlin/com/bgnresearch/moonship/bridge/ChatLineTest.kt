@@ -355,6 +355,23 @@ class ChatGrowthTest {
         assertEquals(1, line.n)
     }
 
+    /** An option none of whose choices can be chosen now, and one choice that cannot, each with why; nothing of it where that is no word. */
+    @Test fun whyAChoiceCannotBeMadeNowIsRead() {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        receive(("""{"n":1,"state":{"phase":"quiet","options":[{"id":"model","value":"a","why":"Asking Claude Code for its models…","choices":[]},""" +
+            """{"id":"mode","value":"default","why":"","choices":[{"id":"default"},{"id":"bypass","why":"Only where Claude Code was started with it."},{"id":"odd","why":7}]},""" +
+            """{"id":"effort","value":"high","locked":true}]}}""" + "\n").encodeToByteArray())
+        val state = line.state!!
+        assertEquals("Asking Claude Code for its models…", state.option("model")!!.why)
+        assertEquals(listOf(true, false, true), listOf("model", "mode", "effort").map { state.option(it)!!.locked })
+        assertNull(state.option("mode")!!.why)
+        assertNull(state.option("effort")!!.why)
+        assertEquals(listOf(null, "Only where Claude Code was started with it.", null), state.option("mode")!!.choices.map { it.why })
+    }
+
     /** What 0.29 tells (the field's draft, what was used, the access words, going on at a reset) is read where it is
      * whole and left out where it is rubbish, missing or unknown; none of it ever ends the chat (docs/chat.md). */
     @Test fun whatAChatOf029TellsIsReadAndRubbishIsLeftOut() {

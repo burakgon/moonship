@@ -10,7 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** How full a conversation is and its sub-agents, for every agent that tells them. */
+/** How full a conversation is and its sub-agents, for every agent that tells them, and a choice that cannot be made now. */
 class ChatPanelsTest {
     @get:Rule val files = TemporaryFolder()
 
@@ -168,5 +168,32 @@ class ChatPanelsTest {
         can("queue", "agents")
         soon()
         assertNull(none("/agents"))
+    }
+
+    // What cannot be chosen now
+
+    private val modes = """[{"id":"default","name":"Ask","access":"ask"},{"id":"plan","name":"Plan","plan":true},
+        {"id":"bypass","name":"Bypass","access":"full","about":"Never asks","why":"Only where Claude Code was started with it."}]"""
+
+    @Test fun aChoiceThatCannotBeMadeSaysWhy() = chat { phone ->
+        suspend fun told(option: String): Access {
+            program.tells.put("options", JSONArray().put(JSONObject(option)))
+            program.tellState()
+            soon()
+            return Access.of(phone.line.state)!!
+        }
+        val one = told("""{"id":"mode","value":"default","choices":$modes}""")
+        assertEquals(listOf(null, "Only where Claude Code was started with it."), one.choices.map { it.why })
+        assertEquals("Never asks", one.choices[1].about)
+        assertFalse(one.locked)
+        assertNull(one.why)
+        val all = told("""{"id":"mode","value":"plan","before":"default","why":"Once it is quiet.","choices":$modes}""")
+        assertTrue("why none can be chosen is reason enough", all.locked)
+        assertEquals("Once it is quiet.", all.why)
+        assertEquals("ask", all.current)
+        assertEquals(listOf("plan", "true", "default"), all.plan!!.run { listOf(id, "$on", back) })
+        val plan = told("""{"id":"mode","value":"default","choices":[{"id":"default","access":"ask"},{"id":"plan","plan":true,"why":"Pi has no plan of its own."}]}""")
+        assertEquals("Pi has no plan of its own.", plan.plan!!.why)
+        assertFalse(plan.locked)
     }
 }

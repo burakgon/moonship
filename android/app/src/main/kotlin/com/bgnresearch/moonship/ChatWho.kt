@@ -57,7 +57,7 @@ internal fun modeWord(chat: ChatState?): Pair<Int?, String> {
     val access = Access.of(chat)
     val own = (if (access == null) chat?.option("mode")?.shown else access.shown).orEmpty()
     return when {
-        access?.plan?.second == true -> R.string.who_plan to ""
+        access?.plan?.on == true -> R.string.who_plan to ""
         access?.current != null -> when (access.current) {
             "ask" -> R.string.who_asks_word
             "edits" -> R.string.who_edits_word
@@ -127,7 +127,7 @@ internal fun WhoAnswers(room: ChatRoom, modifier: Modifier = Modifier, opens: (F
         }
         val locale = LocalConfiguration.current.locales[0]
         val context = LocalContext.current
-        fun plain(words: String) = if (locale.language != "tr" || words.isEmpty()) words else EngineWords.of(context, locale.language)?.say(words) ?: words
+        fun plain(words: String) = if (locale.language != "tr" || words.isEmpty()) words else EngineWords.of(context, locale.language)?.sentences(words) ?: words
         MenuPopup(open, { open = false }) { whoRows(room, chat, gone, full, locale, ::plain, { gives = it }, opens) }
     }
     gives?.let { id ->
@@ -152,26 +152,27 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
     }
     val access = Access.of(chat)
     if (access != null) group {
-        val planning = access.plan?.second == true
-        fun way(id: String, kind: String) = item(t(Access.words(kind)), tag = "access-$kind", chosen = kind == access.current && !planning, enabled = !access.locked, mark = { AccessDot(kind) }) {
-            if (kind == "full" && access.current != kind) give(id) else room.option("mode", id)
-        }
+        val planning = access.plan?.on == true
+        fun way(way: Access.Way) = item(t(Access.words(way.kind)), tag = "access-${way.kind}", note = way.why?.let(said), chosen = way.kind == access.current && !planning,
+            enabled = !access.locked && way.why == null, mark = { AccessDot(way.kind) }) { if (way.kind == "full" && access.current != way.kind) give(way.id) else room.option("mode", way.id) }
         // Plan stands after what still asks and before what decides alone.
-        val (asks, alone) = access.choices.partition { it.second == "ask" || it.second == "edits" }
-        for ((id, kind) in asks) way(id, kind)
-        access.plan?.let { (id) ->
-            item(t(R.string.access_plan), tag = "access-plan", chosen = planning, enabled = !access.locked, mark = { AccessDot("ask") }) { room.option("mode", id) }
+        val (asks, alone) = access.choices.partition { it.kind == "ask" || it.kind == "edits" }
+        for (one in asks) way(one)
+        access.plan?.let { plan ->
+            item(t(R.string.access_plan), tag = "access-plan", note = plan.why?.let(said), chosen = planning, enabled = !access.locked && plan.why == null, mark = { AccessDot("ask") }) {
+                room.option("mode", plan.id)
+            }
         }
-        for ((id, kind) in alone) way(id, kind)
-        if (access.locked) item(t(R.string.chat_locked), enabled = false) {}
+        for (one in alone) way(one)
+        if (access.locked) item(access.why?.let(said) ?: t(R.string.chat_locked), tag = "access-why", enabled = false) {}
     } else chat.option("mode")?.let { mode -> group(said(mode.name)) {
         choices(room, mode, said)
-        if (mode.locked) item(t(R.string.chat_locked), enabled = false) {}
+        if (mode.locked) item(mode.why?.let(said) ?: t(R.string.chat_locked), tag = "mode-why", enabled = false) {}
     } }
     group {
         for (option in chat.options) if (option.id != "mode") more(said(option.name),
             when (option.id) { "model" -> G.Bot; "effort" -> G.Gauge; else -> G.SlidersHorizontal }, "chat-${option.id}",
-            listOfNotNull(said(option.shown).ifEmpty { null }, if (option.locked) t(R.string.chat_locked) else null).joinToString(" · ").ifEmpty { null }, !option.locked) {
+            option.why?.let(said) ?: listOfNotNull(said(option.shown).ifEmpty { null }, if (option.locked) t(R.string.chat_locked) else null).joinToString(" · ").ifEmpty { null }, !option.locked) {
             group { choices(room, option, said) }
         }
         if (access != null) item(t(R.string.who_may_more), G.Hand, "chat-may") { opens(FootPage.May) }
@@ -179,8 +180,8 @@ private fun MenuRows.whoRows(room: ChatRoom, chat: ChatState, gone: Boolean, ful
 }
 
 private fun MenuGroup.choices(room: ChatRoom, option: ChatOption, said: (String) -> String) {
-    for (choice in option.choices) item(said(choice.name.ifEmpty { choice.id }), tag = "option-${option.id}-${choice.id}", note = choice.about?.let(said),
-        chosen = choice.id == option.value, enabled = !option.locked) { room.option(option.id, choice.id) }
+    for (choice in option.choices) item(said(choice.name.ifEmpty { choice.id }), tag = "option-${option.id}-${choice.id}", note = (choice.why ?: choice.about)?.let(said),
+        chosen = choice.id == option.value, enabled = !option.locked && choice.why == null) { room.option(option.id, choice.id) }
 }
 
 /** What each mode lets the agent do unasked, each with its line. */

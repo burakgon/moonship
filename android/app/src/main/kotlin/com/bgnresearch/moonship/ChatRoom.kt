@@ -220,9 +220,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         host.scope.launch { try { line.go() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
 
-    fun option(id: String, value: String) {
-        host.scope.launch { try { line.option(id, value) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
-    }
+    fun option(id: String, value: String) = request { line.option(id, value) }
 
     private val offered = ReadOnce<List<JSONObject>>(host.scope)
     /** The agent's commands for "/". */

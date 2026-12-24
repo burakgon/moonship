@@ -33,7 +33,7 @@ internal object ChatStart {
 
     /** The choices of an option of the chat's own, as it names them. */
     @Composable
-    fun choices(option: ChatOption?): List<MenuChoice> = option?.choices.orEmpty().map { MenuChoice(it.id, said(it.name.ifEmpty { it.id })) }
+    fun choices(option: ChatOption?): List<MenuChoice> = option?.choices.orEmpty().map { MenuChoice(it.id, said(it.name.ifEmpty { it.id }), it.why?.let { why -> saidSentences(why) }) }
 }
 
 /** The third form of the picker, for a chat that is there: the profile as its heading, what it starts with by the chat's own
@@ -70,6 +70,7 @@ internal fun ChatStartsWith(room: ChatRoom, close: () -> Unit) {
                 if (effort == null) emptyList() else ChatStart.choices(effort), effort?.value.orEmpty(), effortShown,
                 { if (effort?.locked != true) room.option("effort", it) },
                 modelLocked = model == null || model.locked, effortLocked = effort?.locked == true,
+                modelWhy = model?.why?.let { saidSentences(it) }, effortWhy = effort?.why?.let { saidSentences(it) },
                 tags = "chat-start-model" to "chat-start-effort",
             )
             if (profile != null && agent != null) PlanSection(host.reading(profile), agent, host.clockNow, Modifier.testTag("chat-start-plan"))

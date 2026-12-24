@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -26,7 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** How full a conversation is and its sub-agents, for every agent that tells them, as a person reads and presses them. */
+/** How full a conversation is and its sub-agents, for every agent that tells them, and what cannot be chosen now: as a person reads and presses them. */
 internal class PanelsTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private lateinit var chat: ToldChat
@@ -224,6 +226,38 @@ internal class PanelsTest {
             assertEquals(typed, chat.room.draft)
         }
         assertEquals(0, chat.heard("send").size)
+    }
+
+    // What cannot be chosen now
+
+    private fun options(all: String) = JSONObject().put("options", JSONArray(all))
+    private val modes = """[{"id":"default","name":"Ask","access":"ask"},{"id":"plan","name":"Plan","plan":true},
+        {"id":"bypass","name":"Bypass","access":"full","about":"Never asks","why":"Only where Claude Code was started with it."}]"""
+
+    @Test fun aChoiceThatCannotBeMadeStandsDimAndSaysWhy() {
+        foot(CLAUDE) { tells(more = options("""[{"id":"mode","name":"Mode","value":"default","choices":$modes},{"id":"model","name":"Model","value":"a","shown":"Model A","why":"Asking Claude Code for its models…"}]""")) }
+        tap("chat-options")
+        seen("access-full")
+        ui.onNodeWithTag("access-full").assertIsNotEnabled()
+        ui.onNodeWithTag("access-full").assertTextContains("Only where Claude Code was started with it.", substring = true)
+        ui.onNodeWithTag("access-ask").assertIsEnabled()
+        ui.onNodeWithTag("chat-model").assertIsNotEnabled()
+        ui.onNodeWithTag("chat-model").assertTextContains("Asking Claude Code for its models…", substring = true)
+        // All of them: none takes a press, and it is said once.
+        main { chat.tells(more = options("""[{"id":"mode","name":"Mode","value":"default","why":"Once it is quiet.","choices":$modes}]""")) }
+        says("Once it is quiet.")
+        for (tag in listOf("access-ask", "access-plan", "access-full")) ui.onNodeWithTag(tag).assertIsNotEnabled()
+        assertFalse(reads(text(R.string.chat_locked)))
+    }
+
+    @Test fun whyAChoiceWasRefusedStandsOverTheField() {
+        foot(CLAUDE) { tells(more = options("""[{"id":"mode","name":"Mode","value":"default","choices":$modes}]""")) }
+        main {
+            chat.refuses["option"] = "Not on this plan."
+            chat.room.option("mode", "plan")
+        }
+        seen("chat-problem")
+        ui.onNodeWithTag("chat-problem").assertTextContains("Not on this plan.", substring = true)
     }
 
     private companion object {

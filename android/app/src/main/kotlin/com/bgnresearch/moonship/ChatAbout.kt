@@ -339,7 +339,7 @@ internal fun modelWords(chat: ChatState?): String {
 @Composable
 internal fun modeName(chat: ChatState?): String? {
     val access = Access.of(chat)
-    val word = if (access?.plan?.second == true) R.string.access_plan else access?.current?.let(Access::words)
+    val word = if (access?.plan?.on == true) R.string.access_plan else access?.current?.let(Access::words)
     return if (word != null) t(word) else chat?.option("mode")?.shown?.ifEmpty { null }?.let { said(it) }
 }
 

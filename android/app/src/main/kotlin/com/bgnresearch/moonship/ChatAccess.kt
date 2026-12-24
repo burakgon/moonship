@@ -32,35 +32,42 @@ import com.bgnresearch.moonship.bridge.ChatState
 /** What the agent may do, in the same words for every agent (0.29, talk/access.rs): Ask Before Edits, Accept Edits, Auto and Full
  * Access, only those it has, each with its line; Plan First a switch beside them. None where its modes say no access. */
 internal class Access(
-    /** The mode's choices of an access kind, in Moonship's order: id, kind, its line. */
-    val choices: List<Triple<String, String, String?>>,
+    /** The mode's choices of an access kind, in Moonship's order. */
+    val choices: List<Way>,
     /** The kind held now, planning or not: what Plan First goes back to. */
     val current: String?,
     /** In the chip: the kind's words, else the mode's own. */
     val shown: String,
-    /** Plan First: its choice's id, whether it is on, and the choice it goes back to. */
-    val plan: Triple<String, Boolean, String>?,
+    val plan: Plan?,
+    /** None of them can be chosen now, */
     val locked: Boolean,
+    /** and why, where the chat says it. */
+    val why: String?,
 ) {
+    /** One of them: its choice's [id] and its [kind], its line, and [why] it cannot be chosen now. */
+    class Way(val id: String, val kind: String, val about: String?, val why: String?)
+    /** Plan First: its choice's [id], whether it is [on], the choice it goes [back] to, and [why] it cannot be chosen now. */
+    class Plan(val id: String, val on: Boolean, val back: String, val why: String?)
+
     companion object {
         val KINDS = listOf("ask", "edits", "auto", "full")
 
         fun of(state: ChatState?): Access? {
             val mode = state?.option("mode") ?: return null
-            val choices = mode.choices.mapNotNull { choice -> choice.access?.let { Triple(choice.id, it, choice.about) } }
-                .sortedBy { KINDS.indexOf(it.second) }
+            val choices = mode.choices.mapNotNull { choice -> choice.access?.let { Way(choice.id, it, choice.about, choice.why) } }
+                .sortedBy { KINDS.indexOf(it.kind) }
             val plan = mode.choices.firstOrNull { it.plan }
             if (choices.isEmpty() && plan == null) return null
             val planning = plan != null && plan.id == mode.value
-            val held = if (planning) mode.before?.takeIf { it.isNotEmpty() } ?: choices.firstOrNull()?.first.orEmpty() else mode.value
-            val current = choices.firstOrNull { it.first == held }?.second
+            val held = if (planning) mode.before?.takeIf { it.isNotEmpty() } ?: choices.firstOrNull()?.id.orEmpty() else mode.value
+            val current = choices.firstOrNull { it.id == held }?.kind
             val shown = when {
                 current != null -> ""
                 planning -> mode.choices.firstOrNull { it.id == held }?.name.orEmpty()
                 else -> mode.shown
             }
-            val back = if (held.isEmpty() || held == mode.value) choices.firstOrNull()?.first ?: "default" else held
-            return Access(choices, current, shown, plan?.let { Triple(it.id, planning, back) }, mode.locked)
+            val back = if (held.isEmpty() || held == mode.value) choices.firstOrNull()?.id ?: "default" else held
+            return Access(choices, current, shown, plan?.let { Plan(it.id, planning, back, it.why) }, mode.locked, mode.why)
         }
 
         fun words(kind: String) = when (kind) {
@@ -89,13 +96,16 @@ internal fun AccessDot(kind: String?, modifier: Modifier = Modifier) {
     Box(modifier.size(9.dp).clip(CircleShape).background(accessInk(kind)))
 }
 
-/** The four, each with its line, and Plan First as a switch. Full Access asks once before it holds. */
+/** The four, each with its line, and Plan First as a switch. Full Access asks once before it holds. What cannot be chosen now is dim and says why. */
 @Composable
 internal fun AccessSection(room: ChatRoom, access: Access, close: () -> Unit) {
     var asking by remember { mutableStateOf<String?>(null) }
-    for ((id, kind, about) in access.choices) {
+    if (access.why != null) Text(saidSentences(access.why), Modifier.padding(horizontal = 20.dp).padding(bottom = 6.dp).testTag("access-why"), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
+    for (way in access.choices) {
+        val (id, kind) = way.id to way.kind
         val chosen = kind == access.current
-        Row(Modifier.fillMaxWidth().clickable(enabled = !access.locked && !chosen, role = Role.RadioButton) {
+        val shut = access.locked || way.why != null
+        Row(Modifier.fillMaxWidth().clickable(enabled = !shut && !chosen, role = Role.RadioButton) {
             if (kind == "full") asking = id else {
                 // Planning goes on with what it goes back to changed.
                 room.option("mode", id)
@@ -105,25 +115,29 @@ internal fun AccessSection(room: ChatRoom, access: Access, close: () -> Unit) {
             AccessDot(kind)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(t(Access.words(kind)), color = if (access.locked && !chosen) ink.quiet else ink.text, fontSize = 16.sp)
-                Text(about?.let { said(it) } ?: t(accessLine(kind)), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+                Text(t(Access.words(kind)), color = if (shut && !chosen) ink.quiet else ink.text, fontSize = 16.sp)
+                Text(way.about?.let { said(it) } ?: t(accessLine(kind)), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+                if (way.why != null) Text(saidSentences(way.why), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
             }
             if (chosen) Glyph(G.Check, tint = ink.text, size = 18.dp)
         }
     }
-    access.plan?.let { (plan, on, back) ->
-        Row(Modifier.fillMaxWidth().clickable(enabled = !access.locked, role = Role.Switch) {
-            room.option("mode", if (on) back else plan)
+    access.plan?.let { plan ->
+        val shut = access.locked || plan.why != null
+        val turn = { room.option("mode", if (plan.on) plan.back else plan.id) }
+        Row(Modifier.fillMaxWidth().clickable(enabled = !shut, role = Role.Switch) {
+            turn()
         }.padding(horizontal = 20.dp, vertical = 8.dp).testTag("access-plan"), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(t(R.string.access_plan), color = ink.text, fontSize = 16.sp)
+                Text(t(R.string.access_plan), color = if (shut && !plan.on) ink.quiet else ink.text, fontSize = 16.sp)
                 Text(t(R.string.access_plan_line), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+                if (plan.why != null) Text(saidSentences(plan.why), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
             }
-            Switch(on, { room.option("mode", if (on) back else plan) }, enabled = !access.locked,
+            Switch(plan.on, { turn() }, enabled = !shut,
                 colors = SwitchDefaults.colors(checkedTrackColor = ink.tint))
         }
     }
-    if (access.locked) Text(t(R.string.chat_locked), Modifier.padding(horizontal = 20.dp), color = ink.quiet, fontSize = 13.sp)
+    if (access.locked && access.why == null) Text(t(R.string.chat_locked), Modifier.padding(horizontal = 20.dp), color = ink.quiet, fontSize = 13.sp)
     asking?.let { id ->
         val name = room.hello?.name?.ifEmpty { null } ?: t(R.string.chat_agent)
         Confirm(t(R.string.access_full_title), t(R.string.access_full_body, name), t(R.string.access_full_give), { asking = null }, danger = true) {

@@ -41,17 +41,19 @@ class ChatOption internal constructor(val json: JSONObject) {
     val name: String = json.optString("name")
     val value: String = json.optString("value")
     val shown: String = json.optString("shown").ifEmpty { value }
-    val locked: Boolean = json.optBoolean("locked")
+    /** Why none of its choices can be chosen now, in words a person can read, where the chat says it. */
+    val why: String? = (json.opt("why") as? String)?.ifEmpty { null }
+    val locked: Boolean = json.optBoolean("locked") || why != null
     val choices: List<Choice> = json.optJSONArray("choices").objects().map {
         Choice(it.optString("id"), it.optString("name"), it.optString("about").ifEmpty { null },
-            (it.opt("access") as? String)?.takeIf { word -> word in ACCESS }, it.opt("plan") == true)
+            (it.opt("access") as? String)?.takeIf { word -> word in ACCESS }, it.opt("plan") == true, (it.opt("why") as? String)?.ifEmpty { null })
     }
     /** While the plan's choice holds: the access choice it goes back to (0.29). */
     val before: String? = (json.opt("before") as? String)?.ifEmpty { null }
 
     /** [access]: what it lets the agent do unasked, the same four words for every agent (0.29): ask, edits, auto, full.
-     * [plan]: the choice that plans first and changes nothing. A choice with neither is the agent's own. */
-    data class Choice(val id: String, val name: String, val about: String?, val access: String? = null, val plan: Boolean = false)
+     * [plan]: the choice that plans first and changes nothing. A choice with neither is the agent's own. [why] it cannot be chosen now. */
+    data class Choice(val id: String, val name: String, val about: String?, val access: String? = null, val plan: Boolean = false, val why: String? = null)
 
     companion object {
         val ACCESS = listOf("ask", "edits", "auto", "full")

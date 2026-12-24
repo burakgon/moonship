@@ -28,10 +28,19 @@ import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
 
 /** A row of a group whose value is a menu of the platform: its name, and at its right the value with the menu's sign. At the
- * largest text the value goes under its name. Each choice has the tag `[tag]-[id]`, `[tag]-default` for the empty one. */
+ * largest text the value goes under its name. Each choice has the tag `[tag]-[id]`, `[tag]-default` for the empty one. One that takes no
+ * choice now says [why] under it, where that is told. */
 @Composable
 internal fun MenuRow(name: String, value: String, choices: List<MenuChoice>, chosen: String, tag: String, locked: Boolean = false,
-    choose: (String) -> Unit) {
+    why: String? = null, choose: (String) -> Unit) {
+    if (why != null) Column {
+        MenuValue(name, value, choices, chosen, tag, locked, choose)
+        Text(why, Modifier.padding(bottom = 12.dp).testTag("$tag-why"), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+    } else MenuValue(name, value, choices, chosen, tag, locked, choose)
+}
+
+@Composable
+private fun MenuValue(name: String, value: String, choices: List<MenuChoice>, chosen: String, tag: String, locked: Boolean, choose: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val able = !locked && choices.size > 1
@@ -55,28 +64,32 @@ internal fun MenuRow(name: String, value: String, choices: List<MenuChoice>, cho
         }
         Box(Modifier.align(Alignment.BottomEnd)) {
             Menu(open, { open = false }) {
-                for (choice in choices) DropdownMenuItem(text = { Text(choice.title) }, onClick = { open = false; choose(choice.id) },
-                    modifier = Modifier.testTag(tag + "-" + choice.id.ifEmpty { "default" }),
+                for (choice in choices) DropdownMenuItem(text = {
+                    Column {
+                        Text(choice.title)
+                        if (choice.why != null) Text(choice.why, fontSize = 14.sp, lineHeight = 19.sp)
+                    }
+                }, onClick = { open = false; choose(choice.id) }, enabled = choice.why == null, modifier = Modifier.testTag(tag + "-" + choice.id.ifEmpty { "default" }),
                     trailingIcon = { if (choice.id == chosen) Glyph(G.Check, tint = ink.tint, size = 18.dp) })
             }
         }
     }
 }
 
-/** "Starts with": the model and the effort, each a menu of the platform, in one group. No Effort row where the model chosen has none. */
+/** "Starts with": the model and the effort, each a menu of the platform, in one group. No Effort row where the model chosen has none, and nothing is said of that. */
 @Composable
 internal fun StartsWithRows(
     models: List<MenuChoice>, model: String, modelValue: String, chooseModel: (String) -> Unit,
     efforts: List<MenuChoice>, effort: String, effortValue: String, chooseEffort: (String) -> Unit,
-    modelLocked: Boolean = false, effortLocked: Boolean = false, tags: Pair<String, String>,
+    modelLocked: Boolean = false, effortLocked: Boolean = false, modelWhy: String? = null, effortWhy: String? = null, tags: Pair<String, String>,
 ) {
     Column(Modifier.fillMaxWidth()) {
         SheetLabel(t(R.string.starts_with))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ink.group).padding(horizontal = 14.dp)) {
-            MenuRow(t(R.string.new_tab_model), modelValue, models, model, tags.first, modelLocked, chooseModel)
-            if (efforts.isNotEmpty()) {
+            MenuRow(t(R.string.new_tab_model), modelValue, models, model, tags.first, modelLocked, modelWhy, chooseModel)
+            if (efforts.isNotEmpty() || effortWhy != null) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(ink.rule))
-                MenuRow(t(R.string.new_tab_effort), effortValue, efforts, effort, tags.second, effortLocked, chooseEffort)
+                MenuRow(t(R.string.new_tab_effort), effortValue, efforts, effort, tags.second, effortLocked, effortWhy, chooseEffort)
             }
         }
     }

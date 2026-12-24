@@ -145,9 +145,9 @@ internal class ChatDoes(private val state: WorkspaceState, private val room: Cha
             Slash.Run.Plan -> {
                 val mode = room.state?.option("mode")
                 val access = Access.of(room.state)?.plan
-                val plan = access?.first ?: room.state?.let(Slash::planChoice)?.id ?: return
-                val on = access?.second ?: (mode?.value == plan)
-                if (words.isEmpty()) room.option("mode", if (on) access?.third ?: mode?.choices?.first()?.id ?: plan else plan)
+                val plan = access?.id ?: room.state?.let(Slash::planChoice)?.id ?: return
+                val on = access?.on ?: (mode?.value == plan)
+                if (words.isEmpty()) room.option("mode", if (on) access?.back ?: mode?.choices?.first()?.id ?: plan else plan)
                 else {
                     writing.say(words, now = !says.working, first = if (on) null else JSONObject().put("do", "option").put("id", "mode").put("value", plan))
                     return writing.leaves(writing.draft)
