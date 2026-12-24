@@ -248,6 +248,7 @@ moonship mcp add -- https://mcp.linear.app/mcp   # or a command; without -- it r
 moonship mcp list                                # each server, who has it, whether it works
 moonship mcp off linear pi                       # and on
 moonship mcp try linear                          # its tools, or why it does not answer
+moonship --on studio mcp list                    # the same on a computer you connected
 ```
 
 `list` is for programs, too, and tells no value. The others are yours alone: an agent is refused them.
