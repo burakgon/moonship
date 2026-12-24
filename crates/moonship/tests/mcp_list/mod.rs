@@ -4,6 +4,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 mod own;
+mod tried;
 
 const MEMORY: &str = r#"{"name":"memory","command":["npx","-y","server-memory","--key","word-one"],"variables":{"TOKEN":"value-one"},"revision":3}"#;
 const LINEAR: &str = r#"{"name":"linear","url":"https://mcp.linear.app/mcp?key=word-two","headers":{"Authorization":"Bearer value-two"},"revision":1}"#;

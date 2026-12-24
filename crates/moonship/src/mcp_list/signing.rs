@@ -19,7 +19,7 @@ mod codex;
 
 use super::asked::{self, Here, UNKNOWN};
 use super::told::{How, Signs};
-use super::{Answered, Runs, Server, Tool, Tried, client};
+use super::{Answered, Server, Tool, Tried, client};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::hearing::http::Call;
@@ -454,11 +454,7 @@ fn update(agent: Agent) -> String {
 /// first line, without a key.
 fn says(server: &Server, words: &str) -> String {
     let line = words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("no reason was told");
-    let line = match &server.runs {
-        Runs::Address(address) => client::filled::keys_of(address).iter().filter(|key| key.len() >= 4).fold(line.to_owned(), |line, key| line.replace(key.as_str(), "••••••••")),
-        Runs::Command(_) => line.to_owned(),
-    };
-    super::cut(server.dotted(&line).trim_end_matches('.'), 200).to_owned()
+    super::cut(client::without_keys(server, line).trim_end_matches('.'), 200).to_owned()
 }
 
 /// Where the browser comes back to once the person is done at `url`: the

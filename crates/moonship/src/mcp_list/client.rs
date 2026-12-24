@@ -8,19 +8,22 @@
 //! answered with an error, or with nothing for three seconds. Then its tools
 //! are asked for, page by page. No tool is ever called.
 //!
+//! It is begun by what stands in an agent's settings for it (`given`), with a
+//! login shell's variables as they are now: what answers here answers there,
+//! and what is missing is said in the same words.
+//!
 //! What a try found is a `Tried`, a failure too. Whatever it began has ended
 //! as it returns: a program with all it started (`program`), an address with
 //! the session it gave (`address`).
 
 mod address;
-pub mod filled;
 mod program;
+mod secrets;
 
-use super::{Answered, MOST_TOOLS, Runs, Server, Tool, Tried};
+use super::{Answered, MOST_TOOLS, Runs, SILENT, Server, Tool, Tried, given};
 use crate::agents::environment;
 use crate::chat::js::J;
-use filled::Filled;
-use std::path::{Path, PathBuf};
+use secrets::Secrets;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -36,9 +39,6 @@ const HEADERS_DIFFER: i64 = -32020;
 /// How much is read of a server in one try.
 const MOST_READ: usize = 16 << 20;
 
-/// What is said of a server that held a try to its end: it would hold an
-/// agent as long.
-pub const LATE: &str = "No answer within a minute.";
 const REFUSED: &str = "The server refused the token.";
 const TOO_MUCH: &str = "It sent more than Moonship reads.";
 const NEWER: &str = "It speaks a newer MCP than this Moonship: update Moonship.";
@@ -51,32 +51,39 @@ pub(super) const HERE: &str = if cfg!(target_os = "macos") { "this Mac" } else {
 #[derive(Clone, Copy)]
 struct Within {
     all: Duration,
+    /// The headers of an address, before it is asked.
+    headers: Duration,
     /// The newer way's first answer, before the older one is tried.
     discover: Duration,
     /// Each step of a program's end.
     end: Duration,
 }
 
-const WITHIN: Within = Within { all: Duration::from_secs(60), discover: Duration::from_secs(3), end: Duration::from_secs(1) };
+const WITHIN: Within = Within { all: Duration::from_secs(60), headers: Duration::from_secs(10), discover: Duration::from_secs(3), end: Duration::from_secs(1) };
 
 /// What of a computer a server is started and asked with.
 struct Around<'a> {
-    home: String,
+    /// What an agent has of a server: it becomes it, or tells its headers.
+    has: &'a dyn Fn(&Server) -> Command,
     /// A variable a Terminal opened now has.
     variable: &'a dyn Fn(&str) -> Option<String>,
-    /// The program of that name.
-    find: &'a dyn Fn(&str) -> Option<PathBuf>,
-    /// The start of a program, with a Terminal's variables.
-    start: &'a dyn Fn(&Path) -> Command,
 }
 
 /// Tries `server` and ends whatever it began. A minute at most. That it did
 /// not answer is told, not failed with.
 pub fn tried(server: &Server) -> Result<Tried, String> {
     let home = crate::review::workspaces::home().ok_or("There is no home folder to start a server in.")?;
-    let variable = |name: &str| environment::login_variable(name).or_else(|| std::env::var_os(name)).and_then(|value| value.into_string().ok());
-    let start = |program: &Path| {
-        let mut command = environment::command(program);
+    let has = |server: &Server| {
+        // In this form it asks a login shell for the variables, not the
+        // process that tries it: that may have begun days ago.
+        let entry = given::Ours::here().codex(server);
+        let (program, words, folder) = match entry.str("command") {
+            Some(program) => (program, entry.arr("args").iter().filter_map(J::as_str).collect(), home.as_path()),
+            // Where no project has a server of this name.
+            None => ("/bin/sh", vec!["-c", entry.str("http_headers_helper").unwrap_or_default()], "/".as_ref()),
+        };
+        let mut command = Command::new(program);
+        command.args(words).current_dir(folder).env("PWD", folder);
         // Nothing of the Terminal or the agent this Moonship may run in.
         for (name, _) in std::env::vars_os() {
             if name.to_str().is_some_and(|name| name.starts_with("MOONSHIP_") || ["OSC7577_TOKEN", "CLAUDECODE", "CODEX_THREAD_ID"].contains(&name)) {
@@ -85,23 +92,36 @@ pub fn tried(server: &Server) -> Result<Tried, String> {
         }
         command
     };
-    let around = Around { home: home.to_string_lossy().into_owned(), variable: &variable, find: &environment::resolve, start: &start };
-    Ok(tried_within(server, &around, WITHIN))
+    Ok(tried_within(server, &Around { has: &has, variable: &variable }, WITHIN))
+}
+
+fn variable(name: &str) -> Option<String> {
+    environment::login_variable(name).or_else(|| std::env::var_os(name)).and_then(|value| value.into_string().ok())
+}
+
+/// `text`, which `server` or an agent said, without a key in it.
+pub fn without_keys(server: &Server, text: &str) -> String {
+    Secrets::of(server, &variable).dotted(text)
 }
 
 fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
-    let found = filled::filled(server, &around.home, around.variable).map_err(Over::failed).and_then(|filled| {
-        let found = match &server.runs {
-            Runs::Command(_) => program::Program::new(&filled, around, within).and_then(|mut way| told(&mut way, within)),
-            Runs::Address(url) => told(&mut address::Address::new(url, &filled, around), within),
-        };
-        found.map_err(|over| over.dotted(&filled))
-    });
+    let mut secrets = Secrets::of(server, around.variable);
+    let has = || (around.has)(server);
+    let found = match &server.runs {
+        Runs::Command(_) => program::Program::new(&has, within).and_then(|mut way| told(&mut way, within)),
+        Runs::Address(url) => {
+            let headers = if server.values.is_empty() { Ok(Vec::new()) } else { program::headers(has(), within) };
+            headers.and_then(|headers| {
+                headers.iter().for_each(|(_, value)| secrets.hide(value));
+                told(&mut address::Address::new(url, &headers, around), within)
+            })
+        }
+    };
     let mut tried = Tried { at: crate::versions::now(), answered: Answered::Works, why: String::new(), said: String::new(), version: String::new(), tools: Vec::new() };
     match found {
         Ok(found) => (tried.version, tried.tools) = (found.version, found.tools),
         Err(Over::SignIn) => tried.answered = Answered::SignIn,
-        Err(Over::Failed { why, said }) => (tried.answered, tried.why, tried.said) = (Answered::Failed, why, said),
+        Err(Over::Failed { why, said }) => (tried.answered, tried.why, tried.said) = (Answered::Failed, secrets.dotted(&why), secrets.dotted(&said)),
     }
     tried
 }
@@ -131,13 +151,6 @@ impl Over {
 
     fn with(why: impl Into<String>, said: &str) -> Over {
         Over::Failed { why: why.into(), said: crate::review::ship::refusal_plain(said).trim().to_owned() }
-    }
-
-    fn dotted(self, filled: &Filled) -> Over {
-        match self {
-            Over::SignIn => Over::SignIn,
-            Over::Failed { why, said } => Over::Failed { why: filled.dotted(&why), said: filled.dotted(&said) },
-        }
     }
 }
 

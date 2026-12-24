@@ -4,9 +4,10 @@
 use super::*;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const SHORT: Within = Within { all: Duration::from_secs(20), discover: Duration::from_millis(500), end: Duration::from_millis(500) };
+const SHORT: Within = Within { all: Duration::from_secs(20), headers: Duration::from_secs(20), discover: Duration::from_millis(500), end: Duration::from_millis(500) };
 
 /// A folder of the test's own, which goes with it.
 struct Folder(PathBuf);
@@ -39,15 +40,34 @@ fn server(runs: Runs, values: &[(&str, &str)]) -> Server {
     server
 }
 
+const KEY: &str = "lin_ofTheShell99";
+
+/// The try of `server`, begun by its own command, and at an address by one
+/// that tells its headers as `moonship mcp headers` does.
 fn tried(server: &Server, within: Within, proxy: Option<&str>) -> Tried {
     let variable = |name: &str| match name {
-        "SHELL_KEY" => Some("lin_ofTheShell99".to_owned()),
+        "SHELL_KEY" => Some(KEY.to_owned()),
         "http_proxy" => proxy.map(str::to_owned),
         _ => None,
     };
-    let find = |name: &str| ["/usr/bin", "/bin", "/usr/local/bin"].iter().map(|folder| Path::new(folder).join(name)).find(|file| crate::sys::executable(file));
-    let around = Around { home: std::env::temp_dir().to_string_lossy().into_owned(), variable: &variable, find: &find, start: &|program| Command::new(program) };
-    tried_within(server, &around, within)
+    let has = |server: &Server| {
+        let values: Vec<(String, String)> = server.values.iter().map(|(name, value)| (name.clone(), value.replace("$SHELL_KEY", KEY))).collect();
+        let mut command = match &server.runs {
+            Runs::Command(words) => {
+                let mut command = Command::new(&words[0]);
+                command.args(&words[1..]).envs(values);
+                command
+            }
+            Runs::Address(_) => {
+                let mut command = Command::new("/bin/sh");
+                command.args(["-c", "printf '%s\\n' \"$TOLD\""]).env("TOLD", J::Obj(values.into_iter().map(|(name, value)| (name, J::from(value))).collect()).text());
+                command
+            }
+        };
+        command.current_dir(std::env::temp_dir());
+        command
+    };
+    tried_within(server, &Around { has: &has, variable: &variable }, within)
 }
 
 /// The try of the program that is as `how` says: what it found, each method
@@ -55,7 +75,7 @@ fn tried(server: &Server, within: Within, proxy: Option<&str>) -> Tried {
 fn program(how: &str, within: Within) -> (Tried, Vec<String>, Vec<crate::sys::Pid>) {
     let folder = Folder::new();
     let (script, log) = (folder.put("server.pl", include_str!("server.pl")), folder.put("log", ""));
-    let tried = tried(&server(Runs::Command(["perl", &script, how, &log].map(str::to_owned).to_vec()), &[("THE_KEY", "$SHELL_KEY"), ("FOLDER", "~/x")]), within, None);
+    let tried = tried(&server(Runs::Command(["perl", &script, how, &log].map(str::to_owned).to_vec()), &[("THE_KEY", "$SHELL_KEY"), ("FOLDER", "notes")]), within, None);
     let lines: Vec<String> = std::fs::read_to_string(&log).unwrap().lines().map(str::to_owned).collect();
     let pids = lines.iter().filter_map(|line| line.strip_prefix("pid ")?.parse().ok()).collect();
     (tried, lines.into_iter().filter(|line| !line.starts_with("pid ")).collect(), pids)
@@ -201,9 +221,7 @@ fn newer(asked: &Asked) -> Reply {
 fn older(asked: &Asked) -> Reply {
     let known = asked.header("MCP-Session-Id") == "moon-1" && asked.header("MCP-Protocol-Version") == "2025-06-18";
     match asked.method() {
-        "initialize" if asked.header("MCP-Protocol-Version").is_empty() => {
-            asked.result(r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"old","version":"0.6.2"}}"#).stream().with("Mcp-Session-Id", "moon-1")
-        }
+        "initialize" if asked.header("MCP-Protocol-Version").is_empty() => asked.result(r#"{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"old","version":"0.6.2"}}"#).stream().with("Mcp-Session-Id", "moon-1"),
         "notifications/initialized" if known => Reply::json(202, ""),
         "tools/list" if known => asked.result(r#"{"tools":[{"name":"look","description":"Looks."}]}"#),
         "" if known && asked.way == "DELETE" => Reply::json(200, ""),
@@ -273,17 +291,25 @@ fn a_silent_server_leaves_no_process() {
 #[test]
 fn a_program_that_fails_says_why_and_no_key() {
     let (tried, _, _) = program("dies", SHORT);
-    let home = std::env::temp_dir().to_string_lossy().trim_end_matches('/').to_owned();
-    assert_eq!((tried.answered, tried.why.as_str(), tried.said), (Answered::Failed, "It ended at once.", format!("Error: no key like •••••••• in {home}/x")));
+    assert_eq!((tried.answered, tried.why.as_str(), tried.said.as_str()), (Answered::Failed, "It ended at once.", "Error: no key like •••••••• in notes"));
     let (tried, asked, _) = program("refuses", SHORT);
     assert_eq!((tried.why.as_str(), tried.said.as_str()), ("It answered with an error.", "Set MOON_KEY first"));
     // Once in the talk that began with the newer way, once in one of its own.
     assert_eq!(asked, ["server/discover", "initialize", "initialize"]);
-    let run = |words: &[&str], values: &[(&str, &str)]| self::tried(&server(Runs::Command(words.iter().map(|word| (*word).to_owned()).collect()), values), SHORT, None);
-    assert_eq!(run(&["npx-of-nobody", "-y"], &[]).why, format!("npx-of-nobody is not on {HERE}."));
-    assert_eq!(run(&["/opt/nobody/serve"], &[]).why, format!("/opt/nobody/serve is not on {HERE}."));
-    assert_eq!(run(&["/etc/hosts"], &[]).why, "/etc/hosts is no program that Moonship may start.");
-    assert_eq!(run(&["perl"], &[("KEY", "$NOBODY")]).why, "The variable NOBODY is not set.");
+    // What never became the server says what is missing, in place of it, and
+    // for the headers of an address alike.
+    let missing = ["/bin/sh", "-c", "echo 'a word of the shell' >&2; echo 'moonship: The variable NOBODY is not set.' >&2; exit 1"].map(str::to_owned).to_vec();
+    let tried = self::tried(&server(Runs::Command(missing.clone()), &[]), SHORT, None);
+    assert_eq!((tried.answered, tried.why.as_str(), tried.said.as_str()), (Answered::Failed, "The variable NOBODY is not set.", ""));
+    let has = |_: &Server| {
+        let mut command = Command::new(&missing[0]);
+        command.args(&missing[1..]);
+        command
+    };
+    let at = Served::new(newer);
+    let tried = tried_within(&server(at.address("/mcp"), &[("Authorization", "Bearer $NOBODY")]), &Around { has: &has, variable: &|_| None }, SHORT);
+    assert_eq!((tried.why.as_str(), at.said().len()), ("The variable NOBODY is not set.", 0));
+    assert_eq!(self::tried(&server(Runs::Command(vec!["/etc/hosts".into()]), &[]), SHORT, None).why, "It could not be started.");
 }
 
 #[test]

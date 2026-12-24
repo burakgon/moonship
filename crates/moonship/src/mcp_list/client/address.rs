@@ -1,8 +1,7 @@
 //! A server at an address: each message a request over HTTP, each answer one
 //! message, or a stream of them that may never end.
 
-use super::filled::Filled;
-use super::{Around, HERE, LATE, MOST_READ, NEW, No, Over, REFUSED, SSE, TOO_MUCH, WITH_AN_ERROR, Way, answers, error_of};
+use super::{Around, HERE, MOST_READ, NEW, No, Over, REFUSED, SILENT, SSE, TOO_MUCH, WITH_AN_ERROR, Way, answers, error_of};
 use crate::chat::js::J;
 use crate::hearing::http::{Answer, Call, NoAnswer};
 use crate::mcp_list::host;
@@ -16,7 +15,8 @@ const REFUSAL: u64 = 64 << 10;
 
 pub struct Address<'a> {
     url: String,
-    filled: &'a Filled,
+    /// What it is asked with, as an agent is told it.
+    headers: &'a [(String, String)],
     around: &'a Around<'a>,
     /// The version of the protocol spoken; none before an older server's
     /// greeting is answered.
@@ -27,19 +27,19 @@ pub struct Address<'a> {
 }
 
 impl<'a> Address<'a> {
-    pub fn new(url: &str, filled: &'a Filled, around: &'a Around<'a>) -> Address<'a> {
-        Address { url: url.to_owned(), filled, around, version: String::new(), session: None, asked: 0 }
+    pub fn new(url: &str, headers: &'a [(String, String)], around: &'a Around<'a>) -> Address<'a> {
+        Address { url: url.to_owned(), headers, around, version: String::new(), session: None, asked: 0 }
     }
 
     fn has(&self, name: &str) -> bool {
-        self.filled.values.iter().any(|(known, _)| known.eq_ignore_ascii_case(name))
+        self.headers.iter().any(|(known, _)| known.eq_ignore_ascii_case(name))
     }
 
     /// A request to the address, over by `until`, with the server's headers.
     fn call(&self, until: Instant) -> Call {
         let mut call = Call::to(&self.url);
         call.seconds = until.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u64;
-        for (name, value) in &self.filled.values {
+        for (name, value) in self.headers {
             call = call.header(name, value);
         }
         if !self.has("User-Agent") {
@@ -135,7 +135,7 @@ impl<'a> Address<'a> {
         let sse = self.url.split(['?', '#']).next().is_some_and(|place| place.trim_end_matches('/').ends_with("/sse"));
         if status == 401 || status == 403 && self.has("Authorization") {
             let challenge = answer.header("WWW-Authenticate").unwrap_or_default().to_ascii_lowercase();
-            if self.has("Authorization") || !self.filled.values.is_empty() && !challenge.contains("resource_metadata") {
+            if self.has("Authorization") || !self.headers.is_empty() && !challenge.contains("resource_metadata") {
                 return No::Over(Over::with(REFUSED, &words(&body)));
             }
             return No::Over(if sse { Over::failed(SSE) } else { Over::SignIn });
@@ -165,7 +165,7 @@ impl<'a> Address<'a> {
         let same = host(&to).zip(host(&self.url)).is_some_and(|(one, other)| one.eq_ignore_ascii_case(other));
         let less = self.url.to_ascii_lowercase().starts_with("https:") && !to.to_ascii_lowercase().starts_with("https:");
         // Only by these two an agent, too, asks there what it asked here.
-        if !matches!(answer.status, 307 | 308) || less || !same && !self.filled.values.is_empty() {
+        if !matches!(answer.status, 307 | 308) || less || !same && !self.headers.is_empty() {
             let place = to.split_once("://").map_or(to.as_str(), |(_, place)| place).split(['?', '#']).next().unwrap_or_default();
             return Err(No::Over(Over::failed(format!("The address leads elsewhere, to {}.", place.trim_end_matches('/')))));
         }
@@ -218,7 +218,7 @@ impl Way for Address<'_> {
     fn why(&self, no: No) -> Over {
         match no {
             No::Over(over) => over,
-            No::Late => Over::failed(LATE),
+            No::Late => Over::failed(SILENT),
             No::Status(status) => Over::failed(format!("The address answers {status}.")),
             No::Error(_, words, _) => Over::with(WITH_AN_ERROR, &words),
             No::Gone => Over::failed("The address answers, but not as an MCP server."),

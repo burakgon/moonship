@@ -1,15 +1,14 @@
 //! A server that is a program of this computer: started as an agent starts
 //! it, in a session of its own, and spoken with over its input and output, a
 //! message a line. It ends as the protocol has it: its input is closed, then
-//! its whole group is told to end, then made to.
+//! its whole group is told to end, then made to. So is the program asked that
+//! tells an agent the headers of an address.
 
-use super::filled::Filled;
-use super::{Around, HERE, LATE, MOST_READ, No, Over, TOO_MUCH, WITH_AN_ERROR, Way, Within, answers, error_of};
+use super::{MOST_READ, No, Over, SILENT, TOO_MUCH, WITH_AN_ERROR, Way, Within, answers, error_of};
 use crate::chat::js::J;
 use crate::sys;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -20,8 +19,8 @@ const LAST: usize = 8 << 10;
 const AT_ONCE: Duration = Duration::from_secs(5);
 
 pub struct Program<'a> {
-    filled: &'a Filled,
-    around: &'a Around<'a>,
+    /// What starts it.
+    starts: &'a dyn Fn() -> Command,
     within: Within,
     running: Running,
     asked: u64,
@@ -46,8 +45,8 @@ enum Heard {
 }
 
 impl<'a> Program<'a> {
-    pub fn new(filled: &'a Filled, around: &'a Around<'a>, within: Within) -> Result<Program<'a>, Over> {
-        Ok(Program { filled, around, within, running: Running::begin(filled, around)?, asked: 0 })
+    pub fn new(starts: &'a dyn Fn() -> Command, within: Within) -> Result<Program<'a>, Over> {
+        Ok(Program { starts, within, running: Running::begin(starts())?, asked: 0 })
     }
 
     fn send(&mut self, message: J) {
@@ -93,7 +92,7 @@ impl Way for Program<'_> {
 
     fn anew(&mut self) -> Result<bool, Over> {
         self.running.end(self.within.end);
-        self.running = Running::begin(self.filled, self.around)?;
+        self.running = Running::begin((self.starts)())?;
         Ok(true)
     }
 
@@ -102,37 +101,27 @@ impl Way for Program<'_> {
     }
 
     fn why(&self, no: No) -> Over {
-        let said = String::from_utf8_lossy(&self.running.said.lock().unwrap_or_else(PoisonError::into_inner)).into_owned();
-        match no {
-            No::Over(over) => over,
-            No::Late => Over::with(LATE, &said),
-            No::Error(_, words, _) => Over::with(WITH_AN_ERROR, if words.is_empty() { &said } else { &words }),
-            No::Gone | No::Status(_) if self.running.lived.is_some_and(|lived| lived < AT_ONCE) => Over::with("It ended at once.", &said),
-            No::Gone | No::Status(_) => Over::with("It ended without an answer.", &said),
-        }
+        self.running.why(no)
+    }
+}
+
+/// The headers `tells` prints, as an agent that asks an address runs it.
+pub fn headers(tells: Command, within: Within) -> Result<Vec<(String, String)>, Over> {
+    let mut running = Running::begin(tells)?;
+    let told = running.heard.recv_timeout(within.headers);
+    running.end(within.end);
+    match told {
+        Ok(Heard::Message(headers)) => Ok(headers.members().iter().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned()))).collect()),
+        Ok(Heard::TooMuch) => Err(Over::failed(TOO_MUCH)),
+        Err(RecvTimeoutError::Timeout) => Err(running.why(No::Late)),
+        Err(RecvTimeoutError::Disconnected) => Err(running.why(No::Gone)),
     }
 }
 
 impl Running {
-    fn begin(filled: &Filled, around: &Around) -> Result<Running, Over> {
-        let program = filled.command.first().map(String::as_str).unwrap_or_default();
-        let missing = || Over::failed(format!("{program} is not on {HERE}."));
-        let path = if program.contains('/') {
-            Path::new(&around.home).join(program)
-        } else {
-            // Where the server has a path of its own, that comes first.
-            let own = filled.values.iter().find(|(name, _)| name == "PATH");
-            let own = own.and_then(|(_, path)| std::env::split_paths(path).filter(|folder| folder.is_absolute()).map(|folder| folder.join(program)).find(|file| sys::executable(file)));
-            own.or_else(|| (around.find)(program)).ok_or_else(missing)?
-        };
-        let mut command = (around.start)(&path);
-        command.args(&filled.command[1..]).envs(filled.values.iter().map(|(name, value)| (name, value))).current_dir(&around.home).env("PWD", &around.home);
+    fn begin(mut command: Command) -> Result<Running, Over> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = crate::cli::detached(&mut command).map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => missing(),
-            std::io::ErrorKind::PermissionDenied => Over::failed(format!("{program} is no program that Moonship may start.")),
-            _ => Over::with(format!("{program} could not be started."), &error.to_string()),
-        })?;
+        let mut child = crate::cli::detached(&mut command).map_err(|error| Over::with("It could not be started.", &error.to_string()))?;
         let (tell, heard) = sync_channel(64);
         if let Some(output) = child.stdout.take() {
             std::thread::spawn(move || {
@@ -171,6 +160,21 @@ impl Running {
             });
         }
         Ok(Running { input: child.stdin.take(), child, heard, said, began: Instant::now(), lived: None })
+    }
+
+    /// What it means, once it has ended, that it gave no result.
+    fn why(&self, no: No) -> Over {
+        let said = String::from_utf8_lossy(&self.said.lock().unwrap_or_else(PoisonError::into_inner)).into_owned();
+        // It never became the server: this program says what is missing.
+        let ours = said.trim_end().lines().last().and_then(|line| line.strip_prefix("moonship: "));
+        match no {
+            No::Over(over) => over,
+            No::Late => Over::with(SILENT, &said),
+            No::Error(_, words, _) => Over::with(WITH_AN_ERROR, if words.is_empty() { &said } else { &words }),
+            No::Gone | No::Status(_) if ours.is_some() => Over::failed(ours.unwrap_or_default()),
+            No::Gone | No::Status(_) if self.lived.is_some_and(|lived| lived < AT_ONCE) => Over::with("It ended at once.", &said),
+            No::Gone | No::Status(_) => Over::with("It ended without an answer.", &said),
+        }
     }
 
     /// Ends it and all it started, each step in `time`.
