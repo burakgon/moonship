@@ -967,6 +967,9 @@ impl Driver for Follow {
     fn slept(&mut self) -> Option<(Watch, Told)> {
         let slept = self.watch.slept()?;
         self.grow();
+        // It ended its last turn, though nobody heard so before it slept.
+        self.said.finish();
+        self.tell(false);
         while let Some(wish) = self.wishes.pop_front() {
             self.done(wish, Err(FELL_ASLEEP.into()));
         }
@@ -1251,6 +1254,23 @@ mod line {
         follow.woke(&mut watch, &Told { pid: 4343, status: "idle".into(), ..told() }).unwrap();
         assert_eq!((follow.told.pid, follow.told.status.as_str()), (4343, "idle"));
         assert!(watch.hear(start + Duration::from_secs(1)).is_none());
+    }
+
+    /// Its file does not say that a turn ends, and it may fall asleep before
+    /// anybody looks again how it is.
+    #[test]
+    fn a_turn_that_pis_file_leaves_open_has_ended_as_pi_falls_asleep() {
+        let start = Instant::now();
+        let mut follow = follower(Told { pid: 0, status: crate::asleep::TALK_ASLEEP.into(), ..told() }, start);
+        follow.clients(1);
+        follow.said.line(br#"{"type":"message","id":"e1","parentId":null,"timestamp":"2026-12-16T23:13:13.000Z","message":{"role":"user","content":"Draw"}}"#);
+        follow.tick(Instant::now());
+        follow.slept().unwrap();
+        let ends: Vec<Option<String>> = follow.events().iter().filter_map(|event| match event {
+            Event::Set(item) if item.str("kind") == Some("turn") => Some(item.str("end").map(str::to_owned)),
+            _ => None,
+        }).collect();
+        assert_eq!(ends, [None, Some("done".to_owned())]);
     }
 
     #[test]

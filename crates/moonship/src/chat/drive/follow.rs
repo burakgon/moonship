@@ -964,6 +964,9 @@ impl Driver for Follow {
         let slept = self.watch.slept()?;
         self.grow();
         self.landed(Instant::now());
+        // What it left open has ended, too: it does not sleep in a turn.
+        self.reader.finish("done");
+        self.tell();
         self.none_changed(FELL_ASLEEP);
         self.none_shown(FELL_ASLEEP);
         self.none_measured();
@@ -1431,6 +1434,24 @@ mod turns {
         follow.woke(&mut watch, &awake).unwrap();
         assert_eq!((follow.told.pid, follow.told.status.as_str()), (i32::MAX - 1, "idle"));
         assert!(follow.watch.hear(next + Duration::from_secs(1)).is_some_and(|heard| heard.is_ok()) && watch.hear(next).is_none());
+    }
+
+    /// As of a message that a hook of the person's held back: no answer
+    /// comes, and nothing says so.
+    #[test]
+    fn a_turn_that_the_transcript_leaves_open_has_ended_as_claude_code_falls_asleep() {
+        let core = Arc::new(Mutex::new(Core::Sleeps));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        follow.clients(1);
+        follow.reader.line(br#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:13.000Z","message":{"role":"user","content":"Draw"}}"#);
+        follow.tick(Instant::now() + Duration::from_secs(1));
+        follow.slept().unwrap();
+        let ends: Vec<Option<String>> = follow.events().iter().filter_map(|event| match event {
+            Event::Set(item) if item.str("kind") == Some("turn") => Some(item.str("end").map(str::to_owned)),
+            _ => None,
+        }).collect();
+        assert_eq!(ends, [None, Some("done".to_owned())]);
     }
 
     #[test]
