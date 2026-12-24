@@ -140,20 +140,14 @@ impl Follow {
             Wrote::Yes => {}
             other => return Err(unmet(other)),
         }
-        let look = || self.screen().map(|screen| prompt::prompt(&screen));
-        let mut shown = look();
+        let look = |this: &Self| this.screen().map(|screen| prompt::prompt(&screen));
+        let mut shown = look(self);
         if matches!(shown, Ok(None)) {
             // It may just be drawing its prompt.
             std::thread::sleep(SEEN);
-            shown = look();
+            shown = look(self);
         }
-        // Right after it opened another from here, it draws itself at work for
-        // a moment.
-        while matches!(&shown, Ok(Some(prompt)) if prompt.works) && self.only_opens() {
-            std::thread::sleep(LOOK);
-            shown = look();
-        }
-        match shown {
+        match self.once_open(shown, look) {
             // Its command has no other way in than over them. The mod leaves
             // them where they are.
             Ok(Some(prompt)) if prompt.stays() && !self.line.can("show") => Err(open::unsent()),
@@ -161,6 +155,18 @@ impl Follow {
             Ok(None) => Err(open::asks()),
             _ => Ok(()),
         }
+    }
+
+    /// What it shows after `shown`, by `look`, once it no longer draws itself
+    /// at work for having just opened a conversation. As soon as a turn is in
+    /// the record it is at work.
+    fn once_open<E>(&mut self, mut shown: Result<Option<prompt::Prompt>, E>, look: impl Fn(&Self) -> Result<Option<prompt::Prompt>, E>) -> Result<Option<prompt::Prompt>, E> {
+        while matches!(&shown, Ok(Some(prompt)) if prompt.works) && self.only_opens() {
+            std::thread::sleep(LOOK);
+            self.grow();
+            shown = look(self);
+        }
+        shown
     }
 
     /// The record Claude Code made of `message`, and the file it is in.
@@ -497,6 +503,26 @@ mod tests {
         // One opened there, as by /resume.
         reader.heard(Told { status: "working".into(), ..told("another") });
         assert_eq!((reader.told.session.as_str(), reader.told.status.as_str()), ("another", "idle"));
+    }
+
+    /// A turn that begins right after one was opened is waited for no longer
+    /// than until it is in the record: the chat stood still for two seconds.
+    #[test]
+    fn a_turn_that_begins_right_after_a_conversation_opened_is_no_opening() {
+        let file = std::env::temp_dir().join(format!("ms-opens-{}.jsonl", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let mut reader = reader("new");
+        (reader.path, reader.came) = (Some(file.clone()), Some(Instant::now()));
+        let works = || Ok::<_, ()>(Some(prompt::Prompt { draft: String::new(), sure: true, stashed: false, works: true }));
+        let turn = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-24T10:00:00.000Z","message":{"role":"user","content":"Go on"}}"#;
+        let shown = reader.once_open(works(), |_| {
+            std::fs::write(&file, format!("{turn}\n")).unwrap();
+            works()
+        });
+        let stood = reader.came.unwrap().elapsed();
+        std::fs::remove_file(&file).unwrap();
+        assert!(shown == works() && reader.reader.running(), "{shown:?}");
+        assert!(stood < OPENS / 2, "{stood:?}");
     }
 
     #[test]
