@@ -359,9 +359,9 @@ pub fn kept(p: &mut Paint<'_, '_>, t: &Theme, face: Face, card: Rect, note: &Kep
         parts.push(Part { name: Press::Open.name(), press: Some(Press::Open), rect: card, words: String::new() });
     }
     let x = buttons(p, parts);
-    let whose = if note.resolved { "Resolved note" } else { "Your note" };
     let head = row(0);
-    p.text(Rect { width: x - head.x - p.px(8.), ..head }, &format!("{whose} · {lines} · {}", note.state), Style::Note, Align::Start, quiet);
+    let head = Rect { width: x - head.x - p.px(8.), ..head };
+    p.text(head, &said_of_kept(note, f64::from(head.width) / p.scale), Style::Note, Align::Start, quiet);
     let words = rows(note.body, f64::from(card.width - 2 * pad) / p.scale);
     for (n, text) in words.iter().enumerate() {
         p.text(row(n + 1), &text_field::visible(text), Style::Message, Align::Start, chrome.label);
@@ -369,6 +369,18 @@ pub fn kept(p: &mut Paint<'_, '_>, t: &Theme, face: Face, card: Rect, note: &Kep
     if note.lost {
         p.text(row(words.len() + 1), "Its lines have changed since it was written.", Style::Note, Align::Start, t.status_label("blocked"));
     }
+}
+
+/// What the head of a kept note says in `room` points: whose it is, its lines
+/// and what became of it. Where they have no room beside its buttons, what
+/// became of it is the last to go: its place shows the lines.
+fn said_of_kept(note: &Kept<'_>, room: f64) -> String {
+    let upper = |words: &str| words.chars().take(1).flat_map(char::to_uppercase).chain(words.chars().skip(1)).collect::<String>();
+    let whose = if note.resolved { "Resolved note" } else { "Your note" };
+    let lines = format!("{}{}", note.lines[..1].to_lowercase(), &note.lines[1..]);
+    let least = if note.resolved { "Resolved".to_owned() } else { upper(note.state) };
+    let ways = [format!("{whose} · {lines} · {}", note.state), format!("{} · {}", note.lines, note.state)];
+    ways.into_iter().find(|words| Style::Note.wide(words) <= room).unwrap_or(least)
 }
 
 /// A note's words in rows of `room` points, no more than `ROWS`.
@@ -388,6 +400,24 @@ fn rows(body: &str, room: f64) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::app::{line_notes, renderer::Mark, theme};
+
+    /// The head of a kept note loses no word half: with little room beside its
+    /// buttons it says less, and what became of the note last of all.
+    #[test]
+    fn the_head_of_a_kept_note_says_less_where_there_is_little_room_and_is_never_cut() {
+        for (state, resolved, ways) in [
+            ("not sent", false, ["Your note · lines 120–124 · not sent", "Lines 120–124 · not sent", "Not sent"]),
+            ("moved to the field", false, ["Your note · lines 120–124 · moved to the field", "Lines 120–124 · moved to the field", "Moved to the field"]),
+            ("sent 09:41", true, ["Resolved note · lines 120–124 · sent 09:41", "Lines 120–124 · sent 09:41", "Resolved"]),
+        ] {
+            let note = Kept { body: "Only on timeouts.", lines: "Lines 120–124", state, presses: &[], resolved, folded: false, lost: false, over: None };
+            for way in ways {
+                let room = Style::Note.wide(way);
+                assert_eq!(said_of_kept(&note, room), way);
+                assert!(way == ways[2] || said_of_kept(&note, room - 1.) != way, "{way}");
+            }
+        }
+    }
 
     /// A note that is written says whole which lines it is on and by which key
     /// it is added, or what is wrong with it and what to do: on a card of any
