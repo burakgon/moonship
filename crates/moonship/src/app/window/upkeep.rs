@@ -105,6 +105,7 @@ struct Plan {
 /// What goes of one of its repositories.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Part {
+    id: String,
     name: String,
     uncommitted: u32,
     branch: String,
@@ -140,6 +141,7 @@ impl Part {
     fn read(body: &str, value: &crate::json::Value) -> Option<Self> {
         let number = |key: &str| projects::number(body, value.get(key)?);
         Some(Self {
+            id: projects::text(value, "id").unwrap_or_default(),
             name: visible(&projects::text(value, "name")?),
             uncommitted: number("uncommitted")?,
             branch: visible(&projects::text(value, "branch")?),
@@ -168,6 +170,13 @@ impl Part {
         let (gone, kept): (Vec<&Part>, Vec<&Part>) = (of(false).collect(), of(true).collect());
         let named = |parts: &[&Part]| those(&parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>());
         let all = those(&parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>());
+        if let [one] = parts {
+            return match &gone[..] {
+                [_] => format!("The folder and the branch of {all} go."),
+                [] if one.commits > 0 => format!("The folder of {all} goes. Its branch {} stays: {}.", one.branch, commits(one.commits)),
+                _ => format!("The folder of {all} goes."),
+            };
+        }
         if gone.len() == parts.len() {
             return format!("The folders and branches of {all} go.");
         }
@@ -247,9 +256,19 @@ impl Plan {
         ignored.into_iter().chain(loose.map(|files| format!("Lost for good, made or changed beside {whose}: {files}."))).collect()
     }
 
+    /// Those of the workspace's repositories that nothing is deleted of, as
+    /// their folders are gone, by their names.
+    fn gone(&self, all: &[projects::Repository]) -> Vec<String> {
+        if self.fate != "deleted" || self.parts.is_empty() {
+            return Vec::new();
+        }
+        all.iter().filter(|one| !self.parts.iter().any(|part| part.id == one.id)).map(|one| visible(&one.name)).collect()
+    }
+
     /// In the order of what matters: what is lost, what still works there,
-    /// and then what becomes of the rest.
-    fn lines(&self, working: &[String], unsaved: usize) -> Vec<(Tone, String)> {
+    /// and then what becomes of the rest. The folders of those `gone` were
+    /// taken away before.
+    fn lines(&self, working: &[String], unsaved: usize, gone: &[String]) -> Vec<(Tone, String)> {
         let mut lines: Vec<_> = self.lost_words().into_iter().map(|words| (Tone::Lost, words)).collect();
         lines.extend(unsaved_files(unsaved).into_iter().chain(still_working(working)));
         match &self.runs[..] {
@@ -258,7 +277,7 @@ impl Plan {
             [first @ .., last] => lines.push((Tone::Busy, format!("{} and {last} run first: if one fails, nothing is deleted.", first.join(", ")))),
         }
         lines.push((Tone::Plain, match self.fate.as_str() {
-            "deleted" if self.parts.len() > 1 => Part::go(&self.parts),
+            "deleted" if self.parts.len() > 1 || !gone.is_empty() => Part::go(&self.parts),
             "deleted" if self.branch.is_empty() => "Its folder goes.".into(),
             "deleted" if self.commits > 0 => format!("Its folder goes. The branch {} stays: {}.", self.branch, commits(self.commits)),
             "deleted" => "Its folder and its branch go.".into(),
@@ -266,7 +285,12 @@ impl Plan {
             "shared" => "The folder stays: another workspace uses it.".into(),
             _ => "The folder and everything in it stay where they are.".into(),
         }));
-        if self.parts.len() > 1 {
+        match gone {
+            [] => {}
+            [one] => lines.push((Tone::Plain, format!("{} folder is gone already: nothing of it is deleted.", whose(one)))),
+            many => lines.push((Tone::Plain, format!("The folders of {} are gone already: nothing of them is deleted.", those(many)))),
+        }
+        if self.parts.len() > 1 || !gone.is_empty() {
             lines.extend(Part::stashed(&self.parts).map(|words| (Tone::Plain, words)));
         } else if self.uncommitted > 0 {
             lines.push((Tone::Plain, format!("{} in Git’s stash.", if self.uncommitted == 1 { "1 uncommitted file is kept".into() } else { format!("{} uncommitted files are kept", self.uncommitted) })));
@@ -596,7 +620,8 @@ impl Viewer {
         let lines = match &answer {
             Ok(plan) => {
                 let working = self.bar.as_ref().map(|bar| bar.working_in(&id)).unwrap_or_default();
-                let mut lines = plan.lines(&working, self.unsaved_in(&route, &folders, |row| row == id));
+                let gone = self.bar.as_ref().and_then(|bar| bar.projects.find(&id)).map(|ws| plan.gone(&ws.repositories)).unwrap_or_default();
+                let mut lines = plan.lines(&working, self.unsaved_in(&route, &folders, |row| row == id), &gone);
                 if let (Some(Asked { matter: Matter::Delete(deletion), .. }), Some(bar)) = (&self.confirmation, &self.bar) {
                     lines.extend(unsent_words(bar, &self.unsent_of(deletion), Some("goes to the project’s drafts")));
                 }
@@ -634,7 +659,7 @@ mod tests {
     fn what_is_lost_comes_first_and_what_is_kept_is_named() {
         let plan = Plan::read(ANSWER).unwrap();
         assert_eq!((&plan.terminals[..], plan.commits, plan.lost.len()), (&[1, 4][..], 2, 5));
-        let lines = plan.lines(&["Codex".into()], 1);
+        let lines = plan.lines(&["Codex".into()], 1, &[]);
         let says: Vec<_> = lines.iter().map(|(tone, text)| (*tone, text.as_str())).collect();
         assert_eq!(says, [
             (Tone::Lost, "Lost for good, as Git ignores them: .env, a, b, c and 8 more."),
@@ -645,9 +670,9 @@ mod tests {
             (Tone::Plain, "Its 2 tabs close."),
         ]);
         let clean = Plan { fate: "deleted".into(), branch: "ms/idle".into(), terminals: vec![1], ..Plan::default() };
-        assert_eq!(clean.lines(&[], 0), [(Tone::Plain, "Its folder and its branch go.".into()), (Tone::Plain, "Its tab closes.".into())]);
+        assert_eq!(clean.lines(&[], 0, &[]), [(Tone::Plain, "Its folder and its branch go.".into()), (Tone::Plain, "Its tab closes.".into())]);
         let own = Plan { fate: "kept".into(), ..Plan::default() };
-        assert_eq!(own.lines(&[], 0), [(Tone::Plain, "The folder and everything in it stay where they are.".into())]);
+        assert_eq!(own.lines(&[], 0, &[]), [(Tone::Plain, "The folder and everything in it stay where they are.".into())]);
     }
 
     /// Of a piece of work in several repositories each line names those it is
@@ -655,7 +680,7 @@ mod tests {
     #[test]
     fn of_several_repositories_it_is_said_what_each_loses_and_keeps() {
         let told = Plan::read(projects::told::works("deletion")).unwrap();
-        let says = |plan: &Plan| plan.lines(&[], 0).into_iter().map(|(_, text)| text).collect::<Vec<_>>();
+        let says = |plan: &Plan| plan.lines(&[], 0, &[]).into_iter().map(|(_, text)| text).collect::<Vec<_>>();
         assert_eq!(says(&told), [
             "Lost for good, as Git ignores them: server/.env.local.",
             "Lost for good, made or changed beside the repositories: notes.md.",
@@ -663,7 +688,7 @@ mod tests {
             "1 uncommitted file of server is kept in Git’s stash.",
             "Its tab closes.",
         ]);
-        let part = |name: &str, commits: u32, uncommitted: u32, lost: &[&str], more: u32| Part { name: name.into(), branch: "ms/fix".into(), commits, uncommitted, lost: lost.iter().map(|name| (*name).to_owned()).collect(), more };
+        let part = |name: &str, commits: u32, uncommitted: u32, lost: &[&str], more: u32| Part { id: name.into(), name: name.into(), branch: "ms/fix".into(), commits, uncommitted, lost: lost.iter().map(|name| (*name).to_owned()).collect(), more };
         let plan = |parts: Vec<Part>| Plan { fate: "deleted".into(), branch: "ms/fix".into(), parts, ..Plan::default() };
         // Each repository has a word before any has a second.
         let all = plan(vec![part("web", 0, 1, &["a", "b", "c", "d", "e"], 2), part("server", 2, 3, &[".env.local"], 0), part("docs", 0, 0, &[], 0)]);
@@ -689,12 +714,34 @@ mod tests {
         assert_eq!(Part::go(&two), "The folders of web and server go.");
     }
 
+    /// Nothing is deleted of one whose folder was taken away before: the
+    /// others go by their names then, also where there is one left.
+    #[test]
+    fn a_repository_whose_folder_is_gone_is_named_as_one_that_nothing_is_deleted_of() {
+        let one = |name: &str| projects::Repository { id: name.into(), name: name.into(), ..projects::Repository::default() };
+        let part = |name: &str, commits: u32, uncommitted: u32| Part { id: name.into(), name: name.into(), branch: "ms/fix".into(), commits, uncommitted, ..Part::default() };
+        let plan = |parts: Vec<Part>| Plan { fate: "deleted".into(), branch: "ms/fix".into(), uncommitted: parts.iter().map(|part| part.uncommitted).sum(), parts, ..Plan::default() };
+        let says = |plan: &Plan, all: &[&str]| {
+            let gone = plan.gone(&all.iter().map(|name| one(name)).collect::<Vec<_>>());
+            plan.lines(&[], 0, &gone).into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&plan(vec![part("web", 0, 0)]), &["web", "server"]), ["The folder and the branch of web go.", "server’s folder is gone already: nothing of it is deleted."]);
+        assert_eq!(says(&plan(vec![part("web", 2, 1)]), &["server", "web", "docs"]), [
+            "The folder of web goes. Its branch ms/fix stays: 2 commits are nowhere else.",
+            "The folders of server and docs are gone already: nothing of them is deleted.",
+            "1 uncommitted file of web is kept in Git’s stash.",
+        ]);
+        assert_eq!(says(&plan(vec![part("web", 0, 0), part("server", 0, 0)]), &["web", "server", "docs"])[1], "docs’ folder is gone already: nothing of it is deleted.");
+        // All are there: not a word more.
+        assert_eq!(says(&plan(vec![part("web", 0, 0), part("server", 0, 0)]), &["web", "server"]), ["The folders and branches of web and server go."]);
+    }
+
     /// One repository alone in a folder of its own is no more than that; what
     /// lies beside it there is named all the same.
     #[test]
     fn one_repository_with_files_beside_it_says_what_is_lost_of_both() {
         let body = r#"{"version":1,"key":"ab","workspace":"7f","name":"Idle","folder":"deleted","terminals":[],"uncommitted":0,"branch":"ms/idle","commits":0,"lost":["api/.env","notes.md","plan.md"],"more":0,"repositories":[{"id":"7f","name":"api","folder":"/w/idle/api","uncommitted":0,"branch":"ms/idle","commits":0,"lost":[".env"],"more":0}],"loose":["notes.md","plan.md"]}"#;
-        let says: Vec<_> = Plan::read(body).unwrap().lines(&[], 0).into_iter().map(|(_, text)| text).collect();
+        let says: Vec<_> = Plan::read(body).unwrap().lines(&[], 0, &[]).into_iter().map(|(_, text)| text).collect();
         assert_eq!(says, ["Lost for good, as Git ignores them: .env.", "Lost for good, made or changed beside the repository: notes.md, plan.md.", "Its folder and its branch go."]);
     }
 
