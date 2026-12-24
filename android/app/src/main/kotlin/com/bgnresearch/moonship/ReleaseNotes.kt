@@ -63,6 +63,12 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
         }
         CopyText(t(R.string.release_offline_hint), Modifier.padding(horizontal = 5.dp))
         Group {
+            Detail(t(R.string.release_scroll), Modifier.testTag("release-scroll"),
+                subtitle = t(R.string.release_scroll_hint), icon = icon(G.SquareTerminal))
+            Rule(inset)
+            Detail(t(R.string.release_quote), Modifier.testTag("release-quote"),
+                subtitle = t(R.string.release_quote_hint), icon = icon(G.MessagesSquare))
+            Rule(inset)
             Detail(t(R.string.release_list), Modifier.testTag("release-list"),
                 subtitle = t(R.string.release_list_hint), icon = icon(G.Folders))
             Rule(inset)

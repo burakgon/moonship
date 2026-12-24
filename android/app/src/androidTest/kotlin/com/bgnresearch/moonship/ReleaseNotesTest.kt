@@ -32,7 +32,7 @@ internal class ReleaseNotesTest : EmulatorClient() {
         ui.onNodeWithTag("release-version").assertIsDisplayed()
             .assertTextContains("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", substring = true)
         capture("release")
-        for (name in listOf("list", "start", "ship", "preview", "host")) {
+        for (name in listOf("scroll", "quote", "list", "start", "ship", "preview", "host")) {
             ui.onNodeWithTag("release-$name").performScrollTo().assertIsDisplayed()
         }
         ui.onNodeWithTag("previous-release").performScrollTo().assertIsDisplayed()

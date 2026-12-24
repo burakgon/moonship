@@ -24,6 +24,10 @@
     <string name="release_input_hint">Terminal açılırken giriş duraklar. Enter’a erken basmak önceki komutu veya ajan yanıtını göndermez.</string>
     <string name="release_focus">Seçtiğiniz sekme açık kalır</string>
     <string name="release_focus_hint">Beklerken bir dosyaya veya sohbete geçebilirsiniz. Yeni terminal arka planda açılır.</string>
+    <string name="release_scroll">Metin parmağınızın altında kalır</string>
+    <string name="release_scroll_hint">Terminalde Claude Code ve diğer programlar telefondaki her liste gibi kayar. Eskiden metin bilgisayarı bekliyor, sonra sıçrıyordu.</string>
+    <string name="release_quote">Alıntı içinde tablo</string>
+    <string name="release_quote_hint">Bir ajanın alıntı içine tablo koyduğu sohbeti yeniden okuyabilirsiniz. Eskiden o yanıt görününce uygulama kapanıyordu.</string>
     <string name="release_list">Tek liste</string>
     <string name="release_list_hint">Bütün bilgisayarların bütün çalışma alanları tek listede. Bir işaret, çalışan, sizi bekleyen ya da hata veren ajanı gösterir.</string>
     <string name="release_start">Bir iş başlatın</string>
