@@ -463,7 +463,7 @@ impl Form {
     /// then where the next one goes: on a further line where the row has no
     /// room for it.
     fn flow(&mut self, x: &mut i32, spot: Spot, words: &str, look: Look) -> Rect {
-        if *x > self.x && *x + wide(Style::Entry, words, self.scale) + self.px(24.) > self.x + self.w {
+        if *x > self.x && *x + self.button_wide(words) > self.x + self.w {
             *x = self.x;
             self.y += self.px(CONTROL + 6.);
         }
@@ -539,8 +539,13 @@ impl Form {
         if self.stacked() { (self.x, self.w) } else { (self.x + self.px(self.label), self.w - self.px(self.label)) }
     }
 
+    fn button_wide(&self, words: &str) -> i32 {
+        let (icon, words) = the::signed(words);
+        wide(Style::Entry, words, self.scale) + self.px(if icon.is_some() { 24. + 21. } else { 24. })
+    }
+
     fn button(&mut self, spot: Spot, words: &str, look: Look, x: i32, y: i32) -> Rect {
-        let r = Rect { x, y, width: wide(Style::Entry, words, self.scale) + self.px(24.), height: self.px(CONTROL) };
+        let r = Rect { x, y, width: self.button_wide(words), height: self.px(CONTROL) };
         self.push(Part::Button(spot, words.into(), look), r);
         r
     }
@@ -2770,7 +2775,8 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: boo
         Look::Danger => Kind::Danger,
         Look::Quiet => Kind::Quiet,
     };
-    the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
+    let (icon, words) = the::signed(words);
+    the::button(p, r, words, icon, kind, State::hover(lit).focused(focused), theme);
 }
 
 /// Why a clone failed, as a person reads it: the reason first, what it

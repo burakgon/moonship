@@ -428,6 +428,12 @@ pub fn button_wide(words: &str, icon: bool, scale_: f64) -> i32 {
     (Style::Heading.wide(words) * scale_).ceil() as i32 + px(22.) + if icon { px(21.) } else { 0 }
 }
 
+/// A button's words that begin with a plus: that is drawn as the icon every
+/// other button has.
+pub fn signed(words: &str) -> (Option<Icon>, &str) {
+    words.strip_prefix("+ ").map_or((None, words), |words| (Some(Icon::Plus), words))
+}
+
 /// How wide a button is with its keys after its words ("Save ⌘↩"); as
 /// `button_wide` where it has none.
 pub fn keyed_wide(words: &str, icon: bool, key: &str, scale_: f64) -> i32 {
