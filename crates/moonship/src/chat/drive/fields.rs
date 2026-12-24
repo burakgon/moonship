@@ -1,7 +1,8 @@
 //! Whether words stand unsent in the field of an agent's own program, read off
-//! its screen: what one that goes to sleep would lose. And what the program
-//! says beside it of how it works, where it does not keep that with its
-//! conversation: what it is told as it wakes.
+//! its screen: what one that goes to sleep would lose. Whether an answer runs,
+//! of a program that tells nobody. And what it says beside its field of how it
+//! works, where it does not keep that with its conversation: what it is told
+//! as it wakes.
 //!
 //! Antigravity's as 1.6.4 draws it, OpenCode's as 2.6.7 does. The others' are
 //! read where their chats type.
@@ -25,6 +26,21 @@ pub fn typed(screen: &Screen, agent: Agent) -> Option<bool> {
         Agent::Antigravity => antigravity(screen),
         Agent::OpenCode => opencode(screen),
         Agent::Acp(_) => None,
+    }
+}
+
+/// Whether an answer runs, as far as the screen shows it: of an old program,
+/// or one that something keeps from telling its Status.
+pub fn busy(screen: &Screen, agent: Agent) -> bool {
+    let rows: Vec<String> = (0..screen.size().1 as usize).map(|at| row(screen, at, 0).0.trim().to_owned()).collect();
+    // How it is stopped, which a narrow Terminal breaks over two rows.
+    let stops = |keys: &str| rows.join(" ").contains(keys);
+    // What turns before `Working...`, in a row of its own or in Pi's rule.
+    let turns = || rows.iter().any(|row| row.trim_start_matches(['─', ' ']).starts_with(|sign| ('\u{2801}'..='\u{28ff}').contains(&sign)));
+    match agent {
+        Agent::Claude => stops("esc to interrupt") || prompt::prompt(screen).is_some_and(|prompt| prompt.works),
+        Agent::Antigravity => turns() || antigravity(screen).is_some() && stops("esc to cancel"),
+        Agent::Codex | Agent::Pi | Agent::OpenCode | Agent::Acp(_) => turns() || stops("esc to interrupt"),
     }
 }
 
@@ -136,6 +152,34 @@ mod tests {
             ("agy-asks-120", None),
         ] {
             assert_eq!(super::typed(&kept(name), Agent::Antigravity), typed, "{name}");
+        }
+    }
+
+    /// Each as it draws while an answer runs and once that is over, in a wide
+    /// Terminal and a narrow one: words typed meanwhile take the hint away that
+    /// tells it, in some.
+    #[test]
+    fn an_answer_that_runs_is_read_off_the_screen_of_each_of_them() {
+        for (agent, name) in [(Agent::Claude, "claude"), (Agent::Codex, "codex"), (Agent::Pi, "pi"), (Agent::Antigravity, "agy")] {
+            for (now, typed) in [("works-120", false), ("works-44", false), ("works-typed-44", true)] {
+                let screen = kept(&format!("{name}-{now}"));
+                assert_eq!((busy(&screen, agent), super::typed(&screen, agent)), (true, Some(typed)), "{name}-{now}");
+            }
+        }
+        assert!(busy(&kept("claude-works-typed-120"), Agent::Claude));
+        for (agent, name, typed) in [
+            (Agent::Claude, "claude-worked-120", false),
+            (Agent::Claude, "claude-worked-typed-44", true),
+            (Agent::Codex, "codex-worked-120", false),
+            (Agent::Codex, "codex-worked-typed-44", true),
+            (Agent::Pi, "pi-worked-120", false),
+            (Agent::Pi, "pi-worked-typed-44", true),
+            (Agent::Antigravity, "agy-empty-120", false),
+            (Agent::Antigravity, "agy-typed-44", true),
+            (Agent::Antigravity, "agy-task-120", false),
+        ] {
+            let screen = kept(name);
+            assert_eq!((busy(&screen, agent), super::typed(&screen, agent)), (false, Some(typed)), "{name}");
         }
     }
 

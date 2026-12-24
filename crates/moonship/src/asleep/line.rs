@@ -1,9 +1,10 @@
 //! `moonship sleep` and `moonship wake`, and what a shell asks once an agent
 //! that woke in it has ended.
 use super::{Lost, NO_ROOM, NO_TIME, Told, memory, refusal, why_awake};
+use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::wire::{Reply, Request};
-use crate::{bridge, cli, conversations, projects};
+use crate::{bridge, cli, projects};
 use std::time::{Duration, Instant};
 
 const USE_SLEEP: &str = "use sleep <id>... [--anyway] or sleep --quiet";
@@ -76,7 +77,7 @@ pub fn wake(args: &[&str]) -> Result<(), String> {
 /// has not come back yet, it would reach nobody.
 pub fn awake(id: u32) -> Result<(), String> {
     match cli::ask(&Request::Status) {
-        Ok(Reply::Agents { agents }) => agents.iter().find(|agent| agent.id == id && agent.status == "asleep").map_or(Ok(()), |agent| Err(refusal(conversations::title(&agent.app), id))),
+        Ok(Reply::Agents { agents }) => agents.iter().find(|agent| agent.id == id && agent.status == "asleep").map_or(Ok(()), |agent| Err(refusal(Agent::offered(&agent.app).map_or("The agent", Agent::title), id))),
         _ => Ok(()),
     }
 }

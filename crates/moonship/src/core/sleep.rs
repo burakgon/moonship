@@ -41,6 +41,19 @@ const SECOND_RETURN: Duration = Duration::from_millis(500);
 /// The most of what one said as it ended that is kept as why.
 const WHY: usize = 200;
 
+/// [`SILENCE`], as this Core takes it: in a build for tests
+/// `MOONSHIP_WAKE_SILENCE_MS` gives it, so that a test need not wait a minute;
+/// a release build has nothing that reads it.
+#[cfg(debug_assertions)]
+fn silence() -> Duration {
+    std::env::var("MOONSHIP_WAKE_SILENCE_MS").ok().and_then(|ms| ms.parse().ok()).map_or(SILENCE, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+fn silence() -> Duration {
+    SILENCE
+}
+
 /// The agents that open a conversation again and can be put to sleep.
 const SLEEP: [Agent; 5] = [Agent::Claude, Agent::Codex, Agent::OpenCode, Agent::Pi, Agent::Antigravity];
 
@@ -275,7 +288,15 @@ impl Core {
             .with("path", path.to_string_lossy().into_owned())
             .with("reports", t.screen.records_version())
             .with("keys", t.rest.typed)
+            .with("tells", self.tells(id))
+            .with("drawn", t.received)
             .text())
+    }
+
+    /// Whether the agent in Terminal `id` tells its Status. Of one that does
+    /// not, nobody knows but by its screen whether it works.
+    fn tells(&self, id: u32) -> bool {
+        !self.layout.gone(id) && self.terminals.get(&id).is_some_and(|t| speaking(t.screen.records()).is_some())
     }
 
     /// Whether the agent in Terminal `id` was typed to a shell, which goes on
@@ -304,7 +325,7 @@ impl Core {
         let same = |name: &str, now: u64| looked.num(name) == Some(now as f64);
         // A message on its way into its field, paste first and Return after,
         // is neither sent nor lost.
-        let quiet = !self.gates.contains_key(&id) && same("reports", t.screen.records_version()) && same("keys", t.rest.typed);
+        let quiet = !self.gates.contains_key(&id) && same("reports", t.screen.records_version()) && same("keys", t.rest.typed) && (self.tells(id) || same("drawn", t.received));
         if !quiet || !same("pid", way.pid as u64) || !same("started", way.started) || looked.str("session") != Some(&way.session) {
             return Err(asleep::BEGAN.into());
         }
@@ -375,8 +396,8 @@ impl Core {
         match t.rest.sleeper.as_deref().map(|sleeper| sleeper.state.clone()) {
             None => {}
             Some(State::Started | State::Drawn) if over.is_some() => self.woke_and_ended(id),
-            Some(State::Started) if since >= SILENCE => self.did_not_wake(id, asleep::SILENT.into()),
-            Some(State::Started) => self.look_again(id, SILENCE - since),
+            Some(State::Started) if since >= silence() => self.did_not_wake(id, asleep::SILENT.into()),
+            Some(State::Started) => self.look_again(id, silence() - since),
             Some(State::Drawn) => {
                 self.find_untold(id);
                 // Not all tell: what those show is looked for.
@@ -385,7 +406,7 @@ impl Core {
                 }
                 self.wake_next();
             }
-            Some(State::Called) if since >= SILENCE && self.end_programs(id) => self.did_not_wake(id, asleep::SILENT.into()),
+            Some(State::Called) if since >= silence() && self.end_programs(id) => self.did_not_wake(id, asleep::SILENT.into()),
             Some(State::Asleep | State::Called | State::NotWoken(_)) => {
                 if self.end_programs(id) {
                     self.look_again(id, LOOK_AGAIN);
@@ -559,7 +580,7 @@ impl Core {
         let (cell, screen) = (t.screen.cell_pixels().filter(|_| self.keeper_link >= 2), checkpoint(&t.screen, t.last_checkpoint as usize));
         self.send_keeper_screen(id, screen, |screen| ToKeeper::Resize { id, cols: size.0, rows: size.1, upto: 0, screen, cell });
         self.sleeper_is(id, State::Started);
-        self.look_again(id, SILENCE);
+        self.look_again(id, silence());
         Ok(())
     }
 

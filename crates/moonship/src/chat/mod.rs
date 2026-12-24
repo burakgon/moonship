@@ -1024,11 +1024,21 @@ pub fn unsent_there(terminal: u32, agent: Option<crate::agents::Agent>) -> bool 
     }
 }
 
-/// What `screen` tells of the field of `agent`'s own program: whether words
-/// stand there unsent, as far as anybody can tell, and the words that have it
-/// work as it does now.
-pub fn field_there(screen: &vt::Screen, agent: crate::agents::Agent) -> (Option<bool>, Vec<String>) {
-    (drive::fields::typed(screen, agent), drive::fields::works(screen, agent))
+/// What the screen of an agent's own program tells of it.
+#[derive(Default)]
+pub struct There {
+    /// Whether words stand in its field unsent; none where nobody can tell.
+    pub typed: Option<bool>,
+    /// An answer runs.
+    pub busy: bool,
+    /// The words that have it work as it does now.
+    pub works: Vec<String>,
+}
+
+/// The same of `agent`, whose `screen` this is.
+pub fn field_there(screen: &vt::Screen, agent: crate::agents::Agent) -> There {
+    use drive::fields;
+    There { typed: fields::typed(screen, agent), busy: fields::busy(screen, agent), works: fields::works(screen, agent) }
 }
 
 /// The record of `session` of the Claude Code in process `pid`: there from

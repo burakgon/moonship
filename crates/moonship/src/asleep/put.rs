@@ -3,10 +3,10 @@
 //! the Core puts it to sleep as it was looked at. All of it on the agent's own
 //! computer, and none of it on the Core's loop.
 use super::given::given;
-use super::{BEGAN, Lost, NO_TIME, NO_WAY_BACK, NOT_ONE, Told, passes};
+use super::{BEGAN, Lost, NO_TIME, NO_WAY_BACK, NOT_ONE, Told, WORKING, passes};
 use crate::agents::Agent;
 use crate::bridge::preview::shown_name;
-use crate::chat::{self, js::J};
+use crate::chat::{self, There, js::J};
 use crate::core::SHELLS;
 use crate::profiles::{self, Through};
 use crate::sys::{self, Pid, Process, Stream};
@@ -34,6 +34,9 @@ const WITH_IT: u64 = 10_000_000;
 /// What Claude Code runs for a moment, as the command that draws a line of its
 /// screen, is over by then, and is none that it left running.
 const PASSING: Duration = Duration::from_millis(600);
+/// For how long nothing is drawn by one at rest that tells no Status: at work
+/// something turns on its screen, or at least counts the seconds.
+const STILL: Duration = Duration::from_millis(1200);
 
 /// What the server that every Codex shares runs for one of them.
 struct Served {
@@ -155,10 +158,14 @@ impl Looked {
     /// Puts it to sleep, unless it would lose something but `knowing`. An
     /// error is why it stays awake.
     fn sleep(self, core: &mut UnixStream, knowing: &[&str]) -> Result<Came, String> {
+        let began = Instant::now();
         let all = Processes::now();
         let its = all.of_terminal(self.top, self.pid);
-        let screen = crate::screen_of(&self.terminal.to_string()).ok();
-        let (typed, mut works) = screen.map_or((None, Vec::new()), |screen| chat::field_there(&screen, self.agent));
+        let There { typed, busy, mut works } = crate::screen_of(&self.terminal.to_string()).map(|screen| chat::field_there(&screen, self.agent)).unwrap_or_default();
+        let tells = self.told.flag("tells");
+        if busy && !tells {
+            return Err(WORKING.into());
+        }
         let record = (self.agent == Agent::Claude).then(|| chat::record_there(self.pid, self.text("session"))).flatten();
         let (effort, goes_on) = record.map_or((None, false), |record| chat::at_rest(&record, self.started));
         if works.is_empty() {
@@ -182,6 +189,10 @@ impl Looked {
             return Ok(Came::Asks(lost));
         }
 
+        // The Core takes it only if nothing was drawn since.
+        if !tells {
+            std::thread::sleep(STILL.saturating_sub(began.elapsed()));
+        }
         let path = PathBuf::from(self.text("path"));
         // It sleeps all the same where that fails, and its chat says so.
         if self.told.flag("followed")
@@ -203,6 +214,7 @@ impl Looked {
             .with("session", self.text("session"))
             .with("reports", self.told.num("reports").unwrap_or_default())
             .with("keys", self.told.num("keys").unwrap_or_default())
+            .with("drawn", self.told.num("drawn").unwrap_or_default())
             .with("words", words.again.iter().map(J::from).collect::<Vec<_>>())
             .with("home", home.iter().map(|(name, value)| pair(J::from(*name), value.as_ref().map_or(J::Null, J::from))).collect::<Vec<_>>())
             .with("programs", programs.iter().filter_map(|pid| Some(pair(J::from(f64::from(*pid)), J::from(all.0.get(pid)?.0.started)))).collect::<Vec<_>>())

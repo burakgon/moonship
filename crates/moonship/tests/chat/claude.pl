@@ -487,6 +487,12 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $draw->();
     };
     $SIG{TERM} = sub { print "\e[r"; $unrecord->(); exit 0 };
+    # `leaves-late` in its home: how many seconds it takes to end as its
+    # Terminal is gone.
+    $SIG{HUP} = sub {
+        if (open my $late, '<', "$ENV{HOME}/leaves-late") { select undef, undef, undef, <$late> }
+        logged('left', $$); $unrecord->(); exit 0;
+    };
     # Its Terminal got another size: it draws all anew.
     local $SIG{WINCH} = sub {
         local ($!, $?);
@@ -688,7 +694,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         ($typed, $pasted, @pictures) = ('', undef);
         $draw->();
         utf8::decode($line);
-        next if $line eq '';
+        if ($line eq '') { logged('empty'); next }
         # Done a while later, as by someone else meanwhile. Another size of
         # the Terminal ends a sleep.
         if ($line =~ s/^in (\d+) //) { my $then = time + $1; sleep 1 while time < $then }
@@ -804,6 +810,24 @@ unless (grep { $_ eq '-p' } @ARGV) {
                 require POSIX; POSIX::_exit(0);
             }
             $say->('another'); next;
+        }
+        # Works, or rests again, and tells nobody, as one of before it told
+        # its Status.
+        if ($line =~ /^(works|rests) untold$/) { $working = $1 eq 'works'; $draw->(); $say->($line); next }
+        # Draws for so many seconds, as something that turns or counts them.
+        if ($line =~ /^moves for (\d+)$/) { for my $n (1 .. $1 * 10) { $say->("moves $n"); select undef, undef, undef, 0.1 } next }
+        # Starts a command: `apart`, in a session of its own, as one it leaves
+        # in the background; else in its own, as an MCP server.
+        if ($line =~ /^runs( apart)? (.+)$/) {
+            my ($apart, $command) = ($1, $2);
+            my $child = fork() // die "fork: $!";
+            if (!$child) {
+                require POSIX;
+                POSIX::setsid() if $apart;
+                open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>', '/dev/null';
+                exec '/bin/sh', '-c', $command;
+            }
+            logged('runs', $child); $say->('it runs'); next;
         }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line eq 'light') { $quiet = $hint = "\e[38;2;98;114;164m"; $draw->(); $say->('minded'); next }
