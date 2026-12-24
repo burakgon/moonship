@@ -71,8 +71,24 @@ ring while it works, amber when it waits for you, a green check when it is
 done and unread, red when it failed. A Helper an agent opened hangs under
 it. The search field finds workspaces, tabs, open files, conversations and
 computers. Swipe a row right for Done, left for Snooze or Archive. A long
-press also offers Pin to Top, Rename Workspace…, New Tab, New Workspace from
-Here… and Delete…, or for a project's own row Remove from Moonship….
+press also offers Pin to Top, Rename Workspace…, Put to Sleep, New Tab, New
+Workspace from Here… and Delete…, or for a project's own row Remove from
+Moonship….
+
+An agent that is done holds its memory for as long as its tab is open. **Put
+to Sleep**, under a long press of its row or in the **…** of its session, ends
+its program and keeps the rest: its tab, its last screen, which stands dimmed,
+and its conversation. Its row has a moon, and “Asleep” with what it last said.
+Neither a look nor a tap wakes it. **Wake**, Return in its terminal or a
+message in its chat brings it back in the same conversation, where it was.
+Where it does not wake its row says why, and your message stays in the chat to
+be sent again. Moonship asks first only where something would be lost: words
+you typed and did not send, a command it left running, or a loop. In a
+workspace's menu Put to Sleep is for the agents there, and **Put Quiet Agents
+to Sleep** in a computer's for every quiet one but the one in front; those
+that would lose something stay awake. An agent asleep sleeps on when the
+computer starts anew. **Snooze** is something else: the row goes for a while,
+and its agent works on. **Bring Back Now** brings that row back.
 
 ## Answer an agent
 
@@ -101,9 +117,10 @@ letters on, **Said in conversations** stands under the titles, with each line
 that has the words, who said it and where. The computer does the searching.
 
 **…** holds Changes, Files, Pull Request and Find, then Browser, Screens and
-Full Screen, or a chat's Actions and About, then Rename Tab… and Close Tab.
-Closing asks only when something would be lost: a program at work, its
-helpers, which close with it unless you keep them, or words you did not send.
+Full Screen, or a chat's Actions and About, then Rename Tab…, Put to Sleep and
+Close Tab. Closing asks only when something would be lost: a program at work,
+its helpers, which close with it unless you keep them, or words you did not
+send.
 **Undo** then stands for a few seconds, over the list too. Going on to
 something else, or to another app, closes the tab at once; when the
 connection is lost first, the phone says that it was not closed.
