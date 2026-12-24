@@ -2049,12 +2049,22 @@ impl App {
     #[track_caller]
     fn menu_from(&mut self, button: &str) -> Vec<String> {
         see(self, &format!("\n{button} "));
-        let pressed = self.place_of(button);
+        let mut pressed = self.place_of(button);
         self.click(button);
+        let mut at_last = std::time::Instant::now();
         until(|| {
             let place = self.place_of(button);
             let scene = self.scene();
-            let Some(line) = scene.lines().find_map(|line| line.strip_prefix("menu-from ")) else { return false };
+            let Some(line) = scene.lines().find_map(|line| line.strip_prefix("menu-from ")) else {
+                // Pressed before it was drawn there, as beside a panel that
+                // opens on a busy computer.
+                if at_last.elapsed() > std::time::Duration::from_secs(3) {
+                    pressed = place;
+                    self.click(button);
+                    at_last = std::time::Instant::now();
+                }
+                return false;
+            };
             let from: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).collect();
             // A name measured since may have moved it by a pixel.
             let at = |place: &[i32; 4]| from.len() == 4 && place.iter().zip(&from).all(|(a, b)| (a - b).abs() <= 3);
