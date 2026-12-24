@@ -126,12 +126,14 @@ import XCTest
     }
 
     /// So does a row of Notifications, to its tab, and where that was closed
-    /// since to the one its work was left at.
+    /// since to the one its work was left at; that of a pull request to its page.
     func testARowOfNotificationsLeadsThereTooAndItsComputerIsReached() async throws {
         let stage = try await stage()
         defer { stage.close() }
         let news = #"""
             {"version":1,"unread":0,"revision":1,"notifications":[
+            {"number":3,"kind":"checks","title":"Checks failed","at":3,"read":true,"workspace":"orbit",
+            "link":"https://github.com/a/b/pull/7"},
             {"number":2,"kind":"done","title":"Codex finished","at":2,"read":true,"terminal":9,"workspace":"shop"},
             {"number":1,"kind":"done","title":"Claude Code finished","at":1,"read":true,"terminal":3,"workspace":"orbit"}]}
             """#
@@ -139,12 +141,13 @@ import XCTest
         inbox.take(try JSONDecoder().decode(ListNotices.self, from: Data(news.utf8)), asked: inbox.ask())
         stage.show(InboxPage())
 
-        for (row, tab) in [("tab-3", TerminalID(3)), ("tab-9", 1)] {
+        for (row, tab) in [("tab-3", TerminalID(3)), ("tab-9", 1), ("pull-https://github.com/a/b/pull/7", 3)] {
             stage.host.disconnect()
             stage.fleet.panel = nil
             try await stage.press("inbox-row-" + row)
             XCTAssertEqual(stage.host.selected, tab, row)
             XCTAssertNotEqual(stage.host.state, .idle, row)
         }
+        XCTAssertEqual(stage.fleet.openPages.map(\.page), [.pull])
     }
 }

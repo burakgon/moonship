@@ -838,6 +838,7 @@ struct InboxPage: View {
         case .pull(let word, let page):
             if let workspace = host.projects.row(of: word), let tab = host.projects.preferred(in: workspace) {
                 fleet.open(.pull, of: tab, on: host)
+                if !host.online { fleet.reconnect(host) }
             } else if let page {
                 openURL(page)
             } else {
