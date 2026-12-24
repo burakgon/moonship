@@ -239,6 +239,10 @@ internal fun PathName(path: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** How many lines came and went, in one word of one colour: "+17 −3", and "+17" where none went. Nothing where neither did. */
+internal fun lineWords(added: Int, removed: Int): String? =
+    listOfNotNull("+$added".takeIf { added > 0 }, "−$removed".takeIf { removed > 0 }).joinToString(" ").ifEmpty { null }
+
 /** How many lines came and went: "+17 −3". A new empty file and a name alone bring none. */
 @Composable
 internal fun LineCounts(added: Int, removed: Int, modifier: Modifier = Modifier) {

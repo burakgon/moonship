@@ -12,6 +12,14 @@ class ChangesChoiceTest {
     private fun marks(choice: Choice) = choice.files.map { it.second }
     private fun taken(choice: Choice) = choice.taken.map { it.path }
 
+    /** On an approval's card and in a session's menu, as in Changes. */
+    @Test fun changedLinesAreSaidWhereThereAreAny() {
+        assertEquals("+3 −1", lineWords(3, 1))
+        assertEquals("+3", lineWords(3, 0))
+        assertEquals("−1", lineWords(0, 1))
+        assertEquals(null, lineWords(0, 0))
+    }
+
     @Test fun whereNothingIsStagedTheCommitTakesEveryFile() {
         val all = Choice.of(listOf(file("a.rs"), file("b.rs", code = 'A'), file("c.rs", code = 'U')))
         assertTrue(all.all && all.whole)

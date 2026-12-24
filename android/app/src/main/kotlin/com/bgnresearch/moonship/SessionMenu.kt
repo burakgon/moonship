@@ -114,7 +114,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
 @Composable
 private fun changedWords(conflicts: Int, files: Int, added: Int, removed: Int): String? = when {
     conflicts > 0 -> t(R.string.git_conflicts_mark, conflicts)
-    added > 0 || removed > 0 -> "+$added −$removed"
+    added > 0 || removed > 0 -> lineWords(added, removed)
     files > 0 -> pluralStringResource(R.plurals.file_count, files, files)
     else -> null
 }

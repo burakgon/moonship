@@ -176,7 +176,7 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     AskPlane(Status.Question, head, modifier, if (folded) "card-folded" else "allow-${card.id}",
         trailing = when {
             steps > 0 -> pluralStringResource(R.plurals.card_steps, steps, steps)
-            asked.change -> "+${asked.added} −${asked.removed}"
+            asked.change -> lineWords(asked.added, asked.removed)
             else -> null
         }, folded = folded, unfold = unfold, spoken = if (head == title && asked.folder == null) t(R.string.card_asks_what, agent, title) else null, scrolls = false, answers = {
             Refused(asks.notTaken[card.id], card.id)
