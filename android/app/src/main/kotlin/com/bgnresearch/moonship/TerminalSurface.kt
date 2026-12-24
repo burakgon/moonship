@@ -80,6 +80,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         private set
 
     override fun onSize(size: TerminalSize) = session.onSize(size)
+    override fun onTouched() = session.touched()
     /** A second key can come before the question or the field is there that the first one opened: a quick Return after pasted lines would run
      * them. A question has it for itself; in a field it is a letter of the field's, or nothing. */
     override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
@@ -102,7 +103,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
     override fun onActivate() {
         if (host.sessions[id] !== session || session.closing) return
         val chosen = session.active
-        if (!chosen) host.select(id)
+        if (chosen) session.touched() else host.select(id)
         if (session.field != null) {
             // Over an open field a press on the work puts that field's keyboard away, or brings it back. One that chose the pane did just that.
             val view = session.view?.takeIf { chosen } ?: return

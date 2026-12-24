@@ -122,6 +122,8 @@ object TerminalMouse {
 /** All callbacks run on the main thread. A write is consumed immediately or rejected. */
 interface TerminalCallbacks {
     fun onSize(size: TerminalSize) {}
+    /** A tap was given, a drag has begun or a wheel was turned. The answer can be a [TerminalView.screen] in another size. */
+    fun onTouched() {}
     fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean = false
     fun onInputRejected() {}
     fun onActivate() {}

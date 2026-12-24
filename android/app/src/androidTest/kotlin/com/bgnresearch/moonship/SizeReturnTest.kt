@@ -3,23 +3,29 @@ package com.bgnresearch.moonship
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.Lifecycle
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.GridSize
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.terminal.TerminalKey
 import com.bgnresearch.moonship.terminal.TerminalSize
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 
-/** A Terminal has the size of this phone as soon as its person comes back to it, whoever had it meanwhile, and the others have it in
+/** A Terminal has the size of this phone as soon as its person comes back to it or touches it, whoever had it meanwhile, and the others have it in
  * theirs again as that person goes. The other here is a second viewer as wide as a window. Run with the sample work, `sample twob`; what is said of
  * a chat wants a Claude Code that answers beside it, `claude=chat`. */
 internal class SizeReturnTest : ShellTour() {
@@ -160,6 +166,46 @@ internal class SizeReturnTest : ShellTour() {
             folded()
             has("again as before")
         }
+    }
+
+    @Test fun whoTouchesItHasItWhereAnotherTookIt() {
+        begun("for i in $(seq 1 60); do echo row \$i; done")
+        val middle = ui.runOnUiThread { checkNotNull(owner.view).let { view -> IntArray(2).also(view::getLocationOnScreen).let { Offset(it[0] + view.width / 2f, it[1] + view.height / 2f) } } }
+        fun touched(what: String, touch: () -> Unit) {
+            shown()
+            taken()
+            waitFor("another's size here") { live() == "150x45" }
+            touch()
+            has(what)
+        }
+        fun glass(vararg events: Triple<Int, Offset, Long>) {
+            val now = SystemClock.uptimeMillis()
+            for ((action, at, wait) in events) {
+                val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, at.x, at.y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+                instrumentation.uiAutomation.injectInputEvent(event, true)
+                event.recycle()
+                Thread.sleep(wait)
+            }
+        }
+        hide()
+        // The tap does what it does: here it brings the keyboard.
+        touched("a tap") { touch(middle) }
+        waitFor("its keyboard") { owner.keyboard }
+        ui.waitUntil(6_000) { ime() > 0 }
+        hide()
+        val step = Offset(0f, dp(24f))
+        touched("a drag") { glass(Triple(MotionEvent.ACTION_DOWN, middle, 30), Triple(MotionEvent.ACTION_MOVE, middle + step, 30), Triple(MotionEvent.ACTION_MOVE, middle + step * 2f, 400), Triple(MotionEvent.ACTION_UP, middle + step * 2f, 60)) }
+        touched("a key") { tap("strip-mod-${TerminalKey.CTRL}") }
+        main { owner.modifiers = 0; owner.locked = 0 }
+        // Whoever marks words there keeps them: nothing is taken from under them.
+        taken()
+        waitFor("another's size here") { live() == "150x45" }
+        val word = ui.runOnUiThread { checkNotNull(owner.view).let { view -> IntArray(2).also(view::getLocationOnScreen).let { Offset(it[0] + dp(6f), it[1] + view.height / 4f) } } }
+        glass(Triple(MotionEvent.ACTION_DOWN, word, 900), Triple(MotionEvent.ACTION_UP, word, 700))
+        assertNotNull("marked", ui.runOnUiThread { owner.selection })
+        assertEquals("150x45", there)
+        main { owner.view?.clearSelection() }
+        touched("typed in") { type(owner, "x") }
     }
 
     @Test fun aLineThatComesBackKeepsWhatWasThisPhonesAndTakesNothingFromAnother() {

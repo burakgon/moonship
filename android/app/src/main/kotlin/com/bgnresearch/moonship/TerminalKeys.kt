@@ -111,6 +111,7 @@ internal class PressTarget(val state: WorkspaceState, val session: Session, val 
     fun activate(item: BarKey, repeated: Boolean = false): Boolean {
         val terminal = session.view ?: return false
         if (!enabled) return false
+        session.touched()
         // Of the keys Return alone speaks to one that sleeps: none is held down for it either.
         if (session.asleep && item.tool == null && item.code != TerminalKey.ENTER) {
             if (!repeated) {

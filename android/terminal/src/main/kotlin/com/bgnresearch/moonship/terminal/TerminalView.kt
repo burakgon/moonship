@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
@@ -25,6 +26,7 @@ import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
@@ -1014,9 +1016,37 @@ class TerminalView @JvmOverloads constructor(
     internal fun wakeScroll() = touch.wake()
     // TerminalTouch routes an unconsumed tap to tap(), which calls performClick().
     @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean = isEnabled && touch.onTouch(event)
-    override fun onGenericMotionEvent(event: MotionEvent): Boolean =
-        isEnabled && touch.onGenericMotion(event) || super.onGenericMotionEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled) return false
+        val taken = touch.onTouch(event)
+        tellOfTouch(event)
+        return taken
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        val taken = isEnabled && touch.onGenericMotion(event)
+        if (isEnabled && event.actionMasked == MotionEvent.ACTION_SCROLL) callbacks.onTouched()
+        return taken || super.onGenericMotionEvent(event)
+    }
+
+    /** Where a finger came down, until the app was told of it. */
+    private var press: PointF? = null
+
+    /** A tap is told once it has done its work here, a drag as it begins. A screen in another size ends what the finger does, and takes what is
+     * marked with it: while something is marked nothing is told. */
+    private fun tellOfTouch(event: MotionEvent) {
+        val from = press
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> press = PointF(event.x, event.y)
+            MotionEvent.ACTION_CANCEL -> press = null
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (from != null) {
+                val still = hypot(event.x - from.x, event.y - from.y) <= ViewConfiguration.get(context).scaledTouchSlop
+                if (still && event.actionMasked == MotionEvent.ACTION_MOVE) return
+                press = null
+                if (selection == null) callbacks.onTouched()
+            }
+        }
+    }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
