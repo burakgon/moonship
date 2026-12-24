@@ -715,7 +715,9 @@ fn another_computers_list_is_kept_there() {
     see(&mut app, "\nmcp-field command ");
     write(&mut app, "command", "/opt/tools/memory-server --quiet");
     send_key(&mut app, RETURN, 0);
-    see(&mut app, "\nmcp-saved ");
+    // Its mark stands for two seconds, and may be gone before it is looked
+    // for: what counts is what that computer keeps.
+    until(|| app.scene().contains("\nmcp-saved ") || kept(&pair.there).contains("--quiet"));
     let there = kept(&pair.there);
     assert!(there.contains("--quiet"), "{there}");
     assert!(pair.here.ok(&["mcp", "list"]).starts_with("No MCP servers yet."));
