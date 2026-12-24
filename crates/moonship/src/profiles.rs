@@ -1411,9 +1411,10 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         // whether who asks may change it, by the table beside `who`, which
         // refused a program before this. The list itself is answered beside
         // the Core (`mcp_list::asked`): agents' own files are read for it, and
-        // a try takes seconds.
+        // a try takes seconds. The far end of a connection from before an
+        // update alone hands a word of it on.
         ["mcp-access" | "mcp-place"] => return Ok(crate::mcp_list::path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default()),
-        ["mcp", ..] => return Err("Ask for the MCP servers with `moonship mcp list`.".into()),
+        ["mcp", ..] => return Err("Moonship on that computer was updated while it was connected: reconnect it to see its MCP servers.".into()),
         _ => return Err(UNKNOWN.into()),
     };
     let told = read().json(&installed());

@@ -77,7 +77,9 @@ log in again and open Moonship, it connects those computers again by itself,
 except the ones you disconnected. What runs over there goes on meanwhile.
 
 After an update of Moonship here, its window connects them anew as it starts,
-for a connection goes on with the Moonship it was begun with.
+for a connection goes on with the Moonship it was begun with. Where Moonship on
+the other computer was updated while you were connected, press **Update** beside
+that computer, which then only connects it anew.
 
 **Computers and Phones** in Settings shows what each computer is doing and,
 if it can’t connect, what to do about it. A computer with an older Moonship

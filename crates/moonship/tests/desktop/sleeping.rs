@@ -723,6 +723,24 @@ fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away()
     until(|| state(&mut app).as_deref() == Some("quiet") && !app.scene().contains("\nsleeping-"));
 }
 
+/// Its list says that its agents can sleep, and what answers from there is
+/// still the Moonship before its update.
+#[test]
+fn a_computer_updated_while_it_is_connected_says_to_reconnect_it_and_no_agent_there_ends() {
+    let pair = Pair::through(&Pair::as_of("0.37")[0], "");
+    furnish(&pair.there);
+    let id = agent(&pair.there, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    let row = format!("agent studio.{id}");
+    until_offered(&mut app, &row, "Put to Sleep");
+    app.menu_of(&row);
+    app.choose("Put to Sleep");
+    until(|| !toasts(&mut app).is_empty());
+    assert_eq!(toasts(&mut app), ["Reconnect studio to do this. Moonship there was updated."]);
+    assert!(pair.there.ok(&["read", &id]).contains(NOTHING_TYPED));
+}
+
 /// Asked to go on with a conversation that sleeps, its tab comes in front and
 /// it wakes: nothing starts twice. Found in Search it is gone to, as any tab.
 #[test]

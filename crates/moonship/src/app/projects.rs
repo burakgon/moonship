@@ -420,6 +420,16 @@ pub fn older(computer: &Connection) -> String {
     }
 }
 
+/// The same where a computer's own list says that it knows the command: its
+/// Moonship was updated while it was connected, and the connection still ends
+/// at the one before.
+pub fn behind(computer: &Connection) -> String {
+    match computer.name() {
+        "local" => older(computer),
+        name => format!("Reconnect {name} to do this. Moonship there was updated."),
+    }
+}
+
 /// A Terminal this window opened itself, by the workspace it asked for.
 struct Own {
     workspace: String,

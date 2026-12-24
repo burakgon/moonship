@@ -518,7 +518,8 @@ impl Viewer {
             let _ = std::thread::Builder::new().name("asleep".into()).spawn(move || {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
                 let answer = crate::app::projects::request(&route, &words);
-                let answer = answer.map_err(|reason| if reason == crate::projects::UNKNOWN { crate::app::projects::older(&route) } else { reason });
+                // Nobody is asked whose list does not say how its agents sleep.
+                let answer = answer.map_err(|reason| if reason == crate::projects::UNKNOWN { crate::app::projects::behind(&route) } else { reason });
                 let _ = tx.send((at, answer));
                 drop(tx);
                 waker.wake();
