@@ -302,12 +302,19 @@ impl Bar {
                 _ => Icon::File,
             },
             Tab::Panes(ids) if ids.iter().all(|&id| self.browsers.page(id).is_some()) => Icon::Browser,
-            Tab::Panes(ids) => {
-                let terminals = ids.iter().filter(|&&id| self.browsers.page(id).is_none());
-                let speaks = terminals.max_by_key(|&&id| (self.state(id), self.agent(id).is_some(), std::cmp::Reverse(id)));
-                speaks.map_or(Icon::Prompt, |&id| self.icon(id, theme).0)
-            }
+            Tab::Panes(ids) => self.speaks(ids).map_or(Icon::Prompt, |id| self.icon(id, theme).0),
         }
+    }
+
+    /// Of a tab's Terminals the one that asks most of the user, which speaks
+    /// for the others: of two at rest an agent before a shell, and one that
+    /// is awake before one asleep.
+    fn speaks(&self, ids: &[u32]) -> Option<u32> {
+        let terminals = ids.iter().copied().filter(|&id| self.browsers.page(id).is_none());
+        terminals.max_by_key(|&id| {
+            let state = self.state(id);
+            (state.max(State::Quiet), self.agent(id).is_some(), state, std::cmp::Reverse(id))
+        })
     }
 
     fn tab_title<'a>(&'a self, tab: &Tab) -> Cow<'a, str> {
@@ -446,10 +453,11 @@ impl Bar {
                 let title = self.tab_title(&item.tab);
                 // The profile it runs in, where the title does not say it.
                 let profile = self.profile_title(ids[0]).or_else(|| self.page_profile_name(ids[0])).filter(|profile| !title.contains(profile)).unwrap_or_default();
-                if folder.is_empty() && profile.is_empty() {
+                let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).unwrap_or_default();
+                if folder.is_empty() && profile.is_empty() && asleep.is_empty() {
                     return Some(title);
                 }
-                Some(Cow::Owned([title.as_ref(), profile, &folder].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
+                Some(Cow::Owned([title.as_ref(), profile, &folder, &asleep].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" · ")))
             }
             Tab::File(_) => self.document_tip(x, y).map(Cow::Borrowed),
         }
@@ -497,8 +505,8 @@ impl Bar {
 
     /// Whether an arc turns in the strip or over a Pane.
     pub(super) fn tabs_turn(&self) -> bool {
-        let working = |id: u32| self.state(id) == State::Working;
-        self.tabs.items.iter().any(|item| matches!(&item.tab, Tab::Panes(ids) if ids.iter().any(|&id| working(id))))
+        let turns = |id: u32| matches!(self.state(id), State::Working | State::Waking);
+        self.tabs.items.iter().any(|item| matches!(&item.tab, Tab::Panes(ids) if ids.iter().any(|&id| turns(id))))
     }
 
     /// The icon and name of a tab, in its colors: a page's with the agents
@@ -525,9 +533,7 @@ impl Bar {
             }
             return;
         }
-        // The one that asks most of the user speaks for the others.
-        let terminals = ids.iter().filter(|&&id| self.browsers.page(id).is_none());
-        let Some(&id) = terminals.max_by_key(|&&id| (self.state(id), self.agent(id).is_some(), std::cmp::Reverse(id))) else { return };
+        let Some(id) = self.speaks(ids) else { return };
         let (icon, color) = self.icon(id, theme);
         let mut p = Paint { marks, scale: self.scale };
         p.sized(Rect { x: r.x + p.px(10.), width: p.px(14.), ..r }, icon, 14., color);
@@ -716,6 +722,36 @@ mod tests {
         bar.projects.ready = true;
         bar.look_at(1);
         bar
+    }
+
+    #[test]
+    fn a_tab_of_an_agent_asleep_has_the_moon_and_its_tip_says_since_when() {
+        use crate::asleep::{ASLEEP, WAKING};
+        let mut bar = orbit();
+        let agent = |id: u32, status: &str, sleep: u32| Facts { id, status: status.into(), app: "claude".into(), program: "claude".into(), title: "Fix the login".into(), folder: "/code/orbit".into(), sleep, ..Facts::default() };
+        let theme = Theme::named("dark").unwrap();
+        bar.facts.insert(1, agent(1, "idle", ASLEEP));
+        bar.facts.insert(2, Facts { id: 2, program: "zsh".into(), ..Facts::default() });
+        let now = crate::core::seconds();
+        bar.sidebar.asleep = vec![(1, now)];
+        bar.lay_out((1600, 1000), 1.);
+        let tab = bar.tab_rect(1).unwrap();
+        let tip = |bar: &Bar| bar.tab_tip(f64::from(tab.x + 4), f64::from(tab.y + 4)).unwrap().into_owned();
+        let since = tidy::until_words(now, now);
+        assert_eq!(tip(&bar), format!("Fix the login · /code/orbit · Asleep since {since}"));
+        // Beside a shell the sleeper speaks, beside an agent that is awake
+        // that one does, and one on its way back turns.
+        let icon = |bar: &Bar, ids: &[u32]| bar.tab_icon(&Tab::Panes(ids.to_vec()), &theme);
+        assert_eq!((icon(&bar, &[1]), icon(&bar, &[2, 1]), icon(&bar, &[2])), (Icon::Moon, Icon::Moon, Icon::Prompt));
+        assert_eq!(bar.icon(1, &theme), (Icon::Moon, theme.chrome.secondary));
+        assert!(!bar.tabs_turn());
+        bar.facts.insert(2, agent(2, "idle", 0));
+        assert_eq!(icon(&bar, &[1, 2]), Icon::Claude);
+        bar.facts.insert(1, agent(1, "idle", WAKING));
+        assert!(matches!(icon(&bar, &[1, 2]), Icon::Spinner(_)) && bar.tabs_turn());
+        // Awake again it says nothing of it, whatever was told before.
+        bar.facts.insert(1, agent(1, "idle", 0));
+        assert_eq!(tip(&bar), "Fix the login · /code/orbit");
     }
 
     #[test]

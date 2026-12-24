@@ -188,7 +188,8 @@ struct Entry {
     inferred: bool,
     /// The name, what it belongs to, and the rest.
     words: [String; 3],
-    /// Found by its name alone: its workspace is found by the rest.
+    /// Found by its name alone, or by its agent being asleep: its workspace
+    /// is found by the rest.
     tab: bool,
     /// What a command is listed under in its tab: its menu's name, or
     /// Agents, or Actions.
@@ -203,7 +204,11 @@ impl Entry {
             let near = score(word, name, place, "");
             if self.tab {
                 // Its number finds it whole: #1 is not #12.
-                return if word.starts_with('#') { (place == word).then_some(0) } else { near.filter(|grade| *grade <= 2) };
+                if word.starts_with('#') {
+                    return (place == word).then_some(0);
+                }
+                let sleeps = self.state.sleeps() && more.split_whitespace().any(|said| said.starts_with(word.as_str()));
+                return near.filter(|grade| *grade <= 2).or_else(|| sleeps.then_some(4));
             }
             let near = near.filter(|grade| !matches!(self.goal, Goal::Command(_) | Goal::Setting(_)) || *grade <= 3);
             // A conversation's words are found as they were said, not
@@ -1668,18 +1673,20 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
             group: "",
         });
         for id in tabs.iter().flat_map(|&id| std::iter::once(id).chain(bar.helpers_of(id))).chain(pages) {
-            let name = bar.name(id).into_owned();
-            if fold(&name) == fold(&row.name) {
+            let (name, state) = (bar.name(id).into_owned(), bar.state(id));
+            // The row stands for the tab it is called after, but for one
+            // that sleeps there while the row tells of another.
+            if fold(&name) == fold(&row.name) && (!state.sleeps() || row.state.sleeps()) {
                 continue;
             }
             found.push(Entry {
                 goal: Goal::Tab(computer.to_owned(), id),
                 face: Face::Icon(bar.kind(id)),
-                words: [fold(&name), format!("#{id}"), String::new()],
+                words: [fold(&name), format!("#{id}"), if state.sleeps() { fold(state.words()) } else { String::new() }],
                 name,
                 aside: row.name.clone(),
                 end: end.clone(),
-                state: bar.state(id),
+                state,
                 inferred: bar.guessed(id),
                 tab: true,
                 group: "",
@@ -2056,6 +2063,26 @@ mod tests {
         assert_eq!(found(&mut finder, "#1"), ["#1"]);
         assert_eq!(found(&mut finder, "zsh #12"), ["#12"]);
         assert_eq!(found(&mut finder, "zsh"), ["#1", "#12"]);
+    }
+
+    #[test]
+    fn a_tab_whose_agent_sleeps_is_found_by_that_too_and_no_other_is() {
+        use super::super::sidebar::State;
+        let mut finder = finder("");
+        for (name, state) in [("Fix the login", State::Asleep), ("Read the logs", State::Waking), ("Port the docs", State::Quiet)] {
+            finder.places.push(Entry { tab: true, state, ..place(name, "#7", state.words()) });
+        }
+        let found = |finder: &mut Finder, typed: &str| {
+            finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
+            finder.find();
+            names(finder).into_iter().filter(|name| ["Fix the login", "Read the logs", "Port the docs"].contains(&name.as_str())).collect::<Vec<_>>()
+        };
+        for typed in ["asleep", "sleeping", "uykuda", "Uyku", "uyuyor"] {
+            assert_eq!(found(&mut finder, typed), ["Fix the login", "Read the logs"], "{typed}");
+        }
+        assert_eq!(found(&mut finder, "login asleep"), ["Fix the login"]);
+        // Not by a part of a word, nor by what its state says while awake.
+        assert!(found(&mut finder, "leep").is_empty() && found(&mut finder, "idle").is_empty());
     }
 
     #[test]

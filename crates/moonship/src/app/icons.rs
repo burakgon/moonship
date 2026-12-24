@@ -117,6 +117,8 @@ pub enum Icon {
     Muted,
     /// A row snoozed until a time: a clock.
     Clock,
+    /// An agent that was put to sleep: a moon. It stands for nothing else.
+    Moon,
     /// Fewer rows of a list: a funnel.
     Filter,
     /// A box to put away what is done with: archived.
@@ -632,6 +634,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             parts
         }
         Icon::Clock => vec![ring((8.0, 8.0), 5.6), line([(8.0, 4.8), (8.0, 8.0), (10.4, 9.4)])],
+        // As large as the rings of the other states: three quarters of one,
+        // and the half of a smaller that is cut out of it, up at the right.
+        Icon::Moon => {
+            let mut edge = arc((8.0, 8.0), 5.6, 0.0, 0.75);
+            edge.extend(arc((10.8, 5.2), 2.8 * std::f64::consts::SQRT_2, 0.625, 0.125));
+            vec![stroke(edge)]
+        }
         Icon::Cup | Icon::CupNever => {
             // The drawing's cup, from its 14 points to these 16.
             let mut parts = vec![
@@ -685,7 +694,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 84] = [
+    const ALL: [Icon; 85] = [
         Icon::Menu,
         Icon::Minimize,
         Icon::Maximize,
@@ -755,6 +764,7 @@ mod tests {
         Icon::Bell,
         Icon::Muted,
         Icon::Clock,
+        Icon::Moon,
         Icon::Cup,
         Icon::CupNever,
         Icon::Filter,
@@ -844,6 +854,17 @@ mod tests {
         assert_eq!(at(most, (5.0, 3.0)), 0);
         // Its ends are round: the line goes on half a pen past its start.
         assert!(at(quarter, (7.2, 2.2)) > 100);
+    }
+
+    #[test]
+    fn the_moon_is_a_sickle_open_to_the_upper_right() {
+        let (top, right, bottom, left) = ((8.0, 2.4), (13.5, 8.0), (8.0, 13.6), (2.4, 8.0));
+        for point in [top, right, bottom, left, (8.0, 8.0)] {
+            assert!(at(Icon::Moon, point) > 200, "{point:?}");
+        }
+        for open in [(12.0, 4.0), (10.8, 5.2), (5.0, 10.0)] {
+            assert_eq!(at(Icon::Moon, open), 0, "{open:?}");
+        }
     }
 
     #[test]

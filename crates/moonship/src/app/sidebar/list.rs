@@ -22,8 +22,13 @@ pub use moving::Thing;
 /// user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum State {
+    /// Its agent was put to sleep: nothing of it runs until it is woken.
+    /// The least of all: whoever is awake beside it is told of first.
+    Asleep,
     #[default]
     Quiet,
+    /// Its agent is being woken.
+    Waking,
     /// Its conversation waits for its plan: it goes on by itself at the
     /// reset, or could once the person sets it to (0.29).
     Plan,
@@ -41,6 +46,7 @@ impl State {
     /// What it is looked for by, in the languages of those who do.
     pub fn words(self) -> &'static str {
         match self {
+            State::Asleep | State::Waking => "asleep sleeping uykuda uyuyor",
             State::Quiet => "idle boşta",
             State::Plan => "plan limit reset paused later kota limit sıfırlanma",
             State::PlanNeedsYou => "plan limit reset needs you kota limit sıfırlandı",
@@ -51,9 +57,21 @@ impl State {
         }
     }
 
+    /// Whether its program does not run, or only begins to again.
+    pub fn sleeps(self) -> bool {
+        matches!(self, State::Asleep | State::Waking)
+    }
+
+    /// Whether it wants the person: its sign leads to it.
+    fn wants(self) -> bool {
+        matches!(self, State::Done | State::PlanNeedsYou | State::Waiting | State::Failed)
+    }
+
     fn word(self) -> &'static str {
         match self {
+            State::Asleep => "asleep",
             State::Quiet => "quiet",
+            State::Waking => "waking",
             State::Plan => "plan",
             State::PlanNeedsYou => "plan-needs-you",
             State::Done => "done",
@@ -69,6 +87,10 @@ impl State {
         let status = &theme.chrome.status;
         let (icon, ink) = match self {
             State::Quiet => return None,
+            // Asleep it asks nothing and does nothing: one sign, without a
+            // colour, and none either while it is on its way back.
+            State::Asleep => (Icon::Moon, theme.chrome.secondary),
+            State::Waking => (Icon::Spinner(step), theme.chrome.secondary),
             State::Working => (Icon::Spinner(step), theme.accent()),
             State::Waiting => (Icon::Question, status[2]),
             State::Done => (Icon::Complete, status[3]),
@@ -299,23 +321,31 @@ impl Group {
         self.sum_of(first..first + self.block(first).len())
     }
 
-    /// The same of any rows, by their places.
+    /// The same of any rows, by their places. Asleep only where every agent
+    /// there is.
     fn sum_of(&self, rows: impl Iterator<Item = usize>) -> Sum {
-        let mut sum = Sum { agents: 0, state: State::Quiet, inferred: false, wants: None };
+        let mut sum = Sum { agents: 0, state: State::Asleep, inferred: false, wants: None };
+        let mut told = false;
         for (at, entry) in rows.filter_map(|at| Some((at, self.rows.get(at)?))) {
             sum.agents += entry.agents.len();
             let agents = entry.agents.iter().map(|agent| (agent.terminal, agent.state, agent.inferred));
             let helpers = entry.helpers.iter().map(|helper| (helper.terminal, helper.state, helper.inferred));
             for (terminal, state, inferred) in agents.chain(helpers) {
+                told = true;
                 if state > sum.state {
                     (sum.state, sum.inferred) = (state, inferred);
-                    sum.wants = (!matches!(state, State::Quiet | State::Plan | State::Working)).then_some((at, Some(terminal)));
+                    sum.wants = state.wants().then_some((at, Some(terminal)));
                 }
             }
-            if entry.agents.is_empty() && entry.state > sum.state {
+            // A shell at rest beside them says nothing.
+            if entry.agents.is_empty() && entry.state > sum.state.max(State::Quiet) {
+                told = true;
                 (sum.state, sum.inferred) = (entry.state, entry.inferred);
                 sum.wants = (entry.start.is_some() && entry.state == State::Failed).then_some((at, None));
             }
+        }
+        if !told {
+            sum.state = State::Quiet;
         }
         sum
     }
@@ -389,7 +419,7 @@ pub enum Action {
     Awake,
     /// Marks a row Done, or brings it back.
     Done { computer: String, row: Row },
-    /// Snoozes a row, or wakes it.
+    /// Snoozes a row, or brings it back.
     Snooze { computer: String, row: Row },
     /// Shows a project's rows put away, or folds them.
     Shelf { computer: String, project: String },
@@ -841,6 +871,19 @@ fn first_line(text: &str) -> &str {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
 }
 
+/// What the row of an agent that sleeps says: what it said last, that it is
+/// on its way back, or why it is not. None of one that is awake.
+fn asleep(facts: &Facts) -> Option<String> {
+    let says = first_line(&facts.sleep_says);
+    Some(match facts.sleep {
+        crate::asleep::ASLEEP if says.is_empty() => "Asleep".to_owned(),
+        crate::asleep::ASLEEP => format!("Asleep · {says}"),
+        crate::asleep::WAKING => "Waking…".to_owned(),
+        crate::asleep::NOT_WOKEN => format!("It did not wake: {says}"),
+        _ => return None,
+    })
+}
+
 impl Bar {
     /// What its Core told of a Terminal's conversation waiting for its
     /// plan, while its Status is the error a reader of before shows for it.
@@ -860,6 +903,7 @@ impl Bar {
     /// said, or of a plan's stop, its notice's words.
     pub(crate) fn banner_words(&self, id: u32) -> String {
         match (self.plan_stop(id), self.facts.get(&id)) {
+            (_, Some(facts)) if let Some(says) = asleep(facts) => says,
             (Some(stop), Some(facts)) => {
                 let agent = crate::conversations::title(facts.agent());
                 let agent = if agent.is_empty() { "An agent" } else { agent };
@@ -872,6 +916,14 @@ impl Bar {
 
     pub fn state(&self, id: u32) -> State {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
+        match facts.sleep {
+            // An answer nobody looked at keeps its tick; then the moon comes.
+            crate::asleep::ASLEEP if facts.status == "done" && self.needs(id) => return State::Done,
+            crate::asleep::ASLEEP => return State::Asleep,
+            crate::asleep::WAKING => return State::Waking,
+            crate::asleep::NOT_WOKEN => return State::Failed,
+            _ => {}
+        }
         match facts.attention_status() {
             "working" => State::Working,
             "blocked" => State::Waiting,
@@ -900,6 +952,9 @@ impl Bar {
         }
         if facts.exited.is_some() {
             return "Ended".into();
+        }
+        if let Some(says) = asleep(facts) {
+            return says;
         }
         // Its plan's stop says the way it waits, whatever its agent said.
         if let Some(stop) = self.plan_stop(id) {
@@ -1093,8 +1148,11 @@ impl Bar {
         open.sort_by_key(|id| order.get(id).copied().unwrap_or(usize::MAX));
         let last = self.projects.most_recent(&open).or_else(|| open.first().copied());
         // The one that asks most of the user speaks for the workspace. Of
-        // two that ask the same, the last used does.
-        let speaks = open.iter().copied().max_by_key(|&id| (self.state(id), Some(id) == last));
+        // two that ask the same, the last used does. Where every agent
+        // sleeps one of them does, and not a shell beside it.
+        let sleeps = |id: u32| self.state(id) == State::Asleep;
+        let all_asleep = open.iter().any(|&id| sleeps(id)) && open.iter().all(|&id| sleeps(id) || !self.followed(id));
+        let speaks = open.iter().copied().filter(|&id| !all_asleep || sleeps(id)).max_by_key(|&id| (self.state(id), Some(id) == last));
         let state = speaks.map_or(State::Quiet, |id| self.state(id));
         let leaving = self.leaving.contains(&ws.id);
         // Those a Helper opened are among its opener's already.
@@ -1126,7 +1184,7 @@ impl Bar {
             root: ws.root.clone(),
             project: ws.project.clone(),
             // A press goes back to where the user was, unless one wants them.
-            terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
+            terminal: if matches!(state, State::Asleep | State::Quiet | State::Waking | State::Working) { last } else { speaks },
             letters: self.badge(&ws.root, &ws.project),
             hue,
             // The issue it works on, as its branch or name tells it (0.31).
@@ -2106,7 +2164,7 @@ impl Bar {
         // One put away steps back as one at rest does, unless it asks: a
         // question stays in sight with its mark.
         let asks = said.state == State::Waiting;
-        let rests = said.state == State::Quiet || said.put.is_some() && !asks;
+        let rests = matches!(said.state, State::Quiet | State::Asleep) || said.put.is_some() && !asks;
         let x = r.x + p.px(WORDS);
         let mut end = r.x + r.width - p.px(10.);
         let told = r.height > p.px(36.);
@@ -2126,7 +2184,7 @@ impl Bar {
                 State::Failed if !said.inferred => theme.status_label("error"),
                 // Stopped with Ctrl-Z is more than at rest, and no failure.
                 State::Quiet if said.stopped => c.secondary,
-                State::Quiet => c.tertiary,
+                State::Quiet | State::Asleep => c.tertiary,
                 _ => c.secondary,
             };
             let width = lower.width - since - if since > 0 { p.px(8.) } else { 0 };
@@ -2322,7 +2380,7 @@ impl Bar {
             }
         });
         self.listed()
-            && (works.any(|state| state == State::Working) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
+            && (works.any(|state| matches!(state, State::Working | State::Waking)) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
     }
 
     pub(super) fn describe_list(&self, out: &mut String) {
@@ -2565,6 +2623,14 @@ mod tests {
         bar.facts.insert(id, facts);
     }
 
+    /// As `agent`, of one that stands with sleep as its Core tells it.
+    pub(super) fn sleeps(bar: &mut Bar, id: u32, sleep: u32, says: &str) {
+        let (status, message) = if sleep == crate::asleep::NOT_WOKEN { ("error", says) } else { ("idle", crate::asleep::PRESS_RETURN) };
+        agent(bar, id, status, message);
+        let facts = bar.facts.get_mut(&id).unwrap();
+        (facts.sleep, facts.sleep_says) = (sleep, says.to_owned());
+    }
+
     /// What the list shows from its top down, as `describe` tells it: each
     /// row by its name, with its left edge, its height and the rest of it.
     pub(super) fn shown(bar: &mut Bar) -> Vec<(String, i32, i32, String)> {
@@ -2639,6 +2705,110 @@ mod tests {
         // A chat is an agent before it has any name.
         bar.facts.insert(2, Facts { id: 2, program: "moonship".into(), conversation: true, ..Facts::default() });
         assert_eq!(names(&mut bar)[2], "agent 2");
+    }
+
+    /// Asleep an agent has one sign, without a colour: colour is for what
+    /// works and for what needs the person.
+    #[test]
+    fn an_agent_asleep_keeps_its_row_with_its_last_words_and_has_a_moon_where_its_state_stands() {
+        use crate::asleep::{ASLEEP, FOLDER_GONE, NOT_WOKEN, WAKING};
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
+        agent(&mut bar, 2, "working", "Reading retry.rs");
+        // The state's icon at the end of the first agent's row, and the ink
+        // of its second line.
+        let drawn = |bar: &mut Bar, theme: &str| {
+            shown(bar);
+            let theme = Theme::named(theme).unwrap();
+            let line = bar.says(1);
+            let (x, y) = middle(bar, "agent local.1").unwrap();
+            let mut marks = vec![];
+            bar.list_marks(&theme, &mut marks);
+            let beside = |at: i32| (f64::from(at) - y).abs() < 24.;
+            let icon = marks.iter().rev().find_map(|mark| match mark {
+                Mark::Icon { icon, x: at, y, side, color } if f64::from(*at) > x && beside(*y) => Some((*icon, *at, *side, *color)),
+                _ => None,
+            });
+            let ink = marks.iter().find_map(|mark| match mark {
+                Mark::Label { text, color, y, .. } if *text == line && beside(*y) => Some(*color),
+                _ => None,
+            });
+            (icon, ink.unwrap_or_else(|| panic!("no {line:?}")))
+        };
+        for theme in ["dark", "light"] {
+            let c = Theme::named(theme).unwrap().chrome;
+            agent(&mut bar, 1, "idle", "Fixed the login test");
+            let rest = shown(&mut bar).remove(1);
+            let (none, quiet) = drawn(&mut bar, theme);
+            assert_eq!((none, quiet), (None, c.tertiary));
+            sleeps(&mut bar, 1, ASLEEP, "Fixed the login test\nand the one beside it");
+            let row = shown(&mut bar).remove(1);
+            assert_eq!((&row.0, row.1, row.2), (&rest.0, rest.1, rest.2));
+            assert_eq!((bar.state(1), row.3.as_str()), (State::Asleep, "asleep front - Claude Code | Asleep · Fixed the login test"));
+            let (icon, ink) = drawn(&mut bar, theme);
+            let (moon, at, side, color) = icon.unwrap();
+            assert_eq!((moon, color, ink), (Icon::Moon, tint(c.secondary, 255), quiet));
+            // On its way back it has the same place, and turns.
+            sleeps(&mut bar, 1, WAKING, "");
+            assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Waking, "Waking…"));
+            assert_eq!(drawn(&mut bar, theme).0, Some((Icon::Spinner(0), at, side, tint(c.secondary, 255))));
+            assert!(bar.list_turns());
+            // One that did not come back failed, and says why.
+            sleeps(&mut bar, 1, NOT_WOKEN, FOLDER_GONE);
+            assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Failed, "It did not wake: Its folder is no longer there."));
+            assert_eq!(bar.banner_words(1), "It did not wake: Its folder is no longer there.");
+            assert_eq!(drawn(&mut bar, theme), (Some((Icon::Problem, at, side, tint(c.status[4], 255))), Theme::named(theme).unwrap().status_label("error")));
+        }
+        // One that said nothing sleeps without a word more.
+        sleeps(&mut bar, 1, ASLEEP, "");
+        assert_eq!(bar.says(1), "Asleep");
+        // The spinner of the one that works is not the sleeper's.
+        agent(&mut bar, 2, "idle", "Read");
+        assert!(shown(&mut bar)[1].3.starts_with("asleep ") && !bar.list_turns());
+    }
+
+    #[test]
+    fn an_answer_nobody_looked_at_keeps_its_tick_while_its_agent_sleeps_and_then_gives_way_to_the_moon() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1])]);
+        sleeps(&mut bar, 1, crate::asleep::ASLEEP, "Fixed the login test");
+        bar.facts.get_mut(&1).unwrap().status = "done".into();
+        bar.sidebar.unseen = vec![1];
+        assert_eq!((bar.state(1), bar.says(1).as_str()), (State::Done, "Asleep · Fixed the login test"));
+        assert!(Filter::NeedsYou.passes(bar.state(1), None, 0));
+        bar.sidebar.unseen.clear();
+        assert_eq!(bar.state(1), State::Asleep);
+        assert!(!Filter::NeedsYou.passes(State::Asleep, None, 0) && !Filter::Working.passes(State::Asleep, None, 0));
+    }
+
+    #[test]
+    fn a_workspace_a_project_and_a_group_have_the_moon_only_where_every_agent_in_them_sleeps() {
+        use crate::asleep::ASLEEP;
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky-test", &[2, 3]), ("notes", "", "notes", "", &[4])]);
+        bar.facts.insert(4, Facts { id: 4, program: "zsh".into(), ..Facts::default() });
+        // A shell beside a sleeper, the last one used, does not speak for it.
+        bar.facts.insert(3, Facts { id: 3, program: "zsh".into(), ..Facts::default() });
+        bar.projects.remember(3);
+        sleeps(&mut bar, 1, ASLEEP, "Looks right");
+        sleeps(&mut bar, 2, ASLEEP, "Fixed the test");
+        let told = |bar: &Bar| {
+            let group = Group { name: "local".into(), status: "local".into(), rows: bar.entries(), ..Group::local() };
+            let flaky = group.rows.iter().find(|row| row.name == "Flaky test").unwrap();
+            (flaky.state, flaky.line.clone(), flaky.terminal, group.sum(0).state, group.sum(0).wants)
+        };
+        assert_eq!(told(&bar), (State::Asleep, "Asleep · Fixed the test".into(), Some(3), State::Asleep, None));
+        // One at rest that is awake: nothing to tell, as before.
+        agent(&mut bar, 3, "idle", "Ready");
+        assert_eq!(told(&bar), (State::Quiet, "Ready".into(), Some(3), State::Quiet, None));
+        // One at work speaks for the others; a question leads to who asks.
+        agent(&mut bar, 3, "working", "Building");
+        assert_eq!(told(&bar), (State::Working, "Building".into(), Some(3), State::Working, None));
+        agent(&mut bar, 3, "blocked", "Which port?");
+        let entry = bar.entries().iter().position(|row| row.name == "Flaky test").unwrap();
+        assert_eq!(told(&bar), (State::Waiting, "Which port?".into(), Some(3), State::Waiting, Some((entry, Some(3)))));
+        // A project without an agent has no moon.
+        let rows = bar.entries();
+        let notes = rows.iter().position(|row| row.name == "notes").unwrap();
+        let group = Group { rows, ..Group::local() };
+        assert_eq!(group.sum(notes).state, State::Quiet);
     }
 
     #[test]
