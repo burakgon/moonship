@@ -1204,3 +1204,70 @@ fn a_merge_of_a_second_repository_and_what_its_agent_was_not_told_name_it_too() 
     let bell = host.ok(&["notifications", "--json"]);
     assert_eq!(rung(&bell)[0], ("Merged", "server: Merged into main."), "{bell}");
 }
+
+/// GitHub for web and server: the branch `topic` of each has no pull request
+/// until one is opened, and a check of that one failed by the time the watcher
+/// looks.
+const OPENING: &str = r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+input=$(cat)
+case "$input" in *'"name":"server"'* | *'"R_server"'*) of=server ;; *) of=web ;; esac
+case "$input" in
+    *'createPullRequest('*) cat "$HOME/$of.opened" ;;
+    *viewerDefaultMergeMethod*) cat "$HOME/$of.page" ;;
+    *) cat "$HOME/$of.reply" ;;
+esac
+"#;
+
+/// One that is opened here is noted at once, by the id of its repository: the
+/// light read and the list of a window have it, and the text of the next one
+/// names it, before the computer looked at GitHub. What it finds at its first
+/// look is news, and rings once.
+#[test]
+fn a_pull_request_opened_here_is_known_at_once_and_named_in_the_text_of_the_next() {
+    let host = Host::new();
+    host.install("bin/gh", OPENING);
+    for (name, number) in [("web", 12), ("server", 8)] {
+        let folder = repository(&host, name, "main");
+        git(&folder, &["remote", "add", "origin", &format!("git@github.com:team/{name}.git")]);
+        git(&folder, &["switch", "--quiet", "-c", "topic"]);
+        git(&folder, &["commit", "--quiet", "--allow-empty", "-m", "Sign in once"]);
+        let tip = |branch: &str| std::fs::read_to_string(folder.join(".git/refs/heads").join(branch)).unwrap().trim().to_owned();
+        let (base, head) = (tip("main"), tip("topic"));
+        let at = |oid: &str| format!(r#"{{"oid":"{oid}"}}"#);
+        let reply = format!(
+            r#"{{"data":{{"repository":{{"id":"R_{name}","nameWithOwner":"team/{name}","viewerPermission":"WRITE","defaultBranchRef":{{"name":"main","target":{main}}},"base":{{"name":"main","target":{main}}},"head":{{"name":"topic","target":{topic}}},"pullRequestTemplates":[],"pullRequests":{{"nodes":[],"pageInfo":{{"hasNextPage":false}}}}}}}}}}"#,
+            main = at(&base), topic = at(&head),
+        );
+        let pull = format!(r#""number":{number},"title":"Sign in once","url":"https://github.com/team/{name}/pull/{number}","state":"OPEN","isDraft":false,"headRefName":"topic","headRefOid":"{head}","baseRefName":"main""#);
+        let opened = format!(r#"{{"data":{{"createPullRequest":{{"pullRequest":{{{pull},"isCrossRepository":false,"commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"PENDING"}}}}}}]}}}}}}}}}}"#);
+        let page = format!(
+            r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/{name}","pullRequest":{{"id":"PR_{number}",{pull},"mergeable":"MERGEABLE","commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"FAILURE","contexts":{{"nodes":[{{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}}]}}}}}}}}]}}}}}}}}}}"#
+        );
+        for (what, text) in [("reply", reply), ("opened", opened), ("page", page)] {
+            std::fs::write(host.0.join(format!("{name}.{what}")), text).unwrap();
+        }
+    }
+    let (web, server) = (host.0.join("web"), host.0.join("server"));
+    let added = host.command(&["projects", "add", web.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "off").output().unwrap();
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    let row = id_of(std::str::from_utf8(&added.stdout).unwrap(), &web);
+    let id = field(&of(&host, &web, &["add", server.to_str().unwrap()]), "added").to_owned();
+    // Until one is open neither names the other.
+    let form = host.ok(&["projects", "pr", &row]);
+    assert!(!host.ok(&["projects", "pr", &id]).contains("Goes with") && !form.contains("Goes with"), "{form}");
+    let opened = host.ok(&["projects", "pr", &row, field(&form, "key"), "ready", "Sign in once", field(&form, "body")]);
+    assert!(opened.contains(r#""created":true"#), "{opened}");
+    let pulls = host.ok(&["projects", "pulls"]);
+    assert!(pulls.contains(&format!(r#""workspace":"{row}","number":12,"title":"Sign in once","url":"https://github.com/team/web/pull/12","state":"open","checks":"running""#)), "{pulls}");
+    let told = light(&host, &row);
+    assert!(told["web"].contains(r#""pull":{"number":12,"state":"open","checks":"running","url":"https://github.com/team/web/pull/12"}"#) && told["server"].contains(r#""pull":null"#), "{told:?}");
+    let form = host.ok(&["projects", "pr", &id]);
+    assert!(field(&form, "body").ends_with("Goes with team/web#12."), "{form}");
+    // What the computer finds there afterwards rings, and no second time.
+    for _ in 0..2 {
+        look(&host);
+        let bell = host.ok(&["notifications", "--json"]);
+        assert_eq!((rung(&bell), field(&bell, "workspace")), (vec![("Checks failed", "web: test failed.")], row.as_str()), "{bell}");
+    }
+}

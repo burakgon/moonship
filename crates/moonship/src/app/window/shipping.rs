@@ -816,6 +816,7 @@ impl Viewer {
             && let Some(card) = self.pull_request.take()
         {
             self.shipping.requested(&card.connection, &card.id, Some(outcome), None);
+            self.pull_marks.again();
             self.return_to_document(view);
         }
         let mut requests = std::mem::take(&mut self.pull_requests);
@@ -823,6 +824,7 @@ impl Viewer {
             let outcome = card.wake(view);
             let done = outcome.is_some();
             if done {
+                self.pull_marks.again();
                 self.shipping.requested(&card.connection, &card.id, outcome, card.kept());
             }
             !done

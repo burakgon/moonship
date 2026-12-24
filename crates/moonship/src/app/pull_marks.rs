@@ -196,6 +196,11 @@ impl Poll {
         }
     }
 
+    /// Something changed there that this window knows of: it asks at once.
+    pub fn again(&mut self) {
+        self.asked = None;
+    }
+
     /// What came, if it did, with the changes worth an alert: each
     /// workspace with its mark.
     pub fn take(&mut self) -> Option<Came> {

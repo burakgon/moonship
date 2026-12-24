@@ -976,6 +976,20 @@ impl Note {
         (own && (live(page.state) || !watched)).then_some(branch)
     }
 
+    /// Notes a pull request that was opened here just now, as GitHub answered:
+    /// a window's list has it from then on, and the text of the next
+    /// repository's names it. What the watcher finds at its first look is news.
+    /// One that was seen meanwhile is noted already.
+    pub(super) fn opened(id: &str, mut note: Self) {
+        locked(|| {
+            let before = Self::read(id).unwrap_or_default();
+            if (before.number, &before.repo) != (note.number, &note.repo) {
+                (note.event, note.what, note.news, note.seen) = (before.event, before.what, before.news, now());
+                note.write(id);
+            }
+        });
+    }
+
     /// Changes the note as it is now, read again under the lock, and writes
     /// it where `change` says so. None where there is no note.
     pub(super) fn change(id: &str, change: impl FnOnce(&mut Self) -> bool) -> Option<Self> {

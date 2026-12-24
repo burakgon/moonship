@@ -76,6 +76,21 @@ fn beside(core: &mut UnixStream, id: &str, folder: &str, branch: &str) -> Option
     }
 }
 
+/// Notes the pull request that was opened from `branch` there just now, and
+/// tells its number.
+fn noted(id: &str, gh: &github::Github, branch: &str, pull: &remote::Pull) -> u64 {
+    let told = J::parse(&pull.json).unwrap_or(J::Null);
+    let number = told.num("number").filter(|n| *n >= 1. && *n < 1e10).map_or(0, |n| n as u64);
+    if number > 0 {
+        let word = |key: &str| told.str(key).unwrap_or_default().to_owned();
+        Note::opened(id, Note {
+            repo: gh.repo.clone(), branch: branch.to_owned(), number, title: word("title"), url: word("url"),
+            state: pull.state.to_owned(), checks: word("checks"), review: "none".into(), head: pull.head.clone(), ..Note::default()
+        });
+    }
+    number
+}
+
 /// What the form asks besides its title and words (0.31): the branch it
 /// goes into, where not the default, its reviewers and its labels.
 #[derive(Default)]
@@ -205,10 +220,10 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) 
     renew(&reservation)?;
     match server.create_into(&gh, &p, *mode == "draft", title, body, wants.base.as_deref()) {
         Ok(pr) => {
+            let number = noted(id, &gh, &push.target, &pr);
             // Its reviewers and labels, once it is open: what GitHub
             // refuses of them is said, and the pull request stays open.
             let mut refused = Vec::new();
-            let number = J::parse(&pr.json).and_then(|j| j.num("number")).filter(|n| *n >= 1. && *n < 1e10).map_or(0, |n| n as u64);
             if number > 0 && !wants.reviewers.is_empty() {
                 let reviewers = J::obj().with("reviewers", J::Arr(wants.reviewers.iter().map(|r| J::from(r.as_str())).collect())).text();
                 if gh.rest("POST", &format!("repos/{}/pulls/{}/requested_reviewers", gh.repo, number), Some(&reviewers), "GitHub did not ask them for a review.").is_err() {
@@ -230,7 +245,10 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) 
         }
         // The request may have succeeded. Only read again, never retry a write.
         Err(reason) => match remote::inspect(&gh, &p, false) {
-            Ok(s) if s.repository == server.repository => s.pull.map(|pr| answer(&pr, false)).ok_or(reason),
+            Ok(s) if s.repository == server.repository => s.pull.ok_or(reason).map(|pr| {
+                noted(id, &gh, &push.target, &pr);
+                answer(&pr, false)
+            }),
             _ => Err(reason),
         },
     }
