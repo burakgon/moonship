@@ -1565,7 +1565,7 @@ fn a_command_a_codex_by_itself_left_running_is_named_and_ends_with_it() {
         r#"#!/bin/sh
 osc7577 $$ "$(date +%s)" "argv=$(b64 codex),$(b64 resume),$(b64 {CONVERSATION}),$(b64 --no-daemon)"
 printf '\033]7501;state=working:app=codex\033\\'
-begins() {{ perl -MPOSIX -e 'setsid; exec @ARGV' /bin/bash -c "$1" >/dev/null 2>&1 & echo $! >> "$HOME/left"; }}
+begins() {{ perl -MPOSIX -e 'setsid; exec @ARGV' /bin/bash -c "echo \$\$ >> \"\$HOME/left\"; $1" >/dev/null 2>&1 & }}
 begins 'sleep 7171; :' < /dev/null
 begins 'exec tail -f /dev/null' < /dev/null
 mkfifo "$HOME/pipe"
