@@ -42,6 +42,11 @@ internal class WhatRanFlowTest : Tour() {
     private val lines = hasAnyAncestor(hasTestTag("ran-output")) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Text)
     /** Whether [words] stand in what the open run printed, as far as that is laid out. */
     private fun prints(words: String) = ui.onAllNodes(lines and hasText(words, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    /** Whether the last line it printed is in sight whole. */
+    private fun ends(): Boolean {
+        val under = node("ran-output").fetchSemanticsNode().boundsInRoot.bottom
+        return ui.onAllNodes(lines and hasText("finished in 141.31s", substring = true), useUnmergedTree = true).fetchSemanticsNodes().any { it.positionInRoot.y + it.size.height <= under + 1 }
+    }
     /** The first words of it that are in sight, and where they stand. */
     private fun first(): String {
         val top = node("ran-output").fetchSemanticsNode().boundsInRoot.top
@@ -118,6 +123,15 @@ internal class WhatRanFlowTest : Tour() {
         tap("ran-row-run-s11-7 cargo test --workspace")
         seen("ran-output")
         ui.waitUntil("all of it is there", 12_000) { ui.runOnUiThread { host.chat(session.id)?.ran?.whole != null } }
+        // How it ended is told at its end, where it opens.
+        settle()
+        assertTrue("it opens at its end", ends())
+        for ((width, height) in listOf(951 to 669, 411 to 923)) {
+            unfold(width, height)
+            seen("ran-output")
+            settle()
+            assertTrue("its end is in sight at $width by $height", ends())
+        }
         ui.onNodeWithTag("ran-output").performScrollToIndex(6)
         settle()
         val read = first()
