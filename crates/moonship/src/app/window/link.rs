@@ -48,6 +48,15 @@ impl Viewer {
         self.lost.is_some_and(|since| since.elapsed() >= SAY_AFTER)
     }
 
+    /// Whether the computer in front comes back at a person's word alone. The
+    /// main window looks after the computers, and knows it for the others.
+    fn link_waits(&self) -> bool {
+        match self.main() {
+            true => self.fleet.waits(&self.connection),
+            false => windows::connected(self.connection.name()) == Some(false),
+        }
+    }
+
     /// What is said of the computer in front while it does not answer, and
     /// the button that leads back to it: none while that goes on by itself.
     fn lost_word(&self) -> Option<(String, Option<&'static str>)> {
@@ -55,7 +64,7 @@ impl Viewer {
             return None;
         }
         Some(match self.connection.host() {
-            Some(host) if self.fleet.waits(&self.connection) => (format!("{} is not connected", host.name), Some("Connect")),
+            Some(host) if self.link_waits() => (format!("{} is not connected", host.name), Some("Connect")),
             Some(host) => (format!("Reconnecting to {}…", host.name), None),
             None => self.ended_word().map(|(says, button)| (says.to_owned(), button.then_some("Start Again")))?,
         })
@@ -120,13 +129,13 @@ impl Viewer {
         true
     }
 
-    /// Connects to the computer in front again, or begins what ended there.
+    /// Connects to the computer in front again, or begins what ended there:
+    /// the main window does, which looks after them.
     pub(super) fn reach_again(&mut self, view: View) {
-        if self.connection.remote() {
-            let name = self.connection.name().to_owned();
-            self.reach(view, name);
-        } else {
-            self.begin_keeper(view);
+        let name = self.connection.name().to_owned();
+        match self.main() {
+            true => self.connect(view, name),
+            false => windows::tell_main(windows::Word::Connect(name)),
         }
     }
 

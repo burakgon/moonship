@@ -74,7 +74,7 @@ fn to_orbit(app: &mut App) {
 /// Opens a window whose things are held back on their way to it: it knows
 /// its computer's list, and waits for them.
 #[track_caller]
-fn begin(app: &mut App, holds: &str) -> u32 {
+pub(super) fn begin(app: &mut App, holds: &str) -> u32 {
     let own = app.ask(&format!("open-window {holds}")).trim().trim_start_matches("ok ").parse().unwrap();
     within(app, own, |app| {
         app.ask("resize 1280 800");
@@ -84,7 +84,7 @@ fn begin(app: &mut App, holds: &str) -> u32 {
     own
 }
 
-fn workspace(host: &Client, folder: &str) -> String {
+pub(super) fn workspace(host: &Client, folder: &str) -> String {
     format!("workspace {}", listed(host, folder, "id"))
 }
 
@@ -437,7 +437,7 @@ fn notes_on_lines_and_the_words_of_a_commit_go_along() {
 }
 
 /// What is written for a commit.
-fn message(app: &mut App) -> String {
+pub(super) fn message(app: &mut App) -> String {
     let scene = app.scene();
     let line = scene.lines().find_map(|line| line.strip_prefix("ship message ")).unwrap_or_default();
     let text = line.split_once("text").map_or("", |(_, text)| text).trim();

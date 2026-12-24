@@ -1402,8 +1402,9 @@ impl Shipping {
         }
         // What is written for a commit there is there again with the next way
         // to that computer.
-        self.works.iter().filter(|work| work.connection.retired()).for_each(Work::keep_words);
-        self.works.retain(|work| !work.connection.retired());
+        let gone = |work: &Work| work.connection.retired() && !front.as_ref().is_some_and(|front| front.connection.same(&work.connection));
+        self.works.iter().filter(|work| gone(work)).for_each(Work::keep_words);
+        self.works.retain(|work| !gone(work));
         self.alarm = self.alarm.filter(|at| *at > now);
         let Some(front) = front else {
             self.drawn.take();

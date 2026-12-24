@@ -9,6 +9,7 @@
 //! Each tells here what one sees in it, and hears here what another has to
 //! tell it.
 use super::connection::{Connection, Line};
+use super::question::Tone;
 use super::sidebar::Holds;
 use super::window::Part;
 use crate::notifications::Read;
@@ -112,6 +113,12 @@ pub enum Word {
     Hush,
     /// A page an agent opened, whose Terminal this one has.
     Page(u32),
+    /// To the main one: a person has this computer connected again, or has
+    /// this one's Keeper begun.
+    Connect(String),
+    /// This computer's Keeper ended, and another brought the tabs back: this
+    /// window, which a person has before them, is to say what that means.
+    Ended(Vec<(Tone, String)>),
     /// This window is open for what it has, and is to be given that.
     Give(View),
     /// What a window had of what this one has from now on. `asked` where it
@@ -129,6 +136,9 @@ struct Known {
     /// The window of one of its own, and what it hears its computer by:
     /// none of the first, which who opened it has.
     window: Option<(Window, Line)>,
+    /// What it hears that by on another way there, which it is to go over
+    /// to.
+    next: Option<Line>,
     /// The computer it shows.
     computer: String,
     holds: Holds,
@@ -145,6 +155,27 @@ struct Known {
     /// is asked.
     visible: Option<bool>,
     words: Vec<Word>,
+}
+
+/// What the main window knows of the computers. It alone looks after them,
+/// and the windows of their own go by the same ways.
+#[derive(Default, PartialEq)]
+pub struct Reach {
+    /// The way to each: to the one in front there whether it answers or not,
+    /// and to the others that do.
+    pub ways: Vec<Connection>,
+    /// The saved ones, and whether each is connected.
+    pub saved: Vec<(String, bool)>,
+    /// What it says of this computer's Keeper once that ended, and whether a
+    /// person is to have another begun.
+    pub ended: Option<(&'static str, bool)>,
+}
+
+impl Reach {
+    /// The way to a computer: none that was left meanwhile.
+    fn way(&self, computer: &str) -> Option<&Connection> {
+        self.ways.iter().find(|way| way.name() == computer && !way.retired())
+    }
 }
 
 /// The windows of the program, and what it has once for all of them.
@@ -167,6 +198,7 @@ struct Register {
     came: u32,
     /// The one with the keys: none while another program has them.
     keys: Option<View>,
+    reach: Reach,
     /// In a test, which words wait for as long as a file is there: what
     /// comes from another window, or that it is asked for.
     held_back: Option<(bool, PathBuf)>,
@@ -180,7 +212,7 @@ impl Register {
     fn add(&mut self, view: View, window: Option<(Window, Line)>, computer: &str, holds: Holds) -> u32 {
         self.came += 1;
         let ready = window.is_none();
-        self.open.push(Known { number: self.came, view, window, computer: computer.to_owned(), holds, project: None, ready, awaits: !ready, shows: Vec::new(), visible: None, words: Vec::new() });
+        self.open.push(Known { number: self.came, view, window, next: None, computer: computer.to_owned(), holds, project: None, ready, awaits: !ready, shows: Vec::new(), visible: None, words: Vec::new() });
         self.came
     }
 
@@ -242,6 +274,56 @@ pub fn wants(view: View) -> Option<(Connection, Holds)> {
     })
 }
 
+/// What the main window knows of the computers now, for the windows of their
+/// own: they hear it where it is other than before.
+pub fn reach(reach: impl FnOnce() -> Reach) {
+    let own: Vec<View> = REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.window.is_some()).map(|known| known.view).collect());
+    if own.is_empty() {
+        return;
+    }
+    let reach = reach();
+    if REGISTER.with_borrow_mut(|register| std::mem::replace(&mut register.reach, reach) != register.reach) {
+        own.into_iter().for_each(|view| view.waker().wake());
+    }
+}
+
+/// The way to a computer, as the main window has it.
+pub fn way(computer: &str) -> Option<Connection> {
+    REGISTER.with_borrow(|register| register.reach.way(computer).cloned())
+}
+
+/// Whether a saved computer is connected.
+pub fn connected(computer: &str) -> Option<bool> {
+    REGISTER.with_borrow(|register| register.reach.saved.iter().find(|(name, _)| name == computer).map(|(_, connected)| *connected))
+}
+
+/// What the main window says of this computer's Keeper that ended.
+pub fn ended() -> Option<(&'static str, bool)> {
+    REGISTER.with_borrow(|register| register.reach.ended)
+}
+
+/// Whether a window of its own shows a computer.
+pub fn shown(computer: &str) -> bool {
+    REGISTER.with_borrow(|register| register.open.iter().any(|known| known.window.is_some() && known.computer == computer))
+}
+
+/// A window of its own goes over to another way to its computer, which it
+/// hears by this once it is there ([`went_over`]).
+pub fn goes_over(view: View, line: Line) {
+    let before = REGISTER.with_borrow_mut(|register| register.known(view).and_then(|known| known.next.replace(line)));
+    before.iter().for_each(Line::end);
+}
+
+/// It is there, and hears nothing of the way before any more.
+pub fn went_over(view: View) {
+    let before = REGISTER.with_borrow_mut(|register| {
+        let known = register.known(view)?;
+        let (_, line) = known.window.as_mut()?;
+        Some(std::mem::replace(line, known.next.take()?))
+    });
+    before.iter().for_each(Line::end);
+}
+
 /// Whether what a window is for is still on its way to it.
 pub fn awaits(view: View) -> bool {
     REGISTER.with_borrow(|register| register.open.iter().any(|known| known.view == view && known.awaits))
@@ -253,12 +335,12 @@ pub fn awaits(view: View) -> bool {
 /// one takes it down once it is empty ([`closed`]). How many lines of the
 /// control channel nobody answers.
 pub fn close(view: View, part: Part) -> usize {
-    let Some((line, heir, unheard)) = REGISTER.with_borrow_mut(|register| {
+    let Some((lines, heir, unheard)) = REGISTER.with_borrow_mut(|register| {
         register.keys = register.keys.filter(|front| *front != view);
         let at = register.open.iter().position(|known| known.view == view && known.window.is_some())?;
         let mut gone = register.open.remove(at);
         let (words, own): (Vec<Word>, Vec<Word>) =
-            std::mem::take(&mut gone.words).into_iter().partition(|word| matches!(word, Word::Go(..) | Word::Told(..) | Word::Page(_) | Word::Give(_) | Word::Part { .. }));
+            std::mem::take(&mut gone.words).into_iter().partition(|word| !matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Say(_)));
         let heir = register.instead_of(&gone).map(|heir| {
             heir.words.push(Word::Part { from: view, part: Box::new(part), asked: false });
             heir.words.extend(words.into_iter().map(|word| match word {
@@ -267,13 +349,13 @@ pub fn close(view: View, part: Part) -> usize {
             }));
             heir.view
         });
-        let line = gone.window.as_ref().map(|(_, line)| line.clone());
+        let lines: Vec<Line> = gone.window.iter().map(|(_, line)| line).chain(&gone.next).cloned().collect();
         register.closed.push(gone);
-        Some((line, heir, own.iter().filter(|word| matches!(word, Word::Say(_))).count()))
+        Some((lines, heir, own.iter().filter(|word| matches!(word, Word::Say(_))).count()))
     }) else {
         return 0;
     };
-    line.iter().for_each(Line::end);
+    lines.iter().for_each(Line::end);
     // What was begun in it and still goes on wakes the one that has it now.
     if let Some(heir) = heir {
         view.hand_wakes(heir);
@@ -411,6 +493,12 @@ pub fn front() -> Option<Front> {
     visible.unwrap_or_else(|| front.view.on_screen()).then_some(front)
 }
 
+/// The window a person has before them, where that is another than this one
+/// and shows this computer.
+pub fn front_beside(view: View, computer: &str) -> Option<Front> {
+    front().filter(|front| front.view != view && front.computer == computer)
+}
+
 /// The Terminals of a computer a person has before them: an agent there that
 /// comes to need them rings nowhere.
 pub fn seen(computer: &str) -> Vec<u32> {
@@ -459,18 +547,23 @@ pub fn tell_others(view: View, word: impl Fn() -> Word) {
 }
 
 /// The next thing the others told a window, in the order they did. What is
-/// about its Terminals waits for as long as those are on their way to it.
+/// about its Terminals waits for as long as those are on their way to it, and
+/// what another had by the way this one goes over to until it is there.
 pub fn word(view: View) -> Option<Word> {
     let (word, later) = REGISTER.with_borrow_mut(|register| {
         let held_back = register.held_back.as_ref().filter(|(_, file)| file.exists()).map(|(parts, _)| *parts);
-        let Some(known) = register.known(view) else { return (None, false) };
+        let Register { open, reach, .. } = register;
+        let Some(known) = open.iter_mut().find(|known| known.view == view) else { return (None, false) };
+        let next = known.window.as_ref().and_then(|(_, line)| reach.way(line.route.name()).filter(|way| !way.same(&line.route)));
         let (mut waits, mut later) = (known.awaits, false);
         let at = known.words.iter().position(|word| match word {
-            Word::Settings | Word::Front | Word::Hush | Word::Say(_) => true,
+            Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Say(_) => true,
             Word::Part { .. } | Word::Give(_) if held_back == Some(matches!(word, Word::Part { .. })) => {
                 (waits, later) = (true, true);
                 false
             }
+            Word::Part { part, .. } if next.is_some_and(|next| part.route().same(next)) => false,
+            Word::Ended(_) => next.is_none(),
             // Those of windows that closed are not what it opened for.
             Word::Part { .. } => true,
             Word::Go(..) | Word::Told(..) | Word::Page(_) | Word::Give(_) => !waits,

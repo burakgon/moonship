@@ -31,7 +31,7 @@ impl Viewer {
     pub(super) fn tend_windows(&mut self, view: View) {
         let mut seen = false;
         while let Some(word) = windows::word(view) {
-            let about_all = matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Give(_));
+            let about_all = matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Give(_) | Word::Connect(_) | Word::Ended(_));
             if !about_all && !std::mem::replace(&mut seen, true) {
                 self.see_windows(view);
             }
@@ -62,6 +62,8 @@ impl Viewer {
                     self.take_page(view, number);
                     self.page_told(view, number, pages::told::OPENED);
                 }
+                Word::Connect(computer) => self.connect(view, computer),
+                Word::Ended(says) => self.say_ended(view, says),
                 Word::Give(to) => self.give(view, to),
                 Word::Part { from, part, asked } => self.take_in(view, *part, asked, from == view),
                 Word::Say(line) => self.obey(view, &line),
@@ -103,6 +105,9 @@ impl Viewer {
     /// closed meanwhile all stays, or is put back where it was.
     fn give(&mut self, view: View, to: View) {
         let Some((route, holds)) = windows::wants(to) else { return };
+        // By the way this window has there: the other goes over to the same,
+        // or was there first.
+        let route = self.route_of(route.name()).unwrap_or(route);
         let part = self.take_part(view, &route, &holds);
         let front = part.was_front();
         match windows::tell(to, Word::Part { from: view, part: Box::new(part), asked: true }) {

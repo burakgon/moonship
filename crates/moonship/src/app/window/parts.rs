@@ -57,6 +57,11 @@ pub(in crate::app) struct Part {
 }
 
 impl Part {
+    /// The way to its computer, as the window that had it had it.
+    pub(in crate::app) fn route(&self) -> &Connection {
+        &self.route
+    }
+
     /// Whether what one looked at is of it.
     pub(super) fn was_front(&self) -> bool {
         self.front

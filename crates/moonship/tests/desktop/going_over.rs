@@ -1,9 +1,19 @@
-//! Another Keeper runs on a computer, and every Terminal is another: the
-//! window goes over to it with what was written there.
-use super::along::{open_file, text};
+//! A window of its own whose computer does not answer: it says so as the main
+//! one does, and goes on once it does. Where another Keeper runs there by
+//! then, and every Terminal is another, it goes over to that with what was
+//! written in it.
+use super::along::{message, open_file, text, workspace};
+use super::closing::ANSWERED;
 use super::computers::{both, works_in};
+use super::keeper_ended::kill_keeper;
+use super::own_window::{keys_to, main_window, numbers, open, project, within};
 use super::pages::tabs;
+use super::shipping::{git_in, repository};
+use super::talking::{composer, play};
 use super::*;
+
+const ENDED: &str = "Moonship’s background program ended. Bringing your tabs back…\n";
+const CARD: &str = "\nended card ";
 
 /// The words of the tab in front.
 fn front(app: &mut App) -> String {
@@ -47,25 +57,376 @@ fn reads(app: &mut App, name: &str) -> String {
     text(app)
 }
 
-/// The computer in front restarted. The window does not go to other
-/// Terminals by itself: it says that the computer is away, and goes over at a
-/// press.
+/// Every window goes over to the Keeper that follows one that was killed,
+/// each to the tab it had in front, though that has another number now. What
+/// was written there and not saved is there still, and what happened is said
+/// once: in the window the person has before them.
 #[test]
-fn a_computer_that_was_restarted_while_in_front_is_gone_back_to_at_a_press() {
+fn a_window_of_its_own_goes_on_with_the_tab_it_had_and_what_was_written_as_another_keeper_follows() {
+    let host = Client::new();
+    let gone = terminal_in(&host, "Orbit", "Gone");
+    let [there, _] = ["Shell", "Server"].map(|name| terminal_in(&host, "Orbit", name));
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["close", &gone]);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Original\n").unwrap();
+    let mut app = main_window(&host, &there);
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    see(&mut app, &format!("\npane {beside} "));
+    within(&mut app, own, |app| {
+        writes(app, "notes.txt", "not saved");
+        let ids = tabs(app).0;
+        app.click(&format!("tab {}", ids[1]));
+        works(app, &host, "Server", "before");
+    });
+    // What the Core has in front is not what that window shows.
+    app.click(&format!("tab {beside}"));
+    works(&mut app, &host, "Notes", "here");
+    keys_to(&mut app, Some(own));
+
+    kill_keeper(&host);
+    let mut told = false;
+    within(&mut app, own, |app| {
+        until(|| {
+            let scene = app.scene();
+            told |= scene.contains(ENDED);
+            scene.contains(CARD)
+        });
+        assert!(told, "nothing said what went on");
+        app.click("ended ok");
+        works(app, &host, "Server", "after");
+        assert_eq!(reads(app, "notes.txt"), "not saved");
+    });
+    until(|| front(&mut app) == "Notes");
+    // Said once, and each has its own as before.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!app.scene().contains(CARD) && !app.scene().contains("\nfile-tab "), "{}", app.scene());
+    assert_eq!(numbers(&mut app), [1, own]);
+
+    within(&mut app, own, |app| app.ask("quit"));
+    until(|| numbers(&mut app) == [1]);
+    app.back_to("local.Orbit");
+    assert_eq!(reads(&mut app, "notes.txt"), "not saved");
+}
+
+/// With the keys elsewhere the main window says it, and the others say
+/// nothing.
+#[test]
+fn what_happened_to_the_background_program_is_said_in_the_main_window_where_no_other_is_in_front() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &there);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, None);
+    kill_keeper(&host);
+    see(&mut app, CARD);
+    within(&mut app, own, |app| {
+        works(app, &host, "Shell", "after");
+        assert!(!app.scene().contains(CARD), "{}", app.scene());
+    });
+}
+
+/// The main window is at another computer: a window of its own here says what
+/// goes on, and is at the tab it had once all of them are back.
+#[test]
+fn a_window_of_its_own_goes_on_at_this_computer_with_the_main_one_at_another() {
     let pair = Pair::new();
     let mut app = both(&pair);
+    let last = ["One", "Two", "Three", "Four"].map(|name| terminal_in(&pair.here, "Atlas", name))[3].clone();
+    app.back_to("local.Atlas");
+    until(|| tabs(&mut app).0.contains(&last));
+    let own = open(&mut app, &workspace(&pair.here, "Atlas"));
+    within(&mut app, own, |app| {
+        app.click(&format!("tab {last}"));
+        works(app, &pair.here, "Four", "before");
+    });
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    keys_to(&mut app, Some(own));
+    kill_keeper(&pair.here);
+    within(&mut app, own, |app| {
+        see(app, ENDED);
+        see(app, CARD);
+        assert_eq!((front(app).as_str(), tabs(app).0.len()), ("Four", 5), "{}", app.scene());
+        app.click("ended ok");
+        works(app, &pair.here, "Four", "after");
+    });
+    pair.here.ok(&["shutdown"]);
+    within(&mut app, own, |app| {
+        see(app, "Moonship’s background program has ended\n");
+        app.click("button begin");
+        works(app, &pair.here, "Four", "once more");
+    });
+}
+
+/// What is left open in the main window holds up none that a person has
+/// before them.
+#[test]
+fn what_is_open_in_the_main_window_makes_room_where_another_waits_for_it() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &there);
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    app.click("button settings");
+    see(&mut app, "\nsetting search ");
+    keys_to(&mut app, Some(own));
+    kill_keeper(&host);
+    within(&mut app, own, |app| {
+        see(app, CARD);
+        app.click("ended ok");
+        works(app, &host, "Shell", "after");
+    });
+    until(|| front(&mut app) == "Notes" && answers(&mut app));
+}
+
+/// One that was shut down is begun again at a press alone, in whichever
+/// window that is.
+#[test]
+fn a_keeper_that_was_shut_down_is_begun_again_from_a_window_of_its_own() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &there);
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    host.ok(&["shutdown"]);
+    within(&mut app, own, |app| {
+        see(app, "Moonship’s background program has ended\n");
+        app.click("button begin");
+        works(app, &host, "Shell", "again");
+        assert!(!app.scene().contains(CARD), "{}", app.scene());
+    });
+    until(|| front(&mut app) == "Notes" && answers(&mut app));
+}
+
+/// What a window opened for is on its way to it as the background program
+/// ends, and it goes over before it has that: it is there with the tabs that
+/// came back.
+#[test]
+fn what_is_on_its_way_to_a_window_as_the_background_program_ends_is_there_with_the_next() {
+    for held in ["give", "part"] {
+        let host = Client::new();
+        let there = terminal_in(&host, "Orbit", "Shell");
+        std::fs::write(host.0.join("Orbit/notes.txt"), "Original\n").unwrap();
+        terminal_in(&host, "Atlas", "Notes");
+        let mut app = main_window(&host, &there);
+        writes(&mut app, "notes.txt", "not saved");
+        let hold = host.0.join("hold");
+        std::fs::write(&hold, "").unwrap();
+        app.ask(&format!("hold-back {held} {}", hold.display()));
+        let own = super::along::begin(&mut app, &workspace(&host, "Orbit"));
+        keys_to(&mut app, None);
+        kill_keeper(&host);
+        see(&mut app, CARD);
+        app.click("ended ok");
+        std::fs::remove_file(&hold).unwrap();
+        within(&mut app, own, |app| {
+            until(|| front(app) == "Shell" || app.scene().contains("\nfile-tab notes.txt "));
+            assert_eq!(reads(app, "notes.txt"), "not saved");
+        });
+        until(|| front(&mut app) == "Notes");
+        assert!(!app.scene().contains("\nfile-tab "), "{}", app.scene());
+    }
+}
+
+/// A question in front holds a window up on its way over to the next Keeper.
+/// What another gives it meanwhile, which is there already, waits for it.
+#[test]
+fn what_a_window_gives_to_one_that_is_held_up_waits_until_that_is_over_too() {
+    let host = Client::new();
+    let orbit = repository(&host, "Orbit");
+    git_in(&orbit, &host.0, &["worktree", "add", "-q", "-b", "fix", "../fix"]);
+    std::fs::write(host.0.join("fix/README.md"), "one\ntwo\n").unwrap();
+    let [_, fix, _] = [("Orbit", "Shell"), ("fix", "Fix"), ("Atlas", "Notes")].map(|(folder, name)| terminal_in(&host, folder, name));
+    let mut app = main_window(&host, &fix);
+    let shared = open(&mut app, &project(&host, "Orbit"));
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    within(&mut app, own, |app| {
+        works(app, &host, "Shell", "before");
+        writes(app, "README.md", "not saved");
+    });
+    within(&mut app, shared, |app| {
+        app.ask("focus in");
+        see(app, "\nship message ");
+        app.click("ship message");
+        app.ask("commit Half a thought");
+        app.click(&format!("pane {fix}"));
+        works(app, &host, "Fix", "there");
+        app.ask("command 7");
+        see(app, "\nclose card ");
+    });
+    keys_to(&mut app, None);
+
+    kill_keeper(&host);
+    see(&mut app, CARD);
+    within(&mut app, own, |app| {
+        until(|| answers(app) && app.scene().contains("\nfile-tab README.md "));
+        assert_eq!(text(app), "not saved");
+        app.ask("quit");
+    });
+    until(|| numbers(&mut app) == [1, shared]);
+    within(&mut app, shared, |app| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let scene = app.scene();
+        assert!(scene.contains("\nclose card ") && scene.contains("\nlink "), "{scene}");
+        assert_eq!(message(app), "Half a thought");
+        app.click("close cancel");
+        works(app, &host, "Fix", "after");
+        app.back_to("local.Orbit");
+        assert_eq!(reads(app, "README.md"), "not saved");
+    });
+}
+
+/// Until a window that is held up is over, it shows what it did, and the
+/// chat in it says what goes on.
+#[test]
+fn a_chat_stays_in_sight_in_a_window_that_is_held_up() {
+    let host = Client::new();
+    let chat = play(&host, ANSWERED);
+    terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &chat);
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    let said = " It is faster.";
+    within(&mut app, own, |app| {
+        app.ask("focus in");
+        see(app, said);
+        app.ask("command 7");
+        see(app, "\nclose card ");
+    });
+    keys_to(&mut app, None);
+    kill_keeper(&host);
+    see(&mut app, CARD);
+    within(&mut app, own, |app| {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let scene = app.scene();
+        assert!(scene.contains("\nclose card ") && scene.contains(" lost | Moonship’s background program ended.") && scene.contains(said), "{scene}");
+    });
+}
+
+/// The page of a pull request with a reply that was not sent.
+#[test]
+fn a_reply_to_a_pull_request_is_there_with_the_next_background_program() {
+    use super::pull_page::{a_reply_begun, front, reply};
+    let host = Client::new();
+    let mut app = a_reply_begun(&host, "1280 800");
+    terminal_in(&host, "Atlas", "Notes");
+    until(|| app.row("local.Atlas").is_some());
+    let pull = front(&app.scene());
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    within(&mut app, own, |app| until(|| reply(app).0 == "Half a thought"));
+    keys_to(&mut app, None);
+    kill_keeper(&host);
+    see(&mut app, CARD);
+    within(&mut app, own, |app| {
+        until(|| answers(app) && app.scene().contains(&format!("\n{pull} ")));
+        app.click(&pull);
+        until(|| app.scene().contains("\npr reply-0 "));
+        assert_eq!(reply(app).0, "Half a thought");
+    });
+}
+
+/// A workspace of another computer in a window of its own, with the main one
+/// at this computer: it says that the connection is gone, which is made again
+/// at a press there, and shows what it did. It goes over by itself once
+/// another Keeper runs there, to what that has open in its workspace.
+#[test]
+fn a_workspace_of_another_computer_in_its_own_window_says_when_it_is_away_and_comes_back() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    std::fs::write(pair.there.0.join("Orbit/notes.txt"), "Original\n").unwrap();
     app.back_to("studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "first");
+    let own = open(&mut app, &workspace(&pair.there, "Orbit"));
+    within(&mut app, own, |app| writes(app, "notes.txt", "not saved"));
+    app.back_to("local.Atlas");
+    works_in(&mut app, &pair, "local.Atlas", "2", "here");
+    within(&mut app, own, |app| app.click("tab 1"));
+
+    pair.run(&["bridge", "disconnect", "studio"]);
+    within(&mut app, own, |app| {
+        see(app, " studio is not connected\n");
+        // What the Terminal showed stays, and nothing typed goes anywhere.
+        see(app, "\npane 1 ");
+        app.ask("commit LOST");
+        app.click("button connect");
+        works(app, &pair.there, "Orbit shell", "goes on");
+        assert_eq!(reads(app, "notes.txt"), "not saved");
+        app.click("tab 1");
+    });
+    let read = pair.there.ok(&["read", "1"]);
+    assert!(read.contains("first") && !read.contains("LOST"), "{read}");
+    works_in(&mut app, &pair, "local.Atlas", "2", "still here");
+
     pair.there.ok(&["shutdown"]);
-    for folder in ["Orbit", "Atlas"] {
-        terminal_in(&pair.there, folder, "Next");
-    }
-    see(&mut app, " studio is not connected\n");
-    app.ask("commit LOST");
-    app.click("button connect");
-    works(&mut app, &pair.there, "Next", "goes on");
-    for id in ["1", "2"] {
-        assert!(!pair.there.ok(&["read", id]).contains("LOST"));
+    terminal_in(&pair.there, "Comet", "Another");
+    terminal_in(&pair.there, "Orbit", "Next");
+    within(&mut app, own, |app| {
+        works(app, &pair.there, "Next", "there again");
+        assert_eq!(reads(app, "notes.txt"), "not saved");
+    });
+    assert!(!pair.there.ok(&["read", "1"]).contains("there again"));
+    works_in(&mut app, &pair, "local.Atlas", "2", "as before");
+}
+
+/// A chat says over its field that its computer is away in a window of its
+/// own too, and the button there connects it again.
+#[test]
+fn a_chat_in_a_window_of_its_own_leads_back_to_its_computer() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let chat = play(&pair.there, ANSWERED);
+    app.back_to("studio.Orbit");
+    let own = open(&mut app, &workspace(&pair.there, "Orbit"));
+    app.back_to("local.Atlas");
+    within(&mut app, own, |app| {
+        app.ask("focus in");
+        app.click(&format!("tab {chat}"));
+        see(app, " It is faster.");
+        app.ask("commit Half a thought");
+        until(|| composer(app) == "Half a thought");
+        pair.run(&["bridge", "disconnect", "studio"]);
+        until(|| app.scene().lines().any(|line| line.starts_with("talk-notice ") && line.ends_with(" lost | studio is not connected.")));
+        app.click("talk-dock reach");
+        until(|| answers(app) && !app.scene().contains("\ntalk-notice "));
+        assert_eq!(composer(app), "Half a thought");
+    });
+}
+
+/// The computer in front of the main window restarted. Neither that one nor
+/// a window of its own there goes to other Terminals by itself: both say that
+/// it is away, and a press in either brings both back.
+#[test]
+fn a_computer_that_was_restarted_while_in_front_is_gone_back_to_at_a_press() {
+    for with_own in [false, true] {
+        let pair = Pair::new();
+        let mut app = both(&pair);
+        app.back_to("studio.Orbit");
+        works_in(&mut app, &pair, "studio.Orbit", "1", "first");
+        let own = with_own.then(|| open(&mut app, &workspace(&pair.there, "Orbit")));
+        pair.there.ok(&["shutdown"]);
+        for folder in ["Orbit", "Atlas"] {
+            terminal_in(&pair.there, folder, "Next");
+        }
+        for window in [1].into_iter().chain(own) {
+            within(&mut app, window, |app| {
+                see(app, " studio is not connected\n");
+                app.ask("commit LOST");
+            });
+        }
+        if own.is_some() {
+            // What is open in the main window makes room for the one in front.
+            app.click("button settings");
+            see(&mut app, "\nsetting search ");
+            keys_to(&mut app, own);
+        }
+        within(&mut app, own.unwrap_or(1), |app| {
+            app.click("button connect");
+            works(app, &pair.there, "Next", "goes on");
+        });
+        until(|| front(&mut app) == "Next" && answers(&mut app));
+        for id in ["1", "2"] {
+            assert!(!pair.there.ok(&["read", id]).contains("LOST"));
+        }
     }
 }
 

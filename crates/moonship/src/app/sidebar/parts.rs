@@ -174,6 +174,38 @@ impl Bar {
         (turned, front)
     }
 
+    /// Where the Terminal in front stands: its workspace, its tab among
+    /// those there, and its Pane in that.
+    pub fn front_place(&self) -> Option<(String, usize, usize)> {
+        let front = self.sidebar.helpers.root(self.focus()?);
+        let workspace = self.workspace_id(front)?.to_owned();
+        let tabs = self.tabs_of(&workspace);
+        let tab = tabs.iter().position(|ids| ids.contains(&front))?;
+        let pane = tabs[tab].iter().position(|&id| id == front)?;
+        Some((workspace, tab, pane))
+    }
+
+    /// What stands there is in front, as after another Keeper brought the
+    /// tabs back, with other numbers. Nobody pressed anything, so the Core is
+    /// not asked to look at it.
+    pub fn bring_front(&mut self, (workspace, tab, pane): (String, usize, usize)) {
+        let tabs = self.tabs_of(&workspace);
+        if let Some(ids) = tabs.get(tab).or(tabs.first()) {
+            self.focus = ids.get(pane).or(ids.first()).copied();
+            self.lay_out(self.size, self.scale);
+        }
+    }
+
+    /// The tabs of a workspace, in their order, by the Terminals of each.
+    fn tabs_of(&self, workspace: &str) -> Vec<Vec<u32>> {
+        let ids = self.sidebar.rows.iter().map(|row| {
+            let mut ids = Vec::new();
+            row.terminals(&mut ids);
+            ids
+        });
+        ids.filter(|ids| ids.first().is_some_and(|&id| self.workspace_id(id) == Some(workspace))).collect()
+    }
+
     /// Zooms the Pane again that was, once it is in front here.
     pub fn stand_as(&mut self, front: Front) {
         self.zoomed = front.zoomed;

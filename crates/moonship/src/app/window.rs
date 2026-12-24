@@ -2974,6 +2974,7 @@ impl Viewer {
             self.tend_ended(view);
             self.refresh_machines(view);
         }
+        self.tend_ways(view);
         self.follow_link(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);

@@ -14,6 +14,7 @@ use crate::bridge::Keeper;
 const REST: Duration = Duration::from_millis(1500);
 /// One that ends again within this is not begun over and over.
 const SOON: Duration = Duration::from_secs(60);
+const BRINGS_BACK: &str = "Moonship’s background program ended. Bringing your tabs back…";
 
 #[derive(Default)]
 pub(super) struct Ended {
@@ -66,11 +67,12 @@ impl Viewer {
         };
         let next = self.local_route().cloned();
         let Some(seen) = &self.ended.seen else { return };
-        if there && next.is_some_and(|route| !route.same(&seen.route)) {
+        if there && (front || seen.step == Step::Returns) && next.is_some_and(|route| !route.same(&seen.route)) {
             return self.keeper_back(view);
         }
-        match seen.step {
-            Step::Rests => match REST.checked_sub(seen.since.elapsed()) {
+        let (step, since) = (seen.step, seen.since);
+        match step {
+            Step::Rests => match REST.checked_sub(since.elapsed()) {
                 Some(left) => view.waker().wake_after(left + Duration::from_millis(1)),
                 None => {
                     self.ended.began = Some(Instant::now());
@@ -80,7 +82,7 @@ impl Viewer {
             // Begun by another program meanwhile, as by a command.
             Step::Waits if Keeper::current().is_ok() => self.begin_keeper(view),
             // A card in front holds the way over up.
-            Step::Returns if front && !self.machine_blocked() => self.fleet.visit(view, "local", Then::Show),
+            Step::Returns if front && self.free_to_go(view, "local") => self.fleet.visit(view, "local", Then::Show),
             _ => {}
         }
     }
@@ -93,18 +95,30 @@ impl Viewer {
         let killed = route.killed();
         let step = if killed && self.ended.began.is_none_or(|at| at.elapsed() > SOON) { Step::Rests } else { Step::Waits };
         eprintln!("moonship: the Keeper of this computer ended, {}", if killed { "killed" } else { "shut down" });
-        if front {
-            // What was about its Terminals goes, and what was written stays.
-            (self.finding, self.agent_picker, self.renaming, self.hooking) = (None, None, None, None);
-            self.leave_front(view);
-        }
-        self.keep_reviews(&route);
+        self.terminals_ended(view, &route);
         self.ended.seen = Some(Seen { route, since: Instant::now(), step, held: held.len(), temps, killed });
         view.request_frame();
     }
 
+    /// What was about the Terminals of a Keeper that ended goes, and what was
+    /// written stays.
+    pub(super) fn terminals_ended(&mut self, view: View, route: &Connection) {
+        if self.connection.same(route) {
+            (self.finding, self.agent_picker, self.renaming, self.hooking) = (None, None, None, None);
+            self.leave_front(view);
+        }
+        self.keep_reviews(route);
+    }
+
+    /// A person has another begun, where that waits for them.
+    pub(super) fn start_keeper(&mut self, view: View) {
+        if self.ended.seen.as_ref().is_some_and(|seen| seen.step == Step::Waits) {
+            self.begin_keeper(view);
+        }
+    }
+
     /// Begins another Keeper, and has it bring the tabs back.
-    pub(super) fn begin_keeper(&mut self, view: View) {
+    fn begin_keeper(&mut self, view: View) {
         let Some(seen) = &mut self.ended.seen else { return };
         seen.step = Step::Begins;
         self.fleet.run(view, "local".into(), Doing::Connect);
@@ -129,22 +143,50 @@ impl Viewer {
         }
         let Some(seen) = self.ended.seen.take() else { return };
         if seen.killed && seen.held > 0 {
-            let words = Words { card: "ended card", cancel: "", accept: "ok" };
-            let mut question = Question::told(words, "Moonship’s background program ended".into(), lines(seen.held, seen.temps), "OK");
-            question.unasked();
-            self.ask(view, confirm::Matter::Told, question);
+            let says = lines(seen.held, seen.temps);
+            // A person who has a window of its own of this computer before
+            // them reads it there, once that is at the next one too.
+            match windows::front_beside(view, seen.route.name()) {
+                Some(front) => {
+                    let _ = windows::tell(front.view, windows::Word::Ended(says));
+                }
+                None => self.say_ended(view, says),
+            }
         }
         view.request_frame();
     }
 
+    pub(super) fn say_ended(&mut self, view: View, says: Vec<(Tone, String)>) {
+        let words = Words { card: "ended card", cancel: "", accept: "ok" };
+        let mut question = Question::told(words, "Moonship’s background program ended".into(), says, "OK");
+        question.unasked();
+        self.ask(view, confirm::Matter::Told, question);
+    }
+
     /// What goes on, as the word at the window's bottom says it, and whether
-    /// it has a button that begins another.
+    /// it has a button that begins another. A window of its own says what the
+    /// main one does.
     pub(super) fn ended_word(&self) -> Option<(&'static str, bool)> {
-        let seen = self.ended.seen.as_ref().filter(|seen| seen.route.same(&self.connection))?;
-        Some(match seen.step {
+        if !self.main() {
+            // Until this one is at the next too, where the main one is.
+            let goes_over = || windows::way(self.connection.name()).is_some_and(|way| !way.same(&self.connection));
+            return windows::ended().or_else(|| goes_over().then_some((BRINGS_BACK, false)));
+        }
+        self.keeper_word().filter(|_| self.ended.seen.as_ref().is_some_and(|seen| seen.route.same(&self.connection)))
+    }
+
+    /// The same, whichever computer is in front.
+    pub(super) fn keeper_word(&self) -> Option<(&'static str, bool)> {
+        Some(match self.ended.seen.as_ref()?.step {
             Step::Waits => ("Moonship’s background program has ended", true),
-            _ => ("Moonship’s background program ended. Bringing your tabs back…", false),
+            _ => (BRINGS_BACK, false),
         })
+    }
+
+    /// Whether this computer's tabs are there: not where its Keeper ended,
+    /// and the next one has yet to bring them back.
+    pub(super) fn tabs_are_back(&self) -> bool {
+        self.ended.seen.as_ref().is_none_or(|seen| seen.step == Step::Returns)
     }
 
     /// What the window holds of the computer in front goes on with this way

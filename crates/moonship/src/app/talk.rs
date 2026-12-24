@@ -429,11 +429,12 @@ impl Talks {
             return redraw;
         }
         // A closed tab's chat goes, and all it held with it: what was
-        // written for its questions is in its field, kept on the disk. One
-        // that can still come back stays as it is.
+        // written for its questions is in its field, kept on the disk.
         let before = talks.len();
         let mut gone = Vec::new();
-        for mut t in talks.extract_if(.., |t| t.route.retired() || !route.stale() && t.route.same(route) && !bar.closes(t.terminal) && bar.chat_of(t.terminal).is_none() && bar.talk_of(t.terminal).is_none() && !t.changes_there()) {
+        // One that can still come back stays as it is, and so does one of the
+        // computer in front until there is another way to it.
+        for mut t in talks.extract_if(.., |t| t.route.retired() && !t.route.same(route) || !route.stale() && t.route.same(route) && !bar.closes(t.terminal) && bar.chat_of(t.terminal).is_none() && bar.talk_of(t.terminal).is_none() && !t.changes_there()) {
             gone.push((t.route.clone(), t.terminal, t.session.clone().filter(|_| t.followed), t.let_go_of_asks()));
         }
         left_asks(&mut self.asks_left, gone);

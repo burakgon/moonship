@@ -3,8 +3,10 @@
 //! never dial a saved SSH address or create a new Terminal.
 use super::*;
 use crate::app::computers::{self, Choice, Computers, Link, Machine, Next, Trouble};
+use crate::app::connection::Line;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::sidebar::{Action, Group};
+use crate::app::sidebar::{Action, Group, Holds};
+use crate::app::windows::Reach;
 use crate::bridge::{self, Computer, Step};
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -35,6 +37,9 @@ pub(super) struct Fleet {
     /// The way to the computer in front that leads nowhere any more, as
     /// another Keeper runs there since.
     left_behind: Option<Connection>,
+    /// The next way to the computer of a window of its own, while its first
+    /// stream is opened.
+    next: Option<(Line, mpsc::Receiver<UnixStream>)>,
 }
 
 /// What is done to a saved computer, beside the window: SSH and the
@@ -119,12 +124,16 @@ struct Parked {
 }
 
 impl Parked {
-    fn open(view: View, connection: Connection, writer: UnixStream) -> Self {
+    /// `holds` is what a window of its own is for.
+    fn open(view: View, line: Line, writer: UnixStream, holds: Option<Holds>) -> Self {
         let (requests, queue) = mpsc::channel();
         let told = sidebar::Shared::default();
         let mut bar = Bar::new(told.clone());
+        if let Some(holds) = holds {
+            bar = bar.holding(holds);
+        }
+        let connection = line.route.clone();
         bar.away = connection.remote();
-        let line = connection.line(&view.own_waker());
         std::thread::spawn(move || sidebar::follow(&told, &line, false));
         let route = connection.clone();
         let replies = view.waker();
@@ -141,6 +150,15 @@ impl Parked {
 
     fn ready(&self) -> bool {
         self.told && !self.connection.stale()
+    }
+
+    /// Takes what its Core told. Whether that is of its tabs, where there is
+    /// something new.
+    fn take_told(&mut self, view: View) -> Option<bool> {
+        let changed = self.bar.take().is_some();
+        self.told |= changed;
+        let listed = self.told && self.bar.sync_projects(&self.connection, view);
+        (changed || listed).then_some(changed)
     }
 }
 
@@ -292,10 +310,54 @@ impl Fleet {
         self.hosts.iter().find(|host| host.name == name).map(|host| host.state != "offline")
     }
 
-    /// Whether what is lost of the computer in front waits for a person: else
-    /// it goes on by itself.
+    /// Whether what is lost of the computer in front, or of the one of a
+    /// window, waits for a person: else it goes on by itself.
     pub(super) fn waits(&self, route: &Connection) -> bool {
         self.connected(route.name()) == Some(false) || self.left_behind.as_ref().is_some_and(|left| left.same(route))
+    }
+
+    /// The ways the windows go by, `front` being that to the computer in
+    /// front, and which of the saved ones are connected. `back` where this
+    /// computer's tabs are there, and not on their way back.
+    fn reach(&self, front: &Connection, ended: Option<(&'static str, bool)>, back: bool) -> Reach {
+        let others = self.others.values().filter(|parked| parked.ready() && (back || parked.connection.remote()));
+        let left = self.left_behind.as_ref().filter(|left| left.same(front)).map(Connection::name);
+        Reach {
+            ways: std::iter::once(front).chain(others.map(|parked| &parked.connection)).cloned().collect(),
+            saved: self.hosts.iter().map(|host| (host.name.clone(), host.state != "offline" && left != Some(&host.name))).collect(),
+            ended,
+        }
+    }
+
+    /// Opens the next way to the computer of a window of its own: beside the
+    /// window, as a computer can take its time.
+    fn go_over(&mut self, view: View, line: Line) {
+        self.others.clear();
+        let (opened, stream) = mpsc::channel();
+        self.next = Some((line.clone(), stream));
+        let waker = view.own_waker();
+        std::thread::spawn(move || {
+            if let Some(stream) = line.reconnect() {
+                let _ = opened.send(stream);
+                waker.wake();
+            }
+        });
+    }
+
+    /// Whether a window of its own that `holds` this can go over by `way`,
+    /// as its computer told all there is.
+    fn there(&mut self, view: View, way: &Connection, holds: &Holds) -> Option<&mut Bar> {
+        if let Some((line, stream)) = self.next.take_if(|(line, _)| line.route.same(way)) {
+            match stream.try_recv() {
+                Ok(stream) => {
+                    self.others.insert(way.name().to_owned(), Parked::open(view, line, stream, Some(holds.clone())));
+                }
+                Err(_) => self.next = Some((line, stream)),
+            }
+        }
+        let parked = self.others.get_mut(way.name()).filter(|parked| parked.connection.same(way))?;
+        parked.take_told(view);
+        (parked.ready() && !parked.bar.projects.untold()).then_some(&mut parked.bar)
     }
 
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
@@ -501,7 +563,11 @@ impl Fleet {
                         if outdated && old.same(active) {
                             self.left_behind = Some(active.clone());
                         }
-                        if self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
+                        // What a window of its own shows goes on by itself
+                        // once that computer is there again, as what is in
+                        // front here does.
+                        let waits = !outdated && windows::shown(name);
+                        if !waits && self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
                             self.others.remove(name);
                             old.retire();
                         }
@@ -513,7 +579,7 @@ impl Fleet {
                         }
                         if !self.others.contains_key(&name) {
                             self.errors.remove(&name);
-                            self.others.insert(name, Parked::open(view, route, writer));
+                            self.others.insert(name, Parked::open(view, route.line(&view.own_waker()), writer, None));
                         }
                     }
                     dirty = true;
@@ -539,18 +605,14 @@ impl Fleet {
             });
         }
         for computer in self.others.values_mut() {
-            let changed = computer.bar.take().is_some();
-            if changed || computer.told {
-                dirty |= computer.bar.sync_projects(&computer.connection, view);
-            }
-            if changed {
-                computer.told = true;
+            let changed = computer.take_told(view);
+            dirty |= changed.is_some();
+            if changed == Some(true) {
                 let bar = &computer.bar;
                 let seen = windows::seen(computer.connection.name());
                 if computer.alerts.hear(&bar.ids(), bar.heard(), |id| seen.contains(&id), Instant::now()) {
                     view.waker().wake_after(alerts::MERGE);
                 }
-                dirty = true;
             }
         }
         dirty
@@ -1135,7 +1197,9 @@ impl Viewer {
         } else {
             self.show(view);
         }
-        self.hear(view);
+        if self.main() {
+            self.hear(view);
+        }
         true
     }
 
@@ -1327,6 +1391,67 @@ impl Viewer {
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()
+    }
+}
+
+impl Viewer {
+    /// All windows go by one way to a computer. The main one looks after the
+    /// computers, and says here how it goes to each. One of its own whose
+    /// computer has another way since, as another Keeper runs there, goes
+    /// over to that with what is open in it, after the main one.
+    pub(super) fn tend_ways(&mut self, view: View) {
+        if self.main() {
+            return windows::reach(|| self.fleet.reach(&self.connection, self.keeper_word(), self.tabs_are_back()));
+        }
+        let name = self.connection.name().to_owned();
+        let Some(way) = windows::way(&name).filter(|way| !way.same(&self.connection)) else { return };
+        let begun = self.fleet.next.as_ref().is_some_and(|(line, _)| line.route.same(&way)) || self.fleet.bar(&way).is_some();
+        if !begun {
+            self.terminals_ended(view, &self.connection.clone());
+            let line = way.line(&view.own_waker());
+            windows::goes_over(view, line.clone());
+            self.fleet.go_over(view, line);
+        }
+        let Some(bar) = &self.bar else { return };
+        let (holds, front) = (bar.window_holds().clone(), bar.front_place());
+        // A page or question in front holds it up, as in the main one.
+        let blocked = self.machine_blocked();
+        let Some(next) = self.fleet.there(view, &way, &holds).filter(|_| !blocked) else { return };
+        if let Some(front) = front {
+            next.bring_front(front);
+        }
+        if self.activate(view, &name, None) {
+            windows::went_over(view);
+            view.waker().wake();
+        }
+    }
+
+    /// Whether nothing holds the main window up on its way over to the next
+    /// Keeper of a computer. What is left open here makes room, as for a row
+    /// of the list, where a person has a window of its own of that computer
+    /// before them, which goes on only once this one does.
+    pub(super) fn free_to_go(&mut self, view: View, computer: &str) -> bool {
+        if self.machine_blocked() && windows::front_beside(view, computer).is_some() {
+            self.put_away_cards(view);
+            (self.confirmation, self.finding, self.agent_picker, self.computers) = (None, None, None, None);
+            self.leave_front(view);
+        }
+        !self.machine_blocked()
+    }
+
+    /// Has a computer connected again, or this one's Keeper begun, for a
+    /// person who asked for that in this window or in one of its own.
+    pub(super) fn connect(&mut self, view: View, name: String) {
+        if name == "local" {
+            self.start_keeper(view);
+        } else if name == self.connection.name() {
+            if self.fleet.left_behind.is_some() {
+                self.free_to_go(view, &name);
+            }
+            self.reach(view, name);
+        } else {
+            self.fleet.run(view, name, Doing::Connect);
+        }
     }
 }
 
