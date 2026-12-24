@@ -884,3 +884,50 @@ fn windows_that_closed_leave_nothing_running() {
     }
     until(|| runs(&app) == before);
 }
+
+/// A window goes by what it is for, however that is named and wherever it
+/// stands: named anew from outside, its project in a group, which is folded,
+/// and archived. What leads to it leads there all the while, also the next
+/// start of the App.
+#[test]
+fn a_window_goes_on_as_what_it_is_for_is_named_anew_grouped_and_archived() {
+    let host = Client::new();
+    let (mut app, asks) = orbit_and_atlas(&host);
+    let (search, folder) = workspace(&host, "Search");
+    let [own, rest] = [format!("workspace {search}"), project(&host, "Orbit")].map(|holds| open(&mut app, &holds));
+    let named = |app: &mut App, own: u32, name: &str| within(app, own, |app| until(|| app.scene().lines().any(|line| line.starts_with("own-name ") && line.ends_with(&format!(" {name}")))));
+    let shows = |app: &mut App, own: u32, terminal: &str| until(|| windows(app).iter().any(|line| line.starts_with(&format!("window {own} ")) && line.ends_with(&format!(" shows {terminal}"))));
+    host.ok(&["projects", "rename", &search, "Finder"]);
+    named(&mut app, own, "Finder");
+    until(|| app.row("local.Finder").is_some());
+    within(&mut app, rest, |app| until(|| app.row("local.Finder").is_some()));
+
+    app.menu_of("workspace local.Orbit");
+    app.choose("New Group…");
+    app.ask("commit Work");
+    send_key(&mut app, 0x24, 0);
+    see(&mut app, "\nlist-group local.Work ");
+    app.click("list-group local.Work");
+    until(|| app.row("local.Orbit").is_none());
+    let tab = host.command(&["open", "--tab", "--", "cat"]).current_dir(&folder).output().unwrap();
+    let tab = String::from_utf8(tab.stdout).unwrap().trim().to_owned();
+    for terminal in [&tab, &asks] {
+        host.ok(&["focus", terminal]);
+        shows(&mut app, own, terminal);
+    }
+    assert!(within(&mut app, rest, |app| app.row("local.Draw").is_some()));
+
+    host.ok(&["list", "archive", &search]);
+    within(&mut app, rest, |app| until(|| app.row("local.Finder").is_none()));
+    host.ok(&["focus", &tab]);
+    shows(&mut app, own, &tab);
+    app.click("workspace local.Atlas");
+    app.still();
+    assert_eq!(numbers(&mut app), [1, own, rest]);
+    ends(app, own, QUIT);
+    let mut app = starts(&host);
+    until(|| numbers(&mut app).len() == 3);
+    let own = windows(&mut app).iter().find_map(|line| line.contains(&format!(" workspace {search} ")).then(|| line.split(' ').nth(1).unwrap().parse().unwrap())).unwrap();
+    named(&mut app, own, "Finder");
+    shows(&mut app, own, &tab);
+}
