@@ -848,6 +848,12 @@ struct WorkspaceList: View {
             project(row, of: page, on: host)
                 .opacity(entry.archived ? 0.7 : 1)
                 .padding(.top, first || row.close ? 0 : size.between)
+                .overlay(alignment: .top) {
+                    if row.endsGroup {
+                        Rectangle().fill(Ink.rule).frame(height: 1)
+                            .padding(.horizontal, size.outside + size.inside).padding(.top, size.between / 2)
+                    }
+                }
         case .task: task(entry, row, of: page, on: host)
         case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
         case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)

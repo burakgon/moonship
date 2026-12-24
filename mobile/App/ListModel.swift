@@ -531,6 +531,9 @@ struct ListRow: Identifiable {
     var away: PutAway? = nil
     /// A project's heading right under its group's.
     var close = false
+    /// The heading of a project in no group right after a group's rows: a
+    /// line over it ends the group, or it would stand there as one of it.
+    var endsGroup = false
 }
 
 extension ListRow.Kind {
@@ -645,6 +648,8 @@ struct ListPage {
                     if !asks.isEmpty { rows += [heading] + (folded.contains(head.root) ? [] : asks) }
                     continue
                 }
+            } else if let last = rows.last {
+                heading.endsGroup = last.kind != .group && entries[last.entry].under != nil
             }
             rows.append(heading)
             guard !folded.contains(head.root) else { continue }

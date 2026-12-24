@@ -166,6 +166,8 @@ import Testing
         #expect(stands(page) == "[Work] orbit a1 w:Flaky_test atlas a3 lumen a4 a5 [Side] kite a6")
         // The heading's project stands right under it, the next one apart.
         #expect(page.rows.filter { $0.kind == .project }.map(\.close) == [true, false, false, true])
+        // A line ends the group over the one in none that comes after it.
+        #expect(page.rows.filter { $0.kind == .project }.map(\.endsGroup) == [false, false, true, false])
         #expect(page.entries.map { $0.group?.colour } == ["blue", "blue", "blue", nil, nil])
         // What is pinned is without a heading while it is, and back under it then.
         var rows = four
@@ -209,6 +211,9 @@ import Testing
         let page = ListPage(entries, folded: ["work"])
         #expect(stands(page) == "[Work] orbit w:Flaky_test lumen a5 kite a6")
         #expect(page.rows.filter { $0.kind == .project }.map(\.close) == [true, false, false])
+        #expect(page.rows.filter { $0.kind == .project }.map(\.endsGroup) == [false, false, true])
+        // With nothing of it in sight its heading alone stands over the next.
+        #expect(!ListPage(try computer(four, one).entries(), folded: ["work"]).rows.contains(where: \.endsGroup))
         let sum = page.sum(of: try #require(page.entries[0].group))
         #expect(sum.agents == 5 && sum.state == .waiting)
         if case .tab(let id, _)? = sum.wants { #expect(id == 2) } else { Issue.record("No way to the one that waits") }
