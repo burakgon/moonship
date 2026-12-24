@@ -10,7 +10,7 @@ const OPEN: &str = "command 345";
 const BACK: &str = "command 346";
 const CLOSE: &str = "command 347";
 const MAIN: &str = "command 348";
-const QUIT: &str = "command 23";
+pub(super) const QUIT: &str = "command 23";
 const ESCAPE: u16 = 0x35;
 
 /// The App as it starts, with whatever comes back by itself.
@@ -25,7 +25,7 @@ fn starts(host: &Client) -> App {
 /// Gives a window the last line of all: the program ends, and nothing is
 /// asked before.
 #[track_caller]
-fn ends(mut app: App, window: u32, line: &str) {
+pub(super) fn ends(mut app: App, window: u32, line: &str) {
     use std::io::Write;
     app.window = window;
     let line = app.line(line);
@@ -67,7 +67,7 @@ fn shut(app: &mut App) {
 
 /// Waits for the main window's corner to say this.
 #[track_caller]
-fn corner_says(app: &mut App, words: &str) {
+pub(super) fn corner_says(app: &mut App, words: &str) {
     let (mut said, deadline) = (Vec::new(), patience());
     while !said.iter().any(|said| said == words) {
         assert!(std::time::Instant::now() < deadline, "not {words}, but {said:?}");
@@ -78,14 +78,14 @@ fn corner_says(app: &mut App, words: &str) {
 }
 
 /// Whether a window has the file open with changes that are not saved.
-fn unsaved(app: &mut App) -> bool {
+pub(super) fn unsaved(app: &mut App) -> bool {
     app.scene().lines().any(|line| line.starts_with("files-lines ") && line.ends_with(" true"))
 }
 
 /// A file of a project open in a window, with something written in it that
 /// is not saved.
 #[track_caller]
-fn write_in_a_file(app: &mut App, words: &str) {
+pub(super) fn write_in_a_file(app: &mut App, words: &str) {
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(app, "\nfiles-lines ");

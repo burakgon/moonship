@@ -25,7 +25,7 @@ impl Viewer {
     /// system waits for that alone.
     pub(in crate::app::window) fn asked_to_quit(&mut self, view: View) -> bool {
         let stake = self.all_at_stake(view);
-        let asks = stake.files || stake.pulls || stake.tasks || !stake.servers.is_empty() || stake.making || stake.leaving.is_some();
+        let asks = stake.files > 0 || stake.pulls || stake.tasks || !stake.servers.is_empty() || stake.making || stake.leaving.is_some();
         let Some(there) = windows::in_sight().filter(|there| asks && *there != view) else { return false };
         windows::tell(there, Word::Do(Box::new(|there, view| there.handle(view, Event::Close)))).is_ok()
     }

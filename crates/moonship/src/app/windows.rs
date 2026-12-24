@@ -669,8 +669,8 @@ pub fn had_in_front(view: View) -> Option<u32> {
 /// begins anew by itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AtStake {
-    /// Files with changes that are not saved.
-    pub files: bool,
+    /// How many files have changes that are not saved.
+    pub files: usize,
     /// Words on the page of a pull request that were not sent.
     pub pulls: bool,
     /// A scheduled task that was written and not made.
@@ -697,7 +697,7 @@ impl AtStake {
     #[must_use]
     pub fn and(self, other: AtStake) -> AtStake {
         AtStake {
-            files: self.files | other.files,
+            files: self.files + other.files,
             pulls: self.pulls | other.pulls,
             tasks: self.tasks | other.tasks,
             servers: self.servers.into_iter().chain(other.servers).collect(),
@@ -727,7 +727,16 @@ pub fn at_stake_elsewhere(view: View) -> AtStake {
 
 /// Another window with files that are not saved.
 pub fn unsaved(view: View) -> Option<View> {
-    REGISTER.with_borrow(|register| register.open.iter().find(|known| known.view != view && known.at_stake.files).map(|known| known.view))
+    REGISTER.with_borrow(|register| register.open.iter().find(|known| known.view != view && known.at_stake.files > 0).map(|known| known.view))
+}
+
+/// How many files are not saved in the windows of a project and of its
+/// workspaces.
+pub fn unsaved_of(computer: &str, root: &str) -> usize {
+    REGISTER.with_borrow(|register| {
+        let its = |known: &&Known| known.computer == computer && (known.project.as_deref() == Some(root) || matches!(&known.holds, Holds::Project(of) if of == root));
+        register.open.iter().filter(its).map(|known| known.at_stake.files).sum()
+    })
 }
 
 /// What the disk has of the windows.
@@ -996,6 +1005,14 @@ pub fn tell_main(word: Word) {
 pub fn tell_others(view: View, word: impl Fn() -> Word) {
     for other in views().into_iter().filter(|other| *other != view) {
         let _ = tell(other, word());
+    }
+}
+
+/// Tells each window something, this one too: it hears that after what others
+/// gave it.
+pub fn tell_all(word: impl Fn() -> Word) {
+    for view in views() {
+        let _ = tell(view, word());
     }
 }
 

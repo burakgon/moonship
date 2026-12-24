@@ -55,10 +55,6 @@ pub(super) fn taken<T>(from: &mut VecDeque<T>, goes: impl Fn(&T) -> bool) -> Vec
 }
 
 impl Editors {
-    pub fn unsaved(&self) -> bool {
-        self.parked.iter().any(|f| f.unsaved())
-    }
-
     pub fn files(&self) -> impl Iterator<Item = &Files> {
         self.parked.iter().map(|file| &**file)
     }

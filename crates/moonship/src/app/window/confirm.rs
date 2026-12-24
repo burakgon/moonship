@@ -198,7 +198,7 @@ impl Viewer {
     fn asks_before_quitting(&mut self, view: View) -> bool {
         // Finish any outstanding document prompts first. Their final
         // action routes Quit back here. Cancel always leaves drafts intact.
-        if self.unsaved_files() {
+        if self.unsaved_files() > 0 {
             return false;
         }
         if let Some(there) = windows::unsaved(view) {
@@ -237,7 +237,7 @@ impl Viewer {
     /// another window since, is asked about first.
     fn quit_as_told(&mut self, view: View, told: &Question) {
         let now = self.all_at_stake(view);
-        if now.files || quit_costs(now).iter().any(|line| !told.lines.contains(line)) {
+        if now.files > 0 || quit_costs(now).iter().any(|line| !told.lines.contains(line)) {
             self.handle(view, Event::Command(Command::Quit as isize));
         } else {
             self.quit(view);

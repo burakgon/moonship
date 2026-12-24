@@ -57,7 +57,7 @@ impl Viewer {
             servers: self.mcp_costs(),
             making: self.starting.underway(),
             leaving: self.still_leaving(),
-            waits: files || self.unsent_pulls_listed() || self.unmade_tasks_listed() || self.unkept_servers_listed() || self.shipping.busy() || self.holds_a_close(),
+            waits: files > 0 || self.unsent_pulls_listed() || self.unmade_tasks_listed() || self.unkept_servers_listed() || self.shipping.busy() || self.holds_a_close(),
             asks: self.confirmation.is_some(),
             documents: self.has_documents(),
             pages: self.bar.iter().chain(self.fleet.every_bar().map(|(_, _, bar, _)| bar)).any(|bar| bar.browsers.keys().next().is_some()),

@@ -2,21 +2,23 @@
 //! not saved, and what was written on a page and not sent. What stands in a
 //! chat's field is kept, and is there again in the next window.
 use super::*;
+use crate::app::files::Files;
 use crate::app::question::Tone;
 
 impl Viewer {
-    pub(super) fn unsaved_files(&self) -> bool {
-        self.editors.unsaved()
-            || self
-                .files
-                .as_deref()
-                .is_some_and(super::super::files::Files::unsaved)
+    /// How many open files have changes that are not saved.
+    pub(super) fn unsaved_files(&self) -> usize {
+        self.unsaved(|_| true)
     }
 
-    /// How many open files of a folder have changes that are not saved.
+    /// The same, of those of a folder.
     pub(super) fn unsaved_in(&self, route: &Connection, folder: &str) -> usize {
+        self.unsaved(|file| file.connection.same(route) && file.folder == folder)
+    }
+
+    fn unsaved(&self, of: impl Fn(&Files) -> bool) -> usize {
         let front = self.files.as_deref().into_iter();
-        front.chain(self.editors.files()).filter(|file| file.connection.same(route) && file.folder == folder && file.unsaved()).count()
+        front.chain(self.editors.files()).filter(|file| file.unsaved() && of(file)).count()
     }
 
     /// What was open of a folder that is gone.

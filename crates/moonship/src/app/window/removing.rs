@@ -27,13 +27,8 @@ pub(super) struct Removal {
     again: bool,
     /// The user was told that what is written in its chats is lost.
     lost: bool,
-}
-
-impl Removal {
-    /// Whether its project goes to another window.
-    pub(super) fn goes(&self, route: &Connection, goes: &sidebar::Goes) -> bool {
-        self.connection.same(route) && goes.project(&self.root)
-    }
+    /// How many files are not saved in windows of its own, as they were told.
+    elsewhere: usize,
 }
 
 /// What goes with a project.
@@ -139,9 +134,18 @@ fn take_out(route: &Connection, root: &str, plan: &Plan) -> Result<(), String> {
 
 impl Viewer {
     /// Remove from Moonship…: asks its computer what goes with a project,
-    /// and shows the question at once.
+    /// and shows the question at once. The main window does, which has all
+    /// projects: this one's, and its workspaces, can each have a window of
+    /// their own, and those close with them.
     pub(super) fn remove_project(&mut self, view: View, connection: &Connection, root: &str) {
-        self.ask_to_remove(view, connection, root, false);
+        if self.main() {
+            return self.ask_to_remove(view, connection, root, false);
+        }
+        let root = root.to_owned();
+        self.have_main(view, true, move |main, view| {
+            let route = main.connection.clone();
+            main.ask_to_remove(view, &route, &root, false);
+        });
     }
 
     fn ask_to_remove(&mut self, view: View, connection: &Connection, root: &str, again: bool) {
@@ -159,7 +163,7 @@ impl Viewer {
         question.waits = true;
         // Return alone removes nothing.
         question.hesitate();
-        let removal = Removal { connection: connection.clone(), root: root.to_owned(), name, look: Look::Wanted, plan: None, again, lost: false };
+        let removal = Removal { connection: connection.clone(), root: root.to_owned(), name, look: Look::Wanted, plan: None, again, lost: false, elsewhere: 0 };
         self.set_aside();
         self.ask(view, Matter::RemoveProject(removal), question);
         self.place();
@@ -187,6 +191,7 @@ impl Viewer {
             (question.lines, question.waits) = (lines, plan.is_none());
             question.hesitate();
             removal.plan = plan;
+            removal.elsewhere = windows::unsaved_of(route.name(), &root);
         }
         view.request_frame();
     }
@@ -217,7 +222,7 @@ impl Viewer {
         let folders: std::collections::BTreeSet<_> = rows.iter().map(|ws| ws.folder.as_str()).collect();
         known.folders = folders.len();
         let goes = |id: &str| plan.rows.iter().any(|row| row == id);
-        known.unsaved = folders.iter().filter(|folder| !self.stays_in(route, folder, goes)).map(|folder| self.unsaved_in(route, folder)).sum();
+        known.unsaved = folders.iter().filter(|folder| !self.stays_in(route, folder, goes)).map(|folder| self.unsaved_in(route, folder)).sum::<usize>() + windows::unsaved_of(route.name(), root);
         let unsent = unsent_words(bar, &self.unsent_there(route, root, plan), Some("stays in the project’s drafts for when you add it again"));
         lines(plan, &known, unsent, route.name())
     }
@@ -231,6 +236,10 @@ impl Viewer {
     /// The question answered: the project goes.
     pub(super) fn remove_now(&mut self, view: View, removal: Removal, question: Question) {
         let Some(plan) = removal.plan.clone() else { return };
+        // The question holds up this window alone.
+        if windows::unsaved_of(removal.connection.name(), &removal.root) > removal.elsewhere {
+            return self.ask_to_remove(view, &removal.connection, &removal.root, true);
+        }
         let mut written = self.unsent_there(&removal.connection, &removal.root, &plan);
         if let Err(why) = talk::put_aside(&mut written)
             && !removal.lost

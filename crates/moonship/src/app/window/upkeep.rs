@@ -266,8 +266,9 @@ impl Viewer {
         self.upkeep.naming.push((self.connection.clone(), rx));
     }
 
-    /// Asks what a workspace takes with it, and shows the question at once. A
-    /// project's own folder goes with the project.
+    /// Asks what a workspace takes with it, and shows the question at once, in
+    /// the window that has it: what is open of it there is not saved, or was
+    /// written and not sent. A project's own folder goes with the project.
     pub(super) fn delete_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == id) else { return };
@@ -277,6 +278,11 @@ impl Viewer {
         if ws.main() && !ws.deletable {
             let (route, root) = (self.connection.clone(), ws.root.clone());
             return self.remove_project(view, &route, &root);
+        }
+        let computer = self.connection.name();
+        if let Some(there) = self.window_of(computer, id) {
+            let (computer, id) = (computer.to_owned(), id.to_owned());
+            return self.lead(view, there, &computer, move |there, view| there.delete_workspace(view, &id));
         }
         let name = ws.name.clone();
         let (title, accept) = if ws.deletable { (format!("Delete “{name}”?"), "Delete") } else { (format!("Remove “{name}” from the list?"), "Remove") };
@@ -412,7 +418,10 @@ impl Viewer {
                 self.talks.forget_written(&route, &mut written);
                 for (_, folder) in &rows {
                     if !self.stays_in(&route, folder, |row| rows.iter().any(|(id, _)| row == id)) {
-                        self.forget_documents(&route, folder);
+                        windows::tell_all(|| {
+                            let (route, folder) = (route.clone(), folder.clone());
+                            windows::Word::Do(Box::new(move |there, _| there.forget_documents(&route, &folder)))
+                        });
                     }
                 }
             } else if matches!(&answer, Err(reason) if [CHANGED, removal::CHANGED].contains(&reason.as_str())) {
