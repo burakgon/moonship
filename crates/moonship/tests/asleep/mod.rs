@@ -935,7 +935,7 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
         assert_eq!([status, message], ["asleep", &says]);
         // What it said before it slept is there, and no shell in its place.
         assert!(agent.screen().contains("answered") && !at_prompt(&agent.screen().lines().collect::<Vec<_>>()), "{}", agent.screen());
-        assert_eq!(files(&ms), kept);
+        until("its files as they were", || wanted(files(&ms) == kept, || format!("{:?}", files(&ms))));
     };
     for agent in [&claude, &typed] {
         let (record, away) = (agent.record(), ms.dir.join("away"));
@@ -1360,6 +1360,6 @@ fn a_codex_known_by_its_title_wakes_beside_another_conversation_of_the_same_name
     ms.ok(&["wake", &id]);
     until("its conversation again", || {
         let talk = Wire::new(&ms).talk(&id)?;
-        wanted(talk.session == session && talk.pid != 0 && files(&ms).is_empty(), || format!("{talk:?}\n{:?}\n{}", files(&ms), codex_log(&ms)))
+        wanted(talk.session == session && talk.pid != 0 && files(&ms).is_empty(), || format!("{talk:?}\n{:?}\n{}\n{}\n{}", files(&ms), ms.ok(&["status"]), ms.ok(&["read", &id]), codex_log(&ms)))
     });
 }

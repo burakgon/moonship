@@ -243,9 +243,10 @@ fn an_agent_asleep_has_the_servers_of_its_own_account() {
     theirs(&mut client);
     ms.ok(&["sleep", &id]);
     client.until(|line| line.contains(r#""of":"asleep""#));
-    assert_eq!(rows(&mut client), ["github from start"]);
+    assert_eq!(rows(&mut client), ["github"]);
     theirs(&mut client);
     list(&ms, &[SEARCH]);
+    assert_eq!(rows(&mut client), ["search"]);
     ms.ok(&["wake", &id]);
     client.until(|line| line.contains(r#""gone":["asleep""#));
     assert_eq!(rows(&mut client), ["search"]);
