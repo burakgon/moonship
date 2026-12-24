@@ -409,6 +409,12 @@ import Testing
         return Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityLabel
     }
 
+    /// Where a control stands on the screen.
+    func frame(_ id: String) -> CGRect? {
+        Self.heard
+        return Self.element(in: sight) { Self.name(of: $0) == id }?.accessibilityFrame
+    }
+
     /// Whether the window says these words to VoiceOver, by themselves or
     /// among others.
     func reads(_ words: String) -> Bool {

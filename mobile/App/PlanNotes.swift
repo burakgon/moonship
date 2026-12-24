@@ -317,6 +317,8 @@ struct PlanNoteSheet: View {
                 Text(verbatim: issue).font(.footnote).foregroundStyle(Ink.failedText).padding(.horizontal, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("plan-note-issue")
+                    // Whole at the largest text too: the field scrolls.
+                    .layoutPriority(1)
             }
         }
     }

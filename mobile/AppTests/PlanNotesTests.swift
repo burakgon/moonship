@@ -200,6 +200,29 @@ import UIKit
         #expect(fates(talk) == ["waits", "waits"] && talk.feed.answering.isEmpty)
     }
 
+    /// Why a note was not taken is said whole, at the largest text too: the
+    /// field under it, with a long note in it, gives way.
+    @Test func whyANoteIsNotTakenIsReadToTheEnd() async throws {
+        let talk = try await asked()
+        defer { talk.end() }
+        try await talk.appear()
+        let window = try #require(talk.field?.window)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        talk.feed.note(on: 6...6, of: try plan(talk))
+        try await talk.until { talk.shows("plan-note-save") }
+        talk.feed.noting?.text = String(repeating: "Say more. ", count: 1_600)
+        try await talk.press("plan-note-save")
+        try await talk.until { talk.shows("plan-note-issue") }
+        try await Task.sleep(for: .milliseconds(300))
+        let shown = try #require(talk.frame("plan-note-issue"))
+        let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: window.traitCollection)
+        let whole = (ChatFeed.tooMuch as NSString).boundingRect(
+            with: CGSize(width: shown.width, height: .infinity), options: .usesLineFragmentOrigin,
+            attributes: [.font: font], context: nil)
+        #expect(whole.height > 2 * font.lineHeight)
+        #expect(shown.height > whole.height - font.lineHeight / 2, "\(shown.height) of \(whole.height)")
+    }
+
     // MARK: The answer
 
     /// The card says how many go, and leads with the no that is for them;
