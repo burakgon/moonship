@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.ClipboardManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -106,6 +107,58 @@ internal class RepositoriesFlowTest : Tour() {
         assertEquals("server", several.chosen())
         assertNull(ui.runOnUiThread { several.book(several.all[0].id).ship?.let { ship -> ship.target.takeIf { ship.published } } })
         assertEquals(web to 3, several.head("web") to several.look("web").files)
+    }
+
+    /** Notes on lines of both stand under the names of their repositories, and go to an agent in one message that says where each one's files are. */
+    @Test fun notesOnBothGoTogether() {
+        begin(workspaces = 5)
+        val several = changesOf("Keep the login")
+        // The later one first: they go in the order of the repositories.
+        for ((name, path, says) in listOf(Triple("server", "src/db.py", "A hundred?"), Triple("web", "src/app/session.ts", "Why thirty?"))) {
+            see("change-$name:$path")
+            tap("change-$name:$path")
+            waitFor("its diff", 20_000) { (fleet.panel as? ReviewPage)?.detail != null }
+            tap("diff-line-${ui.runOnUiThread { (fleet.panel as ReviewPage).detail?.patch?.firstChange }}")
+            wait("add-note")
+            tap("add-note")
+            wait("review-message")
+            node("review-message").performTextReplacement(says)
+            tap("review-save")
+            gone("review-message")
+            back()
+            waitFor("Changes again") { fleet.panel !is ReviewPage }
+            wait("changes-list")
+            settle(14)
+        }
+        tap("changes-more")
+        wait("review-notes")
+        tap("review-notes")
+        wait("notes-in-web")
+        wait("notes-in-server")
+        // No agent works there: they are copied, and stay.
+        tap("review-send")
+        val words = ui.runOnUiThread {
+            context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text.toString()
+        }
+        val (web, server) = several.all
+        assertEquals("""
+            Please review these notes against the current files. The quoted lines are as they were when I wrote each note.
+
+            The repository web, in ${web.folder}:
+
+            1. src/app/session.ts#19
+            > +export const lasts = 30;
+
+            Why thirty?
+
+            The repository server, in ${server.folder}:
+
+            2. src/db.py#1 (old)
+            > -def rows():
+
+            A hundred?
+        """.trimIndent(), words)
+        assertTrue(exists("notes-in-web") && exists("notes-in-server"))
     }
 
     /** What was typed for one waits there while another one is chosen, the page is left and the phone is opened. */

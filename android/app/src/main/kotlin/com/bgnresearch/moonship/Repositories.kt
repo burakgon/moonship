@@ -39,7 +39,7 @@ internal val WorkspaceInfo.hasSeveral get() = repositories.size > 1
 internal fun WorkspaceInfo.called(id: String): String? =
     if (hasSeveral) repositories.firstOrNull { it.id == id }?.let { visibleText(it.name) } else null
 
-/** This one where it is another than the workspace's own, in whose folder its agents begin: its files are named to them from there. */
+/** This one where it is another than the workspace's own, in whose folder its agents begin. */
 internal fun ProjectRepository.beside(desk: ChangesDesk): ProjectRepository? = takeIf { desk.row(id)?.id != id }
 
 /** Every id that something is done with in a row: its own, and those of its repositories. */
@@ -727,6 +727,9 @@ internal object RepositoryWords {
 
     /** Words for an agent, which may have begun in another of them. */
     fun about(one: ProjectRepository, words: String): String = "$words\n\nThis is about the repository ${one.name}, in ${one.folder}."
+
+    /** The line over what is about this one, in words that go on with another. */
+    fun over(one: ProjectRepository): String = "The repository ${one.name}, in ${one.folder}:"
 }
 
 /** So many repositories are named in a sentence; of more it is said how many they are. */

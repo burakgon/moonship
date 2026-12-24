@@ -126,7 +126,7 @@ extension PatchTests {
         #expect(book.notes == [second] && book.canUndo)
         book.restore()
         #expect(book.notes == [first, second] && !book.canUndo)
-        #expect(ReviewBook.message(book.notes) == first.message + "\n\n" + second.message)
+        #expect(ReviewBook.message(book.notes).words == first.message + "\n\n" + second.message)
         // More than an agent's field takes is refused, and nothing is lost.
         var long = second
         long.text = String(repeating: "0", count: 16_380)
@@ -143,6 +143,125 @@ extension PatchTests {
         try book.save(changed)
         book.handed(given)
         #expect(book.notes == [changed] && !book.canUndo)
+    }
+
+    /// The work whose agents begin in web and that has server beside it, or
+    /// the row of a project of one.
+    private func work(_ name: String = "beside") throws -> ProjectWorkspace {
+        let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", name)).utf8))
+        return try #require(name == "beside" ? list.workspaces.dropFirst().first : list.workspaces.first)
+    }
+
+    private func note(_ path: String, _ rows: ClosedRange<Int>, _ text: String, of one: ProjectRepository? = nil) throws
+        -> ReviewComment
+    {
+        let patch = try ReviewPatch("@@ -1 +1,2 @@\n-one\n+two\n+", untracked: false)
+        let quote = try patch.excerpt(
+            at: rows.lowerBound, file: path, staged: false, wholeChange: false, through: rows.upperBound,
+            revision: "main")
+        return ReviewComment(
+            source: ReviewSource(path, staged: false, version: nil, repository: one?.id.key), range: rows,
+            anchor: patch.anchor(rows), quote: quote, text: text)
+    }
+
+    @Test @MainActor func notesOnSeveralRepositoriesGoInOneMessageNumberedThrough() throws {
+        let work = try work()
+        let (web, server) = (work.repos[0], work.repos[1])
+        let notes = [
+            try note("src/draw.rs", 2...2, "Say it in server", of: server),
+            try note("README.md", 2...2, "Say it in web"),
+            try note("src/lib.rs", 1...2, "Why did it go?", of: server),
+        ]
+        let message = ReviewBook.message(notes, in: work)
+        // The computer's order, and in each their own.
+        #expect(message.notes.map(\.text) == ["Say it in web", "Say it in server", "Why did it go?"])
+        #expect(
+            message.words == """
+                Please review these notes against the current files. \
+                The quoted lines are as they were when I wrote each note.
+
+                The repository web, in \(web.folder):
+
+                1. README.md#1
+                > +two
+
+                Say it in web
+
+                The repository server, in \(server.folder):
+
+                2. src/draw.rs#1
+                > +two
+
+                Say it in server
+
+                3. src/lib.rs#1 (old)–#1
+                > -one
+                > +two
+
+                Why did it go?
+                """)
+    }
+
+    @Test @MainActor func aPlaceNamesTheCommitOrTheBranchItsLinesAreFrom() throws {
+        func note(_ branch: Bool) throws -> String {
+            let patch = try ReviewPatch("@@ -4 +4 @@\n one\n", untracked: false)
+            return ReviewComment(
+                source: ReviewSource("a.rs", staged: false, version: Data([1])),
+                commit: ReviewRevision(id: Data([1]), name: "Draw it", detail: "", short: "", isBranch: branch),
+                range: 1...1, anchor: patch.anchor(1...1), quote: "a.rs"
+            ).place
+        }
+        #expect(try note(false) == "a.rs#4, in the commit “Draw it”" && note(true) == "a.rs#4, in Draw it")
+    }
+
+    @Test @MainActor func notesOnOneRepositoryAloneGoAsTheyDid() throws {
+        let work = try work()
+        let (web, server) = (work.repos[0], work.repos[1])
+        let notes = [try note("README.md", 2...2, "Say it"), try note("README.md", 3...3, "And this?")]
+        let before = notes[0].message + "\n\n" + notes[1].message
+        #expect(before.hasPrefix("README.md · main · ") && before.contains("\n\n    +two\n\nSay it\n\nREADME.md"))
+        #expect(ReviewBook.message(notes).words == before)
+        #expect(ReviewBook.message(notes, in: try self.work("one")).words == before)
+        #expect(
+            ReviewBook.message(notes, in: work).words == before
+                + "\n\nThis is about the repository web, in \(web.folder).")
+        let beside = [try note("README.md", 2...2, "Say it", of: server)]
+        #expect(
+            ReviewBook.message(beside, in: work).words == beside[0].message
+                + "\n\nThis is about the repository server, in \(server.folder).")
+    }
+
+    @Test @MainActor func whatDoesNotFitIntoOneMessageWaitsForTheNext() throws {
+        let work = try work()
+        let long = String(repeating: "a", count: ReviewBook.limit / 2)
+        let book = ReviewBook()
+        // Each repository's are held to one message by themselves.
+        try book.save(note("README.md", 2...2, long), in: work)
+        try book.save(note("src/draw.rs", 2...2, long, of: work.repos[1]), in: work)
+        #expect(throws: BridgeFailure.self) {
+            try book.save(note("src/lib.rs", 2...2, long, of: work.repos[1]), in: work)
+        }
+        let first = ReviewBook.message(book.notes, in: work)
+        #expect(first.notes.map(\.source.path) == ["README.md"])
+        #expect(first.words.hasPrefix("README.md · "))
+        #expect(first.words.hasSuffix(RepositoryWords.about(work.repos[0], "")))
+        book.handed(first.notes)
+        #expect(book.notes.map(\.source.path) == ["src/draw.rs"])
+        let second = ReviewBook.message(book.notes, in: work)
+        #expect(second.notes == book.notes && second.words.hasSuffix(RepositoryWords.about(work.repos[1], "")))
+    }
+
+    @Test @MainActor func notesOnARepositoryThatIsGoneStayAndStandFirst() throws {
+        let work = try work()
+        var gone = try note("docs.md", 2...2, "There")
+        gone.source = ReviewSource("docs.md", staged: false, version: nil, repository: Data([7]))
+        let notes = [try note("README.md", 2...2, "Here"), gone]
+        let parts = notes.by(work)
+        #expect(parts.map(\.one?.name) == [nil, "web"] && parts.map(\.notes) == [[gone], [notes[0]]])
+        let words = ReviewBook.message(notes, in: work).words
+        #expect(words.contains("each note.\n\n1. docs.md#1\n") && words.contains("web:\n\n2. README.md#1\n"))
+        // Without a workspace nothing tells them apart.
+        #expect(notes.by(nil).map(\.notes) == [notes] && notes.by(nil).allSatisfy { $0.one == nil })
     }
 
     @Test func aNotesLinesAreShownFromTheirFirstLetter() throws {

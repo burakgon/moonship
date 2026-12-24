@@ -70,6 +70,30 @@ internal class TourRepositories : SceneTour() {
             shot("repos-diff", 900)
             leave()
         }
+        part("notes") {
+            changesOf("Keep the login")
+            for ((path, line, says) in listOf(Triple("web:src/app/session.ts", "lasts", "Say in the settings how long it lasts."), Triple("server:src/db.py", "limit", "A hundred is not enough for the report."))) {
+                see("change-$path", "changes-list")
+                tap("change-$path")
+                waitFor("its diff", 20_000) { (fleet.panel as? ReviewPage)?.detail != null }
+                tap("diff-line-${ui.runOnUiThread { checkNotNull((fleet.panel as ReviewPage).detail).patch.lines.first { line in it.text && it.after != null }.index }}")
+                wait("add-note")
+                tap("add-note")
+                wait("review-message")
+                node("review-message").performTextReplacement(says)
+                if (path.startsWith("server")) shot("repos-note", 700)
+                tap("review-save")
+                gone("review-message")
+                back()
+                wait("changes-list")
+                settle(14)
+            }
+            tap("changes-more")
+            tap("review-notes")
+            wait("notes-in-server")
+            shot("repos-notes", 700)
+            leave()
+        }
         part("folder") {
             changesOf("acme")
             shot("repos-folder", 900)

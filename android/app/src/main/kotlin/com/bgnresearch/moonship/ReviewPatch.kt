@@ -5,6 +5,8 @@ import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectException
 import com.bgnresearch.moonship.bridge.ProjectIssue
+import com.bgnresearch.moonship.bridge.ProjectRepository
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.bridge.base64
 import com.bgnresearch.moonship.bridge.sha256
 import java.text.Normalizer
@@ -98,6 +100,13 @@ internal class ReviewPatch(val original: String) {
         return first until (hunks.firstOrNull { it > first } ?: lines.size)
     }
 
+    /** Where these lines are in the file, as the window tells it to an agent: "#2–#4", and "#5 (old)" for one that went. */
+    fun place(range: IntRange): String {
+        val told = range.mapNotNull { lines.getOrNull(it) }.mapNotNull { line -> line.after?.let { "#$it" } ?: line.before?.let { "#$it (old)" } }
+        val from = told.firstOrNull() ?: return ""
+        return if (from == told.last()) from else from + "–" + told.last()
+    }
+
     fun excerpt(title: String, range: IntRange): String {
         if (range.isEmpty() || range.first !in lines.indices || range.last !in lines.indices) {
             throw LinkException(Failure.Invalid)
@@ -134,9 +143,25 @@ internal data class ReviewSource(val file: String, val staged: Boolean, val revi
 internal data class ReviewComment(
     val source: ReviewSource, val fingerprint: String, val range: IntRange, val quote: String,
     val text: String = "", val id: String = UUID.randomUUID().toString(),
+    /** Its file and lines in the words of the window ("src/draw.rs#2"), for a message that numbers its notes. */
+    val place: String = "",
 ) {
     val title get() = quote.substringBefore('\n')
     val message get() = quote + "\n\n" + text
+
+    /** The same as one of several, by its [number] among them. */
+    fun told(number: Int): String {
+        val lines = quote.drop(title.length + 2).split('\n').joinToString("\n") { "> " + it.removePrefix("    ") }
+        return "$number. ${place.ifEmpty { title }}\n$lines\n\n$text"
+    }
+}
+
+/** The notes on each repository of [workspace] that has any, in its order. Before them stand those on none of these: all where it names none, and those
+ * on one that is no more of it. */
+internal fun List<ReviewComment>.by(workspace: WorkspaceInfo?): List<Pair<ProjectRepository?, List<ReviewComment>>> {
+    val all = workspace?.repositories.orEmpty()
+    val each = groupBy { note -> all.firstOrNull { it.id == (note.source.beside ?: workspace?.id) } }
+    return (listOf(null) + all).mapNotNull { one -> each[one]?.let { one to it } }
 }
 
 internal fun appendReview(existing: String, addition: String): String {
@@ -152,13 +177,14 @@ internal class ReviewBook {
     fun notes(folder: String) = groups[folder]?.notes.orEmpty()
     fun canUndo(folder: String) = groups[folder]?.removed != null
 
-    fun save(folder: String, note: ReviewComment) {
+    /** Keeps it, where the notes on its repository still go into one message: [workspace] is what that lies in. */
+    fun save(folder: String, note: ReviewComment, workspace: WorkspaceInfo? = null) {
         val updated = note.copy(text = note.text.trim())
         if (updated.text.isEmpty()) throw LinkException(Failure.Invalid)
         val entries = notes(folder).toMutableList()
         val index = entries.indexOfFirst { it.id == updated.id }
         if (index < 0) entries.add(updated) else entries[index] = updated
-        appendReview("", message(entries))
+        appendReview("", message(entries.filter { it.source.beside == updated.source.beside }, workspace).words)
         groups[folder] = Collection(entries)
     }
 
@@ -181,8 +207,27 @@ internal class ReviewBook {
         if (left.isEmpty()) groups.remove(folder) else groups[folder] = Collection(left)
     }
 
+    /** Words for an agent, and the notes they hold. */
+    class Message(val words: String, val notes: List<ReviewComment>)
+
     companion object {
-        /** Notes as an agent reads them: each with the lines it is about. */
-        fun message(notes: List<ReviewComment>) = notes.joinToString("\n\n") { it.message }
+        private const val INTRO = "Please review these notes against the current files. The quoted lines are as they were when I wrote each note."
+
+        /** Notes as an agent reads them: each with the lines it is about. Those on several repositories go together in the words of the window, numbered
+         * through, each repository's under the line that says where its files are; where all of them are too much for one message, the last ones wait
+         * for the next. Those on one of several end with which it is, as other words do. */
+        fun message(notes: List<ReviewComment>, workspace: WorkspaceInfo? = null): Message {
+            var parts = notes.by(workspace)
+            while (parts.size > 1) {
+                var number = 0
+                val words = parts.flatMap { (one, its) -> listOfNotNull(one?.let(RepositoryWords::over)) + its.map { it.told(++number) } }
+                val all = (listOf(INTRO) + words).joinToString("\n\n")
+                if (all.toByteArray().size <= REVIEW_LIMIT) return Message(all, parts.flatMap { it.second })
+                parts = parts.dropLast(1)
+            }
+            val (one, its) = parts.firstOrNull() ?: return Message("", emptyList())
+            val words = its.joinToString("\n\n") { it.message }
+            return Message(one?.let { RepositoryWords.about(it, words) } ?: words, its)
+        }
     }
 }

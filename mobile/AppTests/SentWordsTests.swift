@@ -72,7 +72,7 @@ import UIKit
                 source: ReviewSource("a.txt", staged: false, version: nil), range: 2...2, anchor: patch.anchor(2...2),
                 quote: "a.txt · Line 1\n\n    +two", text: "Why two?"))
         let given = notes.notes
-        let words = ReviewBook.message(given)
+        let words = ReviewBook.message(given).words
         #expect(await computer.host.hand(words, to: terminal) { notes.handed(given) })
         #expect(computer.typed == ["\u{1b}[200~\(words)\u{1b}[201~"] && notes.notes == given)
 

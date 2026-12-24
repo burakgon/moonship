@@ -191,7 +191,7 @@ private fun ReviewEditor(page: ReviewPage, note: ReviewComment) {
     }
     BackHandler { cancel() }
     Page(t(if (note.text.isEmpty()) R.string.review_add_note else R.string.review_edit_note), ::cancel,
-        page.host.profile.name) {
+        listOfNotNull(page.within(note), page.host.profile.name).joinToString(" · ")) {
         Group {
             Detail(note.title, icon = G.GitPullRequest, end = { Glyph(if (expanded) G.ChevronUp else G.ChevronDown) }) {
                 expanded = !expanded
@@ -223,14 +223,18 @@ private fun ReviewNotes(fleet: Fleet, page: ReviewPage, back: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(11.dp)) {
             item { CopyText(t(R.string.review_note_hint)) }
             if (page.notes.isEmpty()) item { CopyText(t(R.string.review_removed)) }
-            items(page.notes, key = { it.id }) { note ->
-                Group {
-                    Detail(note.title, subtitle = note.text, icon = G.MessageSquarePlus,
-                        end = {
-                            Tool(G.Trash, t(R.string.review_remove), Modifier.testTag("remove-note"), color = ink.danger) {
-                                page.remove(note)
-                            }
-                        }) { page.edit(note) }
+            val workspace = page.workspace
+            for ((one, notes) in page.notes.by(workspace)) {
+                if (one != null && workspace?.hasSeveral == true) item("in ${one.id}") { Section(visibleText(one.name), Modifier.testTag("notes-in-${one.name}")) }
+                items(notes, key = { it.id }) { note ->
+                    Group {
+                        Detail(note.title, subtitle = note.text, icon = G.MessageSquarePlus,
+                            end = {
+                                Tool(G.Trash, t(R.string.review_remove), Modifier.testTag("remove-note"), color = ink.danger) {
+                                    page.remove(note)
+                                }
+                            }) { page.edit(note) }
+                    }
                 }
             }
         }

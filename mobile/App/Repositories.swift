@@ -811,4 +811,8 @@ enum RepositoryWords {
     static func about(_ one: ProjectRepository, _ words: String) -> String {
         words + "\n\nThis is about the repository \(one.name), in \(one.folder)."
     }
+
+    /// The line over what is about this one, in words that go on with
+    /// another.
+    static func over(_ one: ProjectRepository) -> String { "The repository \(one.name), in \(one.folder):" }
 }

@@ -66,12 +66,95 @@ class ReviewPatchTest {
         val since = other.copy(id = "since", text = "Written since.")
         assertThrows(LinkException::class.java) { state.save("/repo", since.copy(text = "ê".repeat(REVIEW_LIMIT / 2))) }
         val sent = state.notes("/repo")
-        assertEquals("original\n\nchanged\n\nsecond\n\nchecked", ReviewBook.message(sent))
+        assertEquals("original\n\nchanged\n\nsecond\n\nchecked", ReviewBook.message(sent).words)
         state.save("/repo", since)
         state.handed("/repo", sent)
         assertEquals("what an agent does not have stays", listOf(since), state.notes("/repo"))
         state.handed("/repo", listOf(since))
         assertTrue(state.notes("/repo").isEmpty())
         assertEquals("first", state.notes("/other").single().text)
+    }
+
+    @Test fun aPlaceSaysTheLinesOfTheFileAsTheyAreNow() {
+        val patch = ReviewPatch(text)
+        assertEquals("#5", patch.place(5..5))
+        assertEquals("#6 (old)", patch.place(6..6))
+        assertEquals("#6 (old)–#7", patch.place(6..8))
+        assertEquals("what says how the lines stand has no number", "#5–#7", patch.place(4..9))
+        assertEquals("", patch.place(4..4))
+    }
+
+    /** The work whose agents begin in web and that has server beside it. */
+    private val work = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
+
+    private fun note(path: String, row: Int, text: String, of: String? = null, patch: ReviewPatch = ReviewPatch("@@ -1 +1,2 @@\n-one\n+two\n+\n")) =
+        ReviewComment(ReviewSource(path, false, null, of), "abc", row..row, patch.excerpt("$path · Working tree · Line 1", row..row), text, place = path + patch.place(row..row))
+
+    @Test fun notesOnSeveralRepositoriesGoInOneMessageNumberedThrough() {
+        val (web, server) = work.repositories
+        val notes = listOf(note("src/draw.rs", 2, "Say it in server", server.id), note("README.md", 2, "Say it in web"), note("src/lib.rs", 1, "Why did it go?", server.id))
+        val message = ReviewBook.message(notes, work)
+        assertEquals("the computer's order, and each one's own", listOf("Say it in web", "Say it in server", "Why did it go?"), message.notes.map { it.text })
+        assertEquals("""
+            Please review these notes against the current files. The quoted lines are as they were when I wrote each note.
+
+            The repository web, in ${web.folder}:
+
+            1. README.md#1
+            > +two
+
+            Say it in web
+
+            The repository server, in ${server.folder}:
+
+            2. src/draw.rs#1
+            > +two
+
+            Say it in server
+
+            3. src/lib.rs#1 (old)
+            > -one
+
+            Why did it go?
+        """.trimIndent(), message.words)
+    }
+
+    @Test fun notesOnOneRepositoryAloneGoAsTheyDid() {
+        val (web, server) = work.repositories
+        val notes = listOf(note("README.md", 2, "Say it"), note("README.md", 3, "And this?"))
+        val before = "README.md · Working tree · Line 1\n\n    +two\n\nSay it\n\nREADME.md · Working tree · Line 1\n\n    +\n\nAnd this?"
+        assertEquals("where nothing is known of the workspace", before, ReviewBook.message(notes).words)
+        val one = Examples.list(Examples.repositories("lists", "one")).workspaces.first()
+        assertEquals("a project of one, to the byte", before, ReviewBook.message(notes, one).words)
+        assertEquals("$before\n\nThis is about the repository web, in ${web.folder}.", ReviewBook.message(notes, work).words)
+        val beside = notes.map { it.copy(source = it.source.copy(beside = server.id)) }
+        assertEquals("$before\n\nThis is about the repository server, in ${server.folder}.", ReviewBook.message(beside, work).words)
+    }
+
+    @Test fun whatDoesNotFitIntoOneMessageWaitsForTheNext() {
+        val server = work.repositories[1]
+        val long = "a".repeat(REVIEW_LIMIT / 2)
+        val state = ReviewBook()
+        // Each repository's are held to one message by themselves.
+        for (note in listOf(note("README.md", 2, long), note("src/draw.rs", 2, long, server.id))) state.save("/web", note, work)
+        assertThrows(LinkException::class.java) { state.save("/web", note("src/lib.rs", 2, long, server.id), work) }
+        val first = ReviewBook.message(state.notes("/web"), work)
+        assertEquals("with one alone it is the message of one", listOf("README.md"), first.notes.map { it.source.file })
+        assertTrue(first.words.startsWith("README.md · ") && first.words.endsWith(RepositoryWords.about(work.repositories[0], "")))
+        state.handed("/web", first.notes)
+        assertEquals(listOf("src/draw.rs"), state.notes("/web").map { it.source.file })
+        val second = ReviewBook.message(state.notes("/web"), work)
+        assertTrue(second.words.endsWith(RepositoryWords.about(server, "")))
+        assertEquals(state.notes("/web"), second.notes)
+    }
+
+    @Test fun notesOnARepositoryThatIsGoneStayAndStandFirst() {
+        val (web, server) = work.repositories
+        val notes = listOf(note("README.md", 2, "Here"), note("docs.md", 2, "There", "0".repeat(32)))
+        assertEquals(listOf(null to listOf(notes[1]), web to listOf(notes[0])), notes.by(work))
+        val words = ReviewBook.message(notes, work).words
+        assertTrue(words, words.indexOf("1. docs.md#1") in 0..<words.indexOf("The repository web, in") && "2. README.md#1" in words)
+        assertFalse(server.folder in words)
+        assertEquals("without a workspace nothing tells them apart", listOf(null to notes), notes.by(null))
     }
 }

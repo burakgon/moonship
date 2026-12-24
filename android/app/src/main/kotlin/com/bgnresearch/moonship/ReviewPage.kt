@@ -45,8 +45,11 @@ internal class ReviewPage(
 
     private val beside = repository?.beside(host.ships)
 
-    /** A file as the agent finds it from the workspace's folder: "../server/src/lib.rs". */
-    fun named(path: String) = beside?.path(path) ?: path
+    /** What it lies in, whose notes stand together. */
+    val workspace get() = host.projects.listing.workspace(terminal.id)
+
+    /** The name of the repository that a [note] is on, where the workspace has several. */
+    fun within(note: ReviewComment) = workspace?.let { it.called(note.source.beside ?: it.id) }
 
     /** The commit or the turn by its name; empty for a file as it is now. */
     val name get() = commit?.subject ?: turn?.let { host.app.getString(R.string.review_turn, it.number) }.orEmpty()
@@ -214,7 +217,7 @@ internal class ReviewPage(
     fun saveNote() {
         val value = comment ?: return
         try {
-            terminal.review.save(projectFolder, value.copy(text = editing))
+            terminal.review.save(projectFolder, value.copy(text = editing), workspace)
             comment = null
             problem = null
         } catch (_: LinkException) {
@@ -230,24 +233,33 @@ internal class ReviewPage(
         try {
             val quote = value.patch.excerpt(title, range)
             val source = ReviewSource(value.file.path, value.file.staged, value.repo.revision?.key, beside?.id)
-            if (addNote) edit(ReviewComment(source, value.patch.fingerprint, range, quote))
-            else hand(fleet, quote)
+            val place = visibleText(value.file.path) + value.patch.place(range) + version(value.repo.revision)
+            if (addNote) edit(ReviewComment(source, value.patch.fingerprint, range, quote, place = place))
+            else hand(fleet, repository?.let { RepositoryWords.about(it, quote) } ?: quote)
         } catch (_: LinkException) {
             problem = R.string.review_too_long
         }
     }
 
+    /** What else than the files as they are now the lines are from. */
+    private fun version(of: ReviewRevision?): String = when {
+        of == null -> ""
+        turn != null -> ", in turn ${turn.number} of the chat"
+        of.branch -> ", in ${visibleText(of.name)}"
+        else -> ", in the commit “${visibleText(of.name)}”"
+    }
+
     /** The notes together, or the lines that are asked about, go to the workspace's agent like other words: into its field, to be read there and sent.
      * The notes stay here until an agent has them. */
     fun hand(fleet: Fleet, quote: String? = null) {
-        val place = host.projects.listing.workspace(terminal.id)
+        val place = workspace
         if (!connected || terminal.raw || place == null) {
             problem = R.string.project_folder_changed
             return
         }
         problem = null
         if (quote != null) return handToAgent(fleet, host, place, quote)
-        val handed = notes
-        handToAgent(fleet, host, place, ReviewBook.message(handed)) { terminal.review.handed(projectFolder, handed) }
+        val handed = ReviewBook.message(notes, place)
+        handToAgent(fleet, host, place, handed.words) { terminal.review.handed(projectFolder, handed.notes) }
     }
 }

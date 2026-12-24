@@ -88,6 +88,29 @@ struct ReviewComment: Identifiable, Codable, Equatable, Sendable {
     var written: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var message: String { quote + "\n\n" + text }
     var title: String { String(quote.prefix { $0 != "\n" }) }
+    /// Its file and lines in the words of the window: "src/draw.rs#2–#4", and
+    /// "#5 (old)" for one that went.
+    var place: String {
+        let told = anchor.rows.compactMap { row -> String? in
+            switch row.kind {
+            case .addition, .context: "#\(row.number)"
+            case .deletion: "#\(row.number) (old)"
+            case .header, .range, .note: nil
+            }
+        }
+        let lines = told.first.map { from in told.last.map { $0 == from ? from : from + "–" + $0 } ?? from }
+        let version = commit.map { commit in
+            let name = ReviewSource.visible(commit.name)
+            return commit.isBranch ? ", in \(name)" : ", in the commit “\(name)”"
+        }
+        return ReviewSource.visible(source.path) + (lines ?? "") + (version ?? "")
+    }
+    /// The same as one of several, by its number among them.
+    func told(_ number: Int) -> String {
+        let lines = quote.dropFirst(title.count + 2).split(separator: "\n", omittingEmptySubsequences: false)
+            .map { "> " + $0.dropFirst(4) }.joined(separator: "\n")
+        return "\(number). \(place)\n\(lines)\n\n\(text)"
+    }
     /// The lines it quotes, without the room that all of them have before
     /// their first letter: a small screen needs it.
     var snippet: String {
@@ -99,6 +122,21 @@ struct ReviewComment: Identifiable, Codable, Equatable, Sendable {
     }
     /// The file's changes it is on.
     var page: WorkPage { .diff(source.path, of: commit) }
+}
+
+extension [ReviewComment] {
+    /// Those on each repository of a workspace that has any, in its order.
+    /// Before them stand those on none of these: all where it names none, and
+    /// those on one that is no more of it.
+    func by(_ item: ProjectWorkspace?) -> [(one: ProjectRepository?, notes: [ReviewComment])] {
+        let all = item?.repos ?? []
+        let each = Dictionary(grouping: self) { note in
+            all.firstIndex { $0.id.key == note.source.repository ?? item?.id.key }
+        }
+        return ([nil] + all.indices.map(Optional.some)).compactMap { at in
+            each[at].map { (one: at.map { all[$0] }, notes: $0) }
+        }
+    }
 }
 
 /// The notes written on a workspace's changes, until they are handed to an
@@ -142,11 +180,11 @@ final class ReviewBook {
 
     /// Opens the field for `note`. What was typed in it for other lines is
     /// kept as their note; a note that stands in it already stays there with
-    /// what was changed of it.
-    func open(_ note: ReviewComment) throws {
+    /// what was changed of it. `item` is what its files lie in.
+    func open(_ note: ReviewComment, in item: ProjectWorkspace? = nil) throws {
         if let draft = drafts[note.source.page], draft.written {
             guard draft.id != note.id else { return }
-            try save(draft)
+            try save(draft, in: item)
         }
         drafts[note.source.page] = note
     }
@@ -154,13 +192,15 @@ final class ReviewBook {
     func type(_ text: String, on page: ReviewSource) { drafts[page.page]?.text = text }
     func close(on page: ReviewSource) { drafts[page.page] = nil }
 
-    func save(_ note: ReviewComment) throws {
+    /// Keeps it, where the notes on its repository still go in one message.
+    func save(_ note: ReviewComment, in item: ProjectWorkspace? = nil) throws {
         var value = note
         value.text = note.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.text.isEmpty else { throw BridgeFailure.malformed }
         var next = notes
         if let index = next.firstIndex(where: { $0.id == value.id }) { next[index] = value } else { next.append(value) }
-        guard Self.message(next).utf8.count <= Self.limit else {
+        let its = next.filter { $0.source.repository == value.source.repository }
+        guard Self.message(its, in: item).words.utf8.count <= Self.limit else {
             throw BridgeFailure.remote(
                 String(localized: "These notes won’t fit in one draft. Shorten them or start a second review."))
         }
@@ -205,12 +245,48 @@ final class ReviewBook {
     }
 
     /// As many bytes go to an agent at once.
-    private static let limit = 16_384
-    static func message(_ notes: [ReviewComment]) -> String { notes.map(\.message).joined(separator: "\n\n") }
+    static let limit = 16_384
+    private static let intro =
+        "Please review these notes against the current files. "
+        + "The quoted lines are as they were when I wrote each note."
+
+    /// Words for an agent, and the notes they hold.
+    struct Message {
+        let words: String
+        let notes: [ReviewComment]
+    }
+
+    /// Notes as an agent reads them: each with the lines it is about. Those
+    /// on several repositories go together in the words of the window,
+    /// numbered through, each repository's under the line that says where its
+    /// files are; where all of them are too much for one message, the last
+    /// ones wait for the next. Those on one of several end with which it is,
+    /// as other words do.
+    static func message(_ notes: [ReviewComment], in item: ProjectWorkspace? = nil) -> Message {
+        var parts = notes.by(item)
+        while parts.count > 1 {
+            var number = 0
+            var words = [intro]
+            for (one, its) in parts {
+                if let one { words.append(RepositoryWords.over(one)) }
+                for note in its {
+                    number += 1
+                    words.append(note.told(number))
+                }
+            }
+            let all = words.joined(separator: "\n\n")
+            if all.utf8.count <= limit { return Message(words: all, notes: parts.flatMap(\.notes)) }
+            parts.removeLast()
+        }
+        guard let (one, its) = parts.first else { return Message(words: "", notes: []) }
+        let words = its.map(\.message).joined(separator: "\n\n")
+        return Message(words: one.map { RepositoryWords.about($0, words) } ?? words, notes: its)
+    }
 }
 
 /// The notes of a workspace together, before they go: each with the lines it
-/// is about. A press opens it where it stands; a swipe removes it.
+/// is about, and under its repository's name where there are several. A press
+/// opens it where it stands; a swipe removes it.
 struct ReviewNotes: View {
     let host: Computer
     let terminal: Terminal
@@ -220,27 +296,36 @@ struct ReviewNotes: View {
     var body: some View {
         let book = host.projects.changes(of: terminal, on: host)
         let notes = book.notes
+        let parts = notes.notes.by(item)
+        let several = (item?.repos.count ?? 0) > 1
         List {
-            ForEach(notes.notes) { note in
-                Button {
-                    edit(note, in: notes)
-                } label: {
-                    row(note)
+            ForEach(parts, id: \.one?.id) { one, its in
+                if several, let one {
+                    TitleRow(Text(verbatim: ReviewSource.visible(one.name)), first: one.id == parts.first?.one?.id)
+                        .accessibilityIdentifier("notes-in-\(one.name)")
                 }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 12, leading: Measure.margin, bottom: 12, trailing: Measure.margin))
-                .listRowSeparator(note.id == notes.notes.first?.id ? .hidden : .automatic, edges: .top)
-                .swipeActions {
-                    Button("Remove", systemImage: "trash", role: .destructive) { notes.remove(note) }
+                ForEach(its) { note in
+                    Button {
+                        edit(note, in: notes)
+                    } label: {
+                        row(note)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top: 12, leading: Measure.margin, bottom: 12, trailing: Measure.margin))
+                    .listRowSeparator(note.id == its.first?.id ? .hidden : .automatic, edges: .top)
+                    .swipeActions {
+                        Button("Remove", systemImage: "trash", role: .destructive) { notes.remove(note) }
+                    }
+                    .contextMenu {
+                        Button("Edit Note", systemImage: "pencil") { edit(note, in: notes) }
+                        Button("Remove Note", systemImage: "trash", role: .destructive) { notes.remove(note) }
+                    }
+                    .accessibilityIdentifier("review-note")
                 }
-                .contextMenu {
-                    Button("Edit Note", systemImage: "pencil") { edit(note, in: notes) }
-                    Button("Remove Note", systemImage: "trash", role: .destructive) { notes.remove(note) }
-                }
-                .accessibilityIdentifier("review-note")
             }
         }
         .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 30)
         .overlay {
             if notes.notes.isEmpty {
                 ContentUnavailableView(
@@ -264,9 +349,12 @@ struct ReviewNotes: View {
         }
     }
 
+    /// What the files of the notes lie in.
+    private var item: ProjectWorkspace? { host.projects.row(for: terminal.id)?.workspace }
+
     private func edit(_ note: ReviewComment, in notes: ReviewBook) {
         do {
-            try notes.open(note)
+            try notes.open(note, in: item)
             stack.open(WorkRoute(note.page, terminal, on: host, in: host.projects.key(of: note.source, for: terminal)))
         } catch { issue = error.localizedDescription }
     }
@@ -302,7 +390,8 @@ struct SendNotes: View {
                 MainAction(
                     Text(notes.count == 1 ? "Send 1 Note to the Agent" : "Send \(notes.count) Notes to the Agent")
                 ) {
-                    handing = HandedWords(ReviewBook.message(notes)) { book.notes.handed(notes) }
+                    let message = ReviewBook.message(notes, in: host.projects.row(for: terminal.id)?.workspace)
+                    handing = HandedWords(message.words) { book.notes.handed(message.notes) }
                 }
                 .disabled(!host.canInteract)
                 .handsWords($handing, host: host, terminal: terminal) { book.say($0) }

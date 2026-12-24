@@ -7839,6 +7839,7 @@ final class Flows: XCTestCase {
             switch part {
             case "list": severalInTheList()
             case "changes": severalInChanges()
+            case "notes": notesOnSeveral()
             case "folder": severalInAFolder()
             case "gone":
                 changesOfSeveral("app", "engine", folder: true)
@@ -7943,6 +7944,33 @@ final class Flows: XCTestCase {
         further("changes-file-web:src/app/session.ts").tap()
         XCTAssertTrue(diffLine("lasts").waitForExistence(timeout: 10), app.debugDescription)
         picture("diff")
+        leavePages()
+    }
+
+    /// Notes on lines of both stand under the names of their repositories.
+    private func notesOnSeveral() {
+        changesOfSeveral("Keep the login", "server")
+        for (path, line, says) in [
+            ("web:src/app/session.ts", "lasts", "Say in the settings how long it lasts."),
+            ("server:src/db.py", "limit", "A hundred is not enough for the report."),
+        ] {
+            further("changes-file-" + path).tap()
+            XCTAssertTrue(diffLine(line).waitForExistence(timeout: 10), app.debugDescription)
+            diffLine(line).tap()
+            let note = element("review-message")
+            XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
+            note.typeText(says)
+            button("review-save").tap()
+            XCTAssertTrue(app.buttons["review-note"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            if line == "limit" { picture("note") }
+            back()
+        }
+        pageMenu().tap()
+        menuButton(either("Review Notes · 2", "İnceleme Notları · 2")).tap()
+        for name in ["web", "server"] {
+            XCTAssertTrue(element("notes-in-" + name).waitForExistence(timeout: 8), app.debugDescription)
+        }
+        picture("notes")
         leavePages()
     }
 

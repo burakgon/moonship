@@ -172,7 +172,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         val start = patch.lines[span.first]
         val end = patch.lines[span.last]
         val portion = context.lineLabel(start) + if (start == end) "" else " → " + context.lineLabel(end)
-        val title = visibleText(page.named(file.path)) + " · " + mode + " · " + portion
+        val title = visibleText(file.path) + " · " + mode + " · " + portion
         val existing = selectedNotes.firstOrNull { span.first in it.range }
         val dismiss = { range = null }
         fun action(note: Boolean, hunk: Boolean) {

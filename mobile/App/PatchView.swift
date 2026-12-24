@@ -80,12 +80,9 @@ struct FileDiff: Sendable {
 
     private func quote(_ span: ClosedRange<Int>, of half: Half, on path: String) throws -> String {
         try half.patch.excerpt(
-            at: span.lowerBound, file: named(path), staged: half.staged, wholeChange: false, through: span.upperBound,
+            at: span.lowerBound, file: path, staged: half.staged, wholeChange: false, through: span.upperBound,
             revision: area)
     }
-
-    /// The file as an agent finds it, from the folder it started in.
-    func named(_ path: String) -> String { beside?.path(path) ?? path }
 
     /// Each note where its lines stand in this diff, and with their numbers
     /// here; one whose lines are gone keeps what it says of them.
@@ -350,6 +347,8 @@ struct PatchView: View {
         ReviewSource(path, staged: false, version: version?.id, repository: book.beside?.id.key)
     }
     private var takesNotes: Bool { host.profile.mode == .moonship }
+    /// What the files that notes are on lie in.
+    private var item: ProjectWorkspace? { host.projects.row(for: terminal.id)?.workspace }
 
     var body: some View {
         let book = book
@@ -432,7 +431,7 @@ struct PatchView: View {
                         selecting = id
                         typing = false
                     }
-                    Button("Send Line to Agent", systemImage: "sparkle") { send(id, whole: false, in: diff) }
+                    Button("Send Line to Agent", systemImage: "sparkle") { send(id, whole: false, in: diff, book) }
                 }
             } under: { row in
                 ForEach(under[row] ?? []) { card($0, book) }
@@ -479,7 +478,7 @@ struct PatchView: View {
                 write(note, book)
             } else if let draft = book.notes.draft(on: source), diff.rows(of: draft)?.contains(id) == true {
                 // Its own line again: the field goes, and what is in it is kept.
-                if draft.written { try book.notes.save(draft) } else { book.notes.close(on: source) }
+                if draft.written { try book.notes.save(draft, in: item) } else { book.notes.close(on: source) }
                 typing = false
             } else {
                 write(try diff.note(id, through: id, on: path, of: version), book)
@@ -489,7 +488,7 @@ struct PatchView: View {
 
     private func write(_ note: ReviewComment, _ book: ChangesBook) {
         do {
-            try book.notes.open(note)
+            try book.notes.open(note, in: item)
             typing = true
         } catch { issue = error.localizedDescription }
     }
@@ -531,7 +530,7 @@ struct PatchView: View {
                 confirmID: "review-save"
             ) {
                 do {
-                    if let note = book.notes.draft(on: source) { try book.notes.save(note) }
+                    if let note = book.notes.draft(on: source) { try book.notes.save(note, in: item) }
                     typing = false
                 } catch { issue = error.localizedDescription }
             }
@@ -580,7 +579,7 @@ struct PatchView: View {
                 if takesNotes, !diff.changes.isEmpty {
                     Section {
                         Button("Send Change to Agent", systemImage: "sparkle") {
-                            if let row = place.here(diff) { send(row, whole: true, in: diff) }
+                            if let row = place.here(diff) { send(row, whole: true, in: diff, book) }
                         }
                         .accessibilityIdentifier("draft-patch")
                     }
@@ -602,13 +601,14 @@ struct PatchView: View {
             path, line: half.flatMap { $0.0.patch.lines[$0.1...].first { $0.after != nil }?.after } ?? 1)
     }
 
-    private func send(_ row: Int, whole: Bool, in diff: FileDiff) {
+    private func send(_ row: Int, whole: Bool, in diff: FileDiff, _ book: ChangesBook) {
         guard let half = diff.half(of: row) else { return }
         do {
             handing = HandedWords(
-                try half.patch.excerpt(
-                    at: row - half.offset, file: diff.named(path), staged: half.staged, wholeChange: whole,
-                    revision: diff.area))
+                book.about(
+                    try half.patch.excerpt(
+                        at: row - half.offset, file: path, staged: half.staged, wholeChange: whole,
+                        revision: diff.area)))
         } catch { issue = error.localizedDescription }
     }
 
