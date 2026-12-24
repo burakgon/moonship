@@ -46,6 +46,7 @@ mod forwards;
 mod helpers;
 mod hook_card;
 pub mod icons;
+mod mcp_page;
 mod menus;
 mod multiline;
 mod releases;
