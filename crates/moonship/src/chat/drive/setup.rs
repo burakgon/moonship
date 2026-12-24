@@ -52,6 +52,9 @@ enum Phase {
 pub const STEP: &str = "setup";
 pub const NOTE: &str = "setup-note";
 
+/// Why what starts the agent is not done yet.
+const FIRST: &str = "The agent has not started yet: the setup comes first.";
+
 /// How much of what a setup says its step keeps: its last megabyte.
 const OUT_KEPT: usize = 1 << 20;
 
@@ -258,7 +261,11 @@ impl Driver for Setup {
         self.inner.rest()
     }
 
+    /// Its own program is the agent, too: one stopped or failed lets it.
     fn terminal(&mut self) -> Result<Command, String> {
+        if !matches!(self.phase, Phase::Failed | Phase::Done) {
+            return Err(FIRST.into());
+        }
         self.inner.terminal()
     }
 
@@ -412,7 +419,7 @@ impl Driver for Setup {
     fn asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
         let known = what == "listed-agents" || what == "look" && request.str("at") == Some("status");
         if !known && !matches!(self.phase, Phase::Done) {
-            return Err("The agent has not started yet: the setup comes first.".into());
+            return Err(FIRST.into());
         }
         self.inner.asks(key, what, request)
     }

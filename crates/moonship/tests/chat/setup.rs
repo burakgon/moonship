@@ -271,3 +271,27 @@ fn closing_a_chat_with_a_setup_stops_codex() {
     ms.ok(&["close", &id]);
     super::own::logs(&ms, "turn/interrupt ");
 }
+
+/// Codex's turn goes on through a change of form, and so its windows ask for
+/// its Terminal at once: while the setup runs, it started before that ended.
+#[test]
+fn a_codex_does_not_start_in_its_terminal_before_its_setup_ended() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/codex"), include_str!("shared.pl").as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let hang = ms.dir.join("home/hang");
+    std::fs::write(&hang, "").unwrap();
+    let command = format!("echo installing; while [ -e '{}' ]; do sleep 0.05; done; echo installed", hang.display());
+    let exe = ms.dir.join("moonship");
+    let (exe, folder) = (exe.to_str().unwrap(), folder.to_str().unwrap());
+    let id = ms.open(&[exe, "chat", "--agent", "codex", "--first", "Count the frames", "--setup", &command, "--setup-root", folder, "--setup-path", folder, "--setup-name", "Count the frames"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    installing(&mut client, &first);
+    let form = r#"{"do":"form","form":"terminal"}"#;
+    let early = client.ask(form);
+    assert!(early.contains("The agent has not started yet: the setup comes first."), "{early}");
+    std::fs::remove_file(&hang).unwrap();
+    client.until(|l| l.contains("You said: Count the frames"));
+    let there = client.ask(form);
+    assert!(there.contains(r#""ok":true"#), "{there}");
+}
