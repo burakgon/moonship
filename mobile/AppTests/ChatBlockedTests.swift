@@ -60,6 +60,22 @@ import Testing
             both.height <= (type.isAccessibilitySize ? alone.height * 2.5 : alone.height + 1), "\(both) of \(alone)")
     }
 
+    /// Who started in the place of the one whose plan is used up is the last
+    /// word of its notice: with two addresses for names it takes three lines.
+    @Test(arguments: [DynamicTypeSize.large, .xxxLarge, .accessibility5])
+    func aNoticeIsReadToItsEnd(_ type: DynamicTypeSize) {
+        let words =
+            "ada.lovelace@example.com’s plan is used up until tomorrow at 09:00: started with grace.hopper@example.com."
+        func height(_ view: some View) -> CGFloat {
+            UIHostingController(rootView: view.dynamicTypeSize(type))
+                .sizeThatFits(in: CGSize(width: 370, height: 10_000)).height
+        }
+        let whole = height(
+            Text(verbatim: words).font(.subheadline.weight(.medium)).frame(width: 370 - 2 * Measure.edge))
+        let shown = height(NoticeLine(Text(verbatim: words), undo: nil))
+        #expect(whole > Measure.target && shown >= whole, "\(shown) of \(whole)")
+    }
+
     /// What Claude offers to allow from now on is said whole in the phone's
     /// language, and what it is for stays as Claude has it.
     @Test(arguments: [

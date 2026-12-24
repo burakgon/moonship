@@ -51,7 +51,9 @@ struct NoticeLine: View {
                     .frame(width: 16, height: 16)
                     .accessibilityHidden(true)
                 }
-                text.font(.subheadline.weight(.medium)).lineLimit(large ? 4 : 2)
+                // Read to its end, however long: who started instead of an
+                // agent whose plan is used up is its last word.
+                text.font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
             }
             if !large { Spacer(minLength: Measure.gap) }
             if let action {
@@ -62,7 +64,7 @@ struct NoticeLine: View {
             }
         }
         .frame(maxWidth: large ? .infinity : nil, alignment: .leading)
-        .padding(.horizontal, Measure.edge).padding(.vertical, large ? 10 : 0).frame(minHeight: Measure.target)
-        .glassEffect(.regular, in: large ? AnyShape(.rect(cornerRadius: Measure.target / 2)) : AnyShape(.capsule))
+        .padding(.horizontal, Measure.edge).padding(.vertical, large ? 10 : 2).frame(minHeight: Measure.target)
+        .glassEffect(.regular, in: .rect(cornerRadius: Measure.target / 2))
     }
 }
