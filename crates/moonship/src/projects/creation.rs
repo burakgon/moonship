@@ -204,6 +204,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
+            Err(_) if !creation.why.is_empty() => return Err(creation.why),
             Err(e) => return Err(e.message().into()),
             Ok(Answer::Opened(terminal)) => {
                 let warning = if creation.incomplete {

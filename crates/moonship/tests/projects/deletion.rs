@@ -6,7 +6,7 @@ const SAFE_DAY: &str = "202001010000";
 
 /// What git says, as the user would ask it.
 #[track_caller]
-fn says(folder: &std::path::Path, args: &[&str]) -> String {
+pub(super) fn says(folder: &std::path::Path, args: &[&str]) -> String {
     let out = Command::new("/usr/bin/git")
         .env_clear()
         .env("HOME", folder)

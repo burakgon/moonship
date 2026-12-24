@@ -10,7 +10,7 @@ use std::path::Path;
 const TOLD: &str = include_str!("../repositories/told.json");
 
 /// A folder with a repository of one commit in it.
-fn repository(host: &Host, path: &str, branch: &str) -> PathBuf {
+pub(super) fn repository(host: &Host, path: &str, branch: &str) -> PathBuf {
     let folder = host.0.join(path);
     std::fs::create_dir_all(&folder).unwrap();
     git(&folder, &["init", "--quiet", "-b", branch]);
@@ -53,11 +53,11 @@ fn row(list: &str, folder: &Path) -> String {
 }
 
 #[track_caller]
-fn id_of(list: &str, folder: &Path) -> String {
+pub(super) fn id_of(list: &str, folder: &Path) -> String {
     field(&row(list, folder), "id").to_owned()
 }
 
-fn add(host: &Host, folder: &Path) -> String {
+pub(super) fn add(host: &Host, folder: &Path) -> String {
     id_of(&host.ok(&["projects", "add", folder.to_str().unwrap()]), folder)
 }
 

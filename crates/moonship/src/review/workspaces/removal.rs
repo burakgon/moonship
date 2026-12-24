@@ -5,7 +5,7 @@ mod recovery;
 pub(crate) use recovery::recover;
 use recovery::Waiting;
 use super::super::{FAILED, MANY, git, git_with_limit};
-use super::{FOLDER, checkouts, repository, sys};
+use super::{FOLDER, checkouts, making, repository, sys};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -73,14 +73,15 @@ pub(crate) fn plan(folder: &str) -> Result<Plan> {
     if row.main {
         return Err(UNREADABLE.into());
     }
-    if row.locked {
+    let private = git(dir, &["rev-parse", "--absolute-git-dir"], None, FAILED).map_err(|_| UNREADABLE)?;
+    let private = Path::new(OsStr::from_bytes(private.strip_suffix(b"\n").ok_or(UNREADABLE)?));
+    // Nobody locked one whose making was cut off, and nobody unlocks it.
+    if row.locked && !(making::cut_off(dir, private) && making::finish(dir, private)) {
         return Err("This worktree is locked in Git. Unlock it before deleting the workspace.".into());
     }
     if let Some(inside) = rows.iter().filter(|c| !c.current).find_map(|c| Path::new(&c.path).strip_prefix(dir).ok()) {
         return Err(format!("Another worktree is inside this folder, at {}. Remove it first.", visible(inside.as_os_str())));
     }
-    let private = git(dir, &["rev-parse", "--absolute-git-dir"], None, FAILED).map_err(|_| UNREADABLE)?;
-    let private = Path::new(OsStr::from_bytes(private.strip_suffix(b"\n").ok_or(UNREADABLE)?));
     let underway =
         ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"];
     if underway.iter().any(|name| private.join(name).symlink_metadata().is_ok()) {

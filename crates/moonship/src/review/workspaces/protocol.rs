@@ -389,6 +389,8 @@ pub(crate) struct Creation<'a> {
     pub branch: Option<String>,
     /// A commit to start from by its hash, in place of a branch's (0.31).
     pub commit: Option<String>,
+    /// Why nothing was made, in words, where Git says one.
+    pub why: String,
 }
 
 pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_>) -> Result<Answer> {

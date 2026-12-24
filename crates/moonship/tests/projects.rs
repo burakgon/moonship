@@ -583,6 +583,9 @@ mod list;
 #[path = "projects/order.rs"]
 mod order;
 
+#[path = "projects/worktrees.rs"]
+mod worktrees;
+
 #[path = "projects/who.rs"]
 mod who;
 

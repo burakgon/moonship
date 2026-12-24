@@ -1,6 +1,6 @@
 //! Each checkout belongs to one repository and one computer. A viewer
 //! selects host-generated keys. Only the host resolves paths and programs.
-use super::{git, git_with_limit, history, repository, sys};
+use super::{git, history, repository, sys};
 use crate::{agents, cli, settings};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -10,6 +10,7 @@ use std::time::Duration;
 mod folders;
 mod include;
 mod latest;
+pub(crate) mod making;
 mod protocol;
 pub(crate) mod removal;
 pub use folders::{Browse, Folders};
@@ -113,6 +114,16 @@ pub struct Project {
     pub checkouts: Vec<Checkout>,
     pub bases: Vec<Base>,
     pub agents: Vec<String>,
+}
+
+impl Base {
+    /// The branch it is, as the server calls it: --no-track keeps it out of
+    /// the push destination of what starts there, and a later pull request
+    /// goes to it. None where no branch is checked out.
+    fn branch(&self) -> Option<String> {
+        let name = if self.detail == "Remote branch" { self.name.split_once('/').map(|(_, branch)| branch) } else { Some(self.name.as_str()) };
+        name.filter(|name| *name != "HEAD").map(str::to_owned)
+    }
 }
 
 impl Project {
@@ -591,6 +602,38 @@ pub(crate) fn newest_commits(folder: &str, most: usize) -> Result<Vec<(String, S
     history::newest(&root, most).map_err(|_| Issue::Broken)
 }
 
+/// The starting point of this key among those `project` was told with, and
+/// its commit now; or the commit of a hash, as Git finds it in this
+/// repository: never a name Git could take for an option or a range.
+fn aim(root: &str, project: &Project, key: Key, commit: Option<&str>) -> Result<(Base, String)> {
+    if project.bases.is_empty() {
+        return Err(Issue::NoHistory);
+    }
+    let from = project.bases.iter().position(|b| b.key == key).ok_or(Issue::Changed)?;
+    let current = project.checkouts.iter().find(|r| r.current).ok_or(Issue::Changed)?;
+    let listed = || history::branches(root, &current.head).ok()?.into_iter().find(|v| v.branch && v.label.key == key)?.parent;
+    let mut head = if from == 0 { current.head.clone() } else { listed().ok_or(Issue::Changed)? };
+    if let Some(commit) = commit {
+        head = commit_by_hash(Path::new(root), commit)?;
+    }
+    if history::oid(&head) { Ok((project.bases[from].clone(), head)) } else { Err(Issue::Invalid) }
+}
+
+/// Asks the server of a remote branch for its newest commit, which `head`
+/// then is: how that went.
+fn newest(dir: &Path, base: &Base, head: &mut String) -> &'static str {
+    if base.detail != "Remote branch" {
+        return "local";
+    }
+    match latest::fetch(dir, &base.name) {
+        Some(found) => {
+            *head = found;
+            "fetched"
+        }
+        None => "cached",
+    }
+}
+
 fn create(
     root: &str, project: &Project, home: &Path, base: Key, name: &str, creation: &mut Creation<'_>,
 ) -> Result<Checkout> {
@@ -598,43 +641,7 @@ fn create(
     if label.is_empty() || label != name {
         return Err(Issue::Invalid);
     }
-    if project.bases.is_empty() {
-        return Err(Issue::NoHistory);
-    }
-    let from = project
-        .bases
-        .iter()
-        .position(|b| b.key == base)
-        .ok_or(Issue::Changed)?;
-    let mut head = if from == 0 {
-        project
-            .checkouts
-            .iter()
-            .find(|r| r.current)
-            .ok_or(Issue::Changed)?
-            .head
-            .clone()
-    } else {
-        let current = project
-            .checkouts
-            .iter()
-            .find(|r| r.current)
-            .ok_or(Issue::Changed)?;
-        history::branches(root, &current.head)
-            .map_err(|_| Issue::Changed)?
-            .into_iter()
-            .find(|v| v.branch && v.label.key == base)
-            .and_then(|v| v.parent)
-            .ok_or(Issue::Changed)?
-    };
-    // A commit named by its hash, as Git finds it in this repository: never
-    // a name Git could take for an option or a range.
-    if let Some(commit) = &creation.commit {
-        head = commit_by_hash(Path::new(root), commit)?;
-    }
-    if !history::oid(&head) {
-        return Err(Issue::Invalid);
-    }
+    let (base, mut head) = aim(root, project, base, creation.commit.as_deref())?;
     let target = Path::new(&project.destination).join(&label);
     let path = target.to_str().ok_or(Issue::NoAccess)?;
     let primary = project.checkouts.iter().find(|c| c.main).map_or(root, |c| c.path.as_str());
@@ -646,78 +653,21 @@ fn create(
         None => crate::projects::settings::branch_for(primary, &label),
     };
     let dir = Path::new(root);
-    // A branch such as ms/logs/research occupies ms/logs as well.
-    // Check for both before reserving a directory or refreshing a base.
-    let reference = format!("refs/heads/{branch}");
-    let refs = ["for-each-ref", "--count=1", "--format=%(refname)", "--ignore-case", &reference];
-    // And ms/logs occupies ms/logs/research: each folder of the name.
-    let above = branch.match_indices('/').map(|(at, _)| format!("refs/heads/{}", &branch[..at])).any(|name| {
-        git(dir, &["show-ref", "--verify", "--quiet", &name], None, super::FAILED).is_ok()
-    });
-    if target.symlink_metadata().is_ok()
-        || above
-        || !git(dir, &refs, None, super::FAILED).map_err(|_| Issue::Broken)?.is_empty()
-    {
+    // Before a base is asked for: another name may have to be found.
+    if target.symlink_metadata().is_ok() || !making::free(dir, &branch).map_err(|_| Issue::Broken)? {
         return Err(Issue::Conflict);
     }
-    creation.status = "local";
-    if creation.latest && project.bases[from].detail == "Remote branch" {
-        if let Some(newest) = latest::fetch(dir, &project.bases[from].name) {
-            head = newest;
-            creation.status = "fetched";
-        } else {
-            creation.status = "cached";
-        }
-    }
+    creation.status = if creation.latest { newest(dir, &base, &mut head) } else { "local" };
     ensure_parent(project, home)?;
-    // Reserve a private, empty folder atomically. Never take the place of
-    // a previous worktree. Git checks for a branch conflict too.
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&target)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                Issue::Conflict
-            } else {
-                Issue::NoAccess
-            }
-        })?;
-    git_with_limit(
-        dir,
-        &[
-            "worktree",
-            "add",
-            "--quiet",
-            "--no-track",
-            "-b",
-            &branch,
-            "--",
-            path,
-            &head,
-        ],
-        None,
-        super::FAILED,
-        Duration::from_secs(90),
-    )
-    .map_err(|_| Issue::Check)?;
-    // --no-track keeps the starting branch out of the push destination.
-    // Remember it separately for a future pull request. Older worktrees
-    // and checkouts without a writable config use the repository default.
-    let base = &project.bases[from];
-    let name = if base.detail == "Remote branch" {
-        base.name.split_once('/').map(|(_, branch)| branch)
-    } else {
-        Some(base.name.as_str())
-    };
-    if let Some(name) = name.filter(|name| *name != "HEAD") {
-        let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipBase"), name], None, super::FAILED);
-    }
-    // Where it began, whatever from: its cleanup tells commits of its own
-    // by it.
-    let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipStart"), &head], None, super::FAILED);
-    // Which folder the branch was made with: its Delete takes the branch
-    // along, whatever it is called.
-    let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipFolder"), path], None, super::FAILED);
+    let sought = making::Sought { dir: dir.into(), path: target.clone(), branch: branch.clone(), head: head.clone(), base: base.branch() };
+    making::make(&sought, std::time::Instant::now() + making::PATIENCE).map_err(|unmade| match unmade {
+        making::Unmade::Taken => Issue::Conflict,
+        making::Unmade::Busy => Issue::Busy,
+        making::Unmade::Why(ref why) | making::Unmade::Left(ref why) => {
+            creation.why = format!("{why} {}", making::after(matches!(unmade, making::Unmade::Why(_)), &target));
+            Issue::Check
+        }
+    })?;
     let (_, after) = checkouts(root).map_err(|_| Issue::Check)?;
     after
         .into_iter()
