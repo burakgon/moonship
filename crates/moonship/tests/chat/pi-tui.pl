@@ -38,6 +38,14 @@ if ("@ARGV" =~ /--mode rpc/) {
     }
     exit;
 }
+# Pi names its process anew: the system tells its environment from then on, and none of its arguments. So this
+# begins once more under that name, with those in a variable ($0 would take the environment away as well).
+if (my $begun = delete $ENV{PI_BEGUN}) {
+    @ARGV = @{ $json->decode($begun) };
+} else {
+    $ENV{PI_BEGUN} = $json->encode(\@ARGV);
+    exec { $^X } 'pi', $0;
+}
 my $home = $ENV{HOME};
 my $id = '0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6';
 for my $at (0 .. $#ARGV - 1) {

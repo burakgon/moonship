@@ -329,6 +329,7 @@ impl Pi {
         command
             .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
             .args(servers.as_arr().iter().filter_map(J::as_str))
+            .envs(servers.as_arr().last().and_then(J::as_str).map(|file| (crate::mcp_list::given::PIS_FILE, file)))
             .args(["--mode", "rpc"])
             .args(self.words())
             .args(goes_back.iter().flat_map(|file| ["--extension", file]))

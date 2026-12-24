@@ -13,6 +13,7 @@ use crate::mcp_list::asked::{self, Here};
 use crate::mcp_list::told::{How, Server, Signs, Told, Used};
 use crate::mcp_list::{Answered, SILENT, client, given, own};
 use crate::sys;
+use std::ffi::OsString;
 use std::path::Path;
 
 /// What the program of a chat's agent has of the person's list now, as its
@@ -90,7 +91,7 @@ impl Of {
     /// The servers of the list that its program has.
     fn listed(&self) -> Option<Vec<(String, bool)>> {
         let has = match self.given.pid {
-            Some(pid) => at_its_start(self.agent, &sys::arguments(pid))?,
+            Some(pid) => at_its_start(self.agent, &sys::arguments(pid), sys::variable(pid, given::PIS_FILE))?,
             None => named(self.given.now.as_ref()?),
         };
         let folder = Path::new(&self.folder);
@@ -137,10 +138,11 @@ fn named(given: &J) -> Vec<(String, J)> {
     }
 }
 
-/// The servers of the list that an agent in a Terminal was given by `words`,
-/// its arguments: they name the file that has them. None of an agent that has
-/// them by another way.
-fn at_its_start(agent: Agent, words: &[String]) -> Option<Vec<(String, J)>> {
+/// The servers of the list that an agent in a Terminal was given: `words`, its
+/// arguments, name the file that has them, and of Pi, whose arguments nobody
+/// is told, a variable that says `pis`. None of an agent that has them by
+/// another way.
+fn at_its_start(agent: Agent, words: &[String], pis: Option<OsString>) -> Option<Vec<(String, J)>> {
     let is_ours = |file: &str, name: &str| Path::new(file).file_name().is_some_and(|file| file.to_string_lossy().starts_with(name));
     match agent {
         Agent::Claude => {
@@ -150,8 +152,8 @@ fn at_its_start(agent: Agent, words: &[String]) -> Option<Vec<(String, J)>> {
             Some(named(&servers).into_iter().filter(|(_, server)| server.arr("args").get(1).is_none_or(|word| word.as_str() == Some("run"))).collect())
         }
         Agent::Pi => {
-            let file = words.windows(2).find(|pair| pair[0] == "--extension" && is_ours(&pair[1], "moonship-pi-mcp-"));
-            Some(file.map(|pair| named(&J::Arr(pair.iter().map(J::from).collect()))).unwrap_or_default())
+            let file = pis.and_then(|file| file.into_string().ok()).filter(|file| is_ours(file, "moonship-pi-mcp-"));
+            Some(file.map(|file| named(&J::Arr(vec![J::from("--extension"), J::from(file)]))).unwrap_or_default())
         }
         _ => None,
     }

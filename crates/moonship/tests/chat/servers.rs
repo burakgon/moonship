@@ -107,9 +107,16 @@ fn a_change_is_there_with_the_next_message() {
     let begun: Vec<(bool, &str)> = said.lines().filter(|line| line.starts_with("argv ")).map(|line| (line.contains("--extension"), line.split("--session-id ").nth(1).unwrap())).collect();
     assert_eq!(begun.iter().map(|(given, _)| *given).collect::<Vec<_>>(), [false, true, false], "{said}");
     assert!(begun.iter().all(|(_, session)| *session == begun[0].1), "{said}");
-    let extension = said.split("--extension ").nth(1).unwrap().split(' ').next().unwrap();
-    let extension = std::fs::read_to_string(extension).unwrap();
+    let file = said.split("--extension ").nth(1).unwrap().split(' ').next().unwrap();
+    let extension = std::fs::read_to_string(file).unwrap();
     assert!(extension.contains("registerMcpServer") && extension.contains(r#""run","memory","3""#) && !extension.contains("hunter"), "{extension}");
+    // As Pi loads it: it has the server, and nothing that it starts is told
+    // the file.
+    const LOADS: &str = "const servers = await import(process.argv[1]); servers.default({ registerMcpServer: name => console.log(name) }); console.log(process.env.MOONSHIP_PI_SERVERS)";
+    match std::process::Command::new("node").args(["--input-type=module", "-e", LOADS, file]).env("MOONSHIP_PI_SERVERS", file).output() {
+        Ok(out) => assert_eq!(String::from_utf8_lossy(&out.stdout), "memory\nundefined\n", "{}", String::from_utf8_lossy(&out.stderr)),
+        Err(_) => eprintln!("skipped: node is not here to run the extension"),
+    }
 
     let ms = agents();
     let mut client = gemini(&ms);

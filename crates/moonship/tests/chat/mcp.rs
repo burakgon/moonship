@@ -199,3 +199,16 @@ fn an_agent_in_its_terminal_has_a_change_once_it_is_started_again() {
     assert_eq!(rows(&mut client), ["github until start"]);
     assert!(client.ask(LOOK).contains(r#"{"name":"Ours","where":"project"}"#));
 }
+
+/// The same of Pi, whose program names its process anew: the system tells
+/// none of the words it was started with.
+#[test]
+fn a_pi_in_its_terminal_has_what_it_was_started_with() {
+    let ms = super::pi_there::lab(false);
+    list(&ms, &[GITHUB]);
+    let id = super::pi_there::pi(&ms, &["one"]);
+    let (mut client, _) = super::pi_there::chat(&ms, &id);
+    assert_eq!(rows(&mut client), ["github"]);
+    list(&ms, &[SEARCH]);
+    assert_eq!(rows(&mut client), ["github until start", "search from start"]);
+}

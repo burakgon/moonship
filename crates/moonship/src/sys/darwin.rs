@@ -289,21 +289,21 @@ pub fn open_files(pid: Pid) -> Vec<std::path::PathBuf> {
 pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {
     use std::os::unix::ffi::OsStringExt;
     let raw = started_with(pid)?;
-    super::variable_in(arguments_in(&raw)?.1, name).map(std::ffi::OsString::from_vec)
+    super::variable_in(super::arguments_in(&raw)?.1, name).map(std::ffi::OsString::from_vec)
 }
 
 /// All of the environment this user's process `pid` was started with: none
 /// where the system does not tell it.
 pub fn variables(pid: Pid) -> std::collections::BTreeMap<String, std::ffi::OsString> {
     let raw = started_with(pid);
-    raw.as_deref().and_then(arguments_in).map(|(_, environment)| super::variables_in(environment)).unwrap_or_default()
+    raw.as_deref().and_then(super::arguments_in).map(|(_, environment)| super::variables_in(environment)).unwrap_or_default()
 }
 
 /// The arguments this user's process `pid` was started with, its own name
 /// first.
 pub fn arguments(pid: Pid) -> Vec<String> {
     let raw = started_with(pid);
-    let told = raw.as_deref().and_then(arguments_in).map(|(arguments, _)| arguments).unwrap_or_default();
+    let told = raw.as_deref().and_then(super::arguments_in).map(|(arguments, _)| arguments).unwrap_or_default();
     told.into_iter().map(|argument| String::from_utf8_lossy(argument).into_owned()).collect()
 }
 
@@ -324,23 +324,6 @@ fn started_with(pid: Pid) -> Option<Vec<u8>> {
         raw.truncate(size);
         Some(raw)
     }
-}
-
-/// The arguments in what KERN_PROCARGS2 gives, and where the environment
-/// begins: it is the count of arguments, the program's path and the NULs that
-/// fill it up, the arguments, then the variables.
-fn arguments_in(raw: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
-    let count = i32::from_ne_bytes(raw.get(..4)?.try_into().ok()?);
-    let path = raw.get(4..)?;
-    let path = &path[path.iter().position(|&b| b == 0)?..];
-    let mut rest = &path[path.iter().position(|&b| b != 0)?..];
-    let mut arguments = Vec::new();
-    for _ in 0..count {
-        let end = rest.iter().position(|&b| b == 0)?;
-        arguments.push(&rest[..end]);
-        rest = &rest[end + 1..];
-    }
-    Some((arguments, rest))
 }
 
 /// `struct termios`.

@@ -17,6 +17,11 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Tells which file a Pi was given its servers in. Pi names its process anew,
+/// and with that the system tells its arguments no more. The file itself takes
+/// it out of what Pi hands on.
+pub const PIS_FILE: &str = "MOONSHIP_PI_SERVERS";
+
 /// This program as the settings of an agent name it, and where it finds the
 /// list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,7 +239,11 @@ pub fn to_a_terminal(command: &mut Command, agent: Agent, folder: &Path, words: 
             let file = crate::launch::adapter("mcp", "json", &J::obj().with("mcpServers", J::Obj(all)).text())?;
             Ok(vec![format!("--mcp-config={file}")])
         }
-        Agent::Pi => pis(&ours, &servers),
+        Agent::Pi => {
+            let words = pis(&ours, &servers)?;
+            command.envs(words.last().map(|file| (PIS_FILE, file)));
+            Ok(words)
+        }
         Agent::OpenCode => {
             for server in &servers {
                 opencodes(&ours, server, command);
@@ -259,7 +268,7 @@ fn pis(ours: &Ours, servers: &[Server]) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let all = J::Obj(servers.iter().map(|server| (server.name.clone(), ours.pi(server))).collect()).text();
-    let text = include_str!("pi.mjs").replace("SERVERS", &all);
+    let text = include_str!("pi.mjs").replace("\"SERVERS\"", &all);
     Ok(vec!["--extension".to_owned(), crate::launch::adapter("pi-mcp", "mjs", &text)?])
 }
 

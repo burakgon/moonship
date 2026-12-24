@@ -163,13 +163,16 @@ fn what_an_agent_was_given_is_read_from_its_own_form_of_it() {
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
     let claudes = put("moonship-mcp-1.json", r#"{"mcpServers":{"moonship-browser":{"type":"stdio","command":"/m/moonship","args":["mcp","--browser"]},"github":{"type":"stdio","command":"/m/moonship","args":["mcp","run","github","3"]},"docs":{"type":"http","url":"https://docs.example/mcp"}}}"#);
     let theirs = put("mine.json", r#"{"mcpServers":{"mine":{"command":"mine"}}}"#);
-    let given = at_its_start(Agent::Claude, &words(&["claude", &format!("--mcp-config={theirs}"), &format!("--mcp-config={claudes}"), "Fix it"]));
+    let given = at_its_start(Agent::Claude, &words(&["claude", &format!("--mcp-config={theirs}"), &format!("--mcp-config={claudes}"), "Fix it"]), None);
     assert_eq!(names(given.unwrap()), ["github", "docs"]);
     // One that was given none has none; how another has them is not known.
-    assert_eq!(at_its_start(Agent::Claude, &words(&["claude", "--mcp-config", &claudes])).map(names), Some(vec![]));
-    assert!(at_its_start(Agent::OpenCode, &words(&["opencode"])).is_none());
-    let pis = put("moonship-pi-mcp-1.mjs", &include_str!("../../../mcp_list/pi.mjs").replace("SERVERS", r#"{"github":{"command":"/m/moonship","args":["mcp","run","github","3"]},"docs":{"url":"https://docs.example/mcp"}}"#));
-    assert_eq!(at_its_start(Agent::Pi, &words(&["pi", "--extension", &theirs, "--extension", &pis])).map(names), Some(words(&["github", "docs"])));
+    assert_eq!(at_its_start(Agent::Claude, &words(&["claude", "--mcp-config", &claudes]), None).map(names), Some(vec![]));
+    assert!(at_its_start(Agent::OpenCode, &words(&["opencode"]), None).is_none());
+    let pis = put("moonship-pi-mcp-1.mjs", &include_str!("../../../mcp_list/pi.mjs").replace("\"SERVERS\"", r#"{"github":{"command":"/m/moonship","args":["mcp","run","github","3"]},"docs":{"url":"https://docs.example/mcp"}}"#));
+    // Pi, whose arguments the system does not tell, by a variable.
+    assert_eq!(at_its_start(Agent::Pi, &words(&["pi"]), Some(pis.into())).map(names), Some(words(&["github", "docs"])));
+    assert_eq!(at_its_start(Agent::Pi, &words(&["pi"]), Some(theirs.into())).map(names), Some(vec![]));
+    assert_eq!(at_its_start(Agent::Pi, &words(&["pi"]), None).map(names), Some(vec![]));
     assert_eq!(names(named(&J::parse(r#"[{"name":"github","command":"/m/moonship","args":[],"env":[]},{"type":"http","name":"docs","url":"https://docs.example/mcp","headers":[]}]"#).unwrap())), ["github", "docs"]);
     assert_eq!(names(named(&J::Null)), Vec::<String>::new());
     std::fs::remove_dir_all(&folder).unwrap();

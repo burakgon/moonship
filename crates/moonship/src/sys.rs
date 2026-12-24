@@ -374,6 +374,30 @@ pub fn host_name() -> Option<String> {
     std::str::from_utf8(&name[..end]).ok().map(str::to_owned)
 }
 
+/// The arguments in what a Mac's kernel gives of a process (KERN_PROCARGS2),
+/// and where the environment begins: it is the count of arguments, the
+/// program's path and the NULs that fill it up, the arguments, then the
+/// variables.
+#[cfg(any(target_os = "macos", test))]
+fn arguments_in(raw: &[u8]) -> Option<(Vec<&[u8]>, &[u8])> {
+    let count = i32::from_ne_bytes(raw.get(..4)?.try_into().ok()?);
+    let path = raw.get(4..)?;
+    let path = &path[path.iter().position(|&b| b == 0)?..];
+    let mut rest = &path[path.iter().position(|&b| b != 0)?..];
+    let mut arguments = Vec::new();
+    for _ in 0..count {
+        let end = rest.iter().position(|&b| b == 0)?;
+        arguments.push(&rest[..end]);
+        rest = &rest[end + 1..];
+    }
+    // One that named itself anew, as Pi does, has that name alone, and NULs
+    // in the place of all the others.
+    if arguments.len() > 1 && arguments[1..].iter().all(|argument| argument.is_empty()) {
+        rest = &rest[rest.iter().position(|&b| b != 0).unwrap_or(rest.len())..];
+    }
+    Some((arguments, rest))
+}
+
 /// The value of variable `name` in an environment as the kernel keeps it:
 /// `NAME=VALUE`, each ended by a NUL.
 fn variable_in(environment: &[u8], name: &str) -> Option<Vec<u8>> {
@@ -1269,6 +1293,22 @@ mod tests {
         assert_eq!(variable(own, "PATH"), std::env::var_os("PATH"));
         assert_eq!(variable(own, "MOONSHIP_NOBODY_SET_THIS"), None);
         assert_eq!(variable(Pid::MAX, "PATH"), None);
+    }
+
+    /// As a Mac's kernel tells them, also of a program that wrote another
+    /// name over its arguments, as node does.
+    #[test]
+    fn a_process_that_named_itself_anew_still_tells_its_variables() {
+        let told = |count: i32, rest: &[u8]| {
+            let raw = [&count.to_ne_bytes()[..], b"/usr/bin/node\0\0\0", rest].concat();
+            let (arguments, environment) = arguments_in(&raw).unwrap();
+            (arguments.iter().map(|argument| String::from_utf8_lossy(argument).into_owned()).collect::<Vec<_>>().join("|"), variable_in(environment, "HOME"))
+        };
+        let home = Some(b"/home/ada".to_vec());
+        assert_eq!(told(3, b"node\0--flag\0/bin/pi\0PATH=/bin\0HOME=/home/ada\0\0"), ("node|--flag|/bin/pi".into(), home.clone()));
+        assert_eq!(told(3, b"pi\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0PATH=/bin\0HOME=/home/ada\0\0"), ("pi||".into(), home.clone()));
+        assert_eq!((told(1, b"pi\0HOME=/home/ada\0\0"), told(1, b"pi\0\0HOME=/home/ada\0")), (("pi".into(), home), ("pi".into(), None)));
+        assert!(arguments_in(&3i32.to_ne_bytes()).is_none());
     }
 
     /// As a shell holds what Ctrl-Z stopped: a child leading a group of its
