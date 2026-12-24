@@ -2656,6 +2656,7 @@ impl SettingsScreen {
             Part::Server => settings.voice.server.clone(),
             Part::KeyField(_) => String::new(),
             Part::ModelField(i) => crate::app::voice::HEARS.get(usize::from(i)).and_then(|id| settings.voice.model(id)).unwrap_or_default(),
+            Part::Git(row) => row.value(&settings.git),
             _ => settings.folder.clone(),
         }
     }
@@ -3323,7 +3324,7 @@ impl SettingsScreen {
                     Part::ModelField(_) => "The model's name, as the service writes it",
                     Part::Server => "http://localhost:8000/v1",
                     Part::Command => "Login shell",
-                    Part::Words => "None yet",
+                    Part::Words | Part::Git(_) => "None yet",
                     Part::SoundFile => "Moonship's tones",
                     // Its format, as its sentence gave it.
                     Part::Quiet => "22:00-08:00",

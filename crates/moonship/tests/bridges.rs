@@ -2427,6 +2427,33 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     assert!(c.ok(&["read", id.trim()]).trim().is_empty());
 }
 
+/// Those of Git's rows opened with the folder of new Terminals: what had been
+/// written in them was gone with the first letter.
+#[test]
+fn a_field_of_settings_opens_with_what_was_written_in_it_before() {
+    let c = Client::new();
+    let path = c.0.join("config/settings");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "commit-style = own\ncommit-instructions = Short, in the present tense\nbranch-prefix = ada/\n").unwrap();
+    let id = c.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&c, &["app", "--control"]);
+    until(|| app.scene().contains(&format!("pane {} ", id.trim())));
+    app.ask("settings git-and-pull-requests");
+    for (name, written) in [("commit-instructions", "Short, in the present tense"), ("branch-prefix", "ada/")] {
+        see(&mut app, &format!("\nsetting {name} "));
+        app.click(&format!("setting {name}"));
+        see(&mut app, &format!("\nfield {name} "));
+        let scene = app.scene();
+        let field = scene.lines().find(|line| line.starts_with(&format!("field {name} "))).unwrap();
+        assert!(field.ends_with(&format!(" {written}")), "{field}");
+        // A letter more at its end.
+        send_key(&mut app, 0x77, 0);
+        type_keys(&mut app, "x");
+        send_key(&mut app, 0x24, 0);
+        until(|| std::fs::read_to_string(&path).unwrap().contains(&format!("{name} = {written}x\n")));
+    }
+}
+
 #[test]
 fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
     let c = Client::new();
