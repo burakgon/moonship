@@ -420,6 +420,15 @@ import Testing
         return found?.accessibilityFrame
     }
 
+    /// Where the first that says these words stands.
+    func frame(saying words: String) -> CGRect? {
+        Self.heard
+        let says = { (element: NSObject) in
+            element.isAccessibilityElement && element.accessibilityLabel?.contains(words) == true
+        }
+        return Self.element(in: sight, says)?.accessibilityFrame
+    }
+
     /// Whether the window says these words to VoiceOver, by themselves or
     /// among others.
     func reads(_ words: String) -> Bool {

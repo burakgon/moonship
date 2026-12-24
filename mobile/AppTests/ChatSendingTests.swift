@@ -1,5 +1,6 @@
-import Foundation
+import SwiftUI
 import Testing
+import UIKit
 
 @testable import Moonship
 @testable import MoonshipBridge
@@ -45,6 +46,32 @@ import Testing
         try await talk.press("chat-queue")
         try await talk.until { talk.asked("send").count == 1 }
         #expect(when(talk) == ["after"])
+    }
+
+    /// At the largest text when it goes is said over the whole width, and the ways to answer stand
+    /// under that: beside them its words broke in their middle.
+    @Test func atTheLargestTextWhatAWaitingMessageWaitsForHasTheWholeWidth() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        let window = try #require(talk.field?.window)
+        _ = try await talk.wait("Draw the ring")
+        try await talk.until { talk.shows("chat-queue-now-0") }
+        let words = String(localized: "Sent when the turn ends")
+        func stand() -> (said: CGRect, now: CGRect)? {
+            guard let said = talk.frame(saying: words), let now = talk.frame("chat-queue-now-0") else { return nil }
+            return (said, now)
+        }
+        // In the usual text one line has both.
+        let usual = try #require(stand())
+        #expect(usual.said.maxX <= usual.now.minX && abs(usual.said.midY - usual.now.midY) < 2, "\(usual)")
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        try await talk.until { stand().map { $0.said.maxY <= $0.now.minY + 1 } == true }
+        try await Task.sleep(for: .milliseconds(300))
+        let large = try #require(stand())
+        let font = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: window.traitCollection)
+        let widest = words.split(separator: " ").map { String($0).size(withAttributes: [.font: font]).width }.max() ?? 0
+        #expect(large.said.width > widest && large.now.maxX <= window.bounds.maxX, "\(large) \(widest)")
     }
 
     /// Being changed, a waiting message goes back to its place: neither way is meant.
