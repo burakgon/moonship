@@ -330,6 +330,21 @@ import Testing
         #expect(computer.typed == ["a"] && terminal.stirred == 5)
     }
 
+    @Test func wordsThatDidNotGetThroughBeforeAreNoQuestionWhileTheAgentSleeps() async throws {
+        let (computer, _) = try await computer([:])
+        defer { computer.stop() }
+        try computer.show()
+        let (host, terminal) = (computer.host, computer.terminal)
+        terminal.inputIssue = .unsent
+        #expect(!terminal.canType)
+        host.facts[1] = Self.agent(1, .asleep)
+        terminal.type("\r")
+        #expect(host.facts[1]?.sleep == .waking)
+        // And one again once it is awake.
+        host.facts[1] = Self.agent(1, .can)
+        #expect(!terminal.canType && terminal.inputIssue == .unsent)
+    }
+
     @Test func aKeysBytesSayWhetherTheyAreReturnAlone() {
         let key = { (bytes: String) in SleepersKey(Data(bytes.utf8)) }
         for words in ["\r", "\n", "\u{1b}[13u", "\u{1b}[13;1u", "\u{1b}[13;1:1u", "\u{1b}[57414u", "\u{1b}[13;65u"] {

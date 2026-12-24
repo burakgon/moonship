@@ -80,6 +80,12 @@ internal class SleepFlowTest : SleepWork() {
     @Test fun returnAloneWakesAnAgentInItsTerminal() {
         begin()
         val (id, row) = claude("Retry uploads", "Fixed it.")
+        // Words that did not get through before are no question while it sleeps, and one again afterwards.
+        open(id, row)
+        waitFor("it takes words") { session.acceptsInput }
+        main { session.reportMissed() }
+        wait("terminal-line")
+        list()
         choose(row, "agent-sleep")
         sleeps(id, Sleep.Asleep)
         open(id, row)
@@ -93,6 +99,7 @@ internal class SleepFlowTest : SleepWork() {
         assertEquals(Sleep.Asleep, ask { sleep(id) })
         type("\n")
         waitFor("it wakes", 30_000) { sleep(id) == Sleep.Can }
+        tap("terminal-line-action")
         gone("terminal-line")
         // That it sleeps is no longer said, and who wakes it once more has changed nothing of it.
         ui.waitUntil(1_000) { !exists("list-undo") }

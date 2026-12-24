@@ -252,8 +252,9 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
     val attached get() = stream != null || shell != null
     val retainsView get() = attached || recovering || error != null
+    /** What did not get through before is no question while its agent sleeps: Return wakes it all the same. */
     val eligible get() = document == null && !showChat && !recovering && host.interactive && host.visible && active && !closing && !ended && !isPreview &&
-        !host.openingTerminal && issue == null && facts.exitStatus == null && error == null
+        !host.openingTerminal && (issue == null || asleep) && facts.exitStatus == null && error == null
     val acceptsInput get() = eligible && ready
     val canSwitch get() = ready && attached && !recovering && !closing && !ended && issue == null &&
         !snapshot.assembling && selection == null && history == null && view?.readingHistory != true &&
