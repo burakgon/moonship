@@ -89,7 +89,7 @@ impl Viewer {
         }
         let (pinned, archived) = (projects.pinned(root), projects.archived(root));
         menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "pinned", !pinned));
-        menu.add(if archived { "Unarchive" } else { "Archive" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "archived", !archived));
+        menu.add(if archived { "Restore" } else { "Archive" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "archived", !archived));
     }
 
     /// What is set for the project of a workspace: where its pages open,

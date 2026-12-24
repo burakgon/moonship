@@ -589,7 +589,7 @@ fn archive_on_an_agent_in_the_projects_own_folder_says_what_can_be_archived() {
 
 /// A project's row has one considered menu (0.31): no line twice, Pin and
 /// Archive together as its page's "…" has them, Remove from Moonship…; an
-/// archived project, shown again, offers Unarchive.
+/// archived project, shown again, offers Restore.
 #[test]
 fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     let host = Client::new();
@@ -621,8 +621,8 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     app.click(&format!("list-archived {name}"));
     until(|| rows(&mut app).contains(&"Orbit".to_owned()));
     let items = app.menu_of("workspace local.Orbit");
-    assert!(items.contains(&"Unarchive".to_owned()) && !items.contains(&"Archive".to_owned()), "{items:?}");
-    app.choose("Unarchive");
+    assert!(items.contains(&"Restore".to_owned()) && !items.contains(&"Archive".to_owned()), "{items:?}");
+    app.choose("Restore");
     until(|| !app.scene().contains("\nlist-archived "));
 }
 

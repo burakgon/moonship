@@ -404,7 +404,7 @@ impl ProjectsPage {
                 out.push((if pinned { "Unpin" } else { "Pin to Top" }.to_owned(), "pin"));
             }
             if let Some(archived) = told.archived {
-                out.push((if archived { "Unarchive" } else { "Archive" }.to_owned(), "archive"));
+                out.push((if archived { "Restore" } else { "Archive" }.to_owned(), "archive"));
             }
         }
         out.push(("Clean Up Workspaces…".to_owned(), "clean-up"));
