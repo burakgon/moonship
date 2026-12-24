@@ -426,6 +426,9 @@ pub struct NewWorkspace {
     /// Where a branch would start, kept while the work goes into a folder
     /// that is there.
     kept_from: Place,
+    /// Where it went before its page was opened for a piece of work, whose
+    /// folder it goes to by itself.
+    before_work: Option<Place>,
     /// The thumbnails of the pictures that go with the words.
     pictures: RefCell<Pictures>,
     /// The files "@" names: of the project and the branch it starts from,
@@ -551,6 +554,7 @@ impl NewWorkspace {
             pulls: options::Asked::Not,
             commits: options::Asked::Not,
             kept_from: Place::Fresh,
+            before_work: None,
             pictures: RefCell::default(),
             named: None,
             naming: None,
@@ -601,13 +605,15 @@ impl NewWorkspace {
 
     fn set_by_hand(&self) -> Set {
         let choice = self.chosen_profile().filter(|profile| self.choice.model != profile.model || self.choice.effort != profile.effort);
-        let place = self.source.as_ref().filter(|source| {
+        // Nobody chose the folder of the piece of work whose page this is.
+        let place = if matches!(self.place, Place::Work(_)) { self.before_work.as_ref() } else { Some(&self.place) };
+        let place = self.source.as_ref().zip(place).filter(|(source, place)| {
             let usual = source.place();
-            self.place != usual || self.kept_from != Place::Fresh && self.kept_from != usual
+            **place != usual || self.kept_from != Place::Fresh && self.kept_from != usual
         });
         Set {
             choice: choice.map(|profile| (profile.id.clone(), self.choice.clone())),
-            place: place.map(|source| (source.folder.clone(), self.place.clone(), self.kept_from.clone())),
+            place: place.map(|(source, place)| (source.folder.clone(), place.clone(), self.kept_from.clone())),
             name: self.name.value.clone(),
             branch: self.branch_name.value.clone(),
         }
@@ -777,7 +783,7 @@ impl NewWorkspace {
     /// With the folder of a piece of work that is there already as the
     /// place this goes to.
     pub fn with_work(mut self, work: Work) -> Self {
-        self.place = Place::Work(work);
+        self.before_work = Some(std::mem::replace(&mut self.place, Place::Work(work)));
         self
     }
 
@@ -2114,6 +2120,7 @@ mod tests {
             pulls: options::Asked::Not,
             commits: options::Asked::Not,
             kept_from: Place::Fresh,
+            before_work: None,
             pictures: RefCell::default(),
             named: None,
             naming: None,

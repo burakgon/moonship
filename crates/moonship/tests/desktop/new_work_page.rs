@@ -409,3 +409,39 @@ fn esc_leads_from_settings_and_from_search_back_to_the_page() {
     app.ask("command 2");
     until(|| !app.scene().contains("\nsetting card ") && page_of(&mut app).is_none() && app.scene().contains("\npane "));
 }
+
+/// The page of a piece of work that was only looked at leaves the next new
+/// work of its project where that goes: by itself, or as it was chosen.
+#[test]
+fn a_look_at_the_page_of_a_piece_of_work_does_not_send_the_next_work_into_its_folder() {
+    let host = Client::new();
+    let mut app = orbit(&host);
+    let list = host.ok(&["projects", "list"]);
+    host.ok(&["projects", "create", first_workspace(&list), "Skip idle frames"]);
+    let row = |app: &mut App| app.row("local.Skip_idle_frames");
+    until(|| row(&mut app).is_some_and(|row| row.terminal != "0"));
+    let terminal = row(&mut app).unwrap().terminal;
+    host.ok(&["close", &terminal]);
+    until(|| row(&mut app).is_some_and(|row| row.terminal == "0"));
+    let look = |app: &mut App| {
+        app.ask(ESCAPE);
+        until(|| page_of(app).is_none());
+        page_of_row(app, "local.Skip_idle_frames", "Orbit");
+        assert!(place(app).starts_with("Skip idle frames | "), "{}", app.scene());
+        app.ask(ESCAPE);
+        until(|| page_of(app).is_none());
+        new_card(app);
+    };
+    new_card(&mut app);
+    look(&mut app);
+    assert_eq!(place(&mut app), "Project Folder | On main, in your own files");
+    super::starting::on_a_branch(&mut app, "main");
+    look(&mut app);
+    until(|| half_is(&mut app, "branch", "holds"));
+    pick(&mut app, "place", "folder");
+    look(&mut app);
+    app.ask("commit Another matter");
+    app.ask(RETURN);
+    until(|| app.row("local.Another_matter").is_some_and(|row| row.front));
+    until(|| std::fs::read_to_string(host.0.join("told")).is_ok_and(|told| told.contains("/Orbit")));
+}
