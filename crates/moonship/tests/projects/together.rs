@@ -3,7 +3,7 @@
 //! together, one more that joins, and a deletion of all of it.
 use super::deletion::says;
 use super::removed::{self, Frame};
-use super::repositories::{add, asked, id_of, repository, row};
+use super::repositories::{add, asked, id_of, repository, row, rows};
 use super::worktrees::{branch, filled, head, place, private, spoil, stands, text, why_not};
 use super::*;
 use std::fs;
@@ -1106,6 +1106,37 @@ fn a_terminal_that_opens_anywhere_in_a_work_is_in_its_one_row() {
     opens(&other);
     assert_eq!(rows(), 3);
     assert!(self::row(&two.host.ok(&["projects", "list"]), &other).contains(r#""terminals":[7]"#));
+}
+
+/// A shell in the folder as it is, in the second repository of a work, which
+/// a person keeps: a workspace beside the work's row that shares its folder,
+/// as in a work of one repository. It is that also after an update.
+#[test]
+fn a_temp_project_that_is_kept_in_a_work_is_a_workspace_beside_its_row() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let made = two.host.command(&["projects", "temp"]).current_dir(place.join("server")).output().unwrap();
+    let id = field(std::str::from_utf8(&made.stdout).unwrap(), "id").to_owned();
+    let list = two.host.ok(&["projects", "list"]);
+    assert!(list.contains(&format!(r#""keepIn":"{row}""#)), "{list}");
+    two.host.ok(&["projects", "keep", &id]);
+    let kept = || {
+        let row = rows(&two.host.ok(&["projects", "list"])).into_iter().find(|row| row.starts_with(&format!(r#"{{"id":"{id}""#)));
+        row.map(|row| ["root", "folder", "name"].map(|key| field(&row, key).to_owned()))
+    };
+    let as_it_is = kept();
+    assert_eq!(as_it_is, Some([text(&two.web), text(&place.join("web")), "server"].map(str::to_owned)));
+    two.host.ok(&["handoff"]);
+    assert_eq!(kept(), as_it_is);
+    // Its deletion takes no folder, and the work goes after it.
+    assert_eq!(why_not(&two.host, &["projects", "delete", &row]), "“server” uses this folder too. Delete it first.");
+    for row in [&id, &row] {
+        let seen = two.host.ok(&["projects", "delete", row]);
+        assert!(place.join("server").is_dir());
+        two.host.ok(&["projects", "delete", row, field(&seen, "key")]);
+    }
+    two.nothing_made(&[]);
 }
 
 /// A version that knows no work over several repositories makes a row for a

@@ -544,7 +544,8 @@ impl Snapshot {
                 // window, a phone or a script that reads `workspaces` goes
                 // on reading what a person saved. `keepIn` names the own
                 // workspace of the saved project a temp project's folder
-                // belongs to, where keeping it makes a workspace there.
+                // belongs to, where keeping it makes a workspace there: in a
+                // work of several repositories its one row.
                 if self.temps {
                     let rows: Vec<_> = self.temp().map(|(w, ids)| {
                         // The repository the folder is in, a folder
@@ -559,7 +560,9 @@ impl Snapshot {
                         if own != Path::new(&w.folder) {
                             flags += &format!(r#","checkout":{}"#, quoted(&own.to_string_lossy()));
                         }
-                        if let Some((project, _)) = self.saved().find(|(saved, _)| !saved.additional && Path::new(&saved.folder) == own) {
+                        let work = self.repositories.as_ref().and_then(|kept| kept.work_row(own.to_str()?));
+                        let its = |saved: &Workspace| work.map_or_else(|| !saved.additional && Path::new(&saved.folder) == own, |row| saved.id == row);
+                        if let Some((project, _)) = self.saved().find(|(saved, _)| its(saved)) {
                             flags += &format!(r#","keepIn":{}"#, quoted(&project.id));
                         }
                         // A name a person gave it: whoever keeps it as a
@@ -1344,8 +1347,11 @@ impl Catalog {
         if !path.is_dir() || path.canonicalize().as_deref().ok() != Some(path) {
             return Err(DIRECTORY.into());
         }
-        // Where its project is: the repository it is in, or itself.
-        let own = super::checkout::folder(path).to_str().filter(|s| path_ok(s)).ok_or(DIRECTORY)?.to_owned();
+        // Where its project is: the repository it is in, or itself. A work
+        // has one row, wherever in it this is.
+        let own = super::checkout::folder(path).to_str().filter(|s| path_ok(s)).ok_or(DIRECTORY)?;
+        let work = self.repositories.kept().work_row(own).and_then(|row| self.data.workspaces.iter().find(|w| w.id == row));
+        let own = work.map_or(own, |w| w.folder.as_str()).to_owned();
         let basename = Path::new(&own).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
         let root = super::checkout::project(&own);
         let mut data = self.data.clone();

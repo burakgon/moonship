@@ -19,7 +19,7 @@ pub(super) fn repository(host: &Host, path: &str, branch: &str) -> PathBuf {
 }
 
 /// The rows of a list, each whole.
-fn rows(list: &str) -> Vec<String> {
+pub(super) fn rows(list: &str) -> Vec<String> {
     let (_, rows) = list.split_once(r#""workspaces":["#).unwrap_or_else(|| panic!("{list}"));
     let (rows, _) = rows.split_once(r#"],"bots":"#).unwrap_or_else(|| panic!("{list}"));
     let mut all = Vec::new();
