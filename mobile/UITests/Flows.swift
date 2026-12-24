@@ -6447,7 +6447,6 @@ final class Flows: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [says], timeout: 5), .completed, "\(label): \(element.debugDescription)")
     }
 
-    /// The app on the fixture's long chat, its feed in sight.
     /// Claude Code followed in its Terminal (MS_TEST_CHAT_PLAY=follow: a
     /// played chat the app reads as followed, -MoonshipTestTalks): a chat at
     /// once, its Terminal and back without a question while it goes on, the
@@ -6523,7 +6522,15 @@ final class Flows: XCTestCase {
         field.tap()
         app.typeText("Keep the benches")
         button("chat-send").tap()
-        XCTAssertTrue(app.staticTexts["You said, Keep the benches"].waitForExistence(timeout: 10), app.debugDescription)
+        // What the card asks is answered in its Terminal alone: the message is no answer to it, but
+        // waits its turn behind it, and the field says so.
+        let waiting = element("chat-queue-card-0")
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), app.debugDescription)
+        let mine = NSPredicate(format: "label CONTAINS 'Keep the benches'")
+        XCTAssertTrue(waiting.descendants(matching: .any).matching(mine).firstMatch.exists, app.debugDescription)
+        XCTAssertEqual(
+            element("chat-field-note").label, "It waits its turn: it goes once the question above is answered.",
+            app.debugDescription)
         capture("Followed, written to here", fold: false)
     }
 
