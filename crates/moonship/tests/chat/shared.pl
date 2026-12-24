@@ -206,9 +206,9 @@ sub grows { my ($t, $item, $more) = @_; $item->{text} .= $more; note($t, 'item/'
 sub says { my ($t, $text, $type) = @_; my $item = started($t, { type => $type // 'agentMessage', text => '' }); grows($t, $item, $_) for split /(?<= )/, $text; done($t, $item); shown("• $text") if $t == $thread }
 sub person { my ($t, $content, $uuid) = @_; logged('said', $t->{id}, map { $_->{text} // '' } @$content) if $draws; my $item = started($t, { type => 'userMessage', clientId => $uuid, content => $content }); done($t, $item); shown('› ' . join ' ', map { $_->{text} // "[$_->{type}]" } @$content) if $t == $thread }
 sub ended {
-    my ($t, $how, $why) = @_;
+    my ($t, $how, $why, $info) = @_;
     my $turn = delete $t->{turn} or return;
-    @$turn{qw(status completedAt durationMs error)} = ($how, time, ms() - $turn->{began}, defined $why ? { message => $why } : undef);
+    @$turn{qw(status completedAt durationMs error)} = ($how, time, ms() - $turn->{began}, defined $why ? { message => $why, codexErrorInfo => $info } : undef);
     delete $t->{open}{$_} for grep { $t->{open}{$_}{item}{type} ne 'commandExecution' } keys %{ $t->{open} };
     resolved($_) for grep { $asks{$_}{t} == $t } keys %asks;
     note($t, 'thread/status/changed', status => activity($t));
@@ -356,6 +356,12 @@ sub acts {
         return ended($t, 'completed');
     }
     if ($word eq 'fail') { return ended($t, 'failed', 'The model is at capacity.') }
+    if ($word eq 'limit') {
+        # The plan is used up, and starts anew after so many seconds.
+        my $full = { limitId => 'codex', planType => 'pro', primary => { usedPercent => 100, windowDurationMins => 300, resetsAt => time + $rest } };
+        give($_, { method => 'account/rateLimits/updated', params => { rateLimits => $full } }) for grep { $_->{up} } @clients;
+        return ended($t, 'failed', "You've hit your usage limit.", 'usageLimitExceeded');
+    }
     if ($word eq 'look') { done($t, { type => 'imageView', id => uuid(), path => $rest }); return $end->() }
     says($t, "You said: $text");
     ended($t, 'completed');

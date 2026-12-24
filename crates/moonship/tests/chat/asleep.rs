@@ -30,10 +30,8 @@ impl Agent {
         format!("{}: {words}\"", if self == Agent::Claude { "Terminal answer to" } else { "You said" })
     }
 
-    /// Opens it in a Terminal, says `words` there, and shows its conversation
-    /// as a chat: the Terminal, a client of the chat, and all that told until
-    /// the words were answered.
-    fn talks(self, ms: &Moonship, words: &str) -> (String, Client, String) {
+    /// Opens it in a Terminal and says `words` there: the Terminal.
+    fn begins(self, ms: &Moonship, words: &str) -> String {
         let bin = |name: &str, stand_in: &str| write_program(&ms.dir.join("bin").join(name), stand_in.as_bytes());
         let (command, begun) = match self {
             Agent::Claude => {
@@ -67,6 +65,14 @@ impl Agent {
         }
         ms.ok(&["write", &id, &format!("{words}\r")]);
         talks(ms, &id);
+        id
+    }
+
+    /// Begins it with `words`, and shows its conversation as a chat: the
+    /// Terminal, a client of the chat, and all that told until the words were
+    /// answered.
+    fn talks(self, ms: &Moonship, words: &str) -> (String, Client, String) {
+        let id = self.begins(ms, words);
         let (mut client, mut told) = Client::reach(ms, &id);
         let answer = self.answer(words);
         let more = client.told(&told, |l| l.contains(&answer));
@@ -456,6 +462,39 @@ fn a_new_message_wakes_one_whose_queue_was_paused_and_all_goes_in_its_order() {
     let said = std::fs::read_to_string(ms.dir.join("home/said")).unwrap();
     let heard: Vec<&str> = said.lines().filter_map(|line| ["behind it", "after the night"].into_iter().find(|words| line.contains(words))).collect();
     assert_eq!(heard, ["behind it", "after the night"], "{said}");
+}
+
+/// What a person ordered for the reset of its plan wakes it then and goes on,
+/// once: the chat's program stays for that with nobody there, and ends when it
+/// is done.
+#[test]
+fn codex_goes_on_at_its_plans_reset_though_it_was_put_to_sleep_and_nobody_is_there() {
+    let ms = agents();
+    let id = Agent::Codex.begins(&ms, "hello");
+    // Its minute is a second.
+    let mut follower = Follower::start(&ms, &id, 1_000);
+    let (mut client, told) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    client.told(&told, |l| l.contains(r#""end":"done""#));
+    client.ask(r#"{"do":"send","text":"limit 6","when":"now"}"#);
+    client.until(|l| l.contains(r#""usedUp":{"until":"#));
+    assert!(client.ask(r#"{"do":"go-on","at":"reset"}"#).contains(r#""ok":true"#));
+    let there = ms.ok(&["layout"]);
+    let fell = falls_asleep(&ms, &id, &mut client);
+    drop(client);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(follower.runs(), "its chat ended before the reset: {fell}");
+    assert_eq!(Agent::Codex.heard(&ms, "continue"), 0);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Agent::Codex.heard(&ms, "continue") == 0 {
+        assert!(follower.runs() && Instant::now() < deadline, "it did not go on: {}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    follower.ended(Duration::from_secs(20));
+    let (_client, again) = Client::reach(&ms, &id);
+    let again = again.join("\n");
+    assert_eq!((Agent::Codex.heard(&ms, "continue"), note(&again)), (1, None), "{again}");
+    assert!(again.contains(&Agent::Codex.answer("continue")) && !again.contains(r#""goOn""#), "{again}");
+    assert_eq!(ms.ok(&["layout"]), there);
 }
 
 /// The words Moonship gives an agent because the person set it so, as of a
