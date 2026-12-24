@@ -231,6 +231,30 @@ import Testing
         #expect(few.sum(of: try #require(few.entries.first { $0.project == "orbit" }?.group)).agents == 2)
     }
 
+    /// A folded heading counts nobody who was archived: its group or project
+    /// opened has no row of them.
+    @Test func aFoldedHeadingCountsNobodyWhoWasArchived() throws {
+        let one = groups(("Work", "blue", ["orbit", "lumen"]))
+        let entries = try computer(four, one, states: [2: "working", 5: "working"]).entries()
+        let group = try #require(entries.first { $0.project == "orbit" }?.group)
+        func told(_ away: (MarkedRow) -> Bool, filter: ListShows = .all) -> (group: ListSum, lumen: ListSum) {
+            let page = ListPage(
+                entries, folded: ["work", "/code/lumen"], put: { away($0) ? .archived : nil }, filter: filter)
+            return (page.sum(of: group), page.sum(entries.firstIndex { $0.project == "lumen" } ?? 0))
+        }
+        func work(_ row: MarkedRow) -> Bool { if case .workspace = row { true } else { false } }
+        func both(_ row: MarkedRow) -> Bool { work(row) || row == .terminal(5) }
+        let all = told { _ in false }
+        #expect(all.group.agents == 4 && all.group.state == .working && all.lumen.agents == 2)
+        #expect(told(work).group.agents == 3 && told(work).group.state == .working)
+        // An agent in a project's own folder is a row of its own.
+        let few = told(both)
+        #expect(few.group.agents == 2 && few.group.state == .quiet)
+        #expect(few.lumen.agents == 1 && few.lumen.state == .quiet)
+        // Where the list shows what was archived, all of it counts.
+        #expect(told(both, filter: .archived).group.agents == 4)
+    }
+
     /// What each thing is moved past: what stands beside it, as the list
     /// shows it.
     @Test func aThingMovesAmongWhatStandsBesideIt() throws {

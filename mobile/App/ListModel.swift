@@ -603,6 +603,9 @@ struct ListPage {
     /// All there is, is shown: what stands beside another here is what it is
     /// moved past.
     let whole: Bool
+    /// The rows of what was archived, which the list has not: no heading
+    /// counts them. None where those are what it shows.
+    private let gone: Set<String>
 
     /// What is typed in the search finds projects, workspaces, agents and
     /// Helpers; while it finds, nothing is folded, and no group has a
@@ -622,9 +625,11 @@ struct ListPage {
         whole = search.isEmpty && filter == .all
         guard search.isEmpty else {
             self.rows = Self.found(in: entries, search, computer: computer, found: found)
+            gone = []
             return
         }
         var rows = [ListRow]()
+        var gone = Set<String>()
         // What stands under the line of the archived projects, and how many
         // they are.
         var archived = (rows: [ListRow](), count: 0, first: 0)
@@ -642,8 +647,10 @@ struct ListPage {
                 for (row, put) in Self.marked(entries[at], at, put: put) {
                     if filter == .archived || head.archived {
                         if put == .archived { shown.append(row) }
+                    } else if put == .archived {
+                        gone.insert(row.id)
                     } else if let put {
-                        if put != .archived { away[put, default: []].append(row) }
+                        away[put, default: []].append(row)
                     } else {
                         shown.append(row)
                     }
@@ -694,6 +701,7 @@ struct ListPage {
             if opened.contains(key) { rows += archived.rows }
         }
         self.rows = rows
+        self.gone = gone
     }
 
     /// The rows what is typed finds, each under its project.
@@ -815,6 +823,9 @@ struct ListPage {
         entries[first...].firstIndex { $0.root != entries[first].root } ?? entries.count
     }
 
+    /// What a workspace's own row goes by.
+    private static func task(_ entry: ListEntry) -> String { "t" + entry.id.base64EncodedString() }
+
     /// The rows a workspace has under its project's heading.
     private static func rows(of entry: ListEntry, _ at: Int) -> [ListRow] {
         // The agents of a task that has several stand under its name.
@@ -826,7 +837,7 @@ struct ListPage {
         }
         var rows = [ListRow]()
         if !entry.own {
-            rows.append(ListRow(kind: .task, entry: at, deep: 0, id: "t" + entry.id.base64EncodedString()))
+            rows.append(ListRow(kind: .task, entry: at, deep: 0, id: task(entry)))
         }
         guard entry.spreads else { return rows + helpers { _ in true } }
         for (n, agent) in entry.agents.enumerated() {
@@ -854,15 +865,17 @@ struct ListPage {
         sum(of: entries.filter { $0.under?.id == group.id && !$0.archived })
     }
 
-    /// Asleep only where every agent there is.
+    /// Asleep only where every agent there is. What was archived has no row
+    /// and is not among them: once its agent asks something, it is back.
     private func sum(of entries: some Sequence<ListEntry>) -> ListSum {
         var sum = ListSum(state: .asleep)
         var told = false
-        for entry in entries {
-            sum.agents += entry.agents.count
+        for entry in entries where !gone.contains(Self.task(entry)) {
+            let agents = entry.agents.filter { !gone.contains("a\($0.id)") }
+            sum.agents += agents.count
             let all =
-                entry.agents.map { ($0.id, $0.name, $0.state, $0.inferred) }
-                + entry.helpers.map { ($0.id, $0.name, $0.state, $0.inferred) }
+                agents.map { ($0.id, $0.name, $0.state, $0.inferred) }
+                + entry.helpers.filter { !gone.contains("h\($0.id)") }.map { ($0.id, $0.name, $0.state, $0.inferred) }
             told = told || !all.isEmpty
             for (id, name, state, inferred) in all where state > sum.state {
                 (sum.state, sum.inferred) = (state, inferred)
