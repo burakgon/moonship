@@ -188,6 +188,15 @@ fn note(it: &Sought, path: &str) {
     }
 }
 
+/// The commit the worktree in `folder` was made at, as was noted then.
+pub(crate) fn began(folder: &Path) -> Option<String> {
+    let said = git(folder, &["config", "--local", "--null", "--get-regexp", r"^branch\..*\.moonship(folder|start)$"], None, FAILED).ok()?;
+    let rows: Vec<(&str, &str)> = said.split(|b| *b == 0).filter_map(|row| std::str::from_utf8(row).ok()?.split_once('\n')).collect();
+    let (key, _) = rows.iter().find(|(key, value)| key.ends_with(".moonshipfolder") && folder.to_str() == Some(value))?;
+    let start = format!("{}.moonshipstart", key.strip_suffix(".moonshipfolder")?);
+    rows.iter().find(|(key, _)| *key == start).map(|(_, start)| (*start).to_owned())
+}
+
 /// Takes back one that was made just now, while other repositories of the
 /// same work could not be: whether all of it is gone.
 pub(crate) fn unmake(it: &Sought) -> bool {

@@ -493,6 +493,66 @@ fn a_run_s_own_workspace_is_deleted_only_where_it_holds_nothing_of_its_own_and_n
     }
 }
 
+/// A project of `web` with `server` beside it, which a person added.
+#[test]
+fn a_run_in_several_repositories_has_a_branch_in_each_and_counts_the_files_of_all() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = Command::new("git").args(["-c", "user.name=T", "-c", "user.email=t@example.invalid"]).args(args).current_dir(dir).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let (web, server) = (folder.join("web"), folder.join("server"));
+    for repository in [&web, &server] {
+        std::fs::create_dir_all(repository).unwrap();
+        git(repository, &["init", "-q", "-b", "main"]);
+        std::fs::write(repository.join("notes"), "one\n").unwrap();
+        git(repository, &["add", "notes"]);
+        git(repository, &["commit", "-q", "-m", "first"]);
+    }
+    let root = web.to_str().unwrap();
+    // The person said yes to the agent in each.
+    let yes = |of: &std::path::Path| format!(r#"{of:?}:{{"hasTrustDialogAccepted":true}}"#);
+    std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"projects":{{{},{}}}}}"#, yes(&web), yes(&server))).unwrap();
+    ms.ok(&["projects", "add", root]);
+    ms.ok(&["projects", "repositories", root, "add", server.to_str().unwrap()]);
+    let add = |name: &str, words: &str| field(&ms.ok(&["tasks", "add", name, "--when", "daily 03:00", "--words", words, "--project", root, "--may", "edits"]), "id").unwrap();
+
+    let task = add("Slow", "wait");
+    ms.ok(&["tasks", "run", &task]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !log(&ms).contains("turn wait") {
+        assert!(Instant::now() < deadline, "{}\n{}", log(&ms), newest(&ms, &task));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let workspace = field(&newest(&ms, &task), "workspace").unwrap();
+    let list = ms.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":""#).find(|w| w.starts_with(&format!("{workspace}\""))).unwrap_or_else(|| panic!("{list}"));
+    let first = std::path::PathBuf::from(field(row, "folder").unwrap());
+    let second = first.with_file_name("server");
+    let branch = git(&first, &["branch", "--show-current"]);
+    assert!(branch.starts_with("ms/") && branch == git(&second, &["branch", "--show-current"]), "{branch}");
+    // One changed and committed, one new, one changed.
+    std::fs::write(first.join("notes"), "two\n").unwrap();
+    git(&first, &["commit", "-q", "-am", "mine"]);
+    std::fs::write(second.join("notes"), "two\n").unwrap();
+    std::fs::write(second.join("new"), "\n").unwrap();
+    ms.ok(&["tasks", "stop", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains(r#""end":"stopped""#) && number(&run, "files") == Some(3), "{run}");
+
+    // One that changed nothing in either goes with both.
+    let quick = add("Quick", "Fix it");
+    ms.ok(&["tasks", "run", &quick]);
+    let run = ended(&ms, &quick);
+    assert!(run.contains("It changed nothing, so its workspace was deleted.") && number(&run, "files") == Some(0), "{run}");
+    for repository in [&web, &server] {
+        assert_eq!(git(repository, &["branch", "--format=%(refname:short)"]).lines().count(), 2, "main and the first run's");
+    }
+}
+
 #[test]
 fn a_run_starts_from_the_projects_usual_branch_and_leaves_the_persons_profile_and_last_start_as_they_were() {
     let ms = agents();

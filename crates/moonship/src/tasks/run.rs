@@ -439,9 +439,10 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     run.terminal = terminal;
     let (workspace, made_in) = workspace_folder(terminal).unwrap_or_default();
     run.workspace = workspace;
-    // Where it made its own, what its files are counted against.
+    // Where it made its own, what its files are counted against: of several
+    // repositories, in the first.
     if matches!(task.place, Place::New { .. }) {
-        run.base = head_of(&made_in);
+        run.base = head_of(crate::projects::repositories::of(&made_in).repositories.first().map_or(&made_in, |first| &first.folder));
     }
     let _ = store::note(&task.id, run);
     let mut chat = Chat::reach(terminal)?;
@@ -569,9 +570,9 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
         chosen.extend(["--mode", mode]);
     }
     let terminal = |made: J| made.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32).ok_or_else(|| "The workspace was made, but its Terminal did not open.".to_owned());
-    // A folder that is no Git repository has no branches: a workspace that
-    // shares its files, as the New Work page makes there.
-    if project.is_some_and(|w| !w.flag("git")) {
+    // A folder that is no Git repository, and holds none, has no branches: a
+    // workspace that shares its files, as the New Work page makes there.
+    if project.is_some_and(|w| !w.flag("git") && w.arr("repositories").is_empty()) {
         let mut args = vec!["share", id.as_str(), name.as_str()];
         args.extend(&chosen);
         return terminal(ask(&args)?);
@@ -595,7 +596,8 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
         args.extend(from.iter().map(String::as_str));
         args.extend(&chosen);
         match ask(&args) {
-            Err(why) if why.contains("already exists") => tried = format!("{name} ({n})"),
+            // Of several repositories one that has the branch is named.
+            Err(why) if why.contains("already exists") || why.contains(" already. Write another name") => tried = format!("{name} ({n})"),
             made => return terminal(made?),
         }
     }
@@ -632,10 +634,23 @@ fn changed_files(run: &Run) -> Option<u32> {
         return None;
     }
     let folder = workspace_folder(run.terminal).map(|(_, folder)| folder).filter(|folder| !folder.is_empty())?;
-    let folder = Path::new(&folder);
-    let tracked = crate::projects::tools::git(folder, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", &run.base, "--"], GIT_READ)?;
+    let of = crate::projects::repositories::of(&folder);
+    if !of.several() {
+        return changed_in(Path::new(&folder), &run.base, &[]);
+    }
+    // The others began where their worktrees were made. One inside another
+    // is counted by itself, and as no file of that.
+    let folders: Vec<&Path> = of.repositories.iter().map(|one| Path::new(&one.folder)).collect();
+    folders.iter().enumerate().map(|(at, folder)| {
+        let base = if at == 0 { run.base.clone() } else { crate::review::workspaces::making::began(folder)? };
+        changed_in(folder, &base, &folders)
+    }).sum()
+}
+
+fn changed_in(folder: &Path, base: &str, others: &[&Path]) -> Option<u32> {
+    let tracked = crate::projects::tools::git(folder, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", base, "--"], GIT_READ)?;
     let new = crate::projects::tools::git(folder, &["ls-files", "--others", "--exclude-standard", "-z"], GIT_READ)?;
-    let all: std::collections::BTreeSet<&str> = tracked.split('\0').chain(new.split('\0')).filter(|name| !name.is_empty()).collect();
+    let all: std::collections::BTreeSet<&str> = tracked.split('\0').chain(new.split('\0')).filter(|name| !name.is_empty() && !others.contains(&folder.join(name).as_path())).collect();
     u32::try_from(all.len()).ok()
 }
 
