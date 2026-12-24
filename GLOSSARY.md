@@ -509,7 +509,7 @@ A newer version of a **Profile**'s agent, brought by the command of the way it w
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:
-Bringing back the saved layout, workspace membership and directories once after a reboot, or after the Terminals of another **Login** were ended. The App reopens shells and resumes supported Agents.
+Bringing back the saved layout, workspace membership and directories once after a reboot, after the **Keeper** was killed (ADR-0061), or after the Terminals of another **Login** were ended. The App reopens shells and resumes supported Agents.
 _Avoid_: session restore, reopen, recovery
 
 **Login**:

@@ -7,7 +7,7 @@ Rex ends running programs whenever its server restarts onto a new version, and H
 | App quit or App update | Everything; the App reattaches instantly |
 | Core update (Handoff) | Everything, bit for bit: process, screen, scrollback, cursor, terminal modes, and output produced during the switch. Zero bytes lost |
 | Core crash (a bug, `kill -9`) | Every process keeps running; every screen is rebuilt exactly from the latest checkpoint plus the output since |
-| Reboot | Processes end; layout, folders and titles come back, and agents that speak OSC 7577 resume where they left off |
+| Reboot, power cut, a Keeper that is killed (ADR-0061) | Processes end; layout, folders, titles and chats come back, and agents that speak OSC 7577 resume where they left off |
 
 ## Consequences
 
