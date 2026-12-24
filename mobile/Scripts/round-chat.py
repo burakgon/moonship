@@ -21,16 +21,24 @@
                  why, and its models are not told yet
   plan FILE      an agent that asks to start on a plan, and on another once
                  that was answered
+  ran FILE       a conversation whose turns ran something, each with another
+                 end: tests that passed, failed, or passed before the last
+                 change, checks, pictures and a recording, what was allowed
+  goes-on FILE   tests that go on in the background past their turn, and
+                 end after a minute and a half
   transcripts HOME FOLDER
                  three past conversations of a project, as Claude Code writes
                  them under HOME/.claude/projects, for the New Workspace's band
 
 Stand-in names only: no computer, account or folder of anyone's."""
 
+import base64
 import json
 import os
+import struct
 import sys
 import time
+import zlib
 
 MODES = {
     "id": "mode",
@@ -461,6 +469,170 @@ def plan():
     ]
 
 
+def cargo(names, failed=0, ignored=0, took=0.31):
+    """What cargo prints of tests by these names; the last of them fail."""
+    ends = ["ok"] * (len(names) - failed) + ["FAILED"] * failed
+    return "\n".join(
+        [f"running {len(names)} tests"] + [f"test {name} ... {end}" for name, end in zip(names, ends)] + [
+            "", f"test result: {'FAILED' if failed else 'ok'}. {len(names) - failed} passed; {failed} failed; {ignored} ignored; "
+            f"0 measured; 0 filtered out; finished in {took}s", ""])
+
+
+RETRY = ["retry::" + name for name in [
+    "begins_at_half_a_second", "doubles_the_wait", "stops_growing_at_the_limit", "waits_after_429", "waits_after_503",
+    "keeps_the_order", "gives_up_after_five", "says_why_it_gave_up", "takes_the_time_as_a_value", "wakes_once",
+    "forgets_a_wait_that_was_cancelled", "logs_every_try"]]
+ALL = RETRY + [f"{part}::{what}_{n}" for n in range(1, 35) for part, what in [
+    ("client", "sends"), ("client", "reads"), ("queue", "holds"), ("queue", "drops"), ("status", "counts"),
+    ("status", "shows"), ("store", "writes"), ("store", "reads"), ("sync", "joins"), ("sync", "leaves"),
+    ("wire", "packs"), ("wire", "opens")]][:406]
+WEB = "\n".join([f"PASS web/{name}.test.ts" for name in ["status", "wait", "client", "format", "theme"]] + [
+    "", "Test Suites: 5 passed, 5 total", "Tests:       96 passed, 96 total", "Time:        7.61 s", ""])
+
+
+def page(wide, high, waits):
+    """A page as a PNG, and how it is told: a line for each retry with how
+    long it waits."""
+    rows = [bytearray(b"\xfa\xfa\xfc" * wide) for _ in range(high)]
+
+    def box(left, top, right, bottom, ink):
+        for row in rows[round(top * high):round(bottom * high)]:
+            row[3 * round(left * wide):3 * round(right * wide)] = bytes(ink) * (round(right * wide) - round(left * wide))
+    box(0, 0, 1, 0.12, (38, 42, 54))
+    box(0.04, 0.045, 0.3, 0.075, (225, 228, 236))
+    for n, wait in enumerate(waits):
+        top = 0.2 + n * 0.17
+        box(0.04, top, 0.96, top + 0.13, (238, 240, 245))
+        box(0.07, top + 0.045, 0.09, top + 0.085, (48, 164, 108))
+        box(0.12, top + 0.05, 0.4, top + 0.08, (110, 116, 132))
+        box(0.5, top + 0.05, 0.5 + 0.42 * wait, top + 0.08, (78, 116, 224))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    drawn = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 2, 0, 0, 0)) + chunk(
+        b"IDAT", zlib.compress(b"".join(b"\0" + bytes(row) for row in rows))) + chunk(b"IEND", b"")
+    return {"type": "image/png", "bytes": len(drawn), "w": wide, "h": high}, base64.b64encode(drawn).decode()
+
+
+def ran():
+    """Turns that ran something, for what stands under their answers and for
+    What Ran. What is told of them the program makes of these steps, as it
+    does with an agent's."""
+    lines = [
+        {"agent": "claude", "name": "Claude Code", "session": "a6e0f7c4-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 64000, "of": 200000},
+            "form": "chat",
+        }},
+    ]
+
+    def step(verb, title, what, **more):
+        return dict({"kind": "step", "verb": verb, "title": title, "what": what, "state": "done", "ms": 300}, **more)
+
+    def run(what, out="", exit=0, ms=400, **more):
+        return step("run", "Ran", what, **dict({"out": out, "exit": exit, "ms": ms,
+                                               "state": "failed" if exit else "done"}, **more))
+
+    def edit(what, add, gone):
+        return step("edit", "Edited", what, add=add, **{"del": gone})
+
+    def seen(what, *pages):
+        return step("read", "Looked at", what, pictures=[told for told, _ in pages], **{"from": [data for _, data in pages]})
+
+    def card(code, choice):
+        return {"kind": "ask", "of": "allow", "state": "answered", "title": "Run this command?", "code": code, "choices": [
+            {"id": "allow", "name": "Allow", "main": True}, {"id": "deny", "name": "Don’t Allow", "no": True},
+        ], "answer": {"by": "iPhone", "choice": choice}}
+
+    def turn(asked, ms, did, said, **more):
+        n = len(lines) - 1
+        files = [one for one in did if one.get("verb") == "edit"]
+        if files:
+            more = dict({"files": len(files), "add": sum(one["add"] for one in files),
+                         "del": sum(one["del"] for one in files)}, **more)
+        lines.append({"after": 0, "set": [
+            {"id": f"u{n}", "kind": "user", "text": asked, "state": "sent"},
+            dict({"id": f"t{n}", "kind": "turn", "began": -600000 * (13 - n), "ms": ms, "end": "done"}, **more),
+        ] + [dict({"id": f"s{n}-{at}", "turn": f"t{n}"}, **one) for at, one in enumerate(did, start=1)] + [
+            {"id": f"x{n}", "kind": "text", "turn": f"t{n}", "text": said},
+        ]})
+
+    turn("Which files are the retries in?", 21000, [
+        run("git ls-files src/retry", "src/retry/backoff.rs\nsrc/retry/client.rs\n"),
+        run("grep -rln Backoff src tests", "src/retry/backoff.rs\nsrc/retry/client.rs\ntests/retry.rs\n"),
+        run("git log --oneline -3 -- src/retry", "4c1f0e2 Retry on 503\n91b7aa3 Log every try\n0d2c6f8 Begin the retries\n"),
+    ], "In three: `src/retry/backoff.rs`, `src/retry/client.rs` and `tests/retry.rs`.")
+    turn("Double the wait after each try", 96000, [
+        edit("src/retry/backoff.rs", 14, 3), run("cargo test -p orbit retry", cargo(RETRY), ms=20000),
+    ], "Each wait is twice the one before it now.")
+    turn("What if the first wait is zero?", 74000, [
+        edit("tests/retry.rs", 9, 0), run("cargo test -p orbit retry", cargo(RETRY, failed=1), exit=101, ms=21000),
+    ], "Then it never grows: twice nothing is nothing. I added a test for it, which fails.")
+    turn("Begin at half a second then, and tidy up", 88000, [
+        edit("src/retry/backoff.rs", 4, 2), run("cargo test -p orbit retry", cargo(RETRY), ms=20000), run("cargo fmt"),
+    ], "It begins at half a second, whatever it is given.")
+    turn("Say so in the guide", 32000, [edit("docs/retries.md", 6, 1)], "The guide says how long it waits, and when it stops.")
+    turn("Now all of them, only the end of it", 163000, [run("make test | tail -3", ms=151000)], "All of them are through.")
+    turn("And on the slow computer", 240000, [run("cargo test --workspace", state="stopped", exit=None, ms=None)],
+         "I stopped it after three minutes: it waits for a lock that another run holds.")
+    turn("Look it over for warnings", 58000, [
+        step("agent", "Asked a sub-agent", "Look for warnings", ms=47000),
+        run("cargo clippy --all-targets", "    Finished `dev` profile in 31.02s\n", ms=31000, **{"in": "s8-1"}),
+        run("cargo check", "    Finished `dev` profile in 9.14s\n", ms=9000),
+    ], "No warnings.", access="auto")
+    turn("Show me the page as it is, and record it", 41000, [
+        seen("shots", page(640, 400, [0.2, 0.4, 0.8, 1]), page(390, 640, [0.2, 0.4, 0.8]), page(800, 400, [0.5, 1])),
+        run("moonship browser record 4 stop status-page.mp4", ms=4900),
+    ], "Three sizes of it, and four seconds of it at work.")
+    turn("Clear the old build and push", 19000, [
+        card("rm -rf build", "deny"), card("git push", "allow"),
+    ], "It is pushed. The old build is still there, as you wanted.")
+    turn("The retry test fails about once in ten runs. Find out why and fix it.", 312000, [
+        step("read", "Read", "src/retry/backoff.rs"),
+        run("cargo test -p orbit retry", cargo(RETRY, failed=1), exit=101, ms=21000),
+        step("search", "Searched", "Instant::now"),
+        edit("src/retry/backoff.rs", 22, 7), edit("tests/retry.rs", 9, 2),
+        run("cargo test -p orbit retry", cargo(RETRY), ms=20000),
+        run("cargo test --workspace", cargo(ALL, ignored=3, took=141.31), ms=148000),
+        run("cargo clippy --all-targets", "    Finished `dev` profile in 31.02s\n", ms=31000),
+        run("git status --short", " M src/retry/backoff.rs\n M tests/retry.rs\n", ms=40),
+    ], "The retry test no longer depends on the clock. The wait stops growing at the limit.")
+    turn("Now show the wait on the status page, and look at it in the browser.", 184000, [
+        run("git status --short", ms=40), run("npm test", WEB, ms=8000), edit("web/status.ts", 64, 12),
+        run("cargo clippy --all-targets", "    Finished `dev` profile in 31.02s\n", ms=31000),
+        run("curl -sf localhost:4180/status", exit=7, ms=60),
+        seen("status.png", page(1280, 800, [0.2, 0.4, 0.8, 1])),
+        run("git commit -qam 'Show the wait'", ms=90), card("git push", "allow"), run("git push", ms=2100),
+    ], "The status page shows the next wait beside each retry. All tests pass.", files=3)
+    return lines
+
+
+def goes_on():
+    """Tests in the background: their turn is over, and they are not."""
+    test = {"id": "s2", "kind": "step", "turn": "t1", "verb": "run", "title": "Ran", "what": "cargo test --workspace",
+            "background": True, "began": -48000}
+    return [
+        {"agent": "claude", "name": "Claude Code", "session": "e2b84d17-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 22000, "of": 200000},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Sort the queue by the next wait, and test it", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -71000, "ms": 24000, "end": "done", "files": 1, "add": 12, "del": 5},
+            {"id": "s1", "kind": "step", "turn": "t1", "verb": "edit", "title": "Edited", "what": "src/queue.rs",
+             "state": "done", "add": 12, "del": 5, "ms": 700},
+            dict(test, state="doing", out=f"running {len(ALL)} tests\n"),
+            {"id": "x1", "kind": "text", "turn": "t1", "text": "It is sorted. The tests run in the background."},
+        ]},
+        {"after": 90000, "set": [dict(test, state="done", exit=0, ms=138000, out=cargo(ALL, took=136.02))]},
+    ]
+
+
 PAST = [
     ("4b1d6a52-0f3e-4c3a-9d6b-1e2f3a4b5c6d", "Fold the field's row on the cover screen", "Cover screen field"),
     ("8e2c7f10-5a6b-4d3c-8e9f-0a1b2c3d4e5f", "Measure how many chat lines the cover shows", "Chat lines on the cover"),
@@ -497,7 +669,7 @@ if __name__ == "__main__":
     which, path = sys.argv[1], sys.argv[2]
     lines = {
         "waiting": waiting, "limit": limit, "behind": behind, "cut": cut, "reading": reading, "helpers": helpers,
-        "shut": shut, "plan": plan,
+        "shut": shut, "plan": plan, "ran": ran, "goes-on": goes_on,
     }[which]()
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(json.dumps(line) for line in lines) + "\n")

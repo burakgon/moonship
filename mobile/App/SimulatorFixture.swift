@@ -213,8 +213,10 @@
         /// - `page:changes|files|project|pull|sessions|compose|send|rename|close|copy`:
         ///   that page of the Terminal in front. Of a chat in front also
         ///   `about`, at a part of it `context`, `running`, `todos` or `mcp`;
-        ///   the sheets `continue`, `access` and `shows`; and `edit`, the
-        ///   question before its last message that can be is written anew.
+        ///   the sheets `continue`, `access` and `shows`, `ran`, what ran in
+        ///   the last turn that tells it, and `printed`, the first run there
+        ///   with its output; and `edit`, the question before its last message
+        ///   that can be is written anew.
         /// - `folder:PATH`, `file:PATH`: that folder, or that file, in Files,
         ///   by its path from the Terminal's folder; `search:WORDS`: what is
         ///   looked for there.
@@ -377,6 +379,11 @@
                         "running": .running, "continue": .continueWith, "access": .access, "shows": .shows,
                     ]
                     terminal.chatFeed().sheet = sheets[value] ?? ChatPanel(rawValue: value).map { .panel($0) } ?? .about
+                case "ran", "printed":
+                    guard let feed = host.terminals[id]?.chatFeed(), let turn = feed.items.last(where: ChatRan.told)
+                    else { return "no turn that tells what ran" }
+                    feed.openRan(of: turn)
+                    if value == "printed" { feed.ranPath = ChatRan(turn)?.runs.first.map { [$0] } ?? [] }
                 case "edit":
                     // The question before the last message that can be is written anew.
                     guard let feed = host.terminals[id]?.chatFeed(), let item = feed.items.last(where: feed.editable)

@@ -6362,6 +6362,66 @@ final class Flows: XCTestCase {
         capture("Sent, under the old plan", fold: false)
     }
 
+    /// Under a finished turn stands what ran in it, over the files where
+    /// something is wrong with it. What Ran opens from there, and a run in it
+    /// to all it printed; left, the conversation stands where it was read. The
+    /// commands without a row of their own are in their turn
+    /// (MS_TEST_CHAT_PLAY=ran).
+    func testWhatRanInATurnOpensAndTheConversationStaysWhereItWasRead() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "ran" else {
+            throw XCTSkip("Play the turns that ran something in the fixture (MS_TEST_CHAT_PLAY=ran).")
+        }
+        try start()
+        openTab("Fix the flaky retry test")
+        func named(_ id: String, _ words: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", id, words)).firstMatch
+        }
+        func ran(_ words: String) -> XCUIElement { named("chat-ran", words) }
+        func run(_ words: String) -> XCUIElement { named("ran-run", words) }
+        // The last turn: its tests ran before the page was changed again.
+        let stale = ran("Tests passed before the last change")
+        XCTAssertTrue(stale.waitForExistence(timeout: 10), app.debugDescription)
+        let copy = try XCTUnwrap(app.buttons.matching(identifier: "chat-copy").allElementsBoundByIndex.last)
+        XCTAssertLessThanOrEqual(stale.frame.maxY, copy.frame.midY, app.debugDescription)
+        capture("Passed before the last change", fold: false)
+        stale.tap()
+        let tests = run("npm test, 96 passed · 8 s, Files changed after this.")
+        XCTAssertTrue(tests.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(run("cargo clippy --all-targets, passed · 31 s").exists, app.debugDescription)
+        XCTAssertTrue(said("4 other commands").exists && said("Allowed git push").exists, app.debugDescription)
+        capture("What ran")
+        button("Close").tap()
+        // One further up. A run of it opens at its end, and all of what it
+        // printed comes over that.
+        let feed = element("chat-feed")
+        let older = ran("418 tests passed")
+        for _ in 0..<6 where !(older.exists && older.isHittable) { feed.swipeDown(velocity: .slow) }
+        sleep(1)
+        let place = older.frame.minY
+        older.tap()
+        let whole = run("cargo test --workspace, 418 passed, 3 skipped · 2 m 28 s")
+        XCTAssertTrue(whole.waitForExistence(timeout: 5), app.debugDescription)
+        whole.tap()
+        XCTAssertTrue(said("test result: ok. 418 passed").waitForExistence(timeout: 5), app.debugDescription)
+        capture("What a run printed")
+        let first = said("running 418 tests")
+        for _ in 0..<30 where !(first.exists && first.isHittable) { element("ran-output").swipeDown(velocity: .fast) }
+        XCTAssertTrue(first.isHittable, app.debugDescription)
+        back()
+        XCTAssertTrue(whole.waitForExistence(timeout: 5), app.debugDescription)
+        button("Close").tap()
+        sleep(1)
+        XCTAssertEqual(older.frame.minY, place, accuracy: 1, app.debugDescription)
+        // The command that is no run of tests and no check: in the turn.
+        older.tap()
+        button("ran-others").tap()
+        XCTAssertTrue(app.navigationBars["What Ran"].waitForNonExistence(timeout: 5), app.debugDescription)
+        let command = said("git status --short")
+        for _ in 0..<4 where !command.waitForExistence(timeout: 2) { feed.swipeUp(velocity: .slow) }
+        XCTAssertTrue(command.exists, app.debugDescription)
+        capture("The commands of the turn", fold: false)
+    }
+
     /// Opens one of the panels of the chat in front, from its "…".
     private func panel(_ words: String) {
         sessionMenu().tap()

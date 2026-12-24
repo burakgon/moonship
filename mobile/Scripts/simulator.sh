@@ -192,6 +192,17 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == plan ]]; then
     played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/plan.jsonl")
     fixture rename "$played" "Retries"
 fi
+# MS_TEST_CHAT_PLAY=ran: a conversation whose turns ran something, each with
+# another end, and one whose tests go on in the background past their turn.
+if [[ "${MS_TEST_CHAT_PLAY:-}" == ran ]]; then
+    head -c 4200000 /dev/zero >status-page.mp4
+    python3 -I "$round_chat" ran "$MS_TEST_DIR/ran.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/ran.jsonl")
+    fixture rename "$played" "Fix the flaky retry test"
+    python3 -I "$round_chat" goes-on "$MS_TEST_DIR/goes-on.jsonl"
+    played=$("$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/goes-on.jsonl")
+    fixture rename "$played" "Tests in the background"
+fi
 # MS_TEST_SCENE=list: the scene of the window's pictures of 0.24, in place of
 # the three tabs: orbit with four agents in its tabs and a shell, a task with
 # two Helpers and one that failed; atlas with a task done; notes, a folder
