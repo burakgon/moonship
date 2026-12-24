@@ -84,13 +84,15 @@ import Testing
         #expect(shown(.messages, ["t1"]) == ["u1", "turn-t1", "a", "b", "foot-t1"])
         #expect(shown(.messages, ["t1", "steps-t1"]) == whole)
         // What goes on in the background stands under the last words of a
-        // turn that is folded, and only in its place in one that is not.
+        // turn that is folded, and only in its place in one that is not; with
+        // the messages alone only once it was opened from over the field.
         let left = item(["id": "r", "kind": "step", "at": 4, "turn": "t1", "verb": "run", "state": "doing"])
         let work = finished.dropLast() + [left] + finished.suffix(1)
-        func steps(_ shows: ChatShows) -> [String] {
-            ids(ChatFeed.rows(Array(work), state: nil, opened: [], shows: shows)).filter { $0.hasPrefix("steps-") }
+        func steps(_ shows: ChatShows, _ opened: Set<String> = []) -> [String] {
+            ids(ChatFeed.rows(Array(work), state: nil, opened: opened, shows: shows)).filter { $0.hasPrefix("steps-") }
         }
         #expect(steps(.hide) == ["steps-r"] && steps(.everything) == ["steps-s"])
+        #expect(steps(.messages).isEmpty && steps(.messages, ["r"]) == ["steps-r"])
     }
 
     @Test func aTurnCutByAPageWaitsForItsHead() {

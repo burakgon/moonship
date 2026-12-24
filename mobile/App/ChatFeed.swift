@@ -519,13 +519,20 @@ final class ChatFeed {
         for item in items where item.kind == "step" {
             if let turn = item.turn { counted[turn, default: 0] += 1 }
         }
+        /// With the messages alone a step has a line only where a person asked for it: for all of
+        /// its turn, or for it while it went on by itself.
+        func asked(_ step: ChatItem) -> Bool {
+            opened.contains(step.id) || opened.contains("steps-" + (step.turn ?? ""))
+        }
         /// What waits stands over the field, until the conversation ends.
         func waits(_ item: ChatItem) -> Bool { item.kind == "user" && item.state == "waiting" && !over }
         for item in items where !waits(item) {
             guard let turn = item.turn else { continue }
             last[turn] = item.id
             if item.kind == "text" { lastWords[turn] = item.id }
-            if item.kind == "step" && item.state == "doing" { running[turn, default: []].append(item) }
+            if item.kind == "step" && item.state == "doing" && (shows != .messages || asked(item)) {
+                running[turn, default: []].append(item)
+            }
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) { worked.insert(turn) }
         }
         let answers = answers(items)
@@ -543,11 +550,6 @@ final class ChatFeed {
             case "step": shows == .hide && item.state != "doing" && Self.wentWrong(item)
             default: ChatAsk.decided(item)
             }
-        }
-        /// With the messages alone a step has a line only where a person asked for it: for all of
-        /// its turn, or for it while it went on by itself.
-        func asked(_ step: ChatItem) -> Bool {
-            opened.contains(step.id) || opened.contains("steps-" + (step.turn ?? ""))
         }
         /// The turns that have something to fold away, or to show again.
         var folds = Set<String>()
