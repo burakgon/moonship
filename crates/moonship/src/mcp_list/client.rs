@@ -150,7 +150,7 @@ impl Found {
         let first = |about: &str| line(about.trim().lines().next().unwrap_or_default());
         // A name and a version may be a row of letters and digits themselves.
         let tool = |tool: Tool| Tool { name: secrets.hidden(&line(&tool.name)), about: secrets.dotted(&first(&tool.about)) };
-        Found { version: secrets.hidden(&line(&self.version)), tools: self.tools.into_iter().map(tool).collect() }
+        Found { version: secrets.hidden(&line(&self.version)), tools: self.tools.into_iter().take(MOST_TOOLS).map(tool).collect() }
     }
 }
 

@@ -288,6 +288,18 @@ fn a_silent_server_leaves_no_process() {
     assert_eq!(at.said(), ["POST server/discover", "POST initialize"]);
 }
 
+/// As much as is read of one in all, in one word that is all addresses.
+#[test]
+fn a_server_that_says_all_in_one_word_is_told_of_at_once() {
+    let long = "://a/:@".repeat(MOST_READ / 7);
+    let secrets = Secrets::of(&server(Runs::Address("https://a.example/mcp".into()), &[("X-Key", KEY)]), &|_| None);
+    let began = Instant::now();
+    let found = Found { version: long.clone(), tools: vec![Tool { name: long.clone(), about: long.clone() }] }.plain(&secrets);
+    let Over::Failed { why, said } = Over::with(long.clone(), &long) else { panic!() };
+    let told = [&found.version, &found.tools[0].name, &found.tools[0].about, &secrets.dotted(&why), &secrets.dotted(&said)].map(String::len);
+    assert!(began.elapsed() < Duration::from_secs(5) && told.iter().all(|long| (1000..=ENOUGH).contains(long)), "{:?} {told:?}", began.elapsed());
+}
+
 /// It asks one thing after another and reads none of the answers, or needs
 /// one that no pipe holds.
 #[test]

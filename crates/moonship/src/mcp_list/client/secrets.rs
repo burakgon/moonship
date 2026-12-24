@@ -3,6 +3,7 @@
 
 use crate::mcp_list::{Runs, Server, looks_like_a_key};
 use crate::profiles::{hidden, looks_secret};
+use std::ops::Range;
 
 const DOTS: &str = "••••••••";
 
@@ -119,26 +120,30 @@ fn is_a_key(word: &str) -> bool {
 /// `text` with dots for the password in every address there. A program writes
 /// the one it was given in a form of its own, with a port for example.
 fn without_passwords(text: &str) -> String {
-    let mut whole = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let (before, after) = rest.split_at(at + 3);
-        whole.push_str(before);
-        rest = after;
-        let address = after.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>')).next().unwrap_or(after);
-        let Some((name, word)) = address.rsplit_once('@').and_then(|(who, _)| who.split_once(':')) else { continue };
+    text.split_inclusive(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '<' | '>')).fold(String::with_capacity(text.len()), |mut whole, address| {
+        let password = password_in(address);
+        whole.push_str(&address[..password.start]);
+        whole.push_str(if password.is_empty() { "" } else { DOTS });
+        whole + &address[password.end..]
+    })
+}
+
+/// Where the password of `address` stands, before its last @; nowhere where
+/// it has none. One look over it is enough, however long it is.
+fn password_in(address: &str) -> Range<usize> {
+    let end = address.rfind('@').unwrap_or_default();
+    let mut from = 0;
+    while let Some(at) = address[from..end].find("://") {
+        from += at + 3;
+        let Some((name, word)) = address[from..end].split_once(':') else { break };
         // Where the @ belongs to a path, a port stands there, or the path
         // itself.
         let port = word.split(['/', '?', '#']).next().unwrap_or(word);
-        if word.is_empty() || name.contains('/') || port.len() < word.len() && port.bytes().all(|c| c.is_ascii_digit()) {
-            continue;
+        if !(word.is_empty() || name.contains('/') || port.len() < word.len() && port.bytes().all(|c| c.is_ascii_digit())) {
+            return end - word.len()..end;
         }
-        whole.push_str(name);
-        whole.push(':');
-        whole.push_str(DOTS);
-        rest = &after[name.len() + 1 + word.len()..];
     }
-    whole + rest
+    0..0
 }
 
 /// The parts of an address that may be a key.
@@ -206,6 +211,11 @@ mod tests {
         ] {
             assert_eq!(dotted(said), told);
         }
+        // A server may write as many as it likes, and none ends the look.
+        let began = std::time::Instant::now();
+        let many = "://a/:@".repeat(20_000);
+        assert_eq!(dotted(&many), many);
+        assert!(began.elapsed() < std::time::Duration::from_secs(3), "{:?}", began.elapsed());
         // None of these has one.
         for text in [
             "GET https://registry.npmjs.org/@modelcontextprotocol%2fserver-memry: 404",
