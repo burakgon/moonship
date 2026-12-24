@@ -177,7 +177,7 @@ struct Write {
 }
 
 /// What a run was of, so that two can be compared: the command, its folder,
-/// and what of the project's it was held to.
+/// what of the project's it was held to, and what it left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Scope {
     name: Vec<String>,
@@ -188,6 +188,8 @@ struct Scope {
     other: BTreeSet<String>,
     /// What it was held to, by the option that names it.
     picks: BTreeMap<String, BTreeSet<String>>,
+    /// What it left out, with the option that names it.
+    without: BTreeSet<String>,
 }
 
 /// Options that change what is printed, or how fast it goes, and no more;
@@ -198,10 +200,14 @@ const PRINTS: [&str; 46] = [
 ];
 const PRINTS_WITH: [&str; 13] = ["--color", "--colour", "--reporter", "--format", "--message-format", "--tb", "--console", "--test-threads", "-j", "--jobs", "--maxfail", "--max-workers", "--workers"];
 /// Options that hold a run to a part of what it would run without them.
-const PICKS_WITH: [&str; 26] = [
-    "-p", "--package", "--bin", "--test", "--example", "--bench", "-k", "-m", "-t", "--testNamePattern", "--testPathPattern", "--testPathPatterns", "--grep", "-g", "--filter", "--tests", "-run", "--project", "--selectProjects", "--exclude", "--skip", "--deselect", "--ignore", "-only-testing", "-skip-testing", "--shard",
-];
-const PICKS: [&str; 13] = ["--lib", "--bins", "--examples", "--benches", "--doc", "--exact", "--lf", "--last-failed", "--stepwise", "--sw", "-short", "--onlyChanged", "--changed"];
+const PICKS_WITH: [&str; 19] = ["-p", "--package", "--bin", "--test", "-k", "-m", "-t", "--testNamePattern", "--testPathPattern", "--testPathPatterns", "--grep", "-g", "--filter", "--tests", "-run", "--project", "--selectProjects", "-only-testing", "--shard"];
+const PICKS: [&str; 11] = ["--lib", "--bins", "--doc", "--exact", "--lf", "--last-failed", "--stepwise", "--sw", "-short", "--onlyChanged", "--changed"];
+/// Options that leave out of a run what their word names.
+const WITHOUT: [&str; 5] = ["--exclude", "--skip", "--deselect", "--ignore", "-skip-testing"];
+/// What cargo takes along only where it is asked for: by an option alone, or
+/// by one that names it. The tests are such a thing to all but `cargo test`.
+const BESIDE: [&str; 3] = ["--examples", "--benches", "--tests"];
+const BESIDE_WITH: [&str; 3] = ["--example", "--bench", "--test"];
 /// Options with a word of their own that make it another run.
 const OTHER_WITH: [&str; 18] = ["--features", "-F", "--target", "--profile", "--manifest-path", "--config", "-c", "-scheme", "-destination", "-workspace", "-project", "-configuration", "-sdk", "-derivedDataPath", "-testPlan", "-resultBundlePath", "--package-path", "--rootdir"];
 
@@ -228,7 +234,8 @@ impl Scope {
         // Only of tests, and of what cargo compiles, is it known that such
         // an option holds them to a part.
         let narrows = kind == Kind::Tests || tool.compiles();
-        let mut scope = Scope { name, here: part.here.clone(), wide: false, other: part.set.iter().map(|set| format!("${set}")).collect(), picks: BTreeMap::new() };
+        let beside = first == "cargo" && tool.compiles();
+        let mut scope = Scope { name, here: part.here.clone(), wide: false, other: part.set.iter().map(|set| format!("${set}")).collect(), picks: BTreeMap::new(), without: BTreeSet::new() };
         let mut n = 0;
         while let Some(word) = words.get(n) {
             n += 1;
@@ -248,9 +255,17 @@ impl Scope {
                 with();
             } else if matches!(first, "cargo") && matches!(*word, "--workspace" | "--all") || first == "go" && *word == "./..." || scripts && matches!(*word, "-r" | "--recursive") {
                 scope.wide = true;
+            } else if beside && BESIDE.contains(word) && (kind != Kind::Tests || *word != "--tests") {
+                scope.other.insert((*word).to_owned());
+            } else if beside && BESIDE_WITH.contains(&flag) && (kind != Kind::Tests || flag != "--test") {
+                let value = with();
+                scope.other.insert(format!("{flag} {value}"));
+            } else if narrows && !named && WITHOUT.contains(&flag) {
+                let value = with();
+                scope.without.insert(format!("{flag} {}", place(&value)));
             } else if narrows && (PICKS.contains(word) || first == "cargo" && *word == "--tests") {
                 scope.picks.entry(flag.to_owned()).or_default();
-            } else if narrows && !scripts && PICKS_WITH.contains(&flag) {
+            } else if narrows && !named && PICKS_WITH.contains(&flag) {
                 let value = with();
                 scope.picks.entry(flag.to_owned()).or_default().insert(place(&value));
             } else if OTHER_WITH.contains(&flag) || scripts && matches!(flag, "--filter" | "-w" | "--workspace" | "-C" | "--dir" | "--cwd" | "--prefix") {
@@ -258,6 +273,9 @@ impl Scope {
                 scope.other.insert(format!("{flag} {value}"));
             } else if word.starts_with('-') {
                 scope.other.insert((*word).to_owned());
+            } else if line::assigns(word) {
+                // `make test SLOW=1`, as `SLOW=1 make test` sets it.
+                scope.other.insert(format!("${word}"));
             } else if first == "go" {
                 // The tests of that folder, and with `/...` of all in it.
                 let own = place(word);
@@ -280,6 +298,7 @@ impl Scope {
             && self.here == other.here
             && self.other == other.other
             && (self.wide || !other.wide)
+            && self.without.iter().all(|one| within(&other.without, one))
             && self.picks.iter().all(|(by, own)| other.picks.get(by).is_some_and(|its| its.iter().all(|one| within(own, one)) && own.iter().all(|a| its.iter().any(|one| within(&BTreeSet::from([a.clone()]), one)))))
     }
 }

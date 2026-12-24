@@ -524,9 +524,17 @@ fn fails(n: u64, bad: u64) -> String {
     format!("running {n} tests\ntest result: FAILED. {} passed; {bad} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.3s\n\nerror: test failed, to rerun pass `--lib`\n", n - bad)
 }
 
+/// Each of these turns has the line beside it; all that have another are
+/// told at once.
+fn hold(table: Vec<(Turn, &str)>) {
+    let words = |turn: &Turn| turn.steps.iter().map(|step| step.item.str("what").unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    let wrong: Vec<String> = table.iter().filter(|(turn, says)| turn.line() != *says).map(|(turn, says)| format!("{:?}: {:?}, not {says:?}", words(turn), turn.line())).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn the_line_says_the_worst_that_is_still_true() {
-    let table: Vec<(Turn, &str)> = vec![
+    hold(vec![
         (Turn::new().ran("cargo test", 0, &passes(42)), "passed tests 42"),
         (Turn::new().ran("cargo test", 0, "built elsewhere"), "passed tests"),
         (Turn::new().ran("cargo test", 101, &fails(43, 1)), "failed tests 1/43"),
@@ -604,9 +612,51 @@ fn the_line_says_the_worst_that_is_still_true() {
         (Turn::new().ran("cargo test | tail", 0, "bash: line 1: cargo: command not found"), "commands 1"),
         (Turn::new().ran("cd nowhere && cargo test", 1, "bash: line 1: cd: nowhere: No such file or directory"), "commands 1"),
         (Turn::new().step("run", "cargo test", r#""state":"refused""#), ""),
-    ];
-    let wrong: Vec<String> = table.iter().filter(|(turn, says)| turn.line() != *says).map(|(turn, says)| format!("{:?}: {:?}, not {says:?}", turn.steps.iter().map(|step| step.item.str("what").unwrap_or_default()).collect::<Vec<_>>(), turn.line())).collect();
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    ]);
+}
+
+#[test]
+fn a_narrower_run_makes_up_for_none_that_failed_whichever_option_widened_that() {
+    let again = |first: &str, then: &str, bad: &str, well: &str| Turn::new().ran(first, 101, bad).edit().ran(then, 0, well);
+    let cargo = |first: &str, then: &str| again(first, then, "error: could not compile `orbit`", "    Finished `dev` profile [unoptimized] target(s) in 0.05s");
+    let tests = |first: &str, then: &str| again(first, then, &fails(3, 1), &passes(43));
+    hold(vec![
+        // What cargo compiles without a word is less than with these.
+        (cargo("cargo check --tests", "cargo check"), "stale types failed"),
+        (cargo("cargo clippy --tests", "cargo clippy"), "stale lint failed"),
+        (cargo("cargo clippy --test retry", "cargo clippy"), "stale lint failed"),
+        (cargo("cargo build --examples", "cargo build"), "stale build failed"),
+        (cargo("cargo build --example=orbit", "cargo build"), "stale build failed"),
+        (cargo("cargo check --benches", "cargo check"), "stale types failed"),
+        (cargo("cargo check --tests", "cargo check --tests"), "passed types"),
+        // And more than with these.
+        (cargo("cargo check --lib", "cargo check"), "passed types"),
+        (cargo("cargo build --bin orbit", "cargo build"), "passed build"),
+        // Of tests those of the examples are none that run without a word.
+        (tests("cargo test --examples", "cargo test"), "stale tests failed"),
+        (tests("cargo test --bench speed", "cargo test"), "stale tests failed"),
+        (tests("cargo test --tests", "cargo test"), "passed tests 43"),
+        (tests("cargo test --test retry", "cargo test"), "passed tests 43"),
+        // What is left out says less the more of it there is.
+        (tests("cargo test -- --skip retry::slow", "cargo test -- --skip retry"), "stale tests failed"),
+        (tests("cargo test", "cargo test -- --skip retry"), "stale tests failed"),
+        (tests("cargo test -- --skip retry", "cargo test"), "passed tests 43"),
+        (tests("cargo test --workspace", "cargo test --workspace --exclude orbit"), "stale tests failed"),
+        (again("pytest --ignore=tests/slow", "pytest", "1 failed in 0.1s", "43 passed in 0.1s"), "passed tests 43"),
+        (again("pytest --deselect tests/a.py::test_x", "pytest --deselect tests/a.py", "1 failed in 0.1s", "43 passed in 0.1s"), "stale tests failed"),
+        // Set for it in the line, whichever way.
+        (again("make test SLOW=1", "make test", "", ""), "stale tests failed"),
+        (again("make test SLOW=1", "make test SLOW=1", "", ""), "passed tests"),
+        // Two folders are two, however the line names them.
+        (again("env -C a npm test", "env -C b npm test", "", ""), "stale tests failed"),
+        (again("env --chdir=a npm test", "cd a && npm test", "", ""), "passed tests"),
+        (again("go -C a test ./...", "go -C b test ./...", "FAIL", "ok  \tb\t0.1s"), "stale tests failed"),
+        (again("uv --directory a run pytest", "uv --directory b run pytest", "1 failed in 0.1s", "43 passed in 0.1s"), "stale tests failed"),
+        (again("poetry -C a run pytest", "cd a && poetry run pytest", "1 failed in 0.1s", "43 passed in 0.1s"), "passed tests 43"),
+        (again("pdm run test", "pdm run test", "", ""), "passed tests"),
+        (again("pdm run test", "pdm run test-unit", "", ""), "stale tests failed"),
+        (again("composer test", "composer run test", "", ""), "passed tests"),
+    ]);
 }
 
 #[test]
