@@ -76,11 +76,14 @@ internal class ReelTrial(
     /**
      * Claude Code in full screen, as measured (2.1.357): how far a notch goes, in how many frames, and what it lays over its text. Its user
      * can have it go [pace] times as far. Of the [text] it has [begun] so many rows, and one more [every] so many seconds: who reads at its
-     * end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a turn.
+     * end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a turn. In a long
+     * conversation, or on a busy computer, a frame [takes] it about so many seconds, now less and now more: what the wheel brings meanwhile
+     * it reads in one go, after it.
      */
     class Claude(
         private val text: List<String>, override val view: Int, from: Int? = null, private val pace: Double = 1.0,
-        private val skips: Boolean = true, private val every: Double? = null, begun: Int = text.size,
+        private val skips: Boolean = true, private val every: Double? = null, begun: Int = text.size, private val takes: Double = 0.0,
+        seed: Long = 1,
     ) : Program {
         override var many = begun
             private set
@@ -100,8 +103,16 @@ internal class ReelTrial(
         /** When it has the next row, and for how long it works. */
         private var line = every?.let { 100 + it } ?: Double.POSITIVE_INFINITY
         private var works = 0
+        /** What came and was not read yet, and how long the next frame takes. */
+        private val came = mutableListOf<Pair<Int, Double>>()
+        private val dice = Dice(seed)
+        private var busy = takes
 
         override fun wheel(notches: Int, at: Double) {
+            if (takes > 0) came += notches to at else read(notches, at)
+        }
+
+        private fun read(notches: Int, at: Double) {
             val sign = if (notches > 0) -1 else 1
             if (sign != direction) {
                 reach = 1.0
@@ -136,10 +147,16 @@ internal class ReelTrial(
                 }
                 return grid()
             }
+            if (takes > 0) {
+                val now = glides
+                while (came.isNotEmpty() && came[0].second <= now - busy) read(came.removeAt(0).first, now - busy)
+                next = now
+                busy = takes * (0.5 + dice.next())
+            }
             if (laid > 0 && (top == target || laid <= next)) {
                 val at = laid
                 laid = -1.0
-                if (top == target) next = at
+                if (top == target) next = if (takes > 0) maxOf(next, at) else at
                 return grid()
             }
             if (top == target) return null
@@ -147,12 +164,13 @@ internal class ReelTrial(
             // It glides: three quarters of the way with every frame.
             val left = abs(target - top)
             top += (if (target > top) 1 else -1) * min(left, maxOf(4, left * 3 shr 2))
-            next += 0.0045
+            if (takes == 0.0) next += 0.0045
             return grid()
         }
 
         override val due get() = min(line, glides)
         private val glides get() = when {
+            takes > 0 -> busy + if (top != target || laid > 0) next else came.firstOrNull()?.let { maxOf(next, it.second) } ?: Double.POSITIVE_INFINITY
             top != target -> if (laid > 0) min(laid, next) else next
             laid > 0 -> laid
             else -> Double.POSITIVE_INFINITY
@@ -272,6 +290,10 @@ internal class ReelTrial(
         /** It came back at an end that goes on, where that takes the text along: by how many rows at most. */
         var jump = 0.0
         var unended = 0
+        /** The most rows that the text went back by itself after the finger had let it go. */
+        var slid = 0.0
+        /** The most rows that the program's own screen went on after it had come. */
+        var restarted = 0.0
         var why = ""
 
         fun add(more: Seen) {
@@ -280,6 +302,7 @@ internal class ReelTrial(
             lag += more.lag; step = maxOf(step, more.step); over = maxOf(over, more.over); coast += more.coast; behind += more.behind; wait = maxOf(wait, more.wait)
             pulled = maxOf(pulled, more.pulled); struck = maxOf(struck, more.struck); notches += more.notches; older += more.older
             restless += more.restless; strays = maxOf(strays, more.strays); other += more.other; jump = maxOf(jump, more.jump); unended += more.unended
+            slid = maxOf(slid, more.slid); restarted = maxOf(restarted, more.restarted)
             if (why.isEmpty()) why = more.why
         }
     }
@@ -438,6 +461,10 @@ internal class ReelTrial(
         var step = 0.0
         var moved: Double? = null
         var done = false
+        /** Which way the finger went last, how far the text came that way once it was gone, and to where it first had to come back yet. */
+        var last = 1
+        var farthest: Double? = null
+        var aim: Double? = null
         if (finger.rests > 0) resting = start + finger.seconds + finger.rests - 0.2
         while (now < start + finger.seconds + finger.rests + limit) {
             now += 1 / hertz
@@ -459,6 +486,8 @@ internal class ReelTrial(
             if (if (finger.atOnce) !released else time < finger.seconds) {
                 val way = if (finger.atOnce) finger.speed * finger.seconds else finger.speed * sign / hertz * min(1.0, time / 0.06)
                 travelled += way
+                last = if (way < 0) -1 else 1
+                farthest = null
                 drag.move(way)
             }
             if (!released && (finger.atOnce || time >= finger.seconds + finger.rests)) {
@@ -471,7 +500,17 @@ internal class ReelTrial(
             val goesOn = drag.frame(1 / hertz, now)
             seen.pulled = maxOf(seen.pulled, abs(drag.past))
             seen.struck = maxOf(seen.struck, abs(drag.struck()))
-            val sight = Sight(drag, screen.size)
+            val sight = Sight(drag, screen.size).judge()
+            if (released) sight.first?.let { at ->
+                val all = 0.0..(program.many - program.view).toDouble()
+                // Beyond the rows that it has it gives way, and comes back.
+                val reach = drag.text.reach
+                val row = (at - maxOf(0.0, reach.first - drag.place) + maxOf(0.0, drag.place - reach.last)).coerceIn(all)
+                // Where it was behind the finger it goes to where that had it, whichever way that went last.
+                val most = farthest ?: row.also { aim = ((first ?: at) - travelled).coerceIn(all).takeIf { (it - row) * last > 0 } }
+                if ((most - row) * last >= 0) farthest = row
+                else seen.slid = maxOf(seen.slid, min((row - most) * last, aim?.let { (row - it) * last } ?: Double.POSITIVE_INFINITY))
+            }
             if (!goesOn) {
                 done = true
                 seen.over = maxOf(seen.over, time - finger.seconds)
@@ -488,7 +527,6 @@ internal class ReelTrial(
                 break
             }
             if (number < from) continue
-            sight.judge()
             seen.frames++
             if (sight.cuts > 0) seen.cut++
             if (sight.disorder > 0) seen.disordered++
@@ -529,8 +567,14 @@ internal class ReelTrial(
         seen.strays = maxOf(seen.strays, abs((lifted ?: 0.0) - (if (lifted == null) 0.0 else place ?: 0.0)))
         seen.wait = maxOf(seen.wait, moved ?: 9.0)
         if (number >= from) seen.coast += (first ?: 0.0) - (place ?: 0.0) - travelled
-        now += 0.4
-        network(null)
+        val stood = screen
+        val until = now + 0.4
+        while (now < until) {
+            now = min(until, now + 1 / hertz)
+            network(null)
+            val row = (3 until screen.size).firstOrNull { !screen[it].pinned && !stood[it].pinned } ?: continue
+            seen.restarted = maxOf(seen.restarted, abs(screen[row].number - stood[row].number).toDouble())
+        }
         return number + 1
     }
 

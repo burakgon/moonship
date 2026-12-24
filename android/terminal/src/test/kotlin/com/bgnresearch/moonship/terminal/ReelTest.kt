@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship.terminal
 
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,7 +29,6 @@ class ReelTest {
         assertEquals(RowTranslation(1..7, -1, 1..7), RowTranslation.measure(b, a, -1))
         // The answer to a notch from before the finger turned round.
         assertEquals(-1, RowTranslation.measure(b, a, 1)?.distance)
-        assertNotEquals("where none can have come", -1, RowTranslation.measure(b, a, 1, both = false)?.distance)
         assertNull(RowTranslation.measure(a, a, -1))
         assertNull(RowTranslation.measure(marks("Title", "First", "", "selected", "", "updated", "", "Fourth", "Status", "Input"), a, -1))
         assertNull(RowTranslation.measure(a, a.copyOf(9), -1))
@@ -364,6 +365,44 @@ class ReelTest {
         assertTrue(motion.rests(0.0))
     }
 
+    /** A flick that ran into what looked as the end goes on once there are more rows, and does not turn round there. */
+    @Test fun aFlickGoesOnWhereTheEndWasNone() {
+        for (sign in listOf(1, -1)) {
+            fun ends(far: Double, end: Boolean) = if (sign > 0) ReelMotion.Ends(far, newer = -90.0, view = 30.0, first = end)
+                else ReelMotion.Ends(older = 90.0, -far, view = 30.0, last = end)
+            val motion = ReelMotion(30.0, friction = friction)
+            motion.release(sign * Glide.speed(40.0, friction), now = 1.0, least = 3.0)
+            assertEquals(sign * 40.0, motion.goal, 0.0)
+            repeat(30) { motion.step(1 / 60.0, ends(9.0, end = true)) }
+            assertEquals(sign * 9.0, motion.goal, 0.0)
+            assertTrue(motion.rests(0.001))
+            var place = motion.place * sign
+            repeat(240) {
+                motion.step(1 / 60.0, ends(200.0, end = false))
+                assertTrue(motion.place * sign >= place - 0.001)
+                place = motion.place * sign
+            }
+            assertEquals(40.0, place, 0.001)
+        }
+    }
+
+    /** The text goes on the way that it was flung, also where the program cannot go to every row. */
+    @Test fun aFlickNeverRoundsBack() {
+        for (sign in listOf(1, -1)) for ((from, to) in listOf(7.4 to 10.0, 12.0 to 20.0)) {
+            val motion = ReelMotion(30.0, friction = friction)
+            motion.step(1 / 60.0, known)
+            motion.drag(sign * from)
+            motion.step(1 / 60.0, known)
+            // Two rows further, and only every tenth is one that it can go to.
+            motion.release(sign * Glide.speed(2.0, friction), now = 1.0, least = 3.0) { row, way ->
+                10 * (if (way == 0) nearest(row / 10) else if (way < 0) floor(row / 10) else ceil(row / 10))
+            }
+            assertEquals(sign * to, motion.goal, 0.0)
+            repeat(240) { motion.step(1 / 60.0, known) }
+            assertEquals(sign * to, motion.place, 0.001)
+        }
+    }
+
     @Test fun anEndThatIsKnownOnlyWhileTheFingerIsPastItDoesNotTakeTheTextBack() {
         val motion = ReelMotion(30.0, friction = friction)
         val open = ReelMotion.Ends(older = 0.0, newer = 0.0, view = 30.0)
@@ -397,13 +436,19 @@ class ReelTest {
         assertEquals("two packets within 40 ms", 0, wheel.notches(3.0, 30.0, now = 1.03, exactly = false))
         assertEquals(1, wheel.notches(1.0, 30.0, now = 1.05, exactly = true))
         assertTrue(wheel.went(1, now = 1.06, known = true))
-        assertTrue(wheel.went(1, now = 1.07, known = true))
+        assertEquals(1.0, wheel.ahead, 0.0)
+        assertTrue(wheel.went(1, now = 1.11, known = true))
         assertFalse(wheel.waits)
         // Closer notches go further: 1, 1, 1, 1, 2 and 2 rows.
         assertEquals(6, wheel.notches(8.0, 30.0, now = 1.2, exactly = true))
         assertEquals(8.0, wheel.ahead, 0.0)
-        assertTrue(wheel.went(8, now = 1.21, known = true))
-        assertEquals(-2, wheel.notches(-1.0, 30.0, now = 1.3, exactly = true))
+        // It goes there in two frames, and is still to go what the first left.
+        assertTrue(wheel.went(6, now = 1.26, known = true))
+        assertTrue(wheel.waits)
+        assertEquals(2.0, wheel.ahead, 0.0)
+        assertTrue(wheel.went(2, now = 1.28, known = true))
+        assertFalse(wheel.waits)
+        assertEquals(-2, wheel.notches(-1.0, 30.0, now = 1.4, exactly = true))
         // Without an answer it has no more rows that way, but it has on the other.
         wheel.expire(now = 2.0, many = 1)
         assertEquals(-1, wheel.ended)
@@ -412,10 +457,10 @@ class ReelTest {
         assertEquals(2, wheel.notches(1.0, 30.0, now = 2.2, exactly = true))
     }
 
-    /** Where it is known which rows move. */
-    private fun answered(claude: Boolean = true) = ReelWheel(claude).also {
+    /** Where it is known which rows move, and that an answer takes so many seconds. */
+    private fun answered(after: Double = 0.02) = ReelWheel(claude = true).also {
         it.notches(1.0, 30.0, now = 0.1, exactly = true)
-        assertTrue(it.went(1, now = 0.12, known = true))
+        assertTrue(it.went(1, now = 0.1 + after, known = true))
         it.expire(now = 0.9, many = 1)
     }
 
@@ -451,10 +496,17 @@ class ReelTest {
         // Claude Code set to three times its own speed.
         val claude = ReelWheel(claude = true)
         assertEquals(3, claude.notches(9.0, 30.0, now = 1.0, exactly = false))
-        assertTrue(claude.went(6, now = 1.02, known = true))
-        assertEquals(3.0, claude.stride, 0.0)
+        assertTrue(claude.went(4, now = 1.02, known = true))
+        assertTrue(claude.went(2, now = 1.03, known = true))
+        // All three of them close together could have gone as far at twice its speed.
+        assertEquals(2.0, claude.stride, 0.0)
         claude.expire(now = 2.0, many = 1)
         assertEquals(2, claude.notches(6.0, 30.0, now = 2.1, exactly = true))
+        assertTrue(claude.went(4, now = 2.12, known = true))
+        assertTrue(claude.went(2, now = 2.13, known = true))
+        assertEquals(3.0, claude.stride, 0.0)
+        claude.expire(now = 3.0, many = 1)
+        assertEquals(2, claude.notches(6.0, 30.0, now = 3.1, exactly = true))
         assertEquals(6.0, claude.ahead, 0.0)
         // Any other: three rows for each.
         val other = ReelWheel(claude = false)
@@ -481,7 +533,8 @@ class ReelTest {
         assertFalse(wheel.settled(1.3))
         assertEquals(0, wheel.ended)
         assertTrue(wheel.went(-3, now = 1.35, known = false))
-        assertTrue(wheel.settled(1.35))
+        assertFalse("it can still glide in the frame that comes next", wheel.settled(1.35))
+        assertTrue(wheel.settled(1.4))
         assertFalse(wheel.went(-1, now = 3.0, known = false))
         // Claude Code shows that it has more: then nothing else can move it.
         assertTrue(wheel.went(-1, now = 3.0, known = true))
@@ -535,16 +588,108 @@ class ReelTest {
     }
 
     @Test fun rowsThatCameTogetherAreNoAnswerToNotchesThatHaveOnlyJustLeft() {
-        val wheel = answered()
-        wheel.allow(0.18)
+        val wheel = answered(after = 0.18)
         assertTrue(wheel.notches(4.0, 31.0, now = 1.0, exactly = false) > 0)
         assertTrue(wheel.notches(4.0, 31.0, now = 1.05, exactly = false) > 0)
         val last = wheel.ahead
         assertTrue(wheel.notches(6.0, 31.0, now = 1.18, exactly = false) > 0)
         val sent = wheel.ahead - last
-        // On their way the first two came close to each other: Claude Code went twice as far for them.
+        // On their way the first two came close to each other: Claude Code goes further for them, three quarters of it with the first frame.
         assertTrue(wheel.went(20, now = 1.2, known = true))
+        assertEquals(sent + 7, wheel.ahead, 0.0)
+        assertTrue(wheel.went(5, now = 1.21, known = true))
+        assertTrue(wheel.went(2, now = 1.22, known = true))
         assertEquals(sent, wheel.ahead, 0.0)
+    }
+
+    /**
+     * A finger goes up, and down again before there is an answer. The program reads its notches in turn: what comes first is for the way up.
+     */
+    @Test fun answersBelongToTheNotchesInTheirTurn() {
+        val wheel = answered(after = 0.15)
+        assertEquals(4, wheel.notches(4.0, 30.0, now = 1.0, exactly = true))
+        assertTrue(wheel.waits(against = -1.0))
+        assertFalse(wheel.waits(against = 1.0))
+        assertEquals(-6, wheel.notches(-6.0, 30.0, now = 1.1, exactly = true))
+        assertEquals(-2.0, wheel.ahead, 0.0)
+        // What it still has to go for the way up is no less for the way down.
+        assertTrue(wheel.went(4, now = 1.16, known = true))
+        assertEquals(-6.0, wheel.ahead, 0.0)
+        assertFalse(wheel.waits(against = -1.0))
+        assertTrue(wheel.went(-4, now = 1.26, known = true))
+        assertEquals(-2.0, wheel.ahead, 0.0)
+        assertTrue(wheel.went(-2, now = 1.27, known = true))
+        assertFalse(wheel.waits)
+        assertTrue(wheel.settled(1.4))
+    }
+
+    /**
+     * A program that draws slowly answers late. Where rows were seen before, an end is not taken for granted because of that, and no more
+     * notches go there.
+     */
+    @Test fun aSlowProgramHasNoEndWhereRowsWereSeen() {
+        val wheel = answered()
+        assertEquals(-4, wheel.notches(-3.0, 30.0, now = 1.0, exactly = true))
+        wheel.expire(now = 1.3, many = 1) { true }
+        assertEquals(0, wheel.ended)
+        assertEquals(-3.0, wheel.ahead, 0.0)
+        wheel.expire(now = 1.9, many = 1) { true }
+        assertFalse(wheel.waits)
+        assertEquals(0, wheel.ended)
+        // Its answer comes yet, and is one.
+        assertFalse(wheel.settled(1.35))
+        assertTrue(wheel.went(-3, now = 2.0, known = true))
+        assertFalse(wheel.waits)
+        assertTrue("${wheel.patience}", wheel.patience > 1)
+        // Nobody asks a program for ever that does not go there.
+        val last = answered()
+        var time = 1.0
+        var asked = 0
+        while (last.ended == 0 && time < 9) {
+            if (last.notches(-3.0, 30.0, time, exactly = true) != 0) asked++
+            time += 0.05
+            last.expire(time, many = 1) { true }
+        }
+        assertEquals("until $time", -1, last.ended)
+        assertTrue("$asked times until $time", asked < 8 && time < 2.1)
+    }
+
+    /**
+     * A program that draws slowly still goes for many notches as the next one leaves. The rows for those do not tell how far it goes for
+     * this one.
+     */
+    @Test fun rowsForOthersDoNotTellHowFarANotchGoes() {
+        val wheel = answered(after = 0.15)
+        assertEquals(-9, wheel.notches(-16.0, 34.0, now = 1.0, exactly = true))
+        wheel.expire(now = 1.5, many = 1)
+        assertTrue(wheel.went(-12, now = 1.53, known = true))
+        assertEquals(-4.0, wheel.ahead, 0.0)
+        assertEquals(-1, wheel.notches(-1.0, 34.0, now = 1.54, exactly = true))
+        assertTrue(wheel.went(-4, now = 1.73, known = true))
+        assertTrue(wheel.went(-1, now = 1.87, known = true))
+        assertEquals(1.0, wheel.stride, 0.0)
+        assertFalse(wheel.waits)
+    }
+
+    /**
+     * Notches that got lost do not take the answers to later ones, and leave the room to those. A few that would only take the last of it
+     * wait for an answer.
+     */
+    @Test fun notchesThatWereNeverAnsweredHoldNothingUp() {
+        val wheel = answered(after = 0.05)
+        assertEquals(3, wheel.notches(3.0, 30.0, now = 1.2, exactly = true))
+        wheel.expire(now = 1.7, many = null)
+        assertEquals(3, wheel.notches(3.0, 30.0, now = 1.7, exactly = true))
+        assertTrue(wheel.went(3, now = 1.76, known = true))
+        assertFalse(wheel.waits)
+        assertEquals(0.0, wheel.ahead, 0.0)
+        val low = answered(after = 0.05)
+        assertEquals(4, low.notches(20.0, 12.0, now = 1.0, exactly = false))
+        low.expire(now = 1.5, many = null)
+        assertEquals(4, low.notches(20.0, 12.0, now = 1.5, exactly = false))
+        val far = answered(after = 0.2)
+        assertEquals(-7, far.notches(-60.0, 20.0, now = 1.0, exactly = false))
+        assertEquals(0, far.notches(-60.0, 20.0, now = 1.05, exactly = false))
     }
 
     /** What a shell wrote before glides on as every list on the phone, at any rate of the display and over a missed frame. */

@@ -259,6 +259,21 @@ class ReelDragTest {
         check()
     }
 
+    /** The end goes on faster than the finger pulls: it stays with that, flung or not. */
+    @Test fun whoFlingsTowardAnEndThatGoesOnStaysWithIt() {
+        val finger = Finger("", -12.0, 0.5, flings = true)
+        for ((trip, fingers) in listOf(0.04 to listOf(finger), 0.012 to listOf(finger, finger), 0.18 to listOf(Finger("", -30.0, 0.3, flings = true)))) for (seed in 1..40) {
+            lateinit var program: Claude
+            note("$trip s, text $seed", ReelTrial(trip, fingers, seed * 77L, claude = true, lenient = true) {
+                program = Claude(document(1300, it), 33, every = 0.05, begun = 900)
+                program
+            }.run())
+            val left = program.many - program.view - program.top
+            if (left > 0) wrong += "$trip s, text $seed: $left rows before its end"
+        }
+        check()
+    }
+
     /** One that rests there, and trembles, leaves the program to go on, and so does one that pulls a little toward where the new rows come. */
     @Test fun anAnswerGoesOnUnderAFingerThatRestsAtItsEnd() {
         val trembles = Finger("up and down", 0.2, 2.0, turns = 0.5)
@@ -304,6 +319,93 @@ class ReelDragTest {
         check()
     }
 
+    /** Once the finger is gone the text goes on its way or stands, and so does the program's own screen once that is there. */
+    private fun stands(name: String, all: Seen) {
+        if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
+        if (all.restarted > 0) wrong += "$name: ${all.restarted} rows after the end"
+    }
+
+    /** The program hears of a turn a while later, and has gone the other way until then, also further than the finger: nobody sees it. */
+    @Test fun theTextNeverGoesBackByItself() {
+        fun goes(name: String, seed: Int, view: Int, from: Int?, stalls: Double, hertz: Double, vararg fingers: Finger) =
+            stands(name, ReelTrial(0.18, fingers.toList(), seed * 131L, claude = true, stalls = stalls, hertz = hertz, limit = 60.0, lenient = true) {
+                Claude(document(600, it), view, from) }.run())
+        goes("a turn before the first answer", 2972, 20, null, 0.0, 60.0, Finger("", 150.0, 0.113), Finger("", 64.0, 0.23, flings = true, turns = 0.12))
+        goes("a turn short of the end", 752, 28, 25, 0.176, 120.0, Finger("", -153.0, 0.29, flings = true), Finger("", -21.0, 0.27, turns = 0.24, soon = 0.07))
+        goes("a slower one", 1276, 15, 25, 0.144, 120.0, Finger("", 18.8, 0.15, flings = true, turns = 0.118),
+            Finger("", -11.0, 1.1, flings = true, turns = 0.87, soon = 0.14))
+        goes("the first one", 2152, 20, 300, 0.122, 120.0, Finger("", -10.0, 0.6, flings = true, turns = 0.37))
+        goes("a turn after an end", 96, 33, 25, 0.0, 120.0, Finger("", 4.2, 1.07), Finger("", 223.0, 0.2, flings = true), Finger("", 54.4, 0.09, flings = true, turns = 0.071))
+        goes("a slow one after a quick one", 2168, 33, 300, 0.122, 60.0, Finger("", 141.0, 0.32, flings = true), Finger("", 9.4, 0.41, soon = 0.528))
+        check()
+    }
+
+    /**
+     * Who looks something up goes up and down again. What was still to come for the way up, from a program that draws slowly or over a slow
+     * way to it, does not have the text go up by itself, nor take it to where the program stood.
+     */
+    @Test fun whatWasStillToComeDoesNotTakeTheTextBack() {
+        val up = Finger("up", 60.0, 0.1, flings = true)
+        val fingers = listOf(
+            up, Finger("a flick down", -60.0, 0.1, flings = true, soon = 0.8),
+            up, Finger("slowly down", -10.0, 0.8, soon = 1.5),
+            Finger("up", 30.0, 0.4), Finger("as far down", -30.0, 0.4, soon = 0.4),
+            Finger("up", 120.0, 0.2, flings = true), Finger("down", -60.0, 0.1, flings = true, soon = 0.8), Finger("and again", -60.0, 0.1, flings = true, soon = 0.3))
+        for (takes in listOf(0.0, 0.08, 0.2)) for (trip in listOf(0.012, 0.15)) for (seed in 1L..6) {
+            val all = ReelTrial(trip, fingers, seed, claude = true, limit = 60.0, lenient = true) { Claude(document(600, it), 33, takes = takes, seed = it) }.run()
+            note("a frame takes $takes s, $trip s, text $seed", all)
+            stands("a frame takes $takes s, $trip s, text $seed", all)
+        }
+        check()
+    }
+
+    /**
+     * A slow program tells only with its next frame that it has left the end of its text. Until then nothing says that it is there: the text
+     * stays where the finger pulled it.
+     */
+    @Test fun aSlowProgramThatLeavesItsEndIsNotTakenToBeThere() {
+        val fingers = listOf(Finger("down", -12.0, 1.1), Finger("up and down", 14.2, 0.195, turns = 0.082, soon = 0.19), Finger("up", 51.0, 0.47, soon = 0.47))
+        for (trip in listOf(0.04, 0.09)) for (seed in 1L..6) {
+            val all = ReelTrial(trip, fingers, seed, claude = true, limit = 60.0, lenient = true) { Claude(document(1000, it), 33, begun = 600, takes = 0.25, seed = it) }.run()
+            note("$trip s, text $seed", all)
+            stands("$trip s, text $seed", all)
+        }
+        check()
+    }
+
+    /** The first answer can come once the finger has turned: it is one all the same. */
+    @Test fun aFingerThatTurnsBeforeTheFirstAnswerHoldsTheText() {
+        for (trip in listOf(0.18, 0.3)) for (finger in listOf(
+            Finger("up and down", 25.0, 0.4, turns = 0.1), Finger("up and flung down", 60.0, 0.23, flings = true, turns = 0.12),
+            Finger("down and flung up", -40.0, 0.25, flings = true, turns = 0.1))) for (seed in 1L..TEXTS) {
+            // Not at its end, where it could not go down.
+            val all = ReelTrial(trip, listOf(finger), seed * 77, claude = true, lenient = true) { Claude(document(600, it), 20, from = 380) }.run()
+            note("${finger.name}, $trip s", all)
+            stands("${finger.name}, $trip s", all)
+            if (all.step > 3.1) wrong += "${finger.name}, $trip s: ${all.step} rows in a frame"
+        }
+        check()
+    }
+
+    /** Whoever flings the text up while it still gives way beyond its end wants to go up, and does not stay with an answer that goes on there. */
+    @Test fun aFlickAwayFromBeyondTheEndLeavesIt() {
+        val beyond = Finger("beyond it, and up", -100.0, 0.3, flings = true, turns = 0.265)
+        val before = listOf(Finger("up", 25.0, 0.3), Finger("down", -60.0, 0.4))
+        for (trip in listOf(0.012, 0.04)) for ((every, fingers) in listOf(null to listOf(beyond), 0.2 to listOf(beyond), 0.2 to before + beyond)) for (seed in 1..TEXTS) {
+            lateinit var program: Claude
+            val all = ReelTrial(trip, fingers, seed * 77L, claude = true, lenient = true) {
+                program = Claude(document(1300, it), 33, every = every, begun = 900)
+                program
+            }.run()
+            val name = "$trip s, a row every $every s, after ${fingers.size - 1}"
+            note(name, all)
+            if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
+            val left = program.many - program.view - program.top
+            if (left < 10) wrong += "$name: $left rows from its end"
+        }
+        check()
+    }
+
     /** A finger that rests asks for nothing, and one that only touched the text leaves the program where it is. */
     @Test fun aTouchThatGoesNowhereSendsNothing() {
         val sent = mutableListOf<Int>()
@@ -320,6 +422,31 @@ class ReelDragTest {
         drag.letGo(1.5)
         assertFalse(drag.frame(1 / 60.0, 1.52))
         assertEquals(emptyList<Int>(), sent)
+    }
+
+    /** Nothing is shown over a program that never answered. So it is done as soon as nothing is waited for, and the next tap is the program's. */
+    @Test fun aProgramThatNeverAnsweredHoldsNoTapBack() {
+        val rows = document(38, 77).map { ReelText.Row(ReelTrial.Line(ReelTrial.Kind.TEXT, 0, it).row, it) }
+        var sent = 0
+        val drag = ReelDrag(object : ReelProgram<String> {
+            override val fed = 1L
+            override val draws = false
+            override val listens = true
+            override fun rows() = rows
+            override fun turn(notches: Int): Boolean { sent += abs(notches); return true }
+        }, touched = 6, claude = false, friction = ReelTrial.FRICTION, latency = 0.3)
+        var now = 1.0
+        repeat(12) {
+            now += 1 / 60.0
+            drag.move(0.5)
+            assertTrue(drag.frame(1 / 60.0, now))
+        }
+        assertTrue(sent > 0)
+        val lifted = now
+        drag.release(0.0, 3.0, now)
+        do now += 1 / 60.0 while (drag.frame(1 / 60.0, now) && now < lifted + 3)
+        assertFalse(drag.shows)
+        assertTrue("${now - lifted} s", now - lifted < 0.6)
     }
 
     private companion object {
