@@ -18,7 +18,7 @@ private final class WhatRanMarker {}
 
     /// What a turn tells, by the members of its `ran` as they are written.
     private func ran(_ members: String) -> Any {
-        (try? JSONSerialization.jsonObject(with: Data("{\(members)}".utf8))) ?? [:]
+        (try? JSONSerialization.jsonObject(with: Data("{\(members)}".utf8))) ?? [String: Any]()
     }
     private func turn(_ members: String?, _ more: [String: Any] = [:]) -> ChatItem {
         var fields: [String: Any] = ["id": "t", "kind": "turn", "at": 2, "began": 0, "ms": 72_000, "end": "done"]
