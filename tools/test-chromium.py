@@ -236,10 +236,10 @@ def check_moves(ask, run, page, other, type_z):
 
 
 def check_away(ask, run, page, other, folder):
-    """Closed while another window is open, the main one shows no page:
-    neither the one it had in front, whose recording ends, nor one an agent
-    shows meanwhile, which would come on a Mac's screen without it. What is
-    in front by then is there with the window."""
+    """Minimized, or closed while another window is open, the main one shows
+    no page: neither the one it had in front, whose recording ends, nor one an
+    agent shows meanwhile, which would come on a Mac's screen without it. What
+    is in front by then is there with the window."""
     def shown(*pages):
         return {str(p["page"]) for p in run("list") if p["visible"]} == set(pages)
 
@@ -249,6 +249,10 @@ def check_away(ask, run, page, other, folder):
     own = ask(f"open-window project {folder}")
     retry(lambda: re.search(rf"^window {own} (?!.* awaits )", windows(), re.M))
     run("show", page)
+    retry(lambda: shown(page))
+    ask("minimized on")
+    retry(shown)
+    ask("minimized off")
     retry(lambda: shown(page))
     run("record", page, "start")
     time.sleep(.25)
@@ -263,7 +267,7 @@ def check_away(ask, run, page, other, folder):
     retry(lambda: shown(other))
     ask(f"window {own} command 347")
     retry(lambda: windows().count("window ") == 1)
-    print("A closed main window showed no page until it was there again", flush=True)
+    print("A main window out of sight showed no page until it was there again", flush=True)
 
 
 def check_cover(path, share):

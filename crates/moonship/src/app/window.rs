@@ -1630,9 +1630,10 @@ impl Handler for Viewer {
         }
         // A file or a diff beside a Terminal leaves the pages there in sight.
         let covered = self.starting.writing() || self.tool_in_front() || self.middle_open() || self.bar.as_ref().is_some_and(Bar::file_replaces_terminal);
-        // Closed while others are open, the main window shows none: a page has
-        // a window of its own on a Mac, which would come on the screen alone.
-        let away = self.main() && windows::main_away();
+        // Minimized, or closed while others are open, it shows none: a page
+        // has a window of its own on a Mac, which would come on the screen
+        // alone.
+        let away = view.minimized() || self.main() && windows::main_away();
         if let Some(bar) = &mut self.bar {
             let behind = bar.over_card();
             bar.browsers.sync(view, covered || behind || away, self.glyphs.scale, bar.dragging());
@@ -4828,6 +4829,10 @@ impl Viewer {
             }
             ["visible", how @ ("on" | "off")] => {
                 view.visible(*how == "on");
+                reply(Ok(()));
+            }
+            ["minimized", how @ ("on" | "off")] => {
+                view.pretend_minimized(*how == "on");
                 reply(Ok(()));
             }
             ["fullscreen", "enter"] => {

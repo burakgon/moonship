@@ -27,6 +27,7 @@ pub const CASES: &[(&str, fn())] = &[
 pub const SHOWN: &[(&str, fn())] = &[
     ("each_window_shows_its_own_picture", each_window_shows_its_own_picture),
     ("a_window_put_away_is_there_again_as_it_was", a_window_put_away_is_there_again_as_it_was),
+    ("a_window_says_that_it_is_minimized", a_window_says_that_it_is_minimized),
     ("a_window_shown_behind_another_leaves_it_the_keys", a_window_shown_behind_another_leaves_it_the_keys),
     ("a_window_that_closed_gives_its_memory_back", a_window_that_closed_gives_its_memory_back),
     ("a_window_goes_on_while_a_menu_of_another_is_open", a_window_goes_on_while_a_menu_of_another_is_open),
@@ -59,6 +60,7 @@ fn function(name: &CStr) -> Ptr {
 
 macro_rules! gtk {
     ($($name:ident($($arg:ident: $kind:ty),*) $(-> $out:ty)?;)+) => {$(
+        #[allow(non_snake_case, clippy::too_many_arguments)]
         unsafe fn $name($($arg: $kind),*) $(-> $out)? {
             let name = CString::new(stringify!($name)).unwrap();
             // SAFETY: declared here as GTK has it; the rest is the caller's.
@@ -121,6 +123,10 @@ gtk!(
     gdk_x11_display_get_screen(display: Ptr) -> Ptr;
     gdk_x11_screen_get_window_manager_name(screen: Ptr) -> *const c_char;
     gdk_x11_surface_get_xid(surface: Ptr) -> u64;
+    gdk_x11_display_get_xdisplay(display: Ptr) -> Ptr;
+    XInternAtom(display: Ptr, name: *const c_char, there: i32) -> u64;
+    XChangeProperty(display: Ptr, window: u64, property: u64, kind: u64, bits: i32, how: i32, data: *const u64, count: i32) -> i32;
+    XFlush(display: Ptr) -> i32;
 );
 
 #[repr(C)]
@@ -700,6 +706,34 @@ fn a_window_put_away_is_there_again_as_it_was() {
     assert!(but_the_displays(heard.once("one", "visible")).contains(&"visible(true)".to_owned()));
     assert!(until(|| shows("one") == Some(RED)));
     assert_eq!((one.view().size(), shows("other")), (size, Some(BLUE)));
+}
+
+/// Says of the window what a window manager does as it is minimized, or as it
+/// is back.
+fn minimize(title: &str, on: bool) {
+    // SAFETY: a shown window, on X11; the atom is read at once.
+    unsafe {
+        let display = gdk_x11_display_get_xdisplay(gdk_display_get_default());
+        let window = gdk_x11_surface_get_xid(gtk_native_get_surface(native(title)));
+        let [state, kind, hidden] = [c"_NET_WM_STATE", c"ATOM", c"_NET_WM_STATE_HIDDEN"].map(|name| XInternAtom(display, name.as_ptr(), 0));
+        // PropModeReplace.
+        XChangeProperty(display, window, state, kind, 32, 0, &hidden, on.into());
+        XFlush(display);
+    }
+}
+
+/// It is out of sight then, as one that was put away, and goes on.
+fn a_window_says_that_it_is_minimized() {
+    let heard = Heard::default();
+    let (one, other) = (show("one", &heard, RED), show("other", &heard, BLUE));
+    heard.0.borrow_mut().clear();
+    for on in [true, false] {
+        minimize("one", on);
+        assert!(but_the_displays(heard.once("one", "visible")).contains(&format!("visible({})", !on)));
+        assert_eq!((one.view().minimized(), one.view().on_screen()), (on, !on));
+        assert!(!other.view().minimized() && other.view().on_screen());
+    }
+    assert!(!heard.of("other").iter().any(|event| event.starts_with("visible")));
 }
 
 /// As windows come back at the start: each is seen, and the keys stay.

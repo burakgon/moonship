@@ -1051,6 +1051,12 @@ impl View {
         }
     }
 
+    /// Whether the window is in the Dock.
+    pub fn minimized(self) -> bool {
+        // SAFETY: a live view in a live window.
+        state_of(self.0).minimized.get() || unsafe { is_miniaturized(view_window(self.0)) }
+    }
+
     /// The next drawable to draw a frame into; None if the display has none
     /// free.
     pub fn next_drawable(self) -> Option<Drawable> {
@@ -1572,6 +1578,13 @@ impl View {
     /// user's.
     pub fn pretend_layout(self, layout: &str) {
         *state_of(self.0).layout.borrow_mut() = Some(layout.to_string());
+    }
+
+    /// Has the window in the Dock, or out of it again, as far as the view is
+    /// told: for tests, which show none.
+    pub fn pretend_minimized(self, on: bool) {
+        state_of(self.0).minimized.set(on);
+        deliver(self.0, Event::Visible(!on));
     }
 }
 
@@ -2177,6 +2190,8 @@ struct State {
     every_key: Cell<bool>,
     /// The input source tests pretend is selected.
     layout: RefCell<Option<String>>,
+    /// A test has the window in the Dock.
+    minimized: Cell<bool>,
     /// What the key a test hands the view types with no modifiers and with
     /// Shift alone, in place of what the user's layout makes of it.
     pretended: RefCell<Option<(String, String)>>,
@@ -2233,6 +2248,7 @@ impl State {
             held_keys: RefCell::new(Vec::new()),
             goes: Cell::new(false),
             layout: RefCell::new(None),
+            minimized: Cell::new(false),
             pretended: RefCell::new(None),
             menu: RefCell::new(None),
             said: RefCell::new(BTreeMap::new()),
@@ -2929,6 +2945,8 @@ callbacks! {
     fn window_did_become_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidBecomeKey:";
     fn window_did_resign_key(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidResignKey:";
     fn window_did_change_occlusion_state(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidChangeOcclusionState:";
+    fn window_did_miniaturize(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidMiniaturize:";
+    fn window_did_deminiaturize(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidDeminiaturize:";
     fn window_will_enter_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillEnterFullScreen:";
     fn window_did_enter_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowDidEnterFullScreen:";
     fn window_will_exit_full_screen(notification: Id) = Protocol c"NSWindowDelegate" c"windowWillExitFullScreen:";
@@ -3243,6 +3261,16 @@ extern "C" fn window_did_resign_key(this: Id, _: Sel, _: Id) {
 }
 
 extern "C" fn window_did_change_occlusion_state(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Visible(View(this).on_screen()));
+}
+
+// AppKit may say that none of it shows any more, or some again, while the
+// window is on its way into the Dock or out of it: so it is told once more.
+extern "C" fn window_did_miniaturize(this: Id, _: Sel, _: Id) {
+    deliver(this, Event::Visible(View(this).on_screen()));
+}
+
+extern "C" fn window_did_deminiaturize(this: Id, _: Sel, _: Id) {
     deliver(this, Event::Visible(View(this).on_screen()));
 }
 

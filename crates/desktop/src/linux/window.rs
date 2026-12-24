@@ -53,6 +53,7 @@ library!(c"libgtk-4.so.1",
     gtk_widget_get_height(widget:Ptr) -> i32;
     gtk_native_get_surface(native:Ptr) -> Ptr;
     gdk_surface_get_scale(surface:Ptr) -> f64;
+    gdk_toplevel_get_state(surface:Ptr) -> u32;
     gtk_widget_get_mapped(widget:Ptr) -> i32;
     gtk_widget_get_visible(widget:Ptr) -> i32;
     gtk_widget_get_display(widget:Ptr) -> Ptr;
@@ -197,6 +198,7 @@ struct State {
     im_sequence: Cell<bool>,
     sides: Cell<usize>,
     fullscreen: Cell<bool>,
+    minimized: Cell<bool>,
     clipboard: RefCell<Option<String>>,
     // Zero means idle. A late reply can only finish its own paste.
     pasting: Cell<usize>,
@@ -454,7 +456,18 @@ extern "C" fn realized(native: Ptr, window: Ptr) {
         let surface = gtk_native_get_surface(native);
         if !surface.is_null() {
             connect(surface, c"notify::scale", scale_changed as *const ());
+            connect(surface, c"notify::state", state_changed as *const ());
         }
+    }
+}
+/// Minimized, or not any more, as X11's window managers say it of a window:
+/// Wayland has no word for it.
+extern "C" fn state_changed(surface: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    // GDK_TOPLEVEL_STATE_MINIMIZED.
+    let minimized = unsafe { gdk_toplevel_get_state(surface) } & 1 != 0;
+    if state().minimized.replace(minimized) != minimized {
+        emit(Event::Visible(here().on_screen()));
     }
 }
 extern "C" fn frame(window: Ptr) -> i32 {
@@ -620,6 +633,7 @@ impl Window {
                 im_sequence: Cell::new(false),
                 sides: Cell::new(0),
                 fullscreen: Cell::new(false),
+                minimized: Cell::new(false),
                 clipboard: RefCell::default(),
                 pasting: Cell::default(),
                 opening_paste: Cell::default(),
@@ -897,7 +911,11 @@ impl View {
         self.at(|s| s.tip.put_away()).unwrap_or_default()
     }
     pub fn on_screen(self) -> bool {
-        self.at(|s| s.visible.get()).unwrap_or_default()
+        self.at(|s| s.visible.get() && !s.minimized.get()).unwrap_or_default()
+    }
+    /// Whether the window is minimized, as far as the desktop says so.
+    pub fn minimized(self) -> bool {
+        self.at(|s| s.minimized.get()).unwrap_or_default()
     }
     /// The header bar and the menus take the Theme's side, light or dark, or
     /// the application's when it fixes one, or else the desktop's own. GTK
@@ -1105,6 +1123,13 @@ impl View {
     }
     pub fn visible(self, on: bool) {
         self.at(|_| emit(Event::Visible(on)));
+    }
+    /// Has the window minimized, or back, as far as it is told: for tests.
+    pub fn pretend_minimized(self, on: bool) {
+        self.at(|s| {
+            s.minimized.set(on);
+            emit(Event::Visible(!on));
+        });
     }
     pub fn leave(self) {
         self.at(|_| emit(Event::Left));
