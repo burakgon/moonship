@@ -121,7 +121,10 @@ impl Open {
     fn heading(&self, line: Line) -> Option<Cow<'static, str>> {
         match line {
             Line::Head(words) => Some(words.into()),
-            Line::Of(at) => Some(format!("Changes in {}", crate::app::shipping::short(&self.items[at].title)).into()),
+            Line::Of(at) => {
+                let one = &self.items[at];
+                Some(format!("Changes in {}", one.beside.as_ref().map_or(&one.title, |(one, _)| &one.short)).into())
+            }
             Line::Item(_) => None,
         }
     }

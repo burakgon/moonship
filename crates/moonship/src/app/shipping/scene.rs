@@ -284,6 +284,11 @@ impl Draft<'_> {
         self.among.as_ref().map(|among| among.name.as_str())
     }
 
+    /// The same as a button says it.
+    fn short(&self) -> Option<String> {
+        self.among.as_ref().map(|among| among.short.clone())
+    }
+
     /// How wide the longest name is of those that both sides changed, also of
     /// one that is settled: nothing beside the others moves as that is done.
     fn longest(&mut self, paused: &Paused) -> i32 {
@@ -305,7 +310,7 @@ impl Draft<'_> {
     /// What a button says for a step, with the repository it is for, as far
     /// as `room` points let it.
     fn step(&self, label: &str, step: Option<Step>, room: f64) -> String {
-        self.name().map_or_else(|| label.to_owned(), |name| several::step(label, step, name, room))
+        self.short().map_or_else(|| label.to_owned(), |name| several::step(label, step, &name, room))
     }
 
     fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
@@ -953,7 +958,7 @@ fn turning(d: &mut Draft<'_>, rect: Rect, words: &str, step: u8, ink: Rgb) {
 
 /// Cancel, and the push that asked first: where they end.
 fn push_or_cancel(d: &mut Draft<'_>, row: Rect) -> i32 {
-    let go = d.name().map_or_else(|| "Push".to_owned(), |name| format!("Push {}", short(name)));
+    let go = d.short().map_or_else(|| "Push".to_owned(), |name| format!("Push {name}"));
     use crate::app::look::{self, Kind, State};
     let height = d.px(crate::app::theme::scale::CONTROL_HIGH);
     let cancel = Rect { height, width: look::button_wide("Cancel", false, d.p.scale), ..row };
@@ -1383,7 +1388,7 @@ fn programs_notice(d: &mut Draft<'_>, area: Rect, programs: &Programs) -> i32 {
     use crate::app::page::{self, Notice, Part, Tone};
     const ONE: [(&str, &str, Action); 2] = [("Allow", "allow", Action::Allow), ("Details…", "details", Action::Details)];
     const SEVERAL: [(&str, &str, Action); 1] = [("Allow…", "allow", Action::Details)];
-    let name = d.name().map(short);
+    let name = d.short();
     let buttons = if name.is_some() { &SEVERAL[..] } else { &ONE[..] };
     let labels: Vec<&str> = buttons.iter().map(|(label, ..)| *label).collect();
     let rect = Rect { x: area.x + d.px(12.), y: area.y + d.px(6.), width: area.width - d.px(24.), height: d.px(page::NOTICE) };

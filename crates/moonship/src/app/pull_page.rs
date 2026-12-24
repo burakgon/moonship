@@ -177,6 +177,8 @@ pub struct Beside {
     /// Its repository: the id, and what a person reads.
     pub id: String,
     pub name: String,
+    /// The name as a tab says it.
+    pub short: String,
     pub number: u64,
     pub url: String,
 }
@@ -545,7 +547,7 @@ fn ago(now: u64, then: u64) -> String {
 impl Beside {
     /// "server #8", as its own page and its tab are called.
     pub(super) fn called(&self) -> String {
-        super::pull_marks::called(Some(&super::shipping::short(&visible(&self.name))), self.number)
+        super::pull_marks::called(Some(&self.short), self.number)
     }
 }
 
@@ -1917,8 +1919,7 @@ impl PullPage {
     /// Its number as it is called: with the repository it is in before it,
     /// where the workspace has several.
     pub(super) fn called(&self) -> String {
-        let of = self.repository.as_ref().map(|of| super::shipping::short(&visible(&of.name)));
-        super::pull_marks::called(of.as_deref(), self.number)
+        super::pull_marks::called(self.repository.as_ref().map(|of| &*of.short), self.number)
     }
 
     fn untold_lines(&self) -> Vec<(String, Spot)> {
@@ -2743,8 +2744,8 @@ mod tests {
     fn a_pull_request_of_several_repositories_says_its_own_and_what_goes_with_it() {
         let mut page = PullPage::new(Connection::default(), "ws".into(), 12, String::new());
         assert_eq!((page.tab_name().as_str(), page.notice_lines().len()), ("#12", 0));
-        page.repository = Some(crate::app::projects::Repository { name: "web".into(), ..Default::default() });
-        let beside = |name: &str, number: u64, url: &str| Beside { id: name.into(), name: name.into(), number, url: url.into() };
+        page.repository = Some(crate::app::projects::Repository { name: "web".into(), short: "web".into(), ..Default::default() });
+        let beside = |name: &str, number: u64, url: &str| Beside { id: name.into(), name: name.into(), short: name.into(), number, url: url.into() };
         page.beside = vec![beside("server", 8, "https://github.com/acme/server/pull/8")];
         let lines = |page: &PullPage| page.notice_lines().into_iter().map(|(words, _)| words).collect::<Vec<_>>();
         assert_eq!((page.tab_name().as_str(), lines(&page)), ("web #12", vec!["Goes with acme/server#8.".to_owned()]));

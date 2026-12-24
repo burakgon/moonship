@@ -3,7 +3,7 @@
 //! others in the project's order. In a project with one repository there is
 //! one part, which has no name.
 use super::model::{Conversation, Item};
-use crate::app::shipping::{short, together};
+use crate::app::{shipping::{short, together}, text_field::visible};
 use crate::chat::js::J;
 
 /// Where a turn item keeps its checkpoints, as the chat program writes it.
@@ -30,6 +30,13 @@ fn told(turn: &J) -> impl Iterator<Item = (Option<&J>, &J)> {
     std::iter::once((first, turn)).chain(first.into_iter().flat_map(|first| first.arr("others")).map(|one| (Some(one), one)))
 }
 
+/// The name of one of them as a row and a button say it, beside those of the
+/// others.
+pub fn called(turn: &J, name: &str) -> String {
+    let names: Vec<String> = told(turn).filter_map(|(place, _)| place?.str("name")).map(visible).collect();
+    short(&visible(name), names.iter().map(String::as_str))
+}
+
 pub fn parts(turn: &J) -> Vec<Part> {
     let part = |(place, counts): (Option<&J>, &J)| {
         let text = |key: &str| place.and_then(|place| place.str(key)).unwrap_or_default().to_owned();
@@ -45,7 +52,8 @@ pub struct Sum {
     pub files: u64,
     pub add: u64,
     pub del: u64,
-    /// The names of those where it changed any, where the project has several.
+    /// The names of those where it changed any, as a button says them, where
+    /// the project has several.
     pub within: Vec<String>,
 }
 
@@ -57,7 +65,7 @@ pub fn sum(turn: &J) -> Option<Sum> {
         let sum = sum.get_or_insert_default();
         (sum.files, sum.add, sum.del) = (sum.files + files as u64, sum.add + add as u64, sum.del + del as u64);
         if files > 0. {
-            sum.within.extend(place.and_then(|place| place.str("name")).map(str::to_owned));
+            sum.within.extend(place.and_then(|place| place.str("name")).map(|name| called(turn, name)));
         }
     }
     sum
@@ -68,8 +76,8 @@ impl Sum {
     /// and server"; from three on, or where `fits` does not hold for the
     /// names, only how many.
     pub fn place(&self, fits: impl Fn(&str) -> bool) -> String {
-        let names: Vec<String> = self.within.iter().map(|name| short(name)).collect();
-        let whole = if names.is_empty() { String::new() } else { format!(" in {}", together(&names, "repositories")) };
+        let names = &self.within;
+        let whole = if names.is_empty() { String::new() } else { format!(" in {}", together(names, "repositories")) };
         let count = || if names.len() > 1 { format!(" in {} repositories", names.len()) } else { String::new() };
         if fits(&whole) { whole } else { Some(count()).filter(|count| fits(count)).unwrap_or_default() }
     }
@@ -146,9 +154,17 @@ mod tests {
 
     #[test]
     fn from_three_on_the_button_says_how_many_and_a_long_name_loses_its_middle() {
-        let of = |names: &[&str]| Sum { files: 9, within: names.iter().map(|name| (*name).to_owned()).collect(), ..Sum::default() }.place(|_| true);
+        let of = |names: &[&str]| {
+            let part = |name: &str, more: &str| format!(r#"{{"name":"{name}","files":1,"add":1,"del":0{more}}}"#);
+            let others: Vec<String> = names.iter().skip(1).map(|name| part(name, "")).collect();
+            let first = names.first().map(|name| format!(r#","checkpoint":{}"#, part(name, &format!(r#","others":[{}]"#, others.join(",")))));
+            let turn = format!(r#"{{"id":"t","kind":"turn","files":1,"add":1,"del":0{}}}"#, first.unwrap_or_default());
+            sum(&J::parse(&turn).unwrap()).unwrap().place(|_| true)
+        };
         assert_eq!([of(&[]), of(&["web"]), of(&["web", "server", "docs"])], ["", " in web", " in 3 repositories"]);
         assert_eq!(of(&["a-name-that-goes-on-for-long", "web"]), " in a-name-th…for-long and web");
+        // Beside one that would read the same it says which it is.
+        assert_eq!(of(&["customer-notifications-service", "customer-payments-service"]), " in customer-not…rvice and customer-pay…rvice");
     }
 
     #[test]

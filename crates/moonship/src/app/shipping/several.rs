@@ -913,7 +913,7 @@ impl Shipping {
     /// panel. Nothing where there is one alone.
     pub fn beside(&self) -> Vec<Beside> {
         let Some(several) = self.several() else { return Vec::new() };
-        let one = |(one, brief): (&One, Option<Brief>)| Beside { of: one.of.id.clone(), name: one.of.name.clone(), files: brief.map(|brief| brief.files), shown: None, called: String::new() };
+        let one = |(one, brief): (&One, Option<Brief>)| Beside { of: one.of.id.clone(), name: one.of.name.clone(), short: one.of.short.clone(), files: brief.map(|brief| brief.files), shown: None, called: String::new() };
         let mut all: Vec<Beside> = several.ones.iter().zip(self.briefs(several)).filter(|(one, _)| one.there()).map(one).collect();
         all.sort_by_key(|one| one.files.is_none_or(|files| files == 0));
         all

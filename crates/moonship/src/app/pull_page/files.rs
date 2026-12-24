@@ -450,7 +450,7 @@ impl PullPage {
                         FilesView { head, ticks, ..files }
                     }
                     None => {
-                        let home = Home { terminal: 0, workspace: self.id.clone(), of: self.id.clone(), name: None, folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
+                        let home = Home { terminal: 0, workspace: self.id.clone(), of: self.id.clone(), name: None, short: String::new(), folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
                         // Comments are on lines as all commits leave them,
                         // which are others in one commit's diff.
                         let filler = of.is_none().then(|| Box::new(Comments(self.shared.clone())) as Box<dyn Filler>);

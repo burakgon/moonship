@@ -57,7 +57,8 @@ fn web(files: &str) -> Vec<(&str, &str)> {
 fn many(names: &[(&str, usize)]) -> (Vec<Repository>, Light) {
     let one = |(at, (name, files)): (usize, &(&str, usize))| {
         let id = format!("{at:032x}");
-        let of = Repository { id: id.clone(), name: (*name).into(), at: ".".into(), folder: format!("/home/dev/{name}"), source: format!("/home/dev/{name}"), branch: "main".into(), missing: false };
+        let short = scene::short(name, names.iter().map(|(name, _)| *name));
+        let of = Repository { id: id.clone(), name: (*name).into(), short, at: ".".into(), folder: format!("/home/dev/{name}"), source: format!("/home/dev/{name}"), branch: "main".into(), missing: false };
         (of, (id, Brief { branch: "main".into(), files: *files, staged: *files, lines: (*files * 4, *files), complete: true, ..Brief::default() }))
     };
     let (ones, briefs) = names.iter().enumerate().map(one).unzip();
@@ -309,7 +310,7 @@ fn a_repositorys_own_programs_are_allowed_by_its_name() {
         // A long one is there as far as it is written anywhere, whatever has
         // no room beside it.
         let scene = of("customer-notifications-service", &waits, width);
-        assert!(said(&scene.words, "ship banner").starts_with(&scene::short("customer-notifications-service")), "{}", scene.words);
+        assert!(said(&scene.words, "ship banner").starts_with(&scene::short("customer-notifications-service", [])), "{}", scene.words);
     }
     let scene = of("server", &allowed, 304);
     assert_eq!([said(&scene.words, "ship programs-allowed"), said(&scene.words, "ship kept")], ["Allowed for server.", "Moonship runs server’s own Git hooks as Git does."]);

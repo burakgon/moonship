@@ -141,8 +141,9 @@ impl ProjectsPage {
                         all => {
                             line(form);
                             form.caption("Starts From");
-                            for (at, one) in (0..).zip(all) {
-                                self.start_row(form, section, at, one, &short(&visible(&one.name)), &one.name);
+                            let names: Vec<String> = all.iter().map(|one| visible(&one.name)).collect();
+                            for ((at, one), name) in (0..).zip(all).zip(&names) {
+                                self.start_row(form, section, at, one, &short(name, names.iter().map(String::as_str)), &one.name);
                             }
                         }
                     }
@@ -602,8 +603,10 @@ impl ProjectsPage {
             out.push((ADD_REPOSITORY.to_owned(), "add-repository"));
         }
         if about.is_some_and(|about| !about.missing && about.remote.is_empty() && about.gh) && listed.is_some_and(|listed| listed.git) {
-            let own = listed.filter(|listed| listed.several()).and_then(|listed| listed.repositories.iter().find(|one| one.folder == listed.root));
-            out.push((own.map_or_else(|| "Publish to GitHub…".to_owned(), |own| format!("Publish {} to GitHub…", short(&own.name))), "publish"));
+            let several = listed.filter(|listed| listed.several());
+            let own = several.and_then(|listed| Some((listed, listed.repositories.iter().find(|one| one.folder == listed.root)?)));
+            let named = |(listed, own): (&Listed, &Its)| format!("Publish {} to GitHub…", short(&own.name, listed.repositories.iter().map(|one| &*one.name)));
+            out.push((own.map_or_else(|| "Publish to GitHub…".to_owned(), named), "publish"));
         }
         // Where its computer keeps them (0.31).
         if let Some(told) = section.told.get(root) {

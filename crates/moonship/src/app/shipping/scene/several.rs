@@ -9,6 +9,11 @@ use std::time::Instant;
 
 /// How many signs of a name a button shows.
 const NAME: usize = 18;
+/// And of them before the sign of the cut, which is in the middle.
+const MIDDLE: usize = (NAME - 1).div_ceil(2);
+/// How many signs stand there of what sets a name apart from one that would
+/// read the same, and how many there are at least behind the cut.
+const APART: usize = 3;
 /// Where a repository's name begins: over the letters of its files.
 const LEFT: f64 = SIDE + 2. + 16. + 7.;
 /// How high the part over the list is at least: a branch, a pull request,
@@ -22,8 +27,9 @@ const CALM: f64 = 20.;
 /// What the part over the list says otherwise where there are several.
 #[derive(Default)]
 pub struct Among {
-    /// The chosen one's name.
+    /// The chosen one's name, whole and as a button says it.
     pub name: String,
+    pub short: String,
     /// The room its message takes beside its own, and what stands in that
     /// where it has none to write.
     pub spare: i32,
@@ -36,14 +42,46 @@ pub struct Among {
     pub said: Option<String>,
 }
 
-/// A name as a button says it: a long one is cut in its middle.
-pub fn short(name: &str) -> String {
+/// A name as a button says it, beside the names of the `others` of its
+/// project: a long one is cut in its middle, or, where another would read the
+/// same, behind what sets the two apart: "customer-not…rvice" and
+/// "customer-pay…rvice".
+pub fn short<'a>(name: &str, others: impl IntoIterator<Item = &'a str>) -> String {
     let signs: Vec<&str> = vt::graphemes(name).collect();
     if signs.len() <= NAME {
         return name.to_owned();
     }
-    let head = (NAME - 1).div_ceil(2);
-    format!("{}…{}", signs[..head].concat(), signs[signs.len() - (NAME - 1 - head)..].concat())
+    let others: Vec<Vec<&str>> = others.into_iter().filter(|other| *other != name).map(|other| vt::graphemes(other).collect()).collect();
+    let mut head = MIDDLE;
+    loop {
+        let tail = (NAME - 1).saturating_sub(head).max(APART);
+        let cut = |signs: &[&str]| match signs.len() > head + 1 + tail {
+            true => format!("{}…{}", signs[..head].concat(), signs[signs.len() - tail..].concat()),
+            false => signs.concat(),
+        };
+        let shown = cut(&signs);
+        let same = |other: &&Vec<&str>| cut(other) == shown;
+        match others.iter().filter(same).map(|other| other.iter().zip(&signs).take_while(|(theirs, own)| theirs == own).count()).max() {
+            Some(alike) => head = alike + APART,
+            None => return shown,
+        }
+    }
+}
+
+/// A name that is cut already in `room` points. What stands before a cut that
+/// is behind the middle sets it apart from another: that stays the longest.
+fn within(name: &str, room: f64) -> Cow<'_, str> {
+    let told = apart(name).filter(|told| wide(Style::Heading, name) > room && wide(Style::Heading, told) <= room);
+    let Some(told) = told else { return cut(Style::Heading, name, room) };
+    let tail = &name[told.len()..];
+    let shorter = tail.char_indices().skip(1).map(|(at, _)| format!("{told}{}", &tail[at..])).find(|shorter| wide(Style::Heading, shorter) <= room);
+    Cow::Owned(shorter.unwrap_or_else(|| told.to_owned()))
+}
+
+/// What stands before such a cut, with its sign.
+fn apart(name: &str) -> Option<&str> {
+    let at = name.find('…').filter(|&at| vt::graphemes(&name[..at]).count() > MIDDLE)?;
+    Some(&name[..at + '…'.len_utf8()])
 }
 
 /// A step or a question with the repository it is for: "Commit 3 Files in
@@ -56,8 +94,8 @@ pub fn in_name(words: &str, name: &str) -> String {
 }
 
 /// What the button says for a step, in `room` points. The name stays in it
-/// before anything else: where both have no room, the step is said in fewer
-/// words, and a long name is cut in its middle.
+/// before anything else, as its `name` is cut already: where both have no
+/// room, the step is said in fewer words, and then the name is cut more.
 pub fn step(label: &str, step: Option<Step>, name: &str, room: f64) -> String {
     let named = |label: &str, name: &str| match step {
         // It takes the folders of all of them with it.
@@ -65,7 +103,6 @@ pub fn step(label: &str, step: Option<Step>, name: &str, room: f64) -> String {
         Some(Step::Publish) => format!("Publish {name} to GitHub…"),
         _ => in_name(label, name),
     };
-    let name = short(name);
     let fits = |words: &str| wide(Style::Heading, words) <= room;
     let fewer = match step {
         Some(Step::Replace) => "Replace Remote Branch…",
@@ -75,19 +112,19 @@ pub fn step(label: &str, step: Option<Step>, name: &str, room: f64) -> String {
         _ => label,
     };
     // As much of the name as says which one it is.
-    let least = wide(Style::Heading, &name).min(64.);
+    let least = apart(name).map_or_else(|| wide(Style::Heading, name).min(64.), |told| wide(Style::Heading, told));
     for label in [label, fewer] {
-        let whole = named(label, &name);
+        let whole = named(label, name);
         let left = room - wide(Style::Heading, &named(label, ""));
         if fits(&whole) || step == Some(Step::Delete) {
             return whole;
         }
         if left >= least {
-            return named(label, &cut(Style::Heading, &name, left));
+            return named(label, &within(name, left));
         }
     }
     let left = room - wide(Style::Heading, &named(fewer, ""));
-    named(fewer, &cut(Style::Heading, &name, left.max(24.)))
+    named(fewer, &within(name, left.max(24.)))
 }
 
 /// The tick of a file that the next press on the button does not take.
@@ -266,10 +303,11 @@ impl Shipping {
 
     /// The part over the list says this of the one at `at`.
     fn among(&self, several: &Several, at: usize, spare: i32, quiet: bool) -> Among {
-        let name = visible(&several.ones[at].of.name);
+        let of = &several.ones[at].of;
+        let (name, short) = (visible(&of.name), of.short.clone());
         let calm = if quiet { "No changes since the last commit.".to_owned() } else { format!("No changes in {name}.") };
         let busy = several.at_it().map(|(push, _)| if push { Doing::Push.says() } else { Doing::Commit.says() });
-        Among { name, spare, calm, told: false, busy, said: several.said.clone() }
+        Among { name, short, spare, calm, told: false, busy, said: several.said.clone() }
     }
 
     /// Draws what stands over the list, with the one at `at` as the chosen
@@ -511,7 +549,7 @@ impl Shipping {
                 let count = own.map_or_else(|| work.commits_shown().len(), |own| own.list.len() + work.paged.len());
                 let buttons: &[(&str, Action)] = if own.is_some() { &[("Open Diff", Action::Own)] } else { &[] };
                 // The name is the part that has to stay.
-                let name = d.name().map(short).unwrap_or_default();
+                let name = d.short().unwrap_or_default();
                 let links = if own.is_some() { wide(Style::Message, "Open Diff") + 14. } else { 0. };
                 let room = f64::from(rect.width) / d.p.scale - 2. * SIDE - 2. - links - 6. - wide(Style::Note, &count.to_string());
                 let named = in_name(&title, &name);
@@ -646,7 +684,7 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
             + if fit.lines { lines_wide } else { 0. }
             + if fit.waits || held_up { waits_wide } else { 0. }
     };
-    let (number, cut_name) = (brief.files.to_string(), short(&full));
+    let (number, cut_name) = (brief.files.to_string(), head.one.of.short.clone());
     let what = if !there || !changed && !problem.is_empty() { problem.to_owned() } else if changed { if brief.files > 0 { files } else { String::new() } } else if head.brief.is_some() && !head.told { "No changes".into() } else { String::new() };
     let fewer = if changed && brief.files > 0 { number } else { String::new() };
     let fits = |name: &str, files: &str, branch: bool, lines: bool, waits: bool| Fit { name: name.to_owned(), files: files.to_owned(), branch: branch && other, lines, waits };
@@ -748,9 +786,34 @@ mod tests {
         assert_eq!(of("Publish to GitHub…", Some(Step::Publish), "web", 400.), "Publish web to GitHub…");
         // It takes the folders of all of them.
         assert_eq!(of("Delete Workspace…", Some(Step::Delete), "web", 400.), "Delete Workspace…");
-        let long = "a-name-that-goes-on-for-long";
+        let long = &short("a-name-that-goes-on-for-long", []);
         assert_eq!(of("Push Branch", Some(Step::Push), long, 400.), "Push Branch in a-name-th…for-long");
         let narrow = of("Commit 120 Files", Some(Step::Commit), long, 170.);
         assert!(narrow.starts_with("Commit in a") && narrow.contains('…') && !narrow.contains("120"), "{narrow}");
+    }
+
+    /// Two that would read the same are cut behind what sets them apart, and
+    /// a button with less room takes away the end first, then its words.
+    #[test]
+    fn long_names_that_are_alike_are_told_apart_where_they_are_cut() {
+        let all = |names: &[&str]| names.iter().map(|name| short(name, names.iter().copied())).collect::<Vec<_>>();
+        let two = ["customer-notifications-service", "customer-payments-service"];
+        assert_eq!(all(&two), ["customer-not…rvice", "customer-pay…rvice"]);
+        // With nothing beside it, or what is told apart already, in the middle.
+        assert_eq!(all(&[two[0], "server", "customer-notifications-gateway"]), ["customer-…-service", "server", "customer-…-gateway"]);
+        assert_eq!(all(&[two[0], "server", two[1], "customer-payouts-service"]), ["customer-not…rvice", "server", "customer-paymen…ice", "customer-payout…ice"]);
+        assert_eq!(all(&["müşteri-bildirimleri-servisi", "müşteri-bildirim-kuyruğu-servisi"]), ["müşteri-bildirimler…isi", "müşteri-bildirim-ku…isi"]);
+        assert_eq!(all(&["the-front-end-of-the-shop-one-service", "the-front-end-of-the-shop-two-service"]), ["the-front-end-of-the-shop-one…ice", "the-front-end-of-the-shop-two…ice"]);
+        // One is the beginning of the other.
+        assert_eq!(all(&["customer-service-of-service", "customer-service"]), ["customer-…-service", "customer-service"]);
+
+        let names = all(&two);
+        let on = |label: &str, room: f64| names.iter().map(|name| step(label, Some(Step::Commit), name, room)).collect::<Vec<_>>();
+        assert_eq!(on("Commit 1 File", 400.)[0], "Commit 1 File in customer-not…rvice");
+        for room in (200..400).map(f64::from) {
+            let both = on("Commit 1200 Files", room);
+            assert!(both[0].contains("customer-not…") && both[1].contains("customer-pay…"), "{room}: {both:?}");
+            assert!(both.iter().all(|words| wide(Style::Heading, words) <= room), "{room}: {both:?}");
+        }
     }
 }

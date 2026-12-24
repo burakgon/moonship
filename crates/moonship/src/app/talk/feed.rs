@@ -992,7 +992,7 @@ impl<'a> Builder<'a> {
         if open && let Some((ran, _)) = &ran {
             let steps = inside.iter().filter(|i| i.kind == "step");
             let pictures = if ran.num("pictures").is_some_and(|n| n > 0.) { steps.flat_map(|step| pictures(step)).collect() } else { Vec::new() };
-            let of = ran::Of { turn: &turn.id, access: turn.j.str("access"), pictures, here: self.cache.thumbs, answer: &|told| self.answer_of(told) };
+            let of = ran::Of { turn: &turn.id, access: turn.j.str("access"), pictures, here: self.cache.thumbs, answer: &|told| self.answer_of(told), named: &|name| several::called(&turn.j, name) };
             let (lines, height) = ran::lines(ran, &of, self.width, self.now);
             if !lines.is_empty() {
                 self.y += 9.;

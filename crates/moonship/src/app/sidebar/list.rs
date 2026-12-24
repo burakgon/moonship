@@ -2754,7 +2754,9 @@ mod tests {
     fn the_setup_of_a_repository_with_a_long_name_leaves_room_for_what_runs() {
         let mut bar = listing(&[("web", "/code/web", "main", "", &[1])]);
         bar.projects.workspaces = crate::app::projects::told::rows("beside");
-        bar.projects.workspaces[0].repositories[1].name = "customer-notifications-service".into();
+        let all = &mut bar.projects.workspaces[0].repositories;
+        all[1].name = "customer-notifications-service".into();
+        crate::app::projects::Repository::cut_names(all);
         bar.projects.workspaces[0].terminals = vec![1];
         bar.projects.index();
         for (said, line) in [

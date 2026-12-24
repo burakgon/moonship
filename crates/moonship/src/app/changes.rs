@@ -183,9 +183,10 @@ pub struct Told {
 /// what is not committed there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Beside {
-    /// Its id and its name.
+    /// Its id and its name, whole and as a button says it.
     pub of: String,
     pub name: String,
+    pub short: String,
     /// How many files changed there, where that is known.
     pub files: Option<usize>,
     pub shown: Option<Shown>,
@@ -298,9 +299,11 @@ pub struct Home {
     pub terminal: u32,
     pub workspace: String,
     /// The one of its repositories that is shown, by its id: with one
-    /// repository the workspace's. And its name, where there are several.
+    /// repository the workspace's. And its name, whole and as a tab says it,
+    /// where there are several.
     pub of: String,
     pub name: Option<String>,
+    pub short: String,
     pub folder: String,
     pub call: Call,
 }
@@ -310,7 +313,7 @@ impl Home {
     pub fn of(bar: &Bar, terminal: u32, older: bool) -> Option<Home> {
         let ws = bar.workspace_of(terminal)?;
         let call = Call::workspace(&ws.id).filter(|_| !older).unwrap_or_else(|| Call::list(terminal, bar.works_in(terminal).unwrap_or_default()));
-        Some(Home { terminal, workspace: ws.id.clone(), of: ws.id.clone(), name: None, folder: ws.folder.clone(), call })
+        Some(Home { terminal, workspace: ws.id.clone(), of: ws.id.clone(), name: None, short: String::new(), folder: ws.folder.clone(), call })
     }
 
     /// The workspace in front, by a Terminal in it where one is open.
@@ -319,13 +322,13 @@ impl Home {
             return Home::of(bar, terminal, older);
         }
         let ws = bar.workspace_in_front()?;
-        Some(Home { terminal: 0, workspace: ws.id.clone(), of: ws.id.clone(), name: None, folder: ws.folder.clone(), call: Call::workspace(&ws.id)? })
+        Some(Home { terminal: 0, workspace: ws.id.clone(), of: ws.id.clone(), name: None, short: String::new(), folder: ws.folder.clone(), call: Call::workspace(&ws.id)? })
     }
 
     /// The same for one of the workspace's repositories, by its id.
     pub fn of_repository(self, ws: &Workspace, id: &str) -> Home {
         match (ws.repository(id), Call::workspace(id)) {
-            (Some(one), Some(call)) => Home { of: one.id.clone(), name: ws.name_of(id).map(visible), folder: one.folder.clone(), call, ..self },
+            (Some(one), Some(call)) => Home { of: one.id.clone(), name: ws.name_of(id).map(visible), short: one.short.clone(), folder: one.folder.clone(), call, ..self },
             _ => self,
         }
     }
@@ -1581,7 +1584,7 @@ impl Changes {
     /// workspace has several.
     fn named(&self, what: String) -> String {
         match &self.home.name {
-            Some(name) => format!("{} · {what}", super::shipping::short(name)),
+            Some(_) => format!("{} · {what}", self.home.short),
             None => what,
         }
     }

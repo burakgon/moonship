@@ -6,7 +6,7 @@
 use super::options::Lists;
 use super::place::{Starts, grouped};
 use super::*;
-use crate::app::{page::names, projects::GONE};
+use crate::app::{page::names, projects::GONE, shipping::short};
 
 /// A repository of a project, as the list tells it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -91,6 +91,8 @@ impl Told {
 /// A repository as the page has it.
 pub(super) struct One {
     pub of: Each,
+    /// Its name as a row or a button says it.
+    pub short: String,
     /// The project's own, in which its agents start.
     pub own: bool,
     pub ticked: bool,
@@ -270,11 +272,6 @@ impl One {
         Takes { id: self.of.id.clone(), asks: self.of.asks.clone(), name: self.of.name.clone(), place: self.place.clone() }
     }
 
-    /// Its name as a row or a button says it.
-    pub fn shown(&self) -> String {
-        crate::app::shipping::short(&self.name())
-    }
-
     /// The branch whose files it starts with: of a commit the one that is
     /// checked out, as nearly all of them are.
     fn base(&self) -> Option<&Base> {
@@ -324,10 +321,15 @@ impl Several {
                 at: point.at,
                 place: takes.map_or(if here && of.there { Place::Here } else { Place::Fresh }, |one| one.place.clone()),
                 lists: if n == first { Lists::with(project.bases.clone()) } else { Lists::default() },
+                short: String::new(),
                 of,
             }
         });
         let mut several = Self { ones: ones.collect(), loose: told.loose, large: told.large, by_hand: kept.by_hand, open: None };
+        let names: Vec<String> = several.ones.iter().map(One::name).collect();
+        for (one, name) in several.ones.iter_mut().zip(&names) {
+            one.short = short(name, names.iter().map(String::as_str));
+        }
         // The project's own takes part always, and somewhere it has to be.
         if let Some(own) = several.ones.iter_mut().find(|one| one.own && one.why.is_none()) {
             own.ticked = true;
@@ -363,7 +365,7 @@ impl Several {
     /// What the list of all one can start from says while nothing is typed
     /// in it. It stands over the names, so it says whose they are.
     pub fn searches(&self) -> Option<String> {
-        self.ones.get(self.open?).map(|one| format!("Search branches, pull requests, commits in {}", one.shown()))
+        self.ones.get(self.open?).map(|one| format!("Search branches, pull requests, commits in {}", one.short))
     }
 
     /// Those that are ticked.

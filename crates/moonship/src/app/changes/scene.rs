@@ -733,7 +733,7 @@ impl Changes {
     fn next_link(&self, c: &mut Canvas<'_>, row: Rect) {
         let Some(one) = self.onward() else { return };
         let files = one.files.unwrap_or_default();
-        let words = &format!("Next: {}, {files} file{}", crate::app::shipping::short(&one.name), if files == 1 { "" } else { "s" });
+        let words = &format!("Next: {}, {files} file{}", one.short, if files == 1 { "" } else { "s" });
         let (width, height) = (c.wide(Style::Note, words) + c.px(16.), c.px(22.).min(row.height));
         let link = Rect { x: row.x + (row.width - width) / 2, y: row.y + (row.height - height) / 2, width, height };
         if c.hover == Some(Action::Next) {

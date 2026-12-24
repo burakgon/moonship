@@ -578,7 +578,9 @@ impl Viewer {
                 ("", "") => self.repository_at(bar.works_in(terminal).unwrap_or(&ws.folder)),
                 (id, folder) => ws.repositories.iter().find(|one| one.id == id || one.folder == folder)?.id.clone(),
             };
-            Some(Beside { name: ws.name_of(&of).unwrap_or_default().to_owned(), of, files: part.files.map(|files| files as usize), shown, called: name.to_owned() })
+            let of_several = ws.repository(&of).filter(|_| ws.several());
+            let (own, short) = of_several.map(|one| (one.name.clone(), one.short.clone())).unwrap_or_default();
+            Some(Beside { of, name: own, short, files: part.files.map(|files| files as usize), shown, called: name.to_owned() })
         };
         parts.iter().filter_map(one).collect()
     }

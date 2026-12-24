@@ -193,6 +193,12 @@ impl Both {
         line.split(' ').nth(1).unwrap().to_owned()
     }
 
+    /// Another repository than the first is chosen, by itself or by a press.
+    #[track_caller]
+    fn is_chosen(&mut self, name: &str) {
+        until(|| panel_of(&mut self.app).iter().any(|line| line.starts_with("repository ") && line.contains(&format!(" {name}, chosen"))));
+    }
+
     /// What is written for a commit in the chosen one.
     fn message(&mut self) -> String {
         panel_of(&mut self.app).into_iter().find(|line| line.starts_with("message ")).unwrap_or_default()
@@ -1724,6 +1730,33 @@ fn the_pull_request_of_the_one_repository_in_a_folder_has_one_page_and_work_goes
     app.click("pulls start-go");
     until(|| app.row("local.Review:_Sign_in_once").is_some_and(|row| row.front));
     assert_eq!(made_from(&host, &web), git_in(&web, &host.0, &["rev-parse", "topic"]));
+}
+
+/// Two repositories whose names are cut say which is which wherever they
+/// stand: on the button and over the commits.
+#[test]
+fn two_long_names_that_are_alike_are_told_apart_in_changes() {
+    const NAMES: [(&str, &str); 2] = [("customer-notifications-service", "customer-not…"), ("customer-payments-service", "customer-pay…")];
+    let mut both = Both::with(|host, web, _| {
+        for (name, _) in NAMES {
+            let folder = repository(host, name);
+            git_in(&folder, &host.0, &["switch", "-q", "-c", "topic"]);
+            std::fs::write(folder.join("README.md"), "two\n").unwrap();
+            git_in(&folder, &host.0, &["add", "README.md"]);
+            host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", folder.to_str().unwrap()]);
+        }
+    });
+    let mut said = Vec::new();
+    for (at, (name, cut)) in (2..).zip(NAMES) {
+        see(&mut both.app, &format!("\nship-repository {at} "));
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        both.app.click(&format!("ship-repository {at}"));
+        both.is_chosen(name);
+        until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("next Commit") && line.contains(cut)));
+        until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("group Commits") && line.contains(cut)));
+        said.push(panel_of(&mut both.app).into_iter().filter(|line| line.starts_with("next ") || line.starts_with("group ")).collect::<Vec<_>>());
+    }
+    assert!(said[0].iter().zip(&said[1]).all(|(one, other)| one != other), "{said:#?}");
 }
 
 /// What the diff in front is of: its repository, and what of that.

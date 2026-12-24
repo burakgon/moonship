@@ -169,8 +169,8 @@ impl Viewer {
                 let page = self.pull_page.iter().chain(&self.pull_pages).find(|page| page.id == tab.of && page.connection.same(&self.connection));
                 let called = || {
                     let row = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&tab.workspace));
-                    let of = row.and_then(|ws| ws.name_of(&tab.of)).map(|of| crate::app::shipping::short(&crate::app::text_field::visible(of)));
-                    if tab.number == 0 { "Pull request".to_owned() } else { crate::app::pull_marks::called(of.as_deref(), tab.number) }
+                    let of = row.filter(|ws| ws.several()).and_then(|ws| ws.repository(&tab.of)).map(|of| &*of.short);
+                    if tab.number == 0 { "Pull request".to_owned() } else { crate::app::pull_marks::called(of, tab.number) }
                 };
                 let name = page.map_or_else(called, PullPage::tab_name);
                 Document { key: tab.tab, review: false, pull: true, path: name, edited: false, active: in_front, split: tab.split }

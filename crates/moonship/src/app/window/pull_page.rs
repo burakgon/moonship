@@ -129,8 +129,9 @@ impl Viewer {
         };
         page.repository = ws.repository(&page.id).cloned();
         let branch = page.repository.as_ref().map(|of| of.branch.as_str()).unwrap_or_default();
-        let others = bar.pulls_of(ws).filter(|(id, _, mark)| *id != page.id && matches!(mark.state.as_str(), "open" | "draft") && ws.repository(id).is_some_and(|of| of.branch == branch));
-        page.beside = others.map(|(id, name, mark)| Beside { id: id.to_owned(), name: name.unwrap_or_default().to_owned(), number: mark.number, url: mark.url.clone() }).collect();
+        let others = bar.pulls_of(ws).filter(|(id, _, mark)| *id != page.id && matches!(mark.state.as_str(), "open" | "draft"));
+        let others = others.filter_map(|(id, _, mark)| Some((ws.repository(id).filter(|of| of.branch == branch)?, mark)));
+        page.beside = others.map(|(of, mark)| Beside { id: of.id.clone(), name: of.name.clone(), short: of.short.clone(), number: mark.number, url: mark.url.clone() }).collect();
     }
 
     pub(super) fn tell_page_its_agent(&mut self) {

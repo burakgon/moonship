@@ -63,7 +63,7 @@ impl Rows {
         // The selects stand in one column at the end, as wide as the widest
         // needs, but for the room the names need.
         let wide = |words: &str| (Style::Quiet.wide(words) * scale).ceil() as i32 + 1;
-        let names = several.ones.iter().filter(|one| one.ticked).map(|one| wide(&one.shown())).max().unwrap_or(0);
+        let names = several.ones.iter().filter(|one| one.ticked).map(|one| wide(&one.short)).max().unwrap_or(0);
         let left = (at.width - after - px(AFTER_NAME)).max(0);
         let select = several.taking().map(|one| the::select_wide(&one.select_says(), scale)).max().unwrap_or(0);
         let select = select.min(left - names.min(px(NAME)).min(left / 2)).max(0);
@@ -154,7 +154,7 @@ impl NewWorkspace {
             let tick = state(Part::Tick(n));
             the::check(p, row.square, one.ticked, tick.off(several.stays(n).is_some()), theme);
             let ink = if one.ticked { c.label } else { c.secondary };
-            let name = cut(Style::Quiet, &one.shown(), row.name.width, p.scale);
+            let name = cut(Style::Quiet, &one.short, row.name.width, p.scale);
             p.text(Rect { width: row.name.width + 1, ..row.name }, &name, Style::Quiet, Align::Start, ink);
             if let Some(from) = row.from {
                 let part = Part::FromOf(n);

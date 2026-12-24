@@ -8,7 +8,7 @@
 
 use super::feed::{self, Act, Body, Chip, Picture, took};
 use super::text::{self, Ink};
-use crate::app::{card::{Paint, tint}, glyphs::Style, icons::Icon, renderer::Align, shipping::short, sidebar::Rect, text_field::visible, theme::Theme};
+use crate::app::{card::{Paint, tint}, glyphs::Style, icons::Icon, renderer::Align, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
 use crate::chat::ran::{self, count, many};
 
@@ -179,6 +179,8 @@ pub struct Of<'a> {
     pub here: bool,
     /// An answer in the words its card has in the conversation.
     pub answer: &'a dyn Fn(&J) -> Answer,
+    /// The name of a repository of the project as a line says it.
+    pub named: &'a dyn Fn(&str) -> String,
 }
 
 /// "Passed on the 3rd run."
@@ -195,10 +197,10 @@ fn nth(n: u64) -> String {
 
 /// The repository a run was in, where its project has several: its name, and
 /// the command without the `cd` that leads there.
-fn place(run: &J) -> Option<(String, &str)> {
+fn place<'a>(run: &'a J, of: &Of<'_>) -> Option<(String, &'a str)> {
     let at = run.get("at")?;
     let name = at.str("name").filter(|name| !name.is_empty())?;
-    Some((short(&visible(name)), at.str("what").filter(|what| !what.is_empty())?))
+    Some(((of.named)(name), at.str("what").filter(|what| !what.is_empty())?))
 }
 
 /// How a run ended: its sign and its words.
@@ -315,7 +317,7 @@ pub fn lines(ran: &J, of: &Of<'_>, width: f64, now: f64) -> (Vec<Line>, f64) {
         if let Some(ms) = run.num("ms").filter(|ms| *ms >= 1000. && matches!(run.str("how"), Some("passed" | "failed" | "none"))) {
             words = format!("{words} · {}", took(ms));
         }
-        let place = place(run);
+        let place = place(run, of);
         let what = place.as_ref().map_or_else(|| run.str("what").unwrap_or_default(), |(_, what)| what);
         let mut said = vec![(text::as_is(what).replace('\n', " "), Style::Mono, Ink::Label)];
         let mut more = more_of(run);
@@ -494,6 +496,10 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, lines: &[Line], hovered:
 mod tests {
     use super::*;
 
+    fn cut(name: &str) -> String {
+        crate::app::shipping::short(name, [])
+    }
+
     fn told(text: &str) -> J {
         J::parse(text).unwrap()
     }
@@ -600,7 +606,7 @@ mod tests {
     /// What Ran of a turn `t`, in words, a line each.
     fn opened(ran: &str, access: Option<&str>, here: bool, width: f64, now: f64) -> Vec<String> {
         let answer = |told: &J| Answer { said: "Allowed".into(), code: told.str("what").unwrap_or_default().into(), by: "you, here".into(), yes: true };
-        let (lines, height) = lines(&told(ran), &Of { turn: "t", access, pictures: vec![], here, answer: &answer }, width, now);
+        let (lines, height) = lines(&told(ran), &Of { turn: "t", access, pictures: vec![], here, answer: &answer, named: &cut }, width, now);
         assert!(lines.windows(2).all(|two| two[0].y + two[0].height == two[1].y) && lines.last().is_none_or(|last| last.y + last.height + PAD == height), "{lines:?}");
         lines.iter().map(|line| line.told(now)).collect()
     }
@@ -664,19 +670,19 @@ mod tests {
         for name in ["web", "server", "documentation-and-handbook"] {
             let ran = told(&format!(r#"{{"line":"passed","about":"tests","runs":[{{"step":"s","kind":"tests","what":"cargo test --workspace","how":"passed","passed":418,"stale":true,"at":{{"id":"1","name":"{name}","what":"cargo test --workspace"}}}}]}}"#));
             for room in (180..900).step_by(7).map(f64::from) {
-                let (lines, _) = lines(&ran, &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer }, room, 0.);
+                let (lines, _) = lines(&ran, &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer, named: &cut }, room, 0.);
                 let line = &lines[0];
                 let left = room - FROM - END - if line.below { 0. } else { text::wide(Style::Figure, &line.ended) + BETWEEN };
                 let under = line.under.join(" ");
                 match &line.words[..] {
                     [_, (place, ..)] => {
-                        assert_eq!((place.clone(), under.as_str()), (format!("in {}", short(name)), "Files changed after this."));
+                        assert_eq!((place.clone(), under.as_str()), (format!("in {}", cut(name)), "Files changed after this."));
                         assert!(left >= LEAST.min(text::wide(Style::Mono, "cargo test --workspace")) + APART + text::wide(Style::Message, place), "{name} {room}: {line:?}");
                     }
                     [_] => {
                         // A name that is wider than the column goes on below.
-                        assert_eq!(under.replace(' ', ""), format!("In{}.Fileschangedafterthis.", short(name)));
-                        assert!(room - FROM - END < LEAST + APART + text::wide(Style::Message, &format!("in {}", short(name))), "{name} {room}: {line:?}");
+                        assert_eq!(under.replace(' ', ""), format!("In{}.Fileschangedafterthis.", cut(name)));
+                        assert!(room - FROM - END < LEAST + APART + text::wide(Style::Message, &format!("in {}", cut(name))), "{name} {room}: {line:?}");
                     }
                     _ => panic!("{line:?}"),
                 }
@@ -691,7 +697,7 @@ mod tests {
         let of = |runs: usize, more: &str| format!(r#"{{"line":"passed","about":"tests","runs":[{}],"others":2{more},"answers":[{}]}}"#, (0..runs).map(run).collect::<Vec<_>>().join(","), (0..7).map(answer).collect::<Vec<_>>().join(","));
         let shape = |ran: &str| {
             let answer = |_: &J| Answer { said: "Allowed".into(), code: "x".into(), by: String::new(), yes: true };
-            lines(&told(ran), &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer }, 700., 0.).0
+            lines(&told(ran), &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer, named: &cut }, 700., 0.).0
         };
         let into = |step: &str| Some(Act::Into("t".into(), Some(step.into())));
         let eight = shape(&of(8, ""));
@@ -719,7 +725,7 @@ mod tests {
             assert_eq!((lines.len() == 1, height == 30.), (room >= wide, room >= wide), "{room}");
             let run = r#"{"line":"passed","about":"tests","runs":[{"step":"s","kind":"tests","what":"cargo test --workspace","how":"passed","passed":418,"skipped":3,"ms":148000,"stale":true}]}"#;
             let answer = |_: &J| unreachable!();
-            let (lines, _) = super::lines(&told(run), &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer }, room, 0.);
+            let (lines, _) = super::lines(&told(run), &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer, named: &cut }, room, 0.);
             let line = &lines[0];
             let ended = text::wide(Style::Figure, &line.ended);
             let left = room - FROM - END - if line.below { 0. } else { ended + BETWEEN };
@@ -734,7 +740,7 @@ mod tests {
     fn the_line_under_the_pointer_is_found_by_its_height() {
         let answer = |_: &J| unreachable!();
         let ran = told(r#"{"line":"passed","about":"tests","runs":[{"step":"a","what":"x","how":"passed","stale":true},{"step":"b","what":"y","how":"passed"}]}"#);
-        let (lines, height) = lines(&ran, &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer }, 700., 0.);
+        let (lines, height) = lines(&ran, &Of { turn: "t", access: None, pictures: vec![], here: true, answer: &answer, named: &cut }, 700., 0.);
         assert_eq!([0., PAD, PAD + 46., PAD + 47., height - PAD - 1., height - 1.].map(|y| line_at(&lines, y)), [None, Some(0), Some(0), Some(1), Some(1), None]);
     }
 }

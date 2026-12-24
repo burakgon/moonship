@@ -3,7 +3,7 @@
 //! own and holds some. Of a project with one repository nothing is told, and
 //! the row alone stands for it, as it always did.
 use super::*;
-use crate::app::text_field::visible;
+use crate::app::{shipping::short, text_field::visible};
 
 /// What is said of a repository whose folder is not there any more, as its
 /// computer says it.
@@ -23,6 +23,9 @@ pub struct Repository {
     /// What a person reads: its folder's name, with the folder before it
     /// where two are alike.
     pub name: String,
+    /// The same as a row and a button say it: a long one is cut so that it
+    /// is told apart from the others.
+    pub short: String,
     /// The way to it from where an agent starts: "." is that folder.
     pub at: String,
     pub folder: String,
@@ -53,10 +56,20 @@ impl Repository {
         let one = |v: &Value| {
             let given = |key: &str| text(v, key).filter(|text| !text.is_empty());
             let missing = v.get("missing").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
-            let told = Self { id: given("id")?, name: given("name")?, at: given("at")?, folder: given("folder")?, source: given("source")?, branch: text(v, "branch")?, missing };
+            let told = Self { id: given("id")?, name: given("name")?, short: String::new(), at: given("at")?, folder: given("folder")?, source: given("source")?, branch: text(v, "branch")?, missing };
             ids.insert(told.id.clone()).then_some(told)
         };
-        array(row, "repositories").unwrap_or_default().iter().take(MOST).map(one).collect::<Option<_>>().unwrap_or_default()
+        let mut all: Vec<Self> = array(row, "repositories").unwrap_or_default().iter().take(MOST).map(one).collect::<Option<_>>().unwrap_or_default();
+        Self::cut_names(&mut all);
+        all
+    }
+
+    /// The short names of those of a row.
+    pub fn cut_names(all: &mut [Self]) {
+        let names: Vec<String> = all.iter().map(|one| visible(&one.name)).collect();
+        for (one, name) in all.iter_mut().zip(&names) {
+            one.short = short(name, names.iter().map(String::as_str));
+        }
     }
 }
 
@@ -153,9 +166,9 @@ impl Workspace {
     pub fn in_a_row(&self, said: &str) -> String {
         let cut = |head: &str| {
             let rest = said.strip_prefix(head)?;
-            let named = |name: &&str| rest.strip_prefix(*name).is_some_and(|rest| rest.starts_with([':', ' ']));
-            let name = self.repositories.iter().map(|one| one.name.as_str()).filter(named).max_by_key(|name| name.len())?;
-            Some(format!("{head}{}{}", crate::app::shipping::short(name), &rest[name.len()..]))
+            let named = |one: &&Repository| rest.strip_prefix(&*one.name).is_some_and(|rest| rest.starts_with([':', ' ']));
+            let one = self.repositories.iter().filter(named).max_by_key(|one| one.name.len())?;
+            Some(format!("{head}{}{}", one.short, &rest[one.name.len()..]))
         };
         ["Setting up ", "Setup of "].into_iter().find_map(cut).unwrap_or_else(|| said.to_owned())
     }
