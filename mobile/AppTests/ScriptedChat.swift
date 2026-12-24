@@ -641,3 +641,29 @@ import Testing
         UserDefaults.standard.removeObject(forKey: "questions-" + chat)
     }
 }
+
+extension UITextView {
+    /// Where something is drawn in the field, from its corner, in which
+    /// nothing is.
+    func drawn(_ place: SourceLocation = #_sourceLocation) throws -> CGRect {
+        let window = try #require(window, sourceLocation: place)
+        let box = convert(bounds, to: window)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: box, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let picture = try #require(image.cgImage, sourceLocation: place)
+        let width = picture.width
+        var grey = [UInt8](repeating: 0, count: width * picture.height)
+        let paper = try #require(
+            CGContext(
+                data: &grey, width: width, height: picture.height, bitsPerComponent: 8, bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+            sourceLocation: place)
+        paper.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: picture.height))
+        let ink = grey.indices.filter { abs(Int(grey[$0]) - Int(grey[0])) > 40 }
+        try #require(!ink.isEmpty, "Nothing is drawn in \(box)", sourceLocation: place)
+        return ink.reduce(.null) { $0.union(CGRect(x: $1 % width, y: $1 / width, width: 1, height: 1)) }
+    }
+}

@@ -2462,36 +2462,13 @@ import Testing
             for inner in view.subviews { if let found = field(in: inner) { return found } }
             return nil
         }
-        /// The lowest and the highest point of what is drawn in the field, from its top.
-        func drawn() throws -> ClosedRange<CGFloat> {
-            let field = try #require(field(in: window))
-            let box = field.convert(field.bounds, to: window)
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            let image = UIGraphicsImageRenderer(bounds: box, format: format).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            let picture = try #require(image.cgImage)
-            let (width, height) = (picture.width, picture.height)
-            var grey = [UInt8](repeating: 0, count: width * height)
-            let paper = try #require(
-                CGContext(
-                    data: &grey, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-            paper.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
-            let rows = (0..<height).filter { y in
-                let row = grey[(y * width)..<((y + 1) * width)]
-                return Int(row.max() ?? 0) - Int(row.min() ?? 0) > 40
-            }
-            let first = try #require(rows.first, "Nothing is asked in \(box)")
-            return CGFloat(first)...CGFloat((rows.last ?? first) + 1)
-        }
         try await Task.sleep(for: .milliseconds(600))
-        _ = try drawn()
+        _ = try #require(field(in: window)).drawn()
         window.frame = CGRect(x: 0, y: 0, width: 800, height: 400)
         try await Task.sleep(for: .milliseconds(600))
-        let (words, line) = (try drawn(), try #require(field(in: window)).bounds.height)
-        #expect(abs((words.lowerBound + words.upperBound) / 2 - line / 2) < 5, "\(words) of \(line)")
+        let turned = try #require(field(in: window))
+        let words = try turned.drawn()
+        #expect(abs(words.midY - turned.bounds.height / 2) < 5, "\(words) in \(turned.bounds)")
     }
 
     // MARK: Words

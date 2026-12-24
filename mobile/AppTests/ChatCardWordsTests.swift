@@ -73,6 +73,22 @@ import Testing
 
     // MARK: Written under it
 
+    @Test func whatTheFieldAsksForStandsInItsLineAfterATurn() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question())
+        let window = try #require(talk.field?.window)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 700)
+        try await Task.sleep(for: .milliseconds(600))
+        _ = try #require(talk.field).drawn()
+        window.frame = CGRect(x: 0, y: 0, width: 800, height: 400)
+        try await Task.sleep(for: .milliseconds(600))
+        let field = try #require(talk.field)
+        let words = try field.drawn()
+        #expect(abs(words.midY - field.bounds.height / 2) < 5, "\(words) in \(field.bounds)")
+    }
+
     @Test func whatIsWrittenUnderAQuestionIsItsAnswer() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }

@@ -1244,15 +1244,7 @@ private struct StartField: View {
                 ) {
                     question(now, asks: asks)
                 }
-                // Drawn here: the field's own stays where it stood in two
-                // lines once the page was narrow for a moment, as while a
-                // phone is turned: half a line too low, and cut.
-                .background(alignment: .leading) {
-                    if words.isEmpty {
-                        question(now, asks: asks).foregroundStyle(.placeholder).lineLimit(1).minimumScaleFactor(0.7)
-                            .accessibilityHidden(true)
-                    }
-                }
+                .asking(words.isEmpty ? question(now, asks: asks) : nil)
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)
