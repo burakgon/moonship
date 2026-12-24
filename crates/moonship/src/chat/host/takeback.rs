@@ -295,7 +295,7 @@ impl Host {
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         if value.flag("files") {
             let (ways, stay) = back.files(value.flag("all"))?;
-            let first = ways[0].place == back.ways[0].0;
+            let first = ways[0].place == back.ways[0].place;
             let check = self.no_other_agent(&ways);
             let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
             turns.back(key, ways, &format!("files as they were before going back to {id}"), check);
@@ -493,7 +493,7 @@ impl Host {
             (Pending::Cut(went), result) => return self.put_right(&went, &result),
             (_, Err(why)) => Err(why.into()),
             (Pending::Back { back, first, stay }, Ok(backs)) => {
-                let again: Vec<Way> = backs.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: None }).collect();
+                let again: Vec<Way> = backs.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: None, works: Vec::new() }).collect();
                 let files = Files { backs, stay, first };
                 if there {
                     return self.open_there(later.fd, &later.key, What::Back(back, Some(files)));
@@ -950,7 +950,7 @@ mod tests {
     fn an_agent_at_work_in_another_repository_that_is_taken_back_is_named_with_it() {
         let own = std::path::Path::new("/dev/web/src");
         let of = |name: &str| place(name, name, &std::path::Path::new("/dev").join(name));
-        let way = |place: Option<Place>| Way { place, to: String::new(), from: None };
+        let way = |place: Option<Place>| Way { place, to: String::new(), from: None, works: Vec::new() };
         let named = |ways: &[Way]| folders(own.to_str().unwrap(), ways).into_iter().map(|(at, name)| format!("{} {}", at.display(), name.as_deref().unwrap_or("-"))).collect::<Vec<_>>();
         // In a project with one, the conversation's own folder, as ever.
         assert_eq!(named(&[]), ["/dev/web/src -"]);

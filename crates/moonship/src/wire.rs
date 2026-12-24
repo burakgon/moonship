@@ -342,7 +342,9 @@ pub enum Request {
     /// NUMBER|all`, `unread NUMBER`, `rows`, and `seen TERMINAL` (0.40), of
     /// a window `seen TERMINAL alone` (0.41.1). Answered `Text`, JSON, or
     /// `Failed`; a Core before 0.29 does not read it and answers `Failed`, as
-    /// one before does to each of the later words.
+    /// one before does to each of the later words. `worked MILLISECONDS` asks
+    /// which agents worked in a Terminal since then, and where, for a chat
+    /// whose turn ends.
     List(Vec<String>),
     /// Speech heard with a Whisper model on the computer asked (0.30):
     /// `models`, `download ID`, `stop ID`, `delete ID`, `unload`, answered

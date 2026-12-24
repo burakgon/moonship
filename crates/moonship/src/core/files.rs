@@ -14,6 +14,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 /// folder's files makes the next look at them a quick one.
 const REST: Duration = Duration::from_secs(5 * 60);
 
+/// How many ends of work are remembered, the last ones.
+const ENDED: usize = 256;
+
 #[derive(Default)]
 pub(super) struct Files {
     /// None where no files are kept.
@@ -24,6 +27,11 @@ pub(super) struct Files {
     /// Whether every Terminal was looked at once: what is so by then began
     /// before, and nobody saw when.
     looked: bool,
+    /// When, in milliseconds since 1970.
+    since: f64,
+    /// Where each agent last worked and until when, in the order those ended:
+    /// it rests since, or its Terminal closed.
+    ended: Vec<AtWork>,
 }
 
 impl Files {
@@ -33,7 +41,7 @@ impl Files {
             let exe = exe.to_owned();
             std::thread::Builder::new().name("kept-files".into()).spawn(move || serve(&heard, || start(&exe))).ok().map(|_| tell)
         });
-        Files { tell, told: BTreeMap::new(), looked: false }
+        Files { tell, ..Files::default() }
     }
 
     /// What is to be told of Terminal `id`, whose agent works or not (`now`),
@@ -47,11 +55,15 @@ impl Files {
                 if same || !was.works && !now.works && !known(&now) {
                     return None;
                 }
+                let ended = (was.works && !(now.works && now.folder == was.folder)).then(|| was.clone());
                 if now.works || !known(&now) { self.told.insert(id, now.clone()) } else { self.told.remove(&id) };
+                if let Some(was) = ended {
+                    self.ends(was, at);
+                }
                 Some(now)
             }
             // Gone, or no agent any more.
-            (Some(_), None) => self.told.remove(&id).filter(|was| was.works).map(|was| AtWork { works: false, fresh: true, at, ..was }),
+            (Some(_), None) => self.told.remove(&id).filter(|was| was.works).map(|was| self.ends(was, at)),
             (None, Some(now)) if now.works || !self.looked => {
                 if now.works {
                     self.told.insert(id, now.clone());
@@ -60,6 +72,16 @@ impl Files {
             }
             (None, _) => None,
         }
+    }
+
+    /// Work that ended at `at`, as `was` tells it: remembered, the last there
+    /// was of a Terminal in a folder.
+    fn ends(&mut self, was: AtWork, at: f64) -> AtWork {
+        let ended = AtWork { works: false, fresh: true, at, ..was };
+        self.ended.retain(|other| (other.terminal, &other.folder) != (ended.terminal, &ended.folder));
+        self.ended.push(ended.clone());
+        self.ended.drain(..self.ended.len().saturating_sub(ENDED));
+        ended
     }
 }
 
@@ -72,6 +94,9 @@ impl Core {
         }
         let ids: BTreeSet<u32> = if self.files.looked && !self.layout_changed { self.changed.clone() } else { self.terminals.keys().chain(self.files.told.keys()).copied().collect() };
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64);
+        if !self.files.looked {
+            self.files.since = now;
+        }
         for id in ids {
             let is = self.at_work(id, now);
             if let Some(news) = self.files.news(id, is, now)
@@ -89,8 +114,9 @@ impl Core {
         let terminal = self.terminals.get(&id)?;
         let phase = phase(id, terminal, &self.layout)?;
         let was = self.files.told.get(&id).filter(|told| told.works);
+        let idle = |record: &vt::Record| record.starts || rests(record);
         // One that asks goes on once it is answered.
-        let works = phase == Phase::Works && !speaking(terminal.screen.records()).is_some_and(rests) || phase == Phase::Asks && (was.is_some() || !self.files.looked);
+        let works = phase == Phase::Works && !speaking(terminal.screen.records()).is_some_and(idle) || phase == Phase::Asks && (was.is_some() || !self.files.looked);
         if !works && self.files.looked && !self.files.told.contains_key(&id) {
             return None;
         }
@@ -99,6 +125,12 @@ impl Core {
         // the second of every one.
         let since = self.layout.since_of(id).map_or(0, |(_, second)| second);
         let at = if fresh || since == 0 { now } else { since as f64 * 1000.0 };
+        Some(self.where_it_works(id, terminal, at, works, fresh))
+    }
+
+    /// The agent in Terminal `id` that `works` since `at`, or does not, with
+    /// where that is.
+    fn where_it_works(&self, id: u32, terminal: &Terminal, at: f64, works: bool, fresh: bool) -> AtWork {
         // A chat keeps its own files, and a Helper's are of the turn it is
         // asked in.
         let theirs = self.layout.consultations.latest(id).is_some() || self.layout.chats().iter().any(|(chat, _)| *chat == id);
@@ -113,7 +145,33 @@ impl Core {
         };
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
         let of = std::iter::successors(self.layout.opener(id), |&opener| self.layout.opener(opener)).take(16).collect();
-        Some(AtWork { terminal: id, at, works, fresh, agent, session, folder, of })
+        AtWork { terminal: id, at, works, fresh, agent, session, folder, of }
+    }
+
+    /// Every agent that works in a Terminal now or did after `since`, in
+    /// milliseconds since 1970, a line each as the program beside the Core is
+    /// told it, with where. A chat asks as a turn of its own ends: whose
+    /// change is whose in another repository of its project nobody can tell
+    /// where another agent worked there meanwhile.
+    pub(super) fn worked(&self, since: f64) -> Result<String, String> {
+        if self.files.tell.is_none() {
+            return Err("This Moonship keeps no files.".into());
+        }
+        let now = self.files.told.values().filter(|told| told.works);
+        let ended = self.files.ended.iter().filter(|ended| ended.at >= since);
+        let mut lines: Vec<String> = now.chain(ended).map(AtWork::line).collect();
+        // What ended before this Core took over nobody heard. Since which
+        // second an agent rests is known all the same, but not whether it
+        // worked before that: it may have.
+        if since < self.files.since {
+            let rests = self.terminals.iter().filter_map(|(&id, terminal)| {
+                let (_, second) = self.layout.since_of(id).filter(|(phase, _)| !matches!(phase, Phase::Works | Phase::Asks))?;
+                let at = second as f64 * 1000.0 + 999.0;
+                (at >= since && second as f64 * 1000.0 < self.files.since).then(|| self.where_it_works(id, terminal, at, false, false).line())
+            });
+            lines.extend(rests);
+        }
+        Ok(lines.join("\n"))
     }
 }
 
@@ -205,6 +263,30 @@ mod tests {
         files.news(1, Some(told(1, true, "e")), 0.0);
         assert_eq!(files.news(1, None, 5_000.0), Some(AtWork { at: 5_000.0, ..told(1, false, "e") }));
         assert!(files.told.is_empty());
+    }
+
+    #[test]
+    fn where_each_agent_worked_and_until_when_is_remembered_once_it_rests_or_is_gone() {
+        let mut files = Files { looked: true, ..Files::default() };
+        let ended = |files: &Files| files.ended.iter().map(|ended| format!("{} {} {}", ended.terminal, ended.folder, ended.at)).collect::<Vec<_>>();
+        let there = |id: u32, works: bool, folder: &str| AtWork { folder: folder.into(), ..told(id, works, "a") };
+        // One that only sits there did nothing.
+        files.news(1, Some(there(1, false, "/work/a")), 1.0);
+        files.news(1, Some(there(1, true, "/work/a")), 2.0);
+        files.news(2, Some(there(2, true, "/work/b")), 3.0);
+        assert!(ended(&files).is_empty());
+        files.news(1, Some(there(1, false, "/work/a")), 4.0);
+        files.news(2, None, 5.0);
+        assert_eq!(ended(&files), ["1 /work/a 4", "2 /work/b 5"]);
+        // The last time of each; and in another folder in the same breath.
+        files.news(1, Some(there(1, true, "/work/a")), 6.0);
+        files.news(1, Some(AtWork { session: "b".into(), ..there(1, true, "/work/c") }), 7.0);
+        assert_eq!(ended(&files), ["2 /work/b 5", "1 /work/a 7"]);
+        for id in 0..2 * ENDED as u32 {
+            files.news(id, Some(there(id, true, "/work/d")), 8.0);
+            files.news(id, None, 9.0);
+        }
+        assert_eq!((files.ended.len(), files.ended[0].terminal), (ENDED, ENDED as u32));
     }
 
     /// Where the lines go: each program started has its own, and one that

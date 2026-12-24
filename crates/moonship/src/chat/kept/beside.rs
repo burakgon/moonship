@@ -12,7 +12,7 @@
 //! also as its Core ends or becomes a newer version: the next one waits for
 //! that and goes on with what is kept.
 
-use super::{Held, Stretch, change, name, parts, read, real};
+use super::{Held, Part, Stretch, change, name, parts, read, real};
 use crate::chat::checkpoint::{Repo, TOO_MANY, Taken};
 use crate::chat::js::{J, now_ms};
 use crate::chat::turns::{CHANGED, NO_GIT, NOT_YET, unread};
@@ -92,7 +92,56 @@ struct Work {
     folders: Vec<String>,
 }
 
+/// In which of `folders` another agent than the one in Terminal `own` worked
+/// between `since` and `until`, in milliseconds since 1970, as this computer's
+/// Core remembers it. Not known (an error) where it cannot be asked.
+#[cfg(not(test))]
+pub fn others_worked(own: u32, since: f64, until: f64, folders: &[String]) -> Result<Vec<bool>, ()> {
+    Ok(among(worked(since)?, own, until, folders))
+}
+
+/// The same of those `worked` tells, by the rule for two agents in Terminals:
+/// one that began only after `until` did nothing by then.
+fn among(worked: Vec<Told>, own: u32, until: f64, folders: &[String]) -> Vec<bool> {
+    let own = Work { told: Told { terminal: own, ..Told::default() }, folders: Vec::new() };
+    let others: Vec<Work> = worked.into_iter().filter(|told| told.terminal != own.told.terminal && !(told.works && told.at > until)).map(|told| Work::of(told).0).collect();
+    folders.iter().map(|folder| others.iter().any(|other| own.beside(folder, other))).collect()
+}
+
+/// Who worked in a Terminal after `since`, as the Core tells it: asked again
+/// for two seconds, as a newer one may be taking its place.
+#[cfg(not(test))]
+fn worked(since: f64) -> Result<Vec<Told>, ()> {
+    use crate::wire::{MAX_FRAME, Reply, Request, receive, send};
+    const MOST: Duration = Duration::from_secs(2);
+    let ask = Request::List(vec!["worked".into(), format!("{:.0}", since.floor())]).encode();
+    let until = Instant::now() + MOST;
+    loop {
+        let answer = crate::cli::local_connection(false).ok().flatten().and_then(|mut core| {
+            core.set_write_timeout(Some(MOST)).and_then(|()| core.set_read_timeout(Some(MOST))).ok()?;
+            send(&mut core, &ask).ok()?;
+            Reply::decode(&receive(&mut core, MAX_FRAME).ok()?)
+        });
+        match answer {
+            Some(Reply::Text { text }) => return text.lines().map(|line| Told::of(line).ok_or(())).collect(),
+            Some(_) => return Err(()),
+            None if Instant::now() >= until => return Err(()),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 impl Work {
+    /// What the agent of `told` works in, as the disk names it, with the
+    /// repositories that makes.
+    fn of(mut told: Told) -> (Work, Vec<Part>) {
+        let parts = parts(&told.folder);
+        if let Some(folder) = real(Path::new(&told.folder)) {
+            told.folder = folder;
+        }
+        (Work { folders: parts.iter().map(|part| part.folder.clone()).collect(), told }, parts)
+    }
+
     /// Whether `other`, at work at the same time, is another agent to it in
     /// `folder` of its own: not one it opened itself, for its own work.
     fn beside(&self, folder: &str, other: &Work) -> bool {
@@ -193,13 +242,9 @@ impl Beside {
         }
     }
 
-    fn begins(&mut self, mut told: Told) {
+    fn begins(&mut self, told: Told) {
         self.unnamed.remove(&told.terminal);
-        let parts = parts(&told.folder);
-        if let Some(folder) = real(Path::new(&told.folder)) {
-            told.folder = folder;
-        }
-        let work = Work { folders: parts.iter().map(|part| part.folder.clone()).collect(), told };
+        let (work, parts) = Work::of(told);
         let theirs = |other: &Work| other.folders.iter().filter(|folder| other.beside(folder, &work)).map(|folder| (folder.clone(), other.told.terminal)).collect::<Vec<_>>();
         for (folder, terminal) in self.works.values().flat_map(theirs).collect::<Vec<_>>() {
             self.ask(&folder, Ask::Shared { terminal });

@@ -50,12 +50,18 @@ impl Place {
     }
 }
 
+/// Why the files of a turn cannot go back, as its checkpoint `told` says why
+/// of the first repository, with its name where the project has several.
+pub fn not_back(told: &J, why: &str) -> String {
+    format!("The files cannot be taken back{}: {why}", told.str("name").map(|name| format!(" in {name}")).unwrap_or_default())
+}
+
 /// `why`, as it is said behind the name of a repository: what is said of
-/// "This folder" is said of it.
+/// "this folder" is said of it.
 pub fn of_it(why: &str) -> String {
     match why.strip_prefix("This folder") {
         Some(rest) => rest.strip_prefix("'s").map_or_else(|| format!("it{rest}"), |rest| format!("its{rest}")),
-        None => why.to_owned(),
+        None => why.replacen(" in this folder", " in it", 1),
     }
 }
 
@@ -217,7 +223,7 @@ impl Backs {
 
     /// How each goes back to what it was just before.
     pub fn again(&self) -> Vec<Way> {
-        self.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: one.to.clone() }).collect()
+        self.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: one.to.clone(), works: Vec::new() }).collect()
     }
 
     /// The names of those `which` holds for; none where there are none to
@@ -254,6 +260,21 @@ pub(crate) mod tests {
     /// Says from here on which repositories the test's project has.
     pub(crate) fn tell(all: &[Place]) {
         TOLD.with(|told| *told.lock().unwrap() = all.to_vec());
+    }
+
+    #[test]
+    fn a_reason_behind_the_name_of_a_repository_is_said_of_it() {
+        for (of_a_folder, said) in [
+            ("This folder is in a partial clone.", "it is in a partial clone."),
+            ("This folder's Git is too old.", "its Git is too old."),
+            ("another agent worked in this folder at the same time.", "another agent worked in it at the same time."),
+            ("Git could not keep the files.", "Git could not keep the files."),
+        ] {
+            assert_eq!(of_it(of_a_folder), said);
+        }
+        let told = |name: &str| not_back(&J::parse(name).unwrap(), "another agent worked in it at the same time.");
+        assert_eq!(told(r#"{"name":"web"}"#), "The files cannot be taken back in web: another agent worked in it at the same time.");
+        assert_eq!(told("{}"), "The files cannot be taken back: another agent worked in it at the same time.");
     }
 
     #[test]

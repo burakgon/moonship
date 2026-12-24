@@ -6,7 +6,7 @@
 //! makes the going back final, and the files as they were are a checkpoint.
 
 use super::*;
-use crate::chat::checkpoint::{Restored, Taken};
+use crate::chat::checkpoint::{Restored, Taken, Work};
 use crate::chat::drive::open::{self, Refusal};
 use crate::chat::several::{self, Backs, Place, named, of_it};
 use crate::chat::turns::{Way, sentence};
@@ -32,9 +32,24 @@ pub enum Mark {
     Ended { turn: String, checkpoint: J, began: f64 },
 }
 
-/// How a repository's files go back: to which checkpoint, or why that is not
-/// known.
-type Goes = (Option<Place>, Result<String, String>);
+/// How a repository's files go back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Goes {
+    pub place: Option<Place>,
+    /// To which checkpoint, or why that is not known.
+    pub to: Result<String, String>,
+    /// Of one beside the conversation's own, what each of the turns that go
+    /// did there. Nothing else goes back in it: other agents work there too.
+    pub works: Vec<Work>,
+}
+
+impl Goes {
+    /// Whether not one of those turns changed a file in it.
+    fn untouched(&self) -> bool {
+        !self.works.is_empty() && self.works.iter().all(|work| work.before.is_some() && work.before == work.after)
+    }
+}
+
 /// Repositories whose files stay as they are, each with why where it was
 /// asked for too.
 pub type Stay = Vec<(Place, Option<String>)>;
@@ -93,9 +108,10 @@ impl Back {
     /// asks. And those that stay as they are.
     pub fn files(&self, all: bool) -> Result<(Vec<Way>, Stay), String> {
         let (mut ways, mut stay) = (Vec::new(), Vec::new());
-        for (n, (place, to)) in self.ways.iter().enumerate() {
-            match (to, place) {
-                (Ok(to), place) if all || n == 0 => ways.push(Way { place: place.clone(), to: to.clone(), from: None }),
+        for (n, goes) in self.ways.iter().enumerate() {
+            match (&goes.to, &goes.place) {
+                (Ok(_), Some(_)) if all && n > 0 && goes.untouched() => {}
+                (Ok(to), place) if all || n == 0 => ways.push(Way { place: place.clone(), to: to.clone(), from: None, works: goes.works.clone() }),
                 (to, Some(place)) => stay.push((place.clone(), to.as_ref().err().filter(|_| all).cloned())),
                 (_, None) => {}
             }
@@ -137,6 +153,11 @@ impl Talk {
         let Some(mut item) = self.item(turn).filter(|i| i.str("kind") == Some("turn")) else { return };
         self.outside_git = false;
         let mut merged = item.get(CHECKPOINT).cloned().filter(|c| matches!(c, J::Obj(_))).unwrap_or_else(J::obj);
+        // Its beginning was known, and does not count any more.
+        if checkpoint.get("why").is_some() && checkpoint.get("before").is_none() {
+            merged.remove("before");
+            merged.remove("head");
+        }
         for (key, value) in checkpoint.members() {
             merged.set(key, value.clone());
         }
@@ -204,7 +225,8 @@ impl Talk {
 
     /// What the files of each repository go back to as the turns among `gone`
     /// go: to the first of them that has it. One that joined the project since
-    /// goes back to where it did.
+    /// goes back to where it did. Those beside the conversation's own have
+    /// what each of these turns did there.
     fn ways_back(&self, gone: &[String]) -> Vec<Goes> {
         let folder = std::path::Path::new(self.head.str("folder").unwrap_or_default());
         // Each by its folder: none of the one the conversation is in, which
@@ -213,16 +235,26 @@ impl Talk {
         let turns = gone.iter().filter_map(|id| self.ids.get(id).map(|&k| &self.entries[k])).filter(|entry| entry.kind == "turn");
         for (id, turn) in turns.filter_map(|entry| Some((entry.id.as_str(), self.item(&entry.id)?))) {
             let checkpoint = turn.get(CHECKPOINT).cloned().unwrap_or_default();
+            // Of one that a later turn tells nothing of, that it was there.
+            let nothing = Work { began: turn.num("began").unwrap_or(0.0), ..Work::default() };
+            for (_, goes) in ways.iter_mut().filter(|(beside, _)| beside.is_some()) {
+                goes.works.push(nothing.clone());
+            }
             for (n, told) in std::iter::once(&checkpoint).chain(checkpoint.arr("others")).enumerate() {
                 let place = Place::of(told);
                 let of = place.as_ref().map(|place| place.folder.clone()).filter(|top| n > 0 || !folder.starts_with(top));
-                if let Some((_, (known, _))) = ways.iter_mut().find(|(known, _)| *known == of) {
-                    *known = known.take().or(place);
+                let tree = |key: &str| told.str(key).map(str::to_owned);
+                let work = of.is_some().then(|| Work { before: tree("before"), base: tree("base"), after: tree("after"), ..nothing.clone() });
+                if let Some((_, goes)) = ways.iter_mut().find(|(known, _)| *known == of) {
+                    goes.place = goes.place.take().or(place);
+                    if let (Some(last), Some(work)) = (goes.works.last_mut(), work) {
+                        *last = work;
+                    }
                     continue;
                 }
                 let note = || self.item(&format!("unrecorded-{id}")).filter(|_| n == 0)?.str("why").map(str::to_owned);
-                let to = told.str("before").map(str::to_owned).ok_or_else(|| told.str("why").map(str::to_owned).or_else(note).unwrap_or_else(|| NO_FILES.to_owned()));
-                ways.push((of, (place, to)));
+                let to = tree("before").ok_or_else(|| tree("why").or_else(note).unwrap_or_else(|| NO_FILES.to_owned()));
+                ways.push((of, Goes { place, to, works: work.into_iter().collect() }));
             }
         }
         ways.into_iter().map(|(_, goes)| goes).collect()
@@ -299,7 +331,7 @@ impl Talk {
         let record = self.rewound().cloned().unwrap_or_default();
         let way = |told: &J| {
             let to = told.str("files")?.to_owned();
-            Some(told.str("to").map(|from| Way { place: Place::of(told), to, from: Some(from.to_owned()) }).ok_or_else(|| NO_WAY.to_owned()))
+            Some(told.str("to").map(|from| Way { place: Place::of(told), to, from: Some(from.to_owned()), works: Vec::new() }).ok_or_else(|| NO_WAY.to_owned()))
         };
         std::iter::once(&record).chain(record.arr("others")).filter_map(way).collect()
     }

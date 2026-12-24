@@ -50,6 +50,9 @@ pub struct Record {
     /// Moonship's own: a reader that does not know the key passes it by
     /// and shows the error as before.
     pub plan: Option<String>,
+    /// Only for `Working`: that the program itself only starts, and works at
+    /// nothing yet. Moonship's own, as `plan` is.
+    pub starts: bool,
 }
 
 pub(crate) enum Report {
@@ -65,7 +68,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
     if len > 4096 {
         return None;
     }
-    let (mut state, mut id, mut kind, mut progress, mut app, mut title, mut msg, mut plan) = (None, None, None, None, None, None, None, None);
+    let (mut state, mut id, mut kind, mut progress, mut app, mut title, mut msg, mut plan, mut starts) = (None, None, None, None, None, None, None, None, None);
     for pair in pairs.split(|&b| b == b':') {
         let Some(eq) = pair.iter().position(|&b| b == b'=') else { continue };
         let (key, value) = (pair[..eq].trim_ascii(), pair[eq + 1..].trim_ascii());
@@ -87,6 +90,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
             b"title" => &mut title,
             b"msg" => &mut msg,
             b"plan" => &mut plan,
+            b"starts" => &mut starts,
             _ => continue,
         };
         *slot = Some(value);
@@ -126,6 +130,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
         title: text(title, 256, 192)?,
         msg: text(msg, 2732, MSG_MAX)?,
         plan: plan.filter(|plan| status == Status::Error && !plan.is_empty() && plan.len() <= PLAN_MAX).map(|plan| String::from_utf8_lossy(plan).into_owned()),
+        starts: status == Status::Working && starts == Some(b"1"),
     };
     Some(Report::Set(record))
 }
@@ -244,6 +249,9 @@ pub(crate) fn write(out: &mut Vec<u8>, record: &Record) {
     }
     if let Some(plan) = &record.plan {
         report += &format!(":plan={plan}");
+    }
+    if record.starts {
+        report += ":starts=1";
     }
     out.extend_from_slice(report.as_bytes());
     out.extend_from_slice(b"\x1b\\");

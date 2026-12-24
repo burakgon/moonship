@@ -38,7 +38,7 @@ const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 const NO_NAME: &str = "this conversation has no name to keep its files by";
 
-const OTHERS: &str = "another agent worked in this folder at the same time.";
+pub(super) const OTHERS: &str = "another agent worked in this folder at the same time.";
 const COMMAND: &str = "you ran a command while it worked.";
 const ELSEWHERE: &str = "it worked in another folder.";
 const NO_END: &str = "its files were not kept when it ended.";
@@ -437,6 +437,15 @@ pub struct Files {
 }
 
 impl Files {
+    /// Of a repository among others: what is said of the folder is said of
+    /// it, behind its name.
+    fn of_one(mut self) -> Files {
+        if let Some(why) = self.checkpoint.str("why").map(several::of_it) {
+            self.checkpoint.set("why", why);
+        }
+        self
+    }
+
     /// With what is told of the same turn in the `others` of its project's
     /// repositories: `own` is the first.
     fn with_others(mut self, own: &Place, others: Vec<(&Place, Files)>) -> Files {
@@ -741,8 +750,12 @@ pub fn files_of(told: &Told, record: &Record, parts: &[Part]) -> Vec<Option<File
         let (own, others) = all.split_first()?;
         let files = own.files(turn)?;
         let Some(place) = &parts[0].place else { return Some(files) };
-        let others = others.iter().zip(&parts[1..]).filter(|(one, _)| one.there(turn)).filter_map(|(one, part)| Some((part.place.as_ref()?, one.files(turn)?)));
-        Some(files.with_others(place, others.collect()))
+        let others = others.iter().zip(&parts[1..]).filter(|(one, _)| one.there(turn)).filter_map(|(one, part)| {
+            let place = part.place.as_ref()?;
+            Some((place, one.files(turn)?.of_one()))
+        });
+        let others = others.collect();
+        Some(files.of_one().with_others(place, others))
     };
     (0..told.turns.len()).map(files).collect()
 }

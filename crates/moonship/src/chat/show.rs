@@ -126,7 +126,8 @@ impl Show {
             }
         }
         let stop = crate::plan_stop::PlanStop::of_state(state);
-        let (status, kind, msg) = match state.str("phase").unwrap_or("quiet") {
+        let phase = state.str("phase").unwrap_or("quiet");
+        let (status, kind, msg) = match phase {
             "asking" => {
                 let kind = if ask.and_then(|a| a.str("of")) == Some("choose") { "question" } else { "permission" };
                 ("blocked", kind, ask.map(asked).unwrap_or_else(|| "Needs your answer".to_owned()))
@@ -158,7 +159,9 @@ impl Show {
             Some(stop) if status == "error" => format!(":plan={}", stop.osc()),
             _ => String::new(),
         };
-        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}{plan}\x1b\\", self.app);
+        // Its agent works at nothing yet, and changes no files.
+        let starts = if phase == "starting" { ":starts=1" } else { "" };
+        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}{plan}{starts}\x1b\\", self.app);
         if report != self.status {
             let mut out = io::stdout().lock();
             let _ = out.write_all(report.as_bytes());

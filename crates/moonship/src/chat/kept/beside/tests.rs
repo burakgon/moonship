@@ -54,6 +54,26 @@ impl Drop for At {
     }
 }
 
+#[test]
+fn another_agent_worked_in_a_folder_by_the_rule_for_two_in_terminals() {
+    let lab = Lab::new("among");
+    let dir = std::fs::canonicalize(&lab.dir).unwrap().display().to_string();
+    let folders = [format!("{dir}/web"), format!("{dir}/server")];
+    folders.iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+    let rested = |terminal: u32, folder: &str| Told { terminal, at: 5.0, folder: folder.to_owned(), ..Told::default() };
+    let seen = |told: Vec<Told>| among(told, 1, 10.0, &folders);
+    assert_eq!(seen(Vec::new()), [false, false]);
+    // Below it, around both, and elsewhere.
+    assert_eq!(seen(vec![rested(2, &format!("{dir}/server/src"))]), [false, true]);
+    assert_eq!(seen(vec![rested(2, &dir)]), [true, true]);
+    assert_eq!(seen(vec![rested(2, &format!("{dir}/server-2"))]), [false, false]);
+    // The agent itself, and one it opened for its own work.
+    assert_eq!(seen(vec![rested(1, &folders[1]), Told { of: vec![3, 1], ..rested(4, &folders[1]) }]), [false, false]);
+    // One that works still did by then, unless it began only later.
+    let works = |at: f64| vec![Told { works: true, at, ..rested(2, &folders[1]) }];
+    assert_eq!((seen(works(9.0)), seen(works(11.0))), (vec![false, true], vec![false, false]));
+}
+
 /// An agent began to work in the one repository of its project.
 fn begins(told: &Told) -> Ask {
     Ask::Begins { told: told.clone(), which: Which::Alone, shared: false, open: None }

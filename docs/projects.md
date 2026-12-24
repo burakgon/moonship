@@ -1051,7 +1051,12 @@ waits there as new. A window says it of what it has in front as `seen TERMINAL
 alone` (0.41.1), by which nothing else is read: what was posted of the workspace,
 as a check that failed, stays new. Before, it asked for that Terminal as the
 front once more, and took the front from one that was asked for in between; a
-Core that does not know `alone` is still told so.
+Core that does not know `alone` is still told so. `worked MILLISECONDS`, a time
+since 1970, answers which agents worked in a Terminal since then, a line of JSON
+each: the Terminal, the folder, whether it still works (`works`), since when it
+does or until when it did (`at`), and the Terminals it was opened from (`of`). A
+chat asks this as a turn ends in which files changed in another repository of its
+project.
 A Core of 0.28 answers `Failed "malformed request"` and
 keeps the connection: the window then says "studio runs a Moonship before 0.29,
 which cannot do this.", and `moonship list` prints the Core's `malformed

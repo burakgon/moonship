@@ -297,10 +297,10 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
 /// repository, that. Never a reason not known to be the one.
 fn unkept(conv: &Conversation, turn: Option<&Item>) -> String {
     const NONE: &str = "The files cannot be taken back: no checkpoint of them was kept when it was sent.";
-    let own = turn.and_then(|turn| turn.j.get(CHECKPOINT)?.str("why"));
+    let told = turn.and_then(|turn| turn.j.get(CHECKPOINT));
     let noted = || turn.and_then(|turn| conv.get(&format!("unrecorded-{}", turn.id))).and_then(|note| note.j.str("why"));
-    if let Some(why) = own.or_else(noted).filter(|why| !why.trim().is_empty()) {
-        return format!("The files cannot be taken back: {}", why.trim());
+    if let Some(why) = told.and_then(|told| told.str("why")).or_else(noted).filter(|why| !why.trim().is_empty()) {
+        return crate::chat::several::not_back(told.unwrap_or(&J::Null), why.trim());
     }
     if let Some(off) = conv.get("checkpoints-off").map(|note| note.str("text")).filter(|text| !text.is_empty()) {
         return off.to_owned();
@@ -322,6 +322,9 @@ pub struct Edit {
     pub files: Result<(), String>,
     pub within: Vec<String>,
     pub stays: Vec<(String, String)>,
+    /// The one of these the chat is in: there what the person changed goes
+    /// back too, in the others only what the turns did.
+    pub own: Option<String>,
     /// It goes on in the agent's own program in its Terminal, which shows
     /// the conversation as it was before the message, too.
     pub there: bool,
@@ -392,6 +395,7 @@ impl super::Talks {
         Some(Edit {
             words,
             files,
+            own: back.iter().find(|(_, folder)| several && std::path::Path::new(&here).starts_with(folder)).map(|(name, _)| (*name).to_owned()),
             within: back.iter().filter(|_| several).map(|(name, _)| (*name).to_owned()).collect(),
             stays: goes.iter().filter(|_| several).filter_map(|goes| Some((goes.name.clone(), goes.stays.clone()?))).collect(),
             there: talk.followed,
@@ -590,5 +594,9 @@ mod tests {
         assert_eq!(why(&[noted]), "The files cannot be taken back: the disk was full.");
         let own = r#"{"set":[{"id":"i2","kind":"turn","at":2,"end":"done","checkpoint":{"why":"another agent worked in this folder at the same time."}}]}"#;
         assert_eq!(why(&[noted, own]), "The files cannot be taken back: another agent worked in this folder at the same time.");
+        // Where the project has several repositories, with the name of the
+        // one it is said of.
+        let web = r#"{"set":[{"id":"i2","kind":"turn","at":2,"end":"done","checkpoint":{"name":"web","why":"another agent worked in it at the same time."}}]}"#;
+        assert_eq!(why(&[web]), "The files cannot be taken back in web: another agent worked in it at the same time.");
     }
 }

@@ -72,7 +72,7 @@ pub enum Found {
 impl Went {
     /// How the files come back, each where it is still as this left it.
     pub fn again(&self) -> Vec<Way> {
-        self.files.iter().map(|one| Way { place: one.place.clone(), to: one.before.clone(), from: Some(one.back.clone()) }).collect()
+        self.files.iter().map(|one| Way { place: one.place.clone(), to: one.before.clone(), from: Some(one.back.clone()), works: Vec::new() }).collect()
     }
 
     fn json(&self, there: bool) -> J {

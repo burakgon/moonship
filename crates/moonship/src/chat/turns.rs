@@ -4,8 +4,8 @@
 //! repository of the project. Taking files back runs there too, one thing at
 //! a time, in order: in every repository it is asked for, or in none.
 
-use super::checkpoint::{Repo, Restored, TOO_MANY, Taken};
-use super::js::J;
+use super::checkpoint::{Going, Repo, Restored, TOO_MANY, Taken, TakingBack, Work};
+use super::js::{J, now_ms};
 use super::ran::Look;
 use super::several::{self, Backs, Place, each};
 use std::collections::HashMap;
@@ -39,6 +39,9 @@ const SLOW: &str = "Git took longer than 8 seconds to list this repository’s s
 
 /// Why one of several repositories has none where its folder is still there.
 pub const NO_GIT: &str = "Git finds no repository there.";
+/// Why one has none where the Core did not say whether another agent worked in
+/// it at the same time.
+const NOBODY_SAYS: &str = "Moonship could not tell whether another agent worked in this folder at the same time.";
 
 /// Why no checkpoint was made where `why` is what the repository's settings
 /// could not be read for.
@@ -88,6 +91,29 @@ pub struct Way {
     /// Of an undo: the one the going back took them to. Only what differs
     /// between the two goes, each file where it is still as that left it.
     pub from: Option<String>,
+    /// Of a repository beside the conversation's own what each of the turns
+    /// that go did there: that alone goes back, file by file.
+    pub works: Vec<Work>,
+}
+
+/// Tells in which of these folders another agent than the conversation's own
+/// worked between two times, in milliseconds since 1970; an error where that
+/// is not known.
+type Others = Box<dyn Fn(f64, f64, &[String]) -> Result<Vec<bool>, ()> + Send>;
+
+/// The Core of this computer is asked, as the agent in this program's
+/// Terminal.
+fn others() -> Others {
+    #[cfg(test)]
+    {
+        let told = tests::OTHERS.with(Arc::clone);
+        Box::new(move |_, _, folders| told.lock().unwrap().as_ref().map(|there| folders.iter().map(|folder| there.contains(folder)).collect()).ok_or(()))
+    }
+    #[cfg(not(test))]
+    {
+        let own = std::env::var("MOONSHIP_TERMINAL").ok().and_then(|id| id.parse().ok()).unwrap_or(0);
+        Box::new(move |since, until, folders| super::kept::beside::others_worked(own, since, until, folders))
+    }
 }
 
 /// What the thread is asked.
@@ -157,7 +183,7 @@ impl Turns {
         let (tell, done) = channel();
         let off = Arc::<Mutex<Off>>::default();
         let (conversation, folder, found) = (conversation.to_owned(), PathBuf::from(folder), off.clone());
-        let places = several::reader(&folder);
+        let (places, others) = (several::reader(&folder), others());
         let spawned = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
             // What a program of before that ended part way left.
             super::checkpoint::sweep_scratch();
@@ -169,6 +195,8 @@ impl Turns {
                 conversation,
                 home,
                 places: Box::new(places),
+                others,
+                ahead: 0.0,
                 off: found,
             };
             keeper.find();
@@ -243,7 +271,7 @@ impl Turns {
     /// Takes the files of a project's one repository back to tree `to`.
     #[cfg(test)]
     pub fn restore(&mut self, key: &str, to: &str, what: &str, check: Option<Check>) {
-        self.back(key, vec![Way { place: None, to: to.to_owned(), from: None }], what, check);
+        self.back(key, vec![Way { place: None, to: to.to_owned(), from: None, works: Vec::new() }], what, check);
     }
 
     fn ask(&mut self, job: Job) {
@@ -450,10 +478,25 @@ struct Keeper {
     all: Vec<One>,
     /// Those it had when it was last asked, each by where it is among all.
     over: Vec<(Option<Place>, usize)>,
-    /// The turns that run: when each began (s), and its repositories, which
-    /// stay the same through it.
-    turns: HashMap<String, (u64, Vec<Of>)>,
+    /// Who else works in them.
+    others: Others,
+    /// When the files kept ahead of the last message were looked at, in
+    /// milliseconds since 1970.
+    ahead: f64,
+    /// The turns that run.
+    turns: HashMap<String, Runs>,
     off: Arc<Mutex<Off>>,
+}
+
+/// A turn that runs.
+struct Runs {
+    /// When it began (s).
+    at: u64,
+    /// Since when files may have changed that are not as they were before it,
+    /// in milliseconds since 1970.
+    since: f64,
+    /// Its repositories, which stay the same through it.
+    of: Vec<Of>,
 }
 
 impl Keeper {
@@ -507,6 +550,7 @@ impl Keeper {
             }
             Job::Ahead => {
                 let start = Instant::now();
+                self.ahead = now_ms();
                 self.look_over();
                 let (of, conversation) = (self.over.iter().map(|(_, one)| *one).collect::<Vec<_>>(), &self.conversation);
                 each(pick(&mut self.all, &of), |one| one.keep_ahead(conversation));
@@ -526,6 +570,7 @@ impl Keeper {
         let (over, conversation) = (self.over.clone(), &self.conversation);
         let came = each(pick(&mut self.all, &over.iter().map(|(_, one)| *one).collect::<Vec<_>>()), |one| one.began(conversation, &turn, start, seen));
         let at = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let since = if start == Start::Kept { self.ahead } else { seen.duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0) };
         let mut failed = Vec::new();
         let mut of: Vec<Of> = Vec::new();
         for ((place, one), came) in over.into_iter().zip(came) {
@@ -543,20 +588,31 @@ impl Keeper {
             done.push(Done::Turn { turn: turn.clone(), checkpoint: whole(&of), counts: None, unkept: Vec::new(), look: None });
         }
         done.extend(unrecorded(&turn, &of, failed, false));
-        self.turns.insert(turn, (at, of));
+        self.turns.insert(turn, Runs { at, since, of });
         done
     }
 
     fn ended(&mut self, turn: String, checkpoint: &J, began: f64) -> Vec<Done> {
         // Its beginning, as kept here or as its item says.
-        let (at, mut of) = self.turns.remove(&turn).unwrap_or_else(|| ((began / 1000.0) as u64, self.told_of(checkpoint)));
+        let known = self.turns.remove(&turn);
+        let Runs { at, since, mut of } = known.unwrap_or_else(|| Runs { at: (began / 1000.0) as u64, since: began - AHEAD_MOST.as_millis() as f64, of: self.told_of(checkpoint) });
         let conversation = &self.conversation;
         let work: Vec<(&mut One, &J)> = pick(&mut self.all, &of.iter().map(|of| of.one).collect::<Vec<_>>()).into_iter().zip(of.iter().map(|of| &of.told)).collect();
         let came = each(work, |(one, told)| one.ended(conversation, &turn, told, at));
+        let shared = self.shared(&of, &came, since);
         let (mut failed, mut unkept, mut looks, mut counts, mut new) = (Vec::new(), Vec::new(), Vec::new(), None, None);
         for (n, came) in came.into_iter().enumerate() {
             match came {
-                Some(Ok(end)) => {
+                Some(Ok(mut end)) => {
+                    if let Some(why) = &shared[n] {
+                        // None of it is told as this turn's, nor goes back
+                        // with it.
+                        of[n].told.remove("before");
+                        of[n].told.remove("head");
+                        end.told.remove("base");
+                        end.told.set("why", why.as_str());
+                        end.counts = None;
+                    }
                     merge(&mut of[n].told, &end.told);
                     if let Some((files, add, del)) = end.counts.filter(|_| n > 0) {
                         merge(&mut of[n].told, &J::obj().with("files", files).with("add", add).with("del", del));
@@ -581,6 +637,33 @@ impl Keeper {
         let mut done: Vec<Done> = checkpoint.map(|checkpoint| Done::Turn { turn: turn.clone(), checkpoint, counts, unkept, look }).into_iter().collect();
         done.extend(unrecorded(&turn, &of, failed, true));
         done
+    }
+
+    /// Why files of a turn cannot be told from another agent's, for each of
+    /// its repositories: they changed since `since`, and it worked there in
+    /// that time too, or may have. In the conversation's own all that changed
+    /// while a turn ran is the turn's, as in a project with one repository.
+    fn shared(&self, of: &[Of], came: &[Option<Result<End, String>>], since: f64) -> Vec<Option<String>> {
+        let until = now_ms();
+        let changed = |n: &usize| {
+            let after = came[*n].as_ref().and_then(|came| came.as_ref().ok()?.told.str("after"));
+            of[*n].one != 0 && of[*n].told.str("before").zip(after).is_some_and(|(before, after)| before != after)
+        };
+        let mut why = vec![None; of.len()];
+        let changed: Vec<usize> = (0..of.len()).filter(changed).collect();
+        if changed.is_empty() {
+            return why;
+        }
+        let folders: Vec<String> = changed.iter().map(|&n| real(&self.all[of[n].one].folder).display().to_string()).collect();
+        let others = (self.others)(since, until, &folders);
+        for (at, n) in changed.into_iter().enumerate() {
+            let says = match &others {
+                Ok(others) => others.get(at).copied().unwrap_or_default().then_some(super::kept::OTHERS),
+                Err(()) => Some(NOBODY_SAYS),
+            };
+            why[n] = says.map(|says| if of[n].place.is_some() { several::of_it(says) } else { says.to_owned() });
+        }
+        why
     }
 
     /// The repositories of a turn that began before this program did, as its
@@ -691,11 +774,20 @@ fn pick<'a>(all: &'a mut [One], at: &[usize]) -> Vec<&'a mut One> {
 
 /// Takes the files of each of `repos` its way of the `ways`, or none.
 pub(super) fn go_all(conversation: &str, ways: &[Way], repos: Vec<&mut Repo>, what: &str) -> Result<Backs, String> {
+    enum Ready {
+        All(Going),
+        Theirs(TakingBack),
+    }
     let ready = |repo: &Repo, way: &Way| match &way.from {
-        None => repo.restoring(conversation, &way.to, what),
-        Some(from) => repo.undoing(conversation, &way.to, from, what),
+        Some(from) => repo.undoing(conversation, &way.to, from, what).map(Ready::All),
+        None if way.works.is_empty() => repo.restoring(conversation, &way.to, what).map(Ready::All),
+        None => repo.taking_back(conversation, &way.works, what).map(Ready::Theirs),
     };
-    in_all(conversation, ways, repos, |repo, n| ready(repo, &ways[n]), |_| Ok(()), Repo::go)
+    let go = |repo: &Repo, ready| match ready {
+        Ready::All(going) => repo.go(going),
+        Ready::Theirs(taking) => repo.take_back(taking),
+    };
+    in_all(conversation, ways, repos, |repo, n| ready(repo, &ways[n]), |_| Ok(()), go)
 }
 
 /// Takes files back in all of `repos`, one for each of the `ways`, or in
@@ -801,6 +893,12 @@ mod tests {
     use super::*;
     use crate::chat::checkpoint::tests::Lab;
     use crate::chat::several::tests::{place, tell};
+
+    thread_local! {
+        /// The folders a test says another agent works in, for what it begins
+        /// on its thread; none where the Core does not say.
+        pub(super) static OTHERS: Arc<Mutex<Option<Vec<String>>>> = Arc::new(Mutex::new(Some(Vec::new())));
+    }
 
     /// What the thread did, once it did `count` things, within half a minute;
     /// the files kept ahead of a message not counted.
@@ -977,7 +1075,7 @@ mod tests {
     /// The way the files of the repository `told` go to the checkpoint its
     /// `key` names; of an undo, from the one `from` names.
     fn way(told: &J, key: &str, from: Option<&str>) -> Way {
-        Way { place: Place::of(told), to: told.str(key).unwrap().to_owned(), from: from.map(|from| told.str(from).unwrap().to_owned()) }
+        Way { place: Place::of(told), to: told.str(key).unwrap().to_owned(), from: from.map(|from| told.str(from).unwrap().to_owned()), works: Vec::new() }
     }
 
     fn back(turns: &mut Turns, ways: Vec<Way>) -> Result<Backs, String> {
@@ -1014,13 +1112,51 @@ mod tests {
         let went = back(&mut turns, vec![way(checkpoint, "before", None), way(other, "before", None)]).unwrap();
         assert_eq!((went.joined(&[]).changed, went.names(|_| true).as_deref()), (3, Some("web and server")));
         assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref(), server.read("src/new.rs")), (Some(AS_IT_WAS), Some(AS_IT_WAS), None));
-        let again = went.0.iter().map(|(place, one)| Way { place: place.clone(), to: one.before.tree.clone(), from: one.to.clone() }).collect();
+        let again = went.again();
         assert_eq!(back(&mut turns, again).unwrap().joined(&[]).changed, 3);
         assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref()), (Some(TURNED), Some(TURNED)));
         assert!(server.read("src/new.rs").is_some());
         // The first alone, as whoever shows no other asks.
         back(&mut turns, vec![way(checkpoint, "before", None)]).unwrap();
         assert_eq!((web.read("src/a.rs").as_deref(), server.read("src/a.rs").as_deref()), (Some(AS_IT_WAS), Some(TURNED)));
+    }
+
+    #[test]
+    fn what_changed_in_another_repository_while_another_agent_worked_there_is_not_the_turns() {
+        let (web, server) = two("theirs");
+        let both = [&web, &server].map(|lab| real(&lab.dir).display().to_string());
+        let works = |there: Option<&[String]>| OTHERS.with(|told| *told.lock().unwrap() = there.map(<[String]>::to_vec));
+        let mut turns = Turns::new("c64", web.dir.to_str().unwrap());
+        let mut n = 0;
+        let mut turned = |files: &[&Lab]| {
+            n += 1;
+            let turn = format!("t{n}");
+            turns.began_as_kept(&turn);
+            told(&mut turns);
+            for lab in files {
+                lab.write("src/a.rs", &format!("fn a() {{ {n} }}\n"));
+            }
+            turns.ended(&turn, J::Null, 0.0);
+            let [Done::Turn { checkpoint, counts, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
+            let other = checkpoint.arr("others")[0].clone();
+            (checkpoint.clone(), counts.map(|(files, ..)| files), other)
+        };
+        // In both, but nothing changed in the other: there is nothing to tell
+        // apart, and in the conversation's own all of it is the turn's.
+        works(Some(&both));
+        let (own, files, other) = turned(&[&web]);
+        assert_eq!((files, other.num("files")), (Some(1), Some(0.0)));
+        assert!([&own, &other].iter().all(|told| told.get("why").is_none() && told.str("before").is_some()), "{}", own.text());
+        let (own, files, other) = turned(&[&web, &server]);
+        assert_eq!((files, own.get("why"), other.str("why")), (Some(1), None, Some("another agent worked in it at the same time.")));
+        assert_eq!(other.members().iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["id", "name", "folder", "after", "then", "why"]);
+        // Nobody did, and nobody knows.
+        works(Some(&both[..1]));
+        let (_, _, other) = turned(&[&server]);
+        assert_eq!((other.get("why"), other.num("files")), (None, Some(1.0)));
+        works(None);
+        let (_, _, other) = turned(&[&server]);
+        assert_eq!((other.str("why"), other.get("before")), (Some("Moonship could not tell whether another agent worked in it at the same time."), None));
     }
 
     #[test]

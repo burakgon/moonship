@@ -82,7 +82,7 @@ fn going_back_takes_the_rest_away_until_an_undo_brings_each_item_back_as_it_was_
     // gone back to.
     assert!(talk.back_to("r2", &driver).is_err());
     let back = talk.back_to("u2", &driver).unwrap();
-    assert_eq!(back.ways, [(None, Ok("bb".to_owned()))]);
+    assert_eq!(back.ways, [super::Goes { place: None, to: Ok("bb".to_owned()), works: Vec::new() }]);
     let answer = talk.go_back(back, None, &mut driver).unwrap();
     assert_eq!(answer.str("text"), Some("Two"));
     assert_eq!(answer.arr("files").len(), 1);
@@ -206,12 +206,47 @@ fn each_repository_goes_back_to_where_the_first_turn_that_goes_found_it() {
         let stay: Vec<String> = stay.iter().map(|(place, why)| format!("{}: {}", place.name, why.as_deref().unwrap_or("-"))).collect();
         (ways, stay)
     };
-    assert_eq!(ways("u3", true), (vec!["web cc".into(), "server s3".into(), "docs d3".into()], vec![]));
+    // Nothing changed in the docs since the third began: there is nothing to
+    // go back there.
+    assert_eq!(ways("u3", true), (vec!["web cc".into(), "server s3".into()], vec![]));
     // Before the second it is not known of the docs, and of the first turn
     // no name was told: the same repository all the same.
     assert_eq!(ways("u2", true), (vec!["web bb".into(), "server s2".into()], vec!["docs: Git could not keep the files.".into()]));
     assert_eq!(ways("u1", true).0, ["web aa", "server s2"]);
     assert_eq!(ways("u1", false), (vec!["web aa".into()], vec!["server: -".into(), "docs: -".into()]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Beside the conversation's own repository goes back what each of the turns
+/// did, and no more: a turn that tells nothing of one, or whose files are not
+/// told from another agent's, says so for all that changed in it.
+#[test]
+fn of_the_other_repositories_each_turn_that_goes_tells_what_it_did() {
+    let (mut talk, dir) = several("works");
+    let driver = Back::default();
+    let works = |talk: &Talk| {
+        let (ways, _) = talk.back_to("u1", &driver).unwrap().files(true).unwrap();
+        let tree = |tree: &Option<String>| tree.clone().unwrap_or_else(|| "-".to_owned());
+        ways.iter().map(|way| way.works.iter().map(|work| format!("{} {} {}", work.began, tree(&work.before), tree(&work.after))).collect::<Vec<_>>()).collect::<Vec<_>>()
+    };
+    let its_own: Vec<String> = Vec::new();
+    assert_eq!(works(&talk), [its_own.clone(), vec!["2 s2 s3".into(), "3 s3 s4".into()]]);
+    // Its beginning was told as it began, and is no more once it ended.
+    let shared = J::parse(r#"{"id":"a1","name":"web","folder":"/dev/web","before":"cc","after":"dd","others":[{"id":"b2","name":"server","folder":"/dev/server","after":"s4","why":"another agent worked in it at the same time."}]}"#).unwrap();
+    talk.checkpointed("t3", shared, Some((0, 0, 0)));
+    assert_eq!(works(&talk), [its_own.clone(), vec!["2 s2 s3".into(), "3 - s4".into()]]);
+    talk.checkpointed("t3", J::parse(r#"{"id":"a1","name":"web","folder":"/dev/web","before":"cc","after":"dd","others":[]}"#).unwrap(), Some((0, 0, 0)));
+    assert_eq!(works(&talk), [its_own, vec!["2 s2 s3".into(), "3 - -".into()]]);
+    // Above them all the first is one of the others, too.
+    talk.head.set("folder", "/dev");
+    let first = J::parse(r#"{"id":"a1","name":"web","folder":"/dev/web","after":"cc","why":"another agent worked in it at the same time.","others":[]}"#).unwrap();
+    talk.checkpointed("t2", first, None);
+    let checkpoint = talk.item("t2").unwrap().get(CHECKPOINT).cloned().unwrap();
+    assert_eq!((checkpoint.get("before"), checkpoint.str("after")), (None, Some("cc")));
+    let (ways, stay) = talk.back_to("u3", &driver).unwrap().files(true).unwrap();
+    assert_eq!((ways[0].works.len(), stay.len()), (1, 0));
+    let why = talk.back_to("u2", &driver).unwrap().files(true).unwrap_err();
+    assert_eq!(why, NO_FILES);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

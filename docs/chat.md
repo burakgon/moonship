@@ -765,9 +765,15 @@ has no `turn`; a message sent into a running turn has it.
             `"others":[{"id","name","folder","before"?,"head"?,"after"?,"then"?,"base"?,"unkept"?,"why"?,"files"?,"add"?,"del"?}]`,
             in the project's order. A client adds them up; one that does not know `others` shows the first. A turn has
             the repositories the project had as it began. One whose files could not be kept has its reason in `why`,
-            and the turn goes on: the notes `unrecorded-TURN-ID`, `unkept-TURN-ID` and `checkpoints-off-ID` name it,
-            ID being the repository's; the first has those without, and so do all where one reason holds for each. A
-            repository inside another is left alone by that one's checkpoints, and has its own.
+            which stands behind its name ("in server: it is in a partial clone, …"), and the turn goes on: the notes
+            `unrecorded-TURN-ID`, `unkept-TURN-ID` and `checkpoints-off-ID` name it, ID being the repository's; the
+            first has those without, and so do all where one reason holds for each. A repository inside another is
+            left alone by that one's checkpoints, and has its own. Other agents work in
+            the repositories beside the conversation's own too: where files of one changed while a turn ran and
+            another agent of this computer's Moonship worked in it, or in a project that has it, nobody can tell whose
+            change is whose. It then has no `before`, `head`, `base` or counts, and `why`: "another agent worked in it
+            at the same time." An agent that the conversation's own opened is none of those. In its own
+            repository all that changed is the turn's, as in a project with one.
             The turns of a conversation that goes on in its Terminal have a `checkpoint` too (0.38), `files`, `add` and
             `del` with it, also those that ran while nobody read it: "The files of agents in Terminals" below. What
             has no `before` says so in `why` alone, with no note.
@@ -884,7 +890,8 @@ agent works is looked at from the next stretch on, and goes back as far as that;
 - `why`, where a turn has no `before`: "its files were not yet kept when it began.", "its files were not kept when it
   began, and some had changed since they last were.", "another agent worked in this folder at the same time.", "you ran a
   command while it worked.", "it worked in another folder.", "its files were not kept when it ended.", or why none are
-  kept in that folder at all. What it changed is shown all the same. A turn nothing is known of, as one of an earlier
+  kept in that folder at all. What it changed is shown all the same. Of one of several repositories its name is said in
+  the place of "this folder". A turn nothing is known of, as one of an earlier
   version, has no `checkpoint`. Two agents whose projects have a repository in common both work there, wherever each
   began, and no files go back in it while another one does.
 - Going back takes only what the turns that go had changed. A file that changed after one of them ended, before the next
@@ -1083,7 +1090,13 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      Without it those of the first alone, as a client
                                                                      asks that shows no other, and the note says that
                                                                      the others stay. One that no checkpoint of before
-                                                                     is known of stays, and the note says why. `undo`
+                                                                     is known of stays, and the note says why. In those
+                                                                     beside the conversation's own, where other agents
+                                                                     work as well, only what the turns that go had
+                                                                     changed goes back, file by file, as in a Terminal
+                                                                     below: what changed between them or since stays, and
+                                                                     is named where a turn had changed it too. One in
+                                                                     which none of them changed a file is let be. `undo`
                                                                      brings back what went, and no more
                                                                      A note `back-…` says what
                                                                      happened, with the action `undo`; refused while it

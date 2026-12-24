@@ -14,7 +14,7 @@ use super::takeback::{Later, Pending};
 use super::*;
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::{ELSEWHERE, Event};
-use crate::chat::several::Backs;
+use crate::chat::several::{self, Backs};
 use crate::chat::talk::{Back, Files, NO_FILES, STAYED};
 use crate::chat::went::{self, Found, Went};
 
@@ -102,7 +102,10 @@ impl Host {
             (true, Some(first), Ok((ways, stay))) => Some((first, ways, stay)),
             _ => {
                 let turn = first.and_then(|first| self.talk.item(&told.turns[first].id));
-                let why = turn.and_then(|turn| turn.get("checkpoint")?.str("why").map(|why| format!("The files cannot be taken back: {why}")));
+                let why = turn.and_then(|turn| {
+                    let told = turn.get("checkpoint")?;
+                    Some(several::not_back(told, told.str("why")?))
+                });
                 return Err(why.unwrap_or_else(|| NO_FILES.to_owned()).into());
             }
         };
@@ -122,7 +125,7 @@ impl Host {
         // is kept before one of them changes: whoever finds this cut short
         // puts them back.
         let kept = Kept(Box::new(move |files| Went { files, ..went }.begins(&agent)));
-        let (check, own) = (self.no_other_agent(&ways), ways[0].place == back.ways[0].0);
+        let (check, own) = (self.no_other_agent(&ways), ways[0].place == back.ways[0].place);
         if let Some(there) = self.taking.there.as_mut() {
             there.over(Over { key: key.to_owned(), session: from, told, first, ways, what: format!("files as they were before going back to {id}"), check, kept });
         }

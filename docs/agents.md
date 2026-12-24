@@ -148,7 +148,7 @@ A chat asks once for all the folders you have not trusted yet, and names them. R
 
 One that you add to the project while an agent has its conversation is there for it from your next message on, and the chat says so above it: “server was added. Claude Code has it from the next message on.” An agent in a terminal keeps the folders it was started with. Start Claude Code or Antigravity again to give it the new one, or type `/add-dir ../server`. Codex gets it with the next message you send from its chat; resumed in a terminal it keeps the folders its conversation has. Pi and OpenCode work in any folder: tell them where it is.
 
-Under each turn stands what it changed in all of them, and those files go back together: in every repository, or in none where one of them cannot. This holds for a conversation in a terminal too.
+Under each turn stands what it changed in all of them, and those files go back together: in every repository, or in none where one of them cannot. This holds for a conversation in a terminal too. In the repositories beside the one it started in, only what its own turns changed goes back. Where another agent worked in one of them at the same time, nobody can tell whose change is whose: the turn does not count it, and going back leaves it as it is and says so.
 
 An agent that works in a worktree you or an agent made with Git itself, such as `.claude/worktrees/fix`, or in a clone inside a repository, has that one alone, wherever it stands. Only what it changed there is counted and goes back.
 

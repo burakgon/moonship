@@ -188,7 +188,7 @@ fn a_turn_is_told_what_it_changed_in_every_repository_the_project_had() {
     // The counts of the turn itself are the first's, as ever.
     assert_eq!((files[1].counts, files[1].look), (Some((2, 5, 1)), look(39_000.0)));
     let third = files[2].checkpoint.arr("others")[0].clone();
-    assert_eq!((third.str("why"), third.str("before"), third.str("base"), third.num("files")), (Some("another agent worked in this folder at the same time."), None, Some(tree('2').as_str()), Some(1.0)));
+    assert_eq!((third.str("why"), third.str("before"), third.str("base"), third.num("files")), (Some("another agent worked in it at the same time."), None, Some(tree('2').as_str()), Some(1.0)));
     assert_eq!((files[2].checkpoint.str("why"), files[2].look), (None, Some(Look { latest: 59_000.0, whole: false })), "nobody looked at the second then");
     // Told of a project that has it no more, or of another first one.
     assert_eq!(super::files_of(&all, &kept, &two()[..1])[1].as_ref().unwrap().checkpoint, files_of(&all, &own, HERE)[1].as_ref().unwrap().checkpoint);

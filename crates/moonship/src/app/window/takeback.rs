@@ -143,8 +143,15 @@ impl Viewer {
         let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
         let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Edit from Here");
         if edit.files.is_ok() {
-            // In a Terminal what the person changed since stays, and is named.
-            question.check = Some((if edit.there { "Also take the files back" } else { "Also take the files back (yours included)" }.to_owned(), false));
+            // In a Terminal what the person changed since stays, and is named,
+            // and so it does in the repositories the chat is not in.
+            let yours = match &edit.own {
+                _ if edit.there => String::new(),
+                Some(name) => format!(" (yours in {name} included)"),
+                None if edit.within.is_empty() => " (yours included)".to_owned(),
+                None => String::new(),
+            };
+            question.check = Some((format!("Also take the files back{yours}"), false));
         }
         // The question is answered before a file or a review has the keys.
         self.set_aside();

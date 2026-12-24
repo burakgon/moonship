@@ -183,6 +183,55 @@ fn changed(ms: &Moonship, id: &str, many: usize) -> (Client, String, String) {
     (client, first.join("\n"), last(&told))
 }
 
+/// Other agents work in `server` too. What one did there while a turn ran in
+/// `web` is not counted as that turn's and stays as it is, and so does what
+/// one did between two turns: a going back takes what its own turns changed.
+#[test]
+fn a_going_back_leaves_what_another_agent_did_in_the_other_repository() {
+    let (ms, all, _, mut client) = both();
+    let exe = ms.dir.join("moonship");
+    let there = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent claude", all[1].display(), exe.display())]);
+    let (mut other, _) = Client::hello(&ms, &there, r#"{"hello":1,"app":"test","last":40}"#);
+    let mut theirs = |words: &str| {
+        send(&mut other, words);
+        other.until(|l| l.contains(r#""after":""#));
+    };
+    // It sits there and does nothing: the turn is the one agent's, in both.
+    let (first, told) = writes(&mut client, "one");
+    assert!(!told.contains(r#""why":"#) && told.contains(r#""files":2,"add":2,"del":1"#), "{told}");
+    theirs("writes between.txt made, notes.txt theirs");
+    let mut meanwhile = |client: &mut Client, name: &str, before_the_end: &dyn Fn()| {
+        let message = send(client, "wait here");
+        client.until(|l| l.matches(r#""before":""#).count() == 2);
+        theirs(&format!("writes {name}.txt made"));
+        before_the_end();
+        client.ask(r#"{"do":"stop"}"#);
+        (message, client.until(|l| l.matches(r#""after":""#).count() == 2).pop().unwrap())
+    };
+    let (second, told) = meanwhile(&mut client, "meanwhile", &|| {});
+    let (own, others) = told.split_once(r#""others":["#).unwrap();
+    let others = others.split_once("],").unwrap().0;
+    assert!(own.contains(r#""before":""#) && !own.contains(r#""why":"#), "{told}");
+    let why = "another agent worked in it at the same time.";
+    assert!(others.contains(&format!(r#""why":"{why}""#)) && !others.contains(r#""before":"#) && !others.contains(r#""files":"#), "{told}");
+    // Another Core has taken over by the time a turn ends.
+    let (_, told) = meanwhile(&mut client, "again", &|| drop(ms.ok(&["handoff"])));
+    assert!(told.contains(&format!(r#""why":"{why}""#)), "{told}");
+    let all_of_it = "again.txt between.txt meanwhile.txt notes.txt";
+    let rewind = |message: &str| format!(r#"{{"do":"rewind","id":"{message}","files":true,"all":true}}"#);
+    let (lines, answer) = asks(&mut client, &rewind(&second));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains(&format!("The files were taken back too. Those in server stay as they are: {why}")), "{lines}\n{answer}");
+    assert_eq!(files(&all), ["one", "theirs", &all_of_it.replace("notes.txt", "notes.txt one.txt")]);
+    let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    let (lines, answer) = asks(&mut client, &rewind(&first));
+    assert!(answer.contains(r#""ok":true"#) && lines.contains("in web and server, but for 4 files that stayed as they are: server/again.txt, server/between.txt"), "{lines}\n{answer}");
+    assert_eq!(files(&all), ["as committed", "theirs", all_of_it]);
+    let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    assert_eq!(files(&all), ["one", "theirs", &all_of_it.replace("notes.txt", "notes.txt one.txt")]);
+}
+
 /// As Codex's own program works in a Terminal, whether or not its chat is
 /// open: what is kept beside the Core is told and goes back as that of a
 /// chat with a program of its own.

@@ -521,6 +521,7 @@ impl Core {
         let result: Result<Reply, String> = (|| {
             Ok(match words.as_slice() {
                 ["rows"] => Reply::Text { text: self.list.rows.json() },
+                ["worked", since] => Reply::Text { text: self.worked(since.parse().map_err(|_| format!("not a number: {since}"))?)? },
                 // A client tells the kinds it knows (0.31); one that does not
                 // is told of the first kinds alone, its count with them.
                 ["notifications"] => Reply::Text { text: self.list.notices.json_of(crate::notifications::MOST, &crate::notifications::known(None)) },
