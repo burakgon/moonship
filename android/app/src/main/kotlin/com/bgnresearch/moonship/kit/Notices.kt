@@ -14,6 +14,8 @@ import androidx.compose.runtime.setValue
  * where it is seen beside something else. */
 internal class Notice(val words: String, val action: String? = null, val failed: Boolean = false, val due: Long? = null, val whole: Long = 8_000,
     val tag: String = "notice", val actionTag: String = "$tag-action", val other: NoticeOther? = null, val ofList: Boolean = false,
+    /** Whether what it says is still so: it goes as soon as that is not. */
+    val still: () -> Boolean = { true },
     val press: () -> Unit = {})
 
 /** What else can be done about a notice, besides its action. */
@@ -73,7 +75,7 @@ internal class Notices(private val clock: () -> Long = SystemClock::elapsedRealt
 
     /** The time of the shown one is over: the next. One that could be taken back until a time now past says nothing true any more. */
     fun turn() {
-        waiting.removeAll { it.due != null && it.due <= clock() }
+        waiting.removeAll { it.due != null && it.due <= clock() || !it.still() }
         val next = waiting.minByOrNull { if (it.due != null) 0 else if (it.failed) 1 else if (undoes(it)) 2 else 3 }
         waiting.remove(next)
         if (next == null) shown = null else show(next)

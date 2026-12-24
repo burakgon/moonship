@@ -56,6 +56,20 @@ class NoticesTest {
         assertNull(notices.shown)
     }
 
+    @Test fun whatIsNoLongerSoIsNotSaidOnceItsTurnComes() {
+        var sleeps = true
+        notices.say(Notice("It failed", failed = true))
+        notices.say(Notice("“Bench” is asleep.", "Undo", still = { sleeps }))
+        sleeps = false
+        pass(6_000)
+        assertNull(notices.shown)
+        // Said while it is so, it stays its time as every other.
+        sleeps = true
+        notices.say(Notice("“Bench” is asleep.", "Undo", still = { sleeps }))
+        pass(5_999)
+        assertEquals("“Bench” is asleep.", notices.shown?.words)
+    }
+
     @Test fun theUndoThatIsShownIsAlwaysTheOneOfTheLastThingDone() {
         notices.say(undo("Marked done"))
         pass(1_000)

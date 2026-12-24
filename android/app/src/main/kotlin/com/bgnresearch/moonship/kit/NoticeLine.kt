@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.ink
 import com.bgnresearch.moonship.prefs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One line over the foot for what was just done, with the way to take it back: "Marked done" and Undo. It asks nothing and goes by
  * itself. Where what it says is still to come (a tab that closes once the time is over) a ring shows what is [remaining], from 1 to
@@ -95,7 +98,7 @@ internal fun NoticeSlot(notices: Notices, modifier: Modifier = Modifier) {
     val now = notices.shown
     LaunchedEffect(now) {
         if (now == null) return@LaunchedEffect
-        delay(notices.left())
+        withTimeoutOrNull(notices.left()) { snapshotFlow(now.still).first { !it } }
         if (notices.shown === now) notices.turn()
     }
     AnimatedContent(now, modifier, transitionSpec = {

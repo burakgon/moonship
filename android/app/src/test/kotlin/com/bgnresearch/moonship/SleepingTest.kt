@@ -107,8 +107,21 @@ class SleepingTest {
         // Somebody woke it in that very moment.
         assertEquals("It is waking. !" to "Şu an uyandırılıyor. !", stays("Waking…"))
         assertEquals("It has begun to work. !" to "Çalışmaya başladı. !", stays("It has begun to work."))
-        assertEquals("There is no room to keep its screen. It stays awake. !" to "Ekranını saklayacak yer yok. Uyanık kalıyor. !", stays(SleepNews.NO_ROOM))
+        assertEquals("There is no agent in it that can sleep. !" to "İçinde uyuyabilecek bir ajan yok. !", stays("There is no agent in it that can sleep."))
+        assertEquals("$full !" to "Ekranını saklayacak yer yok. Uyanık kalıyor. !", stays(full))
+        assertEquals("$late !" to "Ona zaman kalmadı. Uyanık kalıyor. !", stays(late))
     }
+
+    /** Of several it is only told how many stay awake; what the person has to do something about is said after that. */
+    @Test fun aFullDiskIsToldOfSeveralToo() {
+        fun after(vararg why: String, alone: Boolean = false) =
+            SleepNews.after(SleepTold(mapOf(1 to 640 * mb), emptyMap(), why.withIndex().associate { (at, words) -> at + 2 to words }), alone)?.theirs
+        assertEquals(listOf(null, full, late, full), listOf(after("Working"), after("Working", full), after(late), after(late, full)))
+        // One alone has said it already.
+        assertNull(after(full, alone = true))
+    }
+    private val full = "There is no room to keep its screen. It stays awake."
+    private val late = "There was no time left for it. It stays awake."
 
     @Test fun memoryIsSaidInTensAndThenInTenths() {
         fun said(mb: Double) = SleepNews.memory((mb * 1024 * 1024).toLong(), english.locale)
@@ -130,8 +143,17 @@ class SleepingTest {
         assertEquals("Claude Code uyandırılıyor…", said("Waking Claude Code…"))
         for ((why, turkish) in listOf("Its conversation is gone." to "Konuşması artık yok.", "Its profile was removed." to "Profili kaldırılmış.",
             "Its folder is no longer there." to "Klasörü artık yok.", "It said nothing for a minute." to "Bir dakika boyunca hiçbir şey söylemedi.",
-            "Codex is not installed any more." to "Codex artık kurulu değil.", "error: no such model" to "error: no such model"))
+            "It ended without a word." to "Hiçbir şey söylemeden kapandı.", "Its conversation is open outside Moonship." to "Konuşması Moonship dışında açık.",
+            "Its conversation is open in Terminal 3." to "Konuşması Terminal 3 içinde açık.",
+            "Moonship's own program is not there any more." to "Moonship’in kendi programı artık yerinde değil.",
+            "Cannot start the shell. Check the settings on this computer." to "Kabuk başlatılamıyor. Bu bilgisayardaki ayarları denetleyin.",
+            "Codex is not installed any more." to "Codex artık kurulu değil.", "error: no such model" to "error: no such model")) {
             assertEquals("Codex uyanmadı: $turkish", said("Codex did not wake: $why"))
+            // Beside its row, under its words.
+            assertEquals(turkish, said(why))
+        }
+        // The alert's title.
+        assertEquals("Codex uyanmadı", said("Codex did not wake"))
         assertEquals("Konuşması, uyanınca yeniden görünür.", said("Its conversation shows again once it is awake."))
     }
 

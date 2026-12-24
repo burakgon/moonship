@@ -129,7 +129,7 @@ internal class ListActs(private val book: ListBook, private val scope: () -> Cor
  * over the foot takes the words from here and shows them. */
 internal object ListFoot {
     /** [ofList]: it is about the list's rows, and stands over that where the list is beside something else. */
-    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false, val ofList: Boolean = true)
+    class Note(val words: String, val undo: (() -> Unit)?, val failed: Boolean = false, val ofList: Boolean = true, val still: () -> Boolean = { true })
 
     var note by mutableStateOf<Note?>(null)
     /** A row whose time to sleep is being chosen on a clock. */
@@ -145,8 +145,9 @@ internal object ListFoot {
     /** Nothing is asked. */
     val free get() = snoozing == null && renaming == null && closing == null && naming == null && losing == null
 
-    fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true) {
-        if (words.isNotEmpty()) note = Note(words, undo, failed, ofList)
+    /** [still]: whether what it says is still so. */
+    fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true, still: () -> Boolean = { true }) {
+        if (words.isNotEmpty()) note = Note(words, undo, failed, ofList, still)
     }
 }
 

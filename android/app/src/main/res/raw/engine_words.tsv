@@ -1763,9 +1763,16 @@ Its conversation is gone.	Konuşması artık yok.
 %s is not installed any more.	%s artık kurulu değil.
 Its profile was removed.	Profili kaldırılmış.
 It said nothing for a minute.	Bir dakika boyunca hiçbir şey söylemedi.
+Moonship's own program is not there any more.	Moonship’in kendi programı artık yerinde değil.
+It ended without a word.	Hiçbir şey söylemeden kapandı.
+Its conversation is open outside Moonship.	Konuşması Moonship dışında açık.
+Its conversation is open in Terminal %s.	Konuşması Terminal %s içinde açık.
 It has begun to work.	Çalışmaya başladı.
 There is no room to keep its screen. It stays awake.	Ekranını saklayacak yer yok. Uyanık kalıyor.
+There was no time left for it. It stays awake.	Ona zaman kalmadı. Uyanık kalıyor.
+There is no agent in it that can sleep.	İçinde uyuyabilecek bir ajan yok.
 Asleep · Press Return to wake it	Uykuda · Uyandırmak için Return’e basın
+It did not wake: %s	Uyanmadı: %s
 Asleep. Your next message wakes it.	Uykuda. Yazacağınız mesaj onu uyandırır.
 Waking %s…	%s uyandırılıyor…
 %1$s did not wake: %2$s	%1$s uyanmadı: %2$s
@@ -1774,6 +1781,14 @@ Waking %s…	%s uyandırılıyor…
 %s did not wake: Its profile was removed.	%s uyanmadı: Profili kaldırılmış.
 %s did not wake: Its folder is no longer there.	%s uyanmadı: Klasörü artık yok.
 %s did not wake: It said nothing for a minute.	%s uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.
+%s did not wake: It ended without a word.	%s uyanmadı: Hiçbir şey söylemeden kapandı.
+%s did not wake: Its conversation is open outside Moonship.	%s uyanmadı: Konuşması Moonship dışında açık.
+%1$s did not wake: Its conversation is open in Terminal %2$s.	%1$s uyanmadı: Konuşması Terminal %2$s içinde açık.
+%s did not wake: Moonship's own program is not there any more.	%s uyanmadı: Moonship’in kendi programı artık yerinde değil.
+%s did not wake: Cannot start the shell. Check the settings on this computer.	%s uyanmadı: Kabuk başlatılamıyor. Bu bilgisayardaki ayarları denetleyin.
+%s asks something in the Terminal.	%s Terminal’de bir şey soruyor.
+%s did not wake	%s uyanmadı
+%s did not wake.	%s uyanmadı.
 Its conversation shows again once it is awake.	Konuşması, uyanınca yeniden görünür.
 What was said before this is left out while it sleeps.	Bundan önce söylenenler, o uyurken gösterilmez.
 It is asleep. Wake it first.	Uykuda. Önce onu uyandırın.

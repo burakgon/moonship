@@ -73,8 +73,11 @@ internal fun MenuRows.sleepRow(group: MenuGroup, offer: SleepOffer?, say: (Strin
 /** What came of it, as the person is told: [undo] are the ones that sleep now, which a press wakes again. */
 internal class SleepNews(val said: List<Say>, val undo: List<Int> = emptyList(), val failed: Boolean = false) {
     companion object {
-        /** The computer's reason that is told of several too, for somebody has to do something about it. */
-        const val NO_ROOM = "There is no room to keep its screen. It stays awake."
+        /** The computer's reasons that are told of several too, for somebody has to do something about it. */
+        private val TOLD = listOf("There is no room to keep its screen. It stays awake.", "There was no time left for it. It stays awake.")
+
+        /** What is said after the rest, of several. */
+        fun after(told: SleepTold, alone: Boolean) = if (alone) null else TOLD.firstOrNull { it in told.stays.values }?.let(Say::theirs)
 
         /** Of one [alone] it is said why it stays awake; of several only how many do, as they would lose something: the list shows who began to work.
          * [name] is the one that sleeps, where that is one. */
@@ -187,22 +190,24 @@ internal class SleepBook(private val host: Computer) {
                 return@launch
             }
             val news = SleepNews.of(told, alone, names[told.slept.keys.firstOrNull()].orEmpty(), host.app.resources.configuration.locales[0])
-            tell(news.said, news.failed, ofList, if (news.undo.isEmpty()) null else ({ wake(news.undo, ofList) }))
-            if (!alone && SleepNews.NO_ROOM in told.stays.values) {
+            if (news.undo.isEmpty()) tell(news.said, news.failed, ofList) else tell(news.said, news.failed, ofList, rests(news.undo)) { wake(news.undo, ofList) }
+            SleepNews.after(told, alone)?.let { why ->
                 snapshotFlow { ListFoot.note }.first { it == null }
-                tell(listOf(Say.theirs(SleepNews.NO_ROOM)), failed = true, ofList)
+                tell(listOf(why), failed = true, ofList)
             }
         }
     }
 
     /** Wakes agents. That they wake shows at once, before their computer says so. */
     fun wake(ids: List<Int>, ofList: Boolean) {
-        val slept = ids.mapNotNull(host.facts::get).filter { it.sleep != Sleep.Waking }
-        if (slept.isEmpty()) return
+        val called = ids.filter { host.facts[it]?.sleep != Sleep.Waking }
+        if (called.isEmpty()) return
+        // One that woke meanwhile stays as it is.
+        val slept = called.mapNotNull(host.facts::get).filter { it.sleep == Sleep.Asleep || it.sleep == Sleep.NotWoken }
         for (facts in slept) host.facts[facts.id] = facts.copy(sleep = Sleep.Waking, sleepSays = "")
         host.scope.launch {
             try {
-                directory.wake(slept.map { it.id })
+                directory.wake(called)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -219,8 +224,18 @@ internal class SleepBook(private val host: Computer) {
     private fun refused(error: Exception, ofList: Boolean) =
         tell(listOf(error.remoteWords()?.let(Say::theirs) ?: Say.of(error.failure().message())), failed = true, ofList)
 
-    private fun tell(said: List<Say>, failed: Boolean, ofList: Boolean, undo: (() -> Unit)? = null) =
-        ListFoot.say(said.joinToString(" ") { it.theirs?.let(::say) ?: it.words(host.app.resources) }, undo, failed, ofList)
+    private fun tell(said: List<Say>, failed: Boolean, ofList: Boolean, still: () -> Boolean = { true }, undo: (() -> Unit)? = null) =
+        ListFoot.say(said.joinToString(" ") { it.theirs?.let(::say) ?: it.words(host.app.resources) }, undo, failed, ofList, still)
+
+    /** Whether one of [ids] still sleeps. That they do is told by itself, a moment before or after the answer. */
+    private fun rests(ids: List<Int>): () -> Boolean {
+        var began = false
+        return {
+            val sleeps = ids.any { host.facts[it]?.sleep == Sleep.Asleep }
+            began = began || sleeps
+            sleeps || !began
+        }
+    }
 
     private companion object {
         /** After how long without an answer it is said what goes on. */

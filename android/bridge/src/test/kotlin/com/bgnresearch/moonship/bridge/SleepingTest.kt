@@ -80,10 +80,11 @@ class SleepingTest {
         Unit
     }
 
-    /** Putting one to sleep waits for its program's end; no request of it is sent twice by itself. */
+    /** The computer keeps the conversation of each first and answers within two and a half minutes, however many they are; no request
+     * of it is sent twice by itself. */
     @Test fun aSleepHasTheTimeItsAgentsNeed() {
         val sleep = Request.projects(arrayOf("sleep", "7"))
-        assertEquals(80_000L, sleep.timeout)
+        assertTrue(sleep.timeout > 150_000L)
         assertEquals(20_000L, Request.projects(arrayOf("wake", "7")).timeout)
         assertTrue(sleep.blocksRecovery)
         assertFalse(Request.projects(arrayOf("list")).blocksRecovery)
