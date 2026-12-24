@@ -105,6 +105,10 @@ impl Around {
         own().or_else(|| environment::login_variable(name).inspect(|_| self.login.set(true)))
     }
 
+    fn named(&self, name: &str) -> Named {
+        self.variable(name).map_or(Named::Unset, Named::Is)
+    }
+
     /// The program called `name`, in the folders of `path` where the server
     /// has a PATH of its own.
     fn program(&self, name: &OsStr, path: Option<&OsStr>) -> Option<PathBuf> {
@@ -122,8 +126,21 @@ impl Around {
 /// Becomes `server`: only why that cannot be comes back.
 fn becomes(server: &Server, around: &Around) -> Result<String, String> {
     let Runs::Command(words) = &server.runs else { return Err(format!("{} is no longer a command in Moonship's list.", server.name)) };
-    let words = words.iter().map(|word| filled(word, &|name| around.variable(name))).collect::<Result<Vec<_>, _>>()?;
-    let values = server.values.iter().map(|(name, value)| Ok((name, filled(value, &|name| around.variable(name))?))).collect::<Result<Vec<_>, String>>()?;
+    let values = server.values.iter().enumerate().map(|(at, (name, _))| Ok((name, value(server, at, around, &[])?))).collect::<Result<Vec<_>, String>>()?;
+    let script = script(words);
+    let read = |(at, word): (usize, &String)| {
+        let filled = filled(word, &|name| {
+            let own = values.iter().find(|(known, _)| *known == name).map(|(_, value)| value.clone());
+            Ok(match own {
+                // The program is looked for here, before it can read a word.
+                Some(value) if at == 0 => Named::Is(value),
+                Some(value) => Named::Stays(value),
+                None => around.named(name),
+            })
+        });
+        if script == Some(at) { Ok(word.into()) } else { filled }
+    };
+    let words = words.iter().enumerate().map(read).collect::<Result<Vec<OsString>, _>>()?;
     let first = words.first().ok_or("A command begins with its program.")?;
     // What a shell calls it, and nothing of where it lies: this is read on
     // other screens.
@@ -139,6 +156,34 @@ fn becomes(server: &Server, around: &Around) -> Result<String, String> {
     Ok(format!("{called} could not be started: {}", command.envs(values).exec()))
 }
 
+/// The server's variable at `at`, with what its value names in its place:
+/// another of the server's own, or one of the environment. What is named
+/// within itself, as in `~/bin:$PATH`, is the environment's.
+fn value(server: &Server, at: usize, around: &Around, within: &[usize]) -> Result<OsString, String> {
+    let within = [within, &[at]].concat();
+    filled(&server.values[at].1, &|name| match server.values.iter().position(|(known, _)| known == name) {
+        Some(own) if !within.contains(&own) => value(server, own, around, &within).map(Named::Is),
+        _ => Ok(around.named(name)),
+    })
+}
+
+/// Which of `words` a shell among them is to run, as in `sh -c '…'`: it reads
+/// that itself, and what it names may come from there.
+fn script(words: &[String]) -> Option<usize> {
+    let is_shell = |word: &String| ["sh", "bash", "zsh", "dash", "ksh", "fish"].contains(&word.rsplit('/').next().unwrap_or(word));
+    let mut rest = words.iter().enumerate().skip(words.iter().position(is_shell)? + 1);
+    while let Some((at, option)) = rest.next().filter(|(_, word)| word.starts_with('-')) {
+        match option {
+            long if long.starts_with("--") => {}
+            runs if runs.ends_with('c') => return Some(at + 1).filter(|at| *at < words.len()),
+            // As in `-euo pipefail`.
+            takes if takes.ends_with('o') => drop(rest.next()),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The headers of `server` with what they name in its place, for an agent
 /// that takes them only as they are.
 pub fn filled_values(server: &Server) -> Result<Vec<(String, String)>, String> {
@@ -147,7 +192,7 @@ pub fn filled_values(server: &Server) -> Result<Vec<(String, String)>, String> {
 }
 
 fn header(name: &str, text: &str, around: &Around) -> Result<String, String> {
-    let filled = filled(text, &|name| around.variable(name))?;
+    let filled = filled(text, &|name| Ok(around.named(name)))?;
     filled.into_string().ok().filter(|value| !value.contains(['\r', '\n', '\0'])).ok_or_else(|| format!("The value of {name} is one line."))
 }
 
@@ -165,12 +210,23 @@ fn headers(server: &Server, one: Option<&str>, around: &Around) -> Result<String
     }
 }
 
+/// What a name in a text stands for.
+enum Named {
+    /// This, in its place.
+    Is(OsString),
+    /// A variable of the very program that reads the text, with this value:
+    /// the name stays. A shell fills it in itself, as many programs do with
+    /// a header; filled in here it would stand in the list of processes.
+    Stays(OsString),
+    Unset,
+}
+
 /// `text` with what it names in its place: a variable as `$NAME`, `${NAME}`
 /// or `${NAME:-otherwise}`, and the home folder where it begins with `~/`.
 /// One that is not set is an error where the text says nothing else, or says
 /// it in braces. Any other `$` stays as it is: a password may have one, and
 /// what comes after it is nobody's to read in an error.
-fn filled(text: &str, variable: &dyn Fn(&str) -> Option<OsString>) -> Result<OsString, String> {
+fn filled(text: &str, named: &dyn Fn(&str) -> Result<Named, String>) -> Result<OsString, String> {
     let missing = |name: &str| format!("The variable {name} is not set.");
     let is_name = |name: &str| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
     let mut whole = OsString::new();
@@ -200,12 +256,15 @@ fn filled(text: &str, variable: &dyn Fn(&str) -> Option<OsString>) -> Result<OsS
             whole.push("$");
             continue;
         }
-        match (variable(name), otherwise) {
-            (Some(value), Some(_)) if !value.is_empty() => whole.push(value),
-            (_, Some(otherwise)) => whole.push(otherwise),
-            (Some(value), None) => whole.push(value),
-            (None, None) if braced.is_some() || super::refers(text) => return Err(missing(name)),
-            (None, None) => {
+        match (named(name)?, otherwise) {
+            (Named::Is(value) | Named::Stays(value), Some(otherwise)) if value.is_empty() => whole.push(otherwise),
+            (Named::Unset, Some(otherwise)) => whole.push(otherwise),
+            (Named::Is(value), _) => whole.push(value),
+            // What is for an empty one is not needed, and few programs that
+            // fill in a name know it.
+            (Named::Stays(_), Some(_)) => whole.push(format!("${{{name}}}")),
+            (Named::Unset, None) if braced.is_some() || super::refers(text) => return Err(missing(name)),
+            (Named::Stays(_) | Named::Unset, None) => {
                 whole.push("$");
                 continue;
             }
@@ -222,12 +281,16 @@ mod tests {
 
     #[test]
     fn a_value_is_filled_from_its_variables_and_any_other_dollar_stays() {
-        let variable = |name: &str| match name {
-            "TOKEN" => Some(OsString::from("t0k")),
-            "EMPTY" => Some(OsString::new()),
-            _ => None,
+        let named = |name: &str| {
+            Ok(match name {
+                "TOKEN" => Named::Is("t0k".into()),
+                "EMPTY" => Named::Is(OsString::new()),
+                "OWN" => Named::Stays("0wn".into()),
+                "BARE" => Named::Stays(OsString::new()),
+                _ => Named::Unset,
+            })
         };
-        let filled = |text: &str| filled(text, &variable).map(|text| text.into_string().unwrap());
+        let filled = |text: &str| filled(text, &named).map(|text| text.into_string().unwrap());
         for (text, is) in [
             ("", ""),
             ("plain", "plain"),
@@ -248,6 +311,13 @@ mod tests {
             ("$", "$"),
             ("a/~/b", "a/~/b"),
             ("~", "~"),
+            // The program's own to fill in.
+            ("$OWN", "$OWN"),
+            ("Authorization:${OWN}", "Authorization:${OWN}"),
+            ("${TOKEN}$OWN,${OWN}", "t0k$OWN,${OWN}"),
+            ("a${OWN:-other}b", "a${OWN}b"),
+            ("${BARE:-other}", "other"),
+            ("${BARE}", "${BARE}"),
         ] {
             assert_eq!(filled(text).as_deref(), Ok(is), "{text}");
         }
@@ -256,6 +326,27 @@ mod tests {
         }
         let home = std::env::var("HOME").unwrap();
         assert_eq!(filled("~/x/$TOKEN"), Ok(format!("{home}/x/t0k")));
+    }
+
+    #[test]
+    fn a_value_names_another_of_its_server_and_never_itself() {
+        let mut server = Server::new("a", Runs::Command(vec!["a".into()]));
+        server.values = [("HEADER", "Bearer ${TOKEN}"), ("TOKEN", "t0k"), ("HOME", "$HOME/a"), ("ONE", "$TWO"), ("TWO", "$ONE")].map(|(name, value)| (name.to_owned(), value.to_owned())).to_vec();
+        let around = Around { login: Cell::new(false) };
+        let value = |at: usize| value(&server, at, &around, &[]).map(|value| value.into_string().unwrap());
+        assert_eq!([value(0), value(1), value(2)], ["Bearer t0k".to_owned(), "t0k".into(), format!("{}/a", std::env::var("HOME").unwrap())].map(Ok));
+        // Two that name each other come to an end.
+        assert_eq!(value(3), Err("The variable ONE is not set.".into()));
+    }
+
+    #[test]
+    fn what_a_shell_is_to_run_is_its_own_to_read() {
+        let script = |line: &str| script(&line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        for (line, at) in
+            [("sh -c x", Some(2)), ("/bin/bash -lc x y", Some(2)), ("bash --norc -euo pipefail -c x", Some(5)), ("docker run -i image sh -c x", Some(6)), ("bash x.sh -c y", None), ("bash -c", None), ("sh", None), ("npx -c x", None)]
+        {
+            assert_eq!(script(line), at, "{line}");
+        }
     }
 
     #[test]

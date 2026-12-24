@@ -265,3 +265,53 @@ fn the_wrapper_becomes_the_server_and_names_a_missing_variable() {
     let (_, well, out, said) = wrapped(&ms, &["headers", "d", "1"], &[]);
     assert_eq!((well, out.as_str(), said.as_str()), (false, "", "moonship: The variable GITHUB_TOKEN is not set.\n"));
 }
+
+/// As the page of mcp-remote has one write a header. That program fills in
+/// what is its own variable, as a shell does in its script, and no value
+/// stands in the list of processes.
+#[test]
+fn a_command_that_names_its_servers_own_variable_fills_it_in_itself() {
+    let ms = lab();
+    // Its words as it got them, then each header as it sends it.
+    write_program(
+        &ms.dir.join("bin/remote"),
+        br#"#!/bin/sh
+printf '%s|' "$@"; echo
+for word in "$@"; do
+    case $word in *'${'*'}'*) name=${word#*'${'}; name=${name%%'}'*}; eval "value=\$$name"; echo "sends ${word%%'${'*}$value";; esac
+done
+"#,
+    );
+    let bin = ms.dir.join("bin").display().to_string();
+    let remote = r#"{"name":"remote","command":["remote","https://a.example/mcp","--header","Authorization:${AUTH_HEADER}"],"variables":{"AUTH_HEADER":"Bearer ${TOKEN}","TOKEN":"value-one"}}"#;
+    list(
+        &ms,
+        &[
+            remote,
+            r#"{"name":"script","command":["/bin/sh","-c","for at in 1 2; do echo \"${at} ${TOKEN} $TOKEN\"; done"],"variables":{"TOKEN":"value-two"}}"#,
+            r#"{"name":"words","command":["remote","$TOKEN","a${TOKEN:-none}","${EMPTY:-none}","${OTHER:-none}","${KIND}"],"variables":{"TOKEN":"value-three","EMPTY":""}}"#,
+            &r#"{"name":"program","command":["${WHERE}/remote","${TOKEN}"],"variables":{"WHERE":"BIN","TOKEN":"${TOKEN}"}}"#.replace("BIN", &bin),
+        ],
+    );
+    let run = |name: &str, with: &[(&str, &str)]| {
+        let (_, well, out, said) = wrapped(&ms, &["run", name, "1"], with);
+        assert!(well, "{name}: {said}");
+        out
+    };
+    // Whatever the agent has under that name is another's.
+    let other = [("TOKEN", "value-four"), ("AUTH_HEADER", "value-five"), ("KIND", "kind")];
+    for with in [&other[..], &other[2..]] {
+        assert_eq!(run("remote", with), "https://a.example/mcp|--header|Authorization:${AUTH_HEADER}|\nsends Authorization:Bearer value-one\n");
+        assert_eq!(run("script", with), "1 value-two value-two\n2 value-two value-two\n");
+        // One that fills in nothing itself has the name.
+        assert_eq!(run("words", with), "$TOKEN|a${TOKEN}|none|none|kind|\nsends avalue-three\n");
+    }
+    assert_eq!(run("program", &other), "${TOKEN}|\nsends value-four\n");
+    // Each agent has the same of it: the word for it, and nothing of its own
+    // to fill in.
+    list(&ms, &[remote]);
+    let told = [claudes(&start(&ms, &["claude"])).unwrap(), pis(&start(&ms, &["pi"])).unwrap(), start(&ms, &["opencode"]).environment["OPENCODE_CONFIG_CONTENT"].clone()];
+    for told in told {
+        assert!(told.contains(r#""run","remote","1""#) && !told.contains("AUTH_HEADER") && !told.contains("value-one"), "{told}");
+    }
+}
