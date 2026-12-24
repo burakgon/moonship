@@ -56,6 +56,18 @@ impl Lab {
         self.put(begun.with("state", if exit == 0 { "done" } else { "failed" }).with("exit", exit as f64).with("out", out));
     }
 
+    /// The same, where its agent says that it ran in the chat's folder.
+    fn ran_here(&mut self, id: &str, what: &str, exit: i64, out: &str) {
+        let state = if exit == 0 { "done" } else { "failed" };
+        self.put(J::obj().with("id", id).with("kind", "step").with("verb", "run").with("what", what).with("here", "").with("state", state).with("exit", exit as f64).with("out", out));
+    }
+
+    /// A message of the person's that went, and the turn it begins.
+    fn asked(&mut self, n: u32) {
+        self.tell(&format!(r#"{{"id":"u{n}","kind":"user","text":"Do {n}","state":"sent","key":"k{n}"}}"#));
+        self.turn(&format!("t{n}"));
+    }
+
     /// The running turn ended, and its files were looked at.
     fn ends(&mut self, latest: Option<f64>) {
         let turn = self.running.clone().unwrap();
@@ -276,6 +288,15 @@ impl Driver for Quiet {
     fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
         Ok(())
     }
+    fn can_go_back(&self) -> bool {
+        true
+    }
+    fn go_back(&mut self, _back: &Back) -> Result<(), String> {
+        Ok(())
+    }
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -403,6 +424,135 @@ fn a_conversation_that_holds_a_line_too_deep_to_be_read_opens() {
     // Nor does one that comes now end it.
     t.put(J::parse(r#"{"id":"t2","kind":"turn","began":2000}"#).unwrap());
     t.put(J::parse(&step("s3", 9, &deep)).unwrap());
+}
+
+const EDIT: &str = r#"{"id":"ID","kind":"step","verb":"edit","what":"src/a.rs","state":"done"}"#;
+
+/// Three turns of an agent that says with each command where it ran: one of
+/// before there were records, one whose files somebody changed after its
+/// tests, and one that mended what failed.
+fn said(name: &str) -> Lab {
+    let mut t = lab(name, "codex");
+    t.asked(1);
+    t.ran_here("s1", "cargo test", 0, OK);
+    t.settle("done");
+    t.ran.due.clear();
+    t.ran.waits.clear();
+    t.asked(2);
+    t.ran_here("s2", "cargo test", 0, OK);
+    t.ends(Some(js::now_ms() + 60_000.0));
+    t.asked(3);
+    t.ran_here("s3", "cargo test", 101, BAD);
+    t.tell(&EDIT.replace("ID", "s4"));
+    t.ran_here("s5", "cargo test", 0, OK);
+    t.ends(None);
+    t
+}
+
+const SAID: [&str; 3] = ["", "stale tests passed", "passed tests 42"];
+
+fn all_told(t: &Lab) -> [String; 3] {
+    ["t1", "t2", "t3"].map(|id| t.told(id))
+}
+
+#[test]
+fn a_copy_of_a_conversation_has_each_record_as_it_was_made() {
+    let mut t = said("copied");
+    assert_eq!(all_told(&t), SAID);
+    // Its last turn left one in the background.
+    t.asked(4);
+    t.tell(r#"{"id":"s6","kind":"step","verb":"run","what":"cargo test","here":"","state":"doing","background":true,"began":2000}"#);
+    t.ends(None);
+    assert_eq!(t.told("t4"), "running tests");
+    let copied = back::copied(&std::fs::read(t.1.join("c.jsonl")).unwrap(), "t4").unwrap();
+    let mut copy = lab("copy", "codex");
+    crate::chat::copy::Copy::fork(copied).into(&mut copy);
+    copy.none_looks();
+    copy.records(None);
+    assert_eq!(all_told(&copy), SAID);
+    // Nobody tells this one how it ends there.
+    assert_eq!(copy.told("t4"), "unknown tests");
+    let run = copy.item("t4").unwrap().get(RAN).unwrap().arr("runs")[0].clone();
+    assert_eq!((run.str("how"), run.get("began")), (Some("unknown"), None));
+    // Nor does anyone once the program that saw it begin has ended.
+    let path = t.1.join("again.jsonl");
+    std::fs::copy(t.1.join("c.jsonl"), &path).unwrap();
+    let (journal, _, seen) = Journal::open(&path).unwrap();
+    let mut again = Talk::with("0123456789abcdef0123456789abcdef", head(&t.1, "codex"), journal, seen);
+    again.settle_after_open();
+    assert_eq!(again.item("t4").unwrap().get(RAN).unwrap().str("line"), Some("unknown"));
+}
+
+#[test]
+fn an_undo_brings_each_record_back_and_what_is_known_of_its_steps() {
+    let mut t = said("undone");
+    t.asked(4);
+    t.ran_here("s6", "cargo test -p a", 101, BAD);
+    t.tell(&EDIT.replace("ID", "s7"));
+    t.ran_here("s8", "cargo test -p a", 0, OK);
+    let step = |state: &str, more: &str| format!(r#"{{"id":"s9","kind":"step","verb":"run","what":"cargo test -p b","here":"","state":"{state}","background":true,"began":2000{more}}}"#);
+    t.tell(&step("doing", ""));
+    t.ends(None);
+    assert_eq!(t.told("t4"), "running tests");
+    let back = t.back_to("u1", &Quiet).unwrap();
+    t.go_back(back, None, &mut Quiet).unwrap();
+    assert!(!t.ran_owed() && t.item("t2").is_none());
+    t.undo_back(&mut Quiet, None).unwrap();
+    t.none_looks();
+    t.records(None);
+    assert_eq!((all_told(&t), t.told("t4")), (SAID.map(str::to_owned), "running tests".into()));
+    // Its record is made again as if nothing had gone meanwhile.
+    t.tell(&step("done", &format!(r#","exit":0,"out":{}"#, J::from(OK).text())));
+    t.records(None);
+    assert_eq!(t.told("t4"), "passed tests 84");
+    // One that went before its files were looked at has its record then.
+    t.asked(5);
+    t.ran_here("s10", "cargo test", 0, OK);
+    t.settle("done");
+    let back = t.back_to("u5", &Quiet).unwrap();
+    t.go_back(back, None, &mut Quiet).unwrap();
+    t.looked("t5", Some(Look { latest: js::now_ms() + 60_000.0, whole: true }));
+    t.records(None);
+    assert!(!t.ran_owed());
+    t.undo_back(&mut Quiet, None).unwrap();
+    t.records(None);
+    assert_eq!(t.told("t5"), "stale tests passed");
+}
+
+#[test]
+fn a_conversation_taken_in_from_its_terminal_has_the_looks_kept_of_its_turns() {
+    use crate::chat::kept::{self, Stretch};
+    let session = "5b0f6c1e-3a52-4d0b-9a53-0f6f6f1f2a77";
+    let mut t = lab("taken-in", "pi");
+    t.head.set("session", session);
+    // The folder by another name than the disk has for it.
+    let folder = t.1.join("orbit").display().to_string();
+    std::os::unix::fs::symlink(&folder, t.1.join("project")).unwrap();
+    let project = t.1.join("project").display().to_string();
+    t.head.set("folder", project);
+    // Its agent worked twice, and something changed after the first tests.
+    let stretch = |from: f64, latest: f64| Stretch { terminal: 5, folder: folder.clone(), from, to: Some(from + 9_000.0), after: Some("a".repeat(40)), look: Some(Look { latest, whole: true }), ..Stretch::default() };
+    let mut all = vec![stretch(10_000.0, 16_000.0), stretch(50_000.0, 52_000.0)];
+    kept::put("pi", session, all.clone());
+    let turn = |n: usize, from: f64| {
+        let turn = J::obj().with("id", format!("t{n}")).with("kind", "turn").with("began", from).with("ms", 9_000.0).with("end", "done");
+        let step = J::obj().with("id", format!("s{n}")).with("kind", "step").with("turn", format!("t{n}")).with("verb", "run").with("what", "cargo test").with("state", "done").with("exit", 0.0).with("ms", 1_000.0).with("ended", from + 5_000.0).with("out", OK);
+        [turn, step]
+    };
+    t.import([turn(1, 10_000.0), turn(2, 50_000.0)].concat());
+    t.none_looks();
+    t.records(None);
+    assert_eq!((t.told("t1"), t.told("t2")), ("stale tests passed".into(), "passed tests 42".into()));
+    // Of one that ended a moment ago that is still on its way.
+    let now = js::now_ms() - 9_000.0;
+    t.import(turn(3, now).to_vec());
+    t.records(None);
+    assert_eq!((t.told("t3"), t.ran_owed()), (String::new(), true));
+    all.push(stretch(now, now + 8_000.0));
+    kept::put("pi", session, all);
+    t.records(None);
+    assert_eq!((t.told("t3"), t.ran_owed()), ("stale tests passed".into(), false));
+    kept::put("pi", session, Vec::new());
 }
 
 #[test]

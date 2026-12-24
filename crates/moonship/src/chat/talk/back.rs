@@ -192,7 +192,8 @@ impl Talk {
                 places.push((id.clone(), place));
             }
         }
-        self.remove(&back.gone);
+        // What is known of its steps stays, for an undo.
+        self.take_out_of_it(&back.gone);
         let record = self
             .back_note(&back.message, files.as_ref())
             .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
@@ -250,9 +251,11 @@ impl Talk {
             })
             .collect();
         items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
-        for item in items {
-            self.put(item);
-        }
+        self.takes_whole(|talk| {
+            for item in items {
+                talk.put(item);
+            }
+        });
         self.set_head("rewound", J::Null);
         self.undone(files);
         Ok(())

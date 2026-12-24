@@ -5,6 +5,7 @@
 //! where it began.
 
 use super::*;
+use crate::chat::kept;
 use crate::chat::ran::{self, Facts, Kind, Look, Step};
 use std::collections::HashSet;
 
@@ -33,6 +34,9 @@ pub struct Notes {
     pub(super) there: bool,
     /// Steps said elsewhere are taken in now: when they ended is not now.
     past: bool,
+    /// So are turns that have their records, which nobody could make again
+    /// as they are.
+    whole: bool,
     /// How each step ended.
     ended: HashMap<String, Ended>,
     /// The folder a step or a turn began in, as its agent told it.
@@ -44,6 +48,8 @@ pub struct Notes {
     /// still to be looked at.
     due: HashSet<String>,
     waits: HashSet<String>,
+    /// Turns that came in ended, from the agent's own record.
+    came: HashSet<String>,
     /// The look at the files after each turn.
     looks: HashMap<String, Look>,
     /// Where the agent's shell stood after the last turn that has a record.
@@ -125,6 +131,14 @@ impl Talk {
         self.ran.past = false;
     }
 
+    /// Takes in what was here, or in the conversation this one is a copy of:
+    /// each turn has the record made of it then, when more was known of it.
+    pub(super) fn takes_whole(&mut self, take: impl FnOnce(&mut Talk)) {
+        self.ran.whole = true;
+        self.takes_past(take);
+        self.ran.whole = false;
+    }
+
     /// The agent's program starts, in the chat's folder: for the turn that
     /// runs, else for the next.
     pub(super) fn starts_anew(&mut self) {
@@ -166,12 +180,17 @@ impl Talk {
 
     /// What `item`, which is new or was `old`, tells of its turn's record.
     pub(super) fn ran_note(&mut self, item: &J, old: Option<&J>, new: bool) {
-        let Some(id) = item.str("id") else { return };
+        let Some(id) = item.str("id").filter(|_| !self.ran.whole) else { return };
         let state = |item: &J| item.str("state").map(str::to_owned);
         let over = |turn: &str| self.running.as_deref() != Some(turn) && self.ids.contains_key(turn);
         let turn = item.str("turn").filter(|turn| over(turn)).map(str::to_owned);
         match item.str("kind") {
-            Some("turn") if item.str("end").is_some() && item.str("end") != old.and_then(|old| old.str("end")) => drop(self.ran.due.insert(id.to_owned())),
+            Some("turn") if item.str("end").is_some() && item.str("end") != old.and_then(|old| old.str("end")) => {
+                self.ran.due.insert(id.to_owned());
+                if new && !self.ran.there {
+                    self.ran.came.insert(id.to_owned());
+                }
+            }
             Some("step") if state(item).as_deref() != Some("doing") => {
                 let how = (state(item).unwrap_or_default(), item.num("exit"));
                 // One told as stopped may be told later how it ended.
@@ -216,18 +235,47 @@ impl Talk {
         }
     }
 
-    /// Whether the record of a turn that ended is still to be made.
+    /// Whether the record of a turn that ended is still to be made. One that
+    /// went as its conversation was gone back in has it with its undo.
     pub fn ran_owed(&self) -> bool {
-        !self.ran.due.is_empty()
+        self.ran.due.iter().any(|turn| self.ids.contains_key(turn))
+    }
+
+    /// Takes the looks kept of the files after the turns that came in, as
+    /// their agent ran in a Terminal then. The last of them, where that may
+    /// still come.
+    fn looks_there(&mut self) -> Option<String> {
+        let came = std::mem::take(&mut self.ran.came);
+        if came.is_empty() {
+            return None;
+        }
+        let ran = |entry: &Entry| {
+            let item = self.item(&entry.id)?;
+            let began = item.num("began")?;
+            Some(kept::Turn { id: entry.id.clone(), began, ended: Some(began + item.num("ms")?), ran: false })
+        };
+        let told = kept::Told { turns: self.entries.iter().filter(|entry| came.contains(&entry.id)).filter_map(ran).collect(), ..kept::Told::default() };
+        let head = |key: &str| self.head.str(key).unwrap_or_default();
+        let folder = std::fs::canonicalize(head("folder")).map(|folder| folder.display().to_string()).unwrap_or_default();
+        let stretches = kept::read(head("agent"), head("session")).stretches;
+        let late = kept::late(&told, &stretches).filter(|_| !stretches.is_empty());
+        let files = kept::files_of(&told, &stretches, &folder);
+        let looks = told.turns.into_iter().zip(files).filter_map(|(turn, files)| Some((turn.id, files?.look?)));
+        self.ran.looks.extend(looks);
+        if late.is_some() {
+            self.ran.came = came;
+        }
+        late
     }
 
     /// Makes the records that are due, but of turn `last`, whose files may
     /// still come.
     pub fn records(&mut self, last: Option<&str>) {
-        if self.ran.due.is_empty() {
+        if !self.ran_owed() {
             return;
         }
-        let waits = |turn: &String| self.ran.waits.contains(turn) || Some(turn.as_str()) == last;
+        let late = self.looks_there();
+        let waits = |turn: &String| self.ran.waits.contains(turn) || [last, late.as_deref()].contains(&Some(turn.as_str())) || !self.ids.contains_key(turn);
         let (later, now): (HashSet<String>, HashSet<String>) = std::mem::take(&mut self.ran.due).into_iter().partition(waits);
         self.ran.due = later;
         if now.is_empty() || self.helper {

@@ -337,6 +337,13 @@ pub fn whole(told: &Told, stretches: &[Stretch]) -> bool {
     stretches.last().is_none_or(|last| last.to.is_some()) && !told.turns.last().is_some_and(unseen)
 }
 
+/// The last turn of `told`, where it ended a moment ago and its files may
+/// still be on their way to be kept.
+pub fn late(told: &Told, stretches: &[Stretch]) -> Option<String> {
+    let last = told.turns.last().filter(|turn| turn.ended.is_some_and(|ended| ended + LATE > now_ms()))?;
+    (!whole(told, stretches)).then(|| last.id.clone())
+}
+
 /// The files as they are in `folder`, as the disk names it, kept for the
 /// message that is about to go to `session` of `agent`: the turn it begins
 /// has them as those before it.

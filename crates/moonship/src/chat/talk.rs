@@ -60,6 +60,9 @@ pub const PAUSED: &str = "Paused since you stopped it.";
 /// Why the queue is held after a turn failed (rule 4), until a later turn
 /// ends well or Resume sends it.
 pub const FAILED: &str = "The last turn failed.";
+/// How many of the last turns are looked at, as a conversation is opened
+/// again, for something that went on in the background as it closed.
+const BEHIND: usize = 64;
 /// Why the queue is held after a restart while messages waited, until
 /// Resume sends them or the person dealt with each of them.
 pub const RESTARTED: &str = "Moonship was restarted.";
@@ -554,6 +557,9 @@ impl Talk {
                 _ => {}
             }
         }
+        // Its agent is gone, with what went on in the background.
+        let turns = self.entries.iter().rev().filter(|entry| entry.kind == "turn").take(BEHIND);
+        changes.extend(turns.filter_map(|entry| super::ran::unheard(&self.item(&entry.id)?)));
         for item in changes {
             self.put(item);
         }
@@ -588,6 +594,13 @@ impl Talk {
         let at = self.next_at;
         self.next_at += 1.0;
         at
+    }
+
+    /// The items of the conversation this one is a copy of. Nobody will tell
+    /// here how what ran on in the background there ends.
+    pub fn copies(&mut self, items: Vec<J>) {
+        let items = items.into_iter().map(|item| super::ran::unheard(&item).unwrap_or(item)).collect();
+        self.takes_whole(|talk| talk.import(items));
     }
 
     /// Items said elsewhere, in a Terminal, taken in as they are: turns
@@ -1432,26 +1445,33 @@ impl Talk {
     }
 
     fn remove(&mut self, ids: &[String]) {
+        let gone = self.take_out_of_it(ids);
+        self.ran.gone(&gone);
+    }
+
+    /// The same, but what is known of what ran in it stays: all that went.
+    fn take_out_of_it(&mut self, ids: &[String]) -> Vec<String> {
         self.flush_growth();
         // A turn goes with all that came in it.
         let is = |id: &String| ids.contains(id);
         let (gone, left): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries).into_iter().partition(|entry| is(&entry.id) || entry.turn.as_ref().is_some_and(is));
         self.entries = left;
+        let all: Vec<String> = gone.iter().map(|entry| entry.id.clone()).collect();
         if gone.is_empty() {
-            return;
+            return all;
         }
         self.reindex();
         self.running.take_if(|turn| is(turn));
         if let Some(times) = self.times.as_mut() {
-            times.gone(&gone.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>());
+            times.gone(&all);
         }
-        self.ran.gone(&gone.iter().map(|entry| entry.id.clone()).collect::<Vec<_>>());
         for entry in &gone {
             let _ = self.journal.append(&J::obj().with("id", entry.id.as_str()).with("kind", "gone").with("at", -1.0).text(), false);
         }
         self.line(J::obj().with("gone", J::Arr(gone.iter().map(|entry| J::Str(entry.id.clone())).collect())));
         let n = self.n;
         self.gone.extend(gone.into_iter().map(|entry| (entry.id, n)));
+        all
     }
 
     /// Text added to an item that streams; told to clients after `GATHER`.

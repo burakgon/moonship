@@ -881,6 +881,29 @@ fn line_of(runs: &[Run], untested: impl Fn() -> bool) -> Option<Line> {
     None
 }
 
+/// The item of a turn of which something went on running, once nobody will
+/// tell how that ends: its result is not known. None for any other.
+pub fn unheard(turn: &J) -> Option<J> {
+    let ran = turn.get(super::talk::RAN)?;
+    let runs = |of: &J, key: &str| of.str(key) == Some("running");
+    if !ran.arr("runs").iter().any(|run| runs(run, "how")) {
+        return None;
+    }
+    let ended = |run: &J| {
+        let mut run = run.clone();
+        if runs(&run, "how") {
+            run.set("how", "unknown");
+            run.remove("began");
+        }
+        run
+    };
+    let mut told = ran.clone().with("runs", J::Arr(ran.arr("runs").iter().map(ended).collect()));
+    if runs(&told, "line") {
+        told.set("line", "unknown");
+    }
+    Some(turn.clone().with(super::talk::RAN, told))
+}
+
 /// What ran in a turn that ended, as its item tells it; none where there is
 /// nothing to tell. `stands` is the folder its agent's shell stood in as it
 /// began, and then the one it stands in afterwards.

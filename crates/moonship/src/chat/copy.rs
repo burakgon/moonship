@@ -66,7 +66,7 @@ impl Copy {
             (_, Some(branch)) => format!("Forked from a conversation with {name} after this answer, into a workspace of its own on branch {branch}, with the files as they were then. What is said here does not go there."),
             _ => format!("Forked from a conversation with {name} after this answer. What is said here does not go there."),
         };
-        talk.import(self.copied.items);
+        talk.copies(self.copied.items);
         // The chat it continues says so too, where it is open.
         if self.from.str("as") == Some("continue")
             && let (Some(from), Some(chat)) = (self.from.str("chat"), talk.head.str("chat"))
@@ -75,6 +75,14 @@ impl Copy {
         }
         let id = format!("from-{}", talk.new_id());
         talk.import(vec![J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text)]);
+    }
+}
+
+#[cfg(test)]
+impl Copy {
+    /// A fork of `copied` in the same workspace, as `of` begins one.
+    pub fn fork(copied: Copied) -> Copy {
+        Copy { copied, from: J::obj().with("as", "fork").with("name", "the agent"), fork: None, carry: None, branch: None, draft: None, title: String::new() }
     }
 }
 

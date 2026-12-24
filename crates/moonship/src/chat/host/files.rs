@@ -125,12 +125,7 @@ impl There {
     /// The last turn of `talk`, where it ended a moment ago and its files may
     /// still be on their way to be kept.
     pub(super) fn waits(&self, talk: &Talk) -> Option<String> {
-        if !talk.ran_owed() {
-            return None;
-        }
-        let told = talk.times_there();
-        let last = told.turns.last().filter(|turn| turn.ended.is_some_and(|ended| ended + kept::LATE > crate::chat::js::now_ms()))?;
-        (!kept::whole(&told, &self.record.stretches)).then(|| last.id.clone())
+        talk.ran_owed().then(|| kept::late(&talk.times_there(), &self.record.stretches)).flatten()
     }
 
     /// What was done since the last look.
