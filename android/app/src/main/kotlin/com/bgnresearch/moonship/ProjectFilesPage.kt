@@ -34,16 +34,37 @@ internal val DocumentIssue.message: Int get() = when (this) {
 
 internal enum class DocumentJob { Catalog, Open, Save, Check, Excerpt }
 
-/** The text files of the folder a Terminal is in; of several repositories, those of the one that is named ([repository]), wherever the Terminal is. */
+/** The text files of the folder a Terminal is in, and where its project has several repositories those of the others: they are looked for among all,
+ * and each is opened and saved in its own. For one [repository] that is named it is about the files of that one alone, wherever the Terminal is. */
 internal class ProjectFilesPage(
     val terminal: Session, initial: ExactFile? = null, val tab: WorkspaceFile? = null,
     private val workspace: Fleet? = null, val repository: ProjectRepository? = null,
 ) : TaskPanel() {
     val host = terminal.host
-    val folder = repository?.folder ?: terminal.facts.folder
+    private val home = FilePlace(repository?.folder ?: terminal.facts.folder, repository)
+    val folder get() = home.folder
 
-    /** A file as the agent finds it from the workspace's folder: "../server/src/lib.rs". */
-    fun named(path: String) = repository?.beside(host.ships)?.path(path) ?: path
+    /** The others whose files can be opened here, too. */
+    private val others get() = if (repository == null) terminal.repositories else emptyList()
+
+    /** Where an open file is read and saved; none where that is no longer of this project. */
+    private fun place(of: ProjectEditor): FilePlace? = of.place.takeIf { at ->
+        if (at.repository == null) home.repository == null && at.folder == folder
+        else (listOfNotNull(repository) + others).any { it.id == at.repository.id }
+    }
+
+    /** A file with changes that are not saved can be opened here again. */
+    fun holds(of: ProjectEditor) = place(of) != null
+
+    /** The path of the open file as its agent finds it from the folder it began in: "../server/src/lib.rs". */
+    fun named(path: String): String {
+        val part = editor?.let { of -> parts.firstOrNull { it.catalog.root == of.source.root } }
+        val one = part?.place?.repository ?: others.firstOrNull { it.name == part?.name }
+        return one?.beside(host.ships)?.path(path) ?: path
+    }
+
+    /** A file that is open or was changed as the list has it: "server/src/lib.rs". */
+    fun shown(of: ProjectEditor): String = (if (among.isEmpty()) null else parts.firstOrNull { it.catalog.root == of.source.root })?.shown(of.path) ?: of.shown
     private val greeting = host.profile.greeting
     private val account = host.profile.endpoint.user
     private val drafts get() = terminal.projectDrafts
@@ -58,8 +79,13 @@ internal class ProjectFilesPage(
     /** That file where it has no text to change, as a picture: it is shown as Files shows it. */
     var looked by mutableStateOf<FileBrowser?>(null)
         private set
-    var catalog by mutableStateOf<ProjectCatalog?>(null)
-        private set
+    /** What was listed, in the order the computer has the repositories in; the files that are in none of them come last. */
+    private var parts by mutableStateOf<List<FilePart>>(emptyList())
+    private val own get() = parts.firstOrNull { it.place === home }
+    val catalog: ProjectCatalog? get() = own?.catalog
+
+    /** The names of those that are looked through together; none for the only one. */
+    val among: List<String> get() = parts.mapNotNull { it.name }
     var hits by mutableStateOf<ProjectHits?>(null)
         private set
     val query = TextFieldState()
@@ -73,10 +99,10 @@ internal class ProjectFilesPage(
     var overflow by mutableStateOf(false)
     val sameTarget get() = greeting != null && !terminal.raw && host.profile.greeting == greeting &&
         host.profile.endpoint.user == account && host.sessions[terminal.id] === terminal && (terminal.active || alone != null) &&
-        (repository != null || terminal.facts.folder == folder) && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
+        ((editor?.let(::place) ?: home).repository != null || terminal.facts.folder == folder) && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
     val online get() = sameTarget && host.interactive
     val validListing get() = online && sourceLink == host.connectionId && catalog != null
-    val canRequest get() = !busy && online && (editor == null || editor?.folder == folder)
+    val canRequest get() = !busy && online && editor?.let { place(it) != null } != false
     val canChoose get() = !busy && validListing && !searching && query.composition == null && hits?.query == query.text.toString()
     val needsCheck get() = editor?.needsCheck(host.connectionId) == true
     val canSave get() = canRequest && !needsCheck && editor?.let { it.editable && it.dirty && !it.comparing } == true
@@ -84,7 +110,7 @@ internal class ProjectFilesPage(
         terminal.agent.editable && !terminal.agent.stale(null)
     val message: Int? get() = when {
         overflow -> R.string.doc_large
-        !sameTarget || editor?.let { it.folder != folder } == true -> R.string.doc_changed
+        !sameTarget || editor?.let { place(it) == null } == true -> R.string.doc_changed
         !online -> R.string.project_offline
         editor == null && catalog != null && !validListing -> R.string.doc_reconnect
         problem != null -> problem
@@ -105,18 +131,27 @@ internal class ProjectFilesPage(
         val listing = tab?.takeCatalog()
         if (listing == null || initial == null || initial.path !in listing) refresh()
         else {
-            catalog = listing
+            val part = FilePart(home, null, listing)
+            parts = listOf(part)
             this.initial = null
-            open(initial.path, initial.line)
+            open(part, initial.path, initial.line)
         }
     }
 
     private fun valid(target: Target) = sameTarget && target.session === terminal && (target.selected || alone != null && target.valid)
 
-    private fun perform(kind: DocumentJob, block: suspend (Target, ProjectDocuments) -> Unit) {
+    private fun documents(of: FilePlace, target: Target): ProjectDocuments {
+        val send: suspend (Request) -> Reply = { command ->
+            if (!valid(target)) throw DocumentException(DocumentIssue.Changed)
+            host.request(command)
+        }
+        return (if (of.repository == null) Project(terminal.id, of.folder, send) else Project(of.repository.id, of.folder, send)).documents(checkNotNull(greeting))
+    }
+
+    private fun perform(kind: DocumentJob, at: FilePlace? = home, block: suspend (Target, ProjectDocuments) -> Unit) {
         if (busy) return
         val target = Target(terminal)
-        if (!valid(target) || greeting == null || !folder.startsWith('/')) {
+        if (!valid(target) || greeting == null || at == null || !at.folder.startsWith('/')) {
             problem = if (online) R.string.doc_changed else R.string.project_offline
             return
         }
@@ -131,11 +166,7 @@ internal class ProjectFilesPage(
             problem = issue.message
         }) {
             try {
-                val send: suspend (Request) -> Reply = { command ->
-                    if (!valid(target)) throw DocumentException(DocumentIssue.Changed)
-                    host.request(command)
-                }
-                block(target, (if (repository == null) Project(terminal.id, folder, send) else Project(repository.id, folder, send)).documents(greeting))
+                block(target, documents(at, target))
             } finally {
                 operation = null
             }
@@ -150,17 +181,20 @@ internal class ProjectFilesPage(
         if (editor != null || busy) return
         filterJob?.cancel()
         names = null
-        catalog = null
+        parts = emptyList()
         hits = null
         searching = false
         pending = null
         perform(DocumentJob.Catalog) { target, api ->
-            val value = api.catalog()
+            // All come at once: what is found first may be in any of them.
+            val found = filesOfAll(home, api.catalog(), if (alone == null && tab == null) others else emptyList()) {
+                documents(FilePlace(it.folder, it), target).catalog()
+            }
             guard(target)
-            val index = withContext(Dispatchers.Default) { ProjectNames.prepare(value.paths) }
+            val index = withContext(Dispatchers.Default) { ProjectNames.together(found.map { it.name to it.catalog.paths }) }
             guard(target)
             sourceLink = target.link
-            catalog = value
+            parts = found
             names = index
             filter()
         }
@@ -170,9 +204,11 @@ internal class ProjectFilesPage(
 
     private fun filter() {
         val index = names ?: return
-        val value = catalog ?: return
+        val own = own ?: return
+        val value = own.catalog
         val input = query.text.toString()
-        val recent = terminal.documentRecents.recent(value.project, value::contains)
+        val listed = parts
+        val recent = terminal.documentRecents.recent { project, path -> listed.firstOrNull { it.catalog.project == project && path in it.catalog }?.shown(path) }
         filterJob?.cancel()
         searching = true
         // Never within what listed them: a search that is over at once would open what is wanted while that task still holds the page.
@@ -185,7 +221,7 @@ internal class ProjectFilesPage(
             val wanted = initial ?: alone
             initial = null
             if (wanted != null) {
-                if (wanted.folder == folder && wanted.isIn(value.root) && wanted.path in value) open(wanted.path, wanted.line)
+                if (wanted.folder == folder && wanted.isIn(value.root) && wanted.path in value) open(own, wanted.path, wanted.line)
                 else problem = R.string.doc_changed
             } else if (pending == input) submit()
             pending = null
@@ -202,17 +238,20 @@ internal class ProjectFilesPage(
         if (busy || !validListing || searching || hits !== row ||
             row.query != query.text.toString() || path !in row.paths
         ) return
-        val listing = catalog ?: return
+        val part = parts.firstOrNull { it.inside(path) != null } ?: return
+        val inside = part.inside(path) ?: return
+        val listing = part.catalog
+        val other = part.place.repository
         if (workspace != null && workspace.panel === this && workspace.selected === host &&
-            !workspace.locked && terminal.canFindFiles && listing.root == terminal.workspaceFolder
+            !workspace.locked && terminal.canFindFiles && (other != null || listing.root == terminal.workspaceFolder)
         ) {
-            terminal.openFileTab(path, listing, row.line)
+            terminal.openFileTab(inside, listing, row.line, other)
             workspace.back()
-        } else open(path, row.line)
+        } else open(part, inside, row.line)
     }
 
-    private fun open(path: String, line: Int?) {
-        val value = catalog ?: return
+    private fun open(part: FilePart, path: String, line: Int?) {
+        val value = part.catalog
         if (!validListing || busy || path !in value) return
         editor?.let { active ->
             if (active.path == path && active.source.matches(value)) {
@@ -228,7 +267,7 @@ internal class ProjectFilesPage(
             if (line != null) it.draft.goto(line)
             return
         }
-        perform(DocumentJob.Open) { target, api ->
+        perform(DocumentJob.Open, part.place) { target, api ->
             val document = try {
                 api.open(value, path)
             } catch (refused: DocumentException) {
@@ -238,8 +277,8 @@ internal class ProjectFilesPage(
                 return@perform
             }
             guard(target)
-            if (catalog !== value || !document.matches(value)) throw DocumentException(DocumentIssue.Changed)
-            editor = ProjectEditor(document, folder, target.link, line ?: 1)
+            if (part !in parts || !document.matches(value)) throw DocumentException(DocumentIssue.Changed)
+            editor = ProjectEditor(document, part.place, target.link, line ?: 1)
             terminal.documentRecents.add(document.project, document.path)
         }
     }
@@ -280,7 +319,7 @@ internal class ProjectFilesPage(
             problem = R.string.doc_changed
             return
         }
-        perform(DocumentJob.Save) { target, api ->
+        perform(DocumentJob.Save, place(current)) { target, api ->
             current.preparing()
             val saved = api.save(snapshot.original, snapshot.text)
             guard(target, saving = true)
@@ -295,7 +334,7 @@ internal class ProjectFilesPage(
         if (!canRequest) return
         val current = editor ?: return
         val original = current.source
-        perform(DocumentJob.Check) { target, api ->
+        perform(DocumentJob.Check, place(current)) { target, api ->
             val disk = api.check(original)
             guard(target)
             if (editor !== current || current.source !== original) return@perform
@@ -340,7 +379,7 @@ internal class ProjectFilesPage(
             problem = R.string.doc_changed
             return
         }
-        perform(DocumentJob.Excerpt) { target, api ->
+        perform(DocumentJob.Excerpt, place(current)) { target, api ->
             val disk = api.check(question.original)
             guard(target)
             if (!matches()) throw DocumentException(DocumentIssue.Changed)

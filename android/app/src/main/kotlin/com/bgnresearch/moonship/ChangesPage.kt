@@ -101,7 +101,7 @@ internal class ChangesPage(val session: Session) : TaskPanel() {
     /** Opens a file of [book] as it is in its folder now, on a page of its own; none on a computer that opens no files. */
     fun opens(fleet: Fleet, book: ChangesBook): ((String) -> Unit)? = if (session.raw) null else { path ->
         val repository = book.repository
-        if (repository != null) fleet.open(ProjectFilesPage(session, ExactFile(repository.folder, null, path, 1), repository = repository)) else {
+        if (repository != null) fleet.open(ProjectFilesPage(session, ExactFile(repository.folder, null, path, 1), repository = repository.beyond(session))) else {
             val through = reader
             fleet.open(ProjectFilesPage(through, ExactFile(through.facts.folder, null, path, 1, book.item?.folder ?: through.facts.folder)))
         }

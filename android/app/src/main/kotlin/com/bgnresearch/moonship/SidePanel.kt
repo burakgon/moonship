@@ -19,10 +19,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ProjectDocuments
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.RemoteFile
 import kotlinx.coroutines.launch
 
@@ -80,45 +82,76 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
     }
 }
 
-private class FileRow(val browser: FileBrowser, val depth: Int, val file: RemoteFile? = null)
+/** A row of the tree: a [file], the beginning of an open folder, which says how it goes there, or without a [browser] a repository of several, whose tree
+ * begins under it. [top]: the repository it is in, where there are several. */
+private class FileRow(val browser: FileBrowser?, val depth: Int, val file: RemoteFile? = null, val top: ProjectRepository? = null) {
+    val key = listOfNotNull(top?.id, file?.path ?: browser?.let { "folder:${it.initial}" }).joinToString(" ")
+}
 
 /** Open directories own their read-only listing. The tree sits outside the
  * lazy list so scrolling or selecting a tab doesn't fetch those folders again. */
 @Composable
-private fun fileRows(host: Computer, inspector: WorkspaceInspector, path: String, depth: Int = 0): List<FileRow> {
+private fun fileRows(
+    host: Computer, inspector: WorkspaceInspector, path: String, depth: Int = 0, top: ProjectRepository? = null,
+    /** Folders that stand at the top by themselves. */
+    apart: Set<String> = emptySet(),
+): List<FileRow> {
     val browser = remember(path) { FileBrowser(host, null, path) }
     DisposableEffect(browser) { onDispose { browser.close() } }
     val directory = browser.listing
     val files = remember(directory) {
-        directory?.files.orEmpty().filterNot { it.name.startsWith('.') }.sortedBy { !it.directory }
+        directory?.files.orEmpty().filterNot { it.name.startsWith('.') || it.path in apart }.sortedBy { !it.directory }
     }
     val open by remember(files) {
         derivedStateOf { files.filter { it.directory && it.path in inspector.expanded } }
     }
     val children = open.associate { file ->
-        file.path to key(file.path) { fileRows(host, inspector, file.path, depth + 1) }
+        file.path to key(file.path) { fileRows(host, inspector, file.path, depth + 1, top, apart) }
     }
     return remember(browser, files, children) {
         buildList {
-            add(FileRow(browser, depth))
+            add(FileRow(browser, depth, top = top))
             for (file in files) {
-                add(FileRow(browser, depth, file))
+                add(FileRow(browser, depth, file, top))
                 children[file.path]?.let { addAll(it) }
             }
         }
     }
 }
 
+/** The trees of [repositories], each under its name, and last what lies beside them where their folder has no Git of its own. */
+@Composable
+private fun repositoryRows(host: Computer, inspector: WorkspaceInspector, repositories: List<ProjectRepository>): List<FileRow> {
+    val apart = remember(repositories) { repositories.mapTo(HashSet()) { it.folder } }
+    return buildList {
+        for (one in repositories) {
+            add(FileRow(null, 0, top = one))
+            if (inspector.isOpen(one)) addAll(key(one.id) { fileRows(host, inspector, one.folder, 1, one, apart) })
+        }
+        if (inspector.root !in apart) addAll(key("") { fileRows(host, inspector, inspector.root, apart = apart) })
+    }
+}
+
 @Composable
 internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceInspector) {
+    val host = terminal.host
     val folder = inspector.root
-    var reload by remember { mutableIntStateOf(0) }
-    val rows = key(reload) { fileRows(terminal.host, inspector, folder) }
+    val workspace = host.projects.listing.workspace(terminal.id)
+    val repositories = terminal.repositories
+    val several = if (repositories.isEmpty() || workspace == null) null else host.ships.repositories(workspace.id)
+    // The one Changes is about stands open at first.
+    LaunchedEffect(several) {
+        several?.looked()
+        if (several != null) inspector.begin(several.chosen)
+    }
+    val rows = if (repositories.isEmpty()) fileRows(host, inspector, folder) else repositoryRows(host, inspector, repositories)
     val root = rows.first().browser
-    val selected = remember(rows, inspector.folder) { rows.find { it.browser.initial == inspector.folder }?.browser ?: root }
-    if (root.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    fun begins(row: FileRow) = row.file == null && row.browser?.initial == (row.top?.folder ?: folder)
+    if (rows.any { begins(it) && it.browser?.busy == true }) LinearProgressIndicator(Modifier.fillMaxWidth())
     val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // The project's name stands over its repositories, where the only one says its folder's.
+    val above = if (repositories.isEmpty()) 0 else 1
     val selectedPath = terminal.document?.absolute
     val selectedIndex = remember(rows, selectedPath) {
         if (selectedPath == null) -1 else rows.indexOfFirst { it.file?.path == selectedPath }
@@ -126,45 +159,53 @@ internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceIns
     LaunchedEffect(selectedPath, selectedIndex >= 0) {
         if (selectedIndex < 0) return@LaunchedEffect
         val layout = scroll.layoutInfo
-        val item = layout.visibleItemsInfo.find { it.key == selectedPath }
+        val item = layout.visibleItemsInfo.find { it.key == rows[selectedIndex].key }
         if (item == null || item.offset < 0 || item.offset + item.size > layout.viewportEndOffset)
-            scroll.scrollToItem(selectedIndex)
+            scroll.scrollToItem(selectedIndex + above)
     }
     LazyColumn(Modifier.fillMaxSize().testTag("context-tree"), state = scroll,
         contentPadding = PaddingValues(horizontal = 6.dp)) {
-        items(rows, key = { it.file?.path ?: "folder:${it.browser.initial}" }) { row ->
+        if (above > 0) item("project") {
+            ContextRow(G.FolderOpen, workspace?.project.orEmpty()) { if (terminal.active) fleet.open(FileBrowser(host, terminal)) }
+        }
+        items(rows, key = { it.key }) { row ->
             val browser = row.browser
             val file = row.file
-            if (file == null) {
+            val top = row.top?.folder ?: folder
+            if (browser == null) row.top?.let { one ->
+                RepositoryFolder(one, inspector.isOpen(one), several?.looks?.get(one.id)?.changed == true) { inspector.toggle(one) }
+            } else if (file == null) {
                 if (browser === root) ContextRow(G.FolderOpen, folder.substringAfterLast('/').ifBlank { "/" }) {
                     root.forTerminal(terminal)?.let { fleet.open(it) }
                 }
                 when {
                     browser.problem != null -> ErrorNote(browser.problem?.let { t(it) }) { browser.visit(browser.initial) }
-                    browser.busy && browser !== root -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    browser.listing?.files?.none { !it.name.startsWith('.') } == true ->
+                    browser.busy && !begins(row) -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    // Beside repositories there need not be anything.
+                    browser.listing?.files?.none { !it.name.startsWith('.') } == true && !(begins(row) && above > 0 && row.top == null) ->
                         CopyText(t(R.string.folder_empty), Modifier.padding(12.dp))
                 }
             } else {
                 val editable = file.regular && file.icon != G.Image && terminal.canFindFiles &&
-                    file.path.startsWith(folder.trimEnd('/') + "/") && (file.size ?: Long.MAX_VALUE) <= ProjectDocuments.MAX_TEXT
+                    file.path.startsWith(top.trimEnd('/') + "/") && (file.size ?: Long.MAX_VALUE) <= ProjectDocuments.MAX_TEXT
                 fun preview() {
                     browser.forTerminal(terminal)?.let { page ->
                         if (file.regular) page.open(file) else page.selected = file
                         fleet.open(page)
                     }
                 }
+                val inside = file.path.removePrefix(top.trimEnd('/') + "/")
                 InspectorFile(file, row.depth, inspector, terminal.document?.absolute == file.path, editable,
-                    preview = ::preview) {
+                    path = listOfNotNull(row.top?.name, inside).joinToString("/"), preview = ::preview) {
                     if (terminal.active && browser.online && terminal.workspaceFolder == folder) {
                         if (file.directory) {
-                            inspector.toggle(file)
+                            inspector.toggle(file, top)
                             val layout = scroll.layoutInfo
-                            val item = layout.visibleItemsInfo.find { it.key == file.path }
+                            val item = layout.visibleItemsInfo.find { it.key == row.key }
                             if (item != null && file.path in inspector.expanded &&
                                 item.offset + 2 * item.size > layout.viewportEndOffset
                             ) scope.launch { scroll.animateScrollToItem(item.index) }
-                        } else if (editable) terminal.openFileTab(file.path.removePrefix(folder.trimEnd('/') + "/"))
+                        } else if (editable) terminal.openFileTab(inside, repository = row.top)
                         else preview()
                     }
                 }
@@ -175,13 +216,12 @@ internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceIns
 
 @Composable
 private fun InspectorFile(
-    file: RemoteFile, depth: Int, inspector: WorkspaceInspector, active: Boolean, editable: Boolean,
+    file: RemoteFile, depth: Int, inspector: WorkspaceInspector, active: Boolean, editable: Boolean, path: String,
     preview: () -> Unit, open: () -> Unit,
 ) {
     val label = visibleText(file.name)
     val expanded = file.directory && file.path in inspector.expanded
     val status = if (file.directory) t(if (expanded) R.string.desktop_expanded else R.string.desktop_collapsed) else null
-    val path = file.path.removePrefix(inspector.root.trimEnd('/') + "/")
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp)).background(if (active) ink.raised else Color.Transparent),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp).semantics {
@@ -200,6 +240,21 @@ private fun InspectorFile(
                 Glyph(G.Eye, tint = ink.quiet, size = 16.dp)
             }
         }
+    }
+}
+
+/** One of several repositories: a folder at the top of the tree, with a dot where it has changes. */
+@Composable
+private fun RepositoryFolder(one: ProjectRepository, open: Boolean, changed: Boolean, press: () -> Unit) {
+    val state = t(if (open) R.string.desktop_expanded else R.string.desktop_collapsed)
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(7.dp)).clickable(role = Role.Button, onClick = press)
+        .semantics { stateDescription = state }.testTag("context-repository-${one.name}").padding(start = 4.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Glyph(if (open) G.ChevronDown else G.ChevronRight, tint = ink.muted, size = 14.dp)
+        Glyph(if (open) G.FolderOpen else G.Folder, tint = ink.muted, size = 16.dp)
+        Text(visibleText(one.name), Modifier.weight(1f), fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 2,
+            overflow = TextOverflow.MiddleEllipsis)
+        if (changed) ChangesDot()
     }
 }
 

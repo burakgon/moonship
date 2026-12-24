@@ -1,0 +1,175 @@
+package com.bgnresearch.moonship
+
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.Greeting
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Project
+import com.bgnresearch.moonship.bridge.ProjectCatalog
+import com.bgnresearch.moonship.bridge.ProjectRepository
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The files of a project with several Git repositories, as [Examples] has them: each has a README.md and a file in src that has its name. */
+class RepositoryFilesTest {
+    private val greeting = Greeting("computer", "keeper")
+    private val folders = HashMap<String, Pair<Boolean, List<String>>>()
+    /** Those the computer does not list. */
+    private val refused = HashSet<String>()
+
+    /** The row [at] of the example [name], its folders filled. */
+    private fun row(name: String, at: Int): WorkspaceInfo = Examples.list(Examples.repositories("lists", name)).workspaces[at].also { row ->
+        for (one in row.repositories) folders[one.folder] = true to listOf("README.md", "src/${one.name}.rs")
+        if (!row.git) folders[row.folder] = false to listOf("notes.md")
+    }
+
+    private val WorkspaceInfo.present get() = repositories.filterNot { it.missing }
+
+    /** What the computer answers for the files of a folder that is at [root]. */
+    private fun listing(folder: String, root: String = folder): Reply {
+        if (folder in refused) throw LinkException(Failure.Remote)
+        val (git, paths) = folders.getValue(folder)
+        val bytes = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN).put(1)
+        fun put(words: ByteArray) { bytes.putInt(words.size).put(words) }
+        put(root.encodeToByteArray())
+        // Another project for each folder.
+        put(ByteArray(32) { root.hashCode().toByte() })
+        bytes.putInt(if (git) 1 else 0).putInt(paths.size)
+        for (path in paths) put(path.encodeToByteArray())
+        return Reply.Project(bytes.array().copyOf(bytes.position()))
+    }
+
+    private suspend fun own(folder: String): ProjectCatalog = Project(1, folder) { listing(folder) }.documents(greeting).catalog()
+    private suspend fun of(one: ProjectRepository, root: String = one.folder): ProjectCatalog = Project(one.id, one.folder) { listing(one.folder, root) }.documents(greeting).catalog()
+
+    /** The files of all of them, seen from a Terminal in [folder]. */
+    private suspend fun WorkspaceInfo.files(folder: String = this.folder) = filesOfAll(FilePlace(folder), own(folder), present) { of(it) }
+    private suspend fun List<FilePart>.found(words: String, recent: List<String> = emptyList()) =
+        ProjectNames.together(map { it.name to it.catalog.paths }).search(words, recent).paths
+
+    @Test fun aFileIsFoundInEveryRepositoryByItsName() = runBlocking {
+        val parts = row("beside", 1).files()
+        assertEquals(listOf("web", "server"), parts.map { it.name })
+        // The name says which one it is of; the agent's own comes first.
+        assertEquals(listOf("web/README.md", "server/README.md"), parts.found("readme.md"))
+        assertEquals(listOf("server/README.md"), parts.found("server/readme.md"))
+        assertEquals("server/src/server.rs", parts.found("server.rs").first())
+        // It is opened in the one it is of, by its path there.
+        val part = parts.single { it.inside("server/src/server.rs") != null }
+        assertEquals("/home/dev/Moonship Workspaces/web-0000/fix/server" to "src/server.rs", part.place.folder to part.inside("server/src/server.rs"))
+        assertEquals("server", part.place.repository?.name)
+        // That of the Terminal's own folder is read there as ever.
+        assertNull(parts.first().place.repository)
+        assertTrue(parts.none { it.inside("src/server.rs") != null || it.inside("server/") != null || it.inside("server/none.rs") != null })
+    }
+
+    /** A project in a folder without Git has the files that lie in it besides; they come last, and have no name before them. */
+    @Test fun theLooseFilesOfAFolderComeAfterItsRepositories() = runBlocking {
+        val parts = row("inside a folder", 1).files()
+        assertEquals(listOf("api", "web", null), parts.map { it.name })
+        assertEquals(listOf("notes.md"), parts.found("notes"))
+        assertEquals("notes.md", parts.last().inside("notes.md"))
+        assertEquals(listOf("api/README.md", "api/src/api.rs", "web/README.md", "web/src/web.rs", "notes.md"), parts.flatMap { it.near })
+    }
+
+    /** With one repository nothing stands before a path. */
+    @Test fun theOnlyRepositoryIsNotNamed() = runBlocking {
+        val row = Examples.list(Examples.repositories("lists", "one")).workspaces.first()
+        folders[row.folder] = true to listOf("README.md", "src/a.rs")
+        val parts = filesOfAll(FilePlace(row.folder), own(row.folder), emptyList()) { error("Nothing is asked for") }
+        assertEquals(listOf("README.md", "src/a.rs"), parts.found(""))
+        assertEquals("src/a.rs" to listOf<String?>(null), parts.single().inside("src/a.rs") to parts.map { it.name })
+    }
+
+    /** Where one lies in another a file is the inner one's: it is read and saved there. One whose folder is gone is left out. */
+    @Test fun aFileBelongsToTheInnerOfTwo() = runBlocking {
+        val row = row("inside a repository", 0)
+        assertEquals(listOf("app", "engine"), row.files().map { it.name })
+        fun around(link: String) = checkNotNull(ChatLink.of(link)).let { file ->
+            row.present.around { file.inside(it, "/home/dev/app") != null }?.let { it.name to file.inside(it.folder, "/home/dev/app") }
+        }
+        assertEquals("engine" to "src/engine.rs", around("engine/src/engine.rs:1"))
+        assertEquals("engine" to "README.md", around("/home/dev/app/engine/README.md"))
+        assertEquals("app" to "src/app.rs", around("src/app.rs"))
+        assertNull(around("/home/dev/site/README.md"))
+    }
+
+    /** What was opened last stands first, in whichever it is. */
+    @Test fun theLastOpenedComesFirst() = runBlocking {
+        val parts = row("beside", 1).files()
+        val history = DocumentRecents()
+        history.add(parts[0].catalog.project, "src/web.rs")
+        history.add(parts[1].catalog.project, "README.md")
+        history.add("another project", "README.md")
+        val recent = history.recent { project, path -> parts.firstOrNull { it.catalog.project == project && path in it.catalog }?.shown(path) }
+        assertEquals(listOf("server/README.md", "web/src/web.rs"), recent)
+        assertEquals(listOf("server/README.md", "web/README.md"), parts.found("readme.md", recent))
+        assertEquals(recent, parts.found("", recent).take(2))
+    }
+
+    /** The one that is not the first is not shut out by a name that both have. */
+    @Test fun thePathWithoutTheNameFindsItToo() = runBlocking {
+        val index = ProjectNames.together(listOf("web" to listOf("src/a.rs", "src/ab.rs"), "server" to listOf("lib/src/a.rs", "src/a.rs")))
+        assertEquals(listOf("web/src/a.rs", "server/src/a.rs"), index.search("src/a.rs", emptyList()).paths.take(2))
+        assertEquals("server/src/a.rs", index.search("server/src/a", emptyList()).paths.first())
+        assertEquals("web/src/ab.rs" to 7, index.search("web/src/ab.rs:7", emptyList()).let { it.paths.first() to it.line })
+    }
+
+    /** One that cannot be listed is left out, and the Terminal's own is there once however its folder is written. */
+    @Test fun theOthersStayWhereOneCannotBeListed() = runBlocking {
+        val row = row("beside", 1)
+        refused += row.repositories[1].folder
+        assertEquals(listOf("web"), row.files().map { it.name })
+        refused.clear()
+        // The computer names the folder in another way than the Terminal's own listing does.
+        val web = "/home/dev/Moonship Workspaces/web-0000/fix/web"
+        val over = "/work/web"
+        folders[over] = folders.getValue(web)
+        val parts = filesOfAll(FilePlace(over), own(over), row.present) { if (it.name == "web") of(it, root = over) else of(it) }
+        assertEquals(listOf("web", "server"), parts.map { it.name })
+        assertNull(parts.first().place.repository)
+    }
+
+    /** "@" in a chat finds the files of all, those of its own folder by their path there, the others by theirs from it. */
+    @Test fun atOffersTheOthersByTheirPathFromTheAgentsFolder() = runBlocking {
+        val names = NamedFiles.of(row("beside", 1).files().flatMap { it.near })
+        assertEquals(listOf("../server/src/server.rs"), names.mentioned("server.rs"))
+        assertEquals(listOf("README.md", "../server/README.md"), names.mentioned("readme"))
+        assertEquals(listOf("src/web.rs"), names.mentioned("web.rs"))
+        val folder = NamedFiles.of(row("inside a folder", 1).files().flatMap { it.near })
+        assertEquals(listOf("api/src/api.rs"), folder.mentioned("api.rs"))
+    }
+
+    /** Two tabs of the same name say which repository the other one is of. */
+    @Test fun aTabSaysTheRepositoryWhereTwoAreCalledTheSame() {
+        assertEquals("README.md", shortest("server/README.md", listOf("src/a.rs")))
+        assertEquals("server/README.md", shortest("server/README.md", listOf("README.md")))
+        assertEquals("README.md", shortest("README.md", listOf("server/README.md")))
+        assertEquals("a/lib.rs", shortest("src/a/lib.rs", listOf("src/b/lib.rs")))
+    }
+
+    /** In the column each is a folder of its own: the chosen one of Changes stands open at first, and a file that is opened opens its own. */
+    @Test fun eachStandsOpenByItself() {
+        val row = row("beside", 1)
+        val (web, server) = row.repositories
+        val tree = WorkspaceInspector(row.folder)
+        tree.begin(web.id)
+        assertTrue(tree.isOpen(web) && !tree.isOpen(server))
+        tree.toggle(web)
+        // It is chosen for a person once, and stays as they leave it.
+        tree.begin(web.id)
+        assertFalse(tree.isOpen(web))
+        tree.reveal("src/db/server.rs", server)
+        assertTrue(tree.isOpen(server) && !tree.isOpen(web))
+        assertTrue(server.folder + "/src" in tree.expanded && server.folder + "/src/db" in tree.expanded)
+        // A folder that has the name of one is no more open for that.
+        assertFalse(server.folder in tree.expanded)
+    }
+}

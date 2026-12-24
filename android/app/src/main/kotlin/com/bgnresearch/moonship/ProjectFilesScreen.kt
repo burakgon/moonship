@@ -209,7 +209,8 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
             val description = t(if (listing?.git == true) R.string.doc_filtered else R.string.doc_flat)
             Glyph(if (listing?.git == true) G.GitBranch else G.Folder,
                 Modifier.semantics { contentDescription = description }, tint = ink.muted, size = 16.dp)
-            Text(visibleText(listing?.root ?: page.folder), Modifier.weight(1f).padding(start = 7.dp),
+            // Of several repositories it says which are looked through.
+            Text(if (page.among.size > 1) said(RepositoryWords.together(page.among)) else visibleText(listing?.root ?: page.folder), Modifier.weight(1f).padding(start = 7.dp),
                 color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
             rows?.line?.let {
                 val labelLine = t(R.string.doc_line_hint, it)
@@ -233,9 +234,9 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
         ) {
             if (showDrafts) itemsIndexed(retained, key = { i, _ -> "draft-$i" }) { index, editor ->
                 if (index == 0) Section(t(R.string.doc_drafts))
-                Detail(editor.path, Modifier.testTag("project-draft-$index"), icon = G.PencilLine, tone = ink.warning,
+                Detail(page.shown(editor), Modifier.testTag("project-draft-$index"), icon = G.PencilLine, tone = ink.warning,
                     subtitle = when {
-                        editor.folder != page.folder -> visibleText(editor.source.root)
+                        !page.holds(editor) -> visibleText(editor.source.root)
                         editor.needsCheck(page.host.connectionId) -> t(R.string.doc_check_needed)
                         else -> t(R.string.doc_return)
                     },
@@ -254,7 +255,7 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
                     else -> null
                 }
                 if (group != null) Section(t(group))
-                val current = if (open != null) open.path == path else index == page.choice
+                val current = if (open != null) page.shown(open) == path else index == page.choice
                 val tone = if (current) ink.tint else ink.text
                 val enabled = choosing && !page.busy && page.validListing && !page.searching && rows.query == query.text.toString()
                 Row(

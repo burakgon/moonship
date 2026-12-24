@@ -159,7 +159,7 @@ private val WorkspaceFile.chipId get() = "file ${owner.id} $absolute"
 internal fun WorkspaceFile.leave() {
     if (saving) return
     val inFront = owner.active && owner.document === this
-    if (!inFront && !dirty && owner.projectDrafts.none { it.path == path && it.retain }) {
+    if (!inFront && !dirty && owner.projectDrafts.none { it.path == path && it.source.root == root && it.retain }) {
         close()
         return
     }

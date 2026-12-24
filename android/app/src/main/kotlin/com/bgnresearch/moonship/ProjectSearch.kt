@@ -43,8 +43,8 @@ internal class DocumentRecents {
         if (items.size > 96) items.removeAt(items.lastIndex)
     }
 
-    fun recent(key: String, listed: (String) -> Boolean) = items.asSequence().filter { it.first == key }
-        .map { it.second }.filter(listed).take(12).toList()
+    /** The last ones as [shown] names each by its project and its path, without those it has no name for. */
+    fun recent(shown: (key: String, path: String) -> String?) = items.asSequence().mapNotNull { (key, path) -> shown(key, path) }.take(12).toList()
 
     fun clear() = items.clear()
 }
@@ -55,36 +55,52 @@ internal class ProjectHits(val query: String, val line: Int?, val paths: List<St
  * allocating comparator objects and one row model per file on every key. */
 internal class ProjectNames private constructor(
     private val paths: List<String>,
-    private val index: Array<String>,
+    private val index: List<String>,
+    /** Where the path in its repository begins, and the file's own name. */
+    private val head: IntArray,
     private val base: IntArray,
     private val depth: IntArray,
 ) {
     companion object {
-        private const val INDEX_BITS = 17
+        private const val INDEX_BITS = 23
         private const val DEPTH_BITS = 12
         private const val COST_BITS = 20
         private const val INDEX_MASK = (1 shl INDEX_BITS) - 1
 
-        suspend fun prepare(paths: List<String>): ProjectNames {
-            require(paths.size <= 100_000)
+        suspend fun prepare(paths: List<String>) = together(listOf(null to paths))
+
+        /** The paths of several repositories together, each after the name of its own; those of the only one, and of a folder they lie in, have none. */
+        suspend fun together(groups: List<Pair<String?, List<String>>>): ProjectNames {
+            val count = groups.sumOf { it.second.size }
+            require(count < 1 shl INDEX_BITS)
             val context = currentCoroutineContext()
-            val base = IntArray(paths.size)
-            val depth = IntArray(paths.size)
-            val names = Array(paths.size) { index ->
-                if (index % 256 == 0) context.ensureActive()
-                val folded = paths[index].fileFold()
-                base[index] = folded.lastIndexOf('/') + 1
-                depth[index] = folded.count { it == '/' }
-                folded
+            val shown = ArrayList<String>(count)
+            val index = ArrayList<String>(count)
+            val head = IntArray(count)
+            val base = IntArray(count)
+            val depth = IntArray(count)
+            for ((name, paths) in groups) {
+                val before = if (name == null) "" else "$name/"
+                val start = before.fileFold()
+                for (path in paths) {
+                    val at = index.size
+                    if (at % 256 == 0) context.ensureActive()
+                    val folded = start + path.fileFold()
+                    head[at] = start.length
+                    base[at] = folded.lastIndexOf('/') + 1
+                    depth[at] = folded.count { it == '/' }
+                    index += folded
+                    shown += before + path
+                }
             }
-            return ProjectNames(paths, names, base, depth)
+            return ProjectNames(shown, index, head, base, depth)
         }
 
         private fun score(group: Int, recent: Int, cost: Int): Long =
             ((group.toLong() shl 4 or recent.toLong()) shl COST_BITS) or cost.coerceAtMost(0xfffff).toLong()
 
-        private fun rank(value: String, start: Int, query: String, recent: Int): Long {
-            if (value == query) return score(0, recent, 0)
+        private fun rank(value: String, head: Int, start: Int, query: String, recent: Int): Long {
+            if (value == query || value.length - head == query.length && value.startsWith(query, head)) return score(0, recent, 0)
             if (value.startsWith(query, start)) {
                 val extra = value.length - start - query.length
                 return score(if (extra == 0) 1 else 2, recent, extra)
@@ -124,7 +140,7 @@ internal class ProjectNames private constructor(
             for (i in index.indices) {
                 if (i % 256 == 0) context.ensureActive()
                 val order = prior.indexOf(paths[i]).let { if (it < 0) 12 else it }
-                val score = rank(index[i], base[i], term, order)
+                val score = rank(index[i], head[i], base[i], term, order)
                 if (score < 0) continue
                 keys[count++] = ((score shl DEPTH_BITS or depth[i].toLong()) shl INDEX_BITS) or i.toLong()
             }

@@ -161,7 +161,7 @@ internal fun ProjectEditorScreen(
                     }.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Glyph(G.FolderOpen, tint = ink.muted, size = 16.dp)
-                    Text(visibleText(editor.path), fontSize = 13.sp, lineHeight = 18.sp,
+                    Text(visibleText(page.shown(editor)), fontSize = 13.sp, lineHeight = 18.sp,
                         color = ink.muted, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                 }
                 tools()

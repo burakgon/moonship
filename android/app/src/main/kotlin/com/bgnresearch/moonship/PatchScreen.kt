@@ -98,7 +98,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
                 val session = page.terminal
                 Tool(G.FileCode, t(R.string.doc_open_working), Modifier.testTag("open-project-file"),
                     enabled = page.ready && session.active && !session.ended && session.facts.folder.startsWith('/')) {
-                    if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current, repository = page.repository))
+                    if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current, repository = page.repository?.beyond(session)))
                 }
             }
             Tool(G.TextWrap, t(R.string.review_wrap), active = wrap) { wrap = !wrap }

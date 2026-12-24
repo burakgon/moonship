@@ -18,6 +18,7 @@ import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatRefusal
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Project
 import com.bgnresearch.moonship.kit.Status
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -260,9 +261,15 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
         val folder = (hello ?: return).folder.ifEmpty { null } ?: session.facts.folder.ifEmpty { null }
             ?: host.projects.listing.workspace(session.id)?.folder.orEmpty()
         if (folder.isEmpty() || greeting == null) return
-        named.read(anew = true) {
-            val paths = com.bgnresearch.moonship.bridge.Project(session.id, folder) { host.request(it) }.documents(greeting).catalog().paths
-            withContext(Dispatchers.Default) { NamedFiles.of(paths) }
+        val all = session.repositories
+        named.read(anew = true) { soon ->
+            suspend fun list(of: Project) = of.documents(greeting).catalog()
+            suspend fun named(paths: List<String>) = withContext(Dispatchers.Default) { NamedFiles.of(paths) }
+            val own = list(Project(session.id, folder) { host.request(it) })
+            if (all.isEmpty()) return@read named(own.paths)
+            // Those of the project's other repositories come after its own, each by the way to it from the folder the agent works in.
+            soon(named(own.paths))
+            named(filesOfAll(FilePlace(folder), own, all) { list(Project(it.id, it.folder) { command -> host.request(command) }) }.flatMap { it.near })
         }
     }
 

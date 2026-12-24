@@ -9,13 +9,17 @@ import com.bgnresearch.moonship.bridge.ProjectDocument
 
 internal class ProjectEditor(
     initial: ProjectDocument,
-    val folder: String,
+    /** It is saved the way it was read. */
+    val place: FilePlace,
     connection: Long,
     line: Int = 1,
 ) {
     var source by mutableStateOf(initial)
         private set
     val path get() = source.path
+
+    /** The same after the name of its repository, where it is asked for by that. */
+    val shown get() = place.repository?.let { it.name + "/" + path } ?: path
     var draft by mutableStateOf(ProjectBuffer(initial.text, line))
         private set
     var previous by mutableStateOf<ProjectBuffer?>(null)

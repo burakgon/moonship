@@ -40,8 +40,8 @@ internal val Session.holdsWords: Boolean get() {
 }
 
 internal fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {
-    for (tab in documents) if (tab.dirty || tab.saving) add(tab.path)
-    for (editor in projectDrafts) if (editor.dirty || editor.requiresCheck) add(editor.path)
+    for (tab in documents) if (tab.dirty || tab.saving) add(tab.shown)
+    for (editor in projectDrafts) if (editor.dirty || editor.requiresCheck) add(editor.shown)
     fileDraft?.let { if (it.changed || it.uncertain) add(it.name.ifBlank { untitled }) }
 }
 

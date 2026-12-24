@@ -13,7 +13,7 @@ class ProjectSearchTest {
         history.add("other", "a/test.rs")
         history.add("ours", "gone")
         history.add("ours", "b/test.rs")
-        val recent = history.recent("ours") { it in names }
+        val recent = history.recent { key, path -> path.takeIf { key == "ours" && it in names } }
         assertEquals(listOf("b/test.rs"), recent)
         suspend fun expect(query: String, vararg order: Int) {
             val result = index.search(query, recent)
@@ -28,7 +28,7 @@ class ProjectSearchTest {
         expect("./src/io")
         assertEquals(87, index.search("test.rs:87", recent).line)
         history.clear()
-        assertTrue(history.recent("ours") { true }.isEmpty())
+        assertTrue(history.recent { _, path -> path }.isEmpty())
     }
 
     @Test fun keepsOriginalBytesEvenWhenTheSearchStringsAreIdentical() = runBlocking {

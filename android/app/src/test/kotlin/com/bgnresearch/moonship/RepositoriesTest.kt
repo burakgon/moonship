@@ -6,6 +6,7 @@ import com.bgnresearch.moonship.AppWords.Companion.says
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectRepository
+import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -149,9 +150,11 @@ class RepositoriesTest {
     }
 
     /** What is asked for while web is on the button is done in web, however late the answers come and whatever is chosen meanwhile. */
-    @Test fun aLateAnswerCommitsAndPushesNowhereElse() = withRepositories("beside", 1, change = {
+    @Test fun aLateAnswerCommitsAndPushesNowhereElse() = withRepositories("beside", 1, listOf("docs"), {
+        it[0].files = listOf("a.rs" to true)
         it[0].ahead = 1
         it[1].files = listOf("db.rs" to true)
+        it[2].files = listOf("guide.md" to true)
     }) {
         open()
         val web = changes("web")
@@ -161,17 +164,17 @@ class RepositoriesTest {
         assertTrue(several.takes(web.id))
         web.commit()
         until { asked("commit").isNotEmpty() }
-        several.press(id("server"))
-        until { several.takes(id("server")) }
+        several.press(id("docs"))
+        until { several.takes(id("docs")) }
         answerAll()
         until { web.step == null }
         assertEquals(listOf("commit web: For web"), did)
-        // It was done where nobody looks any more: the choice stays.
-        assertTrue(chosen == "server" && this["server"].files.size == 1)
+        // It was done where nobody looks any more: the choice stays, and does not go on to the next one after web either.
+        assertTrue(chosen == "docs" && this["server"].files.size == 1 && this["docs"].files.size == 1)
         holds += "push web"
         web.push()
         until { asked("push").isNotEmpty() }
-        assertEquals("server", chosen)
+        assertEquals("docs", chosen)
         answerAll()
         until { web.step == null }
         assertEquals(listOf("commit web: For web", "push web"), did)
@@ -268,6 +271,31 @@ class RepositoriesTest {
         assertEquals("Committed in web and server." to "web ve server commit edildi.", says(several.said))
     }
 
+    /** What comes after the one that refused is left as it is, by a commit and by a push. */
+    @Test fun theFirstThatRefusesKeepsTheOthersFromIt() = withRepositories("beside", 1, listOf("docs"), {
+        it[0].ahead = 1
+        for (one in it.drop(1)) {
+            one.files = listOf("x.md" to true)
+            one.ahead = 1
+        }
+    }) {
+        open()
+        refuses["server"] = "A hook stopped the commit."
+        several.write(checkNotNull(several.together(push = false)))
+        until { several.field?.let(several::isRead) == true && several.ready }
+        several.message.type("All")
+        several.commit()
+        until { several.round == null }
+        assertEquals(listOf("commit web: All") to 1, did to this["docs"].files.size)
+        assertEquals("Committed in web. server: A hook stopped the commit.", says(several.said).first)
+        idle()
+        refuses["server"] = "The remote has other commits."
+        several.push(checkNotNull(several.together(push = true)))
+        until { several.round == null && did.size == 2 }
+        assertEquals("push web" to 1, did.last() to this["docs"].ahead)
+        assertEquals("Pushed web. server: The remote has other commits." to "server", says(several.said).first to chosen)
+    }
+
     @Test fun aPushOfAllAsksOnceWhereHooksRun() = withRepositories("beside", 1, change = { it[0].ahead = 2 }) {
         open()
         val step = checkNotNull(several.together(push = true))
@@ -289,6 +317,8 @@ class RepositoriesTest {
         holds += "ship web"
         several.arrive()
         until { asked("ship").isNotEmpty() }
+        // For a computer that is only slow it goes on waiting.
+        delay(1_100)
         assertFalse(several.shown)
         ready = false
         answers["ship"] = { throw LinkException(Failure.Offline) }

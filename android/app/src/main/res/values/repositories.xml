@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- A project, or a piece of work, that has several Git repositories. -->
+    <string name="repositories">Repositories</string>
+    <!-- Over the files that lie beside them. -->
+    <string name="repositories_here">In this folder</string>
     <!-- A step or a question, and what it is for: "Commit 3 Files in web", "Discard 3 files in web and server". -->
     <string name="repository_step">%1$s in %2$s</string>
     <!-- The first is the number of a pull request, the second the name of its repository. -->

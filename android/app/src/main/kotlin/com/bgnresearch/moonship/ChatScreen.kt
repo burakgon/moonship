@@ -175,12 +175,14 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         val file = if (webLink(target)) null else ChatLink.of(target)
         when {
             file != null -> {
-                // A file opens beside the chat, at its line.
-                val path = file.inside(session.workspaceFolder, room.hello?.folder?.ifEmpty { null } ?: session.facts.folder)
+                // A file opens beside the chat, at its line, in the one of the project's repositories it is of.
+                val from = room.hello?.folder?.ifEmpty { null } ?: session.facts.folder
+                val around = session.repositories.around { file.inside(it, from) != null }?.takeIf { it.folder != session.workspaceFolder }
+                val path = file.inside(around?.folder ?: session.workspaceFolder, from)
                 when {
                     path == null -> host.notice = R.string.chat_file_elsewhere
-                    session.canFindFiles -> session.openFileTab(path, line = file.line)
-                    else -> state.fleet.open(ReviewPage(session, focus = path))
+                    session.canFindFiles -> session.openFileTab(path, line = file.line, repository = around)
+                    else -> state.fleet.open(ReviewPage(session, focus = path, repository = around))
                 }
             }
             // A place in the text itself, which is no page.

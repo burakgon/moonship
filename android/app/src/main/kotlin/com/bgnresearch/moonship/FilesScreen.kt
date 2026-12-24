@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.RemoteFile
 import com.bgnresearch.moonship.bridge.RemoteRevision
 import com.bgnresearch.moonship.bridge.Shell
@@ -202,6 +203,12 @@ private fun FileList(
                 it.name.contains(page.query, ignoreCase = true)
         }
     }
+    // Where Files opens, the project's other repositories come first; those that lie in this folder stand there alone.
+    val repositories = if (search || folder?.path != page.initial) emptyList() else page.terminal?.repositories.orEmpty().filter { it.folder != page.initial }
+    val apart = repositories.mapTo(HashSet()) { it.folder }
+    val several = page.terminal?.takeIf { repositories.isNotEmpty() }?.let { page.host.projects.listing.workspace(it.id) }?.let { page.host.ships.repositories(it.id) }
+    LaunchedEffect(several) { several?.look() }
+    val here = if (apart.isEmpty()) entries else entries.filter { it.path !in apart }
     val list = rememberLazyListState()
     LaunchedEffect(folder?.path, page.query) { list.scrollToItem(0) }
     // The day in the phone's own words, the time of day as Moonship writes it.
@@ -255,7 +262,15 @@ private fun FileList(
         else ErrorNote(page.problem?.let { t(it) }) { page.visit(page.location) }
 
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
-            if (entries.isEmpty() && !page.busy && folder != null) item {
+            if (repositories.isNotEmpty()) {
+                item("repositories") { Section(t(R.string.repositories), Modifier.padding(horizontal = 13.dp)) }
+                items(repositories, key = { "repository " + it.id }) { one ->
+                    RepositoryFolder(one, several?.looks?.get(one.id)?.changed == true, enabled = !page.busy) { page.visit(one.folder) }
+                    Rule()
+                }
+                if (here.isNotEmpty()) item("here") { Section(t(R.string.repositories_here), Modifier.padding(horizontal = 13.dp)) }
+            }
+            if (here.isEmpty() && !page.busy && folder != null && (repositories.isEmpty() || entries.isEmpty())) item {
                 Column(
                     Modifier.fillMaxWidth().padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -264,7 +279,7 @@ private fun FileList(
                     CopyText(t(if (page.query.isEmpty()) R.string.folder_empty else R.string.no_results))
                 }
             }
-            items(entries, key = { it.path }) { entry ->
+            items(here, key = { it.path }) { entry ->
                 val isCurrent = entry == page.preview?.entry
                 val summary = when {
                     entry.link -> t(R.string.file_link)
@@ -354,6 +369,18 @@ private fun FileList(
                 page.insert(fleet, page.location)
             }
         }
+    }
+}
+
+/** Another repository of the project, above the files of the folder. */
+@Composable
+private fun RepositoryFolder(one: ProjectRepository, changed: Boolean, enabled: Boolean, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag("file-repository-${one.name}").clickable(enabled, role = Role.Button, onClick = open)
+        .padding(start = 19.dp, end = 23.dp).heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(G.Folder, tint = ink.tint)
+        Text(visibleText(one.name), Modifier.weight(1f).padding(horizontal = 13.dp, vertical = 9.dp), maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
+            fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
+        if (changed) ChangesDot()
     }
 }
 

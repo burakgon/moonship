@@ -114,14 +114,15 @@ internal class ReadOnce<T : Any>(private val scope: CoroutineScope) {
     /** Stands for what it is read of: another, once that was forgotten. */
     private var one = Any()
 
-    fun read(anew: Boolean = false, from: suspend () -> T) {
+    /** [from] can say a part of it at once: that stands there where nothing else is known. */
+    fun read(anew: Boolean = false, from: suspend (soon: (T) -> Unit) -> T) {
         if (value != null && !anew || reads) return
         reads = true
         failed = false
         val of = one
         scope.launch {
             try {
-                val found = from()
+                val found = from { if (of === one && value == null) value = it }
                 if (of === one) value = found
             } catch (cancelled: CancellationException) {
                 throw cancelled
