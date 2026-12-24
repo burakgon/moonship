@@ -2,6 +2,9 @@ package com.bgnresearch.moonship
 
 import android.util.Base64
 import androidx.lifecycle.Lifecycle
+import com.bgnresearch.moonship.bridge.Request
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -91,6 +94,22 @@ internal class SeenFlowTest : SleepWork() {
         list()
         answered("the list", id)
         assertTrue("the list: nobody has read it", unseen(id))
+    }
+
+    /** The computer has another tab in front: what is read on the phone is new there no more, and its window stays where it is. */
+    @Test fun aLookMovesNoWindow() {
+        assumeTrue(!deaf)
+        begin()
+        val (id, row) = claude("Retry uploads", "Pushed 3 commits", sleeps = false)
+        open(id, row)
+        looked("opened", id)
+        val other = ask { host.sessions.keys.first { it != id } }
+        runBlocking(Dispatchers.Main) { host.request(Request.focus(other)) }
+        waitFor("the computer is elsewhere") { host.sidebar.focus == other }
+        works(id, "Pushed 4 commits")
+        answered("in sight", id)
+        looked("in sight", id)
+        assertEquals(id to other, ask { host.selected to host.sidebar.focus })
     }
 
     /** Then it stays as it was with that computer: new until its tab is opened, and nothing is said of it. */
