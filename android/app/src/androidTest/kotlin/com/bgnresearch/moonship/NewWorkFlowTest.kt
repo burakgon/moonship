@@ -67,10 +67,11 @@ internal class NewWorkFlowTest : Tour() {
         hide()
         tap("start-workspace")
         waitFor("its chat", 60_000) { fleet.panel == null && here.selected?.let(here::chat) != null && fleet.starts.isEmpty() }
+        // Its row is there a moment after its tab.
+        waitFor("a row that is called by what was said first") { here.projects.listing.workspace(here.selected!!)?.name == "Say hello" }
         val work = ui.runOnUiThread<WorkspaceInfo> { here.projects.listing.workspace(here.selected!!)!! }
         assertEquals(project.root, work.folder)
         assertNotEquals(project.id, work.id)
-        assertEquals("Say hello", work.name)
         waitFor("what was said", 60_000) { here.selected?.let(here::chat)?.items?.any { it.kind == "user" && it.text == "Say hello" } == true }
         assertNull(ui.runOnUiThread { fleet.newWork })
         // Of the two rows with this folder "+" opens in the one that is in front.
