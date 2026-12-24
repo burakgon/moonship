@@ -287,11 +287,10 @@ impl Viewer {
         ids.iter().copied().filter(|&id| !there(id)).collect()
     }
 
-    /// Whether the window in front holds what a notification of the computer
-    /// in front here tells of.
-    pub(super) fn told_in_front(&self, front: Option<&Front>, notice: &Read) -> bool {
-        let computer = self.connection.name();
-        front.is_some_and(|front| front.has(computer, self.bar.as_ref().map(|bar| window_of(bar, computer, notice))))
+    /// Whether the window in front holds what a notification of a computer
+    /// tells of.
+    pub(super) fn told_in_front(&self, route: &Connection, front: Option<&Front>, notice: &Read) -> bool {
+        front.is_some_and(|front| front.has(route.name(), self.bar_at(route).map(|bar| window_of(bar, route.name(), notice))))
     }
 
     /// The window of its own that has what a press on the system's

@@ -284,6 +284,80 @@ fn news_rings_once_and_as_the_window_in_front_has_it() {
     assert_eq!(within(&mut app, own, rung), Default::default());
 }
 
+/// So do those of every computer that a window is open for, whatever the main
+/// one shows: once each, and nothing that was there before its window came. A
+/// press on one leads to the window that has it.
+#[test]
+fn news_ring_once_for_every_computer_that_a_window_is_open_for() {
+    let pair = Pair::new();
+    let host = &pair.here;
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "ring-checks = sound system\n").unwrap();
+    let beside = terminal_in(host, "Atlas", "Notes");
+    let there = terminal_in(host, "Orbit", "Shell");
+    for folder in ["Orbit", "Comet"] {
+        terminal_in(&pair.there, folder, "Shell");
+    }
+    let mut app = main_window(host, &beside);
+    app.ask("notify-auth granted");
+    until(|| app.row("studio.Comet").is_some());
+    // How often it sounds, and what is posted with a sound.
+    let rang = |app: &mut App, front: Option<u32>, computer: &Client, title: &str| {
+        keys_to(app, front);
+        let orbit = listed(computer, "Orbit", "id");
+        let (sounds, posted) = rings(app, || drop(computer.ok(&["list", "notify", "checks", title, "test failed", &orbit, "0", "", title])));
+        (sounds.len(), posted.into_iter().filter_map(|line| line.strip_suffix('*').map(str::to_owned)).collect::<Vec<_>>())
+    };
+    assert_eq!(rang(&mut app, None, &pair.there, "Before"), (0, vec![]));
+    let own = open(&mut app, &project(host, "Orbit"));
+    app.back_to("studio.Comet");
+    see(&mut app, "active-computer studio ");
+    let far = open(&mut app, &project(&pair.there, "Orbit"));
+    app.back_to("local.Atlas");
+    see(&mut app, "active-computer local ");
+    assert_eq!(rings(&mut app, || ()), Default::default());
+    assert_eq!(rung(&mut app), Default::default());
+
+    assert_eq!(rang(&mut app, Some(far), &pair.there, "One"), (1, vec![]));
+    assert_eq!(rang(&mut app, None, &pair.there, "Two").1.len(), 1);
+    app.back_to("studio.Comet");
+    see(&mut app, "active-computer studio ");
+    assert_eq!(rang(&mut app, Some(far), &pair.there, "Three"), (1, vec![]));
+    assert_eq!(rang(&mut app, Some(own), host, "Four"), (1, vec![]));
+    let (sounds, posted) = rang(&mut app, None, host, "Five");
+    assert_eq!((sounds, posted.len()), (0, 1), "{posted:?}");
+    app.ask(&format!("notify-click {}", posted[0]));
+    until(|| windows(&mut app).iter().any(|line| line.starts_with(&format!("window {own} ")) && line.ends_with(&format!(" keys shows {there}"))));
+    assert!(windows(&mut app)[0].starts_with("window 1 studio everything shows"), "{:?}", windows(&mut app));
+}
+
+/// A question that was snoozed rings again as its time comes, also with the
+/// main window at another computer than the window that has it.
+#[test]
+fn a_snoozed_question_rings_again_with_the_main_window_at_another_computer() {
+    let pair = Pair::new();
+    let host = &pair.here;
+    let beside = terminal_in(host, "Atlas", "Notes");
+    let asks = agent(host, "Orbit", ASKS);
+    terminal_in(&pair.there, "Comet", "Shell");
+    let mut app = main_window(host, &beside);
+    app.ask("notify-auth granted");
+    open(&mut app, &project(host, "Orbit"));
+    until(|| app.row("studio.Comet").is_some());
+    app.back_to("studio.Comet");
+    see(&mut app, "active-computer studio ");
+    keys_to(&mut app, Some(1));
+    let ask = || {
+        host.ok(&["write", &asks, "\r"]);
+        status(host, &asks, "blocked");
+    };
+    assert_eq!(rings(&mut app, ask), (vec![asks.clone()], vec![]));
+    host.ok(&["list", "snooze", &asks, "+4"]);
+    until(|| rung(&mut app).0.len() > 1);
+    assert_eq!(rings(&mut app, || ()), Default::default());
+    assert_eq!(rung(&mut app), (vec![asks.clone(); 2], vec![]));
+}
+
 /// The same while the main window is at another computer: this one's agents
 /// ring as the window of its own has them, whose list is of this computer
 /// alone, and a press on what tells of one leaves the main window there.

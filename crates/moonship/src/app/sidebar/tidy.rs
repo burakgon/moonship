@@ -643,7 +643,7 @@ impl Bar {
         })
     }
 
-    /// The rows of the computer in front that are snoozed, each until when
+    /// The rows of this list's computer that are snoozed, each until when
     /// by this computer's clock.
     pub fn snoozed(&self) -> Vec<(Row, u64)> {
         self.sidebar
@@ -657,7 +657,7 @@ impl Bar {
             .collect()
     }
 
-    /// The Terminals of a row of the computer in front whose agent asks:
+    /// The Terminals of a row of this list's computer whose agent asks:
     /// of a workspace, those in it; of an agent, those of its tab.
     pub fn asking(&self, row: &Row) -> Vec<u32> {
         let mut ids: Vec<u32> = self

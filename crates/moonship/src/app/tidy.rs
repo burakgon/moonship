@@ -17,6 +17,7 @@ use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
 use super::theme::Theme;
 use crate::notifications::{Kind, Read, Rings, Ways};
+use crate::rows::Row;
 use crate::wire::{self, Reply, Request};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker};
 use std::sync::mpsc;
@@ -105,7 +106,8 @@ pub fn send(asks: Vec<(Connection, Vec<String>)>, waker: Waker) -> mpsc::Receive
 /// the list, newest first.
 type Told = (usize, Vec<Read>);
 
-/// The notifications of the computer in front, as last asked.
+/// The notifications of a computer that a window is open for, as last
+/// asked, and which rows are snoozed there.
 #[derive(Default)]
 pub struct Notices {
     pub computer: String,
@@ -123,15 +125,37 @@ pub struct Notices {
     /// later by its second is new too, should the computer have begun its
     /// numbers anew.
     rung: Option<(u64, u64)>,
+    /// The rows that were snoozed, each until when, as last told: none
+    /// before that.
+    snoozed: Option<Vec<(Row, u64)>>,
 }
 
 impl Notices {
-    /// Asks again where the computer in front, or what it told of them,
-    /// changed.
-    pub fn tend(&mut self, connection: &Connection, revision: u64, waker: &Waker) {
-        if self.computer != connection.name() {
-            *self = Notices { computer: connection.name().to_owned(), ..Notices::default() };
+    /// Those of a computer that a window came for now: what it has by then
+    /// rings nothing.
+    pub fn of(computer: &str) -> Notices {
+        Notices { computer: computer.to_owned(), ..Notices::default() }
+    }
+
+    /// Whether an answer is on its way, or is still to be taken in.
+    pub fn awaits(&self) -> bool {
+        self.asking.is_some()
+    }
+
+    /// Takes in which rows are snoozed now: those whose time came since,
+    /// and not by Bring Back Now.
+    pub fn woken(&mut self, now: Vec<(Row, u64)>, clock: u64) -> Vec<Row> {
+        if self.snoozed.as_ref() == Some(&now) {
+            return Vec::new();
         }
+        let came = |(row, until): &(Row, u64)| *until <= clock + 5 && !now.iter().any(|(still, _)| still == row);
+        let rows = self.snoozed.iter().flatten().filter(|row| came(row)).map(|(row, _)| row.clone()).collect();
+        self.snoozed = Some(now);
+        rows
+    }
+
+    /// Asks again where what the computer told of them changed.
+    pub fn tend(&mut self, connection: &Connection, revision: u64, waker: &Waker) {
         if self.asking.is_some() || self.asked == Some(revision) {
             return;
         }
@@ -919,6 +943,20 @@ mod tests {
             // Its last row at the foot, or all of them from the head.
             assert!(last.y + last.height == view.y + view.height || first.y == view.y && last.y + last.height <= view.y + view.height, "{n}: {first:?} {last:?} {view:?}");
         }
+    }
+
+    #[test]
+    fn a_snoozed_row_comes_back_by_its_time_and_not_by_the_persons_own_word() {
+        let row = |tab| Row::Terminal(tab);
+        let mut notices = Notices::of("studio");
+        // What is snoozed as a window comes is taken in.
+        assert!(notices.woken(vec![(row(1), 90), (row(2), 500)], 100).is_empty());
+        assert!(notices.woken(vec![(row(1), 90), (row(2), 500), (row(3), 104)], 100).is_empty());
+        assert_eq!(notices.woken(vec![(row(2), 500), (row(3), 104)], 100), [row(1)]);
+        // Bring Back Now, long before; and one whose time is this moment.
+        assert!(notices.woken(vec![(row(3), 104)], 101).is_empty());
+        assert_eq!(notices.woken(Vec::new(), 104), [row(3)]);
+        assert!(notices.woken(Vec::new(), 105).is_empty());
     }
 
     #[test]

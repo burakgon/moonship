@@ -20,7 +20,11 @@ pub(super) struct Tidying {
     told: isize,
     /// Asks on their way, and what they were about.
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
+    /// The notices of the computer in front, which the bell lists.
     notices: Notices,
+    /// Those of the other computers that a window is open for: news there
+    /// rings as well.
+    elsewhere: Vec<Notices>,
     /// The system's notifications a Terminal's number does not say enough
     /// of: the number a press on one comes back with, the computer it is
     /// of and what it tells, the newest last.
@@ -28,9 +32,6 @@ pub(super) struct Tidying {
     bell: Option<Floating>,
     archived: Option<Floating>,
     until: Option<Until>,
-    /// The rows of the computer in front that were snoozed, as last told:
-    /// one whose time came while its agent asks rings again.
-    snoozed: (String, Vec<(Row, u64)>),
 }
 
 impl Tidying {
@@ -38,6 +39,27 @@ impl Tidying {
     /// archived workspaces, or the time a row is snoozed until.
     pub(super) fn sheet(&self) -> bool {
         self.archived.is_some() || self.until.is_some()
+    }
+
+    /// A computer is in front from now on: what was followed of it for
+    /// another window goes on, and so does that of the one before.
+    fn comes_in_front(&mut self, computer: &str) {
+        if self.notices.computer != computer {
+            let at = self.elsewhere.iter().position(|of| of.computer == computer);
+            let next = at.map_or_else(|| Notices::of(computer), |at| self.elsewhere.remove(at));
+            self.elsewhere.push(std::mem::replace(&mut self.notices, next));
+        }
+    }
+
+    fn notices_of(&mut self, computer: &str) -> &mut Notices {
+        if self.notices.computer == computer {
+            return &mut self.notices;
+        }
+        let at = self.elsewhere.iter().position(|of| of.computer == computer).unwrap_or(self.elsewhere.len());
+        if at == self.elsewhere.len() {
+            self.elsewhere.push(Notices::of(computer));
+        }
+        &mut self.elsewhere[at]
     }
 
     /// Whether the time a row is snoozed until is being written.
@@ -777,60 +799,65 @@ impl Viewer {
         if !self.main() {
             return;
         }
-        // Taken in before they are asked for again: what was posted while an
-        // answer was on its way is asked for as that comes, for nothing else
-        // may wake the window for it.
-        let came = if self.tidying.notices.computer == self.connection.name() { self.tidying.notices.take() } else { None };
-        if let Some(bar) = &mut self.bar {
-            let (revision, _) = bar.notices();
-            self.tidying.notices.tend(&self.connection, revision, &view.waker());
-        }
-        self.ring_woken();
         // The person's own sound is read when the settings name it, never
         // when it rings.
         if !self.control {
             self.player.want_own(self.settings.rings.sound().as_deref(), &view.waker());
             self.player.take_own();
         }
-        // Drawn anew only when an answer came: never a frame for nothing.
-        let Some(ring) = came else { return self.close_bell_without_list() };
+        self.tidying.comes_in_front(self.connection.name());
+        for route in self.followed() {
+            let Some((revision, snoozed)) = self.bar_at(&route).map(|bar| (bar.notices().0, bar.snoozed())) else { continue };
+            let notices = self.tidying.notices_of(route.name());
+            // Taken in before they are asked for again: what was posted while
+            // an answer was on its way is asked for as that comes, for nothing
+            // else may wake the window for it.
+            let came = notices.take();
+            notices.tend(&route, revision, &view.waker());
+            let woken = notices.woken(snoozed, crate::core::seconds());
+            self.ring_woken(&route, &woken);
+            if let Some(ring) = came {
+                self.notices_came(view, &route, &ring);
+            }
+        }
+        self.tidying.elsewhere.retain(|of| of.awaits() || windows::shown(&of.computer));
+        self.close_bell_without_list();
+    }
+
+    /// The computers whose news ring, as do questions that were snoozed
+    /// there: the one in front here, and those that a window of its own is
+    /// open for. Where that closed with an answer on its way, until it came.
+    fn followed(&self) -> Vec<Connection> {
+        let elsewhere = |name: &str| windows::shown(name) || self.tidying.elsewhere.iter().any(|of| of.computer == name && of.awaits());
+        let others = self.fleet.every_bar().filter(|(name, .., answers)| *answers && elsewhere(name)).map(|(_, route, ..)| route.clone());
+        std::iter::once(self.connection.clone()).chain(others).collect()
+    }
+
+    /// A computer told its notifications: what is new of them rings, and the
+    /// bell counts and lists them where it is in front.
+    fn notices_came(&mut self, view: View, route: &Connection, ring: &[Read]) {
+        let notices = self.tidying.notices_of(route.name());
         // The kinds the Sidebar's count leaves out, as this list has them.
-        let more = self.tidying.notices.list.iter().filter(|n| !n.read && !crate::notifications::FIRST_KINDS.contains(&n.kind)).count();
-        if let Some(bar) = &mut self.bar {
+        let more = notices.list.iter().filter(|n| !n.read && !crate::notifications::FIRST_KINDS.contains(&n.kind)).count();
+        if let Some(bar) = self.bar_of(route) {
             bar.notices_more = u32::try_from(more).unwrap_or(u32::MAX);
         }
-        if let Some(bell) = &mut self.tidying.bell {
-            bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
+        // Drawn anew only when an answer came: never a frame for nothing.
+        if self.connection.same(route) {
+            if let Some(bell) = &mut self.tidying.bell {
+                bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
+            }
+            view.request_frame();
         }
-        view.request_frame();
-        self.ring_notices(&ring);
-        self.close_bell_without_list();
+        self.ring_notices(route, ring);
     }
 
     /// A question the person snoozed rings again when its time comes, as
     /// it rang when it was asked: once the row stands in the list again.
-    fn ring_woken(&mut self) {
-        let Some(bar) = &self.bar else { return };
-        let computer = self.connection.name().to_owned();
-        let now = bar.snoozed();
-        if self.tidying.snoozed.0 != computer {
-            self.tidying.snoozed = (computer, now);
-            return;
-        }
-        if self.tidying.snoozed.1 == now {
-            return;
-        }
-        let clock = crate::core::seconds();
-        let before = std::mem::replace(&mut self.tidying.snoozed.1, now);
-        // Back by its time, not by Bring Back Now: what was snoozed until now.
-        let ids: Vec<u32> = before
-            .iter()
-            .filter(|(row, until)| *until <= clock + 5 && !self.tidying.snoozed.1.iter().any(|(still, _)| still == row))
-            .flat_map(|(row, _)| bar.asking(row))
-            .collect();
+    fn ring_woken(&mut self, route: &Connection, rows: &[Row]) {
+        let ids: Vec<u32> = self.bar_at(route).iter().flat_map(|bar| rows.iter().flat_map(|row| bar.asking(row))).collect();
         if !ids.is_empty() {
-            let route = self.connection.clone();
-            self.deliver_alert(&route, Alert { sound: alerts::Sound::Blocked, ids });
+            self.deliver_alert(route, Alert { sound: alerts::Sound::Blocked, ids });
         }
     }
 
@@ -893,16 +920,16 @@ impl Viewer {
 
     /// The number a press on the system's notification of this comes back
     /// with: its Terminal's own, or one that leads to all it tells, where it
-    /// is of a pull request or of another computer.
-    fn number_shown(&mut self, notice: &Read) -> u32 {
-        if crate::app::pull_marks::at(&notice.link).is_none() && !self.connection.remote() {
+    /// is of a pull request or another computer is in front.
+    fn number_shown(&mut self, route: &Connection, notice: &Read) -> u32 {
+        if crate::app::pull_marks::at(&notice.link).is_none() && !route.remote() && self.connection.same(route) {
             return notice.terminal;
         }
         let number = u32::MAX - self.next_notification as u32;
         if self.tidying.shown.len() == SHOWN {
             self.tidying.shown.pop_front();
         }
-        self.tidying.shown.push_back((number, self.connection.name().to_owned(), notice.clone()));
+        self.tidying.shown.push_back((number, route.name().to_owned(), notice.clone()));
         number
     }
 
@@ -920,16 +947,16 @@ impl Viewer {
     /// agents' own ring as their Alerts do. A burst rings once: one sound,
     /// and the system's notifications of the newest few, where the window in
     /// front does not hold what they tell of.
-    fn ring_notices(&mut self, ring: &[crate::notifications::Read]) {
+    fn ring_notices(&mut self, route: &Connection, ring: &[Read]) {
         let now = crate::core::seconds();
         let front = windows::front();
         let posting = self.notifications.available() && self.notifications.auth() == Some(Auth::Granted);
         let (mut posted, mut sound) = (0, false);
         for notice in ring {
-            let muted = self.bar.as_ref().is_some_and(|bar| bar.workspace_muted(&notice.workspace) || notice.terminal != 0 && bar.terminal_muted(notice.terminal));
+            let muted = self.bar_at(route).is_some_and(|bar| bar.workspace_muted(&notice.workspace) || notice.terminal != 0 && bar.terminal_muted(notice.terminal));
             let ways = tidy::ways(&self.settings.rings, notice.kind, muted, now);
             let sounds = ways.has(Ways::SOUND) && self.settings.sounds;
-            if ways.has(Ways::SYSTEM) && posting && !self.told_in_front(front.as_ref(), notice) {
+            if ways.has(Ways::SYSTEM) && posting && !self.told_in_front(route, front.as_ref(), notice) {
                 if posted < BURST {
                     posted += 1;
                     self.next_notification += 1;
@@ -941,7 +968,7 @@ impl Viewer {
                         true => crate::notifications::clip(&format!("{}: {}", notice.about, notice.title), crate::notifications::TITLE),
                         false => notice.title.clone(),
                     };
-                    let number = self.number_shown(notice);
+                    let number = self.number_shown(route, notice);
                     self.notifications.post(&identifier, number, &title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
                 }
                 continue;
