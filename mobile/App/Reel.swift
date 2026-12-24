@@ -596,6 +596,9 @@ struct ReelMotion {
 /// shown, so that its rows are here before they are needed, and that bring it to
 /// where the text came to rest. All distances are in rows, more for older ones.
 struct ReelWheel {
+    /// No more notches than these go at once.
+    static let most = 16
+
     private struct Packet {
         let time: TimeInterval
         let notches: Int
@@ -720,7 +723,7 @@ struct ReelWheel {
         var rows: CGFloat = 0
         let first = grows && turned != sign ? 1 : 0
         var notches = first
-        while notches < 16 {
+        while notches < Self.most {
             let anew = notches == first && (turned != sign || now - last >= 0.040)
             let next = anew ? 1 : min(6, gait + 0.3)
             let step = gain == .grows ? floor(next * stride + 0.0001) : stride

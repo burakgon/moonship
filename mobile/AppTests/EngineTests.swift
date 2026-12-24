@@ -2188,6 +2188,55 @@ struct EngineTests {
         #expect(wheel.place == 0 && wheel.memory == nil)
     }
 
+    @Test func quickFlicksOverAMenuAreGivenWhole() throws {
+        let view = try WheelSession()
+        defer { view.fleet.shutdown() }
+        // Its mark goes from row to row, the words stay.
+        func menu(_ mark: Int) -> Data {
+            let rows = (0..<6).map { $0 == mark ? "\u{1B}[7mRow \($0)\u{1B}[0m" : "Row \($0)" }
+            return Data(("\u{1B}[H" + rows.joined(separator: "\r\n")).utf8)
+        }
+        view.screen.feed(Data("\u{1B}[?1002h\u{1B}[?1006h".utf8) + menu(5))
+        let notch = Data("\u{1B}[<64;3;2M".utf8)
+        func notches() -> Int { view.pipe.received.reduce(0) { $0 + $1.count } / notch.count }
+        let wheel = try #require(view.start())
+        // One is over before a frame, and another before the first answer.
+        wheel.move(40)
+        wheel.release(speed: 1200, now: 1)
+        #expect(view.display(wheel, at: 1.01) && notches() == 1)
+        wheel.hold(now: 1.05)
+        wheel.resume(at: GridProjection.Hit(cell: .init(row: 1, col: 2), x: 49, y: 37))
+        wheel.move(40)
+        #expect(view.display(wheel, at: 1.06))
+        wheel.release(speed: 1200, now: 1.07)
+        #expect(view.display(wheel, at: 1.08) && notches() == 1)
+        view.screen.feed(menu(4))
+        wheel.outputChanged(now: 1.3)
+        #expect(view.display(wheel, at: 1.31))
+        // The finger went 4.4 rows in all.
+        #expect(notches() == 4)
+        view.screen.feed(menu(1))
+        wheel.outputChanged(now: 1.6)
+        _ = try #require((1...180).first { !view.display(wheel, at: 1.6 + Double($0) / 60) })
+        #expect(notches() == 4 && wheel.place == 0)
+        #expect(view.pipe.received.allSatisfy { $0.starts(with: notch) })
+    }
+
+    @Test func aFlickBetweenTwoFramesScrollsAProgramThatIsNotKnownYet() throws {
+        let view = try WheelSession()
+        defer { view.fleet.shutdown() }
+        view.screen.feed(Data("\u{1B}[?1002h\u{1B}[?1006hA\r\nB\r\nC\r\nD\r\nE\r\nF".utf8))
+        let wheel = try #require(view.start())
+        wheel.move(60)
+        wheel.release(speed: 1900, now: 1)
+        #expect(view.display(wheel, at: 1.01) && view.pipe.received.count == 1)
+        view.screen.feed(Data("\u{1B}[H@\r\nA\r\nB\r\nC\r\nD\r\nE".utf8))
+        wheel.outputChanged(now: 1.05)
+        for tick in 1...6 { #expect(view.display(wheel, at: 1.05 + Double(tick) / 60)) }
+        // It glides on, and the program is asked for more.
+        #expect(wheel.place > 0.5 && view.pipe.received.count > 1)
+    }
+
     @Test func aFingerHoldsTheTextEvenWhereAnAnswerIsLate() throws {
         let view = try WheelSession()
         defer { view.fleet.shutdown() }

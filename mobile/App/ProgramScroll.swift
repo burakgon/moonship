@@ -33,9 +33,13 @@ final class ProgramScroll {
     /// other gets a notch for each row the finger has gone, and none ahead.
     private var trusted: Bool
     private var isMenu = false
-    /// Notches that a program got of which it is not known.
-    private var given: CGFloat
+    /// How far the finger went, in rows, and for how much of that a program got
+    /// notches of which it is not known.
+    private var hauled: CGFloat = 0
+    private var given: CGFloat = 0
     private var first = true
+    /// The finger's last step.
+    private var hauling: CGFloat = 0
     private let origin: CGFloat
     /// A finger that went less than this, in rows, only holds the text.
     private static let least: CGFloat = 0.15
@@ -119,7 +123,6 @@ final class ProgramScroll {
         begins = claude && (!text.marked || text.unsure || !text.over.last)
         trusted = claude || text.area != nil
         origin = motion.place
-        given = origin
         self.text = text
         if let latency = terminal.host?.latency { wheel.allow(latency / 1000) }
         motion.step(0, within: reach)
@@ -145,15 +148,22 @@ final class ProgramScroll {
 
     /// The finger went on by so many points, at `speed` points a second.
     func move(_ points: CGFloat, speed: CGFloat) {
-        guard points.isFinite, speed.isFinite, motion.phase == .held else { return }
-        if pulls || points == 0 {
-            motion.drag(points / height)
+        guard points.isFinite, speed.isFinite, points != 0, motion.phase == .held else { return }
+        let rows = points / height
+        if pulls {
+            motion.drag(rows)
         } else {
-            motion.begin(points / height, step: min(abs(points), abs(speed) / 60) / height)
+            motion.begin(rows, step: min(abs(points), abs(speed) / 60) / height)
         }
-        travelled += points / height
-        pulls = pulls || points != 0
-        if points != 0 { ownMoves = 0 }
+        if !trusted, !isMenu, rows * hauling < 0 {
+            // Nothing has come of its notches yet: the other way it begins anew.
+            (given, first) = (hauled, true)
+        }
+        hauling = rows
+        hauled += rows
+        travelled += rows
+        pulls = true
+        ownMoves = 0
     }
 
     func release(speed: CGFloat, reduceMotion: Bool = false, now: TimeInterval = CACurrentMediaTime()) {
@@ -175,6 +185,9 @@ final class ProgramScroll {
     func hold(now: TimeInterval = CACurrentMediaTime()) {
         motion.hold(at: now)
         wheel.anew()
+        // What the finger went before is still to be given while the first answer
+        // is on its way.
+        if !wheel.waits { (hauled, given) = (0, 0) }
         landings = 0
         pulls = false
         guessed = false
@@ -339,32 +352,39 @@ final class ProgramScroll {
 
     private func drive(_ terminal: Terminal, _ now: TimeInterval) -> Bool {
         let there = CGFloat(text.place) + wheel.ahead
-        var need: CGFloat
+        var need: CGFloat = 0
         var exactly = false
-        if motion.phase == .held, pulls {
-            if isMenu, !trusted {
+        if !trusted, motion.phase == .held ? pulls : !answered {
+            // A flick can be over before its first answer, or before a frame: it is
+            // given as whole as any drag.
+            let owed = hauled - given
+            if isMenu {
                 // It gets a notch for each row of the finger's.
-                let rows = Int(motion.wanted - given)
-                guard rows != 0 else { return true }
-                wheel.turn(rows, at: now)
-                return send(rows, terminal)
-            } else if !trusted {
+                let notches = max(-ReelWheel.most, min(ReelWheel.most, Int(owed)))
+                if notches != 0 {
+                    wheel.turn(notches, at: now)
+                    return send(notches, terminal)
+                }
+            } else if !wheel.waits, first && abs(owed) >= 0.22 || motion.phase == .held && abs(owed) >= 1 {
                 // The first answer to a single notch tells how the program goes.
-                need = motion.wanted - given
-                guard abs(need) >= (first ? 0.22 : 1), !wheel.waits else { return true }
-                need = need < 0 ? -1 : 1
+                need = owed < 0 ? -1 : 1
                 wheel.anew()
-            } else {
-                let gone = motion.wanted - origin
-                guard abs(gone) >= Self.least || asks else { return true }
-                // Where the finger rests, the program stays ahead that way.
-                if abs(pull) > 0.5 || heading == 0 { heading = abs(pull) > 0.5 ? pull : gone }
-                let sign: CGFloat = heading < 0 ? -1 : 1
-                let lead = min(CGFloat(text.band?.count ?? 12) * 0.8, abs(pull) * (CGFloat(wheel.latency) + 0.08) + 2)
-                need = motion.wanted + sign * lead - there
-                // It is not called back for a finger that only rests.
-                guard need * sign > 0 else { return true }
             }
+            if need == 0 {
+                // It does not scroll, as far as is known.
+                if motion.phase != .held, !wheel.waits { motion.land(on: origin) }
+                return true
+            }
+        } else if motion.phase == .held, pulls {
+            let gone = motion.wanted - origin
+            guard abs(gone) >= Self.least || asks else { return true }
+            // Where the finger rests, the program stays ahead that way.
+            if abs(pull) > 0.5 || heading == 0 { heading = abs(pull) > 0.5 ? pull : gone }
+            let sign: CGFloat = heading < 0 ? -1 : 1
+            let lead = min(CGFloat(text.band?.count ?? 12) * 0.8, abs(pull) * (CGFloat(wheel.latency) + 0.08) + 2)
+            need = motion.wanted + sign * lead - there
+            // It is not called back for a finger that only rests.
+            guard need * sign > 0 else { return true }
         } else if motion.phase == .held {
             // A finger that only holds the text finds the program where it is
             // shown, once it selects a word there.
@@ -372,10 +392,6 @@ final class ProgramScroll {
             need = motion.place.rounded() - there
             exactly = true
             if need == 0 || !wheel.settled(at: now) { return true }
-        } else if !answered, !trusted {
-            // Whether it scrolls at all is not known, or it does not.
-            if !wheel.waits { motion.land(on: origin) }
-            return true
         } else {
             // Where the program stood before it went on by itself.
             let short = (motion.goal - CGFloat(text.place - ownMoves)) * (ownMoves < 0 ? 1 : -1)
