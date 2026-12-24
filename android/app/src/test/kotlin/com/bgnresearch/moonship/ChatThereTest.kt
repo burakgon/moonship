@@ -35,7 +35,7 @@ class ChatThereTest {
         block(phone)
     }
 
-    private fun ChatPhone.editable(id: String) = goesBackTo(item(id), line.state!!, follows = true)
+    private fun ChatPhone.editable(id: String) = goesBackTo(item(id), line.items, line.state!!, follows = true)
     /** What the phone keeps for a conversation. */
     private fun ChatPhone.kept(chat: String) = store["draft.ada.$chat"]
 
@@ -63,16 +63,26 @@ class ChatThereTest {
         assertFalse(phone.editable("i4"))
     }
 
+    /** What was said before another conversation began, here or in the Terminal, is not in the one the agent has; what was said since can be gone back to. */
+    @Test fun whatWasSaidBeforeAnotherConversationBeganCannotBeGoneBackTo() {
+        for (note in listOf("A new conversation begins here: Claude Code no longer has what was said above in mind.", "A new conversation began in the Terminal.")) inTerminal { phone ->
+            program.set(JSONObject().put("id", "n").put("kind", "note").put("at", 7).put("tone", "plain").put("text", note))
+            program.set(JSONObject().put("id", "i8").put("kind", "user").put("at", 8).put("text", "three").put("state", "sent").put("by", "Terminal"))
+            soon()
+            assertEquals(note, listOf("i8"), listOf("i1", "i4", "i8").filter { phone.editable(it) })
+        }
+    }
+
     /** A chat with a program of its own goes back only to what went from a client, as before. */
     @Test fun inAChatOfItsOwnOneFromTheAgentsRecordCannotBeGoneBackTo() = played(files.root, "queue", "rewind") {
         program.phase = "quiet"
         says()
         val phone = phone()
         soon()
-        assertFalse(goesBackTo(phone.item("i4"), phone.line.state!!, follows = false))
+        assertFalse(goesBackTo(phone.item("i4"), phone.line.items, phone.line.state!!, follows = false))
         program.set(JSONObject(said[3].toString()).put("at", 4).put("key", "k"))
         soon()
-        assertTrue(goesBackTo(phone.item("i4"), phone.line.state!!, follows = false))
+        assertTrue(goesBackTo(phone.item("i4"), phone.line.items, phone.line.state!!, follows = false))
     }
 
     /** The conversation has another name after it: the message stands in the field by that one, over what was being written, and Undo has both as they were. */

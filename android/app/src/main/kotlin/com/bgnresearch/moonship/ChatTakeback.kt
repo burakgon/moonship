@@ -51,14 +51,19 @@ internal fun ChatRoom.copied(item: ChatItem): Boolean {
 }
 
 /** Whether a person's message can be gone back to. */
-internal fun ChatRoom.editable(item: ChatItem): Boolean = state?.let { goesBackTo(item, it, follows) } == true && !copied(item)
+internal fun ChatRoom.editable(item: ChatItem): Boolean = state?.let { goesBackTo(item, items, it, follows) } == true && !copied(item)
 
-/** Whether [chat] goes back to before [item]: it began a turn that went to the agent, nothing runs, nothing is asked. To its own program one that the
- * agent's record brought has no key, and is no place it goes back to; in the agent's own Terminal one that was typed there is as good. */
-internal fun goesBackTo(item: ChatItem, chat: ChatState, follows: Boolean): Boolean {
+/** Whether [chat] goes back to before [item], one of [items]: it began a turn that went to the agent, nothing runs, nothing is asked. To its own program one
+ * that the agent's record brought has no key, and is no place it goes back to; in the agent's own Terminal one that was typed there is as good. What was said
+ * before another conversation began is not in the one the agent has. */
+internal fun goesBackTo(item: ChatItem, items: List<ChatItem>, chat: ChatState, follows: Boolean): Boolean {
     if (item.kind != "user" || item.turn != null || item.state !in setOf("sent", "unsure") || chat.working || chat.asks.isNotEmpty()) return false
+    if (items.any { it.at > item.at && it.begins }) return false
     return if ("back" in chat.can) chat.going == null else "rewind" in chat.can && !follows && item.json.optString("key").isNotEmpty()
 }
+
+/** Whether another conversation with the agent begins at this note: a new one that was asked for here, or the one its own program in the Terminal went to. */
+private val ChatItem.begins get() = kind == "note" && (text.startsWith("A new conversation begins here: ") || text == "A new conversation began in the Terminal.")
 
 /** Why the files stay as they are: in [words] of the app, with what the computer [told] of it, or in the computer's alone. */
 internal data class Stays(@param:StringRes val words: Int?, val told: String = "")
