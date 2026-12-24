@@ -172,6 +172,12 @@ Sub-agent** makes one in the project. While they work on after an answer, the
 line over the field says how many. A model or a mode that cannot be chosen
 now stands dim and says why.
 
+**MCP Servers**, there too or by `/mcp`, lists the servers of the agent, in
+the chat of every agent. One of the list you keep on that computer says “Your
+list”, and one this chat does not have says from when it will, or why not.
+Where the agent allows it each is turned on and off there. You add a server,
+try it and sign in to it on the computer, in Settings › MCP Servers.
+
 A diagram an agent writes in Mermaid and a formula it writes in TeX stand in
 its answer as pictures, drawn on the phone, also without a connection. Tap a
 diagram, or **Open Large**, to see it over the whole screen, closer with two

@@ -183,6 +183,13 @@ listeler: **Aç** türün dosyasını gösterir, **Kullan** adını alana yazar,
 sürdürürlerse alanın üstündeki satır kaç tane olduklarını söyler. Şu an
 seçilemeyen bir model ya da mod soluk durur ve nedenini söyler.
 
+**MCP Sunucuları** aynı yerden ya da `/mcp` ile açılır ve her ajanın
+sohbetinde o ajanın sunucularını listeler. Bilgisayarda tuttuğunuz listeden
+olan “Listenizden” der; bu sohbette olmayan ne zaman geleceğini ya da neden
+gelmediğini söyler. Ajan izin veriyorsa her biri oradan açılıp kapatılır.
+Sunucuyu bilgisayarda, Settings › MCP Servers’da ekler, dener ve oturumunu
+açarsınız.
+
 Ajanın Mermaid ile yazdığı diyagram ve TeX ile yazdığı formül, yanıtın içinde
 resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
 **Büyüt** düğmesine dokununca bütün ekranda açılır, iki parmakla yaklaşır,
