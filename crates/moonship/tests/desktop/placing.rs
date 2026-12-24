@@ -107,6 +107,9 @@ fn a_mac_without_moonship_gets_it_the_same_way() {
 
 fn gets_it(system: &str, program: &str) {
     let bare = Bare::new(system);
+    // Says what it was asked to put on the disk, and what stood there by then.
+    let sync = r#"for at; do echo "${at##*/} $(ls "$HOME/.local/lib/moonship/bin" | tr -d "0-9" | tr "\n" " ")"; done >> "$HOME/flushed""#;
+    self::program(&bare.there.0.join("bin/sync"), sync);
     let mut app = bare.window();
     add(&mut app);
     // It is no failure: it says what is missing and does it when asked to.
@@ -121,11 +124,39 @@ fn gets_it(system: &str, program: &str) {
     assert_eq!(std::fs::read_link(bare.there.0.join(".local/bin/moonship")).unwrap(), bare.placed());
     assert_eq!(std::fs::read_to_string(bare.there.0.join(".local/lib/moonship/VERSION")).unwrap().trim(), VERSION);
     assert_eq!(bare.left(), ["moonship"]);
+    // Cut off from its power it still has the program: it was on the disk
+    // before it got its name, and its name is.
+    let flushed = std::fs::read_to_string(bare.there.0.join("flushed")).unwrap();
+    let flushed: Vec<&str> = flushed.lines().map(str::trim).collect();
+    assert!(flushed[0].starts_with("new.") && flushed[0].ends_with(" new."), "{flushed:?}");
+    assert_eq!(flushed[1..], ["VERSION moonship", "bin moonship", "moonship moonship", "bin moonship"]);
     assert!(saved(&bare.here).contains("bare\tada@bare\tonline"), "{}", saved(&bare.here));
     // It is this version: there is nothing to offer.
     app.ask("computers");
     says(&mut app, "computers-row bare", "Online · ada@bare");
     assert!(line(&mut app, "computers-button bare").ends_with(" Disconnect"));
+}
+
+/// As 0.38 and before left it on a computer that was cut off from its power
+/// a moment later: its name, and nothing in it.
+#[test]
+fn an_empty_moonship_there_is_none() {
+    use std::os::unix::fs::PermissionsExt;
+    let bare = Bare::new("Linux x86_64");
+    let link = bare.there.0.join(".local/bin/moonship");
+    for file in [&link, &bare.placed()] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
+    std::fs::write(bare.placed(), "").unwrap();
+    std::fs::set_permissions(bare.placed(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(bare.placed(), link).unwrap();
+    let mut app = bare.window();
+    add(&mut app);
+    says(&mut app, "computers-main", "Install and Connect");
+    send_key(&mut app, 0x24, 0);
+    until(|| app.scene().contains("active-computer bare "));
+    assert!(std::fs::metadata(bare.placed()).unwrap().len() > 0);
+    assert_eq!(bare.left(), ["moonship"]);
 }
 
 #[test]

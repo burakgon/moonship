@@ -452,8 +452,10 @@ fn serving(host: &Host) -> String {
     if let Some(bin) = &host.binary {
         return format!("exec /bin/sh -c '{bin} --version >&2; exec env {gates} {bin} bridge serve'");
     }
+    // An empty one, left by a computer that was cut off from its power, is
+    // none: it says nothing, and all is well with it.
     format!(
-        r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then "$p" --version >&2; exec env {gates} "$p" bridge serve; fi; done; if command -v moonship > /dev/null; then exec env {gates} moonship bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
+        r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p" && test -s "$p"; then "$p" --version >&2; exec env {gates} "$p" bridge serve; fi; done; if p=$(command -v moonship) && test -s "$p"; then exec env {gates} "$p" bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
     )
 }
 

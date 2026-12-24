@@ -68,9 +68,13 @@ const LOOK: &str = r#"echo "system $(uname -sm)"; for p in /Applications/Moonshi
 /// A package knows its own releases.
 const UPDATE: &str = r#"for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship"; do if test -x "$p"; then exec "$p" update; fi; done; exit 1"#;
 
-/// It is whole and runs before it takes the place of what was there.
+/// It is whole and runs before it takes the place of what was there, and it
+/// is on the disk by then: Linux writes a new file there half a minute
+/// later, and one cut off from its power before that kept its name and
+/// nothing in it. Where no `sync` is, or an old one that knows no files, it
+/// goes on as well as it can.
 /// Never over a package, whatever was found before.
-const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; l="$HOME/.local/bin"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; exit 1; fi; echo writing; mkdir -p "$b/bin" "$l" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; echo running; "$t" --version || exit 1; echo placing; mv -f "$t" "$b/bin/moonship" || exit 1; "$b/bin/moonship" --version | cut -d " " -f 2 > "$b/VERSION"; ln -sf "$b/bin/moonship" "$l/moonship" || exit 1; "$l/moonship" handoff > /dev/null 2>&1; echo placed"#;
+const PUT: &str = r#"umask 022; b="$HOME/.local/lib/moonship"; l="$HOME/.local/bin"; if test -e "$b/client.txt" || test -e "$b/share" || test -e "$b/lib"; then echo package; exit 1; fi; echo writing; mkdir -p "$b/bin" "$l" || exit 1; t="$b/bin/new.$$"; clean() { rm -f "$t"; }; trap clean EXIT; trap "exit 1" HUP INT TERM; gzip -dc > "$t" || exit 1; chmod 755 "$t" || exit 1; sync "$t" > /dev/null 2>&1; echo running; "$t" --version || exit 1; echo placing; mv -f "$t" "$b/bin/moonship" || exit 1; "$b/bin/moonship" --version | cut -d " " -f 2 > "$b/VERSION"; ln -sf "$b/bin/moonship" "$l/moonship" || exit 1; sync "$b/VERSION" "$b/bin" "$b" "$l" > /dev/null 2>&1; "$l/moonship" handoff > /dev/null 2>&1; echo placed"#;
 
 impl Found {
     fn read(said: &str) -> Result<Found, String> {

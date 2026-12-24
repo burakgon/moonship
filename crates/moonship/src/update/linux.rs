@@ -326,6 +326,17 @@ pub fn install(_: &Source, dir: &Path, bundle: &Path, expected: Version) -> Resu
     }
 }
 
+/// Puts everything under `at` on the disk. Linux writes a new file there
+/// half a minute later, and one that was cut off from its power before that
+/// kept its name with nothing in it.
+fn flushed(at: &Path) -> std::io::Result<()> {
+    let kind = fs::symlink_metadata(at)?.file_type();
+    if kind.is_dir() {
+        fs::read_dir(at)?.try_for_each(|entry| flushed(&entry?.path()))?;
+    }
+    if kind.is_dir() || kind.is_file() { fs::File::open(at)?.sync_all() } else { Ok(()) }
+}
+
 fn replace(dir: &Path, bundle: &Path, expected: Version, release: &Release) -> Result<(), String> {
     let installed = fs::read_to_string(bundle.join("VERSION")).map_err(fail)?;
     if Version::parse(installed.trim()) != Some(Version::current()) {
@@ -357,7 +368,10 @@ fn replace(dir: &Path, bundle: &Path, expected: Version, release: &Release) -> R
     {
         return Err("invalid Moonship package".into());
     }
+    flushed(&new).map_err(fail)?;
     sys::exchange_paths(bundle, &new).map_err(fail)?;
+    // It is the installed one by now, whatever becomes of this.
+    let _ = fs::File::open(parent).and_then(|folder| folder.sync_all());
     Ok(())
 }
 
@@ -459,11 +473,13 @@ pub fn install_package() -> Result<(), String> {
         if !copied.success() {
             return Err("cannot copy Moonship".into());
         }
+        flushed(&new).map_err(fail)?;
         if installed.exists() {
             sys::exchange_paths(&new, &installed).map_err(fail)?;
         } else {
             fs::rename(&new, &installed).map_err(fail)?;
         }
+        let _ = fs::File::open(&library).and_then(|folder| folder.sync_all());
     }
     if command.symlink_metadata().is_err() {
         symlink(&exe, &command).map_err(fail)?;
@@ -497,6 +513,17 @@ pub fn install_package() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_moonship_is_on_the_disk_with_its_links_and_empty_folders() {
+        let temp = Temp::new(&std::env::temp_dir()).unwrap();
+        fs::create_dir_all(temp.0.join("bin/empty")).unwrap();
+        fs::write(temp.0.join("bin/moonship"), "whole").unwrap();
+        std::os::unix::fs::symlink("bin/moonship", temp.0.join("link")).unwrap();
+        std::os::unix::fs::symlink("nowhere", temp.0.join("broken")).unwrap();
+        flushed(&temp.0).unwrap();
+        assert!(flushed(&temp.0.join("gone")).is_err());
+    }
 
     #[test]
     fn unchanged_focus_checks_do_not_read_the_version_file() {
