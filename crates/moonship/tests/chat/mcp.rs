@@ -113,13 +113,16 @@ fn a_change_of_the_list_says_when_the_chat_has_it() {
 /// An agent that would not have them says so, in the chat and here.
 #[test]
 fn an_agent_that_did_not_take_the_list_has_none_of_it() {
-    let ms = agents();
-    list(&ms, &[GITHUB]);
-    std::fs::write(ms.dir.join("home/servers"), "refuse mcpServers: not allowed here\n").unwrap();
     for (agent, stand_in) in [("gemini", include_str!("acp.pl")), ("claude", super::claude::STAND_IN)] {
+        let ms = agents();
+        list(&ms, &[GITHUB]);
+        std::fs::write(ms.dir.join("home/servers"), "refuse mcpServers: not allowed here\n").unwrap();
         let mut client = chat(&ms, agent, agent, stand_in);
         send(&mut client, "first");
-        assert!(quiet(&mut client).contains("did not take your MCP servers"), "{agent}");
+        quiet(&mut client);
+        // It may have said so before the chat was greeted.
+        let (_, all) = Client::hello(&ms, "1", r#"{"hello":1,"app":"test","last":40}"#);
+        assert!(all.concat().contains("did not take your MCP servers. It says: mcpServers: not allowed here"), "{agent}: {all:?}");
         assert_eq!(rows(&mut client), ["It did not take them, and says why in this chat"], "{agent}");
     }
 }
