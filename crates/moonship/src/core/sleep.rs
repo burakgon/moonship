@@ -361,6 +361,7 @@ impl Core {
             return Err(asleep::NO_ROOM.into());
         }
         self.falls_asleep(id, sleeper, laid);
+        self.flush_kept();
         self.send_keeper(&ToKeeper::Close { id });
         Ok(String::new())
     }
@@ -449,10 +450,10 @@ impl Core {
     /// Writes the record of the sleeper in Terminal `id` as it is now. On a
     /// disk that is full it is as it was before, which wakes the same agent.
     fn keep_sleeper(&mut self, id: u32) {
-        if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref())
-            && let Err(e) = sleeper.write()
-        {
-            eprintln!("moonship: what the agent asleep in Terminal {id} came to is not kept: {e}");
+        let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) else { return };
+        match sleeper.write() {
+            Ok(()) => self.flush_kept(),
+            Err(e) => eprintln!("moonship: what the agent asleep in Terminal {id} came to is not kept: {e}"),
         }
     }
 
@@ -691,6 +692,7 @@ impl Core {
     fn is_back(&mut self, id: u32) {
         let Some(sleeper) = self.terminals.get_mut(&id).and_then(|t| t.rest.sleeper.take()) else { return };
         sleeper.forget();
+        self.flush_kept();
         // In front of a shell it is known by its name before it tells a
         // Status again, whatever its program is called.
         self.find_typed(id);

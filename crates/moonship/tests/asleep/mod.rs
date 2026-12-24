@@ -1075,6 +1075,14 @@ fn an_answer_nobody_read_waits_while_it_sleeps_and_after_it_woke() {
     claude.tells("working", "", 5, "Working");
 }
 
+/// Kills the Keeper, as the system does where the memory runs out: its Core
+/// ends with it.
+fn kill_the_keeper(ms: &Moonship) {
+    let [keeper, core] = ["keeper", "core"].map(|name| std::fs::read_to_string(ms.dir.join(format!("run/{name}.pid"))).unwrap().trim().to_owned());
+    assert!(Command::new("kill").args(["-9", &keeper]).status().unwrap().success());
+    until("the Core's end", || wanted(!still_running(&core), || core.clone()));
+}
+
 #[test]
 fn it_sleeps_on_through_an_update_a_crash_and_a_restart() {
     let ms = person();
@@ -1106,10 +1114,11 @@ fn it_sleeps_on_through_an_update_a_crash_and_a_restart() {
         assert_eq!(ms.ok(&["layout"]), layout);
         sleeps_on(&claude, &typed);
     }
-    // The computer restarts, twice, and the tabs are brought back: where they
-    // were, under numbers of now, and nothing is started.
-    for _ in 0..2 {
-        ms.reboot();
+    // The computer restarts, twice, and then the Keeper alone is killed, and
+    // the tabs are brought back: where they were, under numbers of now, and
+    // nothing is started.
+    for end in [Moonship::reboot, Moonship::reboot, kill_the_keeper] {
+        end(&ms);
         ms.open(&["cat"]);
         let ids: Vec<String> = ms.ok(&["restore"]).lines().map(str::to_owned).collect();
         let [.., first, second, third] = ids.as_slice() else { panic!("{ids:?}") };

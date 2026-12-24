@@ -42,6 +42,7 @@ Its engine is killed
 Its background program is killed
   programs,chats,words,waits  e2e  chat::survives::a_kill_of_the_keeper_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_that_waits
   programs,chats,words  bridges  desktop::keeper_ended::a_killed_keeper_gives_way_to_another_with_the_tabs_the_chat_and_its_draft_and_it_is_said_once
+  programs  e2e  asleep::it_sleeps_on_through_an_update_a_crash_and_a_restart
 The computer restarts
   programs,chats,words,waits  e2e  chat::survives::a_restart_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_that_waits
   programs  e2e  after_a_reboot_the_terminals_come_back_where_they_sat_each_in_its_folder_once_asked

@@ -141,11 +141,15 @@ pub struct Flusher(mpsc::SyncSender<()>);
 
 impl Flusher {
     /// Begins with what is there: whoever wrote it may have ended before it
-    /// was flushed.
-    pub fn start(path: PathBuf) -> Option<Flusher> {
-        let this = Flusher::every(FLUSH, move || match flush(&path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => eprintln!("moonship: the layout is not on the disk yet: {e}"),
-            _ => {}
+    /// was flushed. `beside` is run after each flush, for what is kept beside
+    /// the file.
+    pub fn start(path: PathBuf, mut beside: impl FnMut() + Send + 'static) -> Option<Flusher> {
+        let this = Flusher::every(FLUSH, move || {
+            match flush(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => eprintln!("moonship: the layout is not on the disk yet: {e}"),
+                _ => {}
+            }
+            beside();
         })?;
         this.changed();
         Some(this)

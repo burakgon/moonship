@@ -306,7 +306,8 @@ struct Core {
     /// Those Terminals are back, though the file could not be told: the disk
     /// was full.
     taken: bool,
-    /// Puts that file on the disk itself, once the Core serves.
+    /// Puts that file on the disk itself, and those of the sleepers, once the
+    /// Core serves.
     flusher: Option<restore::Flusher>,
     /// Whether what comes back after a reboot may have changed since it
     /// was last kept.
@@ -554,12 +555,18 @@ impl Core {
         if restore::write(path, &bytes).is_ok() {
             self.kept = Some(bytes);
             self.taken = false;
-            self.flusher.iter().for_each(restore::Flusher::changed);
+            self.flush_kept();
         } else {
             // A full disk has room again at some time, and nothing else may
             // change until then.
             let _ = self.kq.after(KEEP, KEEP_AGAIN);
         }
+    }
+
+    /// Has what was written of what comes back put on the disk itself, a
+    /// moment later.
+    fn flush_kept(&self) {
+        self.flusher.iter().for_each(restore::Flusher::changed);
     }
 
     /// A report of how to resume a program in Terminal `id` (OSC 7577):
@@ -1205,7 +1212,7 @@ impl Core {
         crate::projects::watch::start();
         self.clear_sleepers();
         self.files = files::Files::new(&self.exe);
-        self.flusher = self.restore_path.clone().and_then(restore::Flusher::start);
+        self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 if let Some(t) = self.terminals.get(&id)

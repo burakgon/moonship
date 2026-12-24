@@ -6,11 +6,14 @@
 //!
 //! A record is written before the agent's program ends and goes once the
 //! agent is back in its conversation, so that whatever ends in between, a
-//! Core, a Keeper or the computer, the way back is there.
+//! Core, a Keeper or the computer, the way back is there. All of them are put
+//! on the disk itself a moment after they were written, as the layout is: also
+//! a power cut leaves the agent asleep.
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::restore::{self, Owner};
 use crate::sys::{self, Pid};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -268,6 +271,43 @@ pub(super) fn all() -> Vec<Sleeper> {
 
 fn ending(path: &Path) -> Option<&str> {
     path.extension()?.to_str()
+}
+
+/// What puts the files of the sleepers on the disk itself, each once however
+/// often it is run: on a thread of its own, as a disk at work takes long. Until
+/// then a power cut takes back what was written, or leaves nothing but its name.
+pub(super) fn flusher() -> impl FnMut() + Send + 'static {
+    let mut sure = None;
+    move || match folder().map(|folder| flush(&folder, &mut sure)) {
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => eprintln!("moonship: what is kept of the agents asleep is not on the disk yet: {e}"),
+        _ => {}
+    }
+}
+
+/// The files that are on the disk for sure, each by its name, its number and
+/// when it was written: what is written anew is another file.
+type Sure = BTreeMap<PathBuf, (u64, i64, i64)>;
+
+fn flush(folder: &Path, sure: &mut Option<Sure>) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mut there = Sure::new();
+    for path in std::fs::read_dir(folder)?.flatten().map(|file| file.path()) {
+        // One that is still written, or gone since, is none.
+        let kept = matches!(ending(&path), Some(RECORD | SCREEN | CONVERSATION));
+        let Some(file) = kept.then(|| std::fs::File::open(&path).ok()).flatten() else { continue };
+        let is = file.metadata()?;
+        let is = (is.ino(), is.mtime(), is.mtime_nsec());
+        if sure.as_ref().and_then(|sure| sure.get(&path)) != Some(&is) {
+            file.sync_all()?;
+        }
+        there.insert(path, is);
+    }
+    // The names are the folder's.
+    if sure.as_ref() != Some(&there) {
+        std::fs::File::open(folder)?.sync_all()?;
+    }
+    *sure = Some(there);
+    Ok(())
 }
 
 /// Removes the files that belong to no sleeper: of a Keeper that is gone and

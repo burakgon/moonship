@@ -88,7 +88,8 @@ struct Begun {
     app: Option<AppWindow>,
     /// How often Claude Code was started for the chat as the window opened.
     agents: usize,
-    /// The process of the program in the Terminal.
+    /// The Terminal of the program, and its process.
+    server: String,
     program: String,
     chat: String,
 }
@@ -102,6 +103,7 @@ impl Begun {
         std::fs::create_dir_all(ms.dir.join("folder/server")).unwrap();
         let shell = ms.command(&["open", "sh", "-c", "echo $$ > ~/program; echo it listens; while read line; do echo heard $line; done"]).current_dir(ms.dir.join("folder/server")).output().unwrap();
         assert!(shell.status.success(), "{shell:?}");
+        let server = String::from_utf8(shell.stdout).unwrap().trim().to_owned();
         let program = wait("the program", || std::fs::read_to_string(ms.dir.join("home/program")).ok().filter(|pid| pid.ends_with('\n')).ok_or_else(String::new)).trim().to_owned();
         let exe = ms.dir.join("moonship");
         let chat = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
@@ -112,7 +114,7 @@ impl Begun {
         assert!(waits.contains(r#""ok":true"#), "{waits}");
         drop(client);
         ms.ok(&["focus", &chat]);
-        let mut begun = Begun { ms, app: None, agents: 0, program, chat };
+        let mut begun = Begun { ms, app: None, agents: 0, server, program, chat };
         begun.opens();
         let app = begun.app.as_mut().unwrap();
         app.ask("focus in");
@@ -152,9 +154,9 @@ impl Begun {
     #[track_caller]
     fn program_goes_on(&self) {
         assert!(still_running(&self.program));
-        self.ms.ok(&["write", "1", "me\r"]);
+        self.ms.ok(&["write", &self.server, "me\r"]);
         wait("the program's answer", || {
-            let screen = self.ms.ok(&["read", "1"]);
+            let screen = self.ms.ok(&["read", &self.server]);
             wanted(screen.contains("it listens") && screen.contains("heard me"), || screen)
         });
     }
@@ -179,13 +181,15 @@ impl Begun {
 
     /// The programs ended: the tabs are back, the one in its folder, and the
     /// chat with all that was said. Its turn was cut, nothing began by
-    /// itself, and what waited goes at a press of Resume, once.
+    /// itself, and what waited goes at a press of Resume, once. An agent
+    /// that slept is not looked at.
     #[track_caller]
     fn came_back_after_an_end(&mut self) {
         self.stands();
         assert!(!still_running(&self.program));
         let layout = self.ms.ok(&["layout"]);
-        let tabs: Vec<&str> = layout.lines().filter_map(|line| line.strip_prefix("tab ")).collect();
+        let mut tabs: Vec<&str> = layout.lines().filter_map(|line| line.strip_prefix("tab ")).collect();
+        tabs.retain(|tab| !layout.lines().any(|line| line.strip_prefix("asleep ") == Some(tab)));
         assert_eq!(tabs.len(), 2, "{layout}");
         let there = self.ms.dir.join("folder/server").canonicalize().unwrap();
         self.ms.ok(&["write", tabs[0], "pwd\r"]);
@@ -669,18 +673,21 @@ fn has_two_tabs(scene: &str) -> bool {
 const PLACE: &str = "MOONSHIP_TEST_RESTART";
 
 /// What stands before a restart that is none of the test's own: all that a
-/// person began, changed for the last time two seconds before the word. The
-/// computer goes down under it.
+/// person began, changed for the last time two seconds before the word, as an
+/// agent of theirs was put to sleep. The computer goes down under it.
 #[test]
 #[ignore = "runs in the computer of its own that tools/test-restart.py starts"]
 fn before_the_computer_restarts() {
     let ms = lives_in(std::env::var_os(PLACE).unwrap().into());
-    // The shell and the agents of a person are on the disk for long: only
-    // what is begun from here on is Moonship's to flush.
-    drop(ms.command(&[]));
+    std::fs::write(ms.dir.join("home/own-folders"), "").unwrap();
+    // The shell and the agents of a person are on the disk for long, and so
+    // is a conversation of theirs: only what is begun from here on is
+    // Moonship's to flush.
+    let agent = Claude::begins(&ms, &[]).id;
     assert!(Command::new("sync").status().unwrap().success());
     let begun = std::mem::ManuallyDrop::new(Begun::at(ms));
-    begun.ms.ok(&["rename", "1", "Server"]);
+    begun.ms.ok(&["rename", &begun.server, "Server"]);
+    begun.ms.ok(&["sleep", &agent]);
     std::thread::sleep(Duration::from_secs(2));
     println!("READY");
     loop {
@@ -692,8 +699,21 @@ fn before_the_computer_restarts() {
 #[ignore = "runs in the computer of its own that tools/test-restart.py starts"]
 fn after_the_computer_restarted() {
     let ms = Moonship { dir: std::env::var_os(PLACE).unwrap().into(), agents: true, shell: None };
-    let mut begun = Begun { ms, app: None, agents: 0, program: String::new(), chat: String::new() };
+    let mut begun = Begun { ms, app: None, agents: 0, server: String::new(), program: String::new(), chat: String::new() };
     begun.opens();
     shows(begun.app.as_mut().unwrap(), "the tab by its name", |scene| scene.lines().any(|line| line.starts_with("workspace local.server ") && line.ends_with("| Server")));
+    // The agent sleeps on under what stood there, and wakes in its
+    // conversation.
+    let ms = &begun.ms;
+    let (layout, kept) = (ms.ok(&["layout"]), files(ms));
+    let agent = layout.lines().find_map(|line| line.strip_prefix("asleep ")).unwrap_or_else(|| panic!("{layout}{kept:?}")).to_owned();
+    let screen = ms.ok(&["read", &agent]);
+    assert!(kept.len() == 3 && screen.contains("answered"), "{kept:?} {screen}");
     begun.came_back_after_an_end();
+    let ms = &begun.ms;
+    let opened = || log(ms).lines().filter_map(|line| line.strip_prefix("interactive ")).map(str::to_owned).collect::<Vec<_>>();
+    let before = opened();
+    ms.ok(&["wake", &agent]);
+    wait("the agent back in its conversation", || wanted(files(ms).is_empty() && opened().len() > before.len(), || format!("{:?} {}", state(ms, &agent), log(ms))));
+    assert_eq!(opened().last(), before.first(), "{}", log(ms));
 }
