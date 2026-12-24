@@ -1937,7 +1937,7 @@ impl Talk {
             // One that changes in its Terminal shows the Terminal; a Helper's
             // never changes, nor does that of an agent asleep.
             Press::Model if self.model_locked() && self.conv.state.flag("follows") && !self.helper() && self.not_now("model").is_none() && self.sleeps().is_none() => {
-                self.ask(J::obj().with("do", "form").with("form", "terminal"));
+                self.wants.push(Want::Terminal(self.terminal));
             }
             Press::Model if self.model_locked() => {}
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),

@@ -153,6 +153,16 @@ mod tests {
         (talk.session.as_deref(), talk.composer.text()) == (Some(now), "half a thought")
     }
 
+    /// A model that only its Terminal changes: its chip shows that Terminal,
+    /// and asks nothing of the chat, which goes on there.
+    #[test]
+    fn the_chip_of_a_model_changed_only_in_the_terminal_shows_the_terminal() {
+        let mut talk = chat();
+        hears(&mut talk, &[r#"{"n":2,"ready":true,"state":{"follows":true,"options":[{"id":"model","value":"opus","locked":true}]}}"#.into()]);
+        talk.dock_press(crate::app::talk::composer::Press::Model);
+        assert!(matches!(talk.wants.pop(), Some(Want::Terminal(1))) && talk.asked.is_empty(), "{:?}", talk.asked);
+    }
+
     /// The computer and the answer both name the conversation the Terminal
     /// shows now, in either order: the words go over once, and the
     /// computer's older word brings nothing back.
