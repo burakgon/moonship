@@ -3658,6 +3658,34 @@ fn the_files_for_an_at_sign_are_read_anew_each_time_and_again_after_they_could_n
     see(&mut app, " scroll.rs\n");
 }
 
+/// Files that were still being read as Esc closed their menu do not open it
+/// again: the next Esc is not for them. What is written next opens it.
+#[test]
+fn files_that_come_after_esc_do_not_open_their_menu_again() {
+    let host = Client::new();
+    play(&host, DONE);
+    let orbit = host.0.join("Orbit");
+    std::fs::write(orbit.join("render.rs"), "fn draw() {}\n").unwrap();
+    super::shipping::git_in(&orbit, &host.0, &["init", "-q"]);
+    // Git waits at this one until somebody writes to it.
+    let held = orbit.join(".gitignore");
+    assert!(std::process::Command::new("/usr/bin/mkfifo").arg(&held).status().unwrap().success());
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit @");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!app.scene().contains(" render.rs\n"), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    let writes = std::fs::OpenOptions::new().read(true).write(true).open(&held).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!app.scene().contains(" render.rs\n"), "{}", app.scene());
+    // They came: what is written next has them at once.
+    app.ask("commit r");
+    see(&mut app, " render.rs\n");
+    drop(writes);
+}
+
 /// What the agent offers to choose, as Claude Code does.
 const OPTIONS: &str = r#"{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat","options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"effort","name":"Effort","value":"high","shown":"High","choices":[{"id":"high","name":"High"}]},{"id":"mode","name":"Mode","value":"default","shown":"Ask before edits","choices":[{"id":"default","name":"Ask before edits"}]}]}}"#;
 

@@ -248,6 +248,14 @@ impl Talk {
         self.composer.follow(files.as_deref().map(|c| c.paths.as_slice()), &facts);
     }
 
+    /// What was asked for the menu has come: the one that stands has it from
+    /// here on. One that Esc closed meanwhile stays closed.
+    fn fill_menu(&mut self) {
+        if self.composer.menu.is_some() {
+            self.follow_menu();
+        }
+    }
+
     /// Whether Stop stands at the field's end and Esc stops, words written
     /// or none: the agent works, and no card asks with keys of its own (an
     /// approval's Esc is Don't Allow, a question's Skip).
@@ -593,7 +601,7 @@ impl Talk {
             "commands" => {
                 let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);
-                self.follow_menu();
+                self.fill_menu();
                 true
             }
             "file" => {
@@ -1363,7 +1371,7 @@ impl Talk {
                 Ok(Some(catalog)) => {
                     self.files = Some(std::sync::Arc::new(catalog));
                     (self.files_coming, self.files_due) = (None, None);
-                    self.follow_menu();
+                    self.fill_menu();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Ok(None) | Err(_) => {
