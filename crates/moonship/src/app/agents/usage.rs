@@ -18,6 +18,7 @@ use super::limits;
 use crate::app::{foot, marks};
 use crate::usage::{Kind, Problem, Usage, Window};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View};
+use std::time::{Duration, Instant};
 
 /// Sizes, in points.
 const WIDE: f64 = 480.;
@@ -31,6 +32,9 @@ const OUT: f64 = 44.;
 const PLACE: f64 = 30.;
 /// What a credit of Codex's is worth, in US dollars, as AI Usage counts it.
 const CREDIT: f64 = 0.04;
+/// How long after its pieces moved by themselves a press still counts for
+/// what stood at its place before: it was aimed at that.
+const AIMED: Duration = Duration::from_millis(400);
 /// A banked reset this near its end is said in red.
 const LAST_DAY: u64 = 86_400;
 
@@ -125,6 +129,11 @@ pub struct Popover {
     hover: Option<Spot>,
     /// The bar's pieces, which a press passes through to.
     pub chips: Vec<Rect>,
+    /// How its pieces were drawn last and in a window of what size, and how
+    /// they stood before readings moved them, each with when: the oldest
+    /// first.
+    drawn: Option<((usize, usize), Layout)>,
+    before: Vec<(Instant, Layout)>,
 }
 
 struct Layout {
@@ -233,7 +242,7 @@ pub fn last_day(usage: &Usage, now: u64) -> Option<u64> {
 impl Popover {
     pub fn new(places: Vec<Place>, chosen: usize, pressed: Option<String>, used: bool, anchor: Rect, bar_top: i32) -> Self {
         let front = places.get(chosen).map(|place| place.computer.clone()).unwrap_or_default();
-        Popover { places, chosen, menu: false, pressed, front, used, anchor, bar_top, top: 0., scrolled: false, hover: None, chips: Vec::new() }
+        Popover { places, chosen, menu: false, pressed, front, used, anchor, bar_top, top: 0., scrolled: false, hover: None, chips: Vec::new(), drawn: None, before: Vec::new() }
     }
 
     /// The computer shown.
@@ -263,6 +272,7 @@ impl Popover {
         self.pressed = pressed;
         self.anchor = anchor;
         self.scrolled = false;
+        self.forget();
         self.reveal(size, scale);
     }
 
@@ -277,6 +287,36 @@ impl Popover {
         if !self.scrolled {
             self.reveal(size, scale);
         }
+        self.stands(size, scale);
+    }
+
+    /// Takes in how its pieces stand from now on.
+    fn stands(&mut self, size: (usize, usize), scale: f64) {
+        let layout = self.lay_out(size, scale);
+        self.before.retain(|(until, _)| until.elapsed() < AIMED);
+        if let Some((of, old)) = self.drawn.take()
+            && of == size
+            && (old.card != layout.card || old.blocks != layout.blocks || old.out != layout.out)
+        {
+            self.before.push((Instant::now(), old));
+        }
+        self.drawn = Some((size, layout));
+    }
+
+    /// The person changed how it stands: nothing before that counts.
+    fn forget(&mut self) {
+        self.before.clear();
+        self.drawn = None;
+    }
+
+    /// What a press is on, and whether it is on the card at all. The card
+    /// stands on the bar and grows upward as readings come: a press just then
+    /// is on what stood at its place a moment ago.
+    fn pressed_on(&self, layout: &Layout, x: f64, y: f64) -> (Option<Spot>, bool) {
+        let on = |layout: &Layout| layout.card.contains(x, y) || layout.menu.as_ref().is_some_and(|(menu, _)| menu.contains(x, y));
+        let recent = || self.before.iter().filter(|(until, _)| until.elapsed() < AIMED).map(|(_, layout)| layout);
+        let spot = recent().find_map(|layout| self.at(layout, x, y)).or_else(|| self.at(layout, x, y));
+        (spot, on(layout) || recent().any(on))
     }
 
     /// The readings it has a block for, each named by the profile it is
@@ -460,6 +500,16 @@ impl Popover {
     }
 
     pub fn input(&mut self, event: &Event, size: (usize, usize), scale: f64, view: View) -> Outcome {
+        let how = |popover: &Popover| (popover.menu, popover.chosen, popover.top.to_bits(), popover.used);
+        let was = how(self);
+        let outcome = self.take(event, size, scale, view);
+        if how(self) != was {
+            self.forget();
+        }
+        outcome
+    }
+
+    fn take(&mut self, event: &Event, size: (usize, usize), scale: f64, view: View) -> Outcome {
         let layout = self.lay_out(size, scale);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing && key.code == 0x35 => {
@@ -479,8 +529,7 @@ impl Popover {
             }
             Event::Left => self.hover = None,
             Event::Mouse(mouse) => {
-                let spot = self.at(&layout, mouse.x, mouse.y);
-                let inside = layout.card.contains(mouse.x, mouse.y) || layout.menu.as_ref().is_some_and(|(menu, _)| menu.contains(mouse.x, mouse.y));
+                let (spot, inside) = self.pressed_on(&layout, mouse.x, mouse.y);
                 match mouse.kind {
                     MouseKind::Moved => {
                         window::set_pointer(if spot.is_some() { Pointer::Link } else { Pointer::Arrow });
@@ -825,6 +874,46 @@ mod tests {
         let layout = popover.lay_out(size, scale);
         let (_, row, _) = layout.out.last().unwrap();
         assert_eq!(row.y + row.height, layout.view.y + layout.view.height);
+    }
+
+    #[test]
+    fn a_press_as_readings_come_is_on_what_stood_there_a_moment_ago() {
+        let window = |used| Window { kind: Kind::Week, scope: String::new(), used, resets: None, binds: false };
+        let left = || Some(Told::Left(Usage { plan: "Max".into(), windows: vec![window(30.), window(30.)], ..Default::default() }, Some(1)));
+        let ids = ["claude", "claude@a", "claude@b"];
+        let connection = Connection::default();
+        let profiles: Vec<Profile> = ids.iter().map(|id| profile(id, Agent::Claude, &format!("~/{id}"))).collect();
+        connection.keep("claude", left(), None);
+        let (size, scale) = ((1360, 900), 1.);
+        let place = Place { computer: "local".into(), title: "This Mac".into(), connection: connection.clone(), profiles: Some(profiles), online: true };
+        let mut popover = Popover::new(vec![place], 0, None, false, Rect { x: 600, y: 870, width: 80, height: 26 }, 870);
+        popover.keep(size, scale);
+        let middle = |r: Rect| (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2));
+        let on = |popover: &Popover, (x, y): (f64, f64)| popover.pressed_on(&popover.lay_out(size, scale), x, y);
+        let aimed = middle(popover.lay_out(size, scale).refresh);
+        assert!(on(&popover, aimed) == (Some(Spot::Refresh), true));
+        // Two more are read: the card grows, and an account stands where
+        // Refresh did. That is still what a press there is on, as is Refresh
+        // where it is now.
+        for id in &ids[1..] {
+            connection.keep(id, left(), None);
+        }
+        popover.keep(size, scale);
+        let layout = popover.lay_out(size, scale);
+        assert!(matches!(popover.at(&layout, aimed.0, aimed.1), Some(Spot::Block(_))));
+        assert!(on(&popover, aimed) == (Some(Spot::Refresh), true));
+        assert!(on(&popover, middle(layout.refresh)) == (Some(Spot::Refresh), true));
+        // A moment later it is on what the person sees there.
+        for (until, _) in &mut popover.before {
+            *until = Instant::now().checked_sub(AIMED).unwrap();
+        }
+        assert!(matches!(on(&popover, aimed), (Some(Spot::Block(_)), true)));
+        // What the person moved is as it stands, at once.
+        connection.keep("claude@b", Some(Told::Problem(Problem::SignedOut)), None);
+        popover.keep(size, scale);
+        assert_eq!(popover.before.len(), 1);
+        popover.point(None, popover.anchor, size, scale);
+        assert!(popover.before.is_empty());
     }
 
     #[test]
