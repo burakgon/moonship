@@ -130,7 +130,11 @@ enum Node {
 #[derive(Debug, Default)]
 struct One {
     words: Vec<String>,
+    /// Each file with what it printed; without a name one that had more
+    /// before.
     into: Vec<String>,
+    /// The last of them by its name, but for `/dev/null` and its like.
+    file: Option<String>,
     quiet: bool,
     /// Where it stands in the line, and where its last word does.
     from: usize,
@@ -141,8 +145,8 @@ struct One {
 #[derive(Debug, PartialEq)]
 enum Token {
     Word(String, usize, usize),
-    /// Output, or errors, or both, into a file.
-    Into(String, bool, bool, usize),
+    /// Output, or errors, or both, into a file, after what that had (`>>`).
+    Into { file: String, after: bool, output: bool, errors: bool, to: usize },
     /// Both go one way (`2>&1`).
     Both(usize),
     Op(&'static str),
@@ -260,7 +264,7 @@ fn tokens(line: &str) -> Option<Vec<Token>> {
                     if to.chars().all(|c| c.is_ascii_digit() || c == '-') {
                         out.push(Token::Both(place(n)));
                     } else {
-                        out.push(Token::Into(to, true, true, place(n)));
+                        out.push(Token::Into { file: to, after: false, output: true, errors: true, to: place(n) });
                     }
                     continue;
                 }
@@ -273,10 +277,7 @@ fn tokens(line: &str) -> Option<Vec<Token>> {
                 }
                 n = end;
                 if !reads {
-                    // Written after what a file had, its words stand among
-                    // others: nothing that shows it shows these alone.
-                    let file = if adds { String::new() } else { file };
-                    out.push(Token::Into(file, both || !errors, both || errors, place(n)));
+                    out.push(Token::Into { file, after: adds, output: both || !errors, errors: both || errors, to: place(n) });
                 }
             }
             _ => {
@@ -381,7 +382,7 @@ impl Reader {
             self.at += 1;
             // Where the output of all of them goes is not followed.
             return match self.tokens.get(self.at) {
-                Some(Token::Into(..) | Token::Word(..)) => None,
+                Some(Token::Into { .. } | Token::Word(..)) => None,
                 Some(Token::Both(_)) => {
                     self.at += 1;
                     Some(Node::Within(Box::new(node)))
@@ -400,9 +401,12 @@ impl Reader {
                     (one.to, one.last) = (*to, *to);
                     one.words.push(text.clone());
                 }
-                Some(Token::Into(file, output, errors, to)) => {
+                Some(Token::Into { file, after, output, errors, to }) => {
                     if *output {
-                        one.into.push(file.clone());
+                        // Written after what a file had, its words stand among
+                        // others: nothing that shows it shows these alone.
+                        one.into.push(if *after { String::new() } else { file.clone() });
+                        one.file = Some(file.clone()).filter(|file| !file.starts_with("/dev/"));
                     }
                     one.quiet |= *errors && !*output;
                     one.to = *to;
@@ -1220,6 +1224,8 @@ struct Walk<'a> {
     /// What the line has set until here, and whether it has a time limit.
     set: Vec<String>,
     limited: bool,
+    /// What comes now takes in what a test or a check printed.
+    follows: bool,
     pipe: usize,
     parts: Vec<Part>,
     chains: usize,
@@ -1228,8 +1234,12 @@ struct Walk<'a> {
 
 /// One line of at most 200 characters.
 pub fn on_one_line(text: &str) -> String {
-    let words = plain(text);
-    if words.chars().count() <= 200 { words } else { words.chars().take(199).chain(['…']).collect() }
+    cut(&plain(text), 200)
+}
+
+/// At most so many characters of a text.
+pub fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() <= most { text.to_owned() } else { text.chars().take(most - 1).chain(['…']).collect() }
 }
 
 /// As it is written, but for how much space stands between its words.
@@ -1377,7 +1387,9 @@ impl Walk<'_> {
                 let place = |node: &Node| if let Node::One(one) = node { Some((one.from, one.to)) } else { None };
                 let span = place(&all[0]).zip(all.last().and_then(place)).map(|(first, last)| (first.0, last.1));
                 let folder = self.here.clone();
+                let (first, follows) = (self.parts.len(), self.follows);
                 for (n, node) in all.iter().enumerate() {
+                    self.follows |= self.parts[first..].iter().any(|part| part.check.is_some());
                     let after = &words[n + 1..];
                     // What a later one of them writes to a file is seen by
                     // nobody.
@@ -1405,6 +1417,7 @@ impl Walk<'_> {
                         part.follows = n > 0 && part.check.is_none();
                     }
                 }
+                self.follows = follows;
                 Some(())
             }
         }
@@ -1428,7 +1441,7 @@ impl Walk<'_> {
                     return None;
                 }
                 let node = read(&script)?;
-                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
+                let mut inner = Walk { line: &script, folder: self.folder, own: self.own, here: here.unwrap_or_else(|| self.here.clone()), ends, pipes, set, limited, follows: self.follows, pipe: self.pipe, parts: Vec::new(), chains: self.chains, deep: self.deep + 1 };
                 inner.walk(&node, end, sight, None)?;
                 (self.pipe, self.chains) = (inner.pipe, inner.chains);
                 self.parts.append(&mut inner.parts);
@@ -1471,6 +1484,17 @@ impl Walk<'_> {
         let here = here.unwrap_or_else(|| self.here.clone());
         // Somewhere else it changes nothing here.
         is.away |= outside(&here, self.folder) && !words.iter().any(|w| !self.folder.is_empty() && w.starts_with(self.folder));
+        // It writes a file by what it prints. What a test or a check said,
+        // kept in one, is nothing they are held to.
+        if let Some(file) = &one.file
+            && is.checks.is_empty()
+            && is.writes.is_none()
+            && !is.unknown
+            && !self.follows
+        {
+            is.writes = Some(format!("{} > {file}", words.first().map(|w| name_of(w)).unwrap_or_default()));
+            is.away = outside(&into_folder(&here, file), self.folder);
+        }
         let sight = if one.into.is_empty() { sight } else { Sight::Nothing };
         // Of several in one the end says how all of them went, or that one
         // did not go well.
@@ -1598,6 +1622,19 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
     }
 }
 
+/// The files a line writes that is not taken apart for the text it holds
+/// (`cat > src/a.rs <<EOF`): what each is called, and whether it is surely
+/// outside the chat's folder. What stands after the text is not looked at.
+pub fn poured(line: &str, here: &str, folder: &str) -> Vec<(String, bool)> {
+    let Some((before, rest)) = line.split_once("<<") else { return Vec::new() };
+    let rest = rest.trim_start_matches('-').trim_start();
+    // Without the word that ends the text.
+    let after = rest.find(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '>' | ')')).map_or("", |at| &rest[at..]);
+    let first = format!("{before} {}", after.lines().next().unwrap_or_default());
+    let parts = apart(&first, &End::With(0), &mut here.to_owned(), folder, &[]).unwrap_or_default();
+    parts.into_iter().filter_map(|part| Some((part.writes?, part.away))).collect()
+}
+
 /// The commands of `line`, which ended with `end`, in their order; none
 /// where it cannot be taken apart. `here` is the folder it began in, and is
 /// the one it ended in afterwards; `folder` the chat's; `named` are the
@@ -1610,7 +1647,7 @@ pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(S
     {
         return Some(vec![own(line, *kind, end.clone(), here, folder)]);
     }
-    let mut walk = Walk { line, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: false, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
+    let mut walk = Walk { line, folder, own: named, here: here.clone(), ends: false, pipes: false, set: Vec::new(), limited: false, follows: false, pipe: 0, parts: Vec::new(), chains: 0, deep: 0 };
     walk.walk(&node?, end.clone(), Sight::Whole, None)?;
     here.clone_from(&walk.here);
     let mut parts = walk.parts;

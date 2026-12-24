@@ -153,6 +153,8 @@ struct Run {
     until: Option<f64>,
     why: Option<Why>,
     within: Option<String>,
+    /// When its line began (ms).
+    from: Option<f64>,
     /// It went on in the background.
     behind: bool,
     /// It may have been of files outside the chat's folder.
@@ -168,12 +170,14 @@ struct Run {
 }
 
 /// A command that writes files, and when it did; `away` where these are none
-/// of the chat's folder.
+/// of the chat's folder. One that is not `sure` is a program nobody knows,
+/// which may have written some.
 struct Write {
     at: Place,
     name: String,
     ended: Option<f64>,
     away: bool,
+    sure: bool,
 }
 
 /// What a run was of, so that two can be compared: the command, its folder,
@@ -566,6 +570,10 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
                 let began = here.clone();
                 // One of which its agent says no word is one nobody knows.
                 let parts = if line.trim().is_empty() { None } else { line::apart(&line, &end, &mut here, facts.folder, &commands) };
+                if parts.is_none() && state != "refused" {
+                    let poured = line::poured(&line, &began, facts.folder);
+                    seen.writes.extend(poured.into_iter().map(|(name, away)| Write { at: (at, 0), name, ended: step.ended, away, sure: true }));
+                }
                 if stays && state != "refused" {
                     *stands = stood(item, began, here, parts.is_some());
                 } else if unsaid && (here != began || parts.is_none() && goes(what)) {
@@ -617,7 +625,7 @@ impl Seen {
             }
             return;
         };
-        if parts.iter().all(|part| part.idle) {
+        if parts.iter().all(|part| part.idle && part.writes.is_none()) {
             return;
         }
         let refused = state == "refused";
@@ -652,7 +660,9 @@ impl Seen {
             }
             if !refused {
                 self.unsure |= part.unknown;
-                self.writes.extend(part.writes.clone().map(|name| Write { at: (at, n), name, ended, away: part.away }));
+                let nobody_knows = part.unknown && !part.follows;
+                let name = part.writes.clone().or_else(|| nobody_knows.then(|| line::cut(&part.text, 40)));
+                self.writes.extend(name.map(|name| Write { at: (at, n), name, ended, away: part.away, sure: part.writes.is_some() }));
             }
         }
         if !refused {
@@ -691,6 +701,7 @@ impl Seen {
             until: step.until,
             why,
             within: item.str("in").map(str::to_owned),
+            from: item.num("began").or_else(|| Some(step.ended? - item.num("ms")?)),
             behind: item.flag("background"),
             abroad: part.abroad,
             scope: Scope::new(part, kind, tool),
@@ -725,12 +736,17 @@ impl Seen {
             let later = facts.later.iter().filter(|(edit, _)| run.until.map_or(past, |until| *edit < until));
             let edited = self.edits.iter().chain(later).any(|(edit, inside)| *edit > run.at.0 && (*inside || run.abroad));
             let stale = run.how != How::Running && (edited || look.is_some_and(|(look, ended)| look.latest > ended));
-            // A file that is gone is not among those looked at.
+            // Of what stands in its own line, which ended with it, and of
+            // what ran beside it, the look tells whether something changed
+            // since it began, and no more.
+            let since = look.is_some_and(|(look, _)| run.from.is_none_or(|from| look.latest >= from));
             let then = (run.how == How::Passed && !stale).then(|| {
                 self.writes.iter().find(|write| {
+                    // A file that is gone is not among those looked at.
                     let gone = write.name.starts_with("git ") || matches!(write.name.as_str(), "rm" | "mv" | "find" | "fd" | "patch");
                     let meanwhile = write.ended.zip(run.ended).is_some_and(|(write, run)| write < run);
-                    write.at > run.at && (!write.away || run.abroad) && (!whole || gone || meanwhile)
+                    let beside = since && (write.at.0 == run.at.0 || meanwhile);
+                    write.at > run.at && (!write.away || run.abroad) && (beside || write.sure && (!whole || gone || meanwhile))
                 })
             });
             let then = then.flatten().map(|write| write.name.clone());

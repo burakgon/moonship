@@ -681,6 +681,39 @@ fn a_narrower_run_makes_up_for_none_that_failed_whichever_option_widened_that() 
 }
 
 #[test]
+fn what_stands_after_the_tests_in_their_own_line_may_have_changed_files() {
+    // One step that took 0.8 of its second, and the newest change at `latest`.
+    let line = |what: &str, latest: f64, out: &str| Turn::new().step("run", what, &format!(r#""exit":0,"ms":800,"out":{}"#, J::from(out).text())).looked(2, latest);
+    let cargo = passes(42);
+    let sharp = |turn: Turn| turn.with(|turn| drop(turn.steps[0].item.remove("ms")));
+    hold(vec![
+        (line("cargo test && cargo fmt", 900.0, &cargo), "then tests cargo fmt"),
+        (line("npm test && npx prettier --write . && git commit -qam x", 900.0, "42 passed in 0.1s"), "then tests prettier --write"),
+        (line("pytest; black .", 900.0, "42 passed in 0.1s"), "then tests black"),
+        (line("cargo test && echo 1 > src/a.rs", 900.0, &cargo), "then tests echo > src/a.rs"),
+        // Nobody knows whether this one changed any: something did, in that
+        // line.
+        (line("cargo test && ./tools/gen.sh", 900.0, &cargo), "then tests ./tools/gen.sh"),
+        (line("cargo test && node tools/generate-all-of-the-tables.js --all --again", 900.0, &cargo), "then tests node tools/generate-all-of-the-tables.j…"),
+        // Nothing changed since the line began, or before it.
+        (line("cargo test && cargo fmt", 100.0, &cargo), "passed tests 42"),
+        (line("cargo test && ./tools/gen.sh", 100.0, &cargo), "passed tests"),
+        (line("cargo fmt && cargo test", 900.0, &cargo), "passed tests 42"),
+        (line("cargo test && git status", 900.0, &cargo), "passed tests 42"),
+        // A file that is gone is not among those looked at.
+        (line("cargo test && rm src/old.rs", 100.0, &cargo), "then tests rm"),
+        // How long the line took is not told.
+        (sharp(line("cargo test && cargo fmt", 100.0, &cargo)), "then tests cargo fmt"),
+        (sharp(line("cargo test && ./tools/gen.sh", 100.0, &cargo)), "then tests ./tools/gen.sh"),
+        // Nobody looked: what is known to write is named, as ever.
+        (Turn::new().ran("cargo test && ./tools/gen.sh", 0, &cargo), "passed tests"),
+        // One that ran beside them, in a step of its own.
+        (line("cargo test", 900.0, &cargo).ran("./tools/gen.sh", 0, "").with(|turn| turn.steps[1].ended = Some(950.0)), "then tests ./tools/gen.sh"),
+        (line("cargo test", 100.0, &cargo).ran("./tools/gen.sh", 0, "").with(|turn| turn.steps[1].ended = Some(950.0)), "passed tests 42"),
+    ]);
+}
+
+#[test]
 fn tests_of_which_none_is_seen_to_have_run_are_not_said_to_have_passed() {
     let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s\n";
     let line = |what: &str, out: &str| Turn::new().ran(what, 0, out);
@@ -770,6 +803,30 @@ fn of_a_script_whose_end_alone_is_in_sight_no_run_is_known_to_have_passed_unless
         // Its exit status says it, or all of it is there.
         (Turn::new().ran("set -o pipefail; ./test.sh 2>&1 | tail -4", 0, jest), "passed tests"),
         (Turn::new().ran("./test.sh; echo $?", 0, &format!("{jest}0\n")), "passed tests 96"),
+    ]);
+}
+
+#[test]
+fn a_line_that_writes_a_file_itself_is_named_where_nobody_looked() {
+    let after = |what: &str, exit: i64| Turn::new().ran("cargo test", 0, &passes(42)).ran(what, exit, "");
+    hold(vec![
+        (after("echo 'pub mod a;' > src/a.rs", 0), "then tests echo > src/a.rs"),
+        (after("printf x >> src/lib.rs", 0), "then tests printf > src/lib.rs"),
+        (after("cat > src/a.rs <<'EOF'\nfn a() {}\nEOF", 0), "then tests cat > src/a.rs"),
+        (after("cat <<EOF > src/a.rs && git status\nfn a() {}\nEOF\n", 0), "then tests cat > src/a.rs"),
+        (after("cd web && jq .a package.json > b.json", 0), "then tests jq > b.json"),
+        // None of the chat's folder, or no file at all.
+        (after("echo x > /tmp/a.txt", 0), "passed tests 42"),
+        (after("cd /tmp && cat > a.txt <<EOF\nx\nEOF", 0), "passed tests 42"),
+        (after("cat /tmp/x 2>/dev/null >/dev/null", 0), "passed tests 42"),
+        (after("cat <<EOF\n> src/a.rs\nEOF", 0), "passed tests 42"),
+        // What a run printed, kept in a file, changes nothing it was held to.
+        (Turn::new().ran("cargo test > log.txt 2>&1; cat log.txt", 0, &passes(42)), "passed tests 42"),
+        (Turn::new().ran("cargo test 2>&1 | grep -v x > log.txt", 0, ""), "unknown tests"),
+        (Turn::new().ran("pytest 2>&1 | tee log.txt | tail -1", 0, "42 passed in 0.1s"), "passed tests"),
+        // The look after it says whether it did.
+        (after("echo x > src/a.rs", 0).looked(1, 1500.0), "stale tests passed"),
+        (after("echo x > src/a.rs", 0).looked(1, 500.0), "passed tests 42"),
     ]);
 }
 
