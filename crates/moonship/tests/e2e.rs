@@ -12235,7 +12235,7 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
     named.sort_unstable();
     named.dedup();
     assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "chat", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "mcp", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "sleep", "status", "unqueue", "wait", "wake", "write"]);
+        "inbox", "join", "layout", "mcp", "open", "projects", "read", "rename", "reply", "resume-queue", "review", "shutdown", "signal", "sleep", "status", "unqueue", "wait", "wake", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
