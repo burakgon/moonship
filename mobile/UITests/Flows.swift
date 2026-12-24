@@ -5635,6 +5635,151 @@ final class Flows: XCTestCase {
         XCTAssertTrue(questionButton("confirm-close", "Close Tab").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
+    /// An agent typed in a Terminal is put to sleep from the session's "…",
+    /// which asks first where words stand there unsent. Its last screen stays
+    /// and takes no letter. Its conversation is there to read, also once the
+    /// app was closed, and the next message wakes it: the answer comes in the
+    /// chat, and its Terminal lives again
+    /// (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).
+    func testTheNextMessageWakesAnAgentThatWasPutToSleep() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture()
+        let grid = beginAnAgentThatCanSleep()
+        app.typeText("half a thought")
+        XCTAssertTrue(holds(grid, "half a thought"), grid.debugDescription)
+        let (lost, line) = (said("and did not send is lost."), element("sleep-line"))
+        putToSleep()
+        XCTAssertTrue(lost.waitForExistence(timeout: 10), app.debugDescription)
+        capture("What its sleep would lose", fold: false)
+        cancelQuestion("sleep-cancel")
+        XCTAssertTrue(lost.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(line.exists, app.debugDescription)
+        putToSleep()
+        XCTAssertTrue(lost.waitForExistence(timeout: 10), app.debugDescription)
+        questionButton("sleep-put", "Put to Sleep").tap()
+        XCTAssertTrue(line.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("is asleep.").waitForExistence(timeout: 5), app.debugDescription)
+        capture("Asleep in its Terminal", fold: false)
+        if !app.keyboards.firstMatch.exists { button("keyboard").tap() }
+        app.typeText("not for anybody")
+        XCTAssertFalse(holds(grid, "not for anybody", timeout: 2), grid.debugDescription)
+        XCTAssertTrue(line.exists, app.debugDescription)
+
+        button("change-form").tap()
+        let note = said("Asleep. Your next message wakes it.")
+        let before = said("Terminal answer to: begun in a terminal")
+        XCTAssertTrue(note.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(before.exists, app.debugDescription)
+        capture("Asleep in its chat", fold: false)
+
+        app.terminate()
+        app.launch()
+        _ = element("chat-field").waitForExistence(timeout: 12)
+        showList()
+        let row = rowThatSays("Asleep")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        capture("Asleep in the list", fold: false)
+        row.tap()
+        if !note.waitForExistence(timeout: 5) { button("change-form").tap() }
+        XCTAssertTrue(note.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(before.exists, app.debugDescription)
+
+        write("after the night", in: element("chat-field"))
+        XCTAssertTrue(said("Terminal answer to: after the night").waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(note.waitForNonExistence(timeout: 5), app.debugDescription)
+        sleep(2)
+        XCTAssertEqual(count("after the night"), 1, app.debugDescription)
+        capture("Woken by a message", fold: false)
+        button("change-form").tap()
+        XCTAssertTrue(holds(grid, "after the night"), grid.debugDescription)
+        XCTAssertFalse(line.exists, app.debugDescription)
+        endTheAgent()
+    }
+
+    /// The same agent asleep, waking and awake, for the pictures.
+    private func lookAtASleeper(_ name: String, turkish: Bool = false, large: Bool = false) throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_AGENT"] == "1" else {
+            throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
+        }
+        try startProjectFixture(turkish: turkish, large: large)
+        let grid = beginAnAgentThatCanSleep()
+        putToSleep(turkish ? "Uykuya Al" : "Put to Sleep", picture: name + ", its row")
+        XCTAssertTrue(element("sleep-line").waitForExistence(timeout: 20), app.debugDescription)
+        capture(name + ", just now", fold: false)
+        // What was said of it goes after a moment.
+        sleep(7)
+        capture(name + ", its Terminal", fold: false)
+        button("change-form").tap()
+        let note = said(turkish ? "Yazacağınız mesaj onu uyandırır." : "Your next message wakes it.")
+        XCTAssertTrue(note.waitForExistence(timeout: 10), app.debugDescription)
+        capture(name + ", its chat", fold: false)
+        showList()
+        capture(name + ", the list", fold: false)
+        rowThatSays(turkish ? "Uykuda" : "Asleep").tap()
+        if !note.waitForExistence(timeout: 5) { button("change-form").tap() }
+        app.buttons[turkish ? "Uyandır" : "Wake"].firstMatch.tap()
+        capture(name + ", waking", fold: false)
+        XCTAssertTrue(note.waitForNonExistence(timeout: 20), app.debugDescription)
+        button("change-form").tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
+        endTheAgent(turkish: turkish)
+    }
+
+    func testAnAgentAsleepAtTheLargestType() throws { try lookAtASleeper("Asleep at the largest type", large: true) }
+
+    func testAnAgentAsleepInTurkish() throws { try lookAtASleeper("Asleep in Turkish", turkish: true) }
+
+    /// A Claude Code typed in a new Terminal, which has answered once. It
+    /// draws its own field from the start, as it does once it wakes.
+    private func beginAnAgentThatCanSleep() -> XCUIElement {
+        newTab("Terminal")
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        button("keyboard").tap()
+        app.typeText("touch ~/boxed; \"$HOME/.local/bin/claude\"\n")
+        XCTAssertTrue(holds(grid, "for shortcuts"), grid.debugDescription)
+        app.typeText("begun in a terminal\n")
+        XCTAssertTrue(holds(grid, "answered"), grid.debugDescription)
+        return grid
+    }
+
+    /// The row in the session's "…", which is off until the computer says
+    /// that the agent rests.
+    private func putToSleep(_ words: String = "Put to Sleep", picture: String? = nil) {
+        for _ in 0..<8 {
+            sessionMenu().tap()
+            let row = menuButton(words)
+            if row.isEnabled {
+                if let picture { capture(picture, fold: false) }
+                return row.tap()
+            }
+            dismissMenu()
+        }
+        XCTFail(app.debugDescription)
+    }
+
+    /// An agent's row in the list, by what it says.
+    private func rowThatSays(_ words: String) -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(
+                format: "(identifier BEGINSWITH 'agent-row-' OR identifier BEGINSWITH 'workspace-row-')"
+                    + " AND value CONTAINS %@", words)
+        ).firstMatch
+    }
+
+    /// Closes its tab; the next one in this home begins without a field again.
+    private func endTheAgent(turkish: Bool = false) {
+        let close = turkish ? "Sekmeyi Kapat" : "Close Tab"
+        sessionMenu().tap()
+        menuButton(close).tap()
+        questionButton("confirm-close", close).tap()
+        XCTAssertTrue(questionButton("confirm-close", close).waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(computer("rm ~/boxed; echo found=plain", shows: "found=plain"))
+    }
+
     /// Codex and Antigravity typed in a shell are chats from their first
     /// message on, through the servers they run for themselves: what is said
     /// and allowed here is in the Terminal
