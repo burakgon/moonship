@@ -285,10 +285,12 @@ private fun Says(page: NewWork, now: StartNow, half: StartHalf) {
     }
 }
 
-/** A sentence in the fullest of its [ways] that there is room for, all of its lines; the shortest is cut where even that has too little. Read aloud it is the fullest. */
+/** A sentence in the fullest of its [ways] that there is room for, all of its lines. Where even the shortest has too little its arrow gives way, and only then its end.
+ * Read aloud it is the fullest. */
 @Composable
 private fun Ways(ways: List<String>, tint: Color, modifier: Modifier = Modifier, more: Boolean = false) =
-    Fullest(ways.map { way -> { Branching(way, tint, more, if (way == ways.last()) MOST else Int.MAX_VALUE) } }, modifier.clearAndSetSemantics { text = AnnotatedString(ways.first()) })
+    Fullest(ways.map<String, @Composable () -> Unit> { way -> { Branching(way, tint, more, Int.MAX_VALUE) } } + { Branching(ways.last(), tint, false) },
+        modifier.clearAndSetSemantics { text = AnnotatedString(ways.first()) })
 
 /** The first of [all] that has room for as high as it wants to be, else the last. They ask for the room of the first. */
 @Composable

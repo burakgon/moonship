@@ -585,8 +585,8 @@ private struct HalfRow: View {
 }
 
 /// A sentence in the fullest of its ways that has room in so many lines, all
-/// of it; the shortest is cut where even that has too little. Read aloud it
-/// is the fullest.
+/// of it. Where even the shortest has too little its arrow gives way, and
+/// only then its end. Read aloud it is the fullest.
 private struct Ways: View {
     let all: [String]
     var more = false
@@ -597,9 +597,8 @@ private struct Ways: View {
             Branching(words: all[0], more: more)
         } else {
             Fullest(lines: lines) {
-                ForEach(all, id: \.self) { way in
-                    Branching(words: way, more: more).lineLimit(way == all.last ? lines : nil)
-                }
+                ForEach(all, id: \.self) { way in Branching(words: way, more: more).lineLimit(nil) }
+                Branching(words: all.last ?? "", more: false).lineLimit(lines)
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: all.first ?? ""))
         }
