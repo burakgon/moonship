@@ -279,6 +279,8 @@ final class ChangesBook {
 
     /// The workspace, or the one repository of several as one of its own.
     var item: ProjectWorkspace? { host?.projects.item(key) }
+    /// The notes an agent gets with the next message, of what is there now.
+    var toSend: [ReviewComment] { notes.notes.there(in: host?.projects.row(holding: key)?.workspace) }
     /// It is one of the repositories a row names: the computer reads it by its
     /// id, whatever Terminal is in front and wherever that stands.
     var isRepository: Bool { host?.projects.repository(key) != nil }

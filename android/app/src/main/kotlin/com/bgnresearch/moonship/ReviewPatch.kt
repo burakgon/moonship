@@ -156,8 +156,14 @@ internal data class ReviewComment(
     }
 }
 
-/** The notes on each repository of [workspace] that has any, in its order. Before them stand those on none of these: all where it names none, and those
- * on one that is no more of it. */
+/** Those on what [workspace] has now. The notes on a repository whose folder is not there, or that is no more of it, wait for it: they are not counted,
+ * no agent gets them, and they are there again with it. */
+internal fun List<ReviewComment>.there(workspace: WorkspaceInfo?): List<ReviewComment> = if (workspace == null) this else filter { note ->
+    val one = workspace.repositories.firstOrNull { it.id == (note.source.beside ?: workspace.id) }
+    if (one == null) note.source.beside == null else !one.missing
+}
+
+/** The notes on each repository of [workspace] that has any, in its order; together where it names none. */
 internal fun List<ReviewComment>.by(workspace: WorkspaceInfo?): List<Pair<ProjectRepository?, List<ReviewComment>>> {
     val all = workspace?.repositories.orEmpty()
     val each = groupBy { note -> all.firstOrNull { it.id == (note.source.beside ?: workspace?.id) } }

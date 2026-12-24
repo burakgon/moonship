@@ -975,7 +975,7 @@ private struct ChangesMenu: View, Equatable {
     var body: some View {
         let ship = book.ship
         let choice = book.choice
-        let count = book.notes.notes.count
+        let count = book.toSend.count
         if count > 0 {
             Section {
                 Button("Review Notes · \(count)", systemImage: "text.bubble") { stack.open(notes) }

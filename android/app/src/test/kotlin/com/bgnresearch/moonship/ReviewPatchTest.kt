@@ -148,13 +148,18 @@ class ReviewPatchTest {
         assertEquals(state.notes("/web"), second.notes)
     }
 
-    @Test fun notesOnARepositoryThatIsGoneStayAndStandFirst() {
+    /** The notes on a repository whose folder a person took away, or that left the project, are neither counted nor sent, and are there again with it. */
+    @Test fun notesOnARepositoryThatIsGoneWaitForIt() {
         val (web, server) = work.repositories
-        val notes = listOf(note("README.md", 2, "Here"), note("docs.md", 2, "There", "0".repeat(32)))
-        assertEquals(listOf(null to listOf(notes[1]), web to listOf(notes[0])), notes.by(work))
-        val words = ReviewBook.message(notes, work).words
-        assertTrue(words, words.indexOf("1. docs.md#1") in 0..<words.indexOf("The repository web, in") && "2. README.md#1" in words)
-        assertFalse(server.folder in words)
-        assertEquals("without a workspace nothing tells them apart", listOf(null to notes), notes.by(null))
+        val notes = listOf(note("README.md", 2, "Here"), note("src/draw.rs", 2, "There", server.id), note("docs.md", 2, "Elsewhere", "0".repeat(32)))
+        assertEquals(notes.take(2), notes.there(work))
+        val away = work.copy(repositories = listOf(web, server.copy(missing = true)))
+        assertEquals(notes.take(1), notes.there(away))
+        assertEquals(listOf(web to notes.take(1)), notes.there(away).by(away))
+        assertFalse(server.folder in ReviewBook.message(notes.there(away), away).words)
+        // The others left the project: the one that is left names itself no more.
+        assertEquals(notes.take(1), notes.there(work.copy(repositories = emptyList())))
+        assertEquals("before the list is there nothing is known of any", notes, notes.there(null))
+        assertEquals(listOf(null to notes), notes.by(null))
     }
 }

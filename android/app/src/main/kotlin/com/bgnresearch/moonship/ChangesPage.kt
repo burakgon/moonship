@@ -293,7 +293,7 @@ private fun ChangesMenu(fleet: Fleet, page: ChangesPage, choose: () -> Unit) {
         // Git takes no step until the repository's own programs are allowed.
         free = ship != null && book.ready && book.step == null && several?.round == null && !ChangesSteps.waits(ship),
         together = if (several == null) emptyList() else listOfNotNull(several.together(push = false), several.together(push = true)), ready = several?.ready == true,
-        notes = session.review.notes(session.facts.folder).size)
+        notes = session.review.notes(session.facts.folder).there(page.host.projects.listing.workspace(session.id)).size)
     if (offers.steps.isEmpty() && offers.together.isEmpty() && offers.notes == 0 && !session.raw) return
     val resources = LocalResources.current
     var held by remember { mutableStateOf(offers) }

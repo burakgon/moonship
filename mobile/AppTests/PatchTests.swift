@@ -251,16 +251,34 @@ extension PatchTests {
         #expect(second.notes == book.notes && second.words.hasSuffix(RepositoryWords.about(work.repos[1], "")))
     }
 
-    @Test @MainActor func notesOnARepositoryThatIsGoneStayAndStandFirst() throws {
+    /// The notes on a repository whose folder a person took away, or that
+    /// left the project, are neither counted nor sent, and are there again
+    /// with it.
+    @Test @MainActor func notesOnARepositoryThatIsGoneWaitForIt() throws {
         let work = try work()
-        var gone = try note("docs.md", 2...2, "There")
+        let server = try #require(work.repos.last)
+        var gone = try note("docs.md", 2...2, "Elsewhere")
         gone.source = ReviewSource("docs.md", staged: false, version: nil, repository: Data([7]))
-        let notes = [try note("README.md", 2...2, "Here"), gone]
-        let parts = notes.by(work)
-        #expect(parts.map(\.one?.name) == [nil, "web"] && parts.map(\.notes) == [[gone], [notes[0]]])
-        let words = ReviewBook.message(notes, in: work).words
-        #expect(words.contains("each note.\n\n1. docs.md#1\n") && words.contains("web:\n\n2. README.md#1\n"))
-        // Without a workspace nothing tells them apart.
+        let notes = [try note("README.md", 2...2, "Here"), try note("src/draw.rs", 2...2, "There", of: server), gone]
+        #expect(notes.there(in: work) == Array(notes.prefix(2)))
+        var list = try Told.repositories("lists", "beside")
+        var rows = try #require(list["workspaces"] as? [[String: Any]])
+        var repositories = try #require(rows[1]["repositories"] as? [[String: Any]])
+        func told() throws -> ProjectWorkspace {
+            rows[1]["repositories"] = repositories
+            list["workspaces"] = rows
+            return try ProjectCatalog(reading: Data(Told.text(list).utf8)).workspaces[1]
+        }
+        repositories[1]["missing"] = true
+        let away = try told()
+        #expect(notes.there(in: away) == [notes[0]] && notes.there(in: away).by(away).map(\.one?.name) == ["web"])
+        #expect(!ReviewBook.message(notes.there(in: away), in: away).words.contains(server.folder))
+        // The others left the project: the one that is left names itself no
+        // more.
+        repositories = []
+        #expect(try notes.there(in: told()) == [notes[0]])
+        // Before the list is there nothing is known of any.
+        #expect(notes.there(in: nil) == notes)
         #expect(notes.by(nil).map(\.notes) == [notes] && notes.by(nil).allSatisfy { $0.one == nil })
     }
 

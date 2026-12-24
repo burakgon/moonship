@@ -70,7 +70,7 @@ internal class ReviewPage(
     private val reached get() = if (repository != null) anchor.target.valid else anchor.valid
     val connected get() = reached && (terminal.raw || repository != null || anchor.folder == projectFolder)
     val ready get() = connected && !busy
-    val notes get() = terminal.review.notes(projectFolder)
+    val notes get() = terminal.review.notes(projectFolder).there(workspace)
     val canRestore get() = terminal.review.canUndo(projectFolder)
     var repo by mutableStateOf<Repository?>(null)
         private set

@@ -125,9 +125,19 @@ struct ReviewComment: Identifiable, Codable, Equatable, Sendable {
 }
 
 extension [ReviewComment] {
-    /// Those on each repository of a workspace that has any, in its order.
-    /// Before them stand those on none of these: all where it names none, and
-    /// those on one that is no more of it.
+    /// Those on what a workspace has now. The notes on a repository whose
+    /// folder is not there, or that is no more of it, wait for it: they are
+    /// not counted, no agent gets them, and they are there again with it.
+    func there(in item: ProjectWorkspace?) -> [ReviewComment] {
+        guard let item else { return self }
+        return filter { note in
+            let one = item.repos.first { $0.id.key == note.source.repository ?? item.id.key }
+            return one.map { !$0.isMissing } ?? (note.source.repository == nil)
+        }
+    }
+
+    /// Those on each repository of a workspace that has any, in its order;
+    /// together where it names none.
     func by(_ item: ProjectWorkspace?) -> [(one: ProjectRepository?, notes: [ReviewComment])] {
         let all = item?.repos ?? []
         let each = Dictionary(grouping: self) { note in
@@ -296,7 +306,7 @@ struct ReviewNotes: View {
     var body: some View {
         let book = host.projects.changes(of: terminal, on: host)
         let notes = book.notes
-        let parts = notes.notes.by(item)
+        let parts = book.toSend.by(item)
         let several = (item?.repos.count ?? 0) > 1
         List {
             ForEach(parts, id: \.one?.id) { one, its in
@@ -327,7 +337,7 @@ struct ReviewNotes: View {
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 30)
         .overlay {
-            if notes.notes.isEmpty {
+            if parts.isEmpty {
                 ContentUnavailableView(
                     "No notes", systemImage: "text.bubble",
                     description: Text("Tap a line of a diff to write one.").foregroundStyle(Ink.secondary))
@@ -382,7 +392,7 @@ struct SendNotes: View {
     @State private var handing: HandedWords?
 
     var body: some View {
-        let notes = book.notes.notes
+        let notes = book.toSend
         if !notes.isEmpty {
             VStack(spacing: 0) {
                 HostLine(host: host)
