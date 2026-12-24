@@ -205,7 +205,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         waitpid $service, 0;
         my $job = { pid => $pid, session => sprintf('%08x-3333-4333-8333-%012x', $pid, time), name => $called };
         $job->{id} = substr $job->{session}, 0, 8;
-        open my $to, '>', "$home/projects/stand-in/$job->{session}.jsonl" or die "transcript: $!";
+        open my $to, '>', "$place/$job->{session}.jsonl" or die "transcript: $!";
         print $to $json->encode({ type => 'ai-title', aiTitle => $called, sessionId => $job->{session} }), "\n";
         close $to;
         $job->{from} = $from;
@@ -378,7 +378,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
     my $opens = sub {
         ($shown, $list, $typed) = ($_[0], 0, '');
         my $job = $jobs[$shown];
-        ($session, $name, $file) = ($job->{session}, $job->{name}, "$home/projects/stand-in/$job->{session}.jsonl");
+        ($session, $name, $file) = ($job->{session}, $job->{name}, "$place/$job->{session}.jsonl");
         my $words = $name; utf8::encode($words);
         print "\e]7501;state=clear\e\\\e]0;$words\a\e]7501;state=clear\e\\\e]7501;state=idle:app=claude-code\e\\\e]0;$words\a";
         $draw->();
@@ -744,7 +744,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($line =~ /^start (\S+) (.+)$/) {
             my ($called, $words) = ($1, $2);
             my $job = $jobs[$start->($called)];
-            open my $to, '>>', "$home/projects/stand-in/$job->{session}.jsonl"; my $k = $job->{id};
+            open my $to, '>>', "$place/$job->{session}.jsonl"; my $k = $job->{id};
             print $to $json->encode({ type => 'user', uuid => "ju-$k", timestamp => '2026-12-16T14:00:00.000Z', message => { role => 'user', content => $words } }), "\n";
             print $to $json->encode({ type => 'assistant', uuid => "ja-$k", timestamp => '2026-12-16T14:00:02.000Z', message => { id => "msg_$k", role => 'assistant', stop_reason => 'end_turn', content => [{ type => 'text', text => "Background answer to: $words" }] } }), "\n";
             close $to;

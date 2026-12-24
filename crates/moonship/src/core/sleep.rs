@@ -253,14 +253,14 @@ impl Core {
         let unsaid = if self.layout.marks(id) == 0 { asleep::NOTHING_SAID } else { asleep::NO_WAY_BACK };
         // One in the background goes on there.
         if self.layout.teller(id).is_some_and(|(_, own)| !own) {
-            return Err(asleep::NO_WAY_BACK);
+            return Err(asleep::IN_BACKGROUND);
         }
         let told = || self.layout.resumes_by(id).filter(|(pid, told)| told.uid == sys::uid() && sys::process(*pid).is_some_and(|process| process.started == told.started));
         let trusted = told().filter_map(|(pid, told)| Some((pid, told, resume::trusted(&told.argv).filter(|command| command.first().is_some_and(|first| first == agent.name()))?)));
         let nearest = trusted.min_by_key(|(_, told, _)| (told.depth, std::cmp::Reverse(told.time)));
         let (pid, command, folder) = match nearest {
             // In a program of its own, as tmux, it is not this Terminal's.
-            Some((_, told, _)) if told.depth == u32::MAX => return Err(asleep::NO_WAY_BACK),
+            Some((_, told, _)) if told.depth == u32::MAX => return Err(asleep::KEPT_OPEN),
             Some((pid, told, command)) => (pid, command, Some(if told.cwd.is_empty() { &told.folder } else { &told.cwd }).filter(|folder| !folder.is_empty()).cloned()),
             None if agent == Agent::Pi && told().any(|(_, told)| resume::with_more(&told.argv)) => return Err(asleep::OWN_OPTIONS),
             None => {

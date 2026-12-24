@@ -1087,6 +1087,23 @@ fn a_pi_that_was_given_more_at_its_start_stays_awake_and_says_so() {
     until("why it stays awake", || { let out = ms.run(&["sleep", &id]); wanted(String::from_utf8_lossy(&out.stdout) == format!("Terminal {id} stays awake. {why}\n"), || format!("{out:?}")) });
 }
 
+/// One that would go on although its Terminal's program ended is let be, and
+/// its row says why: a program that keeps it open, as tmux's server does, and
+/// a conversation that went to the background.
+#[test]
+fn one_that_would_go_on_all_the_same_stays_awake_and_says_why() {
+    let ms = person();
+    let mut kept = ms.command(&["open", "--", "sh", "-c", "perl -e 'exit if fork; exec @ARGV' claude; while sleep 1; do :; done"]);
+    let kept = Claude::opened(&ms, &mut kept);
+    assert_eq!(kept.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. It runs in a program that keeps it open, such as tmux.\n", kept.id)));
+    assert!(still_running(&kept.pid));
+    let left = Claude::begins(&ms, &[]);
+    left.types("park Alpha\r");
+    until("its list", || { let screen = left.screen(); wanted(screen.lines().any(|row| row.trim_end() == "❯ describe a task for a new session"), || screen) });
+    let why = format!("Terminal {} stays awake. Its conversation goes on in the background.\n", left.id);
+    until("why it stays awake", || { let said = left.sleep(&["--anyway"]); wanted(said == (false, why.clone()), || format!("{said:?}")) });
+}
+
 #[test]
 fn no_other_account_is_ever_taken() {
     let ms = person_of_several();

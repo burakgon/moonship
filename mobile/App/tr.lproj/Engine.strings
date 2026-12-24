@@ -1767,6 +1767,8 @@
 "Has a Helper" = "Yardımcısı Var";
 "It has no conversation yet." = "Henüz bir konuşması yok.";
 "It did not say how to open its conversation again." = "Konuşmasının yeniden nasıl açılacağını bildirmedi.";
+"Its conversation goes on in the background." = "Konuşması arka planda sürüyor.";
+"It runs in a program that keeps it open, such as tmux." = "tmux gibi onu açık tutan bir programın içinde çalışıyor.";
 "It was started with options that Moonship cannot give it again." = "Moonship’in yeniden veremeyeceği seçeneklerle başlatıldı.";
 "Its folder is no longer there." = "Klasörü artık yok.";
 "Shown as a chat, it rests by itself." = "Sohbet olarak gösteriliyor; kendiliğinden dinlenir.";

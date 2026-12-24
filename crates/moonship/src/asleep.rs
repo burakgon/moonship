@@ -47,6 +47,12 @@ pub const HELPER: &str = "Has a Helper";
 /// Why one is not, where that lasts: a sentence, which stands under its row.
 pub const NOTHING_SAID: &str = "It has no conversation yet.";
 pub const NO_WAY_BACK: &str = "It did not say how to open its conversation again.";
+/// Of a Claude Code that shows its list of those in the background, or one
+/// of them: ended here, that goes on there.
+pub const IN_BACKGROUND: &str = "Its conversation goes on in the background.";
+/// Of one whose program is none of its Terminal's: ended there, the agent
+/// runs on.
+pub const KEPT_OPEN: &str = "It runs in a program that keeps it open, such as tmux.";
 pub const OWN_OPTIONS: &str = "It was started with options that Moonship cannot give it again.";
 pub const FOLDER_GONE: &str = "Its folder is no longer there.";
 pub const A_CHAT: &str = "Shown as a chat, it rests by itself.";
@@ -373,6 +379,6 @@ mod tests {
     #[test]
     fn a_reason_that_passes_is_told_from_one_that_lasts() {
         assert!([WORKING, ASKS, STOPPED, LATER, HELPER].iter().all(|why| passes(why)));
-        assert!(![NOTHING_SAID, NO_WAY_BACK, OWN_OPTIONS, FOLDER_GONE, A_CHAT].iter().any(|why| passes(why)));
+        assert!(![NOTHING_SAID, NO_WAY_BACK, IN_BACKGROUND, KEPT_OPEN, OWN_OPTIONS, FOLDER_GONE, A_CHAT].iter().any(|why| passes(why)));
     }
 }
