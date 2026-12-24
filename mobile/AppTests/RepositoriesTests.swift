@@ -123,6 +123,24 @@ import Testing
         #expect(several.all.filter { several.isOpen($0.id.key) }.map(\.name) == ["web", "b"])
     }
 
+    /// A connection that goes while they are looked at leaves their names in
+    /// sight. A computer that is only slow is waited for.
+    @Test func aConnectionThatGoesLeavesTheNamesThere() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        there.holds = ["ship web"]
+        let several = try #require(there.host.projects.repositories(of: there.terminal, on: there.host))
+        several.arrive(at: there.terminal, computer: "Office")
+        try await there.computer.until { !there.computer.asked("ship").isEmpty }
+        try await Task.sleep(for: .milliseconds(1_100))
+        #expect(!several.shown)
+        there.stop()
+        there.host.bridge = nil
+        there.host.state = .suspended
+        try await there.computer.until { several.shown }
+        #expect(several.order.quiet.map(\.name) == ["web", "server"] && several.looks.isEmpty)
+    }
+
     // MARK: Choosing
 
     @Test func aPressOnANameTurnsTheButtonAndARowDoesNot() async throws {

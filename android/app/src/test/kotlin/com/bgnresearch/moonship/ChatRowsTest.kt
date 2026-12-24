@@ -402,6 +402,17 @@ class ChatRowsTest {
         assertEquals(listOf(null, null), items(set).filter { it.id == "note-plan" || it.id == "you-1" }.map { it.turn })
     }
 
+    /** A repository that joined is told with the next message: once that went, and right over it, in no turn. */
+    @Test fun whatChangesWithAMessageStandsOverIt() {
+        val set = """{"id":"t1","kind":"turn","at":1,"began":0,"ms":9000,"end":"done"},""" +
+            """{"id":"x","kind":"text","at":2,"text":"Fixed.","turn":"t1"},""" +
+            """{"id":"m","kind":"user","at":3,"text":"And the server","state":"sent"},""" +
+            """{"id":"t2","kind":"turn","at":4,"began":10000,"ms":9000,"end":"done"},""" +
+            """{"id":"y","kind":"text","at":5,"text":"That too.","turn":"t2"},""" +
+            """{"id":"repositories-1","kind":"note","at":2.5,"tone":"plain","text":"server was added. Claude Code has it from the next message on."}"""
+        assertEquals(listOf("words Fixed.", "foot Fixed.", "Note", "Said"), rows(set).filter { it != "fold" }.take(4))
+    }
+
     /** Why a message was not sent, by the window's rule (`chat::refusal`). */
     @Test fun aMessageNotSentSaysWhyByTheWindowsRule() {
         assertEquals("Nobody had this chat open for a minute while it waited.",

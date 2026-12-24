@@ -402,6 +402,23 @@ import Testing
             ])
     }
 
+    /// A repository that joined is told with the next message, right over it:
+    /// in no turn, neither the one before nor the one the message begins.
+    @Test func whatChangesWithAMessageStandsOverIt() {
+        let items = [
+            item(["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 9000, "end": "done"]),
+            item(["id": "r", "kind": "step", "at": 2, "turn": "t", "verb": "read", "state": "done"]),
+            item(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Fixed."]),
+            item([
+                "id": "repositories-1", "kind": "note", "at": 3.5, "tone": "plain",
+                "text": "server was added. Claude Code has it from the next message on.",
+            ]),
+            item(["id": "u", "kind": "user", "at": 4, "text": "And the server", "state": "sent"]),
+        ]
+        #expect(items[3].at == 3.5)
+        #expect(ids(ChatFeed.rows(items, state: nil, opened: [])) == ["turn-t", "x", "foot-t", "repositories-1", "u"])
+    }
+
     /// Who sent a message is said once: by the note over it where the
     /// computer puts one (`<id>-task`), else by the line under it; while it
     /// waits, before its words.
