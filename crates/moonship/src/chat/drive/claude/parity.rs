@@ -260,6 +260,10 @@ impl Claude {
         self.parity.ran.clear();
         self.events.push(Event::Session(self.session.clone()));
         self.events.push(Event::Chosen("begun", "no".into()));
+        // The copy it was to go on in after a going back is not of this one.
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
         self.events.push(Event::State(J::obj().with("context", J::Null)));
         self.note("plain", "A new conversation begins here: Claude Code no longer has what was said above in mind.", None);
         Ok(())

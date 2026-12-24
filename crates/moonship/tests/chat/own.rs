@@ -172,6 +172,23 @@ fn a_copy_of_a_chat_with_codex_begins_with_the_model_and_effort_chosen_there() {
 }
 
 #[test]
+fn a_conversation_begun_anew_after_a_going_back_is_no_copy_of_the_one_before() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, _) = chat(&ms, &[]);
+    let mut second = String::new();
+    for words in ["draw the frames", "and these"] {
+        second = send(&mut client, words);
+        turn(&mut client, "done");
+    }
+    assert!(client.ask(&format!(r#"{{"do":"rewind","id":"{second}"}}"#)).contains(r#""ok":true"#));
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+    send(&mut client, "something else");
+    logs(&ms, r#""text":"something else""#);
+    assert!(!log(&ms).contains("thread/fork ") && log(&ms).matches("thread/start ").count() == 2, "{}", log(&ms));
+}
+
+#[test]
 fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with_the_next_turn() {
     let ms = agents();
     stand_in(&ms);

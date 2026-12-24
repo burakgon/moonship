@@ -315,6 +315,30 @@ fn a_message_that_waited_as_it_went_back_leaves_nothing_to_undo_once_it_goes() {
     assert!(undone.contains("There is nothing to undo: a message went since."), "{undone}");
 }
 
+/// A conversation begun anew after a going back that no message followed yet
+/// is no copy of the one it went back in.
+#[test]
+fn a_conversation_begun_anew_after_a_going_back_has_nothing_of_the_one_before() {
+    let (ms, _, mut client) = claude_chat();
+    let mut second = String::new();
+    for words in ["one", "two"] {
+        second = send(&mut client, words);
+        quiet(&mut client);
+    }
+    // An answer above the second, as Claude Code keeps it in its record.
+    let session = log(&ms).split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    let record = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let kept = std::fs::read_to_string(&record).unwrap();
+    let lines: Vec<&str> = kept.lines().collect();
+    let answer = r#"{"type":"assistant","uuid":"a-1","message":{"content":[]}}"#;
+    std::fs::write(&record, format!("{}\n{answer}\n{}\n", lines[0], lines[1].replacen('{', r#"{"parentUuid":"a-1","#, 1))).unwrap();
+    assert!(client.ask(&format!(r#"{{"do":"rewind","id":"{second}"}}"#)).contains(r#""ok":true"#));
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#));
+    send(&mut client, "three");
+    quiet(&mut client);
+    assert!(!log(&ms).contains("--fork-session"), "{}", log(&ms));
+}
+
 /// The real lab of 0.29 (F): Claude Code 2.1.353 cut the answer that
 /// streamed for a message sent now, ended what it cut as a success, and
 /// took the message up as a turn of its own.

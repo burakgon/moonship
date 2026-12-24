@@ -2307,6 +2307,11 @@ impl Driver for Joined {
                 self.session.clear();
                 self.context = None;
                 self.events.push(Event::Session(String::new()));
+                // The copy it was to go on in after a going back is not of
+                // this one.
+                if self.fork.take().is_some() {
+                    self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+                }
                 self.notes += 1;
                 let id = format!("anew-{}-{}", self.notes, self.tag);
                 self.note(&id, "plain", "A new conversation begins here: Codex no longer has what was said above in mind.");
