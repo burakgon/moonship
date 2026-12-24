@@ -186,6 +186,52 @@ internal class TourRepositories : SceneTour() {
         }
     }
 
+    /** A folder without Git that holds one repository: its pages are those of a project of one. */
+    @Test fun alone() {
+        begin(workspaces = 5)
+        open("sketch")
+        waitFor("what is changed there", 20_000) { host.ships.looksOf(host.projects.active!!).isNotEmpty() }
+        part("changes") {
+            press("workspace-changes")
+            wait("changes-list")
+            settle(14)
+            shot("repos-alone", 900)
+            see("change-src/draw.ts", "changes-list")
+            tap("change-src/draw.ts")
+            waitFor("its diff", 20_000) { (fleet.panel as? ReviewPage)?.detail != null }
+            shot("repos-alone-diff", 900)
+            leave()
+        }
+        part("files") {
+            open("sketch")
+            main { fleet.open(ProjectFilesPage(session)) }
+            wait("project-query")
+            node("project-query").performTextReplacement("draw")
+            shot("repos-alone-find", 1_500)
+            leave()
+            main { fleet.open(FileBrowser(host, session)) }
+            shot("repos-alone-files", 1_200)
+            leave()
+        }
+        part("column") {
+            open("sketch")
+            if (!exists("changes-list")) press("workspace-changes")
+            wait("changes-list")
+            // Only a wide window has it.
+            if (!exists("side-panel")) return@part leave()
+            tap("panel-files")
+            wait("context-repository-pages")
+            shot("repos-alone-column", 1_200)
+        }
+        part("work") {
+            val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == "sketch" } }
+            main { fleet.openProject(host, project) }
+            waitFor("where it can start", 30_000) { (fleet.panel as? NewWork)?.branches?.let { it.root == project.root && it.naming != null } == true }
+            wait("new-workspace-task")
+            shot("repos-alone-work", 700)
+        }
+    }
+
     /** New work with a branch in several, one more that joins, and what goes with a piece of work. */
     @Test fun work() {
         begin(workspaces = 5)

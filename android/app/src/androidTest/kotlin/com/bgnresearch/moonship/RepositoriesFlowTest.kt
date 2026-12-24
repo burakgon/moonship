@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -198,6 +199,42 @@ internal class RepositoriesFlowTest : Tour() {
         assertEquals(listOf("web" to branch, "server" to branch), work("Turn the pages")!!.repositories.map { it.name to it.branch })
         waitFor("its Terminal", 40_000) { fleet.panel == null && host.projects.active?.name == "Turn the pages" && host.selectedSession?.view?.inputEnabled == true }
         holds("[ -e ../server/src/next.py ] && [ ! -e ../docs ]", "STARTED")
+    }
+
+    /** A folder without Git that holds one repository: its Terminal stands above that one, its files are read there, and no page says its name. */
+    @Test fun theOnlyRepositoryOfAFolderNeedsNoName() {
+        begin(workspaces = 5)
+        open("sketch")
+        waitFor("what is changed there", 20_000) { host.ships.looksOf(host.projects.active!!).isNotEmpty() }
+        if (!exists("changes-list")) press("workspace-changes")
+        wait("changes-list")
+        see("change-src/draw.ts")
+        assertFalse(exists("changes-repository-pages"))
+        // Its diff, and from there the file.
+        tap("change-src/draw.ts")
+        waitFor("its diff", 20_000) { (fleet.panel as? ReviewPage)?.detail != null }
+        tap("open-project-file")
+        waitFor("the file", 20_000) { (fleet.panel as? ProjectFilesPage)?.editor?.path == "src/draw.ts" }
+        // It is found by its name with the folder it is in, and so is what lies beside that.
+        main { fleet.open(ProjectFilesPage(session)) }
+        wait("project-query")
+        node("project-query").performTextReplacement("draw")
+        waitFor("both", 20_000) { (fleet.panel as? ProjectFilesPage)?.hits?.paths.orEmpty().toSet() == setOf("pages/src/draw.ts", "drawing.md") }
+        assertTrue(ui.onAllNodesWithText(context.getString(R.string.doc_flat_note)).fetchSemanticsNodes().isEmpty())
+        hide()
+        main { fleet.reset() }
+        if (!exists("changes-list")) press("workspace-changes")
+        val one = context.resources.getQuantityString(R.plurals.changes_commit, 1, 1)
+        waitFor("“$one” on the button", 12_000) { exists("next-step") && says("next-step") == one }
+        // Words that only just came take no press.
+        settle(16)
+        tap("next-step")
+        wait("commit-field")
+        node("commit-field").performTextReplacement("Draw three more lines")
+        tap("commit-send")
+        waitFor("nothing left there", 40_000) { host.ships.looksOf(host.projects.active!!).values.singleOrNull()?.files == 0 }
+        main { fleet.reset() }
+        holds("[ \"$(git -C pages log -1 --format=%s)\" = 'Draw three more lines' ]", "COMMITTED")
     }
 
     /** A project gets its repositories in the window or on the command line, and the page may stand open meanwhile. */

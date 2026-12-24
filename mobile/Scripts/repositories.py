@@ -8,6 +8,7 @@ their pictures show.
          branch "next" to start from.
   acme   a folder without Git that holds eight of them: a merge waits in api, one has a long name, one a commit to push.
          Beside them lie a note, and a recording too large to go along with new work.
+  sketch a folder without Git that holds one alone, pages, with a change in it, and a drawing beside it.
   app    with engine inside it, old-site, whose folder is gone, and ideas, where nothing is committed yet.
   store  with stock beside it, whose hook refuses every commit.
 
@@ -261,6 +262,14 @@ write(acme / "infra", {"README.md": "# infra\n\nWhere it runs.\n"})
 commit(acme / "infra", "Say where it runs")
 projects("add", acme)
 shell(row(acme))
+
+# One that holds a single repository.
+sketch = code / "sketch"
+pages = made(sketch / "pages", {"README.md": "# pages\n", "src/draw.ts": lines("line", 8)})
+write(sketch, {"drawing.md": "What it should look like.\n"})
+write(pages, {"src/draw.ts": lines("line", 11)})
+projects("add", sketch)
+shell(row(sketch))
 
 # One inside another, and one that is gone.
 app = made(code / "app", {"README.md": "# app\n", "src/main.rs": "fn main() {}\n", ".gitignore": "engine/\n"})
