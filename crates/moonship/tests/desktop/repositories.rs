@@ -875,8 +875,14 @@ fn a_folder_of_repositories_shows_each_and_says_which_one_is_gone() {
     let [api, web] = ["acme/api", "acme/web"].map(|name| repository(&host, name));
     let acme = host.0.join("acme");
     std::fs::write(web.join("README.md"), "two\n").unwrap();
-    host.ok(&["projects", "add", acme.to_str().unwrap()]);
-    shell_in(&host, &acme);
+    let acme = acme.to_str().unwrap();
+    host.ok(&["projects", "add", acme]);
+    // One that was only found there goes by itself once it is gone. This one
+    // a person put in.
+    for change in ["remove", "add"] {
+        host.ok(&["projects", "repositories", acme, change, api.to_str().unwrap()]);
+    }
+    shell_in(&host, Path::new(acme));
     host.ok(&["focus", "1"]);
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
