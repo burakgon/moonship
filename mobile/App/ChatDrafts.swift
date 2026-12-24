@@ -242,14 +242,28 @@ extension ChatValue {
 
 /// What waits to be sent, at the conversation's end where it will stand once
 /// sent: each message in outline, what it waits for, Send Now where it can
-/// go before its turn, and in its menu Edit, Move Up, Move Down, Don’t Send.
-/// What was written without a connection waits here too, on this phone, until
-/// it goes.
+/// go before its turn, and in its menu Edit and Don’t Send. Held, one is moved
+/// among the others. What was written without a connection waits here too, on
+/// this phone, until it goes.
 struct ChatQueue: View {
     let feed: ChatFeed
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @State private var all = false
+    /// The message that is held, or glides to its place.
+    @State private var held: HeldMessage?
+    /// What waited as it was taken: that is shown until it stands again.
+    @State private var frozen = [ChatItem]()
+    /// The finger's height as it was taken.
+    @State private var start: CGFloat = 0
+    /// The order it was let go of in, until the chat tells one.
+    @State private var landed: [String]?
+    /// How tall each message is, and the line of the one being changed.
+    @State private var tall = [String: CGFloat]()
+
+    private static let gap: CGFloat = 14
+    private static let space = "chat-queue"
+    private static let changed = "changed"
 
     private var moves: Bool { feed.state?.can.contains("move") == true }
     /// One can go before its turn: into the turn at work, where the agent
@@ -264,12 +278,20 @@ struct ChatQueue: View {
         !feed.queued.isEmpty || feed.editing != nil || !feed.outbox.isEmpty
     }
 
-    var body: some View {
+    /// The messages in the order they are shown.
+    private var queued: [ChatItem] {
+        if held != nil { return frozen }
         let queued = feed.queued
-        let held = feed.state?.held
-        VStack(alignment: .trailing, spacing: 14) {
-            if let held, !queued.isEmpty { heldLine(held) }
-            if queued.count >= 2 && goes && held == nil {
+        guard let landed, Set(landed) == Set(queued.map(\.id)) else { return queued }
+        return landed.compactMap { id in queued.first { $0.id == id } }
+    }
+
+    var body: some View {
+        let queued = queued
+        let paused = feed.state?.held
+        VStack(alignment: .trailing, spacing: Self.gap) {
+            if let paused, !queued.isEmpty { heldLine(paused) }
+            if queued.count >= 2 && goes && paused == nil {
                 line {
                     Text("\(queued.count) waiting").foregroundStyle(Ink.secondary)
                     Button("Send All Now") {
@@ -283,7 +305,7 @@ struct ChatQueue: View {
             let shown = all ? queued : Array(queued.prefix(3))
             ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
                 if let editing = feed.editing, editing.moves, editing.place == at { beingChanged }
-                message(item, at: at, of: queued.count, held: held != nil || noTurn)
+                message(item, at: at, among: shown.map(\.id), of: queued.count, waits: paused != nil || noTurn)
             }
             if let editing = feed.editing, !editing.moves || editing.place >= shown.count { beingChanged }
             if queued.count > 3 {
@@ -307,6 +329,60 @@ struct ChatQueue: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+        .coordinateSpace(.named(Self.space))
+        .sensoryFeedback(trigger: held?.id) { _, id in
+            id != nil && Preferences.shared.haptics ? .impact(weight: .medium) : nil
+        }
+        .sensoryFeedback(trigger: held?.place) { was, now in
+            was != nil && now != nil && Preferences.shared.haptics ? .selection : nil
+        }
+        .onChange(of: feed.queued.map(\.id)) { landed = nil }
+    }
+
+    /// A message is taken hold of, goes along with the finger, and is let go of.
+    private func hold(_ step: HoldToMove.Step, _ y: CGFloat, _ id: String, among ids: [String]) {
+        switch step {
+        case .began:
+            guard held == nil else { return }
+            let line = feed.editing.map { editing in
+                HeldMessage.Line(place: editing.moves ? editing.place : ids.count, tall: tall[Self.changed] ?? 0)
+            }
+            (frozen, start) = (queued, y)
+            withAnimation(.snappy) {
+                held = HeldMessage(id, of: ids, tall: ids.map { tall[$0] ?? 0 }, gap: Self.gap, line: line)
+            }
+        case .moved:
+            guard var held, held.id == id else { return }
+            let place = held.place
+            held.move(by: y - start)
+            if held.place == place { self.held = held } else { withAnimation(.snappy) { self.held = held } }
+        case .ended, .cancelled:
+            guard held?.id == id else { return }
+            withAnimation(.snappy) {
+                held?.rest(home: step == .cancelled)
+            } completion: {
+                held = nil
+            }
+            if let held { put(held) }
+        }
+    }
+
+    /// The chat is asked once for the order it was let go of in. What came or
+    /// went meanwhile has its place there too.
+    private func put(_ held: HeldMessage) {
+        let now = feed.queued.map(\.id)
+        let order = held.order.filter(now.contains) + now.filter { !held.ids.contains($0) }
+        guard order != now, let place = order.firstIndex(of: held.id) else { return }
+        landed = order
+        Task {
+            // Taken, the chat tells the new order in a moment.
+            if await move(held.id, to: place).value { try? await Task.sleep(for: .seconds(3)) }
+            if landed == order { withAnimation(.snappy) { landed = nil } }
+        }
+    }
+
+    @discardableResult private func move(_ id: String, to place: Int) -> Task<Bool, Never> {
+        feed.ask(["do": "move", "id": id, "place": place])
     }
 
     /// A waiting message's words, its sender before them where the person
@@ -379,16 +455,28 @@ struct ChatQueue: View {
         }
         .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
         .padding(.leading, 24)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            tall[Self.changed] = $0
+        }
+        .offset(y: held?.way(of: nil) ?? 0)
     }
 
-    /// A message that waits: its words in outline; under them what it waits
-    /// for, Send Now, and its menu.
-    private func message(_ item: ChatItem, at: Int, of count: Int, held: Bool) -> some View {
+    /// A message that waits: its words in outline, by which it is held; under
+    /// them what it waits for, Send Now, and its menu.
+    private func message(_ item: ChatItem, at: Int, among ids: [String], of count: Int, waits: Bool) -> some View {
         let files = (item["files"]?.array ?? []).count
+        let lifted = held?.id == item.id
         return VStack(alignment: .trailing, spacing: 4) {
             outline(Self.words(Self.words(item), files: files))
+                .contentShape(.rect(cornerRadius: 18))
+                .gesture(
+                    HoldToMove(among: Self.space, moves: moves && ids.count > 1) { hold($0, $1, item.id, among: ids) }
+                )
+                .accessibilityActions { steps(item, at: at, of: count) }
             line {
-                Label(held ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(Ink.secondary)
+                Label(waits ? "Waits" : "Sent when the turn ends", systemImage: "clock").foregroundStyle(Ink.secondary)
                 HStack(spacing: 14) {
                     if goes {
                         Button("Send Now") { feed.ask(["do": "now", "id": item.id]) }
@@ -400,8 +488,22 @@ struct ChatQueue: View {
             }
             .font(.footnote).buttonStyle(.plain).frame(minHeight: 32)
         }
+        .background {
+            if lifted {
+                RoundedRectangle(cornerRadius: 24).fill(Color(rgb: theme.background)).padding(-6)
+                    .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
+            }
+        }
+        .scaleEffect(lifted ? 1.02 : 1, anchor: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 24)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            tall[item.id] = $0
+        }
+        .offset(y: held?.way(of: item.id) ?? 0)
+        .zIndex(lifted ? 1 : 0)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-queue-card-\(at)")
     }
@@ -410,18 +512,6 @@ struct ChatQueue: View {
         Menu {
             Button("Edit", systemImage: "pencil") { feed.change(item) }
                 .accessibilityIdentifier("chat-queue-edit-\(at)")
-            if moves && count > 1 {
-                if at > 0 {
-                    Button("Move Up", systemImage: "arrow.up.to.line") {
-                        feed.ask(["do": "move", "id": item.id, "place": at - 1])
-                    }
-                }
-                if at < count - 1 {
-                    Button("Move Down", systemImage: "arrow.down.to.line") {
-                        feed.ask(["do": "move", "id": item.id, "place": at + 1])
-                    }
-                }
-            }
             Button("Don’t Send", systemImage: "trash", role: .destructive) {
                 feed.ask(["do": "drop", "id": item.id])
             }
@@ -432,5 +522,15 @@ struct ChatQueue: View {
         .foregroundStyle(.secondary)
         .accessibilityLabel(Text("Waiting Message"))
         .accessibilityIdentifier("chat-queue-menu-\(at)")
+        .accessibilityActions { steps(item, at: at, of: count) }
+    }
+
+    /// A step up or down the queue, for VoiceOver: a finger takes the message
+    /// itself.
+    @ViewBuilder private func steps(_ item: ChatItem, at: Int, of count: Int) -> some View {
+        if moves {
+            if at > 0 { Button("Move Up") { move(item.id, to: at - 1) } }
+            if at < count - 1 { Button("Move Down") { move(item.id, to: at + 1) } }
+        }
     }
 }

@@ -143,7 +143,8 @@ asks, the card shows the whole command or change, and **Allow** works once
 you have seen its end. Write in the field and send photos and files with
 **+**. While the agent works, **Send Now** goes into its turn, and **Queue**
 beside it waits for the turn's end. An agent that reads nothing meanwhile has
-Queue alone. The last button stops it. The agent's mark in the field changes
+Queue alone. Hold one of several that wait and move it before another. The
+last button stops the agent. The agent's mark in the field changes
 the mode, the model and what it may do. What you write without a connection
 waits on the phone and is sent once. The computer, the desktop window and the
 phone show the same conversation, and the first answer counts.

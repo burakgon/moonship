@@ -8676,6 +8676,43 @@ final class Flows: XCTestCase {
         capture("Walk, brought back", fold: false)
     }
 
+    /// Messages that wait are moved among each other (MS_TEST_CHAT_PLAY=round):
+    /// held by its words one lifts, and the others make room for it.
+    func testAWaitingMessageIsMovedWithTheFinger() throws {
+        try needs(["MS_TEST_CHAT_PLAY": "round"])
+        try start(list: ProcessInfo.processInfo.environment["MS_TEST_SCENE"] != nil)
+        openPlayed("Waiting")
+        XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
+        let (first, second, third) = ("First the ring", "Then the rows", "Last the words")
+        for (at, words) in [first, second, third].enumerated() {
+            queue(words)
+            XCTAssertTrue(element("chat-queue-card-\(at)").waitForExistence(timeout: 10), app.debugDescription)
+        }
+        keyboardDown()
+        func waits(_ words: String...) {
+            func tops() -> [CGFloat] { words.map { app.staticTexts[$0].firstMatch.frame.minY } }
+            comes("\(words) wait at \(tops())") { tops() == tops().sorted() && Set(tops()).count == words.count }
+        }
+        func carry(_ words: String, to other: String, at part: CGFloat) {
+            let place = app.staticTexts[other].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: part))
+            app.staticTexts[words].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.8, thenDragTo: place, withVelocity: 260, thenHoldForDuration: 0.3)
+        }
+        waits(first, second, third)
+        carry(third, to: first, at: 0.2)
+        waits(third, first, second)
+        carry(first, to: second, at: 0.8)
+        waits(third, second, first)
+        capture("Messages moved", fold: false)
+        // Its menu has the rest, and no steps.
+        button("chat-queue-menu-0").tap()
+        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Move Up"].exists || app.buttons["Move Down"].exists, app.debugDescription)
+        menuButton("Don’t Send").tap()
+        XCTAssertTrue(app.staticTexts[third].firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+        waits(second, first)
+    }
+
     /// The pictures of the phones' 0.29 (MS_TEST_SCENE=list,
     /// MS_TEST_CHAT_PLAY=round, MS_TEST_STAND_INS=1): the list with its
     /// marks, its filters and its notifications; a chat at work, its panels, its queue, what
