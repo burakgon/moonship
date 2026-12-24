@@ -5704,7 +5704,7 @@ final class Flows: XCTestCase {
             throw XCTSkip("Use the stand-in Claude Code (MS_TEST_PROJECTS=1 MS_TEST_CHAT_AGENT=1).")
         }
         try startProjectFixture(turkish: turkish, large: large)
-        let grid = beginAnAgentThatCanSleep()
+        let grid = beginAnAgentThatCanSleep(slowly: true)
         putToSleep(turkish ? "Uykuya Al" : "Put to Sleep", picture: name + ", its row")
         XCTAssertTrue(element("sleep-line").waitForExistence(timeout: 20), app.debugDescription)
         capture(name + ", just now", fold: false)
@@ -5720,8 +5720,11 @@ final class Flows: XCTestCase {
         rowThatSays(turkish ? "Uykuda" : "Asleep").tap()
         if !note.waitForExistence(timeout: 5) { button("change-form").tap() }
         app.buttons[turkish ? "Uyandır" : "Wake"].firstMatch.tap()
+        let wakes = said(turkish ? "Claude Code uyandırılıyor" : "Waking Claude Code")
+        XCTAssertTrue(wakes.waitForExistence(timeout: 5), app.debugDescription)
         capture(name + ", waking", fold: false)
-        XCTAssertTrue(note.waitForNonExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(wakes.waitForNonExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(note.exists, app.debugDescription)
         button("change-form").tap()
         XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
         endTheAgent(turkish: turkish)
@@ -5732,13 +5735,19 @@ final class Flows: XCTestCase {
     func testAnAgentAsleepInTurkish() throws { try lookAtASleeper("Asleep in Turkish", turkish: true) }
 
     /// A Claude Code typed in a new Terminal, which has answered once. It
-    /// draws its own field from the start, as it does once it wakes.
-    private func beginAnAgentThatCanSleep() -> XCUIElement {
+    /// draws its own field from the start, as it does once it wakes: that
+    /// takes a few seconds where it is to be looked at meanwhile.
+    private func beginAnAgentThatCanSleep(slowly: Bool = false) -> XCUIElement {
         newTab("Terminal")
         let grid = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
         ).firstMatch
         button("keyboard").tap()
+        if slowly {
+            app.typeText(
+                "(cd ~/.local/bin; mv claude claude-now; printf '#!/bin/sh\\ncase \"$*\" in *--resume*) sleep 5;; esac\\n"
+                    + "exec \"$HOME/.local/bin/claude-now\" \"$@\"\\n' > claude; chmod +x claude)\n")
+        }
         app.typeText("touch ~/boxed; \"$HOME/.local/bin/claude\"\n")
         XCTAssertTrue(holds(grid, "for shortcuts"), grid.debugDescription)
         app.typeText("begun in a terminal\n")
@@ -5777,7 +5786,8 @@ final class Flows: XCTestCase {
         menuButton(close).tap()
         questionButton("confirm-close", close).tap()
         XCTAssertTrue(questionButton("confirm-close", close).waitForNonExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(computer("rm ~/boxed; echo found=plain", shows: "found=plain"))
+        let plain = "rm ~/boxed; cd ~/.local/bin; [ ! -e claude-now ] || mv -f claude-now claude; echo found=plain"
+        XCTAssertTrue(computer(plain, shows: "found=plain"))
     }
 
     /// Codex and Antigravity typed in a shell are chats from their first
