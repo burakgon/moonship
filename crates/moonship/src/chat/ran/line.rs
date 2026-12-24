@@ -6,7 +6,7 @@
 //! command nobody knows; so is a program this has never heard of. Both may
 //! have run tests, and are never said to have run none.
 
-use super::ends::Tool;
+use super::ends::{self, Tool};
 use crate::projects::actions::icon_of;
 use std::path::PathBuf;
 
@@ -1634,7 +1634,7 @@ pub fn apart(line: &str, end: &End, here: &mut String, folder: &str, named: &[(S
                     let tests = kind == Kind::Tests && its_kind == Kind::Tests;
                     part.mixed |= its == tool && its != Tool::Any || tests && (its == Tool::Any || tool == Tool::Any);
                 }
-                None => part.mixed |= other.prints && other.pipe != part.pipe,
+                None => part.mixed |= other.pipe != part.pipe && (other.prints || ends::echoes(&other.words, tool, part.sight)),
             }
         }
     }

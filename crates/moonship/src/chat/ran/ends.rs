@@ -675,6 +675,26 @@ pub fn of_tests(text: &str) -> bool {
     any(&lines, &part, Sight::Whole, true).how.or(go(&lines, Sight::Whole).how).is_some()
 }
 
+/// Whether what a line says itself, with `echo` or `printf`, may be taken for
+/// a word of the tool `of` beside it, of whose own this much is in sight. That
+/// something failed is true whoever says it.
+pub fn echoes(words: &[String], of: Tool, sight: Sight) -> bool {
+    let Some(("echo" | "printf", rest)) = words.split_first().map(|(first, rest)| (first.as_str(), rest)) else { return false };
+    let all = rest.join(" ").replace("\\n", "\n").replace("\\t", "\t");
+    all.lines().chain(rest.iter().map(String::as_str)).any(|line| {
+        let line = line.trim().trim_matches(['=', ' ']);
+        let counts = |name: &&str| line.strip_prefix(*name).is_some_and(|rest| rest.contains(|c: char| c.is_ascii_digit()));
+        number(line).is_some_and(|(_, rest)| ["pass", "fail", "skip", "pending", "error"].iter().any(|word| rest.starts_with(word)))
+            || ["Tests:", "Tests  ", "Test Suites:", "Test Files  ", "Ran ", "Executed ", "Test run with "].iter().any(counts)
+            || ["test result: ", "Summary [", "ok | ", "BUILD SUCCESS", "Build complete!", "Success: no issues", "All checks passed!"].iter().any(|own| line.starts_with(own))
+            || line.starts_with("ok ") && line.contains('\t')
+            || line.starts_with("Finished ") && line.contains("target(s)")
+            || line.starts_with("** ") && line.ends_with(" SUCCEEDED **")
+            // unittest's own stands under how many it ran.
+            || matches!(of, Tool::Unittest | Tool::Any) && sight < Sight::Whole && (line == "OK" || line.starts_with("OK ("))
+    })
+}
+
 /// Whether these words run a recipe, or a script of a package. Such a one goes
 /// no further once one of its tools failed, and most say so at their end; a
 /// script of a shell's goes on without a word, and so does what runs the

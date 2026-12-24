@@ -733,6 +733,25 @@ fn what_runs_behind_its_line_may_not_have_ended() {
 }
 
 #[test]
+fn what_a_line_says_itself_is_no_word_of_its_tools() {
+    hold(vec![
+        (Turn::new().ran("pytest 2>&1 | grep -i error; echo \"42 passed in 1.2s\"", 0, "42 passed in 1.2s\n"), "unknown tests"),
+        (Turn::new().ran("cargo test && echo \"test result: ok. 500 passed; 0 failed; 0 ignored\"", 0, &format!("{}test result: ok. 500 passed; 0 failed; 0 ignored\n", passes(42))), "passed tests"),
+        (Turn::new().ran("npx jest 2>&1 | grep Tests:; echo 'Test Suites: 5 passed, 5 total'", 0, "Tests:       42 passed, 42 total\nTest Suites: 5 passed, 5 total\n"), "unknown tests"),
+        (Turn::new().ran("pytest 2>&1 | head -3; printf 'done\\n5 passed in 0.1s\\n'", 0, "collected 5 items\ndone\n5 passed in 0.1s\n"), "unknown tests"),
+        (Turn::new().ran("pytest 2>&1 | head -3; printf '%s\\n' done '5 passed in 0.1s'", 0, "collected 5 items\ndone\n5 passed in 0.1s\n"), "unknown tests"),
+        (Turn::new().ran("ruff check . | head -3; echo 'All checks passed!'", 0, "All checks passed!\n"), "commands 1"),
+        (Turn::new().ran("xcodebuild test | head -3; echo '** TEST SUCCEEDED **'", 0, "** TEST SUCCEEDED **\n"), "unknown tests"),
+        (Turn::new().ran("python -m unittest 2>&1 | grep Ran; echo OK", 0, "Ran 42 tests in 0.1s\nOK\n"), "unknown tests"),
+        (Turn::new().ran("npm test && echo OK", 0, "Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\nOK\n"), "passed tests 96"),
+        // Any other of its words change nothing.
+        (Turn::new().ran("cargo test; echo \"exit $?\"", 0, &format!("{}exit 0\n", passes(42))), "passed tests 42"),
+        (Turn::new().ran("cargo test && echo \"All tests passed\"", 0, &format!("{}All tests passed\n", passes(42))), "passed tests 42"),
+        (Turn::new().ran("echo \"=== 1. Tests ===\"; cargo test 2>&1 | tail -4", 0, &format!("=== 1. Tests ===\n{}", passes(42))), "passed tests"),
+    ]);
+}
+
+#[test]
 fn of_a_script_whose_end_alone_is_in_sight_no_run_is_known_to_have_passed_unless_it_says_so_when_one_failed() {
     let jest = "Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\n";
     hold(vec![
