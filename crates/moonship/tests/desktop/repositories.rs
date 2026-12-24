@@ -8,6 +8,11 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 const RETURN: &str = "key down 24 100000 0d 0d 0d";
+const ESCAPE: &str = "key down 35 0 1b 1b 1b";
+
+/// A hook that ends as the test says so (`Both::go_on`), and tells that it
+/// has begun (`Both::holds`).
+const HOLDS: &str = "#!/bin/sh\n: > \"$HOME/holds\"\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n";
 
 /// `web`, with a shell in it, and `server` beside it in one project: each on
 /// a branch of its own, with a server in a folder.
@@ -77,6 +82,66 @@ impl Both {
     /// The last commit of each, by its first line.
     fn last(&self) -> [String; 2] {
         [&self.web, &self.server].map(|folder| git_in(folder, &self.host.0, &["log", "-1", "--format=%s"]))
+    }
+
+    /// All that `changed` leaves is staged in both, and `web` is chosen.
+    fn with_all_staged(prepare: impl FnOnce(&Client, &Path, &Path)) -> Self {
+        let mut both = Self::with(|host, web, server| {
+            changed(host, web, server);
+            prepare(host, web, server);
+        });
+        both.app.click("ship-box 0");
+        both.app.click("ship-box 1.0");
+        both.says("next Commit 1 File in server");
+        both.app.click("ship-box 1");
+        both.says("next Commit 2 Files in server");
+        both.app.click("ship-repository 0");
+        both.says("next Commit 1 File in web");
+        both
+    }
+
+    /// Chooses a row of the menu under the button, once that takes a press.
+    #[track_caller]
+    fn choose(&mut self, row: &str) {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.app.menu_from("ship more");
+        self.app.choose(row);
+    }
+
+    /// Allows the chosen one its own hooks.
+    #[track_caller]
+    fn allow(&mut self, name: &str) {
+        see(&mut self.app, "\nship allow ");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        self.app.click("ship allow");
+        see(&mut self.app, "\nship question ");
+        self.app.click("ship confirm");
+        self.says(&format!("programs-allowed Allowed for {name}."));
+    }
+
+    /// The commit has come to its hook, which holds it there.
+    #[track_caller]
+    fn holds(&self) {
+        until(|| self.host.0.join("holds").exists());
+    }
+
+    /// What waits for the test goes on.
+    fn go_on(&self) {
+        std::fs::write(self.host.0.join("go-on"), "").unwrap();
+    }
+
+    /// Where a file stands in the list, as in "1", or "0.1" for one of the
+    /// repository that is not chosen.
+    #[track_caller]
+    fn file(&mut self, name: &str) -> String {
+        let panel = panel_of(&mut self.app);
+        let line = panel.iter().find(|line| line.starts_with("file ") && line.split(' ').any(|word| word == name)).unwrap_or_else(|| panic!("no {name} in {panel:#?}"));
+        line.split(' ').nth(1).unwrap().to_owned()
+    }
+
+    /// What is written for a commit in the chosen one.
+    fn message(&mut self) -> String {
+        panel_of(&mut self.app).into_iter().find(|line| line.starts_with("message ")).unwrap_or_default()
     }
 }
 
@@ -414,7 +479,7 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     both.app.choose("Commit 3 Files in web and server");
     // The first went; the second says why not, and has the words to go on
     // with.
-    both.says("said Committed in web.");
+    both.says("said Committed in web. server was not committed.");
     until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("reason server: ") && line.contains("no tabs in here")));
     assert_eq!(both.last(), ["Two of a kind", "Start"]);
     both.says("next Commit 2 Files in server");
@@ -474,6 +539,79 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}' "$
     assert!(!panel.iter().any(|line| line.starts_with("said ")), "{panel:#?}");
 }
 
+/// Files are ticked also in the one that commits just then, for the commit
+/// after it: the step goes on in the other all the same.
+#[test]
+fn a_file_ticked_where_a_commit_in_both_is_at_it_stops_nothing() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        std::fs::write(web.join("later.txt"), "of the next one\n").unwrap();
+        install_in(host, "web/.git/hooks/pre-commit", HOLDS);
+    });
+    both.allow("web");
+    both.app.click("ship-box 1.0");
+    both.says("next Commit 1 File in server");
+    let now = both.file("README.md");
+    both.app.click(&format!("ship-box {now}"));
+    both.says("next Commit 1 File in web");
+    both.write_message("In both");
+    both.choose("Commit 2 Files in web and server");
+    both.says("busy Committing…");
+    both.holds();
+    let later = both.file("later.txt");
+    // It waits for the commit, and is taken once that has gone.
+    both.app.click(&format!("ship-box {later}"));
+    both.go_on();
+    until(|| both.last() == ["In both", "In both"]);
+    both.says("said Committed in web and server.");
+    both.app.click("ship-repository 0");
+    both.says("next Commit 1 File in web");
+    assert_eq!(git_in(&both.web, &both.host.0, &["show", "--format=", "--name-only", "HEAD"]), "README.md");
+    assert_eq!(git_in(&both.web, &both.host.0, &["diff", "--cached", "--name-only"]), "later.txt");
+}
+
+/// One that has nothing staged any more as its turn comes is passed by. That
+/// is said, and the words written for both are in its field.
+#[test]
+fn a_commit_in_both_says_which_it_passed_by_and_why() {
+    let mut both = Both::with_all_staged(|host, _, _| {
+        install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\ngit -C ../server reset -q\n");
+    });
+    both.allow("web");
+    both.write_message("In both");
+    both.choose("Commit 3 Files in web and server");
+    both.says("said Committed in web. server was not committed: nothing is staged there any more.");
+    // It is what is left to do, so it is chosen.
+    both.says("next Commit in server off");
+    assert_eq!(both.last(), ["In both", "Start"]);
+    assert!(both.message().contains("In both"), "{}", both.message());
+}
+
+/// A push in both that asks before it goes in the second says over its
+/// question what was pushed, and no more once that is answered.
+#[test]
+fn a_push_in_both_says_what_went_before_it_asks_in_the_other() {
+    let mut both = Both::with(|host, web, server| {
+        for folder in [web, server] {
+            std::fs::write(folder.join("README.md"), "two\n").unwrap();
+            git_in(folder, &host.0, &["commit", "-qam", "Say two"]);
+        }
+        install_in(host, "server/.git/hooks/pre-push", "#!/bin/sh\nexit 0\n");
+    });
+    both.app.click("ship-repository 1");
+    see(&mut both.app, "\nship allow ");
+    both.allow("server");
+    both.says("repository 1 server, chosen, 1 commit to push");
+    both.choose("Push web and server");
+    both.says("said Pushed web. server was not pushed.");
+    both.says("hooks Pushing server to origin/topic runs its hooks.");
+    let pushed = |both: &Both, name: &str| git_in(&both.host.0, &both.host.0, &["-C", &format!("{name}.git"), "branch", "--list", "topic"]);
+    assert_eq!([pushed(&both, "web"), pushed(&both, "server")], ["topic", ""]);
+    both.app.click("ship push");
+    until(|| pushed(&both, "server") == "topic");
+    until(|| !panel_of(&mut both.app).iter().any(|line| line.starts_with("said ") || line.starts_with("hooks ")));
+}
+
 /// While one commits a person goes on in the other: its files are ticked,
 /// and as the commit has gone they stay where they are, also back in the
 /// first one.
@@ -481,7 +619,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}' "$
 fn files_are_ticked_in_the_other_while_one_commits() {
     let mut both = Both::with(|host, web, server| {
         changed(host, web, server);
-        install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n");
+        install_in(host, "web/.git/hooks/pre-commit", HOLDS);
     });
     see(&mut both.app, "\nship allow ");
     both.app.click("ship-box 0");
@@ -496,7 +634,7 @@ fn files_are_ticked_in_the_other_while_one_commits() {
     both.app.click("ship-box 1.1");
     both.says("next Commit 1 File in server");
     both.says("repository 0 web, 1 file, 1 added, 1 removed | open | Committing…");
-    std::fs::write(both.host.0.join("go-on"), "").unwrap();
+    both.go_on();
     both.says("said Committed in web.");
     both.says("repository 0 web, No changes, 1 commit to push");
     both.says("next Commit 1 File in server");
@@ -1466,7 +1604,7 @@ fn a_commit_in_both_goes_on_as_its_window_closes() {
         changed(host, web, server);
         git_in(web, &host.0, &["add", "-A"]);
         git_in(server, &host.0, &["add", "-A"]);
-        install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n");
+        install_in(host, "web/.git/hooks/pre-commit", HOLDS);
         terminal_in(host, "Atlas", "Notes");
     });
     see(&mut both.app, "\nship allow ");
@@ -1484,7 +1622,7 @@ fn a_commit_in_both_goes_on_as_its_window_closes() {
     both.says("busy Committing…");
     both.app.window = main;
     along::give_back(&mut both.app, own, |app| app.back_to("local.web"));
-    std::fs::write(both.host.0.join("go-on"), "").unwrap();
+    both.go_on();
     both.says("said Committed in web and server.");
     assert_eq!(both.last(), ["Say two", "Say two"]);
 }

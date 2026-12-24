@@ -8,6 +8,7 @@ use super::clock::{Clock, Sight};
 use super::scene::{Rows, Scene};
 use super::state::{Checks, Operation, Standing, State, count, files_titled, flag};
 use super::*;
+use crate::app::page;
 use crate::app::projects::{GONE, Repository, array, read, text};
 use crate::app::pull_marks::Mark as PullMark;
 use crate::json::Value;
@@ -303,14 +304,17 @@ pub struct All {
 }
 
 /// A commit or a push in several repositories, one after the other, until
-/// one of them refuses.
+/// one of them refuses. What it says at its end names each of them.
 #[derive(Debug)]
 struct Round {
     push: bool,
-    /// Those still to come, the one that is at it first.
-    left: VecDeque<String>,
+    /// Those still to come, each by its id and its name, the one that is at
+    /// it first.
+    left: VecDeque<(String, String)>,
     /// The names of those that went.
     went: Vec<String>,
+    /// Those it passed by, and why.
+    passed: Vec<(String, String)>,
     /// The message of each that has no words of its own.
     message: String,
     turn: Turn,
@@ -324,7 +328,125 @@ enum Turn {
     Reads(u64),
     /// The agent writes its message.
     Writes,
+    /// Its commit or its push is on its way (`Work::ended`).
     Runs,
+}
+
+/// What a look at the one that is at it came to.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// It is at it, and whether there is something else to show of that.
+    Waits(bool),
+    Went,
+    /// It has nothing to do with it any more, and why.
+    Passes(String),
+    /// Neither it goes nor one after it. Why, where that does not stand in
+    /// red at it.
+    Stops(Option<String>),
+    /// The same, and nobody knows whether this one went: that stands there.
+    Lost,
+}
+
+impl Round {
+    /// Goes on in the one that is at it.
+    fn look(&mut self, view: View, work: &mut Work, name: &str, now: Instant) -> Next {
+        // The end of its own step alone counts: files are ticked meanwhile,
+        // and looks taken, which end as well.
+        if self.turn == Turn::Runs {
+            return match work.ended.take() {
+                Some(Ended::Went) => {
+                    work.leaves_none = None;
+                    Next::Went
+                }
+                Some(Ended::Unknown) => Next::Lost,
+                None if work.job.as_ref().is_some_and(|job| job.round) => Next::Waits(false),
+                _ => Next::Stops(None),
+            };
+        }
+        if let Some(away) = work.away() {
+            return Next::Stops(Some(away));
+        }
+        // What was pressed there before is done first.
+        if work.doing().is_some() || work.looking(Look::Here) {
+            return Next::Waits(false);
+        }
+        match self.turn {
+            Turn::Writes if std::mem::take(&mut work.commit_go) => {
+                let _ = work.commit(view, false, false);
+                self.follows(work)
+            }
+            // Stopped, or it could not be written: its field says so.
+            Turn::Writes if !work.commit_written => Next::Stops(None),
+            Turn::Writes => Next::Waits(false),
+            Turn::Reads(looks) if work.unread.is_some() || work.looks != looks => self.begin(view, work, name),
+            // A tick can have taken the place of its read.
+            _ => {
+                self.turn = Turn::Reads(work.looks);
+                (work.unread, work.ended) = (None, None);
+                work.read(view, Look::Here, now);
+                Next::Waits(false)
+            }
+        }
+    }
+
+    /// Begins its commit or its push, by what was read of it just now.
+    fn begin(&mut self, view: View, work: &mut Work, name: &str) -> Next {
+        let Some(state) = work.state.as_ref().filter(|_| work.unread.is_none()) else { return Next::Stops(None) };
+        let why = match &state.paused {
+            Some(paused) => Some(format!("a {} waits there", paused.operation.word())),
+            None if self.push => (state.ahead == 0).then(|| "nothing is left to push there".to_owned()),
+            None => (state.staged() == 0).then(|| "nothing is staged there any more".to_owned()),
+        };
+        let (changed, waits) = (!state.files.is_empty(), state.programs.is_some());
+        if let Some(why) = why {
+            // Where nothing changed there is nothing for the words either.
+            if changed {
+                work.give_words(&self.message);
+            }
+            return Next::Passes(why);
+        }
+        if self.push {
+            work.plan = None;
+            work.run(view, Some(Doing::Push), |connection, id| push(connection, id, None));
+            return self.follows(work);
+        }
+        if waits {
+            // The notice over its changes has Allow.
+            let who = if self.left.len() == 1 { "it" } else { name };
+            return Next::Stops(Some(format!("{who} waits for your Allow")));
+        }
+        work.give_words(&self.message);
+        if work.commit(view, false, false) {
+            self.turn = Turn::Writes;
+            return Next::Waits(true);
+        }
+        self.follows(work)
+    }
+
+    /// The step that was begun just now is this one's, by whose end it goes on.
+    fn follows(&mut self, work: &mut Work) -> Next {
+        self.turn = Turn::Runs;
+        match work.job.as_mut().filter(|job| job.what.is_some()) {
+            Some(job) => {
+                job.round = true;
+                Next::Waits(true)
+            }
+            None => Next::Stops(None),
+        }
+    }
+
+    /// What is said at its end: where it went, and where it did not.
+    fn says(&self, why: Option<&str>, lost: bool) -> String {
+        let did = if self.push { "pushed" } else { "committed" };
+        let not = |names: &[String], why: Option<&str>| {
+            let was = if names.len() == 1 { "was" } else { "were" };
+            format!("{} {was} not {did}{}.", page::names(names), why.map(|why| format!(": {why}")).unwrap_or_default())
+        };
+        let left: Vec<String> = self.left.iter().skip(usize::from(lost)).map(|(_, name)| name.clone()).collect();
+        let went = (!self.went.is_empty()).then(|| done(self.push, &together(&self.went, "repositories")));
+        let passed = self.passed.iter().map(|(name, why)| not(std::slice::from_ref(name), Some(why)));
+        went.into_iter().chain(passed).chain((!left.is_empty()).then(|| not(&left, why))).collect::<Vec<_>>().join(" ")
+    }
 }
 
 /// "web and server", and from three on only how many.
@@ -427,7 +549,7 @@ impl Several {
         }
     }
 
-    fn is(&self, connection: &Connection, row: &str) -> bool {
+    pub(super) fn is(&self, connection: &Connection, row: &str) -> bool {
         self.row == row && self.connection.same(connection)
     }
 
@@ -645,7 +767,7 @@ impl Several {
     /// Which of them is at it in a step for several.
     pub(super) fn at_it(&self) -> Option<(bool, &str)> {
         let round = self.round.as_ref()?;
-        Some((round.push, round.left.front()?))
+        Some((round.push, &round.left.front()?.0))
     }
 }
 
@@ -823,7 +945,7 @@ impl Shipping {
             let id = several.ones[at].of.id.clone();
             let page = front.shown.as_ref() == Some(&id);
             let next = several.next.as_ref().is_some_and(|(next, _)| *next == id);
-            let takes_part = several.round.as_ref().is_some_and(|round| round.left.contains(&id));
+            let takes_part = several.round.as_ref().is_some_and(|round| round.left.iter().any(|(left, _)| *left == id));
             let open = front.panel && several.opened(at);
             if id == chosen || !several.ones[at].there() || !(page || next || takes_part || open) {
                 continue;
@@ -988,21 +1110,20 @@ impl Shipping {
     /// Begins a step in several repositories. The message in sight goes to
     /// each that has no words of its own.
     pub fn begin_all(&mut self, view: View, all: All) {
-        if !self.takes_press() || self.work().is_none_or(|work| work.offline() || work.doing().is_some()) {
-            return;
-        }
-        let form = self.work().and_then(|work| work.form.as_ref()).filter(|form| !form.amend);
+        view.request_frame();
+        let Some(several) = self.several().filter(|several| several.round.is_none() && !several.lost) else { return };
+        let left: VecDeque<(String, String)> = all.ids.iter().map(|id| (id.clone(), several.name(id))).collect();
+        self.forget_said();
+        let form = self.work().and_then(|work| work.form.as_ref()).filter(|form| !form.amend && !all.push);
         let message = form.map(|form| form.text.field.value.trim().to_owned()).unwrap_or_default();
         for id in &all.ids {
             if let Some(work) = self.work_of_mut(id) {
                 (work.trouble, work.refused, work.notice, work.undo) = (None, None, None, None);
             }
         }
-        if let Some(several) = self.several_mut().filter(|several| several.round.is_none()) {
-            several.said = None;
-            several.round = Some(Round { push: all.push, left: all.ids.into(), went: Vec::new(), message, turn: Turn::Begins });
+        if let Some(several) = self.several_mut() {
+            several.round = Some(Round { push: all.push, left, went: Vec::new(), passed: Vec::new(), message, turn: Turn::Begins });
         }
-        view.request_frame();
         view.waker().wake();
     }
 
@@ -1010,7 +1131,7 @@ impl Shipping {
     /// its computer and id. The window has it write, and hands them over.
     pub fn wants_words(&self) -> Option<(Connection, String)> {
         self.several.iter().find_map(|several| {
-            let id = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?.left.front()?;
+            let (id, _) = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?.left.front()?;
             let work = self.works.iter().find(|work| work.id == *id && several.is(&work.connection, &work.row)).filter(|work| work.commit_written)?;
             Some((work.connection.clone(), work.id.clone()))
         })
@@ -1036,90 +1157,39 @@ impl Shipping {
     /// there is something else to show of it.
     fn go_round(&mut self, view: View, at: usize, mut round: Round, now: Instant) -> bool {
         let front = self.work().is_some_and(|work| self.several[at].is(&work.connection, &work.row));
-        let stopped = loop {
-            let Some(id) = round.left.front().cloned() else { break None };
-            let several = &mut self.several[at];
-            let Some(work) = self.works.iter_mut().find(|work| work.id == id && several.is(&work.connection, &work.row)) else {
-                // It is made with the next look, as it takes part.
-                if front && several.place(&id).is_some() {
-                    several.round = Some(round);
-                    return false;
-                }
-                round.left.pop_front();
-                continue;
-            };
-            if work.offline() {
-                break Some(id);
-            }
-            match round.turn {
-                Turn::Begins => {
-                    if work.doing().is_none() && !work.looking(Look::Here) {
-                        round.turn = Turn::Reads(work.looks);
-                        (work.unread, work.went) = (None, false);
-                        work.read(view, Look::Here, now);
-                    }
-                    several.round = Some(round);
-                    return false;
-                }
-                Turn::Reads(looks) => {
-                    if work.looking(Look::Here) || work.looks == looks && work.unread.is_none() {
-                        several.round = Some(round);
-                        return false;
-                    }
-                    let Some(state) = work.state.as_ref().filter(|_| work.unread.is_none()) else { break Some(id) };
-                    if state.paused.is_some() || if round.push { state.ahead == 0 } else { state.staged() == 0 } {
-                        (round.turn, _) = (Turn::Begins, round.left.pop_front());
-                        continue;
-                    }
-                    if round.push {
-                        work.plan = None;
-                        work.run(view, Some(Doing::Push), |connection, id| push(connection, id, None));
-                    } else if state.programs.is_some() {
-                        // The banner over its changes says it, with Allow.
-                        break Some(id);
-                    } else {
-                        if let Some(form) = work.form.as_mut().filter(|form| form.words().is_none() && !round.message.is_empty()) {
-                            form.text = Editor::commit(round.message.clone());
-                            form.edited();
-                        }
-                        if work.commit(view, false, false) {
-                            round.turn = Turn::Writes;
-                            several.round = Some(round);
-                            return front;
-                        }
-                    }
-                    round.turn = Turn::Runs;
-                    several.round = Some(round);
-                    return front;
-                }
-                Turn::Writes if work.doing().is_some() => round.turn = Turn::Runs,
-                Turn::Writes => {
-                    if std::mem::take(&mut work.commit_go) {
-                        let _ = work.commit(view, false, false);
-                        round.turn = Turn::Runs;
-                    } else if !work.commit_written {
-                        break Some(id);
-                    }
-                    several.round = Some(round);
-                    return false;
-                }
-                Turn::Runs => {
-                    if work.doing().is_some() {
-                        several.round = Some(round);
-                        return false;
-                    }
-                    if !std::mem::take(&mut work.went) {
-                        break Some(id);
-                    }
-                    work.leaves_none = None;
-                    round.left.pop_front();
-                    round.turn = Turn::Begins;
-                    round.went.push(several.name(&id));
-                }
-            }
-        };
-        let said = (!round.went.is_empty()).then(|| done(round.push, &together(&round.went, "repositories")));
         let several = &mut self.several[at];
+        let mut lost = false;
+        let stopped = loop {
+            let Some((id, name)) = round.left.front().cloned() else { break None };
+            let next = match self.works.iter_mut().find(|work| work.id == id && several.is(&work.connection, &work.row)) {
+                Some(work) => round.look(view, work, &name, now),
+                // It is made with the next look at its row, as it takes part.
+                None if several.place(&id).is_some() => Next::Waits(false),
+                None => Next::Passes("it is not in the project any more".into()),
+            };
+            match next {
+                Next::Waits(shows) => {
+                    several.round = Some(round);
+                    return front && shows;
+                }
+                Next::Went => round.went.push(name),
+                Next::Passes(why) => round.passed.push((name, why)),
+                Next::Stops(why) => break Some((id, why)),
+                Next::Lost => {
+                    lost = true;
+                    break Some((id, None));
+                }
+            }
+            round.left.pop_front();
+            round.turn = Turn::Begins;
+        };
+        // The words for all are in the field of each that did not take them.
+        for (id, _) in &round.left {
+            if let Some(work) = self.works.iter_mut().find(|work| work.id == *id && several.is(&work.connection, &work.row)) {
+                work.give_words(&round.message);
+            }
+        }
+        let said = round.says(stopped.as_ref().and_then(|(_, why)| why.as_deref()), lost);
         // What the last of them left is known here already.
         several.learn_from(&self.works);
         let next = stopped.is_none().then(|| {
@@ -1130,8 +1200,8 @@ impl Shipping {
         match (stopped, next.flatten()) {
             // The one that refused is chosen, with what it said and its
             // message as it was.
-            (Some(id), _) if front => self.turn_to(&id, now),
-            (Some(id), _) => several.turn(&id),
+            (Some((id, _)), _) if front => self.turn_to(&id, now),
+            (Some((id, _)), _) => several.turn(&id),
             (None, Some(next)) if front => self.show_next(&next, now),
             (None, Some(next)) => {
                 several.turn(&next);
@@ -1139,7 +1209,7 @@ impl Shipping {
             }
             (None, None) => {}
         }
-        (self.several[at].said, self.several[at].tells) = (said, !front);
+        (self.several[at].said, self.several[at].tells) = (Some(said).filter(|said| !said.is_empty()), !front);
         front
     }
 

@@ -562,3 +562,80 @@ fn what_was_typed_for_one_is_its_own() {
     panel.turn_to(WEB, Instant::now());
     assert_eq!(typed(&panel), "Half a thought");
 }
+
+/// A step for several that is at the first of these.
+fn round(push: bool, left: &[(&str, &str)], turn: Turn) -> Round {
+    let left = left.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
+    Round { push, left, went: Vec::new(), passed: Vec::new(), message: String::new(), turn }
+}
+
+/// What one says at its end is where it went, which it passed by and why, and
+/// where it did not go. Of one whose answer was lost nobody knows.
+#[test]
+fn a_step_for_several_says_at_its_end_what_was_done_and_what_was_not() {
+    let says = |push: bool, went: &[&str], passed: &[(&str, &str)], left: &[(&str, &str)], why: Option<&str>, lost: bool| {
+        let mut round = round(push, left, Turn::Runs);
+        round.went = went.iter().map(|name| (*name).to_owned()).collect();
+        round.passed = passed.iter().map(|(name, why)| ((*name).to_owned(), (*why).to_owned())).collect();
+        round.says(why, lost)
+    };
+    let (server, docs) = (("2", "server"), ("3", "docs"));
+    assert_eq!(says(false, &["web", "server"], &[], &[], None, false), "Committed in web and server.");
+    assert_eq!(says(true, &["web", "server", "docs"], &[], &[], None, false), "Pushed 3 repositories.");
+    assert_eq!(says(false, &["web"], &[], &[server], None, false), "Committed in web. server was not committed.");
+    assert_eq!(says(true, &["web"], &[], &[server, docs], None, false), "Pushed web. server and docs were not pushed.");
+    assert_eq!(says(false, &[], &[], &[server, docs], Some("server waits for your Allow"), false), "server and docs were not committed: server waits for your Allow.");
+    let gone = "nothing is staged there any more";
+    assert_eq!(says(false, &["web", "docs"], &[("server", gone)], &[], None, false), "Committed in web and docs. server was not committed: nothing is staged there any more.");
+    assert_eq!(says(false, &[], &[("web", gone)], &[server], None, false), "web was not committed: nothing is staged there any more. server was not committed.");
+    // What stands in red at it says of the lost one that it is to be looked at.
+    assert_eq!(says(false, &["web"], &[], &[server, docs], None, true), "Committed in web. docs was not committed.");
+    assert_eq!(says(false, &[], &[], &[server], None, true), "");
+}
+
+/// Other steps end as well where a commit of several is at it, as a tick that
+/// was pressed meanwhile: the end of its own alone says how that went.
+#[test]
+fn a_step_for_several_goes_by_the_end_of_its_own_step() {
+    let files = three();
+    let mut work = whole("row", WEB, &web(&files));
+    let mut ends = |of_the_round: bool, what: Doing, done: Done| {
+        let (tx, answer) = mpsc::channel();
+        work.job = Some(Job { what: Some(what), answer, round: of_the_round });
+        tx.send(done).unwrap_or_else(|_| panic!("nobody listens"));
+        assert!(work.poll(Instant::now()));
+        work.ended
+    };
+    assert_eq!(ends(false, Doing::Stage, Done::Staged(None)), None);
+    assert_eq!(ends(true, Doing::Commit, Done::Made(None)), Some(Ended::Went));
+    // The tick that waited for the commit ends before anybody asked.
+    assert_eq!(ends(false, Doing::Stage, Done::Staged(None)), Some(Ended::Went));
+    assert_eq!(ends(false, Doing::Paging, Done::Failed("Refresh and try again.".into())), Some(Ended::Went));
+    assert_eq!(ends(true, Doing::Commit, Done::Refused("The hook refused it.".into(), "no tabs in here".into())), Some(Ended::Stopped));
+    assert_eq!(ends(true, Doing::Commit, Done::Failed("The commit could not be signed.".into())), Some(Ended::Stopped));
+    for lost in [LOST, crate::projects::CHECK] {
+        assert_eq!(ends(true, Doing::Push, Done::Failed(lost.into())), Some(Ended::Unknown));
+    }
+}
+
+/// The words for all go where there are none of its own, and wait under an
+/// amend, whose own are of the last commit.
+#[test]
+fn the_words_for_all_are_given_to_each_that_has_none_of_its_own() {
+    let files = three();
+    let given = |own: &str, amends: bool| {
+        let mut work = whole("row", WEB, &web(&files));
+        let mut form = if amends { Form::amending("0123456789".into()) } else { Form::open(None) };
+        if !own.is_empty() {
+            form.text = Editor::commit(own.into());
+            form.edited();
+        }
+        work.form = Some(form);
+        work.give_words("");
+        work.give_words("In both");
+        [work.form.map(|form| form.text), work.draft].map(|text| text.map(|text| text.field.value).unwrap_or_default())
+    };
+    assert_eq!(given("", false), ["In both", ""]);
+    assert_eq!(given("Of its own", false), ["Of its own", ""]);
+    assert_eq!(given("Of the last one", true), ["Of the last one", "In both"]);
+}

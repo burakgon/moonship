@@ -213,6 +213,19 @@ const FETCH_MOST: u64 = 180;
 struct Job {
     what: Option<Doing>,
     answer: mpsc::Receiver<Done>,
+    /// A commit or a push in several repositories began it, and goes on by
+    /// how it ends.
+    round: bool,
+}
+
+/// How a step ended that one in several repositories began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    Went,
+    /// It was refused, or waits for a yes.
+    Stopped,
+    /// Its answer was lost: it may have gone.
+    Unknown,
 }
 
 struct Work {
@@ -319,8 +332,9 @@ struct Work {
     /// then those branches, for the window's menu.
     picking: Option<(String, String)>,
     onto: Option<(String, String, Vec<String>)>,
-    /// Whether the last step went through.
-    went: bool,
+    /// How the step ended that one in several repositories began here, until
+    /// that takes it. Nothing else that ends here says anything of it.
+    ended: Option<Ended>,
     /// A commit was made: with a later read than this one it shows whether
     /// it left anything to commit.
     leaves_none: Option<u64>,
@@ -394,7 +408,7 @@ impl Work {
             folder: front.folder.clone(),
             picking: None,
             onto: None,
-            went: false,
+            ended: None,
             leaves_none: None,
             pushed: false,
         }
@@ -798,8 +812,12 @@ impl Work {
         self.readings[look as usize] = reading.is_ok().then_some(answer);
     }
 
-    /// Does something with this workspace beside the window.
+    /// Does something with this workspace beside the window. A step on its
+    /// way is followed to its end: nothing takes the place of its answer.
     fn run(&mut self, view: View, what: Option<Doing>, work: impl FnOnce(&Connection, &str) -> Done + Send + 'static) {
+        if self.doing().is_some() {
+            return;
+        }
         let (tx, answer) = mpsc::channel();
         let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
         let running = std::thread::Builder::new().name("shipping".into()).spawn(move || {
@@ -815,7 +833,7 @@ impl Work {
                 if matches!(what, Some(Doing::Stage)) {
                     self.readings[Look::Here as usize] = None;
                 }
-                self.job = Some(Job { what, answer });
+                self.job = Some(Job { what, answer, round: false });
             }
             Err(_) => self.fail("This computer has no room for another task right now.".into()),
         }
@@ -878,8 +896,14 @@ impl Work {
             Err(_) => Done::Failed(LOST.into()),
             Ok(done) => done,
         };
-        let what = self.job.take().and_then(|job| job.what);
-        self.went = matches!(done, Done::Made(_) | Done::Said(..));
+        let (what, round) = self.job.take().map_or((None, false), |job| (job.what, job.round));
+        if round {
+            self.ended = Some(match &done {
+                Done::Made(_) | Done::Said(..) => Ended::Went,
+                Done::Failed(reason) if [LOST, projects::CHECK].contains(&reason.as_str()) => Ended::Unknown,
+                _ => Ended::Stopped,
+            });
+        }
         match done {
             Done::Preview(preview) => {
                 if let Some(form) = &mut self.form {
@@ -1063,9 +1087,27 @@ impl Work {
         false
     }
 
+    /// Words for the next commit, where there are none of its own.
+    fn give_words(&mut self, words: &str) {
+        match &mut self.form {
+            _ if words.is_empty() => {}
+            Some(form) if !form.amend => {
+                if form.words().is_none() {
+                    form.text = Editor::commit(words.to_owned());
+                    form.edited();
+                }
+            }
+            // They wait under an amend, or for the field to come.
+            _ => _ = self.draft.get_or_insert_with(|| Editor::commit(words.to_owned())),
+        }
+    }
+
     /// What a discard kept comes back.
     fn undo_discard(&mut self, view: View) {
-        if let Some(undo) = self.undo.take().filter(|_| !self.offline() && self.doing().is_none()) {
+        if self.offline() || self.doing().is_some() {
+            return;
+        }
+        if let Some(undo) = self.undo.take() {
             self.notice = None;
             self.run(view, Some(Doing::Restore), move |connection, id| onward::restore(connection, id, &undo.stash));
         }
@@ -2379,9 +2421,11 @@ impl Shipping {
                 });
             }
         }
-        // It goes where it was pressed for, whichever is chosen by now.
+        // It goes where it was pressed for, whichever is chosen by now. One
+        // in several repositories goes on by itself.
         let (shown, chosen) = (self.shown_front(), self.chosen().map(str::to_owned));
-        for work in self.of_row() {
+        let round = self.several().and_then(|several| Some(several.at_it()?.1.to_owned()));
+        for work in self.of_row().filter(|work| round.as_ref() != Some(&work.id)) {
             if (shown || chosen.as_ref() != Some(&work.id)) && std::mem::take(&mut work.commit_go) {
                 let _ = work.commit(view, work.commit_push, work.open_after);
             }
@@ -2594,8 +2638,13 @@ impl Shipping {
             Action::Cancel => self.put_away(),
             Action::Commit => return self.commit(view, false, false),
             Action::Push => {
-                if let Some(plan) = work.plan.take() {
+                // Pressed while a tick goes in, it is there to be pressed
+                // again.
+                if work.doing().is_none()
+                    && let Some(plan) = work.plan.take()
+                {
                     work.run(view, Some(Doing::Push), |connection, id| push(connection, id, Some(plan.key)));
+                    self.forget_said();
                 }
             }
             Action::File(at) => return self.open_row(&of, at),

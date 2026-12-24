@@ -676,11 +676,7 @@ fn pulled(d: &mut Draft<'_>, row: Rect, pull: &super::Pull, step: u8) {
 /// be taken back, and why the step is the one it is. Where it ends.
 fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, publish: bool) -> i32 {
     let c = d.theme.chrome;
-    if let Some(said) = d.among.as_ref().and_then(|among| among.said.clone()) {
-        let top = y;
-        y = d.sentence(area, y, &said, c.secondary);
-        d.say(format_args!("ship said"), Rect { y: top, height: y - top, ..area }, &said);
-    }
+    y = several::said(d, area, y);
     let trouble = work.trouble.as_ref().map(|(reason, _)| reason.as_str());
     let why = if state.why.is_empty() || state.next.is_none() && !state.reason.is_empty() { state.reason.as_str() } else { state.why.as_str() };
     // That nothing changed stands over the button where there are several:
@@ -1522,6 +1518,7 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
             Some(name) => format!("Pushing {name} to {}/{} runs its hooks.", visible(&plan.remote), visible(&plan.target)),
             None => format!("Pushing to {}/{} runs this repository’s hooks.", visible(&plan.remote), visible(&plan.target)),
         };
+        y = several::said(d, area, y);
         let top = y;
         y = d.sentence(area, y, &words, c.secondary);
         d.say(format_args!("ship hooks"), Rect { y: top, height: y - top, ..area }, &words);

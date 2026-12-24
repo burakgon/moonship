@@ -947,7 +947,7 @@ fn commit_waits_for_a_frame_of_the_new_workspace() {
 /// A step that ended so: what its answer changed is taken in.
 fn ended(work: &mut Work, what: Doing, done: Done) {
     let (tx, answer) = mpsc::channel();
-    work.job = Some(Job { what: Some(what), answer });
+    work.job = Some(Job { what: Some(what), answer, round: false });
     assert!(tx.send(done).is_ok());
     assert!(work.poll(Instant::now()));
 }

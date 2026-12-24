@@ -119,6 +119,15 @@ pub(super) fn calm(d: &mut Draft<'_>, area: Rect) {
     }
 }
 
+/// What was done in others, and what was not, once: it stands before what is
+/// said of the chosen one.
+pub(super) fn said(d: &mut Draft<'_>, area: Rect, y: i32) -> i32 {
+    let Some(said) = d.among.as_mut().and_then(|among| among.said.take()) else { return y };
+    let end = d.sentence(area, y, &said, d.theme.chrome.secondary);
+    d.say(format_args!("ship said"), Rect { y, height: end - y, ..area }, &said);
+    end
+}
+
 /// Something in the list, by its place among the project's repositories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -271,7 +280,10 @@ impl Shipping {
         let read = self.work_of(&one.of.id).filter(|_| one.there()).and_then(|work| Some((work, work.state.as_ref().filter(|state| state.git)?)));
         let (y, caret) = match read {
             Some((work, state)) => self.top(d, area, work, state, step),
-            None => (self.unread(d, area, several, briefs, at), None),
+            None => {
+                let y = self.unread(d, area, several, briefs, at);
+                (if d.away.is_none() { said(d, area, y) } else { y }, None)
+            }
         };
         (self.others(d, area, y, several, at), caret)
     }
