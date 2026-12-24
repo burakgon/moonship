@@ -600,6 +600,7 @@ fn open(
         context: None,
         stand_in: Default::default(),
         browser_more: Default::default(),
+        mcp_page: Default::default(),
         offers: Default::default(),
         titled: String::new(),
         split_titled: false,
@@ -1278,6 +1279,8 @@ struct Viewer {
     pulls_begun: Vec<pulls_page::Begun>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
+    /// Each computer's MCP servers, with what is written there and not kept.
+    mcp_page: super::mcp_page::McpPage,
     usage_popover: Option<super::agents::usage::Popover>,
     /// The keep-awake card over the cup (0.31).
     awake_card: Option<awake_card::Awaking>,
@@ -2069,7 +2072,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -3811,6 +3814,7 @@ impl Viewer {
         rows.push_str(&self.describe_welcome());
         rows.push_str(&self.describe_browser_more());
         rows.push_str(&self.describe_projects_page());
+        rows.push_str(&self.describe_mcp_page());
         rows.push_str(&self.describe_usage());
         rows.push_str(&self.describe_awake());
         rows.push_str(&self.describe_tidy());
@@ -4199,6 +4203,7 @@ impl Viewer {
         self.draw_agent_picker_over_page(view, &mut over);
         self.draw_browser_more(view, &mut over);
         self.draw_projects_page(view, &mut over);
+        self.draw_mcp_page(view, &mut over);
         // A card opened from Settings, over Settings and its pages.
         self.draw_over_settings(view, &mut over);
         self.draw_usage(&mut over);
@@ -4303,7 +4308,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some() || self.mcp_page.turns()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -4518,6 +4523,10 @@ impl Viewer {
                 Ok(()) => reply(Ok(())),
                 Err(reason) => reply(Err(reason)),
             },
+            ["mcp-answers", words @ ..] if self.control => {
+                self.obey_mcp(view, words);
+                reply(Ok(()));
+            }
             ["page", words @ ..] if self.control => match self.obey_pages(words) {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),

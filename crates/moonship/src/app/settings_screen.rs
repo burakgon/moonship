@@ -157,6 +157,8 @@ pub enum Part {
     PullTell,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
+    /// Show: the MCP servers of a computer's agents.
+    Mcp,
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
@@ -257,6 +259,7 @@ enum Row {
     /// What the watcher tells a workspace's agent (0.31).
     PullTell,
     Profiles,
+    Mcp,
     /// Moonship's skill and hook in the agents.
     Skill,
     Shortcuts,
@@ -336,6 +339,7 @@ pub enum Section {
     Shortcuts,
     Voice,
     Profiles,
+    Mcp,
     Notifications,
     Projects,
     Git,
@@ -346,13 +350,14 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 13] = [
+const SECTIONS: [(Section, Option<&str>); 14] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
     (Section::Shortcuts, None),
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
+    (Section::Mcp, Some("Agents")),
     (Section::Chat, Some("Agents")),
     (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
@@ -389,6 +394,7 @@ impl Section {
             Section::Browser => "Browser",
             Section::Git => "Git and Pull Requests",
             Section::Profiles => "Agents",
+            Section::Mcp => "MCP Servers",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::About => "About",
@@ -407,6 +413,7 @@ impl Section {
             Section::Browser => Icon::Browser,
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
+            Section::Mcp => Icon::Server,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::About => Icon::Info,
@@ -440,6 +447,7 @@ impl Section {
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
+            Section::Mcp => &[("MCP Servers", &[Row::Mcp])],
             Section::Notifications => &[
                 // Three groups (0.31), the columns named over the first.
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2)]),
@@ -457,9 +465,10 @@ impl Section {
     }
 
     /// Whether it is a page of its own drawn in Settings' place for rows:
-    /// Agents, Keyboard Shortcuts, Projects, Browser, Computers and Phones.
+    /// Agents, MCP Servers, Keyboard Shortcuts, Projects, Browser,
+    /// Computers and Phones.
     pub fn page(self) -> bool {
-        matches!(self, Section::Profiles | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers)
+        matches!(self, Section::Profiles | Section::Mcp | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers)
     }
 
     /// Whether this computer has it.
@@ -522,6 +531,11 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Profiles, "When Its Plan Is Used Up", "each profile: the profile that starts in its place", "plan used up limit quota fallback instead"),
     (Row::Profiles, "Limits show", "each profile, under Limits: Left or Used, for every profile, in the bar and its card too", "usage-shows usage limits plan left used percent bar"),
     (Row::Profiles, "New profile", "in the head of the page", "add new profile account second"),
+    (Row::Mcp, "Add a server", "in the head of the page: a command, an address or an mcpServers block", "add new mcp server paste install npx uvx docker json"),
+    (Row::Mcp, "Used by", "each server: a switch for each agent", "agent switch on off claude codex pi opencode antigravity mcp"),
+    (Row::Mcp, "Sign in to a server", "each server, under Used By: Sign In", "sign in login oauth account mcp server"),
+    (Row::Mcp, "Variables and headers", "each server, under Server: Add Variable, Add Header and Paste .env…", "token key secret header authorization environment env variable mcp server"),
+    (Row::Mcp, "Tools", "each server: what it can do", "tools mcp server list"),
     (Row::Browser, "New pages", "each profile, under Pages: Open new pages in this profile", "default open new pages tab profile"),
     (Row::Browser, "Projects", "each profile, under Pages: the projects whose pages open in it", "project pages agent open in"),
     (Row::Browser, "New Private Page", "the private profile, under Pages", "private incognito page window"),
@@ -614,6 +628,7 @@ impl Row {
             Row::PullWatch => "Watch pull requests",
             Row::PullTell => "Tell the Agent",
             Row::Profiles => "Agents",
+            Row::Mcp => "MCP servers",
             Row::Skill => "Moonship's skill and hook",
             Row::Shortcuts => "Keyboard shortcuts",
             Row::Ghostty => "Ghostty's keys",
@@ -701,6 +716,7 @@ impl Row {
             Row::PullWatch => "pull requests github checks ci review merge watch poll status",
             Row::PullTell => "pull requests tell agent failures everything checks passed approved merge queue closed merged comments conflicts",
             Row::Profiles => "profiles agents accounts models arguments quota login",
+            Row::Mcp => "mcp servers add server tools token header sign in context protocol npx",
             Row::Skill => "skill hook claude codex set up mcp",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
             Row::Version => "version moonship about update check release",
@@ -767,6 +783,7 @@ impl Row {
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
+            Row::Mcp => "One list of MCP servers for all your agents.".into(),
             Row::Skill => "Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the mod for Claude Code, the extension for Pi.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
             Row::File => match settings::path() {
@@ -919,6 +936,7 @@ impl Row {
             Part::PullWatch => Row::PullWatch,
             Part::PullTell => Row::PullTell,
             Part::Profiles => Row::Profiles,
+            Part::Mcp => Row::Mcp,
             Part::Agents => Row::Skill,
             Part::Shortcuts => Row::Shortcuts,
             Part::Ghostty => Row::Ghostty,
@@ -2035,7 +2053,7 @@ impl SettingsScreen {
             Part::NewAgent => work().agent_words(settings),
             Part::NewPlace => work().place_words(settings),
             Part::Agents => "Set Up…".into(),
-            Part::Profiles => "Show".into(),
+            Part::Profiles | Part::Mcp => "Show".into(),
             Part::Computers => "Show".into(),
             Part::CheckUpdates => "Check for Updates".into(),
             Part::File => "Open".into(),
@@ -2352,6 +2370,7 @@ impl SettingsScreen {
                     Row::Advanced => controls.push((Part::Advanced, at(cx + column, column, ROW))),
                     Row::Tidy => controls.push(pop(Part::Tidy)),
                     Row::Profiles => controls.push(button(Part::Profiles)),
+                    Row::Mcp => controls.push(button(Part::Mcp)),
                     Row::Skill => controls.push(button(Part::Agents)),
                     Row::Computers => controls.push(button(Part::Computers)),
                     Row::Version => controls.push(button(Part::CheckUpdates)),
@@ -2556,6 +2575,7 @@ impl SettingsScreen {
                     Row::Writer => vec![Part::Writer],
                     Row::PullWatch => vec![Part::PullWatch],
                     Row::Profiles => vec![Part::Profiles],
+                    Row::Mcp => vec![Part::Mcp],
                     Row::Skill => vec![Part::Agents],
                     Row::Computers => vec![Part::Computers],
                     Row::Version => vec![Part::CheckUpdates],
@@ -2847,7 +2867,7 @@ impl SettingsScreen {
                 write(ring_name(*kind), ways.with(*way, !ways.has(*way)).words())
             }
             // A page of Settings: Search's row shows its section.
-            Part::Shortcuts | Part::Browser | Part::Projects | Part::Profiles | Part::Computers => {
+            Part::Shortcuts | Part::Browser | Part::Projects | Part::Profiles | Part::Mcp | Part::Computers => {
                 let section = Section::of(Row::of(part).unwrap_or(Row::Profiles));
                 self.show_section(section);
                 self.query = TextField::new(String::new(), false);
@@ -3368,7 +3388,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Wants | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
+            Part::Agents | Part::Profiles | Part::Mcp | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::AddKey(_) | Part::Wants | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Advanced => {
@@ -3465,6 +3485,7 @@ impl SettingsScreen {
                 Part::PullWatch => "pull-watch".to_owned(),
                 Part::Agents => "agents".to_owned(),
                 Part::Profiles => "agent-profiles".to_owned(),
+                Part::Mcp => "mcp-servers".to_owned(),
                 Part::File => "open-file".to_owned(),
                 Part::Close => "close".to_owned(),
                 Part::Search => "search".to_owned(),

@@ -64,7 +64,6 @@ impl Signing {
     }
 
     /// What a computer answered; none where that is no such answer.
-    #[allow(dead_code)]
     pub fn parse(text: &str) -> Option<Signing> {
         let told = J::parse(text)?;
         Some(match told.str("state")? {

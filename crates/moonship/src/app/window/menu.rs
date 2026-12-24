@@ -158,6 +158,8 @@ pub(super) enum Offer {
     /// What a menu of the browser's profiles, elements or a project's
     /// pages chose.
     Browser(super::browser_more::Do),
+    /// What a menu of the MCP Servers page chose.
+    Mcp(crate::app::mcp_page::Do),
     /// The Projects page on the project of a workspace; its cleanup; and
     /// Add Project on a computer.
     ProjectPage(String),
@@ -1294,6 +1296,7 @@ impl Viewer {
             }
             offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
             Offer::Browser(what) => self.browser_offer(view, what),
+            Offer::Mcp(what) => self.mcp_offer(view, what),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();

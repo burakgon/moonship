@@ -53,6 +53,8 @@ mod mcp_servers;
 mod same_place;
 #[path = "list.rs"]
 mod list;
+#[path = "mcp_page.rs"]
+mod mcp_page;
 #[path = "menus.rs"]
 mod menus;
 #[path = "named_rows.rs"]

@@ -64,7 +64,11 @@ impl Drop for Waits {
 /// What a browser of this computer reads at the address a sign-in ends on;
 /// none where nothing answers there.
 fn browses(port: u16) -> Option<String> {
-    let mut page = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    browses_at("127.0.0.1", port)
+}
+
+pub(super) fn browses_at(address: &str, port: u16) -> Option<String> {
+    let mut page = TcpStream::connect((address, port)).ok()?;
     page.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     page.write_all(format!("GET /callback?code=c0de&state=s1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
     let mut read = String::new();
@@ -161,7 +165,7 @@ fn a_sign_ins_port_leads_to_no_other_program_and_is_taken_from_none() {
 }
 
 /// A list of two servers, one of them tried.
-const LIST: &str = r#"{"mcp":1,"servers":[{"name":"github","command":["github-mcp"],"variables":{},"hidden":[],"off":[],"revision":1,"tried":{"at":1766560000,"state":"works","why":"","said":"","version":"","tools":[{"name":"get_issue","about":"Reads an issue"}]}},{"name":"postgres","command":["postgres-mcp"],"variables":{},"hidden":[],"off":[],"revision":1}]}"#;
+pub(super) const LIST: &str = r#"{"mcp":1,"servers":[{"name":"github","command":["github-mcp"],"variables":{},"hidden":[],"off":[],"revision":1,"tried":{"at":1766560000,"state":"works","why":"","said":"","version":"","tools":[{"name":"get_issue","about":"Reads an issue"}]}},{"name":"postgres","command":["postgres-mcp"],"variables":{},"hidden":[],"off":[],"revision":1}]}"#;
 
 /// Pi tells a chat nothing of its servers. `/mcp` shows them all the same,
 /// with where to look, and leads to the list they are from.
@@ -183,11 +187,14 @@ fn the_servers_of_an_agent_that_tells_no_state_are_shown_and_lead_to_the_list() 
     // Opened, one of the list has its way there.
     app.click("parity-row-0");
     see(&mut app, "parity-line 0 github | Your list | 1 tool [Edit…]\n");
-    for way in ["edit:github", "add"] {
+    for (way, there) in [("edit:github", " chosen=row-github\n"), ("add", " form\n")] {
         app.click(&format!("parity-act-{way}"));
-        see(&mut app, "\nsetting card ");
-        app.ask("key down 35 0 1b 1b 1b");
-        app.ask("key up 35 0 1b 1b 1b");
-        until(|| !app.scene().contains("\nsetting card "));
+        see(&mut app, there);
+        // The form goes first, then Settings.
+        until(|| {
+            app.ask("key down 35 0 1b 1b 1b");
+            app.ask("key up 35 0 1b 1b 1b");
+            !app.scene().contains("\nsetting card ")
+        });
     }
 }

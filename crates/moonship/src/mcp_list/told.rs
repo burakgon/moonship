@@ -414,7 +414,6 @@ impl Entry {
         entry.with("values", values).text()
     }
 
-    #[cfg(test)]
     pub fn parse(text: &str) -> Option<Entry> {
         let entry = J::parse(text)?;
         Some(Entry {

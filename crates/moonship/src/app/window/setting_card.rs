@@ -433,6 +433,7 @@ impl Viewer {
                 Section::Projects => drop(self.projects_event(view, event, true)),
                 Section::Computers => drop(self.computers_event(view, event, true)),
                 Section::Browser => drop(self.browser_page_input(view, event)),
+                Section::Mcp => drop(self.mcp_page_input(view, event)),
                 _ => {}
             }
             return false;
@@ -446,6 +447,7 @@ impl Viewer {
             Section::Projects => self.projects_event(view, event, true),
             Section::Computers => self.computers_event(view, event, true),
             Section::Browser => self.browser_page_input(view, event),
+            Section::Mcp => self.mcp_page_input(view, event),
             _ => false,
         }
     }
@@ -526,6 +528,8 @@ impl Viewer {
         self.tend_phones(view);
         // Browser Profiles, the same.
         self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
+        // MCP Servers, the same, but that it is kept.
+        self.tend_mcp_in_settings(view, place.filter(|_| shown == Some(Section::Mcp)));
         // Projects, the same.
         match (self.projects_page.as_ref().map(|page| page.inside.is_some()), shown == Some(Section::Projects)) {
             (None, true) => self.open_projects(view, crate::app::projects_page::Pick::All, None),

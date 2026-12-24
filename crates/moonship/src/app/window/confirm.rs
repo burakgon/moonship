@@ -42,6 +42,9 @@ pub(super) enum Matter {
     Ship(crate::app::shipping::Asking),
     /// A browser profile's data to clear, or the profile to delete.
     Browser(super::browser_more::Asked),
+    /// A server to remove from the list of a computer, or to add to agents'
+    /// own lists there.
+    Mcp(super::mcp_more::Asked),
     /// The key of a service that hears, by its id.
     ForgetKey(&'static str),
     /// A paired phone whose access is to be taken back.
@@ -248,10 +251,15 @@ impl Viewer {
         if let Some(Asked { matter: Matter::Rewind { files, .. }, question }) = &mut self.confirmation {
             *files = matches!(question.check, Some((_, true)));
         }
-        if let Some(asked) = self.confirmation.take()
-            && matches!(answer, Part::Accept | Part::Other)
-        {
-            self.go_on(view, asked);
+        if let Some(asked) = self.confirmation.take() {
+            if matches!(answer, Part::Accept | Part::Other) {
+                self.go_on(view, asked);
+            } else if let Matter::Mcp(asked) = asked.matter
+                && !matches!(event, Event::Key(key) if key.code == 0x35)
+            {
+                // Its button says no, and that is kept. Esc says nothing.
+                self.mcp_answered(view, asked, false);
+            }
         }
         true
     }
@@ -282,6 +290,7 @@ impl Viewer {
             Matter::SetUp { route, terminal } => self.talks.set_up(&route, terminal),
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
             Matter::Browser(asked) => self.browser_go_on(view, asked),
+            Matter::Mcp(asked) => self.mcp_answered(view, asked, true),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
             Matter::RevokePhone(phone) => self.phone_revoked(view, phone),
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),

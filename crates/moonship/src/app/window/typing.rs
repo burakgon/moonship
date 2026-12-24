@@ -101,13 +101,15 @@ impl Viewer {
     }
 
     /// Whether a field has it of a page that also stands in Settings
-    /// (Projects, Agents, the browser's), of a project's actions, or of the
+    /// (Projects, Agents, MCP Servers, the browser's), of a project's
+    /// actions, or of the
     /// elements pointed at.
     fn page_typing(&self) -> bool {
         self.projects_page.as_ref().is_some_and(|page| page.typing())
             || self.agents_card.as_ref().is_some_and(|page| page.typing())
             || self.desk.page.as_ref().is_some_and(|page| page.typing())
             || self.browser_card_typing()
+            || self.mcp_page.typing()
     }
 
     /// Whether the keyboard moves through what nothing is typed in: What's

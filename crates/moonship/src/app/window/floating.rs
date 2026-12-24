@@ -27,7 +27,7 @@ pub(super) struct Floating {
     /// The sheet of the look, in its theme, while it shows.
     sheet: Option<Theme>,
     /// The menu open.
-    menu: Option<Popup>,
+    pub(super) menu: Option<Popup>,
     /// Where the pointer was last, in pixels, and whether what the window
     /// does now came of its press rather than of a key.
     pointer: (f64, f64),

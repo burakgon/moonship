@@ -39,6 +39,9 @@ const CHAT: Look = Look { style: Style::Body, line: 21., inset: (0., 0.), most: 
 /// An answer of one's own to a question, written in the chat's field under
 /// its card: as the field's own words read, and as much as an answer holds.
 const ANSWER: Look = Look { most: 1 << 16, ..CHAT };
+/// What is given to be read as it is, or what a program said: in letters of
+/// one width, as much as a file of settings holds.
+const CODE: Look = Look { style: Style::Mono, line: 18., inset: (10., 8.), most: 1 << 18 };
 
 pub(super) fn width(s: &str) -> f64 {
     Style::Entry.wide(s)
@@ -253,6 +256,10 @@ impl Editor {
     /// An answer of one's own to a question on a card, in the chat's field.
     pub fn answer(text: String) -> Self {
         Self { look: ANSWER, ..Self::new(text) }
+    }
+    /// A command, a block of settings, or a program's last words.
+    pub fn code(text: String) -> Self {
+        Self { look: CODE, ..Self::new(text) }
     }
     fn area(&self, rect: Rect, scale: f64) -> Area {
         Area::new(rect, scale, self.look)

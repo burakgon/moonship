@@ -484,6 +484,12 @@ impl Question {
         for (tone, text) in &self.lines {
             out.push_str(&format!("{name}-says {tone:?} {text}\n"));
         }
+        for line in &self.block {
+            out.push_str(&format!("{name}-file {line}\n"));
+        }
+        for (tone, text) in &self.after {
+            out.push_str(&format!("{name}-note {tone:?} {text}\n"));
+        }
         out
     }
 

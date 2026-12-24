@@ -598,9 +598,14 @@ impl Connection {
     /// the words of `moonship profiles`: its answer, as JSON, or why not.
     /// Blocks until it answers.
     pub fn profiles(&self, words: &[String]) -> Result<String, String> {
+        self.profiles_within(words, Duration::from_secs(20))
+    }
+    /// The same, for words that take longer than reading does: an MCP server
+    /// that is tried, an agent that signs in. Waits `most` for its answer.
+    pub fn profiles_within(&self, words: &[String], most: Duration) -> Result<String, String> {
         let mut stream = self.stream(false).map_err(|_| self.unreachable())?;
         let lost = |_| "This computer did not answer.".to_owned();
-        stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(lost)?;
+        stream.set_read_timeout(Some(most)).map_err(lost)?;
         wire::send(&mut stream, &Request::Profiles { words: words.to_vec() }.encode()).map_err(lost)?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
             Some(Reply::Text { text }) => Ok(text),
