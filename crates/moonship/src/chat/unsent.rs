@@ -48,10 +48,18 @@ fn state() -> Option<PathBuf> {
 }
 
 /// One of their own for the tests of this program's parts: none of them
-/// reads or writes the person's.
+/// reads or writes the person's. It goes as the tests end.
 #[cfg(test)]
-fn state() -> Option<PathBuf> {
-    Some(std::env::temp_dir().join(format!("moonship-state-{}", std::process::id())))
+pub(crate) fn state() -> Option<PathBuf> {
+    fn own() -> PathBuf {
+        std::env::temp_dir().join(format!("moonship-state-{}", std::process::id()))
+    }
+    extern "C" fn gone() {
+        let _ = std::fs::remove_dir_all(own());
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| crate::sys::at_exit(gone));
+    Some(own())
 }
 
 fn path(agent: &str, session: &str) -> Option<PathBuf> {

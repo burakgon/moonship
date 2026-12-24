@@ -1254,7 +1254,7 @@ mod line {
                 }
             }
         });
-        let nowhere = std::env::temp_dir().join(format!("ms-pi-line-{}/7.sock", std::process::id()));
+        let nowhere = crate::chat::unsent::state().unwrap().join("line/7.sock");
         Follow::with(Watch::stand_in(7, ours, start), told, Line::at(nowhere, 4242))
     }
 

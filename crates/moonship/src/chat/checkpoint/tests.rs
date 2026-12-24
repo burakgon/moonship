@@ -73,11 +73,10 @@ thread_local! {
     pub(crate) static AGAIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The tests' folder for temporary files: their own, in the temporary
-/// folder, never the runtime folder of the computer's Moonship. Empty once
-/// they end (the Linux lab's temporary folder goes with its run).
+/// The folder the tests keep their temporary files in: their own, never that
+/// of the computer's Moonship.
 pub(crate) fn scratch_dir() -> PathBuf {
-    std::env::temp_dir().join("ms-checkpoint-scratch")
+    crate::chat::unsent::state().unwrap().join("checkpoints")
 }
 
 #[test]

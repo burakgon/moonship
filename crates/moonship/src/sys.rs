@@ -1198,6 +1198,16 @@ pub fn reread_time_zone() {
     unsafe { tzset() };
 }
 
+/// Has `last` called as this program ends, once its tests are over.
+#[cfg(test)]
+pub fn at_exit(last: extern "C" fn()) {
+    unsafe extern "C" {
+        fn atexit(last: extern "C" fn()) -> c_int;
+    }
+    // SAFETY: `last` takes nothing, and is there for as long as the program.
+    unsafe { atexit(last) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
