@@ -337,6 +337,28 @@ impl Drop for Local<'_> {
     }
 }
 
+/// A link that broke, as whoever waits for it finds it while it is away.
+#[derive(Default)]
+pub struct Broken {
+    offline: Option<Instant>,
+}
+
+impl Broken {
+    /// Whether nothing comes of it any more. One that is begun anew, as after
+    /// an update, says that it is offline for a moment before the new one
+    /// says that it connects: only where that stands is it over. One to
+    /// another start of that computer's Moonship is over at once.
+    pub fn over(&mut self, state: &str, now: Instant) -> bool {
+        const STANDS: Duration = Duration::from_secs(2);
+        match state {
+            "online" | "retrying" => self.offline = None,
+            "offline" => return now.duration_since(*self.offline.get_or_insert(now)) >= STANDS,
+            _ => return true,
+        }
+        false
+    }
+}
+
 /// One App must never silently switch machines, or bind old Terminal
 /// numbers to new programs after a reboot. The socket includes a digest
 /// of the host device ID and the Keeper's process identity.
@@ -392,9 +414,6 @@ impl Destination {
             Status::Retrying(_) | Status::Connecting => "retrying",
             Status::Offline(_) => "offline",
         }
-    }
-    pub fn retrying(&self) -> bool {
-        matches!(self.state(), "online" | "retrying")
     }
     pub fn connect(host: &Host) -> io::Result<Self> {
         let paths = Paths::for_host(host)?;
@@ -783,6 +802,18 @@ fn hold(host: &Host, paths: &Paths, lock: File, again: bool, mut answered: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The link before an update says that it is offline as the new one
+    /// takes its place: a command that waits there lost its answer then.
+    #[test]
+    fn a_link_that_is_begun_anew_is_waited_for_and_one_that_stays_away_is_not() {
+        let (begun, mut broken) = (Instant::now(), Broken::default());
+        let mut at = |ms: u64, state: &str| broken.over(state, begun + Duration::from_millis(ms));
+        assert!(!at(0, "online") && !at(50, "offline") && !at(550, "offline") && !at(900, "retrying") && !at(1_400, "online"));
+        // Away again, it has its time anew.
+        assert!(!at(9_000, "offline") && !at(10_900, "offline") && at(11_000, "offline"));
+        assert!(at(12_000, "restarted"));
+    }
 
     #[test]
     fn a_shell_may_greet_before_the_bridge_begins() {

@@ -117,8 +117,8 @@ pub fn reconnect() -> Option<UnixStream> {
 
 pub fn reconnect_while(wanted: impl Fn() -> bool) -> Option<UnixStream> {
     if let Some(host) = crate::bridge::selected() {
-        let mut pause = RECONNECT_PAUSE;
-        while wanted() && host.retrying() {
+        let (mut pause, mut broken) = (RECONNECT_PAUSE, crate::bridge::Broken::default());
+        while wanted() && !broken.over(host.state(), Instant::now()) {
             if let Ok(stream) = host.stream() {
                 return Some(stream);
             }

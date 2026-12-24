@@ -82,7 +82,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 pub use place::{Step, absent};
 pub use worker::Destination;
-pub(crate) use worker::Keeper;
+pub(crate) use worker::{Broken, Keeper};
 #[cfg(target_os = "macos")]
 pub(crate) fn installation() -> io::Result<[u8; 16]> {
     worker::device()
