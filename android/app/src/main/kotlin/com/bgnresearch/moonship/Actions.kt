@@ -150,14 +150,13 @@ internal class ProjectActions(private val fleet: Fleet, private val host: Comput
         }
     }
 
-    /** It runs in a tab of its own. The phone goes there once the computer lists that tab, unless the person has gone elsewhere: then
-     * they are told where it runs. */
+    /** It runs in a tab of its own, in the row that is in front: another can share its folder. The phone goes there once the computer lists that tab,
+     * unless the person has gone elsewhere: then they are told where it runs. */
     fun run(ws: WorkspaceInfo, action: ProjectAction) {
         val spot = fleet.spot
         ask {
-            val answer = ProjectDirectory(host::request).answer("actions", ws.folder, "run", action.id)
-            val terminal = answer.whole("terminal").coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            if (terminal > 0 && fleet.spot == spot && fleet.inFront(host)) host.selectOpened(terminal, unseen = R.string.action_runs_elsewhere)
+            val terminal = host.openWords(listOf("action:${action.id}"), ws)
+            if (fleet.spot == spot && fleet.inFront(host)) host.selectOpened(terminal, unseen = R.string.action_runs_elsewhere)
             else host.notice = R.string.action_runs_elsewhere
         }
     }

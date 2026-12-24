@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performTextReplacement
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -479,6 +480,32 @@ internal class SessionTopTest : Tour() {
         actions("action-run-bench")
         shot("session-action-stopped")
         away("menu-back")
+    }
+
+    /** Of the rows that share a folder it runs in the one that is in front, as "+" opens its tabs there. */
+    @Test fun anActionRunsInTheRowThatIsInFront() {
+        begin()
+        open("Flaky test")
+        val own = ui.runOnUiThread<WorkspaceInfo> {
+            val root = checkNotNull(host.projects.active).root
+            host.projects.listing.workspaces.first { it.root == root && it.folder == root }
+        }
+        val tab = runBlocking(Dispatchers.Main) {
+            ProjectDirectory(host::request).start(own.id, "Second look", null, latest = false, agent = null, task = null).terminal
+        }
+        // Until its computer has told the row, the tab's folder stands for one.
+        fun row(of: Int) = host.projects.listing.workspace(of)?.id.orEmpty()
+        waitFor("a second row with its folder", 20_000) { tab in host.sessions && row(tab).isNotEmpty() && host.projects.listing.workspace(tab)?.folder == own.folder }
+        main { host.select(tab) }
+        val row = ui.runOnUiThread<String> { row(tab) }
+        assertNotEquals(own.id, row)
+        actions("action-run-bench")
+        tap("action-run-bench")
+        waitFor("its own tab in front", 20_000) { host.selectedSession?.facts?.program == "action:bench" }
+        val bench = open().id
+        waitFor("a row that has it", 20_000) { row(bench).isNotEmpty() }
+        assertEquals(row, ui.runOnUiThread<String> { row(bench) })
+        main { host.perform(Request.close(bench, emptyList())) }
     }
 
     /** Of a computer that gives its workspaces ports of their own. Its server is one of Python's. */
