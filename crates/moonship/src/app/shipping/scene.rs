@@ -251,6 +251,9 @@ struct Draft<'a> {
     front: bool,
     /// What the part over the list says otherwise where there are several.
     among: Option<several::Among>,
+    /// How wide the longest name of a file in conflict is, and whose: those
+    /// of the branches are cut as one in all the rows of a list.
+    longest: Option<(Option<u8>, i32)>,
 }
 
 impl Draft<'_> {
@@ -279,6 +282,19 @@ impl Draft<'_> {
     /// The name of the chosen one, where there are several.
     fn name(&self) -> Option<&str> {
         self.among.as_ref().map(|among| among.name.as_str())
+    }
+
+    /// How wide the longest name is of those that both sides changed, also of
+    /// one that is settled: nothing beside the others moves as that is done.
+    fn longest(&mut self, paused: &Paused) -> i32 {
+        if let Some((_, width)) = self.longest.filter(|(of, _)| *of == self.of) {
+            return width;
+        }
+        let kinds = paused.kinds.iter().copied().chain(std::iter::repeat(Conflict::BothChanged));
+        let both = paused.conflicts.iter().zip(kinds).filter(|(_, kind)| kind.has(false) && kind.has(true));
+        let width = both.map(|(path, _)| self.wide(Style::Tab, visible(path).rsplit('/').next().unwrap_or_default())).max().unwrap_or_default();
+        self.longest = Some((self.of, width));
+        width
     }
 
     /// Why something did not go, with the repository it is of before it.
@@ -365,6 +381,7 @@ impl Shipping {
             pale: false,
             front: true,
             among: None,
+            longest: None,
         };
         let area = look.area;
         let _ = writeln!(d.words, "ship panel {area}");
@@ -871,6 +888,30 @@ pub fn takes(state: &State, paused: &Paused, path: &str) -> Vec<(String, &'stati
     takes
 }
 
+/// How many signs a branch's name keeps in a button beside a file's name.
+const SIGNS: usize = 8;
+
+/// The same beside the names of the files, which are what one reads first:
+/// those of the branches are cut at their ends until these `fit`, as far as
+/// they can still be told apart.
+fn takes_beside(state: &State, paused: &Paused, path: &str, fits: impl Fn(&[(String, &'static str)]) -> bool) -> Vec<(String, &'static str)> {
+    let (whole, kind) = (takes(state, paused, path), paused.kind(path));
+    if fits(&whole) || !(kind.has(false) && kind.has(true)) {
+        return whole;
+    }
+    let names = sides(state, paused);
+    let short = |signs: usize| {
+        names.each_ref().map(|(name, _)| {
+            let parts: Vec<&str> = vt::graphemes(name).collect();
+            if parts.len() > signs + 1 { format!("{}…", parts[..signs].concat()) } else { name.clone() }
+        })
+    };
+    let longest = names.iter().map(|(name, _)| vt::graphemes(name).count()).max().unwrap_or_default();
+    let least = (SIGNS..longest).find(|&signs| short(signs)[0] != short(signs)[1]).unwrap_or(longest);
+    let takes = |signs: usize| -> Vec<_> { short(signs).into_iter().zip(&names).map(|(name, (_, theirs))| (format!("Take {name}"), if *theirs { "theirs" } else { "ours" })).collect() };
+    (least..longest).rev().map(takes).find(|takes| fits(takes)).unwrap_or_else(|| takes(least))
+}
+
 /// How a settled file's row says it was settled.
 pub fn took(state: &State, paused: &Paused, settled: &Settled) -> String {
     let both = settled.kind.has(false) && settled.kind.has(true);
@@ -988,14 +1029,17 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, loo
     let (mut end, mut counts) = if sided || settled.is_some() { (row.x + row.width - d.px(SIDE + 2.), String::new()) } else { d.lines(row, Style::Count, file.lines) };
     let mut chips = Vec::new();
     if let (true, Some(paused)) = (sided, paused) {
-        let takes = takes(state, paused, &file.path);
         let gap = d.px(5.);
+        // The longest name of a file, and what stands between that and them.
+        let name = d.longest(paused) + gap + d.px(2.) + d.px(5.);
         // A chip's words, its room each side and its edges.
-        let widths: Vec<i32> = takes.iter().map(|(words, _)| d.wide(Style::Note, words) + d.px(18.)).collect();
-        let all = widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1).max(0);
+        let widths = |takes: &[(String, &'static str)]| takes.iter().map(|(words, _)| d.wide(Style::Note, words) + d.px(18.)).collect::<Vec<i32>>();
+        let all = |widths: &[i32]| widths.iter().sum::<i32>() + gap * (widths.len() as i32 - 1).max(0);
+        let takes = takes_beside(state, paused, &file.path, |takes| end - all(&widths(takes)) - x >= name);
+        let widths = widths(&takes);
         // Where they would leave the name too little room they fold into
         // one menu that holds the same.
-        let fold = end - all - x < d.px(56.);
+        let fold = end - all(&widths) - x < d.px(56.);
         // Folded, the chip has its chevron: it opens a menu.
         let chevron = d.px(7. + 11.);
         let shown: Vec<(String, Action, i32)> = if fold {

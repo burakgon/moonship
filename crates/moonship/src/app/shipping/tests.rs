@@ -879,6 +879,48 @@ fn a_paused_merge_says_how_much_is_left_and_hands_it_to_the_agent_in_blue() {
     assert_eq!(seam(&words, "ship hand"), Some("Ask Claude Code to Resolve the Conflicts"), "{words}");
 }
 
+/// A file's name is what one reads first. The names of the branches beside
+/// it are cut before it is, down to eight signs, never so far that the two
+/// would read alike, and as one in all rows: the buttons stand under each
+/// other.
+#[test]
+fn a_file_in_conflict_keeps_its_name_while_those_of_the_branches_are_cut() {
+    let row = |branch: &str, onto: &str, width: i32| {
+        let files = files_of(&[file("src/a.rs", 'U', false, true), file("src/auth/session.rs", 'U', false, true)]);
+        let held = format!(r#"{{"operation":"merge","onto":"{onto}","branch":"{branch}","conflicts":["src/a.rs","src/auth/session.rs"],"unresolved":["src/a.rs","src/auth/session.rs"],"kinds":["both-changed","both-changed"],"settled":[]}}"#);
+        let state = state(&[("next", "\"none\""), ("branch", &format!("\"{branch}\"")), ("changes", &files), ("paused", &held)]);
+        let (scene, _) = shown(work(state, None), width, &OLED);
+        let named = scene.marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text.as_ref() == "session.rs"));
+        let takes = ["ours", "theirs"].map(|how| seam(&scene.words, &format!("ship-take 0 {how}")).map(str::to_owned));
+        assert_eq!(seam(&scene.words, "ship-take 0 resolve").is_some(), takes[0].is_none(), "{}", scene.words);
+        // From the left, how wide, and the words.
+        let of = |nth: usize| -> Vec<(&str, &str, &str, &str)> {
+            let all = scene.words.lines().filter_map(|line| line.strip_prefix(&format!("ship-take {nth} "))).map(|line| line.splitn(6, ' ').collect::<Vec<_>>());
+            all.map(|words| (words[0], words[1], words[3], words[5])).collect()
+        };
+        assert_eq!(of(0), of(1), "{}", scene.words);
+        (named, takes.map(Option::unwrap_or_default))
+    };
+    let (mut whole, mut cut) = (false, false);
+    for width in (200..=560).step_by(4) {
+        let (named, takes) = row("main", "ms/fix-login", width);
+        if takes[0].is_empty() {
+            assert!(width < 316, "{width}");
+            continue;
+        }
+        assert!(named || takes == ["Take main", "Take ms/fix-l…"], "{width}: {takes:?}");
+        whole |= named && takes[1] == "Take ms/fix-login";
+        cut |= named && takes[1].ends_with('…');
+        // Two that begin alike are told apart as long as they stand there.
+        let (_, alike) = row("feature/login", "feature/logout", width);
+        assert!(alike[0].is_empty() || alike[0] != alike[1], "{width}: {alike:?}");
+    }
+    assert!(whole && cut);
+    // The tip has the branch whole.
+    let state = paused(false);
+    assert_eq!(super::scene::taking(&state, state.paused.as_ref().unwrap(), "src/render/draw.rs", "theirs"), "Takes origin/main’s whole file; ms/retry-backoff’s changes to it are dropped");
+}
+
 #[test]
 fn once_nothing_is_in_conflict_continue_is_the_blue_and_return() {
     let (scene, _) = shown(work(paused(true), None), 316, &OLED);

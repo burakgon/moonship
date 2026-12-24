@@ -342,6 +342,7 @@ impl Shipping {
             pale: false,
             front: false,
             among: Some(Among { told, ..self.among(several, at, 0, false) }),
+            longest: None,
         };
         self.over(&mut aside, area, several, briefs, at, 0).0 - area.y
     }
