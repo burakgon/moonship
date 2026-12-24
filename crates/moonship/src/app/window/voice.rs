@@ -55,7 +55,7 @@ impl Viewer {
             }
         }
         let ready_models = self.voice.models.list.iter().filter(|m| m.state == "ready").count() + usize::from(self.voice.models.helper);
-        let made = (self.voice.choices.clone(), self.voice.stamp + ready_models as u64 * 1000, self.fleet.routes().iter().map(|r| r.name().to_owned()).collect::<Vec<_>>());
+        let made = (self.voice.choices.clone(), self.voice.stamp + ready_models as u64 * 1000, self.voice_routes());
         if self.voice.made.as_ref() != Some(&made) {
             self.voice_hearer();
             self.voice.made = Some(made);
@@ -75,6 +75,21 @@ impl Viewer {
         }
     }
 
+    /// The ways to the other computers, each of which can hear for this one:
+    /// that in front too. A window of its own has none, and goes by those of
+    /// the main one.
+    fn voice_routes(&self) -> Vec<Connection> {
+        let routes = match self.main() {
+            true => Some(self.connection.clone()).filter(|front| !front.stale()).into_iter().chain(self.fleet.routes()).collect(),
+            false => windows::ways(),
+        };
+        routes.into_iter().filter(Connection::remote).collect()
+    }
+
+    fn voice_route(&self, computer: &str) -> Option<Connection> {
+        self.voice_routes().into_iter().find(|route| route.name() == computer)
+    }
+
     /// Who hears and what tidies, as the settings say, each ready or not.
     fn voice_hearer(&mut self) {
         use crate::hearing::{self, Ask, providers};
@@ -84,7 +99,7 @@ impl Viewer {
         if self.voice.models.helper && self.voice.models.chosen(&choices).is_some_and(|m| m.state == "ready") {
             self.voice.ready.push("model");
         }
-        self.voice.computers = self.fleet.routes().iter().filter(|r| r.remote()).map(|r| r.name().to_owned()).collect();
+        self.voice.computers = self.voice_routes().iter().map(|r| r.name().to_owned()).collect();
         self.voice.missing = String::new();
         let hears = choices.hears.clone();
         let mut return_hearer = None;
@@ -113,7 +128,7 @@ impl Viewer {
                 let name = computer.trim_start_matches("computer ").to_owned();
                 let what = choices.model(&format!("@{name}")).unwrap_or_default();
                 let (service, model) = what.split_once(' ').map(|(a, b)| (a.to_owned(), b.to_owned())).unwrap_or_default();
-                let route = self.fleet.routes().into_iter().find(|route| route.remote() && route.name() == name);
+                let route = self.voice_route(&name);
                 match route {
                     None => {
                         self.voice.missing = heard_by::offline(&name);
@@ -192,7 +207,7 @@ impl Viewer {
         let id = talking::HEARS.get(i).copied().unwrap_or_default();
         if id == "computer" {
             let Some((computer, service)) = self.voice_remote.take() else { return };
-            let Some(route) = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer) else { return };
+            let Some(route) = self.voice_route(&computer) else { return };
             let (key, who) = (key.to_owned(), computer.clone());
             let shown = crate::hearing::providers::of(&service).map_or(service.clone(), |p| p.name.to_owned());
             self.voice.fetch(format!("key {computer}"), &view.waker(), move || {
@@ -249,7 +264,7 @@ impl Viewer {
     /// its row as it comes, which comes into sight for that, read there each
     /// second until it is in.
     pub(super) fn voice_remote_download(&mut self, view: View, computer: String, id: String) {
-        let Some(route) = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer) else { return };
+        let Some(route) = self.voice_route(&computer) else { return };
         let name = crate::hear::model(&id).map_or(id.clone(), |m| m.name.to_owned());
         self.voice.check("computer", Ok(format!("Asking {computer} to download {name}…")));
         let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
@@ -425,7 +440,7 @@ impl Viewer {
     /// Reads what another computer can hear with, beside the window, unless
     /// that is known.
     fn voice_offers(&mut self, view: View, computer: &str) {
-        let Some(route) = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer).filter(|_| self.voice.offered_by(computer).is_none()) else { return };
+        let Some(route) = self.voice_route(computer).filter(|_| self.voice.offered_by(computer).is_none()) else { return };
         let who = computer.to_owned();
         self.voice.fetch(format!("offers {computer}"), &view.waker(), move || talking::Fetched::Offers(who, route.voice(&["offers".into()], &[], 20).and_then(|text| talking::offers(&text))));
     }

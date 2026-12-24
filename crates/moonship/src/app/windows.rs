@@ -387,6 +387,11 @@ pub fn way(computer: &str) -> Option<Connection> {
     REGISTER.with_borrow(|register| register.reach.way(computer).cloned())
 }
 
+/// The ways to all computers that answer, as the main window has them.
+pub fn ways() -> Vec<Connection> {
+    REGISTER.with_borrow(|register| register.reach.ways.iter().filter(|way| !way.stale()).cloned().collect())
+}
+
 /// Whether a saved computer is connected.
 pub fn connected(computer: &str) -> Option<bool> {
     REGISTER.with_borrow(|register| register.reach.saved.iter().find(|(name, _)| name == computer).map(|(_, connected)| *connected))

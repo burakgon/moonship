@@ -59,6 +59,33 @@ fn a_key_kept_or_forgotten_in_settings_is_so_in_every_window() {
     within(&mut app, own, |app| until(|| talks(app) == "Add your Groq key in Settings, Voice."));
 }
 
+/// Another computer that hears does so for every window, and for the main one
+/// also while that very computer is in front there. Once it is away, each says
+/// so.
+#[test]
+fn another_computer_hears_in_every_window_and_while_it_is_in_front() {
+    let pair = Pair::new();
+    let host = &pair.here;
+    set(host, "voice-hears = computer studio\nvoice-models = @studio=groq whisper-1\n");
+    terminal_in(host, "Orbit", "Here");
+    terminal_in(&pair.there, "Comet", "There");
+    let mut app = voice(host, true);
+    app.ask("command 1");
+    let own = [("local.Orbit", host), ("studio.Comet", &pair.there)].map(|(row, computer)| {
+        keys_to(&mut app, Some(1));
+        app.back_to(row);
+        until(|| app.row(row).is_some_and(|row| row.front));
+        until(|| talks(&mut app) == "listens");
+        let own = open(&mut app, &workspace(computer, row.split_once('.').unwrap().1));
+        keys_to(&mut app, Some(own));
+        within(&mut app, own, |app| until(|| talks(app) == "listens"));
+        own
+    });
+    pair.run(&["bridge", "disconnect", "studio"]);
+    keys_to(&mut app, Some(own[0]));
+    within(&mut app, own[0], |app| until(|| talks(app) == "studio is not connected. Connect it, or choose who hears your words."));
+}
+
 /// Settings say and offer what their own window found, whatever another one
 /// draws meanwhile: that one has looked for no microphone.
 #[test]

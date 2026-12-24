@@ -870,7 +870,7 @@ pub struct Voice {
     /// Why nobody hears, where the settings chose someone who cannot.
     pub missing: String,
     /// What who hears was last made of; and a count of the keys changed.
-    pub made: Option<(Choices, u64, Vec<String>)>,
+    pub made: Option<(Choices, u64, Vec<Connection>)>,
     pub stamp: u64,
     /// What the settings show: the services ready, the other computers,
     /// what was fetched for them, and the microphone's test.
