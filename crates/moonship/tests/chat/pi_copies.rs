@@ -7,7 +7,7 @@ use super::claude::{quiet, send};
 use super::copies::{answer, answered as goes, goes_on};
 use super::doors::{back, killed, message};
 use super::follow::say;
-use super::pi_there::{FIRST, Lab, answered, chat, file, lab, listing, page, page_state, pi, sessions, turned, typed, until};
+use super::pi_there::{FIRST, Lab, answered, chat, file, lab, listing, over, page, page_state, pi, sessions, turned, typed, until};
 use super::*;
 
 const FORKED: &str = "Forked from a conversation with Pi after this answer. What is said here does not go there.";
@@ -348,11 +348,12 @@ fn a_copy_of_a_chat_with_pi_has_nothing_of_what_went_as_its_answer_ended_or_came
     let card = client.until(|l| l.contains("Run cargo bench?")).pop().unwrap();
     let card = field(&card[card[..card.find(r#""kind":"ask""#).unwrap()].rfind(r#"{"id":""#).unwrap()..], "id").unwrap();
     assert!(client.ask(r#"{"do":"send","text":"and next","when":"after"}"#).contains(r#""ok":true"#));
-    let mut done = |request: &str, wanted: &str| {
-        assert!(client.ask(request).contains(r#""ok":true"#));
+    let done = |client: &mut Client, request: &str, wanted: &str| {
+        let taken = client.ask(request);
+        assert!(taken.contains(r#""ok":true"#), "{taken}");
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let page = page(&mut client);
+            let page = page(client);
             if page.contains(wanted) {
                 return page;
             }
@@ -360,8 +361,10 @@ fn a_copy_of_a_chat_with_pi_has_nothing_of_what_went_as_its_answer_ended_or_came
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    done(&format!(r#"{{"do":"answer","ask":"{card}","choice":"yes"}}"#), "You said: and next");
-    let lines = done(r#"{"do":"shell","command":"!ls -a"}"#, "ran ls -a");
+    done(&mut client, &format!(r#"{{"do":"answer","ask":"{card}","choice":"yes"}}"#), "You said: and next");
+    // Pi runs a line of the person's once it is quiet.
+    over(&mut client, "and next");
+    let lines = done(&mut client, r#"{"do":"shell","command":"!ls -a"}"#, "ran ls -a");
     for (n, (words, had)) in [("asked", r#"["one","You said: one","ask first","You said: asked"]"#), ("and next", r#"["one","You said: one","ask first","You said: asked","and next","You said: and next"]"#)].into_iter().enumerate() {
         let (_copy, told) = goes_on(&ms, "chat:pi", &field(&hello, "chat").unwrap(), &answer(&lines, &format!("You said: {words}")), &[]);
         assert!(told.contains(FORKED) && !told.contains("ls -a"), "{told}");

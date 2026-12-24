@@ -12500,9 +12500,13 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
     }
     let mods = ms.dir.join("state/claude-mod");
     // Every file that would change, the skills then the hooks, and none
-    // changed yet.
+    // changed yet. A folder too long for the card is told by its end.
+    let mut asked = agents_card(&mut app);
+    let folder = asked.remove(6);
+    let told = folder.strip_prefix("file mod    ").unwrap_or_else(|| panic!("{folder}"));
+    assert!(told.ends_with("/state/claude-mod") && mods.display().to_string().ends_with(told.trim_start_matches('…')), "{told}");
     assert_eq!(
-        agents_card(&mut app),
+        asked,
         [
             CARD_ASKS,
             "says Moonship adds its skill, which tells them how to use Moonship from a Terminal, a hook, which tells each conversation the Terminal it runs in, and a mod for Claude Code, with which the chat of a claude in a Terminal goes back without typing there and shows what fills its context:",
@@ -12510,7 +12514,6 @@ fn the_app_sets_up_the_agents_from_its_menu_only_when_told_and_tells_what_it_did
             "file skill  ~/.agents/skills/moonship/SKILL.md",
             "file hook   ~/.claude/settings.json",
             "file hook   ~/.codex/hooks.json",
-            &format!("file mod    {}", mods.display()),
             CARD_UNDO,
             "button Set Up",
             "button Cancel",

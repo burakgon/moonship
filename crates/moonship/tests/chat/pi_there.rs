@@ -137,8 +137,28 @@ pub(super) fn turned(ms: &Moonship, id: &str, client: &mut Client, words: &str) 
     let sent = send(client, words);
     let answer = format!("You said: {words}\"");
     client.until(|l| l.contains(&answer));
+    over(client, words);
     until(|| page_state(ms, id).contains(r#""phase":"quiet""#));
     sent
+}
+
+/// Waits until the turn with the answer to `words` has ended, as the chat has
+/// it: a Pi that works is told of beside its file, so that one can still say
+/// quiet from before while the other has the answer.
+pub(super) fn over(client: &mut Client, words: &str) {
+    let answer = format!("You said: {words}\"");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let all = page(client);
+        let items: Vec<&str> = all.split(r#"{"id":""#).skip(1).collect();
+        let said = items.iter().rfind(|item| item.contains(&answer));
+        let turn = said.and_then(|item| item.split_once(r#""turn":""#)).and_then(|(_, rest)| rest.split('"').next());
+        if turn.is_some_and(|turn| items.iter().any(|item| item.starts_with(&format!(r#"{turn}","kind":"turn""#)) && item.contains(r#""end":"#))) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the turn with the answer to {words} did not end: {all}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Everything the conversation holds now, as one who opens it has it.
