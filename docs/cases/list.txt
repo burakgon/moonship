@@ -9,6 +9,8 @@
 # terminal   id, program, what the agent calls itself, Status, message,
 #            title, the name a person gave it
 # chat       id: its program is Moonship's and it holds a conversation
+# sleep      id, how the agent there sleeps (asleep, waking, or not-woken where
+#            it did not wake), what it said last or why it did not wake
 # bell       id: its Status is only guessed
 # ended      id
 # helper     id, the Terminal that opened it
@@ -148,6 +150,71 @@ press	sign	orbit	tab	3
 press	fold	orbit	fold	orbit
 press	project	notes	page	notes
 press	fold	notes	none	-
+
+case	an agent put to sleep keeps its row and its last words, and says that it wakes, or why it did not
+workspace	w1	orbit	orbit	main	1,2,3,4,5
+terminal	1	claude	claude-code	idle	Asleep · Press Return to wake it	Fix the list	-
+sleep	1	asleep	All 14 tests pass
+since	1	7500
+terminal	2	codex	codex	idle	Asleep · Press Return to wake it	Review	-
+sleep	2	asleep	-
+terminal	3	pi	pi	idle	Asleep · Press Return to wake it	Read the log	-
+sleep	3	waking	-
+terminal	4	claude	claude-code	error	Its conversation is gone.	Write the notes	-
+sleep	4	not-woken	Its conversation is gone.
+terminal	5	claude	claude-code	idle	Ready	Why frames drop	-
+front	5
+row	0	project	orbit	-	-	main
+row	0	agent	Fix the list	asleep	2h	Asleep · All 14 tests pass
+row	0	agent	Review	asleep	-	Asleep
+row	0	agent	Read the log	waking	-	Waking…
+row	0	agent	Write the notes	failed	-	It did not wake: Its conversation is gone.
+row	0	agent	Why frames drop	quiet	-	Ready
+press	agent	1	tab	1
+
+case	what an agent asleep came to keeps its sign until somebody looked at it
+workspace	w1	orbit	orbit	main	1,2
+terminal	1	claude	claude-code	done	Asleep · Press Return to wake it	Fix the list	-
+sleep	1	asleep	All 14 tests pass
+unseen	1
+terminal	2	codex	codex	error	Asleep · Press Return to wake it	Review	-
+sleep	2	asleep	The stream was cut off
+unseen	2
+row	0	project	orbit	-	-	main
+row	0	agent	Fix the list	done	-	Asleep · All 14 tests pass
+row	0	agent	Review	failed	-	Asleep · The stream was cut off
+
+case	a task and a folded project sleep only where every agent in them does, whatever shell is beside it
+workspace	w1	orbit	orbit	main	1,2
+workspace	w2	atlas	atlas	main	3
+workspace	w3	atlas	Flaky test	ms/flaky-test	4
+workspace	w4	notes	notes	main	5,6
+workspace	w5	paper	Figures	ms/figures	7,8
+terminal	1	claude	claude-code	idle	Asleep · Press Return to wake it	Fix the list	-
+sleep	1	asleep	All 14 tests pass
+terminal	2	zsh	-	-	-	-	-
+terminal	3	claude	claude-code	idle	Asleep · Press Return to wake it	Read the log	-
+sleep	3	asleep	Found it
+terminal	4	codex	codex	idle	Looks right	Review	-
+terminal	5	claude	claude-code	idle	Asleep · Press Return to wake it	Write the notes	-
+sleep	5	asleep	Pushed
+terminal	6	codex	codex	idle	Asleep · Press Return to wake it	Read them	-
+sleep	6	waking	-
+terminal	7	claude	claude-code	idle	Asleep · Press Return to wake it	Draw the figures	-
+sleep	7	asleep	Three are drawn
+terminal	8	zsh	-	-	-	-	-
+folded	orbit
+folded	atlas
+folded	notes
+front	8
+row	0	project	orbit	asleep	1	main
+row	0	project	atlas	quiet	2	main
+row	0	project	notes	waking	2	main
+row	0	project	paper	-	-	-
+row	0	task	Figures	asleep	-	Asleep · Three are drawn
+press	sign	orbit	none	-
+press	sign	notes	none	-
+press	task	w5	tab	8
 
 case	the project's own folder stands first, whenever it was added
 workspace	w2	orbit	Flaky test	ms/flaky-test	1
