@@ -887,12 +887,25 @@ printf 'in %s home=%s note=%s profile=%s\n' "$(basename "$(pwd -P)")" "${CLAUDE_
 exec /usr/bin/perl "${0%/*}/../claude.pl" "$@"
 "#;
 
+/// That program. macOS tells nothing of the variables of its own programs, perl
+/// among them, as it does of an agent's: there the stand-in runs by a copy.
+fn as_whom(ms: &Moonship) -> String {
+    if cfg!(not(target_os = "macos")) {
+        return AS_WHOM.to_owned();
+    }
+    let perl = ms.dir.join("perl");
+    if !perl.exists() {
+        std::fs::copy("/usr/bin/perl", &perl).unwrap();
+    }
+    AS_WHOM.replace("/usr/bin/perl", &format!("'{}'", perl.display()))
+}
+
 /// The same person, of whose Claude Code is told where and as whom it runs, in
 /// a folder of theirs, `orbit`, and whose shell has it keep its own elsewhere.
 fn person_of_several() -> Moonship {
     let ms = person();
     std::fs::rename(ms.dir.join("bin/claude"), ms.dir.join("claude.pl")).unwrap();
-    write_program(&ms.dir.join("bin/claude"), AS_WHOM.as_bytes());
+    write_program(&ms.dir.join("bin/claude"), as_whom(&ms).as_bytes());
     write_program(&ms.dir.join("shell/sh"), b"#!/bin/sh\nexport CLAUDE_CONFIG_DIR=\"$HOME/of-the-shell\"\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc \"$@\"\n");
     std::fs::create_dir_all(ms.dir.join("home/orbit")).unwrap();
     std::fs::create_dir_all(ms.dir.join("config")).unwrap();
@@ -1123,7 +1136,7 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
         not_woken(agent, "It said nothing for a minute.");
         let silent = std::fs::read_to_string(ms.dir.join("home/silent")).unwrap().trim().to_owned();
         until("the silent one's end", || wanted(!still_running(&silent), || silent.clone()));
-        program(AS_WHOM);
+        program(&as_whom(&ms));
     }
     // With what the program said that ended, in the place of the box that the
     // one before it left.
