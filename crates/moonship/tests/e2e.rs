@@ -1255,20 +1255,18 @@ fn handoff_after_handoff_runs_the_installed_binary_and_leaks_nothing() {
     ms.ok(&["handoff"]);
     let pid = |process: &str| std::fs::read_to_string(ms.dir.join(format!("run/{process}.pid"))).unwrap();
     let (keeper, core) = (pid("keeper"), pid("core"));
-    // A client that has just left may still be counted for a moment, longer
-    // on a busy machine: what is open once it stops changing.
+    // A client that has just left may still be counted for a moment, and the
+    // Core's own look at the projects comes as one a second after its start:
+    // the least of a while, which what leaks would raise as well.
     let open = || {
         let count = || (open_descriptors(keeper.trim()), open_descriptors(core.trim()));
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let (mut last, mut since) = (count(), Instant::now());
-        while since.elapsed() < Duration::from_millis(250) && Instant::now() < deadline {
+        let (mut least, until) = (count(), Instant::now() + Duration::from_millis(2500));
+        while Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
             let now = count();
-            if now != last {
-                (last, since) = (now, Instant::now());
-            }
+            least = (least.0.min(now.0), least.1.min(now.1));
         }
-        last
+        least
     };
     let after_one = open();
 

@@ -196,7 +196,9 @@ fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_not
     }
     until(|| app.ask("notifications").contains("not told"));
     let posted = app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n");
-    let said: Vec<Vec<&str>> = posted.lines().map(|line| line.split('\t').skip(3).collect()).collect();
+    let mut said: Vec<Vec<&str>> = posted.lines().map(|line| line.split('\t').skip(3).collect()).collect();
+    // Two that come at once ring the newest first.
+    said.sort();
     let untold = "Orbit: The agent was not told";
     assert!(matches!(said[..], [ref failed, ref told] if failed[..] == ["Checks failed", "Orbit: CI / test failed."] && told[0] == "Checks failed, and the agent was not told" && told[1].starts_with(untold)), "{posted}");
     app.ask("focus in");
