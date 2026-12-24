@@ -695,7 +695,7 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
                 "Tests passed before the last change" where it `was` passed, with no tests "Build passed before …"
     running     tests go on in the background: "Tests still running"
     then        they passed, and a command that writes files ran after them, with nothing here to tell whether it changed one:
-                "Tests passed, then cargo fmt ran"
+                "Tests passed, then cargo fmt ran". So it says of one in their own line, all of which ends at once
     none        no test met the filter: "0 tests ran", never "passed"
     unfinished  stopped, killed, or past a time limit: "Tests did not finish"
     unknown     "Tests ran, result not known"
@@ -710,21 +710,32 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
 `runs` are at most 12, `more` those left out; the first is the one the line speaks of. Of the same command the last run
 stands, `times` how often it ran. `exit` is there only where it is the run's own, `ms` where the step ran nothing else. An
 `unknown` one says `why`: its output was `piped` through the program `hid`, which hides how it ended; it was `joined` with
-others in one line; the agent told no exit status (`untold`). `running` counts from `began`. A `refused` one never ran.
+others in one line; the agent told no exit status (`untold`). It says none where its tool ended well, though what is in
+sight of its output says that no test ran, and where it still ran as its chat was closed or forked, so that nobody tells
+how it ended. `running` counts from `began`. A `refused` one never ran. `what` begins with `cd FOLDER && ` where that folder
+is not the chat's.
 `clips` are at most 4 recordings of Moonship's browser that were there by then, by their path on this computer; a picture
 it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`) counts as no command. `answers`
 are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused` count them all; the words of a
 standing answer are its `what`.
 
 Out of sight is a program or a script that nobody knows, a line that cannot be taken apart (`$(…)`, a loop, a
-here-document), a tool whose name does not say that it only looks, a line of the person's own that may have run tests, a
-command whose output tells of tests though it is none, as that of a commit whose hook ran them, and what a sub-agent ran
-where its agent does not tell the steps: Codex, Antigravity, and Claude Code in a Terminal. Of these last `unseen` is
-there, and a client says so at the end.
+here-document, one of more than 16 KB or 200 commands), a tool whose name does not say that it only looks, a line of the
+person's own that may have run tests, a command whose output tells of tests though it is none, as that of a commit whose
+hook ran them, and what a sub-agent ran where its agent does not tell the steps: Codex, Antigravity, and Claude Code in a
+Terminal. Of these last `unseen` is there, and a client says so at the end. Out of sight is what a hook runs, too, by those
+there are as the record is made: one in the settings of Claude Code or in Codex's `hooks.json` that may run tests while a
+turn goes on or as it ends, and any of the repository's that Git runs as it commits, merges or pushes, where the turn did
+that.
 
-It comes with `files`, `add` and `del`, in one `set`, and again when what went on in the background ended. In a Terminal
-it waits for the files, at most ten seconds. A turn that ended in a chat before 0.39 has none, nor has one with nothing to
-tell, and then nothing is known of it: no client says "No tests ran" there. A client of before passes both members by.
+It comes with `files`, `add` and `del`, in one `set`, and again when what went on in the background ended, for a turn of
+more than 200 steps once a second at most. In a Terminal it waits for the files, at most ten seconds. A turn that ended in
+a chat before 0.39 has none, nor has one with nothing to tell, and then nothing is known of it: no client says "No tests
+ran" there. A client of before passes both members by.
+
+It is made once and kept, as only the program that saw a step end knows when that was and where it began. A fork has it as
+the chat it comes from had it, a turn from before 0.39 none, and what Undo brings back has its own again. A conversation
+taken from its Terminal into a chat gets it from the agent's record there and from the looks kept of its files (below).
 
 ### The files of agents in Terminals
 
