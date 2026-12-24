@@ -1,0 +1,234 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import org.junit.Test
+
+/** A project with several repositories as the phone shows it: Changes and what it asks, the files, the pull requests, the list. Run with `several=yes`. */
+internal class TourRepositories : SceneTour() {
+    /** Changes of the workspace [name], a page or the column beside it, once all its repositories were looked at. */
+    private fun changesOf(name: String): Repositories {
+        open(name)
+        waitFor("its repositories", 20_000) { host.ships.looksOf(host.projects.active!!).isNotEmpty() }
+        press("workspace-changes")
+        val several = ui.runOnUiThread { checkNotNull(host.ships.repositories(host.projects.active!!.id)) }
+        waitFor("Changes", 20_000) { several.shown }
+        wait("changes-list")
+        settle(14)
+        return several
+    }
+    private fun leave() {
+        hide()
+        main { fleet.reset() }
+        ui.waitForIdle()
+    }
+    private fun choose(name: String) {
+        see("changes-repository-$name", "changes-list")
+        tap("changes-repository-$name")
+        settle(14)
+    }
+
+    @Test fun tour() {
+        begin(workspaces = 5)
+        part("changes") {
+            val several = changesOf("Keep the login")
+            shot("repos-changes", 900)
+            tap("changes-more")
+            shot("repos-menu", 500)
+            back()
+            settle(14)
+            choose("server")
+            shot("repos-second", 700)
+            tap("next-step")
+            wait("commit-field")
+            node("commit-field").performTextReplacement("Give back a hundred rows")
+            shot("repos-message", 700)
+            hide()
+            shot("repos-message-low", 500)
+            tap("commit-cancel")
+            gone("commit-field")
+            settle(14)
+            tap("changes-more")
+            tap("commit-together")
+            waitFor("the field for both", 20_000) { several.field != null && several.ready }
+            wait("commit-field")
+            shot("repos-both", 700)
+            hide()
+            shot("repos-both-low", 500)
+            main { several.stopWriting() }
+            settle(14)
+            see("change-web:src/app/session.ts", "changes-list")
+            tap("change-web:src/app/session.ts")
+            waitFor("its diff", 20_000) { (fleet.panel as? ReviewPage)?.detail != null }
+            shot("repos-diff", 900)
+            leave()
+        }
+        part("folder") {
+            changesOf("acme")
+            shot("repos-folder", 900)
+            see("changes-more-repositories", "changes-list")
+            shot("repos-folder-end", 500)
+            tap("changes-more-repositories")
+            settle(10)
+            shot("repos-folder-all", 500)
+            leave()
+        }
+        part("gone") {
+            changesOf("app")
+            shot("repos-gone", 900)
+            leave()
+        }
+        part("requests") {
+            changesOf("Sign in once")
+            waitFor("what GitHub says", 30_000) { host.ships.repositories(host.projects.active!!.id)?.looks?.values?.count { it.pull != null } == 2 }
+            shot("repos-requests", 1_200)
+            tap("changes-pr")
+            waitFor("its page", 30_000) { (fleet.panel as? PullPage)?.pull != null }
+            shot("repos-request", 1_200)
+            tap("pull-beside-server #8")
+            waitFor("the page of the one it goes with", 30_000) { (fleet.panel as? PullPage)?.pull?.optInt("number") == 8 }
+            shot("repos-request-second", 1_200)
+            leave()
+        }
+        part("column") {
+            changesOf("Sign in once")
+            // Only a wide window has it.
+            if (!exists("side-panel")) return@part
+            tap("panel-pull")
+            shot("repos-column-request", 1_500)
+            open("Keep the login")
+            tap("panel-files")
+            // The one chosen in Changes is open.
+            for (name in listOf("web", "server")) {
+                wait("context-repository-$name")
+                val state = node("context-repository-$name").fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+                if (state == context.getString(R.string.desktop_collapsed)) tap("context-repository-$name")
+            }
+            shot("repos-column-files", 1_200)
+            leave()
+        }
+        part("files") {
+            open("Keep the login")
+            main { fleet.open(FileBrowser(host, session)) }
+            wait("file-repository-server")
+            shot("repos-files", 1_200)
+            tap("file-repository-server")
+            shot("repos-files-second", 1_200)
+            leave()
+        }
+        part("find") {
+            open("Keep the login")
+            main { fleet.open(ProjectFilesPage(session)) }
+            wait("project-query")
+            node("project-query").performTextReplacement("log")
+            shot("repos-find", 1_500)
+            leave()
+        }
+        part("menu") {
+            open("Sign in once")
+            tap("workspace-tools")
+            settle(14)
+            shot("repos-session-menu", 700)
+            back()
+        }
+        part("pulls") {
+            main { fleet.openRow(PullsPage(fleet)) }
+            waitFor("the requests of both", 40_000) { exists("pulls-row-web #12") && exists("pulls-row-server #8") }
+            shot("repos-pulls", 900)
+            leave()
+        }
+        part("list") {
+            main { fleet.home() }
+            shot("repos-list", 1_200)
+            see("workspace-" + workspace("Sign in once"), "workspace-list")
+            hold("workspace-" + workspace("Sign in once"))
+            settle(14)
+            shot("repos-list-menu", 700)
+            back()
+        }
+    }
+
+    /** A step for all of them: done in both, and stopped where the hook of the second one refuses. */
+    @Test fun together() {
+        begin(workspaces = 5)
+        fun commits(several: Repositories, words: String) {
+            tap("changes-more")
+            tap("commit-together")
+            waitFor("the field for both", 20_000) { several.field != null && several.ready }
+            wait("commit-field")
+            node("commit-field").performTextReplacement(words)
+            waitFor("the button's moment is over") { several.takesPress }
+            tap("commit-send")
+            waitFor("it is over", 40_000) { several.round == null && several.said != null }
+            settle(14)
+        }
+        part("done") {
+            commits(changesOf("Keep the login"), "Remember who signed in")
+            shot("repos-done", 900)
+            tap("changes-more")
+            shot("repos-done-menu", 500)
+            back()
+            leave()
+        }
+        part("refused") {
+            commits(changesOf("store"), "Count what is on the shelf")
+            shot("repos-refused", 900)
+            back()
+            settle(14)
+            shot("repos-refused-after", 700)
+            leave()
+        }
+    }
+
+    /** What an agent did in two of them, and its question for trust. Run with `several=yes claude=chat` and the stand-ins that know of several. */
+    @Test fun chats() {
+        begin(workspaces = 7)
+        part("trust") {
+            val room = chat("Trust both")
+            waitFor("the question", 60_000) { room.asking != null }
+            settle(14)
+            shot("repos-trust", 900)
+        }
+        part("turn") {
+            val room = chat("Ask for the password")
+            waitFor("the question", 60_000) { room.asking != null }
+            settle(14)
+            tap("allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id })
+            waitFor("both are trusted", 30_000) { room.asking == null }
+            wait("chat-field")
+            node("chat-field").performTextReplacement("writes notes.txt asks, src/app/password.tsx form, ../server/notes.txt asks, ../server/src/password.py check")
+            hide()
+            tap("chat-send")
+            waitFor("its files", 60_000) { room.items.any { it.kind == "turn" && it.parts.count { part -> (part.files ?: 0) > 0 } > 1 } }
+            settle(30)
+            shot("repos-turn", 1_500)
+            tap(tag("files-"))
+            waitFor("the files of the turn", 20_000) { fleet.panel is TurnPage }
+            shot("repos-turn-files", 1_200)
+            leave()
+            // Back to before the message: the files of both, or of neither.
+            open("Ask for the password")
+            settle(14)
+            tap(tag("said-"))
+            tap("said-edit")
+            wait("rewind-files")
+            settle(14)
+            shot("repos-back", 700)
+            tap("rewind-files")
+            gone("rewind-files")
+            waitFor("the message is gone", 40_000) { room.items.none { it.kind == "user" } }
+            hide()
+            settle(14)
+            shot("repos-back-gone", 1_200)
+            // What went is brought again in both.
+            ui.onAllNodesWithText(context.getString(R.string.kit_undo))[0].performClick()
+            waitFor("the message is there again", 40_000) { room.items.any { it.kind == "user" } }
+            settle(14)
+            shot("repos-back-undone", 1_200)
+        }
+    }
+}
