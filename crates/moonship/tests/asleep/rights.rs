@@ -19,7 +19,8 @@ fn wakes_in(mut claude: Claude, times: usize, mode: &str) {
     claude.falls_asleep();
     claude.wakes(times);
     claude.does("box", "boxed");
-    assert!(claude.screen().contains(mode), "woken with {:?}:\n{}", starts(claude.ms).last(), claude.screen());
+    // Its foot is drawn after its answer.
+    until(mode, || wanted(claude.screen().contains(mode), || format!("woken with {:?}:\n{}", starts(claude.ms).last(), claude.screen())));
 }
 
 #[test]
