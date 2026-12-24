@@ -67,7 +67,7 @@ $ENV{PWD} = getcwd();
 my ($project) = $ENV{PWD} =~ m{([^/]+)/*$};
 $project //= '/';
 my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0, 0);
-my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
+my ($typed, $old, $planned, $here, $next, %locks, %records) = ('', 0, 0, 1);
 # The conversation a program in a Terminal that joined the server began there.
 my $there;
 # Where a sign-in's browser comes back to, for whom, and whether one came.
@@ -145,13 +145,15 @@ sub recorded {
     my $at = "$home/sessions";
     mkdir $_ for $home, $at;
     mkdir $at .= "/$_" for $year + 1900, sprintf('%02d', $month + 1), sprintf('%02d', $day);
-    open my $record, '>', "$at/rollout-2026-12-17T20-43-40-$id.jsonl" or die "no record: $!";
+    open my $record, '>', $records{$id} = "$at/rollout-2026-12-17T20-43-40-$id.jsonl" or die "no record: $!";
     print $record $json->encode({ type => 'session_meta', payload => { id => $id, cwd => $cwd // $ENV{PWD} } }), "\n";
     close $record;
     return unless $alone;
     mkdir "$home/thread-writer-locks";
     open $locks{$id}, '>', "$home/thread-writer-locks/$id.lock" or die "no lock: $!";
 }
+# Its record says when a turn begins and ends.
+sub goes { my ($t, $what) = @_; my $at = $records{ $t->{id} } or return; open my $record, '>>', $at or return; print $record $json->encode({ type => 'event_msg', payload => { type => $what } }), "\n"; close $record }
 # For a moment it says none when it comes to show another.
 sub titled_anew { my $t = $thread; $thread = undef; titled(''); $thread = $t }
 sub report {
@@ -209,6 +211,7 @@ sub ended {
     note($t, 'thread/status/changed', status => activity($t));
     note($t, 'thread/tokenUsage/updated', turnId => $turn->{id}, tokenUsage => { last => { totalTokens => 1234 }, modelContextWindow => 272000 });
     note($t, 'turn/completed', turn => shown_turn($turn)) unless $t->{parent} && -e "$ENV{HOME}/codex-mute";
+    goes($t, $how eq 'interrupted' ? 'turn_aborted' : 'task_complete');
     return if $t != $thread;
     if ($how eq 'completed' && $planned && $t->{mode} eq 'plan') { $planned = 2; shown('Implement this plan?') }
     tells($t) if delete $t->{back};
@@ -229,6 +232,7 @@ sub begins {
         push @{ $t->{turns} }, $t->{turn};
         note($t, 'thread/status/changed', status => activity($t));
         note($t, 'turn/started', turn => shown_turn($t->{turn}));
+        goes($t, 'task_started');
         status('working') if $t == $thread;
         person($t, $content, $uuid);
         tells($t) if $first && $t == $thread;

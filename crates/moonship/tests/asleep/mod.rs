@@ -1459,6 +1459,38 @@ fn a_command_a_codex_left_at_its_shared_server_is_named_and_ends_with_it() {
     assert_eq!(state(&ms, &id)[0], "asleep");
 }
 
+/// A sub-agent of a Codex goes on after the turn that began it, of which the
+/// Codex says that it is done: while one is at work it does not sleep, whoever
+/// runs it, and it does once that has ended.
+#[test]
+fn a_codex_whose_sub_agent_is_at_work_is_not_put_to_sleep() {
+    let ms = shared_codex();
+    let (shared, _) = codex_begins(&ms, &[], "spawn slow", "");
+    let alone = ms.open(&["codex", "--no-daemon"]);
+    until("the other Codex", || { let screen = ms.ok(&["read", &alone]); wanted(screen.contains("Stand-in Codex in a terminal"), || screen) });
+    ms.ok(&["write", &alone, "spawn slow\r"]);
+    // How many turns go on, as the records of the conversations say.
+    let go_on = |many: usize| until("the turns that go on", || {
+        let ends = Command::new("sh").args(["-c", "for record in home/.codex/sessions/*/*/*/*; do tail -n 1 \"$record\"; done"]).current_dir(&ms.dir).output().unwrap();
+        let ends = String::from_utf8(ends.stdout).unwrap();
+        wanted(ends.matches("task_started").count() == many, || ends)
+    });
+    go_on(2);
+    until("its Status", || wanted(state(&ms, &alone)[0] == "done", || ms.ok(&["status"])));
+    for id in [&shared, &alone] {
+        let out = ms.run(&["sleep", id, "--anyway"]);
+        assert_eq!((out.status.success(), String::from_utf8_lossy(&out.stdout).as_ref()), (false, format!("Terminal {id} stays awake. It is working.\n").as_str()), "{}", codex_log(&ms));
+    }
+    for left in [1, 0] {
+        std::fs::write(ms.dir.join("home/.codex/stand-in-end"), "").unwrap();
+        go_on(left);
+    }
+    for id in [&shared, &alone] {
+        ms.ok(&["sleep", id, "--anyway"]);
+        assert_eq!(state(&ms, id)[0], "asleep");
+    }
+}
+
 /// What a Codex that runs by itself left running, a build or a server that has
 /// the place of its shell, is named before it ends. A server of its own for its
 /// tools, which it speaks with, is not.

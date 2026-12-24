@@ -193,6 +193,9 @@ impl Looked {
         let folder = sys::folder(self.pid).unwrap_or_else(|| self.text("folder").to_owned());
         let words = given(self.agent, &sys::arguments(self.pid), &self.profile_gives(), &folder, works, taken_back);
         let served = self.served(&all);
+        if self.helper_works(served.as_ref()) {
+            return Err(WORKING.into());
+        }
 
         let mut lost = Vec::new();
         match typed {
@@ -301,6 +304,17 @@ impl Looked {
             left.retain(|pid| all.still(*pid));
         }
         left
+    }
+
+    /// Whether a sub-agent of a Codex is at work. It goes on after the turn that
+    /// began it, and the Status says that this one is done.
+    fn helper_works(&self, served: Option<&Served>) -> bool {
+        let session = self.text("session");
+        self.agent == Agent::Codex
+            && match served {
+                Some(served) => codex::login::helper_works(&served.server, session).unwrap_or_default(),
+                None => codex::helper_works(self.pid, session),
+            }
     }
 
     /// The programs that end with it and were not only for it: what it says or

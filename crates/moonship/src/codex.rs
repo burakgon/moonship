@@ -93,8 +93,48 @@ pub fn socket(path: &Path) -> Option<PathBuf> {
 /// that runs by itself, as one started with other settings (`-c`, `-p`),
 /// keeps the lock of its conversation itself.
 pub fn shares(pid: sys::Pid) -> bool {
+    server(pid).is_some() && locked(pid).is_empty()
+}
+
+/// The conversations whose locks the Codex in process `pid` keeps: those it
+/// has open itself, and no server for it.
+fn locked(pid: sys::Pid) -> Vec<String> {
     let lock = |path: &PathBuf| path.parent().and_then(Path::file_name).is_some_and(|folder| folder == "thread-writer-locks");
-    server(pid).is_some() && !sys::open_files(pid).iter().any(lock)
+    let locks = sys::open_files(pid).into_iter().filter(lock);
+    locks.filter_map(|path| path.file_stem()?.to_str().map(str::to_owned)).collect()
+}
+
+/// Whether a sub-agent of the Codex in process `pid`, which runs by itself and
+/// shows `session`, is at work: it goes on after the turn that began it. That
+/// Codex has it open as well, and its record says when a turn begins and ends.
+pub fn helper_works(pid: sys::Pid, session: &str) -> bool {
+    let Some(home) = home(pid) else { return false };
+    let record = |id: &String| records(&home, begun(id)?).find(|(kept, _)| kept == id).map(|(_, record)| record);
+    locked(pid).iter().filter(|id| *id != session).filter_map(record).any(|record| in_a_turn(&record))
+}
+
+/// Whether the last turn that the `record` of a conversation tells of goes on.
+fn in_a_turn(record: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(record) else { return false };
+    let mut goes_on = false;
+    for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
+        // What a line is stands at its head, and what was said after it, where
+        // a quote is never bare.
+        let head = String::from_utf8_lossy(&line[..line.len().min(200)]);
+        let is = |names: &[&str]| head.contains(r#""type":"event_msg""#) && names.iter().any(|name| head.contains(&format!(r#""type":"{name}""#)));
+        if is(&["task_started", "turn_started"]) {
+            goes_on = true;
+        } else if is(&["task_complete", "turn_complete", "turn_aborted"]) {
+            goes_on = false;
+        }
+    }
+    goes_on
+}
+
+/// The conversation that began `thread`, a sub-agent's, as a server tells it.
+pub(crate) fn parent(thread: &J) -> Option<&str> {
+    let spawned = || thread.get("source")?.get("subAgent")?.get("thread_spawn")?.str("parent_thread_id");
+    thread.str("parentThreadId").or_else(spawned)
 }
 
 /// What names the conversation a command of Codex's is run for, in that
@@ -375,6 +415,29 @@ mod tests {
         let long = "a name that goes on for rather long so that one can see where a title is cut";
         assert!(means("a name that goes on for rather long so that o...", long) && !means("a name that goes on for rather short so that...", long) && !means("a n...", long));
         assert!(within("orbit", "/Users/ada/orbit") && within("orbit", "/Users/ada/orbit/deep/er") && !within("orbit", "/Users/ada/other"));
+    }
+
+    /// As Codex 0.180 writes it down. What was said there counts for nothing.
+    #[test]
+    fn a_record_says_whether_a_turn_goes_on() {
+        let record = std::env::temp_dir().join(format!("ms-codex-turns-{}", std::process::id()));
+        let line = |kind: &str, payload: &str| format!("{{\"timestamp\":\"2026-12-24T13:09:12.004Z\",\"type\":\"{kind}\",\"payload\":{payload}}}\n");
+        let [begins, ends, stops] = ["task_started", "task_complete", "turn_aborted"].map(|what| line("event_msg", &format!(r#"{{"type":"{what}","turn_id":"01a2a82c-17d1-7402-9ae3-d3fa3ed94d7a"}}"#)));
+        let says = line("event_msg", r#"{"type":"agent_message","message":"\"type\":\"task_complete\""}"#);
+        let step = line("response_item", r#"{"type":"function_call","name":"task_complete"}"#);
+        for (lines, goes_on) in [
+            (vec![], false),
+            (vec![&begins], true),
+            (vec![&begins, &says, &step], true),
+            (vec![&begins, &ends], false),
+            (vec![&begins, &stops, &says], false),
+            (vec![&begins, &ends, &begins], true),
+        ] {
+            std::fs::write(&record, lines.into_iter().map(String::as_str).collect::<String>()).unwrap();
+            assert_eq!(in_a_turn(&record), goes_on, "{}", std::fs::read_to_string(&record).unwrap());
+        }
+        std::fs::remove_file(&record).unwrap();
+        assert!(!in_a_turn(&record));
     }
 
     /// Codex's own folder, as it is after some conversations, and a Terminal's

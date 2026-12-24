@@ -25,6 +25,7 @@ use crate::chat::drive::{Driver, Event, Message, open};
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use crate::codex::apart::Apart;
+use crate::codex::parent;
 use crate::sys;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -1792,12 +1793,6 @@ impl Joined {
             self.events.push(Event::State(state));
         }
     }
-}
-
-/// The conversation that began `thread`, a sub-agent's.
-fn parent(thread: &J) -> Option<&str> {
-    let spawned = || thread.get("source")?.get("subAgent")?.get("thread_spawn")?.str("parent_thread_id");
-    thread.str("parentThreadId").or_else(spawned)
 }
 
 /// What a sub-agent is called.

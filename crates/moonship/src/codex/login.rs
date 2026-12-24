@@ -318,6 +318,30 @@ pub fn left_running(path: &Path, thread: &str) -> Option<Vec<Left>> {
     }
 }
 
+/// Whether a sub-agent of the conversation `thread` is at work, or one of its
+/// own, where the server that listens at `path` has them. None where it does not
+/// tell.
+pub fn helper_works(path: &Path, thread: &str) -> Option<bool> {
+    let mut server = Client::join(path)?;
+    let mut from = J::obj();
+    let (mut parents, mut at_work) = (HashMap::new(), Vec::new());
+    loop {
+        let open = server.ask("thread/loaded/list", from)?;
+        for id in open.arr("data").iter().filter_map(J::as_str) {
+            let Some(told) = server.ask("thread/read", J::obj().with("threadId", id)) else { continue };
+            let Some(told) = told.get("thread") else { continue };
+            parents.extend(super::parent(told).map(|parent| (id.to_owned(), parent.to_owned())));
+            at_work.extend((told.get("status").and_then(|status| status.str("type")) == Some("active")).then(|| id.to_owned()));
+        }
+        from = match open.str("nextCursor") {
+            Some(next) => J::obj().with("cursor", next),
+            None => break,
+        };
+    }
+    let above = |id: &String| std::iter::successors(parents.get(id), |id| parents.get(*id)).take(parents.len());
+    Some(at_work.iter().any(|id| above(id).any(|parent| parent == thread)))
+}
+
 /// Has that server end them. Whether it says that it did.
 pub fn end_left(path: &Path, thread: &str) -> bool {
     Client::join(path).is_some_and(|mut server| server.ask("thread/backgroundTerminals/clean", J::obj().with("threadId", thread)).is_some())
