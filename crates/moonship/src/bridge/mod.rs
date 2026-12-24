@@ -80,7 +80,7 @@ mod gates {
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-pub use place::{Step, absent};
+pub use place::{ROOM, Step, absent};
 pub use worker::Destination;
 pub(crate) use worker::{Broken, Keeper};
 #[cfg(target_os = "macos")]

@@ -115,7 +115,7 @@ fn gets_it(system: &str, program: &str) {
     // It is no failure: it says what is missing and does it when asked to.
     says(&mut app, "computers-main", "Install and Connect");
     assert!(line(&mut app, "computers-hint").starts_with("computers-hint plain "));
-    assert!(line(&mut app, "computers-hint").ends_with(" Moonship is not on bare yet. It is one program of 8 MB in ~/.local/bin, for your account there."));
+    assert!(line(&mut app, "computers-hint").ends_with(" Moonship is not on bare yet. It is one program of 26 MB in ~/.local/bin, for your account there."));
     assert!(!bare.there.0.join(".local").exists(), "nothing is put there without a press");
     send_key(&mut app, 0x24, 0);
     until(|| app.scene().contains("active-computer bare "));
@@ -184,7 +184,7 @@ fn what_stands_in_the_way_is_said_and_nothing_is_left_there() {
         ("Darwin x86_64", "", "Moonship runs on Macs with Apple silicon. bare has an Intel processor."),
         ("FreeBSD amd64", "", "Moonship runs on Linux and macOS, on Intel, AMD and Arm processors. bare has FreeBSD amd64."),
         ("Linux x86_64", "echo busy > \"$HOME/.local\"", "~/.local cannot be written on bare. Check who owns it there, then try again."),
-        ("Linux x86_64", "printf '#!/bin/sh\\nhead -c 10\\necho gzip: write error: No space left on device >&2\\nexit 1\\n' > \"$HOME/bin/gzip\"; chmod 755 \"$HOME/bin/gzip\"", "There is no room for Moonship on bare. It needs 8 MB."),
+        ("Linux x86_64", "printf '#!/bin/sh\\nhead -c 10\\necho gzip: write error: No space left on device >&2\\nexit 1\\n' > \"$HOME/bin/gzip\"; chmod 755 \"$HOME/bin/gzip\"", "There is no room for Moonship on bare. It needs 26 MB."),
     ] {
         let bare = Bare::new(system);
         assert!(Command::new("/bin/sh").args(["-ec", how]).env("HOME", &bare.there.0).status().unwrap().success());

@@ -30,7 +30,7 @@ why and keeps what you typed. The address also takes `--port`, `--identity`,
 installer puts it.
 
 A computer without Moonship is no obstacle. The card says so, and
-**Install and Connect** puts it there and goes on: one program of 8 MB, in
+**Install and Connect** puts it there and goes on: one program of 26 MB, in
 `~/.local/lib/moonship` with a link in `~/.local/bin`, for your account alone.
 It runs on any Linux distribution, on Intel, AMD and Arm processors, and on
 Macs with Apple silicon, and uses no administrator rights. Nothing is put on a
