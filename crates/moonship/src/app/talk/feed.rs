@@ -1248,6 +1248,7 @@ impl<'a> Builder<'a> {
                 } else {
                     match named.as_ref().and_then(|c| c.str("name")) {
                         Some(name) if yes && name.starts_with("Allow") && !name.contains(' ') => "Allowed".into(),
+                        Some(name) if !yes && name.starts_with("Don’t Allow") => if item.str("code").is_empty() { "Not allowed" } else { "Not allowed:" }.into(),
                         Some(name) if !yes && !item.str("code").is_empty() => format!("{name}:"),
                         Some(name) => name.to_owned(),
                         None => "Answered".into(),
@@ -1840,6 +1841,20 @@ mod tests {
         let ask = |choice: &str| format!(r#"{{"n":1,"set":[{{"id":"trust-1","kind":"ask","at":1,"of":"allow","trust":true,"title":"Do you trust this folder?","what":"/Users/ada/Developer/orbit","state":"answered","answer":{{"by":"Ada","choice":"{choice}"}},"choices":[{{"id":"trust","name":"Trust and Go On","main":true}},{{"id":"deny","name":"Don’t Trust","no":true}}]}}]}}"#);
         let said = |choice: &str| build(&conversation(&[&ask(choice)]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(words).collect::<Vec<_>>();
         assert_eq!((said("trust"), said("deny")), (vec!["Trusted orbit · you, on Ada".to_owned()], vec!["Not trusted: orbit · you, on Ada".to_owned()]));
+    }
+
+    #[test]
+    fn a_command_refused_reads_as_one_that_was_not_allowed() {
+        let said = |code: &str, name: &str| {
+            let ask = format!(r#"{{"n":1,"set":[{{"id":"a","kind":"ask","at":1,"of":"allow","state":"answered","title":"Run this command?"{code},"answer":{{"by":"Ada","choice":"no"}},"choices":[{{"id":"yes","name":"Allow","main":true}},{{"id":"no","name":"{name}","no":true}}]}}]}}"#);
+            build(&conversation(&[&ask]), &mut Cache::default(), &Opened::default(), 600., 0.).rows.iter().map(|row| words(row).replace("  ", " ")).collect::<Vec<_>>()
+        };
+        let command = r#","code":"rm -rf target""#;
+        for name in ["Don’t Allow", "Don’t Allow…"] {
+            assert_eq!(said(command, name), ["Not allowed: rm -rf target · you, on Ada"]);
+            assert_eq!(said("", name), ["Not allowed · you, on Ada"]);
+        }
+        assert_eq!(said(command, "Keep It"), ["Keep It: rm -rf target · you, on Ada"]);
     }
 
     #[test]

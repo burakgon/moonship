@@ -246,7 +246,7 @@ enum ChatAsk {
     }
 
     /// The line an answered card leaves, as the desktop words it: "Allowed
-    /// cargo check · MacBook", "Don't Allow: rm -rf build · you, on the iPhone".
+    /// cargo check · MacBook", "Not allowed: rm -rf build · you, on the iPhone".
     static func line(_ item: ChatItem, said: String?, me: String, device: String) -> String {
         let answer = item["answer"]
         var words: String
@@ -265,6 +265,9 @@ enum ChatAsk {
             let name = named?["name"]?.string
             if let name, yes, name.hasPrefix("Allow"), !name.contains(" ") {
                 words = String(localized: "Allowed")
+            } else if let name, !yes, name.hasPrefix("Don’t Allow") {
+                // Also where the agent was stopped with it: it says so itself.
+                words = String(localized: "Not allowed")
             } else if let name {
                 words = ChatWords.local(name)
             } else {

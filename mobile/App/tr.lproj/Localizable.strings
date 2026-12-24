@@ -528,6 +528,7 @@
 "%lld of %lld" = "%lld / %lld";
 "(withdrawn)" = "(geri çekildi)";
 "Allowed" = "İzin verildi";
+"Not allowed" = "İzin verilmedi";
 "Camera" = "Kamera";
 "Failed after %@" = "%@ sonra başarısız oldu";
 "Folded" = "Kapalı";

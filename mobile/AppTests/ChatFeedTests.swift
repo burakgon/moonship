@@ -755,7 +755,7 @@ import Testing
                 == String(localized: "Allowed") + " cargo check · MacBook")
         #expect(
             ChatAsk.line(allow("deny", by: "Ada's iPhone"), said: nil, me: "Ada's iPhone", device: "iPhone")
-                == ChatWords.local("Don’t Allow") + ": cargo check · " + String(localized: "you, on the iPhone"))
+                == String(localized: "Not allowed") + ": cargo check · " + String(localized: "you, on the iPhone"))
         #expect(
             ChatAsk.line(allow("always", by: "MacBook"), said: nil, me: "x", device: "iPhone")
                 == ChatWords.local("Always allow cargo") + " · MacBook")
