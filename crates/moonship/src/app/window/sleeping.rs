@@ -749,11 +749,13 @@ impl Viewer {
     }
 
     /// The agents of a computer that can be put to sleep, but the one in
-    /// front: somebody is about to say something to it.
+    /// front in this window or in another: somebody is about to say something
+    /// to it.
     fn quiet_agents(&self, computer: &str) -> Vec<Sleeper> {
         let Some((_, bar)) = self.list_of(computer) else { return Vec::new() };
         let front = bar.focus().filter(|_| computer == self.connection.name());
-        bar.quiet_agents().into_iter().filter(|id| Some(*id) != front).map(|id| (computer.to_owned(), id)).collect()
+        let elsewhere = windows::fronts(computer);
+        bar.quiet_agents().into_iter().filter(|id| Some(*id) != front && !elsewhere.contains(id)).map(|id| (computer.to_owned(), id)).collect()
     }
 
     /// "Put Quiet Agents to Sleep" in a computer's menu, where it has agents

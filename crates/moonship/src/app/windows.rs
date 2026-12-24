@@ -931,6 +931,11 @@ pub fn front_beside(view: View, computer: &str) -> Option<Front> {
     front().filter(|front| front.view != view && front.computer == computer)
 }
 
+/// What each window has in front of a computer, as it said last.
+pub fn fronts(computer: &str) -> Vec<u32> {
+    REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.computer == computer).filter_map(|known| known.stands.as_ref()?.front).collect())
+}
+
 /// Whether a window has the keys.
 pub fn has_keys(view: View) -> bool {
     REGISTER.with_borrow(|register| register.keys == Some(view))

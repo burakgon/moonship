@@ -37,9 +37,10 @@ impl Bar {
     }
 
     /// The agents that can be put to sleep now, in the order of their
-    /// Terminals.
+    /// Terminals: in a window of its own those it has.
     pub fn quiet_agents(&self) -> Vec<u32> {
-        let mut quiet: Vec<u32> = self.facts.keys().copied().filter(|&id| self.sleep(id).is_some_and(|(sleep, _)| sleep == CAN)).collect();
+        let here = |id: u32| self.whole() || self.has_here(id) == Some(true);
+        let mut quiet: Vec<u32> = self.facts.keys().copied().filter(|&id| here(id) && self.sleep(id).is_some_and(|(sleep, _)| sleep == CAN)).collect();
         quiet.sort_unstable();
         quiet
     }

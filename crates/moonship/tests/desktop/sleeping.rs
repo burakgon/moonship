@@ -542,6 +542,35 @@ fn quiet_agents_sleep_but_the_one_in_front() {
     until(|| state(&mut app, &login) == "asleep");
 }
 
+/// Nor does the one in front in another window, which somebody looks at too.
+/// A window of its own has those of what it holds alone sleep.
+#[test]
+fn quiet_agents_sleep_but_those_in_front_in_a_window() {
+    use super::own_window::{main_window, open, within};
+    let host = computer();
+    let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let guide = agent(&host, "Orbit", "Write the guide", "Two parts are written.", "");
+    let list = agent(&host, "Atlas", "Sort the list", "It is sorted.", "");
+    let plan = agent(&host, "Atlas", "Plan the week", "The week is planned.", "");
+    let mut app = main_window(&host, &list);
+    let own = open(&mut app, &super::along::workspace(&host, "Orbit"));
+    within(&mut app, own, |app| {
+        app.click(&format!("tab {login}"));
+        see(app, &format!("\npane-keys {login} "));
+    });
+    let asleep = |app: &mut App| [&login, &guide, &list, &plan].map(|id| agent_row(app, &format!("local.{id}")).is_some_and(|row| row.starts_with("asleep ")));
+    within(&mut app, own, |app| {
+        until_offered(app, &format!("tab {guide}"), "Put to Sleep");
+        app.ask(QUIET);
+        until(|| toasts(app) == ["“Write the guide” is asleep. | Undo"]);
+    });
+    until(|| asleep(&mut app) == [false, true, false, false]);
+    until_offered(&mut app, &format!("tab {plan}"), "Put to Sleep");
+    app.ask(QUIET);
+    until(|| toasts(&mut app) == ["“Plan the week” is asleep. | Undo"]);
+    until(|| asleep(&mut app) == [false, true, false, true]);
+}
+
 /// An answer that nobody has looked at stays marked as such: the moon comes
 /// once it was seen.
 #[test]
