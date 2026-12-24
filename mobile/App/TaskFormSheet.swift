@@ -396,15 +396,12 @@ struct TaskFormSheet: View {
     }
     private var profile: AgentProfile? { host?.agentProfiles?.first { $0.id == draft.form.profile } }
     private var projects: [Projects.Group] { host?.projects.groups.filter { $0.primary != nil } ?? [] }
-    /// Its folder is no Git repository: each run works in it.
+    /// Its folder holds no Git repository: each run works in it.
     private var plain: Bool {
-        if let project = projects.compactMap(\.primary).first(where: { $0.root == draft.form.project }) {
-            return !project.isGit
-        }
-        guard let id = draft.editing, let task = book?.task(id), case .workspace(let folder, _) = task.place else {
-            return false
-        }
-        return task.notInGit && folder == draft.form.project
+        let folder = draft.form.project
+        return TaskWords.inFolder(
+            folder, of: projects.lazy.compactMap(\.primary).first { $0.root == folder },
+            task: draft.editing.flatMap { book?.task($0) })
     }
 
     var body: some View {

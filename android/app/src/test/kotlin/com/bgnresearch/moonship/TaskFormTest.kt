@@ -124,4 +124,18 @@ class TaskFormTest {
         assertEquals("stop", over.overlap)
         assertEquals(listOf("tasks", "edit", "t1", "--edited", "y", "--name", "Mine", "--limit", "120"), over.edit("t1", "y", now))
     }
+
+    /** A folder without Git that holds repositories gives each run a branch in every one of them: nobody's only copy is worked on. */
+    @Test fun onlyAFolderThatHoldsNoRepositoryIsWorkedInItself() {
+        val acme = Examples.list(Examples.repositories("lists", "inside a folder")).workspaces[0]
+        val (orbit, notes) = Examples.list(Examples.repositories("lists", "one")).workspaces
+        assertEquals(listOf(false, false, true, true),
+            listOf(acme, orbit, notes, acme.copy(repositories = emptyList())).map { worksInFolder(it.root, it, null) })
+        // Of a project the list has not, by what the computer told of the task, as long as it is for that folder.
+        val plain = JSONObject("""{"id":"t1","notInGit":true,"place":{"kind":"new","folder":"/home/dev/notes"}}""")
+        assertTrue(worksInFolder("/home/dev/notes", null, plain))
+        assertFalse(worksInFolder("/home/dev/orbit", null, plain))
+        assertFalse(worksInFolder("/home/dev/notes", null, JSONObject(plain.toString()).put("notInGit", false)))
+        assertFalse(worksInFolder("/home/dev/notes", null, null))
+    }
 }

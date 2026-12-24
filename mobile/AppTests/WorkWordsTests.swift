@@ -338,6 +338,42 @@ import Testing
         #expect(changes(other).message.text.isEmpty)
     }
 
+    /// What is written for all repositories of a folder without Git is found
+    /// as the words of each of them are.
+    @Test func aFolderThatHoldsRepositoriesFindsItsWordsToo() throws {
+        /// The folder and each of its repositories, with ids that begin so.
+        func parts(_ ids: String, alone: Bool = false) throws -> [ProjectWorkspace] {
+            var list = try Told.repositories("lists", "inside a folder")
+            var rows = try #require(list["workspaces"] as? [[String: Any]])
+            if alone { rows[0]["repositories"] = nil }
+            list["workspaces"] = [rows[0]]
+            let text = Told.text(list).replacingOccurrences(of: "\"0000", with: "\"" + ids)
+            let row = try #require(ProjectCatalog(reading: Data(text.utf8)).workspaces.first)
+            return [row] + row.repos.map(row.alone)
+        }
+        func write(_ parts: [ProjectWorkspace], in kept: Kept) {
+            let shelf = WorkShelf(store: kept.store)
+            for part in parts {
+                shelf.words(of: part.id.key, in: nil, among: parts, on: profile).together.text =
+                    "Draw less in " + part.folder
+            }
+        }
+        func read(_ parts: [ProjectWorkspace], in kept: Kept) -> [String] {
+            let shelf = WorkShelf(store: kept.store)
+            return parts.map { shelf.words(of: $0.id.key, in: nil, among: parts, on: profile).together.text }
+        }
+        let kept = Kept()
+        write(try parts("aaaa"), in: kept)
+        #expect(
+            try read(parts("bbbb"), in: kept)
+                == ["", "/api", "/web"].map { "Draw less in /home/dev/acme" + $0 })
+        // Without any it is a folder nobody commits in.
+        let none = Kept()
+        write(try parts("aaaa", alone: true), in: none)
+        #expect(!none.isEmpty)
+        #expect(try read(parts("bbbb", alone: true), in: none) == [""])
+    }
+
     @Test func wordsGoWithAWorkspaceThatIsDeletedHereAndWithItsComputer() async throws {
         let kept = Kept()
         var fate = "deleted"

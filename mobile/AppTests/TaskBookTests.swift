@@ -17,6 +17,35 @@ import Testing
         return UserDefaults(suiteName: name)!
     }
 
+    // MARK: Where its runs work
+
+    /// A folder without Git that holds repositories gives each run a branch
+    /// in every one of them: nobody's only copy is worked on.
+    @Test func onlyAFolderThatHoldsNoRepositoryIsWorkedInItself() async throws {
+        func rows(_ name: String, _ change: (inout [String: Any]) -> Void = { _ in }) throws -> [ProjectWorkspace] {
+            var list = try Told.repositories("lists", name)
+            var rows = try #require(list["workspaces"] as? [[String: Any]])
+            change(&rows[0])
+            list["workspaces"] = rows
+            return try ProjectCatalog(reading: Data(Told.text(list).utf8)).workspaces
+        }
+        let all =
+            try rows("inside a folder").prefix(1) + rows("one")
+            + rows("inside a folder") { $0["repositories"] = nil }.prefix(1)
+        #expect(all.map(\.project) == ["acme", "orbit", "notes", "acme"])
+        #expect(all.map { TaskWords.inFolder($0.root, of: $0, task: nil) } == [false, false, true, true])
+        // Of a project the list has not, by what the computer told of the
+        // task, as long as it is for that folder.
+        let book = TaskBook()
+        let told = try list(task("t1", "Nightly", #""on":true,"notInGit":true"#), task("t2"))
+        #expect(await book.read { _ in .success(told) })
+        let (plain, other) = (try #require(book.task("t1")), try #require(book.task("t2")))
+        #expect(TaskWords.inFolder("/w/orbit", of: nil, task: plain))
+        #expect(!TaskWords.inFolder("/w/other", of: nil, task: plain))
+        #expect(!TaskWords.inFolder("/w/orbit", of: nil, task: other))
+        #expect(!TaskWords.inFolder("/w/orbit", of: nil, task: nil))
+    }
+
     // MARK: The book
 
     /// A list asked for first and told last is old news.

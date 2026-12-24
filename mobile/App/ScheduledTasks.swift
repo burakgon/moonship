@@ -418,6 +418,15 @@ enum TaskWords {
             ? String(localized: "In the Folder Itself, Each Run") : String(localized: "A New Workspace Each Run")
     }
 
+    /// Whether they work in `folder` itself: the project there holds no Git
+    /// repository. Of one that is not in the list, what its computer told
+    /// of the task.
+    static func inFolder(_ folder: String, of project: ProjectWorkspace?, task: ScheduledTask?) -> Bool {
+        if let project { return !project.holdsGit }
+        guard let task, case .workspace(let place, _) = task.place else { return false }
+        return task.notInGit && place == folder
+    }
+
     /// "Ask Before Edits, Opus": the mode its conversation had, by this
     /// phone's word for it, and its model.
     private static func met(_ names: String) -> String {

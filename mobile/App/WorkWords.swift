@@ -264,5 +264,5 @@ extension Projects {
 extension ProjectWorkspace {
     /// Its folder, where Moonship only takes it off the list and deletes it
     /// for nobody: the same one, whatever its id is once it is added again.
-    fileprivate var stays: Data? { isGit && !canDelete ? Data(folder.utf8) : nil }
+    fileprivate var stays: Data? { holdsGit && !canDelete ? Data(folder.utf8) : nil }
 }
