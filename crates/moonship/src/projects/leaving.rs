@@ -40,7 +40,7 @@ impl Plan {
         let settings = set(&kept);
         let mut seen = vec!["remove".to_owned(), root.to_owned()];
         seen.extend(rows.iter().flat_map(|(id, terminals)| [id.clone(), terminals.clone()]));
-        seen.push(format!("{:?}", said(&kept)));
+        seen.push(format!("{:?}", kept.said()));
         let key = sys::sha256(seen.join("\0").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         Ok(Self { root: root.to_owned(), rows, settings, variables: kept.variables.len(), key })
     }
@@ -82,12 +82,6 @@ pub(super) fn rows_of(core: &mut UnixStream, root: &str) -> Result<Vec<(String, 
     }
     rows.sort_by_key(|(other, ..)| *other);
     Ok(rows.into_iter().map(|(_, id, open)| (id, open)).collect())
-}
-
-/// What a person said of a project themselves: not what Moonship notes to
-/// find it again, which may change by itself.
-fn said(project: &Project) -> Project {
-    Project { first: String::new(), remote: String::new(), device: 0, inode: 0, tips: String::new(), formerly: vec![], ..project.clone() }
 }
 
 fn set(project: &Project) -> Vec<&'static str> {
@@ -166,7 +160,7 @@ mod tests {
     #[test]
     fn a_projects_settings_are_told_by_the_tabs_a_person_changed() {
         let noted = Project { first: "9f3c".into(), remote: "git@example.com:o/orbit".into(), inode: 7, formerly: vec!["old".into()], ..Project::default() };
-        assert_eq!((set(&noted), said(&noted)), (vec![], Project::default()));
+        assert_eq!((set(&noted), noted.said()), (vec![], Project::default()));
         let all = Project {
             mark: "O".into(),
             start: "develop".into(),
@@ -176,9 +170,9 @@ mod tests {
             ..noted
         };
         assert_eq!(set(&all), ["new-work", "copied", "variables", "cleanup", "name-and-mark"]);
-        assert_ne!(said(&all), said(&Project { start: "main".into(), ..all.clone() }));
+        assert_ne!(all.said(), Project { start: "main".into(), ..all.clone() }.said());
         // The tick for its workspaces' ports stands among its variables.
         let portless = Project { without_ports: true, ..Project::default() };
-        assert_eq!((set(&portless), said(&portless)), (vec!["variables"], portless));
+        assert_eq!((set(&portless), portless.said()), (vec!["variables"], portless));
     }
 }

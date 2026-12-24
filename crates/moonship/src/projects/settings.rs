@@ -95,6 +95,15 @@ pub struct Project {
     pub without_ports: bool,
 }
 
+impl Project {
+    /// What a person said of it themselves: not what Moonship notes to find it
+    /// again, which may change by itself, and which it notes of every
+    /// repository in a workspace.
+    pub fn said(&self) -> Project {
+        Project { first: String::new(), remote: String::new(), device: 0, inode: 0, tips: String::new(), formerly: vec![], ..self.clone() }
+    }
+}
+
 /// What holds for every project of the computer; empty is Moonship's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct All {
@@ -178,6 +187,11 @@ impl Project {
 impl Store {
     fn has_variables(&self) -> bool {
         self.projects.values().any(|project| !project.variables.is_empty())
+    }
+
+    /// Whether a person said anything of the project at `root`.
+    pub fn says_of(&self, root: &str) -> bool {
+        self.projects.get(root).is_some_and(|project| project.said() != Project::default())
     }
 
     /// What the file says; an unreadable file is none, and is never
@@ -761,7 +775,7 @@ pub fn says(name: &str, value: &str) -> bool {
 pub fn moved(from: &str, to: &str) -> Result<(), String> {
     update(|store| {
         // Never over another project's own.
-        if store.projects.contains_key(to) {
+        if store.says_of(to) {
             return Err(TAKEN.into());
         }
         let mut project = store.projects.remove(from).unwrap_or_default();

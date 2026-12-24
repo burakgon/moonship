@@ -273,7 +273,7 @@ pub(super) fn listed(core: &mut std::os::unix::net::UnixStream, store: &super::s
     let listing = super::exchange(core, false, &["list"])?;
     let value = crate::json::parse(&listing).ok_or(super::UPDATE)?;
     let Some(crate::json::Value { kind: crate::json::Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };
-    let mut all: Vec<String> = store.projects.keys().cloned().collect();
+    let mut all: Vec<String> = store.projects.keys().filter(|root| store.says_of(root)).cloned().collect();
     for item in items {
         for key in ["root", "folder"] {
             all.extend(item.get(key).and_then(crate::json::Value::as_str).map(str::to_owned));
@@ -440,7 +440,7 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     if Path::new(root).is_dir() {
         return Err("The project’s folder is still where it was.".into());
     }
-    if store.projects.contains_key(to) {
+    if store.says_of(to) {
         return Err(super::settings::TAKEN.into());
     }
     if !known.first.is_empty() && !git(to_path, &["rev-list", "--max-parents=0", "HEAD"], Duration::from_secs(5)).is_some_and(|roots| roots.lines().any(|line| line.trim() == known.first)) {

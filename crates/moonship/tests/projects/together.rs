@@ -1286,9 +1286,30 @@ fn one_renamed_together_with_its_origin_is_the_one_it_was() {
     assert!(field(&answer, "added") == two.other && seen.status.success(), "{answer}\n{seen:?}\n{}", fs::read_to_string(at.join(".git")).unwrap());
 }
 
-/// server is a project of its own as well, in the list by a workspace alone,
-/// and its folder moved. That workspace goes with it too, and not only what
-/// web has of it.
+/// server is a project of its own as well, and its folder moved. A person
+/// adds it to web from where it is now, works on there, and then sees to
+/// server itself.
+#[test]
+fn a_project_that_moved_is_found_and_joined_also_once_another_has_a_workspace_of_it() {
+    let two = Two::new();
+    let own = add(&two.host, &two.server);
+    two.host.ok(&["projects", "create", &own, "Its own"]);
+    two.host.ok(&["projects", "about", text(&two.server)]);
+    let api = two.server.with_file_name("api");
+    fs::rename(&two.server, &api).unwrap();
+    two.host.ok(&["projects", "repositories", text(&two.web), "add", text(&api)]);
+    two.host.ok(&["projects", "repositories", text(&two.web), "remove", &two.other]);
+    let locate = || two.host.ok(&["projects", "locate", text(&two.server)]);
+    let before = locate();
+    assert!(before.contains(&format!(r#""found":"{}""#, api.display())), "{before}");
+    two.create("Fix login", &[]);
+    let after = locate();
+    let said = two.host.run(&["projects", "relocate", text(&two.server), text(&api)]);
+    assert!(before == after && said.status.success(), "{after}\n{said:?}");
+}
+
+/// The same where server is in the list by a workspace alone. Its own go with
+/// it as well, and not only what web has of it.
 #[test]
 fn a_project_in_the_list_by_a_workspace_alone_is_joined_with_all_it_has() {
     let two = Two::new();
