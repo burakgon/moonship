@@ -443,6 +443,12 @@ impl Changes {
         review.edition += 1;
     }
 
+    /// Whether the lines of a kept note are of what the page shows, or is
+    /// about to: what is not committed, a commit, or the branch.
+    pub fn shows(&self, kept: &line_notes::Note) -> bool {
+        Note::of(kept).is_some_and(|note| note.place.from == From::of(self.source.as_ref()))
+    }
+
     /// What is in view.
     pub(super) fn place(&self) -> Option<Place> {
         let file = &self.diff.as_ref()?.patch.file;

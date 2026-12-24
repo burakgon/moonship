@@ -5,6 +5,7 @@
 use super::handing::NotesTo;
 use super::menu::{Menu, Offer};
 use super::*;
+use crate::app::changes::Shown as Lines;
 use crate::app::line_notes::{self, head::Press};
 use std::path::PathBuf;
 
@@ -148,15 +149,35 @@ impl Viewer {
         line_notes::head::Shown { unresolved, waiting, resolved, agent: None, saving: false }
     }
 
+    /// What the lines of a note on a diff are of, for the page to open it, and
+    /// its name: what is not committed, a commit or the branch. None where the
+    /// repository tells it no more, as a commit that was amended.
+    fn noted_on(&self, of: Option<&str>, at: &line_notes::DiffAt) -> Option<(Lines, String)> {
+        if at.source == 0 {
+            return Some((Lines::File(at.path.clone()), String::new()));
+        }
+        let of = of.or_else(|| Some(self.bar.as_ref()?.workspace_in_front()?.id.as_str()))?;
+        let is = |shown: &Lines| match shown {
+            Lines::Commit(key) => at.source == 1 && at.commit == *key,
+            Lines::Branch(_) => at.source == 2,
+            _ => false,
+        };
+        self.shipping.sources(of).into_iter().find_map(|source| Some((source.shown.filter(is)?, source.name)))
+    }
+
     /// Goes to a note: a file's opened at its lines, a resolved one shown
     /// whole; a diff's in the diff, its file unfolded.
     fn go_to_note(&mut self, view: View, place: &std::path::Path, id: u64) {
         let Some(note) = line_notes::with(place, |book| book.notes.iter().find(|n| n.id == id).cloned()) else { return };
         let (start, _) = note.span();
-        if let line_notes::At::Diff(_) = &note.at {
-            if self.changes.is_none() {
-                let name = note.path().rsplit('/').next().unwrap_or_default().to_owned();
-                self.open_review(view, None, Some(crate::app::changes::Shown::File(note.path().to_owned())), &name);
+        if let line_notes::At::Diff(at) = &note.at {
+            let of = self.changes.as_ref().map(|changes| changes.home.of.clone());
+            if !self.changes.as_ref().is_some_and(|changes| changes.shows(&note)) {
+                match (self.noted_on(of.as_deref(), at), of.is_some()) {
+                    (Some((shown, name)), _) => self.open_review(view, of.as_deref(), Some(shown), &name),
+                    (None, false) => self.open_review(view, None, Some(Lines::File(note.path().to_owned())), ""),
+                    (None, true) => {}
+                }
             }
             if let Some(changes) = self.changes.as_mut() {
                 changes.go_to(view, note.path(), Some(start));

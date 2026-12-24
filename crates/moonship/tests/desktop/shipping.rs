@@ -282,6 +282,48 @@ fn a_press_opens_the_diff_of_a_file_or_a_commit_and_marks_its_row() {
     until(|| ship.host.ok(&["read", "1"]).contains("still-here"));
 }
 
+/// Writes a note on the line of the diff in front that says this.
+#[track_caller]
+pub(super) fn note_on(app: &mut App, says: &str, words: &str) {
+    let mut line = String::new();
+    until(|| {
+        let scene = app.scene();
+        let mut lines = scene.lines().filter_map(|line| line.strip_prefix("change-line ")).filter_map(|line| line.split_once(' '));
+        lines.find(|(_, rest)| rest.splitn(5, ' ').nth(4) == Some(says)).inspect(|(at, _)| line = (*at).to_owned()).is_some()
+    });
+    app.click(&format!("change-line {line}"));
+    app.click("change comment");
+    app.ask(&format!("commit {words}"));
+    app.click("change save");
+    until(|| app.scene().lines().any(|line| line.starts_with("change-note ") && line.contains(words)));
+}
+
+/// A note in the list leads to the lines it was written on, whatever the diff
+/// shows by then: in a commit, of the whole branch, or not committed.
+#[test]
+fn a_note_leads_to_what_it_was_written_on_while_the_diff_shows_something_else() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("src/pane.rs"), "only in the commit\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", "Change the pane"]);
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+    });
+    let noted = |ship: &mut Ship, words: &str| until(|| ship.app.scene().lines().any(|line| line.starts_with("change-note ") && line.ends_with(words)));
+    ship.see("\nship-commit 0 ");
+    ship.app.click("ship-commit 0");
+    note_on(&mut ship.app, "+only in the commit", "Why only here?");
+    ship.app.click("ship-file 0");
+    ship.see(" README.md +1 −1 front\n");
+    note_on(&mut ship.app, "+two", "Not yet");
+    ship.app.menu_from("notes-head list");
+    ship.app.choose("pane.rs:1");
+    ship.see("Change the pane | not pushed | Alex  now front\n");
+    noted(&mut ship, " Why only here?");
+    ship.app.menu_from("notes-head list");
+    ship.app.choose("README.md:1");
+    ship.see(" README.md +1 −1 front\n");
+    noted(&mut ship, " Not yet");
+}
+
 /// Where no agent can write the message it is the person's to write: the
 /// button says so, instead of doing nothing, and what is written goes.
 #[test]
