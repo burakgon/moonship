@@ -322,6 +322,23 @@ class ReelDragTest {
         check()
     }
 
+    /**
+     * The rest of a frame can be late, from a program that gets little of a busy computer, or where a part of it was lost on its way and is
+     * sent again. The rows that are there by then are no answer, however long it takes.
+     */
+    @Test fun aFrameIsWaitedForHoweverLateItsRestIs() {
+        val fingers = listOf(Finger("up and down", 10.0, 2.0, turns = 1.0), Finger("quickly", 47.0, 0.6, flings = true, turns = 0.3),
+            Finger("flung up", 117.0, 0.12, flings = true), Finger("flung down", -117.0, 0.12, flings = true, soon = 0.06))
+        val programs = listOf<Pair<String, (Long) -> ReelTrial.Program>>(
+            "Claude Code" to { Claude(document(900, it), 33) },
+            "a row for each notch" to { Pager(document(900, it), 33, stride = 1, says = true) })
+        for ((name, program) in programs) for (apart in listOf(0.2..0.5, 1.5..3.0)) for (trip in listOf(0.012, 0.09)) for (seed in 1L..6) {
+            val all = ReelTrial(trip, fingers, seed, claude = name == "Claude Code", pieces = 0.05, apart = apart, limit = 60.0, lenient = true, make = program).run()
+            note("$name, $trip s, $apart s apart, text $seed", all)
+        }
+        check()
+    }
+
     @Test fun nothingIsWrongHoweverTheFingersGo() {
         val trips = listOf(0.004, 0.012, 0.04, 0.09, 0.18)
         val views = listOf(33, 28, 20, 15, 10, 8, 6)
@@ -398,7 +415,7 @@ class ReelDragTest {
     /** On a busy computer the program comes there seconds later. As long as it still comes the text does not go back to it. */
     @Test fun theTextWaitsForASlowProgramThatStillComes() {
         val (_, far) = known(up) {}
-        for ((rows, pause, least) in listOf(Triple(8, 0.8, 4.0), Triple(6, 0.8, 5.0), Triple(4, 0.6, 9.0))) {
+        for ((rows, pause, least) in listOf(Triple(8, 0.8, 4.0), Triple(6, 0.8, 5.0), Triple(4, 0.6, 6.0))) {
             val name = "$rows rows every $pause s"
             val (all, gone) = known(up) { slows(pause, rows) }
             note(name, all)
@@ -434,7 +451,7 @@ class ReelDragTest {
         val (all, gone) = known(up) { slows(0.8, 2) }
         note("comes for too long", all)
         check()
-        assertTrue("${all.over} s", all.over in 12.0..15.0)
+        assertTrue("${all.over} s", all.over in 12.0..17.0)
         assertTrue("$gone rows", gone in 24..41)
     }
 
@@ -544,6 +561,80 @@ class ReelDragTest {
         do now += 1 / 60.0 while (drag.frame(1 / 60.0, now) && now < lifted + 3)
         assertFalse(drag.shows)
         assertTrue("${now - lifted} s", now - lifted < 0.6)
+    }
+
+    /** What never ends a frame is not waited for as long: after a second it is read as it goes. */
+    @Test fun aProgramThatNeverEndsAFrameIsReadOn() {
+        val text = document(600, 5)
+        var top = 400
+        var sent = 1L
+        val drag = ReelDrag(object : ReelProgram<String> {
+            override val fed get() = sent
+            override val draws = true
+            override val listens = true
+            override fun rows() = List(33) { ReelText.Row(ReelTrial.Line(ReelTrial.Kind.TEXT, 0, text[top + it]).row, text[top + it]) }
+            override fun turn(notches: Int): Boolean {
+                top = (top - notches).coerceIn(0, 567)
+                sent++
+                return true
+            }
+        }, touched = 6, claude = false, friction = ReelTrial.FRICTION, latency = 0.012)
+        var now = 1.0
+        fun goesOn(): Boolean {
+            now += 1 / 60.0
+            drag.outputChanged(now)
+            return drag.frame(1 / 60.0, now)
+        }
+        for (frame in 1..180) {
+            drag.move(0.1)
+            assertTrue(goesOn())
+            if (frame == 90) assertTrue("${drag.place} rows", drag.place > 5)
+        }
+        assertTrue("${drag.place} rows", drag.place > 10)
+        drag.letGo(now)
+        val lifted = now
+        while (goesOn()) assertTrue(now < lifted + 5)
+        assertEquals(400 - drag.place, top.toDouble(), 0.01)
+    }
+
+    /** The rest of a frame can stay away for good, as where its program has died. The drag is over in its time all the same. */
+    @Test fun aFrameWhoseRestNeverComesHoldsNoDragUp() {
+        for (speed in listOf(0.0, 60.0)) for (says in listOf(true, false)) {
+            val text = document(600, 5)
+            var top = 400
+            var sent = 1L
+            var half: List<String>? = null
+            val drag = ReelDrag(object : ReelProgram<String> {
+                override val fed get() = sent
+                override val draws get() = half != null
+                override val listens = true
+                override fun rows() = (half ?: text.subList(top, top + 33)).map { ReelText.Row(ReelTrial.Line(ReelTrial.Kind.TEXT, 0, it).row, it) }
+                override fun turn(notches: Int): Boolean {
+                    if (half != null) return true
+                    val from = top
+                    top -= notches
+                    // Its last one: the upper rows are new, and the others will never be.
+                    if (top < 390) half = text.subList(top, top + 12) + text.subList(from + 12, from + 33)
+                    sent++
+                    return true
+                }
+            }, touched = 6, claude = false, friction = ReelTrial.FRICTION, latency = 0.012)
+            var now = 1.0
+            fun goesOn(): Boolean {
+                now += 1 / 60.0
+                if (says && half == null) drag.frameEnded(now)
+                drag.outputChanged(now)
+                return drag.frame(1 / 60.0, now)
+            }
+            repeat(100) {
+                drag.move(0.2)
+                assertTrue(goesOn())
+            }
+            assertNotNull(half)
+            drag.release(speed, 3.0, now)
+            val lifted = now
+            while (goesOn()) assertTrue("$speed, $says: at ${drag.place}", now < lifted + 3)
+        }
     }
 
     private companion object {

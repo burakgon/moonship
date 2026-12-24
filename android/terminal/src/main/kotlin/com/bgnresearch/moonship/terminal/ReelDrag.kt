@@ -61,7 +61,9 @@ internal class ReelDrag<Ink>(
     /** The grid as it was last read. */
     private var taken = program.fed
     private var changed = false
+    /** Since when the program draws a frame that is not whole, and when it last sent something. */
     private var unfinished: Double? = null
+    private var heard = 0.0
     /** It says when a frame is whole, so that none is missed. */
     private var says = false
     /** How fast the finger goes, in rows a second, over some frames. */
@@ -196,6 +198,7 @@ internal class ReelDrag<Ink>(
     fun outputChanged(now: Double) {
         if (program.fed == taken) return
         isDirty = true
+        heard = now
         if (program.draws) says = true else if (says) take(now)
     }
 
@@ -206,15 +209,15 @@ internal class ReelDrag<Ink>(
     }
 
     /**
-     * While the program draws a frame, the grid is not read. It is once the frame is whole, or a program that never ends it has had its time.
+     * While the program draws a frame, the grid is not read: it shows rows of two places. The rest can be late, from a busy computer or over a
+     * line that lost a part of it, and is waited for as long as nothing comes. Only a program that goes on for so long never ends a frame.
      */
-    private fun isWhole(now: Double): Boolean {
+    private fun isWhole(): Boolean {
         if (!program.draws) {
             unfinished = null
             return true
         }
-        val since = unfinished ?: now.also { unfinished = it }
-        return now - since >= 0.15
+        return heard - (unfinished ?: heard.also { unfinished = it }) >= FRAME
     }
 
     /**
@@ -282,7 +285,7 @@ internal class ReelDrag<Ink>(
 
     /** The next frame of the display, [dt] after the last. False once the program's own screen can be shown in place of it. */
     fun frame(dt: Double, now: Double): Boolean {
-        if (isDirty && isWhole(now)) take(now)
+        if (isDirty && isWhole()) take(now)
         if (!program.listens) return false
         // A glide is not cut short by a program that is late once. Text that stands where all of its rows are known can wait for it.
         val known = text.reach
@@ -442,5 +445,7 @@ internal class ReelDrag<Ink>(
     private companion object {
         /** A finger that went less than this, in rows, only holds the text. */
         const val LEAST = 0.15
+        /** What sends for longer than this, in seconds, without an end to its frame never ends one. */
+        const val FRAME = 1.0
     }
 }

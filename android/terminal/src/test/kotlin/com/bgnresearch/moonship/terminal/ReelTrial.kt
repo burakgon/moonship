@@ -21,6 +21,8 @@ internal class ReelTrial(
     private val stalls: Double = 0.0,
     /** How often a frame of the program comes in two pieces, its upper rows first. */
     private val pieces: Double = 0.0,
+    /** How many seconds the second of them comes after the first. */
+    private val apart: ClosedFloatingPointRange<Double> = 0.0..0.012,
     private val hertz: Double = 120.0,
     private val friction: Double = FRICTION,
     private val least: Double = 50 / ROW,
@@ -454,7 +456,7 @@ internal class ReelTrial(
                 if (pieces > 0 && dice.next() < pieces) {
                     val upper = 1 + dice.next(it.size - 1.0)
                     down += Packet(lastDown, it.take(upper) + drawn.drop(upper), isWhole = false)
-                    lastDown += dice.next() * 0.012
+                    lastDown += apart.start + dice.next() * (apart.endInclusive - apart.start)
                 }
                 down += Packet(lastDown, it, isWhole = true)
                 drawn = it
