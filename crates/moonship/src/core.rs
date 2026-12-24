@@ -295,6 +295,8 @@ enum Source {
     Keeper,
     /// The hold on idle sleep began or ended.
     Awake,
+    /// The branch of a checkout in the list was read.
+    Branches,
 }
 
 struct Core {
@@ -1257,6 +1259,9 @@ impl Core {
         if let Some(fd) = core.keeping.fd() {
             core.watch(fd, Source::Awake)?;
         }
+        if let Some(fd) = core.projects.branches() {
+            core.watch(fd, Source::Branches)?;
+        }
         Ok(core)
     }
 
@@ -1332,7 +1337,8 @@ impl Core {
             (sys::EVFILT_WRITE, Some(Source::Keeper)) => self.flush_keeper(),
             // The windows that follow are told.
             (sys::EVFILT_READ, Some(Source::Awake)) => self.layout_changed |= self.keeping.heard(),
-            (sys::EVFILT_VNODE, _) => self.projects.head_event(&self.kq, fd),
+            (sys::EVFILT_READ, Some(Source::Branches)) => self.projects.branches_read(&self.kq),
+            (sys::EVFILT_VNODE, _) => self.projects.head_event(fd),
             // A program that told how to resume it ended; once the grace
             // is over, it is forgotten. Nobody joins it any more.
             (sys::EVFILT_PROC, _) => {

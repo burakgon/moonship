@@ -3,12 +3,16 @@
 //! watches only HEAD while a client is following the Sidebar.
 use super::catalog::path_ok;
 use crate::sys::{self, document};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, SystemTime};
 
 /// Find the nearest checkout only once, at launch. A later `cd` or a
 /// parent folder gaining a repository must not transfer an existing card.
@@ -179,45 +183,32 @@ pub(super) fn submodule_of(folder: &str) -> Option<String> {
     matches!(within.as_slice(), ["modules", _, ..] | ["worktrees", _, "modules", ..]).then(|| git.parent()?.to_str().map(str::to_owned))?
 }
 
-/// Watch HEAD itself. Even a prompt can touch index.lock without the
-/// branch changing.
+/// The HEAD of a checkout, as a thread read it. HEAD itself is watched: even a
+/// prompt can touch index.lock without the branch changing.
 struct Head {
     file: File,
+    /// Which file it is: Git replaces it whole.
+    which: (u64, u64),
+    /// When it was put there.
+    since: SystemTime,
     name: String,
 }
 
 impl Head {
-    fn watch(queue: &sys::Kqueue, folder: &str) -> Option<Self> {
-        let (dir, _) = git_dir(Path::new(folder))?;
-        let events = sys::NOTE_DELETE | sys::NOTE_WRITE | sys::NOTE_RENAME | sys::NOTE_REVOKE;
-        let subscribe = |file: &File| {
-            queue.change(file.as_raw_fd() as usize, sys::EVFILT_VNODE, sys::EV_ADD | sys::EV_CLEAR, events)
-        };
-        for _ in 0..2 {
-            let file = document::read(&dir, "HEAD").ok()?;
-            let meta = file.metadata().ok()?;
-            if !meta.is_file() || meta.len() > 4096 {
-                return None;
-            }
-            if subscribe(&file).is_err() {
-                if file.metadata().ok()?.nlink() == 0 {
-                    continue;
-                }
-                return None;
-            }
-            // Register before reading. Git can atomically replace HEAD in
-            // the gap between opening it and installing the watch.
-            let head = Self { name: branch(&file).unwrap_or_default(), file };
-            if head.file.metadata().is_ok_and(|m| m.nlink() != 0) {
-                return Some(head);
-            }
-            head.stop(queue);
+    fn read(folder: &Path) -> Option<Self> {
+        let (dir, _) = git_dir(folder)?;
+        let file = document::read(&dir, "HEAD").ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() > 4096 {
+            return None;
         }
-        // A burst of replacements can outrun both registrations. Catch
-        // the next rename through the private directory, then go back to
-        // HEAD alone. No retries on a timer.
-        subscribe(&dir).ok()?;
-        Some(Self { name: current(&dir).unwrap_or_default(), file: dir })
+        let since = SystemTime::UNIX_EPOCH + Duration::new(meta.ctime().max(0) as u64, meta.ctime_nsec().max(0) as u32);
+        Some(Self { name: branch(&file).unwrap_or_default(), which: (meta.dev(), meta.ino()), since, file })
+    }
+
+    fn watch(&self, queue: &sys::Kqueue) -> bool {
+        let events = sys::NOTE_DELETE | sys::NOTE_WRITE | sys::NOTE_RENAME | sys::NOTE_REVOKE;
+        queue.change(self.file.as_raw_fd() as usize, sys::EVFILT_VNODE, sys::EV_ADD | sys::EV_CLEAR, events).is_ok()
     }
 
     fn stop(&self, queue: &sys::Kqueue) {
@@ -225,61 +216,224 @@ impl Head {
     }
 }
 
+/// A folder whose branch is followed.
 struct Folder {
-    path: String,
+    /// The checkout may be around it: a temp project's folder.
+    within: bool,
     open: bool,
     head: Option<Head>,
+    /// A thread is to look at it.
+    due: bool,
+    /// How many looks in a row found another HEAD than the one watched.
+    found: u8,
+    /// When the first look was due: who is told of the folder then reads its
+    /// branch, so that only a later one is news.
+    first: Option<SystemTime>,
 }
 
-#[derive(Default)]
+/// The clock by which the system stamps files may be this far behind.
+const COARSE: Duration = Duration::from_millis(10);
+
+impl Folder {
+    fn new(within: bool, open: bool) -> Self {
+        Self { within, open, head: None, due: true, found: 0, first: Some(SystemTime::now()) }
+    }
+
+    /// Something may have happened there.
+    fn moved(&mut self) {
+        (self.due, self.found) = (true, 0);
+    }
+
+    /// Takes the HEAD that a thread read now: whether there is news of the
+    /// branch.
+    fn takes(&mut self, queue: &sys::Kqueue, now: Option<Head>) -> bool {
+        let before = self.head.as_ref().map(|head| head.name.clone());
+        match (&mut self.head, now) {
+            // The file that is watched stands there still.
+            (Some(was), Some(now)) if was.which == now.which => was.name = now.name,
+            (_, now) => {
+                let read = now.is_some();
+                let next = now.filter(|now| now.watch(queue));
+                if let Some(was) = std::mem::replace(&mut self.head, next) {
+                    was.stop(queue);
+                }
+                // Git may have replaced it again before it was watched, which
+                // one more look tells. A burst takes a few of them; a drive
+                // that gives a file another number each time has an end too.
+                self.found += 1;
+                self.due |= read && self.found < if self.head.is_some() { 100 } else { 2 };
+            }
+        }
+        match self.first.take() {
+            Some(first) => self.head.as_ref().is_some_and(|head| head.since + COARSE >= first),
+            None => self.head.as_ref().map(|head| &head.name) != before.as_ref(),
+        }
+    }
+}
+
+/// The branches of the folders in the list, while anybody follows it. The
+/// Core only watches the files: a thread for each folder opens and reads
+/// them, since one on a drive that does not answer would hold up every
+/// Terminal.
 pub(super) struct Heads {
     pub following: bool,
-    folders: Vec<Folder>,
+    folders: BTreeMap<String, Folder>,
+    /// Those that a thread looks at now, for as long as that takes.
+    looking: BTreeSet<String>,
+    tell: Sender<(String, Option<Head>)>,
+    told: Receiver<(String, Option<Head>)>,
+    /// Where the Core hears of them, and where a thread says that it is done.
+    wake: Option<(UnixStream, Arc<UnixStream>)>,
+}
+
+impl Default for Heads {
+    fn default() -> Self {
+        let (tell, told) = channel();
+        Self { following: false, folders: BTreeMap::new(), looking: BTreeSet::new(), tell, told, wake: None }
+    }
 }
 
 impl Heads {
-    /// Remember plain folders too. Opening one again may discover a
-    /// checkout created since the card was saved.
-    pub fn refresh<'a>(
-        &mut self,
-        queue: &sys::Kqueue,
-        following: bool,
-        folders: impl Iterator<Item = (&'a str, bool)>,
-    ) {
-        const LIMIT: usize = 64;
-        self.following = following;
-        let mut wanted = folders.take(if following { LIMIT } else { 0 }).collect::<BTreeMap<_, _>>();
-        self.folders.retain(|folder| {
-            if wanted.get(folder.path.as_str()) == Some(&folder.open) {
-                wanted.remove(folder.path.as_str());
-                return true;
-            }
-            if let Some(head) = &folder.head {
-                head.stop(queue);
-            }
-            false
-        });
-        self.folders.extend(wanted.into_iter().map(|(path, open)| Folder {
-            path: path.into(),
-            open,
-            head: Head::watch(queue, path),
-        }));
+    /// Where the Core hears that a thread is done, for its queue. Without it
+    /// no folder is looked at.
+    pub fn ear(&mut self) -> Option<RawFd> {
+        let (ours, theirs) = UnixStream::pair().ok()?;
+        ours.set_nonblocking(true).and(theirs.set_nonblocking(true)).ok()?;
+        let fd = ours.as_raw_fd();
+        self.wake = Some((ours, Arc::new(theirs)));
+        Some(fd)
     }
 
-    /// Git atomically replaces HEAD. Install the next watch before
-    /// retiring the old one. A zero descriptor means a batch of changes.
-    pub fn changed(&mut self, queue: &sys::Kqueue, fd: RawFd) -> bool {
-        let mut changed = false;
-        for folder in &mut self.folders {
-            let Some(old) = &folder.head else { continue };
-            if fd != 0 && old.file.as_raw_fd() != fd {
+    /// Follows these folders, each with whether the checkout may be around
+    /// it and whether anything is open there. Plain ones are remembered too:
+    /// opening one again may discover a checkout created since the card was
+    /// saved.
+    pub fn refresh<'a>(&mut self, queue: &sys::Kqueue, following: bool, folders: impl Iterator<Item = (&'a str, bool, bool)>) {
+        const LIMIT: usize = 64;
+        self.following = following;
+        let mut wanted: BTreeMap<&str, (bool, bool)> = folders.take(if following { LIMIT } else { 0 }).map(|(path, within, open)| (path, (within, open))).collect();
+        self.folders.retain(|path, folder| {
+            let Some((within, open)) = wanted.remove(path.as_str()) else {
+                if let Some(head) = &folder.head {
+                    head.stop(queue);
+                }
+                return false;
+            };
+            if open && !folder.open {
+                folder.moved();
+            }
+            (folder.within, folder.open) = (within, open);
+            true
+        });
+        self.folders.extend(wanted.into_iter().map(|(path, (within, open))| (path.to_owned(), Folder::new(within, open))));
+        self.look();
+    }
+
+    /// Something happened to the HEAD that `fd` is. A zero descriptor means
+    /// a batch of changes.
+    pub fn moved(&mut self, fd: RawFd) {
+        for folder in self.folders.values_mut() {
+            if folder.head.as_ref().is_some_and(|head| fd == 0 || head.file.as_raw_fd() == fd) {
+                folder.moved();
+            }
+        }
+        self.look();
+    }
+
+    /// Takes what the threads read: whether there is news of a branch.
+    pub fn seen(&mut self, queue: &sys::Kqueue) -> bool {
+        if let Some((ours, _)) = &self.wake {
+            let mut ours: &UnixStream = ours;
+            while matches!(ours.read(&mut [0; 64]), Ok(1..)) {}
+        }
+        let mut news = false;
+        while let Ok((path, head)) = self.told.try_recv() {
+            self.looking.remove(&path);
+            // Nobody may follow it any more.
+            if let Some(folder) = self.folders.get_mut(&path) {
+                news |= folder.takes(queue, head);
+            }
+        }
+        self.look();
+        news
+    }
+
+    /// Has a thread look at each folder that is due, but for one that is
+    /// being looked at.
+    fn look(&mut self) {
+        let Some((_, wake)) = &self.wake else { return };
+        for (path, folder) in &mut self.folders {
+            if !folder.due || self.looking.contains(path) {
                 continue;
             }
-            let next = Head::watch(queue, &folder.path);
-            old.stop(queue);
-            changed |= next.as_ref().is_none_or(|head| head.name != old.name);
-            folder.head = next;
+            let (at, within, tell, wake) = (path.clone(), folder.within, self.tell.clone(), wake.clone());
+            let look = move || {
+                let path = Path::new(&at);
+                let head = Head::read(if within { self::folder(path) } else { path });
+                let _ = tell.send((at, head));
+                let _ = (&*wake).write(&[0]);
+            };
+            if std::thread::Builder::new().name("branch".into()).spawn(look).is_ok() {
+                folder.due = false;
+                self.looking.insert(path.clone());
+            }
         }
-        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_is_news_whenever_its_head_was_replaced_since_the_list_was_told() {
+        let at = std::env::temp_dir().join(format!("moonship-heads-{}", std::process::id()));
+        let git = at.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        let switch = |branch: &str| {
+            std::fs::write(git.join("HEAD.lock"), format!("ref: refs/heads/{branch}\n")).unwrap();
+            std::fs::rename(git.join("HEAD.lock"), git.join("HEAD")).unwrap();
+        };
+        let queue = sys::Kqueue::new().unwrap();
+        let mut events = [sys::Kevent { ident: 0, filter: 0, flags: 0, fflags: 0, data: 0, udata: 0 }; 64];
+        let quiet = || std::thread::sleep(Duration::from_millis(50));
+        // As a thread was asked for a look, and is done with it.
+        let look = |folder: &mut Folder, head: Option<Head>| {
+            assert!(std::mem::take(&mut folder.due), "nobody asked for a look");
+            folder.takes(&queue, head)
+        };
+        switch("main");
+        quiet();
+        // Who is told of the folder reads its branch then.
+        let mut folder = Folder::new(false, true);
+        assert!(!look(&mut folder, Head::read(&at)) && !look(&mut folder, Head::read(&at)) && !folder.due);
+        // Every later one is told, once.
+        for branch in ["fix", "main"] {
+            switch(branch);
+            let fd = folder.head.as_ref().unwrap().file.as_raw_fd();
+            let n = queue.wait(&mut events, Some(Duration::from_secs(10))).unwrap();
+            assert!(events[..n].iter().any(|event| event.filter == sys::EVFILT_VNODE && event.ident as RawFd == fd), "{branch}: {n}");
+            folder.moved();
+            assert!(look(&mut folder, Head::read(&at)) && !look(&mut folder, Head::read(&at)) && !folder.due, "{branch}");
+        }
+        // Written anew with the same branch it is no news.
+        switch("main");
+        folder.moved();
+        assert!(!look(&mut folder, Head::read(&at)) && !look(&mut folder, Head::read(&at)) && !folder.due);
+        // So is one replaced between the list and the first look, and one
+        // replaced while a thread had read it already.
+        let mut folder = Folder::new(false, true);
+        switch("early");
+        assert!(look(&mut folder, Head::read(&at)));
+        quiet();
+        let mut folder = Folder::new(false, true);
+        let read = Head::read(&at);
+        switch("between");
+        assert!(!look(&mut folder, read) && look(&mut folder, Head::read(&at)) && !look(&mut folder, Head::read(&at)) && !folder.due);
+        // And that it is no checkout any more.
+        std::fs::remove_dir_all(&git).unwrap();
+        folder.moved();
+        assert!(look(&mut folder, Head::read(&at)) && !folder.due && folder.head.is_none());
+        std::fs::remove_dir_all(&at).unwrap();
     }
 }

@@ -208,8 +208,6 @@ pub(in crate::projects) fn once() {
     let folders: Vec<String> = folders.into_iter().collect();
     let there: BTreeMap<String, bool> = each(&folders, |folder| Path::new(folder).exists()).into_iter().collect();
     let is = |folder: &str, so: bool| there.get(folder) == Some(&so);
-    let answers: Vec<_> = kept.folders().filter(|folder| is(folder, true)).map(|folder| vec![folder.to_owned()]).collect();
-    tell(&mut core, &["repositories-there"], &answers);
     for project in kept.projects.iter().filter(|project| is(&project.root, true)) {
         let gone = project.listed.iter().filter(|listed| listed.has(FOUND | TAKEN_OUT) && is(&listed.folder, false));
         tell(&mut core, &["repositories-gone", &project.root], &gone.map(|listed| vec![listed.folder.clone()]).collect::<Vec<_>>());

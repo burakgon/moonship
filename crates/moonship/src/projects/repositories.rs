@@ -726,9 +726,6 @@ pub(super) struct Store {
     kept: Kept,
     /// The file does not read: it is left as it is, and nothing is added.
     unread: bool,
-    /// The folders of the other repositories that answered in the life of
-    /// this Core, by the worker that looked or as they were put in.
-    there: BTreeSet<String>,
 }
 
 impl Store {
@@ -737,7 +734,7 @@ impl Store {
         let read = path.as_deref().map_or(Ok(None), |path| read_private(path, MAX_BYTES));
         let kept = read.as_ref().ok().and_then(Option::as_deref).and_then(Kept::decode);
         let unread = kept.is_none() && !matches!(read, Ok(None));
-        let mut store = Self { path, kept: kept.unwrap_or_default(), unread, there: BTreeSet::new() };
+        let mut store = Self { path, kept: kept.unwrap_or_default(), unread };
         // An earlier version may have changed the catalog since.
         store.follow(rows);
         store
@@ -766,20 +763,6 @@ impl Store {
         let mut next = self.kept.clone();
         next.gone(root, folders);
         self.save(next).unwrap_or(false)
-    }
-
-    /// The other repositories in these folders are there: whether that is
-    /// news of any that is kept.
-    pub fn there(&mut self, folders: &[&str]) -> bool {
-        let kept: BTreeSet<&str> = self.kept.folders().collect();
-        let before = self.there.len();
-        self.there.extend(folders.iter().filter(|folder| kept.contains(*folder)).map(|folder| (*folder).to_owned()));
-        self.there.len() > before
-    }
-
-    /// Those of them whose folders answered: the Core opens no other's.
-    pub fn answering(&self) -> impl Iterator<Item = &str> {
-        self.kept.folders().filter(move |folder| self.there.contains(*folder))
     }
 
     /// Tells whether anything at `from` or below it was kept.
@@ -827,12 +810,6 @@ impl Store {
             return Err(FULL.into());
         }
         restore::write(path, &bytes).map_err(|_| STORAGE)?;
-        // One that is new was looked at as it was put in.
-        let new: Vec<String> = {
-            let before: BTreeSet<&str> = self.kept.folders().collect();
-            next.folders().filter(|folder| !before.contains(folder)).map(str::to_owned).collect()
-        };
-        self.there.extend(new);
         self.kept = next;
         Ok(true)
     }

@@ -108,10 +108,6 @@ impl Core {
                 self.projects.seen(rows.as_chunks::<3>().0);
                 Ok(Reply::Text { text: String::new() })
             }
-            ["repositories-there", folders @ ..] => {
-                self.projects.repositories_there(folders);
-                Ok(Reply::Text { text: String::new() })
-            }
             ["repositories-gone", root, folders @ ..] => {
                 self.projects.repositories_gone(root, folders);
                 Ok(Reply::Text { text: String::new() })

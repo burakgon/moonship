@@ -86,7 +86,7 @@ pub(super) fn trust_in_records(ms: &Moonship, folder: &std::path::Path) {
 
 /// Runs Git in `at`, as somebody.
 #[track_caller]
-fn git_in(at: &std::path::Path, args: &[&str]) -> String {
+pub(crate) fn git_in(at: &std::path::Path, args: &[&str]) -> String {
     let done = Command::new("git").args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args).current_dir(at).output().unwrap();
     assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
     String::from_utf8(done.stdout).unwrap()

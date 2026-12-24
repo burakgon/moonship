@@ -4,7 +4,7 @@ use super::*;
 
 /// Has every look at the folder DRIVE wait while the file DRIVE_AWAY is there,
 /// as the system does with a drive whose computer cannot be reached, and
-/// writes down who looked.
+/// writes down which thread looked: a program's first one has its number.
 const WAITS: &str = r#"#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -13,6 +13,7 @@ const WAITS: &str = r#"#define _GNU_SOURCE
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 static void waits(const char *path) {
     const char *at = getenv("DRIVE"), *away = getenv("DRIVE_AWAY");
@@ -20,7 +21,7 @@ static void waits(const char *path) {
     char line[64], log[4096];
     snprintf(log, sizeof log, "%s.asked", at);
     int to = open(log, O_WRONLY | O_CREAT | O_APPEND, 0600);
-    if (to >= 0) { if (write(to, line, snprintf(line, sizeof line, "%d\n", getpid())) < 0) {} close(to); }
+    if (to >= 0) { if (write(to, line, snprintf(line, sizeof line, "%ld\n", syscall(SYS_gettid))) < 0) {} close(to); }
     while (!access(away, F_OK)) usleep(20000);
 }
 int statx(int dir, const char *restrict path, int flags, unsigned mask, struct statx *restrict to) {
@@ -94,11 +95,17 @@ impl<'a> Drive<'a> {
     }
 
     /// Has the drive be away while `does` is asked for: the other Terminal
-    /// answers, and the Core does not look there. Told is how many did.
+    /// answers, and the Core's loop does not look there. Told is how many
+    /// others did.
     fn meanwhile(&self, does: &[&str]) -> usize {
+        let begins = || self.there(does).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        self.while_away(&format!("{does:?}"), begins, |mut doing| drop(doing.wait()))
+    }
+
+    fn while_away<T>(&self, does: &str, begins: impl FnOnce() -> T, ends: impl FnOnce(T)) -> usize {
         let away = self.file("away");
         std::fs::write(&away, "").unwrap();
-        let mut doing = self.there(does).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let doing = begins();
         std::thread::sleep(Duration::from_secs(1));
         let began = Instant::now();
         let mut looks = self.ms.command(&["read", &self.other]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
@@ -107,10 +114,11 @@ impl<'a> Drive<'a> {
         }
         let took = began.elapsed();
         std::fs::remove_file(&away).unwrap();
-        let _ = (doing.wait(), looks.wait());
+        let _ = looks.wait();
+        ends(doing);
         let who = std::fs::read_to_string(self.file("asked")).unwrap_or_default();
         let cores = [self.core.clone(), self.ms.core_pid().trim().to_owned()];
-        assert!(took < Duration::from_secs(5) && !who.lines().any(|pid| cores.iter().any(|core| core == pid)), "{does:?}: another Terminal answered after {took:?}. The Core is {cores:?}, and at the drive looked {who:?}");
+        assert!(took < Duration::from_secs(5) && !who.lines().any(|pid| cores.iter().any(|core| core == pid)), "{does}: another Terminal answered after {took:?}. The Core is {cores:?}, and at the drive looked {who:?}");
         who.lines().count()
     }
 }
@@ -182,4 +190,30 @@ fn a_project_on_a_drive_that_went_away_holds_up_no_change_of_another() {
         ms.install_update();
         drive.meanwhile(&["handoff"]);
     }
+}
+
+#[test]
+fn who_begins_to_follow_the_list_while_a_drive_is_away_stops_no_terminal() {
+    let ms = person();
+    let (drive, opened) = Drive::new(&ms, |open| open.output().unwrap());
+    assert!(opened.status.success(), "{opened:?}");
+    crate::chat::repository(&drive.at);
+    let mut list = None;
+    let looked = drive.while_away("a list that begins", || list = Some(Wire::follows(&ms)), |()| {});
+    assert!(looked > 0, "nobody looked at the drive as it was away");
+    // Its branch is followed as soon as it is there again.
+    let (tell, told) = std::sync::mpsc::channel();
+    let mut list = list.unwrap().0;
+    list.set_read_timeout(None).unwrap();
+    let mut next = move || -> std::io::Result<u8> {
+        let mut long = [0; 4];
+        list.read_exact(&mut long)?;
+        let mut frame = vec![0; u32::from_le_bytes(long) as usize];
+        list.read_exact(&mut frame)?;
+        Ok(frame[0])
+    };
+    std::thread::spawn(move || while next().is_ok_and(|tag| tell.send(tag).is_ok()) {});
+    while told.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    crate::chat::git_in(&drive.at, &["switch", "-q", "-c", "elsewhere"]);
+    while told.recv_timeout(Duration::from_secs(10)).expect("its branch is not followed") != 13 {}
 }

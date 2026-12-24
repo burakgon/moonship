@@ -705,12 +705,6 @@ impl Data {
     }
 }
 
-/// Where a workspace's branch is read: a temp project's folder may be
-/// inside its repository, and the branch is told at the root.
-fn watched(w: &Workspace) -> &str {
-    if w.temp { super::checkout::folder(Path::new(&w.folder)).to_str().unwrap_or(&w.folder) } else { &w.folder }
-}
-
 /// The temp projects as the runtime folder holds them between two Cores.
 fn encode_temps(temps: &[Workspace]) -> Vec<u8> {
     let mut w = Writer::default();
@@ -867,10 +861,19 @@ pub(crate) fn read_private(path: &Path, limit: usize) -> io::Result<Option<Vec<u
 }
 
 impl Catalog {
-    pub fn head_event(&mut self, kq: &crate::sys::Kqueue, fd: RawFd) {
-        if self.heads.changed(kq, fd) {
+    /// Where the Core hears that a branch was read ([`Self::branches_read`]).
+    pub fn branches(&mut self) -> Option<RawFd> {
+        self.heads.ear()
+    }
+
+    pub fn branches_read(&mut self, kq: &crate::sys::Kqueue) {
+        if self.heads.seen(kq) {
             self.changed();
         }
+    }
+
+    pub fn head_event(&mut self, fd: RawFd) {
+        self.heads.moved(fd);
     }
 
     pub fn follow_branches(&mut self, kq: &crate::sys::Kqueue, opened: &BTreeMap<u32, String>, following: bool) {
@@ -880,12 +883,14 @@ impl Catalog {
         // Prefer open workspaces, then the most recently saved cards.
         let active = opened.values().collect::<BTreeSet<_>>();
         let folders = self.data.workspaces.iter().chain(&self.temps).rev();
-        let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (watched(w), true));
-        let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (watched(w), false));
+        // A temp project's folder may be inside its repository, and the
+        // branch is told at the root.
+        let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (w.folder.as_str(), w.temp, true));
+        let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (w.folder.as_str(), w.temp, false));
         // And of the other repositories they have, after every row's own.
-        let others = self.repositories.answering().map(|folder| (folder, false));
+        let others = self.repositories.kept().folders().map(|folder| (folder, false, false));
         let mut seen = BTreeSet::new();
-        self.heads.refresh(kq, following, priority.chain(saved).chain(others).filter(|(path, _)| seen.insert(*path)));
+        self.heads.refresh(kq, following, priority.chain(saved).chain(others).filter(|(path, ..)| seen.insert(*path)));
     }
 
     pub fn revision(&self) -> u64 {
@@ -1573,16 +1578,8 @@ impl Catalog {
         Ok(count)
     }
 
-    /// What a worker saw of the other repositories of projects: these answer.
-    pub fn repositories_there(&mut self, folders: &[&str]) {
-        // Their branches are watched from now on.
-        if self.repositories.there(folders) {
-            self.changed();
-        }
-    }
-
-    /// And these of the project at `root` are gone, though its own folder
-    /// is there.
+    /// What a worker saw of the other repositories of the project at `root`:
+    /// these are gone, though its own folder is there.
     pub fn repositories_gone(&mut self, root: &str, folders: &[&str]) {
         if self.repositories.gone(root, folders) {
             self.changed();
