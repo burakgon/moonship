@@ -1185,32 +1185,44 @@ fn a_core_crash_brings_back_many_full_terminals() {
 
 #[test]
 fn no_output_in_flight_between_the_processes_is_lost_across_a_handoff() {
-    const N: u32 = 2_000_000;
     let ms = Moonship::new();
-    // Whole numbers throughout: BSD seq writes a million as 1e+06.
-    let id = ms.open(&["sh", "-c", &format!("read go; seq -f %.0f 1 {N}")]);
+    ms.fetch_update();
+    // It counts until it is told to stop, which is after the Handoff however
+    // long that takes, and says in `counted` how far it came.
+    let (stop, counted) = (ms.dir.join("stop"), ms.dir.join("counted"));
+    let counts = r#"<STDIN>; my $n = 0; until (-e $ARGV[0]) { print join("\n", map({ ++$n } 1 .. 1000), '') } open my $to, '>', $ARGV[1] or die; print $to $n"#;
+    let id = ms.open(&["/usr/bin/perl", "-e", counts, stop.to_str().unwrap(), counted.to_str().unwrap()]);
     // A watcher that never falls behind, so that nothing pauses the counter
     // and output is on its way from the Keeper to the Core at the Handoff.
     let watched = ms.dir.join("watched");
     let watcher = ms.watch_to(&id, std::fs::File::create(&watched).unwrap());
+    let shown = || ms.ok(&["read", &id]).lines().filter_map(|l| l.trim().parse::<u64>().ok()).next_back().unwrap_or(0);
+    let goes_on = |from: u64| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while shown() <= from {
+            assert!(Instant::now() < deadline, "the counter does not go on after {from}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
     ms.ok(&["write", &id, "\r"]);
+    goes_on(0);
     ms.install_update();
     ms.ok(&["handoff"]);
-    let screen = ms.ok(&["read", &id]);
-    let shown: u32 = screen.lines().filter_map(|l| l.trim().parse().ok()).next_back().unwrap_or(0);
-    assert!(shown < N, "the counter had already finished before the Handoff:\n{screen}");
+    goes_on(shown());
+    std::fs::write(&stop, "").unwrap();
 
-    assert!(finish(watcher, Duration::from_secs(20)).success(), "the watcher failed");
+    assert!(finish(watcher, Duration::from_secs(60)).success(), "the watcher failed");
+    let last: usize = std::fs::read_to_string(&counted).unwrap().parse().unwrap();
     let out = std::fs::read_to_string(&watched).unwrap();
     // The tty's own doubled CRs aside (see the test above).
-    let numbers: Vec<u32> = out
+    let numbers: Vec<usize> = out
         .split('\n')
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| !l.is_empty())
         .map(|l| l.parse().unwrap_or_else(|_| panic!("not a number: {l:?} {:?}", l.as_bytes())))
         .collect();
-    assert_eq!(numbers.len(), N as usize, "every line arrives exactly once");
-    assert!(numbers.iter().copied().eq(1..=N), "and in order");
+    assert_eq!(numbers.len(), last, "every line arrives exactly once");
+    assert!(numbers.iter().copied().eq(1..=last), "and in order");
 }
 
 #[test]
