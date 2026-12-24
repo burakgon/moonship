@@ -136,6 +136,14 @@ import Testing
 
     // MARK: The conversation
 
+    /// What was said in it so far, in the order it is told.
+    func begin(with said: [[String: Any]]) {
+        items = said.enumerated().map { ["at": $0.offset + 1].merging($0.element) { $1 } }
+        clock = items.count + 1
+        open()
+        if reached { say(line(["n": 0, "set": items, "state": state])) }
+    }
+
     /// A message was sent: it begins a turn, or waits, at its place where it
     /// names one.
     private func sent(_ message: [String: Any], _ key: String) -> String {

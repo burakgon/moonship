@@ -8,6 +8,28 @@ import UIKit
 @MainActor @Suite struct ChatListTests {
     private final class Heights { var of = [String: CGFloat]() }
 
+    /// "Chats Show" is chosen while a chat is in sight: its list follows.
+    @Test func theListShowsAsMuchOfTheWorkAsIsChosen() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.begin(with: [
+            ["id": "u", "kind": "user", "text": "Fix it", "state": "sent"],
+            ["id": "t", "kind": "turn", "began": 0, "ms": 72_000, "end": "done"],
+            [
+                "id": "s", "kind": "step", "turn": "t", "verb": "run", "title": "Ran", "what": "make check",
+                "state": "done",
+            ],
+            ["id": "w", "kind": "text", "turn": "t", "text": "It is fixed."],
+        ])
+        talk.feed.shows = .hide
+        try await talk.appear()
+        try await talk.until { talk.reads("It is fixed.") && !talk.reads("make check") }
+        talk.feed.shows = .everything
+        try await talk.until { talk.reads("make check") }
+        talk.feed.shows = .messages
+        try await talk.until { talk.reads("It is fixed.") && !talk.reads("make check") }
+    }
+
     /// All rows of the turn at work stand in one cell. In the largest text the
     /// time of a step was drawn over its command there.
     @Test func everyRowOfACellHasItsWholeHeight() async throws {

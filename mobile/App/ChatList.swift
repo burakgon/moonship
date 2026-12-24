@@ -377,6 +377,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
             _ = feed.items
             _ = feed.state
             _ = feed.opened
+            _ = feed.shows
             _ = feed.more
             _ = feed.ready
             // What waits at the end: a message being changed, or kept on this phone.
@@ -435,11 +436,13 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         var items: ArraySlice<ChatItem>
         var state: ChatState?
         var opened: Set<String>
+        var shows: ChatShows
     }
 
     private func make() -> Made {
         let items = ChatFeed.whole(feed.items, more: feed.more)
-        let rows = ChatFeed.rows(Array(items), state: feed.state, opened: feed.opened, over: feed.over)
+        let rows = ChatFeed.rows(
+            Array(items), state: feed.state, opened: feed.opened, shows: feed.shows, over: feed.over)
         let running = items.last { $0.kind == "turn" && $0["end"] == nil }
         var cut = rows.count
         if let running, let at = rows.firstIndex(where: { $0.id == "turn-" + running.id }) { cut = at }
@@ -456,7 +459,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         // What waits to be sent stands where it will once sent.
         if ChatQueue.shows(feed) { ids.append(ChatRowStore.queue) }
         let boundary = running.flatMap { turn in items.firstIndex { $0.id == turn.id } } ?? items.endIndex
-        let settled = Settled(items: items[..<boundary], state: feed.state, opened: feed.opened)
+        let settled = Settled(items: items[..<boundary], state: feed.state, opened: feed.opened, shows: feed.shows)
         return Made(ids: ids, rows: byID, live: live, running: running, settled: settled)
     }
 

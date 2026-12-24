@@ -444,6 +444,9 @@ final class ChatFeed {
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) { worked.insert(turn) }
         }
         let answers = answers(items)
+        /// With every step shown a finished turn stands open until a press
+        /// folds it; else it is folded until a press opens it.
+        func stands(_ turn: String) -> Bool { opened.contains(turn) != (shows == .everything) }
         /// A step and, under it, a sub-agent's work in it: all of it once
         /// opened, the last step while it goes on.
         func lines(_ step: ChatItem) -> [ChatItem] {
@@ -456,7 +459,7 @@ final class ChatFeed {
         func foot(_ turn: ChatItem, words: ChatItem? = nil) {
             let files = (turn["files"]?.int ?? 0) > 0
             var words = words
-            if !opened.contains(turn.id), let left = running[turn.id] {
+            if !stands(turn.id), let left = running[turn.id] {
                 rows.append(.steps(id: left[0].id, folded: [], shown: left.flatMap(lines)))
                 // Alone under a step, the button would be that step's.
                 if !files { words = nil }
@@ -472,8 +475,8 @@ final class ChatFeed {
             let id = steps[0].id
             switch shows {
             case .messages:
-                // Only what a person opened from the strip, and what asks.
-                let kept = steps.filter { opened.contains($0.id) }
+                // Only those of a turn that a person opened, and what asks.
+                let kept = steps.filter { opened.contains($0.id) || opened.contains($0.turn ?? "") }
                 if !kept.isEmpty { rows.append(.steps(id: id, folded: [], shown: kept.flatMap(lines))) }
             case .everything:
                 rows.append(.steps(id: id, folded: [], shown: steps.flatMap(lines)))
@@ -503,22 +506,18 @@ final class ChatFeed {
             if item.kind == "user", item.state == "waiting", !over { continue }
             let turn = item.turn.flatMap { turns[$0] }
             let finished = turn?["end"]?.string != nil
-            // Everything: a finished turn stands open until a press folds it.
-            let folded =
-                shows == .everything
-                ? finished && opened.contains(turn?.id ?? "")
-                : finished && !opened.contains(turn?.id ?? "")
+            let folded = finished && !stands(turn?.id ?? "")
             if item.kind != "step" { flushSteps(open: false) }
             switch item.kind {
             case "user": rows.append(.user(item))
             case "turn":
-                let open =
-                    item["end"] == nil
-                    || (shows == .everything ? !opened.contains(item.id) : opened.contains(item.id))
+                let open = item["end"] == nil || stands(item.id)
                 // One that did nothing but answer has no head; with only
-                // messages shown, a finished turn has none either.
+                // messages shown, a finished turn has none either, but one
+                // that was opened, to fold it again.
                 let headed = item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id)
-                if headed && !(shows == .messages && item["end"] != nil && item["end"]?.string != "failed") {
+                let quiet = shows == .messages && !open && item["end"]?.string != "failed"
+                if headed && !quiet {
                     rows.append(
                         .turn(
                             item, open: open, pictures: open ? [] : pictures[item.id] ?? [],

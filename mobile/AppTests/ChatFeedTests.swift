@@ -69,6 +69,28 @@ import Testing
         #expect(ids(rows) == ["u1", "turn-t1", "a", "steps-s", "b", "foot-t1"])
     }
 
+    /// "Chats Show". With the messages alone a finished turn has no head, but
+    /// one that was opened keeps it, to be folded again.
+    @Test func howMuchOfTheWorkShowsIsChosen() {
+        func shown(_ shows: ChatShows, _ opened: Set<String> = []) -> [String] {
+            ids(ChatFeed.rows(finished, state: nil, opened: opened, shows: shows))
+        }
+        let whole = ["u1", "turn-t1", "a", "steps-s", "b", "foot-t1"]
+        #expect(shown(.hide) == ["u1", "turn-t1", "b", "foot-t1"])
+        #expect(shown(.everything) == whole)
+        #expect(shown(.everything, ["t1"]) == ["u1", "turn-t1", "b", "foot-t1"])
+        #expect(shown(.messages) == ["u1", "b", "foot-t1"])
+        #expect(shown(.messages, ["t1"]) == whole)
+        // What goes on in the background stands under the last words of a
+        // turn that is folded, and only in its place in one that is not.
+        let left = item(["id": "r", "kind": "step", "at": 4, "turn": "t1", "verb": "run", "state": "doing"])
+        let work = finished.dropLast() + [left] + finished.suffix(1)
+        func steps(_ shows: ChatShows) -> [String] {
+            ids(ChatFeed.rows(Array(work), state: nil, opened: [], shows: shows)).filter { $0.hasPrefix("steps-") }
+        }
+        #expect(steps(.hide) == ["steps-r"] && steps(.everything) == ["steps-s"])
+    }
+
     @Test func aTurnCutByAPageWaitsForItsHead() {
         // The page began inside t0: its steps and words, without its head.
         let cut =
