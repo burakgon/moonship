@@ -138,6 +138,9 @@ pub enum Event {
     /// The application is asked to quit from outside its windows and menus,
     /// as by the Dock or as the user logs out.
     Quit,
+    /// The application was opened while it runs, as by a press on its icon
+    /// in the Dock. The system brings the windows there are forward.
+    Reopen,
     /// A mouse button went down or came up, or the pointer moved.
     Mouse(Mouse),
     /// The pointer left the view, as off the window's edge.

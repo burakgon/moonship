@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use desktop::graphics::Target;
-use desktop::window::{Event, MenuItem, OptionKey, View, Waker, Window, choose_in_dock, modifiers, open_with_app};
+use desktop::window::{Event, MenuItem, OptionKey, View, Waker, Window, choose_in_dock, modifiers, open_with_app, reopen_app};
 use macos::cf;
-use macos::frameworks::{CGRect, CGSize};
+use macos::frameworks::{CGPoint, CGRect, CGSize};
 use macos::objc::{self, Args, Encode, Id};
 
 use super::{APP, DEVICE, Heard, Listener, MENUS, NEW_TAB, letter, new_tab, open, open_to, until};
@@ -20,7 +20,12 @@ pub const CASES: &[(&str, fn())] = &[
     ("a_command_before_any_window_had_the_keys_is_the_first_ones", a_command_before_any_window_had_the_keys_is_the_first_ones),
     ("a_command_over_a_page_is_of_the_window_it_lies_in", a_command_over_a_page_is_of_the_window_it_lies_in),
     ("the_menu_bar_says_what_the_window_in_front_says", the_menu_bar_says_what_the_window_in_front_says),
+    (
+        "a_hidden_row_takes_the_line_over_it_only_where_nothing_else_stands_under_that",
+        a_hidden_row_takes_the_line_over_it_only_where_nothing_else_stands_under_that,
+    ),
     ("the_dock_asks_the_first_window_and_after_it_the_one_in_front", the_dock_asks_the_first_window_and_after_it_the_one_in_front),
+    ("a_window_opens_a_step_beside_another_and_over_none", a_window_opens_a_step_beside_another_and_over_none),
     ("each_window_draws_its_own_picture", each_window_draws_its_own_picture),
     ("a_window_opened_where_one_closed_has_nothing_of_it", a_window_opened_where_one_closed_has_nothing_of_it),
     ("a_late_wake_is_not_of_the_window_opened_there_since", a_late_wake_is_not_of_the_window_opened_there_since),
@@ -240,6 +245,27 @@ fn the_menu_bar_says_what_the_window_in_front_says() {
     assert_eq!(bar(), ["Hide", "-", "Talk"]);
 }
 
+fn a_hidden_row_takes_the_line_over_it_only_where_nothing_else_stands_under_that() {
+    const MAIN: isize = 8;
+    const FRONT: isize = 9;
+    const BAR: &[desktop::window::Menu] = &[desktop::window::Menu {
+        title: "Window",
+        items: &[MenuItem::Command("Zoom", NEW_TAB, "", 0), MenuItem::Separator, MenuItem::Command("Main", MAIN, "", 0), MenuItem::Separator, MenuItem::Command("One", FRONT, "", 0), MenuItem::Command("Two", 10, "", 0)],
+    }];
+    let heard = Heard::default();
+    let one = open("one", &heard);
+    let view = one.view();
+    view.set_menus(BAR).unwrap();
+    view.focus(true);
+    view.hide_item(MAIN, true).unwrap();
+    assert_eq!(bar(), ["Zoom", "-, hidden", "Main, hidden", "-", "One", "Two"]);
+    view.hide_item(FRONT, true).unwrap();
+    assert_eq!(bar(), ["Zoom", "-, hidden", "Main, hidden", "-", "One, hidden", "Two"]);
+    view.hide_item(MAIN, false).unwrap();
+    view.hide_item(FRONT, false).unwrap();
+    assert_eq!(bar(), ["Zoom", "-", "Main", "-", "One", "Two"]);
+}
+
 /// Neither the Dock nor the Finder knows of windows. The red button is one's
 /// own.
 fn the_dock_asks_the_first_window_and_after_it_the_one_in_front() {
@@ -255,12 +281,27 @@ fn the_dock_asks_the_first_window_and_after_it_the_one_in_front() {
         }
         choose_in_dock("New Tab").unwrap();
         open_with_app(&["/private/tmp"]).unwrap();
+        reopen_app().unwrap();
         ["one", "other", "third"].map(|name| heard.of(name))
     };
-    let (red_button, dock) = (vec!["close".to_owned()], ["quit", "command(7)", "open(\"/private/tmp\")"].map(str::to_owned).to_vec());
+    let (red_button, dock) = (vec!["close".to_owned()], ["quit", "command(7)", "open(\"/private/tmp\")", "reopen"].map(str::to_owned).to_vec());
     assert_eq!(asked(third.view()), [dock.clone(), vec![], red_button.clone()]);
     drop(one);
     assert_eq!(asked(third.view()), [vec![], dock, red_button]);
+}
+
+fn a_window_opens_a_step_beside_another_and_over_none() {
+    let heard = Heard::default();
+    let (one, other, third) = (open("one", &heard), open("other", &heard), open("third", &heard));
+    // SAFETY: live windows, moved and asked at once.
+    let frame = |window: &Window| unsafe { send::<CGRect>(window_of(window.view()), c"frame", ()) };
+    unsafe { send::<()>(window_of(one.view()), c"setFrameOrigin:", (CGPoint { x: 300., y: 300. },)) };
+    let (there, size) = (frame(&one), frame(&other).size);
+    for (window, step) in [(&other, 28.), (&third, 56.)] {
+        window.stand_beside(one.view());
+        let at = frame(window);
+        assert_eq!((at.origin.x, at.origin.y + at.size.height, at.size), (there.origin.x + step, there.origin.y + there.size.height - step, size));
+    }
 }
 
 fn each_window_draws_its_own_picture() {

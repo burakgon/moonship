@@ -232,6 +232,20 @@ fn what_a_window_says_of_its_menus_holds_in_new_ones() {
     assert_eq!([says(&other), says(&one)], [made.clone(), said.clone()]);
     give(OTHER_KEY);
     assert_eq!([says(&other), says(&one)], [made, said]);
+    // One hides it, and only its own menu has it no more.
+    let shows = |window: &Window| {
+        window.view().focus(true);
+        let menus = window.view().menus().unwrap();
+        let row = menus.lines().find(|line| line.starts_with("item New ")).unwrap();
+        row.contains("\tvisible\t")
+    };
+    one.view().hide_item(NEW_TAB, true).unwrap();
+    assert_eq!([shows(&other), shows(&one)], [true, false]);
+    give(MENUS);
+    assert_eq!([shows(&other), shows(&one)], [true, false]);
+    one.view().hide_item(NEW_TAB, false).unwrap();
+    give(OTHER_KEY);
+    assert!(shows(&one) && one.view().hide_item(99, true).is_err());
     heard.of("one");
     one.view().key(&Key { modifiers: modifiers::COMMAND, ..letter("b") }).unwrap();
     assert_eq!(heard.of("one"), ["command(7)"]);
@@ -394,6 +408,7 @@ fn a_window_opened_after_one_closed_starts_clean() {
     view.set_menus(MENUS).unwrap();
     view.retitle(NEW_TAB, "New Terminal").unwrap();
     view.check(NEW_TAB, true).unwrap();
+    view.hide_item(NEW_TAB, true).unwrap();
     view.set_option(OptionKey::Alt);
     view.take_every_key(true);
     view.set_text_cursor(2, 4, 6, 8);
@@ -408,7 +423,7 @@ fn a_window_opened_after_one_closed_starts_clean() {
     let view = next.view();
     view.set_menus(MENUS).unwrap();
     assert_eq!(view.menu_title(NEW_TAB).as_deref(), Some("New Tab"));
-    assert!(!view.checked(NEW_TAB));
+    assert!(!view.checked(NEW_TAB) && !view.menus().unwrap().contains("hidden\t"));
     assert_eq!((view.option(), view.text_cursor(), view.size()), (OptionKey::default(), [0; 4], (800, 600, 2.)));
     // Longer than a tip is held before it shows.
     system::turn(Duration::from_millis(600));

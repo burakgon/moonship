@@ -54,9 +54,9 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Workspace",
         &[
-            &["New Tab…", "Rename Tab…", "Close Tab", "Reopen Closed Tab"],
+            &["New Tab…", "Rename Tab…", "Close Tab", "Reopen Closed Tab", "Close Window"],
             &["Run Action", "Run Another Action…", "Stop Action", "Hand Failure to the Agent", "Edit Actions…"],
-            &["Open in Editor", "Open In…", "New File…", "New Folder…"],
+            &["Open in Editor", "Open In…", "Open in New Window", "Open in Main Window", "New File…", "New Folder…"],
             &["Mark as Done", "Snooze…", "Put to Sleep", "Put Quiet Agents to Sleep", "Archive", "Mute Notifications", "Move Up in Sidebar", "Move Down in Sidebar"],
             &["Add Project…", "Projects…", "Clean Up Workspaces…", "Archived Workspaces…"],
         ],
@@ -93,7 +93,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
     (
         "Go",
         &[
-            &["Next Waiting Agent", "Notifications", "Notification Settings…"],
+            &["Next Waiting Agent", "Main Window", "Notifications", "Notification Settings…"],
             &["Back", "Forward", "Next Tab", "Previous Tab"],
             &["Pull Requests…", "Scheduled Tasks", "New Scheduled Task…"],
             &["Go to Line…", "Go to Heading or Definition…", "Next Change", "Previous Change", "Add Note…"],
@@ -461,6 +461,7 @@ enum Node {
 struct Shown<'a> {
     titles: &'a HashMap<isize, String>,
     checked: &'a HashSet<isize>,
+    hidden: &'a HashSet<isize>,
     full: bool,
     browser: bool,
 }
@@ -472,6 +473,7 @@ fn plan(menus: &[(&'static str, &'static [MenuItem])], shown: &Shown) -> Vec<Vec
     for &(menu, items) in menus {
         for item in items {
             let (title, target, key, flags, label, checked) = match *item {
+                MenuItem::Command(_, tag, ..) if shown.hidden.contains(&tag) => continue,
                 MenuItem::Command(title, tag, key, flags) if is_linux_command(title, shown.browser) => (
                     title,
                     Target::Command(tag),
@@ -639,6 +641,7 @@ fn rebuild_gtk_menu(s: &State) {
         &Shown {
             titles: &s.titles.borrow(),
             checked: &s.checked.borrow(),
+            hidden: &s.hidden.borrow(),
             full: s.fullscreen.get(),
             browser,
         },
@@ -840,7 +843,7 @@ impl View {
                         key,
                         held,
                         tag,
-                        "visible\tnot-when-hidden",
+                        if s.hidden.borrow().contains(&tag) { "hidden\tnot-when-hidden" } else { "visible\tnot-when-hidden" },
                     ),
                     MenuItem::Hidden(tag, key, held) => {
                         (String::new(), "command:", key, held, tag, "hidden\twhen-hidden")
@@ -889,6 +892,21 @@ impl View {
             let made = title_made(s, tag)?;
             Some(s.titles.borrow().get(&tag).cloned().unwrap_or_else(|| made.into()))
         })?
+    }
+    /// Takes a command's item out of the menu, or puts it back in its place.
+    /// Its keys go on giving the command.
+    pub fn hide_item(self, tag: isize, hidden: bool) -> Result<(), String> {
+        let Some((_here, s)) = self.enter() else { return closed() };
+        title_made(&s, tag).ok_or("no such menu item")?;
+        let changed = if hidden {
+            s.hidden.borrow_mut().insert(tag)
+        } else {
+            s.hidden.borrow_mut().remove(&tag)
+        };
+        if changed {
+            rebuild_gtk_menu(&s);
+        }
+        Ok(())
     }
     pub fn check(self, tag: isize, on: bool) -> Result<(), String> {
         let Some((_here, s)) = self.enter() else { return closed() };
@@ -1266,12 +1284,12 @@ mod tests {
     use super::*;
 
     fn planned(browser: bool, full: bool) -> Vec<Vec<Node>> {
-        let (titles, checked) = (HashMap::new(), HashSet::new());
         plan(
             sample::APP,
             &Shown {
-                titles: &titles,
-                checked: &checked,
+                titles: &HashMap::new(),
+                checked: &HashSet::new(),
+                hidden: &HashSet::new(),
                 full,
                 browser,
             },
@@ -1365,6 +1383,7 @@ mod tests {
         let shown = Shown {
             titles: &titles,
             checked: &checked,
+            hidden: &HashSet::new(),
             full: false,
             browser: false,
         };
@@ -1375,6 +1394,11 @@ mod tests {
         // The App's own title for a command wins, and its check mark shows.
         assert_eq!(view[0][0].label, "Show Sidebar");
         assert_eq!((view[1][0].label.as_str(), view[1][0].checked), ("Show Map", true));
+        // One the window hides is not there, nor its page with nothing else.
+        let menu = plan(NEWER, &Shown { hidden: &HashSet::from([92, 91]), ..shown });
+        assert_eq!(labels(&menu[0]), ["Workspace >", "View >"]);
+        let Node::Page(_, view) = &menu[0][1] else { panic!("View is a page") };
+        assert_eq!(view.len(), 1);
     }
 
     #[test]

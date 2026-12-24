@@ -112,6 +112,10 @@ methods! {
     fn set_title(title: Id) = Instance c"NSWindow" c"setTitle:";
     fn window_title_of() -> Id = Instance c"NSWindow" c"title";
     fn set_frame_autosave_name(name: Id) -> bool = Instance c"NSWindow" c"setFrameAutosaveName:";
+    fn set_frame_using_name(name: Id) -> bool = Instance c"NSWindow" c"setFrameUsingName:";
+    fn set_window_frame(frame: CGRect, display: bool) = Instance c"NSWindow" c"setFrame:display:";
+    fn window_screen() -> Id = Instance c"NSWindow" c"screen";
+    fn visible_frame() -> CGRect = Instance c"NSScreen" c"visibleFrame";
     fn center_window() = Instance c"NSWindow" c"center";
     fn set_titlebar_appears_transparent(transparent: bool) = Instance c"NSWindow" c"setTitlebarAppearsTransparent:";
     fn set_title_visibility(visibility: isize) = Instance c"NSWindow" c"setTitleVisibility:";
@@ -232,6 +236,7 @@ methods! {
     fn activate_app() = Instance c"NSApplication" c"activate";
     fn ask_to_open_urls(app: Id, urls: Id) = Protocol c"NSApplicationDelegate" c"application:openURLs:";
     fn ask_for_dock_menu(app: Id) -> Id = Protocol c"NSApplicationDelegate" c"applicationDockMenu:";
+    fn ask_to_reopen(app: Id, shows: bool) -> bool = Protocol c"NSApplicationDelegate" c"applicationShouldHandleReopen:hasVisibleWindows:";
     fn perform_action_for_item_at_index(index: isize) = Instance c"NSMenu" c"performActionForItemAtIndex:";
     fn init_menu(title: Id) -> Id = Instance c"NSMenu" c"initWithTitle:";
     fn menu_title() -> Id = Instance c"NSMenu" c"title";
@@ -418,7 +423,8 @@ fn show_bar() {
             if was.hidden != is.hidden {
                 set_hidden(item, is.hidden);
                 let at = index_of_item(menu, item);
-                let line = if at > 0 { item_at_index(menu, at - 1) } else { std::ptr::null_mut() };
+                let ends = at + 1 == number_of_items(menu) || is_separator_item(item_at_index(menu, at + 1));
+                let line = if at > 0 && ends { item_at_index(menu, at - 1) } else { std::ptr::null_mut() };
                 if !line.is_null() && is_separator_item(line) {
                     set_hidden(line, is.hidden);
                 }
@@ -721,17 +727,35 @@ impl Window {
 
     /// Keeps the window's place and size in the user's defaults under
     /// `name`, as AppKit does for a window so named, and takes them from
-    /// there now if they were kept: it opens where it was left, and in the
-    /// middle of the screen the first time. A name is one window's while
-    /// that is open: another that asks for it stays in the middle.
-    pub fn remember_frame(&self, name: &str) -> Result<(), String> {
+    /// there now if they were kept, which it tells: it opens where it was
+    /// left, and in the middle of the screen the first time. A name is one
+    /// window's while that is open: another that asks for it stays in the
+    /// middle.
+    pub fn remember_frame(&self, name: &str) -> Result<bool, String> {
         let name = crate::cf::string(name)?;
         // SAFETY: a live window, and a string it copies.
         unsafe {
             center_window(self.id());
+            let kept = set_frame_using_name(self.id(), name.as_id());
             set_frame_autosave_name(self.id(), name.as_id());
+            Ok(kept)
         }
-        Ok(())
+    }
+
+    /// Puts the window a step right of another one's and down from it, on
+    /// that one's screen, and a step further where one stands there: none
+    /// opens right over another. It is made smaller where the screen ends
+    /// before it would.
+    pub fn stand_beside(&self, other: View) {
+        let (own, open) = (self.view.0, SHARED.with_borrow(|shared| shared.open.clone()));
+        // SAFETY: live views' live windows, and the screen one is on.
+        unsafe {
+            let (window, other) = (view_window(own), view_window(other.0));
+            let taken: Vec<CGRect> = open.into_iter().filter(|view| *view != own).map(|view| window_frame(view_window(view))).collect();
+            let screen = window_screen(other);
+            let room = (!screen.is_null()).then(|| visible_frame(screen));
+            set_window_frame(window, crate::frame::beside(window_frame(other), window_frame(window).size, &taken, room), false);
+        }
     }
 
     /// Shows the window in front, and makes it the key window.
@@ -1343,8 +1367,8 @@ impl View {
     }
 
     /// Hides the menu bar's item for command `command`, with the line
-    /// before it if one is there, or shows them again, while this window is
-    /// in front.
+    /// before it where nothing else stands under that, or shows them again,
+    /// while this window is in front.
     pub fn hide_item(self, command: isize, hidden: bool) -> Result<(), String> {
         self.say(command, |said| said.hidden = hidden)
     }
@@ -2258,6 +2282,11 @@ pub const DELEGATE_CALLBACKS: &[Signature] = &[
     },
     Signature {
         owner: Owner::Protocol(c"NSApplicationDelegate"),
+        selector: c"applicationShouldHandleReopen:hasVisibleWindows:",
+        declared: || <extern "C" fn(Id, Sel, Id, bool) -> bool as objc::Imp>::encoding(),
+    },
+    Signature {
+        owner: Owner::Protocol(c"NSApplicationDelegate"),
         selector: c"application:openURLs:",
         declared: || <extern "C" fn(Id, Sel, Id, Id) as objc::Imp>::encoding(),
     },
@@ -2294,6 +2323,7 @@ fn delegate_class() -> Result<Id, String> {
             let should_terminate: extern "C" fn(Id, Sel, Id) -> usize = should_terminate;
             let dock_menu: extern "C" fn(Id, Sel, Id) -> Id = dock_menu;
             let dock_command: extern "C" fn(Id, Sel, Id) = dock_command;
+            let reopen: extern "C" fn(Id, Sel, Id, bool) -> bool = reopen;
             let open_urls: extern "C" fn(Id, Sel, Id, Id) = open_urls;
             let open_folder: extern "C" fn(Id, Sel, Id, Id, *mut Id) = open_folder;
             let bar_command: extern "C" fn(Id, Sel, Id) = bar_command;
@@ -2302,6 +2332,7 @@ fn delegate_class() -> Result<Id, String> {
                 && decl.method(c"applicationShouldTerminate:", should_terminate)
                 && decl.method(c"applicationDockMenu:", dock_menu)
                 && decl.method(c"dockCommand:", dock_command)
+                && decl.method(c"applicationShouldHandleReopen:hasVisibleWindows:", reopen)
                 && decl.method(c"application:openURLs:", open_urls)
                 && decl.method(c"openFolder:userData:error:", open_folder)
                 && decl.method(c"command:", bar_command)
@@ -2395,6 +2426,16 @@ extern "C" fn dock_command(_: Id, _: Sel, sender: Id) {
     served.tell(Event::Command(command));
 }
 
+/// The application was opened while it runs, as by a press on its Dock
+/// icon. AppKit does what it does by itself: it brings the windows forward,
+/// or the last one put into the Dock out of it.
+extern "C" fn reopen(_: Id, _: Sel, _: Id, _: bool) -> bool {
+    if let Some(served) = SERVED.get() {
+        served.tell(Event::Reopen);
+    }
+    true
+}
+
 /// Files and folders opened with the application, or dropped on its Dock
 /// icon.
 extern "C" fn open_urls(_: Id, _: Sel, _: Id, urls: Id) {
@@ -2458,6 +2499,21 @@ pub fn open_with_app(paths: &[&str]) -> Result<(), String> {
             Ok(())
         }
     })
+}
+
+/// Opens the application while it runs, as a press on its Dock icon does:
+/// through its delegate. For tests.
+pub fn reopen_app() -> Result<(), String> {
+    let app = objc::class(c"NSApplication").ok_or("no NSApplication")?;
+    // SAFETY: the shared application and its delegate.
+    unsafe {
+        let app = shared_application(app);
+        let delegate = app_delegate(app);
+        if delegate.is_null() || !ask_to_reopen(delegate, app, true) {
+            return Err("the application has nobody to ask, or was told to do nothing".into());
+        }
+    }
+    Ok(())
 }
 
 /// Sends Finder's service a pasteboard of its own named `name` holding

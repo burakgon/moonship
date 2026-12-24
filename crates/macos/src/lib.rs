@@ -19,6 +19,7 @@ pub mod direct;
 mod dispatch;
 mod dl;
 pub mod font;
+mod frame;
 pub mod frameworks;
 pub mod keychain;
 pub mod metal;

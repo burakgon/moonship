@@ -205,6 +205,7 @@ struct State {
     /// The commands the window says are ticked, and those it calls otherwise
     /// than its menus were made to, whichever menus it has.
     checked: RefCell<HashSet<isize>>,
+    hidden: RefCell<HashSet<isize>>,
     titles: RefCell<HashMap<isize, String>>,
     tip: Tip,
     pointer: Cell<(f64, f64)>,
@@ -600,6 +601,7 @@ impl Window {
                 menus: RefCell::default(),
                 dock: Cell::new(&[]),
                 checked: RefCell::default(),
+                hidden: RefCell::default(),
                 titles: RefCell::default(),
                 tip: Tip::default(),
                 pointer: Cell::default(),
@@ -642,16 +644,19 @@ impl Window {
         self.0.set_window_appearance(dark)
     }
     /// Opens the window as large as the one of this name was left, and
-    /// keeps its size under the name as it closes. The App's own window is
-    /// `Moonship`; any other name is letters and digits.
-    pub fn remember_frame(&self, name: &str) -> Result<(), String> {
+    /// keeps its size under the name as it closes: whether it was kept. The
+    /// App's own window is `Moonship`; any other name is letters and digits.
+    pub fn remember_frame(&self, name: &str) -> Result<bool, String> {
         let [width, height] = frame_keys(name);
-        if let (Some(w), Some(h)) = (remembered_number(&width), remembered_number(&height)) {
+        let kept = remembered_number(&width).zip(remembered_number(&height));
+        if let Some((w, h)) = kept {
             self.0.set_size(w.clamp(320., 16384.), h.clamp(200., 16384.));
         }
         self.0.at(|s| s.saved_frame.replace(Some(name.into())));
-        Ok(())
+        Ok(kept.is_some())
     }
+    /// The desktop places its windows itself.
+    pub fn stand_beside(&self, _: View) {}
 }
 
 /// What the width and the height of the window of a name are kept under:
@@ -1262,6 +1267,12 @@ pub fn open_with_app(paths: &[&str]) -> Result<(), String> {
     for path in paths {
         emit(Event::Open((*path).into()));
     }
+    Ok(())
+}
+/// There is no Dock: for tests alone, as the Mac asks its first window.
+pub fn reopen_app() -> Result<(), String> {
+    let _here = Here::first();
+    emit(Event::Reopen);
     Ok(())
 }
 pub fn serve_through(_: &str, _: &str, uri: &str) -> Result<(), String> {

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use desktop::graphics::Target;
-use desktop::window::{Dropped, Event, MenuItem, MouseKind, OptionKey, View, Window, choose_in_dock, dock_titles, open_with_app};
+use desktop::window::{Dropped, Event, MenuItem, MouseKind, OptionKey, View, Window, choose_in_dock, dock_titles, open_with_app, reopen_app};
 
 use super::{APP, DEVICE, Heard, MENUS, closes_in, letter, new_tab, open, open_to, until};
 
@@ -461,7 +461,8 @@ fn the_first_window_has_what_the_app_has_once() {
     assert_eq!((heard.of("one"), heard.of("other")), (vec!["command(7)".into(), "open(\"/one\")".into()], vec![]));
     drop(one);
     open_with_app(&["/other"]).unwrap();
-    assert_eq!(heard.of("other"), ["open(\"/other\")"]);
+    reopen_app().unwrap();
+    assert_eq!(heard.of("other"), ["open(\"/other\")", "reopen"]);
     badge(Some("4"));
     assert!(titled("(4) other").is_some());
     drop(other);

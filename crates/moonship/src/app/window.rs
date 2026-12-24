@@ -2244,7 +2244,7 @@ impl Viewer {
                 self.point_card(view, None);
             }
             Event::Open(path) => self.open_folder(view, &path),
-            Event::Folder(_) => {}
+            Event::Folder(_) | Event::Reopen => {}
             Event::Files(paths) => {
                 if let Some(bar) = &self.bar {
                     self.talks.attach(&self.connection, bar, &paths);
