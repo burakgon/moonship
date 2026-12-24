@@ -1004,7 +1004,7 @@ impl Talk {
     /// of it was typed, its words go into the field.
     pub(super) fn dont_send(&mut self, id: &str) {
         if self.composer.editing.is_some() {
-            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
         let Some(item) = self.conv.get(id) else { return };
@@ -1068,7 +1068,7 @@ impl Talk {
             return;
         }
         if self.composer.editing.is_some() {
-            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
         let Some(item) = self.conv.get(id) else { return };
@@ -1126,7 +1126,7 @@ impl Talk {
         }
         self.restore_files();
         self.composer.keep();
-        self.composer.warning = Some(if as_it_was { "It went to the agent before it could be changed." } else { "It went to the agent before it could be changed. What you wrote is still here." }.into());
+        self.composer.warning = Some(if as_it_was { "It went to the agent before it could be edited." } else { "It went to the agent before it could be edited. What you wrote is still here." }.into());
     }
 
     /// Whether `text` is one of the agent's own commands: a word it lists
@@ -1719,7 +1719,7 @@ impl Talk {
         // What stood before the waiting message being changed is in no
         // list: it would go with the field.
         if self.composer.editing.is_some() {
-            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
         let Some((computer, project)) = self.composer.project.clone() else {
@@ -1758,7 +1758,7 @@ impl Talk {
         // What stood before the waiting message being changed is in no
         // list: it would go with the field.
         if self.composer.editing.is_some() {
-            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            self.composer.warning = Some("Send or put back the one being edited first.".into());
             return;
         }
         let Some((computer, project)) = self.composer.project.clone() else { return };

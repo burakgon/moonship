@@ -266,7 +266,7 @@ pub static PLACES: [Place; 36] = [
             row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl().return_sends(),
             row(&[k(RETURN, COMMAND)], "Send; while the agent works, wait its turn or go at once, as Settings say").ctrl().command_return_sends(),
             row(&[RET, k(RETURN, SHIFT)], "Begin a new line").command_return_sends(),
-            row(&[ESC], "Close the menu, put back the message being changed or the one brought back"),
+            row(&[ESC], "Close the menu, put back the message being edited or the one brought back"),
             row(&[ESC], "Stop the agent; what is written stays").when("while it works"),
             row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask Before Edits, Accept Edits, Plan First, Auto").when("where the agent has them"),
             row(&ARROWS, "Bring back a message sent before, or after").when("on the field's first or last line"),
@@ -309,8 +309,8 @@ pub static PLACES: [Place; 36] = [
         source: Source::Copied("app/talk/writing.rs (key)"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Send the first waiting message now").when("with nothing written, while the agent works").ctrl(),
-            row(&[k(UP, OPTION)], "Bring up the last waiting message to change it").when("with the field empty"),
-            row(&[k(UP, OPTION), k(DOWN, OPTION)], "Move the one being changed up or down the queue").when("while one is changed"),
+            row(&[k(UP, OPTION)], "Bring up the last waiting message to edit it").when("with the field empty"),
+            row(&[k(UP, OPTION), k(DOWN, OPTION)], "Move the one being edited up or down the queue").when("while one is edited"),
         ],
     },
     Place {

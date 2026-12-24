@@ -888,7 +888,7 @@ fn what_was_written_of_a_change_that_came_too_late_stays() {
             until(|| composer(&mut app) == "Then the changelog and its dates");
         }
         drop(held);
-        see(&mut app, "It went to the agent before it could be changed.");
+        see(&mut app, "It went to the agent before it could be edited.");
         let field = composer(&mut app);
         if writes {
             assert!(field.starts_with("Then the changelog and its dates") && field.ends_with("For later"), "{field}");
@@ -1751,7 +1751,7 @@ fn putting_aside_or_taking_up_while_a_waiting_message_is_changed_is_refused_and_
     app.click(&format!("talk-dock {queued}"));
     until(|| written(&app.scene()).as_deref() == Some("Then the changelog"));
     press(&mut app, 0x01, COMMAND, ["s", "s", "S"]);
-    see(&mut app, " Send or put back the one being changed first.");
+    see(&mut app, " Send or put back the one being edited first.");
     assert_eq!(composer(&mut app), "Then the changelog");
     assert!(!put_aside(&host).contains("Then the changelog"), "{}", put_aside(&host));
     // Nor is the one put aside taken up in its place.

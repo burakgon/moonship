@@ -150,7 +150,7 @@ fn edit_from_here_goes_back_in_the_terminal_too_and_undo_has_both_back() {
     see(&mut there.app, "\ntakeback edit ");
     pictures(&mut there.app, "question", |_| {});
     let asked = there.app.scene();
-    assert!(asked.contains("\ntakeback-says Plain “two” returns to the field to be changed and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back.\n"), "{asked}");
+    assert!(asked.contains("\ntakeback-says Plain “two” returns to the field to be edited and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back.\n"), "{asked}");
     assert!(asked.contains("\ntakeback-says Plain The files cannot be taken back: ") && !asked.contains("\ntakeback helpers-"), "{asked}");
     // Cancelled, nothing is asked of the agent.
     there.app.click("takeback cancel");

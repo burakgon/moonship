@@ -114,7 +114,7 @@ impl Viewer {
         let message = if edit.words.is_empty() { "The message".to_owned() } else { format!("“{}”", short(&edit.words, 60)) };
         // One button and a box to tick (0.30), as T3 Code and Orca ask it.
         let too = if edit.there { ", in its Terminal too" } else { "" };
-        let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it{too}. Undo brings it all back."))];
+        let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be edited and sent again, and the conversation goes back to before it{too}. Undo brings it all back."))];
         if let Err(why) = &edit.files {
             lines.push((Tone::Plain, why.clone()));
         }
