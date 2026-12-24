@@ -154,12 +154,12 @@ fn tabs_closed_in_a_row_come_back_one_after_the_other() {
     until(|| tabs(&mut app) == (vec!["1".into(), "2".into(), "3".into()], "1".into()));
     std::thread::sleep(Duration::from_millis(300));
     assert!(lives(&host, "2") && lives(&host, "3") && toasts(&mut app).is_empty(), "{}", app.scene());
-    // One that ends by itself meanwhile is offered no more; the other is.
+    // One closed from elsewhere meanwhile is offered no more; the other is.
     app.click("button 2.close");
     until(|| tabs(&mut app).0 == ["1", "3"]);
     app.click("button 3.close");
     until(|| tabs(&mut app).0 == ["1"]);
-    host.ok(&["write", "3", "exit\r"]);
+    host.ok(&["close", "3"]);
     until(|| toasts(&mut app) == ["Closed “Server” | Undo"]);
     // By the time they close for good the work is where it was.
     app.click("button 1.close");

@@ -70,7 +70,7 @@ fn what_is_done_with_a_files_lines_says_on_a_picture_that_it_needs_a_text_file()
     app.click("explorer-file shot.png");
     see(&mut app, "\nfile-tab shot.png ");
     // What was said last: a notice before it can stand there still.
-    let says = |app: &mut App, words: &str| app.scene().lines().filter(|line| line.starts_with("toast ")).last().is_some_and(|line| line.contains(words));
+    let says = |app: &mut App, words: &str| app.scene().lines().rfind(|line| line.starts_with("toast ")).is_some_and(|line| line.contains(words));
     for command in [322, 323, 326, 327, 328, 329, 331] {
         app.ask(&format!("command {command}"));
         until(|| says(&mut app, " Open a text file first."));

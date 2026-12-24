@@ -2760,14 +2760,14 @@ fn the_page_lists_the_recent_conversations_of_its_project_and_resumes_one() {
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     see(&mut app, "\nnew-recent-lit 2 ");
     assert!(!app.scene().contains("\nnew-recent-lit 0 "), "{}", app.scene());
-    // All Conversations is the Resume card.
+    // All Conversations is the Resume card, over the page: Esc leads back.
     app.click("new-recent-all page");
-    until(|| !app.scene().contains("new-workspace page "));
-    see(&mut app, "Make the retry test wait for the upload to end");
+    see(&mut app, "\nsearch conversations ");
+    until(|| app.picks().iter().any(|row| row.contains("Make the retry test wait for the upload to end")));
     app.ask(ESCAPE);
+    until(|| !app.scene().contains("\nsearch "));
     // A press on a row puts the page away, its words kept, and goes on
     // with the conversation in a Terminal of its own.
-    app.ask("command 81");
     see(&mut app, "\nnew-recent 0 ");
     app.ask("commit For later");
     let tabs = host.ok(&["layout"]).lines().filter(|l| l.starts_with("tab ")).count();

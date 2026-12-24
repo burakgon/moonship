@@ -843,13 +843,15 @@ fn rows_chosen_together_have_a_bar_whose_more_snoozes_or_archives_them_all() {
     // The menu of one of them has what is done with both, and nothing that
     // one alone would do, as a step up or down; the keys of that say so.
     assert_eq!(app.menu_of("workspace local.Draw"), ["Mark 2 Rows as Done", "Snooze 2 Rows…", "Mute Notifications", "Archive 2 Rows"]);
+    // Here a key closes the menu and goes on to the list, whose rows it lets
+    // go of.
     send_key(&mut app, 0x35, 0);
+    until(|| chosen(&mut app).is_none());
+    both(&mut app);
     app.ask("command 307");
     until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.contains("Rows move one at a time: choose one.")));
     // × lets go of them.
-    if chosen(&mut app).as_deref() != Some("2") {
-        both(&mut app);
-    }
+    assert_eq!(chosen(&mut app).as_deref(), Some("2"));
     app.click("button list-chosen-let-go");
     until(|| chosen(&mut app).is_none());
     let menu = app.menu_of("workspace local.Draw");
