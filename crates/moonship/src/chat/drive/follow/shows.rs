@@ -435,7 +435,7 @@ impl Follow {
 
 /// Whether nothing was said in the conversation in `file` since it was
 /// `size` long: Claude Code writes down there what it is set to as well.
-fn untouched(file: &std::path::Path, size: u64) -> bool {
+pub fn untouched(file: &std::path::Path, size: u64) -> bool {
     let Ok(mut file) = std::fs::File::open(file) else { return false };
     let mut since = String::new();
     if file.seek(SeekFrom::Start(size)).is_err() || file.read_to_string(&mut since).is_err() {

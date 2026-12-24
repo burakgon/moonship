@@ -308,3 +308,67 @@ fn what_was_said_to_an_antigravity_in_its_terminal_goes_on_with_another_agent() 
     let (id, _) = super::agy::joined(&ms);
     continues(&ms, &id, "Antigravity", "You said: hello");
 }
+
+/// Claude Code copies a conversation that was compacted wrongly: a fork of
+/// one and a going back in it open a copy written here, which has what was
+/// said up to there on either side of the compaction. One nothing was said
+/// in is gone with its chat.
+#[test]
+fn a_conversation_that_was_compacted_is_forked_and_gone_back_in_as_it_was_said() {
+    let (ms, id, mut client) = super::claude::claude_chat();
+    let (_, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    let chat = field(&first.join("\n"), "chat").unwrap();
+    let mut turns = Vec::new();
+    let mut second = String::new();
+    for words in ["one", "two"] {
+        second = send(&mut client, words);
+        turns.push(super::claude::turn_of(&super::claude::quiet(&mut client)));
+    }
+    // Its record as Claude Code writes one, with a compaction between them.
+    let kept = |session: &str| ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let uuids = |session: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(kept(session)).unwrap_or_default();
+        text.lines().filter_map(|line| field(line, "uuid")).collect()
+    };
+    let session = log(&ms).split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    let said = uuids(&session);
+    let [one, two] = &said[..] else { panic!("{said:?}") };
+    let answer = |uuid: &str, parent: &str| format!(r#"{{"type":"assistant","uuid":"{uuid}","parentUuid":"{parent}","message":{{"id":"m-{uuid}","role":"assistant","content":[]}}}}"#);
+    let lines = [
+        user(one, "one", "00:00"),
+        answer("a-1", one),
+        r#"{"type":"system","subtype":"compact_boundary","uuid":"c-1","parentUuid":null,"logicalParentUuid":"a-1"}"#.to_owned(),
+        after("c-1", user("s-1", "This went before.", "00:01")),
+        after("s-1", user(two, "two", "00:02")),
+        answer("a-2", two),
+    ];
+    std::fs::write(kept(&session), lines.join("\n") + "\n").unwrap();
+    let begun = |n: usize| -> String {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let log = log(&ms);
+            if let Some(line) = log.lines().filter(|line| line.starts_with("argv ")).nth(n) {
+                assert!(!line.contains("--fork-session"), "{line}");
+                return line.split_once("--resume ").unwrap_or_else(|| panic!("{line}")).1.split_whitespace().next().unwrap().to_owned();
+            }
+            assert!(Instant::now() < deadline, "no start {n}: {log}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let whole = [one.as_str(), "a-1", "c-1", "s-1", two.as_str(), "a-2"];
+    for (n, (turn, has)) in turns.iter().zip([&whole[..2], &whole[..]]).enumerate() {
+        let (copy, _) = goes_on(&ms, "chat:claude", &chat, turn, &[]);
+        let copied = begun(n + 1);
+        assert_eq!(uuids(&copied), has);
+        drop(copy);
+    }
+    // Gone back to before the second message, it goes on from the first
+    // answer.
+    let (_, answer) = back(&mut client, &second);
+    assert!(answer.contains(r#""ok":true"#), "{answer}");
+    answered(&mut client, "again");
+    let copied = begun(3);
+    assert_eq!(uuids(&copied)[..2], whole[..2]);
+    assert_eq!(uuids(&copied).len(), 3);
+    assert_eq!(uuids(&session), whole);
+}

@@ -29,6 +29,7 @@ mod chosen;
 pub mod line;
 mod measured;
 mod shows;
+pub use shows::untouched;
 mod typed;
 mod way;
 

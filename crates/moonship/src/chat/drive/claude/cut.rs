@@ -47,32 +47,59 @@ struct Row<'a> {
 /// conversation was given. None where nothing was said before it.
 pub fn before(file: &Path, message: &str, session: &str) -> io::Result<Option<PathBuf>> {
     let bytes = std::fs::read(file)?;
-    // Up to the message; the name may have been given after it.
-    let (mut rows, mut found, mut name) = (Vec::new(), None, None);
-    for line in bytes.split(|b| *b == b'\n').filter_map(|line| std::str::from_utf8(line).ok()).filter(|line| !line.trim().is_empty()) {
+    let (mut rows, name) = up_to(&bytes, message)?;
+    let above = rows.pop().and_then(|row| row.parent);
+    copy(file, &rows, above, session, name.as_deref())
+}
+
+/// The same with record `last` as the end of it, where the conversation was
+/// compacted; none where it was not.
+pub fn compacted(file: &Path, last: &str, session: &str) -> io::Result<Option<PathBuf>> {
+    let bytes = std::fs::read(file)?;
+    let boundary = |line: &str| line.contains("compact_boundary") && json::parse_lenient(line).is_some_and(|record| record.get("subtype").and_then(Value::as_str) == Some("compact_boundary"));
+    if !lines(&bytes).any(boundary) {
+        return Ok(None);
+    }
+    let (rows, name) = up_to(&bytes, last)?;
+    copy(file, &rows, Some(last.to_owned()), session, name.as_deref())
+}
+
+fn lines(bytes: &[u8]) -> impl Iterator<Item = &str> {
+    bytes.split(|b| *b == b'\n').filter_map(|line| std::str::from_utf8(line).ok()).filter(|line| !line.trim().is_empty())
+}
+
+/// The records of a transcript up to and with record `last`, and the name
+/// the conversation was given, which may stand after it.
+fn up_to<'a>(bytes: &'a [u8], last: &str) -> io::Result<(Vec<Row<'a>>, Option<String>)> {
+    let (mut rows, mut found, mut name) = (Vec::new(), false, None);
+    for line in lines(bytes) {
         let Some(record) = json::parse_lenient(line) else { continue };
         if let Some(given) = given(&record) {
             name = Some(given);
         }
-        if found.is_some() {
+        if found {
             continue;
         }
         let Some(row) = row(line, &record) else { continue };
-        if row.uuid == message {
-            found = Some(row.parent);
-        } else {
-            rows.push(row);
-        }
+        found = row.uuid == last;
+        rows.push(row);
     }
-    let Some(above) = found else { return Err(io::Error::new(io::ErrorKind::NotFound, "the transcript has no such message")) };
-    let kept = kept(&rows, above);
+    if !found {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "the transcript has no such message"));
+    }
+    Ok((rows, name))
+}
+
+/// Writes the line of records from `above` up, and what hangs beside it.
+fn copy(file: &Path, rows: &[Row], above: Option<String>, session: &str, name: Option<&str>) -> io::Result<Option<PathBuf>> {
+    let kept = kept(rows, above);
     let kept: Vec<&Row> = rows.iter().filter(|row| kept.contains(row.uuid.as_str())).collect();
     if !kept.iter().any(|row| row.said) {
         return Ok(None);
     }
     let path = file.with_file_name(format!("{session}.jsonl"));
     let made = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
-    let written = write(made, &kept, session, name.as_deref());
+    let written = write(made, &kept, session, name);
     if written.is_err() {
         let _ = std::fs::remove_file(&path);
     }
@@ -286,6 +313,20 @@ mod tests {
         assert_eq!(kept.cut("u4"), ["u1", "a1", "u2", "a2", "c1", "c2", "u3", "a3"]);
         assert_eq!(kept.cut("u3"), ["u1", "a1", "u2", "a2", "c1", "c2"]);
         assert_eq!(kept.cut("u2"), ["u1", "a1"]);
+        // The same up to and with an answer, on either side of it.
+        let ends = |last: &str| {
+            let copy = compacted(&kept.file(), last, NEW).unwrap().unwrap();
+            let text = std::fs::read_to_string(&copy).unwrap();
+            std::fs::remove_file(copy).unwrap();
+            text.lines().map(|line| J::parse(line).unwrap().str("uuid").unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!(ends("a3"), ["u1", "a1", "u2", "a2", "c1", "c2", "u3", "a3"]);
+        assert_eq!(ends("a1"), ["u1", "a1"]);
+        assert!(compacted(&kept.file(), "a9", NEW).is_err());
+        // Claude Code copies one that was not compacted itself, also where
+        // someone only speaks of it.
+        let plain = Kept::new("not-compacted", &[says("u1", "", "what is compact_boundary?"), answers("a1", "u1", "msg_1")]);
+        assert_eq!(compacted(&plain.file(), "a1", NEW).unwrap(), None);
     }
 
     #[test]

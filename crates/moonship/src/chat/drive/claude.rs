@@ -192,6 +192,9 @@ pub struct Claude {
     /// The conversation this one begins as a copy of, up to an answer:
     /// Claude Code makes the copy as it takes the next message.
     fork: Option<super::back::Fork>,
+    /// That copy, where it was written here, and how long it was then,
+    /// until Claude Code has taken a message in it.
+    copy: Option<(PathBuf, u64)>,
 }
 
 impl Claude {
@@ -255,6 +258,7 @@ impl Claude {
             parity: Default::default(),
             told: Default::default(),
             fork: None,
+            copy: None,
         };
         // One taken up again has its name already.
         claude.called();
@@ -270,12 +274,43 @@ impl Claude {
     /// The conversation has begun at Claude's: kept in the journal's head.
     /// A copy it began as is made by now.
     fn taken(&mut self) {
+        self.copy = None;
         if !self.begun {
             self.begun = true;
             self.events.push(Event::Chosen("begun", "yes".into()));
         }
         if self.fork.take().is_some() {
             self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
+    }
+
+    /// Whether the copy of conversation `from` up to record `at` is there to
+    /// be opened. Claude Code's own copy of a conversation that was compacted
+    /// is another conversation than the one that is shown: such a one is
+    /// written here, as for its program in a Terminal.
+    fn copied(&mut self, from: &str, at: &str) -> Result<bool, String> {
+        let Some(file) = transcript(from) else { return Ok(false) };
+        // Written before, and no message went yet.
+        if transcript(&self.session).is_some() {
+            return Ok(true);
+        }
+        match cut::compacted(&file, at, &self.session) {
+            Ok(copy) => {
+                self.copy = copy.map(|file| (file.clone(), std::fs::metadata(file).map_or(0, |meta| meta.len())));
+                Ok(self.copy.is_some())
+            }
+            // Claude Code says it of its own record.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!("That conversation could not be copied ({error}).")),
+        }
+    }
+
+    /// The copy written here is nobody's where nothing was said in it.
+    fn leaves_copy(&mut self) {
+        if let Some((file, size)) = self.copy.take()
+            && super::follow::untouched(&file, size)
+        {
+            let _ = std::fs::remove_file(file);
         }
     }
 
@@ -359,6 +394,7 @@ impl Claude {
             // this one's id as Claude takes the next message; the other
             // stays as it is. Begun before anything was said: anew.
             match &fork.at {
+                Some(at) if self.copied(&fork.from, at)? => command.args(["--resume", &self.session]),
                 Some(at) => command.args(["--resume", &fork.from, "--fork-session", "--session-id", &self.session, "--resume-session-at", at]),
                 None => command.args(["--session-id", &self.session]),
             };
@@ -1748,7 +1784,12 @@ impl Driver for Claude {
         }
     }
 
+    fn closed(&mut self) {
+        self.leaves_copy();
+    }
+
     fn end(&mut self) {
+        self.leaves_copy();
         if let Some(mut process) = self.process.take() {
             process.end();
             self.stop_behind();
@@ -1858,6 +1899,7 @@ impl Driver for Claude {
         // The next message starts Claude anew, as a copy up to there under
         // an id of its own: the conversation it had stays whole.
         self.rest();
+        self.leaves_copy();
         let fork = super::back::Fork { from: source, at };
         self.session = uuid_of(&crate::chat::journal_id());
         self.begun = false;
@@ -1878,6 +1920,7 @@ impl Driver for Claude {
         }
         let session = was.str("session").filter(|s| crate::resume::uuid(s)).ok_or("The conversation before is not known.")?;
         self.rest();
+        self.leaves_copy();
         self.session = session.to_owned();
         self.begun = was.str("begun") == Some("yes");
         self.fork = super::back::Fork::of(was.get("fork"));
