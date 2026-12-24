@@ -303,6 +303,25 @@ class ReelDragTest {
         check()
     }
 
+    /**
+     * The display can fall between two pieces of a frame. The grid has new rows above old ones then, and is no answer yet: not in the first
+     * such frame of a drag, and not in any later one either.
+     */
+    @Test fun aFrameThatComesInPiecesIsReadOnceItIsWhole() {
+        val fingers = listOf(Finger("up and down", 10.0, 2.0, turns = 1.0), Finger("quickly", 47.0, 0.6, flings = true, turns = 0.3),
+            Finger("flung up", 117.0, 0.12, flings = true), Finger("flung down", -117.0, 0.12, flings = true, soon = 0.06))
+        val programs = listOf<Pair<String, (Long) -> ReelTrial.Program>>(
+            "Claude Code" to { Claude(document(900, it), 33) },
+            // As Codex 0.180.0 scrolls: a row for each notch, drawn at once.
+            "a row for each notch" to { Pager(document(900, it), 33, stride = 1, says = true) })
+        for ((name, program) in programs) for (hertz in listOf(60.0, 120.0)) for (trip in listOf(0.012, 0.09)) for (seed in 1L..6) {
+            val all = ReelTrial(trip, fingers, seed, claude = name == "Claude Code", hertz = hertz, pieces = 0.7, limit = 60.0, lenient = true, make = program).run()
+            note("$name, $trip s, $hertz Hz, text $seed", all)
+            stands("$name, $trip s, $hertz Hz, text $seed", all)
+        }
+        check()
+    }
+
     @Test fun nothingIsWrongHoweverTheFingersGo() {
         val trips = listOf(0.004, 0.012, 0.04, 0.09, 0.18)
         val views = listOf(33, 28, 20, 15, 10, 8, 6)

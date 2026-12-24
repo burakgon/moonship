@@ -229,6 +229,8 @@ internal class ReelDrag<Ink>(
     private fun take(now: Double) {
         isDirty = false
         taken = program.fed
+        // The next frame gets its own time to become whole. One that never does is read on.
+        if (!program.draws) unfinished = null
         val rows = program.rows()
         val grid = text.grid
         val differs = !(changed && trusted) && (0 until min(rows.size, grid.size)).any { rows[it].row.look != grid[it].row.look }

@@ -19,6 +19,8 @@ internal class ReelTrial(
     private val from: Int = 0,
     /** How often a packet is held up on its way. */
     private val stalls: Double = 0.0,
+    /** How often a frame of the program comes in two pieces, its upper rows first. */
+    private val pieces: Double = 0.0,
     private val hertz: Double = 120.0,
     private val friction: Double = FRICTION,
     private val least: Double = 50 / ROW,
@@ -388,24 +390,32 @@ internal class ReelTrial(
     private val dice = Dice(seed + 7)
     private var now = 100.0
     private val up = ArrayDeque<Pair<Double, Int>>()
-    private val down = ArrayDeque<Pair<Double, List<Line>>>()
+    private val down = ArrayDeque<Packet>()
     private var lastUp = 0.0
     private var lastDown = 0.0
     private var screen = program.grid()
+    /** The last grid that was whole, which is shown while the program draws the next one, and the one that it drew last. */
+    private var whole = screen
+    private var drawn = screen
+    /** A drag reads that one as it begins, and from then on what the program has drawn so far. */
+    private var begun = false
     private val seen = Seen()
     /** From when on nothing may be asked for, as the finger rests. */
     private var resting = Double.POSITIVE_INFINITY
     /** What the drag before this one leaves to the next. */
     private var memory: ReelDrag.Memory<Line>? = null
 
+    /** What the program has drawn by then: a whole frame, or new rows above old ones. */
+    private class Packet(val at: Double, val grid: List<Line>, val isWhole: Boolean)
+
     /** The way there and the way back: half of the time each, and a little more by chance. */
     private fun trip(chance: Double) = latency / 2 + dice.next() * latency * 0.3 + if (dice.next() < chance) dice.next() * 0.2 else 0.0
 
     private val port = object : ReelProgram<Line> {
         override var fed = 0L
-        override val draws = false
+        override var draws = false
         override val listens = true
-        override fun rows() = screen.map { ReelText.Row(it.row, it) }
+        override fun rows() = (if (begun) screen else whole).map { ReelText.Row(it.row, it) }
         override fun turn(notches: Int): Boolean {
             log?.invoke("    %.3f sends %d".format(Locale.ROOT, now - 100, notches))
             lastUp = maxOf(lastUp, now + trip(stalls))
@@ -425,19 +435,28 @@ internal class ReelTrial(
             if (notch <= due) program.wheel(up.removeFirst().second, notch)
             else program.draw()?.let {
                 lastDown = maxOf(lastDown, due + trip(stalls / 2))
-                down += lastDown to it
+                if (pieces > 0 && dice.next() < pieces) {
+                    val upper = 1 + dice.next(it.size - 1.0)
+                    down += Packet(lastDown, it.take(upper) + drawn.drop(upper), isWhole = false)
+                    lastDown += dice.next() * 0.012
+                }
+                down += Packet(lastDown, it, isWhole = true)
+                drawn = it
             }
         }
         while (true) {
-            val (_, grid) = down.firstOrNull()?.takeIf { it.first <= now } ?: break
+            val packet = down.firstOrNull()?.takeIf { it.at <= now } ?: break
             down.removeFirst()
-            screen = grid
+            screen = packet.grid
+            if (packet.isWhole) whole = screen
+            port.draws = !packet.isWhole
             port.fed++
             val was = drag?.text?.place
-            if (program.says) drag?.frameEnded(now)
+            if (program.says && packet.isWhole) drag?.frameEnded(now)
             drag?.outputChanged(now)
-            if (drag != null) log?.invoke("    %.3f grid from %s, text %d -> %d, shown %.2f, band %s".format(
-                Locale.ROOT, now - 100, grid[4].takeIf { !it.pinned }?.let { it.number - 4 }, was, drag.text.place, drag.place, drag.text.band))
+            if (drag != null) log?.invoke("    %.3f %s from %s, text %d -> %d, shown %.2f, band %s".format(
+                Locale.ROOT, now - 100, if (packet.isWhole) "grid" else "half a grid", screen[4].takeIf { !it.pinned }?.let { it.number - 4 },
+                was, drag.text.place, drag.place, drag.text.band))
         }
     }
 
@@ -449,7 +468,9 @@ internal class ReelTrial(
 
     /** From the finger at [index] until the program's own screen is back. Which one comes next. */
     private fun drag(index: Int): Int {
+        begun = false
         val drag = ReelDrag(port, touched, claude, friction, latency, memory, notch)
+        begun = true
         var number = index
         var finger = fingers[number]
         var start = now
@@ -516,11 +537,11 @@ internal class ReelTrial(
                 seen.over = maxOf(seen.over, time - finger.seconds)
                 memory = drag.memory
                 // The program's own screen comes in its place: is it the same?
-                val at = sight.rows.indices.firstOrNull { sight.rows[it] != screen[it / PIXELS] || sight.lines[it] != it % PIXELS }
+                val at = sight.rows.indices.firstOrNull { sight.rows[it] != whole[it / PIXELS] || sight.lines[it] != it % PIXELS }
                 if (at != null && (program as? Claude)?.follows == true) seen.jump = maxOf(seen.jump, abs(drag.place - drag.text.place))
                 else if (at != null) {
                     seen.other++
-                    val what = "row ${at / PIXELS} is another as the program's own comes: ${sight.rows[at]} for ${screen[at / PIXELS]}"
+                    val what = "row ${at / PIXELS} is another as the program's own comes: ${sight.rows[at]} for ${whole[at / PIXELS]}"
                     if (seen.why.isEmpty()) seen.why = what
                     log?.invoke("    wrong: $what")
                 }
@@ -567,13 +588,13 @@ internal class ReelTrial(
         seen.strays = maxOf(seen.strays, abs((lifted ?: 0.0) - (if (lifted == null) 0.0 else place ?: 0.0)))
         seen.wait = maxOf(seen.wait, moved ?: 9.0)
         if (number >= from) seen.coast += (first ?: 0.0) - (place ?: 0.0) - travelled
-        val stood = screen
+        val stood = whole
         val until = now + 0.4
         while (now < until) {
             now = min(until, now + 1 / hertz)
             network(null)
-            val row = (3 until screen.size).firstOrNull { !screen[it].pinned && !stood[it].pinned } ?: continue
-            seen.restarted = maxOf(seen.restarted, abs(screen[row].number - stood[row].number).toDouble())
+            val row = (3 until whole.size).firstOrNull { !whole[it].pinned && !stood[it].pinned } ?: continue
+            seen.restarted = maxOf(seen.restarted, abs(whole[row].number - stood[row].number).toDouble())
         }
         return number + 1
     }
