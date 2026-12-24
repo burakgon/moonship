@@ -1253,7 +1253,7 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     ship.app.click("ship-file 0");
     see(&mut ship.app, " README.md +2 −1\n");
     see(&mut ship.app, " Three⏎of what?\n");
-    // ⌘⏎ adds it (0.31).
+    // ⌘↩ adds it (0.31).
     ship.app.ask("key down 24 100000 0d 0d 0d");
     see(&mut ship.app, " Send 1 Note to");
     // An agent writes above it.
@@ -1326,7 +1326,7 @@ fn a_commit_and_the_branch_are_read_on_the_computer_they_are_on() {
     app.click("change-line 2");
     app.click("change comment");
     app.ask("commit Why this word?");
-    // ⌘⏎ adds it (0.31).
+    // ⌘↩ adds it (0.31).
     app.ask("key down 24 100000 0d 0d 0d");
     app.click("ship open-diff");
     see(&mut app, " 2 files against ");

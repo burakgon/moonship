@@ -230,8 +230,8 @@ impl Canvas<'_> {
     }
 }
 
-/// How a key is written with Command, or with Control on Linux.
-const ASK_KEY: &str = if cfg!(target_os = "macos") { "⌘⏎" } else { "Ctrl+⏎" };
+/// The key of its button for the agent.
+const ASK_KEY: &str = crate::app::look::COMMAND_RETURN_KEY;
 
 impl Files {
     /// Lays the file in front out for where it is: also while another is on

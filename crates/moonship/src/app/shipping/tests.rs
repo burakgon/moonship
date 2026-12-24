@@ -451,7 +451,7 @@ fn everything_that_is_drawn_is_said_and_stays_in_the_panel() {
                     if let Mark::Label { text, style, x, width: room, .. } = mark {
                         // A name that is cut short is said whole.
                         let whole = text.split('…').filter(|part| part.chars().count() > 3).all(|part| said.contains(part.trim()));
-                        assert!(whole || matches!(text.as_ref(), "⌘⏎" | "Ctrl ⏎"), "{name} at {width}: {text:?} is not said\n{}", scene.words);
+                        assert!(whole || text.as_ref() == crate::app::look::COMMAND_RETURN_KEY, "{name} at {width}: {text:?} is not said\n{}", scene.words);
                         assert!(*x >= area.x && x + i32::from(*room) <= end + 2, "{name} at {width}: {text:?} leaves the panel");
                         let drawn = (style.wide(text) * 2.).ceil() as i32;
                         if !text.contains('…') && *style != crate::app::glyphs::Style::Entry {
@@ -665,7 +665,7 @@ fn with_nothing_staged_commit_is_dim_and_says_nothing_more() {
     assert_eq!(seam(&scene.words, "ship next"), Some("Commit 1 File"), "{}", scene.words);
     assert!(scene.place(Action::Next).is_some());
     let keys = scene.marks.iter().any(|mark| matches!(mark, Mark::Label { text, .. } if text.as_ref() == crate::app::look::COMMAND_RETURN_KEY));
-    assert!(keys, "⌘⏎ is on it");
+    assert!(keys, "⌘↩ is on it");
 }
 
 #[test]

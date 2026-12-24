@@ -83,7 +83,7 @@ fn notes_on_the_lines_of_a_plan_go_with_keep_planning() {
     let card = rect_of(&app.scene(), "plan body ");
     assert!(card[1] >= under(&mut app, "5-5"), "{}", app.scene());
     until(|| rect_of(&app.scene(), "talk-plan-line 6-6 ")[1] >= below + card[3]);
-    let keys = if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" };
+    let keys = if cfg!(target_os = "linux") { "Ctrl+↩" } else { "⌘↩" };
     assert_eq!(said(&mut app, "plan note-lines "), [format!("Line 5 · {keys} adds it")]);
     assert!(app.scene().contains("\nplan save-off "), "nothing to add yet: {}", app.scene());
     app.ask("commit Only on 5xx and timeouts.");
@@ -106,7 +106,7 @@ fn notes_on_the_lines_of_a_plan_go_with_keep_planning() {
     assert!(!scene.contains("\ntalk-plan-line ") && !scene.contains("\nplan-edit ") && !scene.contains("\ntalk-ask "), "{scene}");
 }
 
-/// A yes takes them along too: ⌥⌘⏎ is not one of a plan, and its key is the
+/// A yes takes them along too: ⌥⌘↩ is not one of a plan, and its key is the
 /// no's while notes wait.
 #[test]
 fn notes_go_with_a_yes_and_the_key_of_the_card_is_the_answer_it_names() {

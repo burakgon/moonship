@@ -243,7 +243,7 @@ fn wide_it_names_what_each_window_of_a_plan_has_left_and_a_model_found_opens_wit
     see(&mut app, "\npicker-meter Fable 14% warning\n");
     // Open, what Return does, with its key; Agents… stays the last row of
     // the list, under New Profile….
-    assert!(line(&mut app, "button picker-open ").ends_with(" Open ⏎"), "{}", app.scene());
+    assert!(line(&mut app, "button picker-open ").ends_with(" Open ↩"), "{}", app.scene());
     let scene = app.scene();
     let (add, agents) = (rect_after(&scene, "button picker-add "), rect_after(&scene, "button picker-agents "));
     assert!(agents[0] == add[0] && agents[1] > add[1], "{scene}");

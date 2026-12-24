@@ -34,7 +34,7 @@ const DOWN: u16 = 0x7d;
 
 /// The keys that allow, as the computer names them: a question is answered
 /// by them where Return is a new line.
-pub(super) const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘⏎" };
+pub(super) const ALLOW_KEY: &str = crate::app::look::COMMAND_RETURN_KEY;
 
 /// How long a card that came while someone typed takes no key; and how long
 /// a rest from typing ends that, for one who types on.

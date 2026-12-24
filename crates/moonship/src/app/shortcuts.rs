@@ -1529,7 +1529,7 @@ mod tests {
                     while let Some(c) = chars.next() {
                         named |= "⌘⌥⌃⇧".contains(c) && chars.peek().is_some_and(|next| next.is_ascii_alphanumeric() || "↑↓←→↩⏎⌫⌘⌥⌃⇧".contains(*next));
                     }
-                    let both = lines[at.saturating_sub(2)..=at].iter().any(|line| line.contains("target_os") || line.contains("primary(\""));
+                    let both = lines[at.saturating_sub(2)..=at].iter().any(|line| line.contains("target_os"));
                     if named && !both && !line.trim_start().starts_with("//") {
                         found.push(format!("{}:{}: {}", path.display(), at + 1, line.trim()));
                     }

@@ -841,7 +841,7 @@ fn the_pull_requests_page_stands_on_one_head_and_esc_clears_its_search_before_it
     let actions = ["pulls action Open ", "pulls action Start a Workspace on This Branch ", "pulls action Review ", "pulls action Open on GitHub "].map(|start| rect_of(&scene, start));
     assert!(actions.windows(2).all(|two| two[0][0] + two[0][2] <= two[1][0]), "{scene}");
     assert!(actions.iter().all(|a| a[1] >= chosen[1] && a[1] + a[3] <= chosen[1] + chosen[3]), "{scene}");
-    assert!(scene.lines().any(|line| line.starts_with("pulls action Open ") && line.ends_with(" ⏎")), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("pulls action Open ") && line.ends_with(" ↩")), "{scene}");
     assert!(scene.lines().filter(|line| line.starts_with("pulls ")).all(|line| !line.contains("Return")), "{scene}");
     // Esc clears the search first, then closes the page.
     app.ask("paste zz");

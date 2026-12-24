@@ -196,15 +196,6 @@ pub(super) fn flat(text: &str) -> String {
     visible(&text.replace('\n', "⏎"))
 }
 
-/// A key as it is written on this computer.
-pub(super) fn primary(key: &'static str) -> &'static str {
-    match key {
-        "⌘⏎" if cfg!(target_os = "linux") => "Ctrl ⏎",
-        "⌘F" if cfg!(target_os = "linux") => "Ctrl F",
-        key => key,
-    }
-}
-
 /// A name cut where it says least, in the middle.
 pub(super) fn cut(style: Style, text: &str, room: f64) -> String {
     if style.wide(text) <= room {
@@ -1095,7 +1086,7 @@ impl Changes {
             _ => "Ask an Agent".into(),
         };
         let note = if comments { "Comment" } else { "Add Note" };
-        let parts = [(super::Action::Comment, "comment", note, "⏎"), (super::Action::Quote, "quote", ask.as_str(), primary("⌘⏎"))];
+        let parts = [(super::Action::Comment, "comment", note, crate::app::look::RETURN_KEY), (super::Action::Quote, "quote", ask.as_str(), crate::app::look::COMMAND_RETURN_KEY)];
         let (pad, gap) = (c.px(12.), c.px(8.));
         let wide = |label: &str, key: &str| c.wide(Style::Tab, label) + gap + c.wide(Style::Message, key) + 2 * pad;
         let widths = parts.map(|(_, _, label, key)| wide(label, key));

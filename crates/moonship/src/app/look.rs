@@ -321,7 +321,7 @@ pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind,
     p.sized(chevron, Icon::Down, 14., ink);
 }
 
-/// `split` with keys after its words ("Commit 2 Files ⌘⏎"), in their ink a
+/// `split` with keys after its words ("Commit 2 Files ⌘↩"), in their ink a
 /// quarter faded into the face as `keyed` draws them; the keys go first
 /// where the first face has no room for them. Where `more` is nought it is
 /// one face. Its words keep the heading's weight while it is off.
@@ -428,7 +428,7 @@ pub fn button_wide(words: &str, icon: bool, scale_: f64) -> i32 {
     (Style::Heading.wide(words) * scale_).ceil() as i32 + px(22.) + if icon { px(21.) } else { 0 }
 }
 
-/// How wide a button is with its keys after its words ("Save ⌘⏎"); as
+/// How wide a button is with its keys after its words ("Save ⌘↩"); as
 /// `button_wide` where it has none.
 pub fn keyed_wide(words: &str, icon: bool, key: &str, scale_: f64) -> i32 {
     button_wide(words, icon, scale_) + key_wide(key, scale_)
@@ -475,9 +475,9 @@ pub fn small_keyed(p: &mut Paint<'_, '_>, r: Rect, words: &str, key: &str, state
 }
 
 /// The keys of Return and of ⌘Return as a button shows them after its
-/// words, as this computer writes them.
-pub const RETURN_KEY: &str = "⏎";
-pub const COMMAND_RETURN_KEY: &str = if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" };
+/// words, written as the menus of this computer write them.
+pub const RETURN_KEY: &str = "↩";
+pub const COMMAND_RETURN_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+↩" } else { "⌘↩" };
 
 /// A button: 28 points high, 13-point words.
 pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, kind: Kind, state: State, theme: &Theme) {
@@ -485,7 +485,7 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
 }
 
 /// A button with its keys after its words, in their ink a quarter faded
-/// into the face ("Save ⌘⏎", the blue's in white): the keys go first where
+/// into the face ("Save ⌘↩", the blue's in white): the keys go first where
 /// the button has no room for them.
 #[allow(clippy::too_many_arguments)]
 pub fn keyed(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, key: &str, kind: Kind, state: State, theme: &Theme) {

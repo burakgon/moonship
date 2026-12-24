@@ -692,9 +692,9 @@ impl PullRequest {
         }
     }
 
-    /// The keys in the blue button, where it opens: ⌘⏎.
+    /// The keys in the blue button, where it opens: ⌘↩.
     fn keys(&self) -> &'static str {
-        if matches!(self.label(), "Open Pull Request" | "Push and Open Pull Request") { key() } else { "" }
+        if matches!(self.label(), "Open Pull Request" | "Push and Open Pull Request") { super::look::COMMAND_RETURN_KEY } else { "" }
     }
 
     /// The agent's button's words.
@@ -1257,10 +1257,6 @@ const OLDER: &str = "Update Moonship on that computer to choose reviewers, label
 
 /// The card's name, in its head.
 const NAME: &str = "New Pull Request";
-
-fn key() -> &'static str {
-    if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" }
-}
 
 #[cfg(test)]
 mod tests {

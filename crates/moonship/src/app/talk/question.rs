@@ -634,7 +634,7 @@ impl Talk {
         }
         let row = Rect { x: inner.x, y: buttons_y, width: inner.width, height: px(32.) };
         let answer = if asking.question + 1 >= ask.j.arr("questions").len() { "Answer" } else { "Next" };
-        let key = if sending::send_held() { super::asking::ALLOW_KEY } else { "⏎" };
+        let key = if sending::send_held() { super::asking::ALLOW_KEY } else { crate::app::look::RETURN_KEY };
         let aw = button_width(answer, key, true);
         let b = Rect { x: row.x + row.width - px(aw), width: px(aw), ..row };
         // It answers once there is an answer.

@@ -292,7 +292,7 @@ impl Files {
         let told = match w.problem {
             Some(problem) => (problem.to_owned(), c.theme.status_label("error")),
             None => {
-                let key = if cfg!(target_os = "macos") { "⌘⏎" } else { "Ctrl ⏎" };
+                let key = crate::app::look::COMMAND_RETURN_KEY;
                 let said = if w.id.is_some() { "saves it" } else { "adds it" };
                 let lines = lines_word(w.start, w.end);
                 (format!("{}{} · {key} {said}", lines[..1].to_uppercase(), &lines[1..]), ch.tertiary)
