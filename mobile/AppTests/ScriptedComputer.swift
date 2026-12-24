@@ -30,9 +30,19 @@ import Testing
     /// can't be listed. And how often they were asked for.
     var files: [String]?
     private(set) var listings = 0
+    /// Which folder those are of, and whether Git keeps it.
+    var root = (folder: "/shop", git: true)
     /// What stands in a file of the workspace, by its path; one that is not
     /// here has no text.
     var texts = [String: String]()
+    /// A repository of several, which is asked for by its id: its files with
+    /// what stands in each, and which of them are changed.
+    struct Kept {
+        let folder, branch: String
+        var texts = [String: String]()
+        var changed = [String]()
+    }
+    var kept = [String: Kept]()
     /// The files Git has in conflict; nil: its changes can't be read.
     var conflicts: [String]?
     /// What runs in a Terminal; a shell at its prompt where nothing is named.
@@ -106,6 +116,8 @@ import Testing
             self?.listings += 1
             return self?.files
         }
+        pipe.root = { [weak self] in self?.root ?? ("/shop", true) }
+        pipe.kept = { [weak self] id in self?.kept[id] }
         pipe.text = { [weak self] path in self?.texts[path] }
         pipe.unmerged = { [weak self] in self?.conflicts }
         pipe.runs = { [weak self] terminal in self?.programs[terminal] }
@@ -240,6 +252,8 @@ import Testing
         var typed: (@MainActor (UInt32, String) -> Void)?
         var tell: (@MainActor (String?) -> [Said])?
         var list: (@MainActor () -> [String]?)?
+        var root: (@MainActor () -> (folder: String, git: Bool))?
+        var kept: (@MainActor (String) -> Kept?)?
         var text: (@MainActor (String) -> String?)?
         var unmerged: (@MainActor () -> [String]?)?
         var runs: (@MainActor (TerminalID) -> String?)?
@@ -328,6 +342,13 @@ import Testing
                 if MainActor.assumeIsolated({ closes?(terminals) }) != false { done(id) }
                 return
             }
+            // 45 and 47 of Terminal 0 are of a repository, by the 16 bytes
+            // of its id with their length.
+            if all.count >= 29, all[4] == 45 || all[4] == 47, number(all.dropFirst(5)) == 0,
+                number(all.dropFirst(9)) == 16
+            {
+                return tell(of: all, to: id)
+            }
             // 45 asks for what Git lists as changed.
             if all.count >= 9, all[4] == 45, let files = MainActor.assumeIsolated({ unmerged?() }) {
                 var payload = Data([1]) + words("/shop") + words("topic") + little(files.count)
@@ -345,10 +366,8 @@ import Testing
             }
             // 47 alone asks for the files of a folder, told in the order of their bytes.
             if all.count >= 9, all[4] == 47, let files = MainActor.assumeIsolated({ list?() }) {
-                var payload = Data([1]) + words("/shop") + little(32) + Data(count: 32)
-                payload += little(1) + little(files.count)
-                for path in files.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) { payload += words(path) }
-                return send(id, payload)
+                let (folder, git) = MainActor.assumeIsolated { root?() } ?? ("/shop", true)
+                return list(files, of: folder, git: git, key: Data(count: 32), to: id)
             }
             // 40 is of what agents say: 14 asks for its overview, 2 for the
             // whole of the conversation a message is of.
@@ -363,6 +382,40 @@ import Testing
             guard all.count >= 9, all[4] == 56 || all[4] == 130 else { return reply(id, "malformed request") }
             let words = words(after: all.dropFirst(9), Int(number(all.dropFirst(5))))
             MainActor.assumeIsolated { receive?(id, words) }
+        }
+
+        private func list(_ files: [String], of folder: String, git: Bool, key: Data, to id: UInt32) {
+            var payload = Data([1]) + words(folder) + little(32) + key + little(git ? 1 : 0) + little(files.count)
+            for path in files.sorted(by: { $0.utf8.lexicographicallyPrecedes($1.utf8) }) { payload += words(path) }
+            send(id, payload)
+        }
+
+        /// What a repository of several is asked for by its id: its changes,
+        /// its files, or what stands in one of them.
+        private func tell(of all: Data, to id: UInt32) {
+            let name = Data(all.dropFirst(13).prefix(16))
+            let hex = name.map { String(format: "%02x", $0) }.joined()
+            guard let one = MainActor.assumeIsolated({ kept?(hex) }) else {
+                return all[4] == 45
+                    ? send(id, Data([0]) + words("Its folder is not there."))
+                    : send(id, Data([0]) + little(Int(ProjectFileIssue.changed.rawValue)))
+            }
+            if all[4] == 45 {
+                var payload = Data([1]) + words(one.folder) + words(one.branch) + little(one.changed.count)
+                for path in one.changed {
+                    payload += words(path) + words("") + little(0) + little(Int(UInt8(ascii: "M")))
+                }
+                return send(id, payload)
+            }
+            guard number(all.dropFirst(29)) == 1 else {
+                return list(Array(one.texts.keys), of: one.folder, git: true, key: name + name, to: id)
+            }
+            // The key with its length, then the path with its own.
+            let path = String(decoding: all.dropFirst(73), as: UTF8.self)
+            guard let text = one.texts[path] else {
+                return send(id, Data([0]) + little(Int(ProjectFileIssue.unsupported.rawValue)))
+            }
+            send(id, Data([2]) + words(path) + little(32) + name + name + little(1) + words(text))
         }
 
         /// `count` words, each behind its length.

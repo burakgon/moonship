@@ -324,6 +324,56 @@ extension Refusal {
             try line("Checks failed, and the agent was not told", "") == "Checks failed, and the agent was not told")
     }
 
+    /// Of several repositories a notification names the one its pull request
+    /// is of: the row has that name, waits by that one's note, and leads to
+    /// its page.
+    @Test func ofSeveralRepositoriesTheRowIsOfTheOneThatIsNamed() throws {
+        let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", "beside")).utf8))
+        let item = list.workspaces[1]
+        let (row, web, server) = (item.id.word, item.repos[0].id, item.repos[1].id)
+        var mac = try computer(
+            [
+                notice(
+                    4, "checks", "server: Checks failed",
+                    #""workspace":"\#(row)","link":"https://github.com/acme/server/pull/8""#, at: 1500),
+                notice(
+                    3, "checks", "web: Merged",
+                    #""workspace":"\#(row)","link":"https://github.com/acme/web/pull/12""#, at: 1400),
+            ].joined(separator: ","))
+        mac.workspaces = [row: ("web", "Fix")]
+        mac.repositories = [row: ["web": web, "server": server]]
+        let rows = mac.rows()
+        #expect(rows.map(\.title) == ["server #8 Fix", "web #12 Fix"] && rows.map(\.place) == ["web", "web"])
+        #expect(rows.map(\.line) == ["Checks failed", "Merged"])
+        #expect(rows.map(\.sign) == [.failed, .done] && rows.map(\.waits) == [false, false])
+        #expect(
+            rows.map(\.goes) == [
+                .pull(
+                    workspace: row, repository: server.key, page: URL(string: "https://github.com/acme/server/pull/8")),
+                .pull(workspace: row, repository: web.key, page: URL(string: "https://github.com/acme/web/pull/12")),
+            ])
+        // What the other one's checks do says nothing of this one.
+        func notes(_ first: String, _ second: String) throws -> [String: PullNote] {
+            PullNote.list(
+                try told(
+                    #"{"pulls":[{"workspace":"\#(web.word)","number":12,"state":"open","checks":"\#(first)"},{"workspace":"\#(server.word)","number":8,"state":"open","checks":"\#(second)"}]}"#
+                ))
+        }
+        mac.pulls = try notes("failing", "passing")
+        #expect(!mac.rows()[0].waits && mac.rows()[0].past)
+        mac.pulls = try notes("passing", "failing")
+        #expect(mac.rows()[0].waits)
+        // The list has one mark for the row: of the one that needs a look.
+        let (marking, computer) = (ListMarking(), UUID())
+        marking.pulls[computer] = try notes("passing", "failing")
+        #expect(marking.pull(of: item, on: computer)?.number == 8)
+        marking.pulls[computer] = try notes("failing", "passing")
+        #expect(marking.pull(of: item, on: computer)?.number == 12)
+        // Its workspace is gone: its page is what is left, by its own name.
+        mac.workspaces = [:]
+        #expect(mac.rows()[0].title == "server #8")
+    }
+
     /// A task an agent made waits for the person's switch, and one that
     /// switched itself off for a look, until that is done.
     @Test func aTasksNewsWaitsUntilItIsLookedAt() throws {

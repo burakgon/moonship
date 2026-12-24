@@ -1,0 +1,152 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// What a turn did in the Git repositories of its project, and what becomes
+/// of the files of each as a message is gone back to before.
+@MainActor @Suite(.serialized) struct ChatTurnPartsTests {
+    /// The words of the button under an answer, in either language.
+    private func button(_ turn: ChatItem, named: Bool = true) -> String {
+        RepositoryWords.files(turn.changed, named: named)
+    }
+
+    @Test func theFilesOfAllAreCountedTogether() throws {
+        let turn = try Told.turn("turn")
+        #expect(turn.parts.map(\.name) == ["web", "server", "docs"])
+        #expect(turn.changed == ChatTurnChange(files: 6, added: 51, removed: 9, within: ["web", "server"]))
+        // One with no file changed is not named.
+        #expect(["6 files in web and server", "web ve server: 6 dosya"].contains(button(turn)))
+        #expect(["6 files in 2 repositories", "2 depoda 6 dosya"].contains(button(turn, named: false)))
+        // While it runs nothing is counted yet.
+        #expect(try Told.turn("running").changed == ChatTurnChange())
+        let one = try Told.turn("unkept")
+        #expect(one.changed == ChatTurnChange(files: 1, added: 2, removed: 0, within: ["web"]))
+        #expect(["1 file in web", "web: 1 dosya"].contains(button(one)))
+    }
+
+    /// Three have no room for their names: how many there are stands there.
+    @Test func threeAreCounted() throws {
+        let whole = try #require(
+            ChatItem(json: [
+                "id": "t", "kind": "turn", "files": 2, "add": 1, "del": 0,
+                "checkpoint": [
+                    "id": "1", "name": "web", "folder": "/w/web",
+                    "others": [
+                        ["id": "2", "name": "server", "folder": "/w/server", "files": 4, "add": 2, "del": 1],
+                        ["id": "3", "name": "docs", "folder": "/w/docs", "files": 3, "add": 0, "del": 4],
+                    ],
+                ],
+            ]))
+        #expect(["9 files in 3 repositories", "3 depoda 9 dosya"].contains(button(whole)))
+        // The second alone changed: it is named, and the sum is its own.
+        let second = try #require(
+            ChatItem(json: [
+                "id": "t", "kind": "turn", "files": 0,
+                "checkpoint": ["name": "web", "others": [["name": "server", "files": 4, "add": 2, "del": 1]]],
+            ]))
+        #expect(["4 files in server", "server: 4 dosya"].contains(button(second)))
+        // A project of one says its files as it did.
+        let plain = try #require(ChatItem(json: ["id": "t", "kind": "turn", "files": 4, "add": 2, "del": 1]))
+        #expect(["4 files", "4 dosya"].contains(button(plain)) && plain.changed.within.isEmpty)
+    }
+
+    /// A chat with a program of its own, whose project has three
+    /// repositories: two messages, each with its turn.
+    private func chat() async throws -> ScriptedChat {
+        let talk = try await ScriptedChat()
+        talk.folder = "/home/dev/web"
+        talk.begin(with: [
+            ["id": "i1", "kind": "user", "text": "Add a health check", "state": "sent"],
+            try Told.said("turn"),
+            ["id": "i3", "kind": "user", "text": "And one for the pages", "state": "sent"],
+            try Told.said("unkept"),
+            try Told.said("unkeptNote"),
+        ])
+        try await talk.appear()
+        try await talk.until { talk.feed.items.count == 5 }
+        return talk
+    }
+
+    @Test func goingBackNamesWhereTheFilesGoAndWhyTheyStay() async throws {
+        let talk = try await chat()
+        defer { talk.end() }
+        let (first, second) = (try #require(talk.feed.items.first), talk.feed.items[2])
+        // Back to the first message: every one of them was kept then.
+        #expect(talk.feed.filesBack(to: first).map(\.name) == ["web", "server", "docs"])
+        #expect(talk.feed.filesBack(to: first).allSatisfy { $0.stays == nil })
+        #expect(talk.feed.filesStay(first, others: []) == nil)
+        let all = try #require(talk.feed.saysWhereFilesGoBack(first))
+        #expect(
+            [
+                "The files can go back too, in web, server and docs.",
+                "web, server ve docs depolarındaki dosyalar da geri alınabilir.",
+            ].contains(all))
+        // Back to the second: server could not be kept as its turn began.
+        let some = try #require(talk.feed.saysWhereFilesGoBack(second))
+        #expect(talk.feed.filesBack(to: second).filter { $0.stays != nil }.map(\.name) == ["server"])
+        #expect(
+            [
+                "The files can go back too, in web and docs. "
+                    + "Those in server stay as they are: Git could not keep the files.",
+                "web ve docs depolarındaki dosyalar da geri alınabilir. "
+                    + "server deposundakiler olduğu gibi kalıyor: Git dosyaları tutamadı.",
+            ].contains(some))
+    }
+
+    /// The files go back in every repository or in none; the conversation
+    /// alone asks for no files.
+    @Test func theFilesGoBackInAllOrInNone() async throws {
+        let talk = try await chat()
+        defer { talk.end() }
+        let first = try #require(talk.feed.items.first)
+        talk.feed.rewind(first, files: true)
+        try await talk.until { !talk.asked("rewind").isEmpty }
+        let asked = try #require(talk.asked("rewind").first)
+        #expect(asked["all"] as? Bool == true && asked["files"] as? Bool == true && asked["id"] as? String == "i1")
+        talk.feed.rewind(talk.feed.items[2], files: false)
+        try await talk.until { talk.asked("rewind").count == 2 }
+        #expect(talk.asked("rewind")[1]["all"] == nil && talk.asked("rewind")[1]["files"] == nil)
+        // Where one of them cannot, the computer says so, and nothing went.
+        talk.refuses["rewind"] = try Told.words("neither")
+        talk.feed.rewind(first, files: true)
+        try await talk.until { talk.feed.problemWithSend != nil }
+        #expect(
+            [
+                try Told.words("neither"),
+                "server geri alınamadı: O kontrol noktası artık tutulmuyor. Hiçbir şey değişmedi.",
+            ].contains(ChatWords.sentences(talk.feed.problemWithSend ?? "")))
+    }
+
+    /// Another chat at work in one that goes back holds the files up, and
+    /// that one is named; at work where they stay, or in a folder of its
+    /// own, it does not.
+    @Test func anotherChatInOneOfThemHoldsTheFilesUp() async throws {
+        let talk = try await chat()
+        defer { talk.end() }
+        let (first, second) = (try #require(talk.feed.items.first), talk.feed.items[2])
+        let other = try await ScriptedChat()
+        defer { other.end() }
+        func works(in folder: String) async throws {
+            other.folder = folder
+            other.working = true
+            other.begin(with: [
+                ["id": "i1", "kind": "user", "text": "Tidy up", "state": "sent"], ["id": "i2", "kind": "turn"],
+            ])
+            other.helloAgain()
+            try await other.appear()
+            try await other.until { other.feed.busy && other.feed.hello?.folder == folder }
+        }
+        try await works(in: "/home/dev/server")
+        let held = try #require(talk.feed.filesStay(first, others: [talk.feed, other.feed]))
+        #expect(
+            [
+                "Another chat works in server now: the files can be taken back once it stops.",
+                "Şu an server deposunda başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.",
+            ].contains(held))
+        #expect(talk.feed.filesStay(second, others: [talk.feed, other.feed]) == nil)
+        try await works(in: "/home/dev/serverless")
+        #expect(talk.feed.filesStay(first, others: [talk.feed, other.feed]) == nil)
+    }
+}

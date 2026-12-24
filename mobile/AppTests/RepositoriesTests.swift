@@ -1,0 +1,342 @@
+import Foundation
+import MoonshipBridge
+import SwiftUI
+import Testing
+
+@testable import Moonship
+
+/// Changes of a workspace with several Git repositories: which one the
+/// button is for, and what is done in it alone.
+@MainActor @Suite(.serialized) struct RepositoriesTests {
+    /// The button's words for the chosen one, as the page writes them.
+    private func button(_ there: ToldRepositories, _ several: Repositories) throws -> String {
+        let book = there.host.projects.changes(of: there.terminal, on: there.host, in: several.chosen)
+        let ship = try #require(book.ship)
+        let count = book.choice.taken.count
+        let main = try #require(ChangesSteps.main(ship))
+        return ChangesSteps.title(main.step, ship, taking: count, in: book.name)
+    }
+
+    private func either(_ english: String, _ turkish: String) -> [String] { [english, turkish] }
+
+    /// Commits in the chosen one as the page's button and field do.
+    private func commit(_ words: String, _ there: ToldRepositories, _ several: Repositories) async throws {
+        let book = there.host.projects.changes(of: there.terminal, on: there.host, in: several.chosen)
+        try await there.computer.until { several.takes(book.key) && book.ship != nil && book.step == nil }
+        book.begin(.commit)
+        await book.ended()
+        book.message = CommitWords(text: words, proposed: "")
+        book.commit()
+        await book.ended()
+        await book.settled()
+    }
+
+    // MARK: What stands there
+
+    @Test func theFirstWithChangesIsChosenAndTheButtonNamesIt() async throws {
+        // Beside each other: the work's own has changes.
+        let beside = try await ToldRepositories("beside", row: 1)
+        defer { beside.stop() }
+        var several = try await beside.open()
+        #expect(beside.names([several.chosen]) == ["web"])
+        #expect(several.order.changed.map(\.name) == ["web"] && several.order.quiet.map(\.name) == ["server"])
+        #expect(several.isOpen(beside.key("web")) && several.files == 3)
+        #expect(either("Commit 2 Files in web…", "web: 2 Dosyayı Commit Et…").contains(try button(beside, several)))
+        // The second one has a commit to push, and no change: its heading says so.
+        let look = try #require(several.looks[beside.key("server")])
+        let waits = try #require(RepositoryWords.waiting(look))
+        #expect(either("1 commit to push", "Gönderilecek 1 commit").contains(waits.words) && !waits.held)
+        #expect(several.haveRequest && several.pull?.number == 12)
+
+        // In a folder without Git, and in a repository that holds another.
+        let folder = try await ToldRepositories("inside a folder", row: 1)
+        defer { folder.stop() }
+        several = try await folder.open()
+        #expect(folder.names([several.chosen]) == ["api"])
+        let paused = try #require(several.looks[folder.key("api")])
+        let held = try #require(RepositoryWords.waiting(paused))
+        #expect(either("2 conflicts", "2 çakışma").contains(held.words) && held.held)
+        let inside = try await ToldRepositories("inside a repository", row: 0)
+        defer { inside.stop() }
+        several = try await inside.open()
+        // Not the project's own: that has nothing to commit.
+        #expect(inside.names([several.chosen]) == ["engine"])
+        #expect(several.order.changed.map(\.name) == ["engine"] && several.order.quiet.map(\.name) == ["site", "app"])
+        // One whose folder is gone says so, and is not to be chosen.
+        let site = try #require(several.all.last)
+        #expect(!several.isThere(site) && several.looks[site.id.key]?.problem == "Its folder is not there.")
+        several.press(site.id.key)
+        #expect(inside.names([several.chosen]) == ["engine"])
+    }
+
+    @Test func aProjectOfOneRepositoryAndAnEarlierComputerAskNothingOfSeveral() async throws {
+        for name in ["one", "an earlier version"] {
+            var list = try Told.repositories("lists", name)
+            var rows = try #require(list["workspaces"] as? [[String: Any]])
+            rows[0]["terminals"] = [1]
+            list["workspaces"] = rows
+            let text = Told.text(list)
+            let there = try await ScriptedComputer([
+                "list": { _ in text },
+                "ship": { _ in #"{"version":1,"branch":"main","files":0,"step":"none","next":"none"}"# },
+            ])
+            defer { there.stop() }
+            let (host, terminal) = (there.host, there.terminal)
+            #expect(host.projects.repositories(of: terminal, on: host) == nil)
+            #expect(host.repositories(of: terminal).isEmpty)
+            let row = try #require(host.projects.row(for: 1)?.workspace)
+            host.projects.look(at: row, on: host)
+            try await there.until { host.projects.ships[row.id.key] != nil }
+            #expect(there.asked("ship").allSatisfy { !$0.contains("--repositories") })
+            #expect(host.projects.called(row.id.key) == nil)
+            #expect(host.projects.changes(of: terminal, on: host).named("Commit") == "Commit")
+        }
+    }
+
+    /// More without changes than three stand in one row; the chosen one is
+    /// never among them, nor one that has something else to say.
+    @Test func manyWithoutChangesStandTogether() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["a", "b", "c", "d", "e"])
+        defer { there.stop() }
+        let several = try await there.open()
+        #expect(several.order.folded == 5 && several.order.quiet.map(\.name) == ["server"])
+        #expect(try Told.turkish("%lld more without changes", 5) == "Değişiklik olmayan 5 depo daha")
+        several.press(there.key("c"))
+        try await there.computer.until { several.chosen == there.key("c") }
+        #expect(several.order.folded == 4 && several.order.quiet.map(\.name) == ["server", "c"])
+        several.showQuiet()
+        #expect(several.order.folded == 0 && several.order.quiet.map(\.name) == ["server", "a", "b", "c", "d", "e"])
+    }
+
+    /// With more than four that have changes the page would be all files:
+    /// only the chosen one's stand there, until a name is pressed.
+    @Test func ofManyWithChangesOnlyTheChosenOneIsOpen() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["a", "b", "c", "d"]) {
+            for i in $0.indices where i != 1 { $0[i].files = [("x.rs", false)] }
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        #expect(several.order.changed.map(\.name) == ["web", "a", "b", "c", "d"])
+        #expect(several.all.filter { several.isOpen($0.id.key) }.map(\.name) == ["web"])
+        several.press(there.key("b"))
+        try await there.computer.until { several.chosen == there.key("b") }
+        #expect(several.all.filter { several.isOpen($0.id.key) }.map(\.name) == ["web", "b"])
+    }
+
+    // MARK: Choosing
+
+    @Test func aPressOnANameTurnsTheButtonAndARowDoesNot() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { $0[1].files = [("db.rs", false)] }
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.key("web"), there.key("server"))
+        #expect(several.chosen == web && several.takes(web) && several.isOpen(server))
+        several.press(server)
+        try await there.computer.until { several.chosen == server }
+        // The name on the button is new: for half a second it takes nothing,
+        // and never a press that was meant for the one before.
+        #expect(!several.takes(server) && !several.takes(web))
+        #expect(several.isOpen(web) && several.isOpen(server))
+        try await there.computer.until { several.takes(server) }
+        #expect(!several.takes(web))
+        #expect(either("Commit 1 File in server…", "server: 1 Dosyayı Commit Et…").contains(try button(there, several)))
+        // Pressed again it folds, and stays the chosen one.
+        several.press(server)
+        #expect(several.chosen == server && !several.isOpen(server))
+        // The order is the computer's, whichever is chosen.
+        #expect(several.order.changed.map(\.name) == ["web", "server"])
+    }
+
+    @Test func whatWasTypedForOneWaitsThere() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { $0[1].files = [("db.rs", false)] }
+        defer { there.stop() }
+        let several = try await there.open()
+        let web = there.book("web")
+        web.begin(.commit)
+        await web.ended()
+        web.message = CommitWords(text: "Half a sentence", proposed: "")
+        several.press(there.key("server"))
+        try await there.computer.until { several.chosen == there.key("server") }
+        let server = there.book("server")
+        #expect(server !== web && !server.message.written)
+        server.message = CommitWords(text: "Another", proposed: "")
+        // The page is left and opened again: both are where they were.
+        several.arrive(at: there.terminal, computer: "Office")
+        #expect(there.book("web").message.text == "Half a sentence" && there.book("server").message.text == "Another")
+        let kept = there.host.projects.words(of: there.key("web"), in: nil, on: there.host)
+        #expect(kept.message.text == "Half a sentence")
+        #expect(there.did.isEmpty)
+    }
+
+    /// What is asked for while web is on the button is done in web, however
+    /// late the answers come and whatever is chosen meanwhile.
+    @Test func aLateAnswerCommitsAndPushesNowhereElse() async throws {
+        let there = try await ToldRepositories("beside", row: 1) {
+            $0[1].files = [("db.rs", true)]
+            $0[0].ahead = 1
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        let web = there.book("web")
+        web.begin(.commit)
+        await web.ended()
+        web.message = CommitWords(text: "For web", proposed: "")
+        there.holds = ["commit web"]
+        #expect(several.takes(web.key))
+        web.commit()
+        try await there.computer.until { there.computer.asked("commit").count > 1 }
+        several.press(there.key("server"))
+        try await there.computer.until { several.takes(there.key("server")) }
+        there.release()
+        await web.ended()
+        #expect(there.did == ["commit web: For web"])
+        // It was done where nobody looks any more: the choice stays.
+        #expect(several.chosen == there.key("server") && there.repositories[1].files.count == 1)
+        there.holds = ["push web"]
+        web.push()
+        try await there.computer.until { !there.computer.asked("push").isEmpty }
+        #expect(several.chosen == there.key("server"))
+        there.release()
+        await web.ended()
+        #expect(there.did == ["commit web: For web", "push web"] && there.repositories[1].ahead == 1)
+    }
+
+    @Test func onlyACommitThatLeavesNothingGoesOnToTheNext() async throws {
+        let there = try await ToldRepositories("beside", row: 1) {
+            $0[1].files = [("db.rs", true)]
+            // All of web is staged but one file.
+            $0[0].files = [("a.rs", true), ("b.rs", false)]
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.key("web"), there.key("server"))
+        try await commit("One", there, several)
+        #expect(there.did == ["commit web: One"] && several.chosen == web && several.said == nil)
+        try await commit("Two", there, several)
+        try await there.computer.until { several.chosen == server }
+        #expect(either("Committed in web.", "web commit edildi.").contains(several.said ?? ""))
+        #expect(several.bring?.key == server && !several.takes(server))
+        // Neither a push nor a commit with nothing left anywhere moves it.
+        try await commit("Three", there, several)
+        #expect(several.chosen == server)
+        there.book("server").push()
+        await there.book("server").ended()
+        #expect(several.chosen == server && there.did.last == "push server" && there.repositories[0].ahead == 2)
+    }
+
+    // MARK: All of them
+
+    @Test func oneMessageCommitsInAllAndStopsAtTheFirstThatRefuses() async throws {
+        let there = try await ToldRepositories("beside", row: 1) {
+            $0[1].files = [("db.rs", false), ("api.rs", false)]
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        let step = try #require(several.together(push: false))
+        // Of web what is staged there, of server all it has.
+        #expect(step.names == ["web", "server"] && step.files == 4)
+        #expect(
+            either("Commit 4 Files in web and server…", "web ve server: 4 Dosyayı Commit Et…")
+                .contains(RepositoryWords.title(step)))
+        there.refuses["server"] = "A hook stopped the commit."
+        several.write(step)
+        try await there.computer.until { several.field.map(several.isRead) == true && several.ready }
+        several.message = CommitWords(text: "Both", proposed: "")
+        several.commit()
+        #expect(several.round != nil && several.together(push: false) == nil)
+        try await there.computer.until { several.round == nil }
+        #expect(there.did == ["commit web: Both"] && several.chosen == there.key("server"))
+        #expect(several.said?.hasPrefix("web") == true || several.said?.hasPrefix("Committed in web.") == true)
+        #expect(several.said?.contains("server: ") == true)
+        // Its message stands in its field, to be sent once more.
+        #expect(there.book("server").message.text == "Both")
+        // Then what is left goes with a message of its own where none is written.
+        there.repositories[0].files = [("c.rs", true)]
+        several.look()
+        try await there.computer.until { several.looks[there.key("web")]?.files == 1 }
+        let again = try #require(several.together(push: false))
+        several.write(again)
+        try await there.computer.until {
+            several.field.map(several.isRead) == true && several.ready && several.takesPress
+        }
+        several.message = CommitWords(text: "", proposed: "")
+        several.commit()
+        try await there.computer.until { several.round == nil && there.did.count == 3 }
+        #expect(there.did.suffix(2) == ["commit web: Change web", "commit server: Both"])
+        #expect(either("Committed in web and server.", "web ve server commit edildi.").contains(several.said ?? ""))
+    }
+
+    @Test func aPushOfAllAsksOnceWhereHooksRun() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { $0[0].ahead = 2 }
+        defer { there.stop() }
+        let several = try await there.open()
+        let step = try #require(several.together(push: true))
+        #expect(either("Push web and server", "web ve server: Gönder").contains(RepositoryWords.title(step)))
+        there.hooks = ["server"]
+        several.push(step)
+        try await there.computer.until { several.asking != nil }
+        #expect(there.did.isEmpty)
+        let asks = try #require(several.asking?.question)
+        #expect(either("Push web and server?", "web ve server gönderilsin mi?").contains(asks.title))
+        asks.yes()
+        try await there.computer.until { several.round == nil && there.did.count == 2 }
+        #expect(there.did == ["push web", "push server"] && there.names([several.chosen]) == ["web"])
+        #expect(several.together(push: true) == nil)
+    }
+
+    // MARK: Words
+
+    /// What a heading holds has its place at every size of the text, on the
+    /// narrowest phone too; at the largest it stands under the name.
+    @Test func aHeadingHasItsPlaceAtEverySize() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let several = try await there.open()
+        let look = try #require(several.looks[there.key("web")])
+        func size(_ type: DynamicTypeSize, _ width: CGFloat, _ name: String) -> CGSize {
+            let heading = RepositoryHeading(
+                name: name, look: look, gone: false, there: true, chosen: true, changed: true, open: true,
+                branch: "ms/a-branch-of-its-own", press: {})
+            return UIHostingController(rootView: heading.dynamicTypeSize(type))
+                .sizeThatFits(in: CGSize(width: width, height: 10_000))
+        }
+        for name in ["web", "a-repository-whose-name-goes-on-and-on"] {
+            for width in [320.0, 402, 820] {
+                for type in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+                    #expect(size(type, width, name).width <= width, "\(name) in \(width) at \(type)")
+                }
+                // One line until then, and 12 above it.
+                #expect(size(.large, width, name).height == Measure.target + 12)
+                #expect(size(.accessibility5, width, name).height > 2 * Measure.target + 12)
+            }
+        }
+    }
+
+    @Test func namesStandAsTheListHasThem() throws {
+        #expect(RepositoryWords.short("web") == "web")
+        #expect(RepositoryWords.short("a-name-that-goes-on-for-long") == "a-name-th…for-long")
+        #expect(either("web and server", "web ve server").contains(RepositoryWords.together(["web", "server"])))
+        #expect(either("3 repositories", "3 depo").contains(RepositoryWords.together(["web", "server", "docs"])))
+        #expect(
+            either("web, server and docs", "web, server ve docs").contains(
+                RepositoryWords.listed(["web", "server", "docs"])))
+        // What ends the words stays at their end.
+        for (words, english, turkish) in [
+            ("Push Branch", "Push Branch in web", "web: Push Branch"), ("Commit…", "Commit in web…", "web: Commit…"),
+            ("Discard?", "Discard in web?", "web: Discard?"),
+        ] { #expect([english, turkish].contains(RepositoryWords.step(words, in: "web"))) }
+    }
+
+    /// What is told of several, in the form of the app's own table.
+    @Test func theyAreSaidInTurkish() throws {
+        #expect(try Told.turkish("repository.step %@ %@", "3 Dosyayı Commit Et", "web") == "web: 3 Dosyayı Commit Et")
+        #expect(try Told.turkish("View #%@ in %@", "12", "web") == "Görüntüle: web #12")
+        #expect(try Told.turkish("%@ and %@", "web", "server") == "web ve server")
+        #expect(try Told.turkish("Goes with %@", "server #8") == "server #8 ile birlikte")
+        #expect(try Told.turkish("Committed in %@.", "web") == "web commit edildi.")
+        #expect(try Told.turkish("%lld conflicts", 2) == "2 çakışma")
+        #expect(try Told.turkish("%lld commits to push", 3) == "Gönderilecek 3 commit")
+        #expect(try Told.turkish("Repositories") == "Depolar" && Told.turkish("No changes") == "Değişiklik yok")
+        #expect(try Told.turkish("%lld files in %lld repositories", 9, 3) == "3 depoda 9 dosya")
+    }
+}

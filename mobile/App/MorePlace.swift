@@ -142,7 +142,7 @@ final class MorePlace {
     func goOn(from closed: WorkRoute, on host: Computer) {
         guard pull.pages.first == closed, host.terminals[closed.terminal] == nil else { return }
         if let next = host.projects.neighbour(of: closed.terminal, on: host) {
-            pull.pages = pull.pages.map { WorkRoute($0.page, next, on: host) }
+            pull.pages = pull.pages.map { WorkRoute($0.page, next, on: host, in: $0.repository) }
         } else {
             pull.pages = []
         }

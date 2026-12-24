@@ -103,6 +103,16 @@ import UIKit
         try await open([2])
         place.goOn(from: first, on: host)
         #expect(place.pull.pages == [WorkRoute(.pull, 2, on: host), WorkRoute(.pullFiles, 2, on: host)])
+        // Of several repositories, it stays the request of its own.
+        let server = Data("server".utf8)
+        try await open([1, 2])
+        try shown(1)
+        let second = WorkRoute(.pull, 1, on: host, in: server)
+        place.pull.pages = [second]
+        try await open([2])
+        place.goOn(from: second, on: host)
+        #expect(place.pull.pages == [WorkRoute(.pull, 2, on: host, in: server)])
+        place.pull.pages = [WorkRoute(.pull, 2, on: host)]
         try shown(2)
         try await open([])
         place.goOn(from: WorkRoute(.pull, 2, on: host), on: host)

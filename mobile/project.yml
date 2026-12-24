@@ -84,6 +84,11 @@ targets:
       # What the list shows, as cases: the window's and Android's tests read it too.
       - path: ../docs/cases/list.txt
         buildPhase: resources
+      # What a computer tells of several repositories in one project, and a chat of its turns there.
+      - path: ../crates/moonship/tests/repositories/told.json
+        buildPhase: resources
+      - path: ../crates/moonship/tests/chat/several.json
+        buildPhase: resources
       # Where a row lands that is moved in it: Android's tests read it too.
       - path: ../docs/cases/moving.txt
         buildPhase: resources

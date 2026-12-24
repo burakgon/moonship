@@ -18,6 +18,8 @@ import Testing
     private let follows: Bool
     /// The agent whose chat it is, and the name it goes by.
     private let agent: (id: String, name: String)
+    /// Where the agent works.
+    var folder = "/shop"
     private(set) var computer: ScriptedComputer
     /// What the chat was asked, in order.
     private(set) var asked = [[String: Any]]()
@@ -83,7 +85,7 @@ import Testing
             [
                 line([
                     "hello": 1, "chat": program, "epoch": program, "agent": agent.id, "name": agent.name,
-                    "folder": "/shop",
+                    "folder": folder,
                 ])
             ]
             + (items.isEmpty ? [] : [line(["n": 0, "set": items])])

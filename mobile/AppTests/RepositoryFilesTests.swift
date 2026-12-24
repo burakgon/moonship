@@ -1,0 +1,147 @@
+import Foundation
+import MoonshipBridge
+import Testing
+
+@testable import Moonship
+
+/// The files of a project with several Git repositories, as `Told` has them:
+/// each repository has a README.md and a file in src that has its name.
+@MainActor @Suite(.serialized) struct RepositoryFilesTests {
+    /// What Files knows once every repository is listed.
+    private func names(_ there: ToldRepositories, _ count: Int) async throws -> ProjectNames {
+        let files = there.terminal.files
+        // The Terminal's own folder is there first, without waiting for others.
+        let first = try await files.project(fresh: true)
+        #expect(first.parts.count == 1)
+        try await there.computer.until { files.names?.parts.count == count }
+        return try #require(files.names)
+    }
+
+    private func found(_ words: String, _ names: ProjectNames) async throws -> [FolderRow] {
+        try await names.index.matches(ProjectQuery(words)).compactMap(names.row)
+    }
+
+    @Test func aFileIsFoundInEveryRepositoryByItsName() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let names = try await names(there, 2)
+        #expect(names.parts.map { $0.repository?.name } == ["web", "server"])
+        let work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        let both = try await found("readme.md", names)
+        // The name says which one it is of; the agent's own comes first.
+        #expect(both.map(\.path) == [work + "/web/README.md", work + "/server/README.md"])
+        #expect(both.map(\.place) == ["web", "server"])
+        let one = try await found("server/readme.md", names)
+        #expect(one.map(\.path) == [work + "/server/README.md"])
+        #expect(try await found("server/src/server.rs", names).first?.place == "server/src")
+        // An agent that starts in web finds it by this path.
+        let server = try #require(names.parts.last)
+        #expect(server.near("src/server.rs") == "../server/src/server.rs" && names.parts[0].near("a.rs") == "a.rs")
+        #expect(server.shown("src/server.rs") == "server/src/server.rs")
+    }
+
+    /// A project in a folder without Git has the files that lie in it
+    /// besides; they come last, and have no name before them.
+    @Test func theLooseFilesOfAFolderComeAfterItsRepositories() async throws {
+        let there = try await ToldRepositories("inside a folder", row: 1)
+        defer { there.stop() }
+        let names = try await names(there, 3)
+        #expect(names.parts.map { $0.repository?.name } == ["api", "web", nil])
+        let row = try #require(try await found("notes.md", names).first)
+        #expect(row.path == "/home/dev/Moonship Workspaces/acme-0000/fix/notes.md" && row.place == "fix")
+        let api = try #require(names.parts.first)
+        #expect(api.near("src/api.rs") == "api/src/api.rs")
+    }
+
+    /// Of a repository inside another a file is the inner one's: it is read
+    /// and saved there. One whose folder is gone is left out.
+    @Test func aFileBelongsToTheInnerOfTwo() async throws {
+        let there = try await ToldRepositories("inside a repository", row: 0)
+        defer { there.stop() }
+        let names = try await names(there, 2)
+        #expect(names.parts.map { $0.repository?.name } == ["app", "engine"])
+        let inner = try #require(names.file(at: "/home/dev/app/engine/src/engine.rs"))
+        #expect(inner.part.repository?.name == "engine" && inner.path == "src/engine.rs")
+        #expect(names.file(at: "/home/dev/app/README.md")?.part.repository?.name == "app")
+        #expect(names.file(at: "/home/dev/site/README.md") == nil)
+        // A link in a chat leads there, at its line.
+        let link = try #require(ChatLink("engine/src/engine.rs:1"))
+        try await there.host.open(link, from: "/home/dev/app", in: there.terminal)
+        let draft = try #require(there.terminal.projectDrafts.first)
+        #expect(draft.file.path == "src/engine.rs" && draft.text.contains("// engine"))
+        // One in the outer one stays its own.
+        try await there.host.open(try #require(ChatLink("src/app.rs")), from: "/home/dev/app", in: there.terminal)
+        #expect(there.terminal.projectDrafts.first?.file.path == "src/app.rs")
+        #expect(there.terminal.projectDrafts.first?.text.contains("// app") == true)
+    }
+
+    /// The marks at changed files are of all repositories with changes, by
+    /// the whole path of each.
+    @Test func theChangedFilesOfEachAreMarked() async throws {
+        let there = try await ToldRepositories("beside", row: 1) { $0[1].files = [("db.rs", false)] }
+        defer { there.stop() }
+        there.computer.conflicts = []
+        let files = there.terminal.files
+        await files.readLetters()
+        let server = "/home/dev/Moonship Workspaces/web-0000/fix/server/db.rs"
+        #expect(files.letters[Data(server.utf8)] == "M")
+        #expect(files.letters.keys.contains { String(decoding: $0, as: UTF8.self).contains("/web/src/") } == false)
+    }
+
+    /// What was opened last stands first, in whichever it is.
+    @Test func theLastOpenedComesFirst() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let names = try await names(there, 2)
+        let server = try #require(names.parts.last)
+        there.terminal.recentFiles.remember("README.md", in: server.files.key)
+        #expect(there.terminal.files.recent.map(\.place) == ["server"])
+        let again = try await ProjectNames.build(
+            names.own, [server], among: there.host.repositories(of: there.terminal), recent: there.terminal.recentFiles)
+        #expect(try await found("readme.md", again).map(\.place) == ["server", "web"])
+        #expect(try await found("", again).first?.place == "server")
+    }
+
+    /// The one that is not the first is not shut out by a name that both have.
+    @Test func thePathWithoutTheNameFindsItToo() async throws {
+        let index = try await ProjectSearch.build(
+            [
+                .init(name: "web", paths: ["src/a.rs", "src/ab.rs"]),
+                .init(name: "server", paths: ["src/a.rs"]),
+            ], recent: [])
+        #expect(try await index.matches(ProjectQuery("src/a.rs")).prefix(2) == [0, 2])
+        #expect(try await index.matches(ProjectQuery("server/a")).first == 2)
+        #expect(try await index.matches(ProjectQuery("web/src/ab.rs")) == [1])
+    }
+
+    /// "@" in a chat finds the files of all, those of its own folder by
+    /// their path there, the others by theirs from it.
+    @Test func atOffersTheOthersByTheirPathFromTheAgentsFolder() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.computer.files = ["src/shop.rs"]
+        talk.computer.root = ("/shop", true)
+        let id = String(repeating: "c", count: 32)
+        talk.computer.kept[id] = .init(folder: "/api", branch: "main", texts: ["src/api.rs": ""], changed: [])
+        func repository(_ id: String, _ name: String, _ at: String) -> [String: Any] {
+            ["id": id, "name": name, "at": at, "folder": "/" + name, "source": "/" + name, "branch": "main"]
+        }
+        let row: [String: Any] = [
+            "id": ScriptedComputer.id, "root": "/shop", "project": "shop", "name": "shop", "folder": "/shop",
+            "branch": "main", "terminals": [1, 5], "git": true,
+            "repositories": [repository(ScriptedComputer.id, "shop", "."), repository(id, "api", "../api")],
+        ]
+        let list = Told.text(
+            ["version": 1, "projectRepositories": true, "agents": [String](), "workspaces": [row]] as [String: Any])
+        talk.computer.answers["list"] = { _ in list }
+        talk.host.projects.refresh(on: talk.host)
+        try await talk.until { talk.host.repositories(of: talk.terminal).count == 2 }
+        try await talk.appear()
+        talk.feed.write("@api")
+        try await talk.press("suggest-../api/src/api.rs")
+        #expect(talk.feed.draft == "@../api/src/api.rs ")
+        talk.feed.write("@shop")
+        try await talk.press("suggest-src/shop.rs")
+        #expect(talk.feed.draft == "@src/shop.rs ")
+    }
+}
