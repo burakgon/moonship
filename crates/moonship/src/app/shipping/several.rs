@@ -1043,6 +1043,15 @@ impl Shipping {
     /// After a commit that left nothing to commit, the next repository that
     /// has something is chosen; nowhere else does the choice move by itself.
     fn move_on(&mut self, now: Instant) -> bool {
+        // A commit that went while its person was in another one takes them
+        // from nothing there, nor when they come back.
+        let elsewhere = self.of_row().skip(1).filter_map(|work| work.leaves_none.take().map(|_| work.id.clone())).last();
+        if let Some(several) = self.several_mut()
+            && let Some(id) = elsewhere
+        {
+            several.said = Some(format!("Committed in {}.", several.name(&id)));
+            return true;
+        }
         let Some(work) = self.work_mut() else { return false };
         if work.leaves_none.is_none_or(|looks| work.looks <= looks) || work.doing().is_some() {
             return false;

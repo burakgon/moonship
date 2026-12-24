@@ -236,6 +236,32 @@ fn a_choice_moves_nothing_in_the_list_and_the_button_waits_a_moment() {
     assert!(panel.takes_press());
 }
 
+/// A commit that goes while its person is in another repository says so
+/// there, and moves the choice neither then nor once it is chosen again.
+#[test]
+fn a_commit_that_goes_elsewhere_takes_nobody_from_where_they_are() {
+    let now = Instant::now();
+    let (ones, light) = many(&[("web", 0), ("server", 2)]);
+    let [web_id, server_id] = [0, 1].map(|at| format!("{at:032x}"));
+    let mut panel = panel_of("row", ones, light, &web(&three()));
+    read_whole(&mut panel, &web_id, &[]);
+    let went = |panel: &mut Shipping| {
+        let work = panel.work_of_mut(&web_id).unwrap();
+        (work.leaves_none, work.looks) = (Some(work.looks), work.looks + 1);
+    };
+    assert_eq!(panel.chosen(), Some(server_id.as_str()));
+    went(&mut panel);
+    assert!(panel.move_on(now));
+    assert_eq!((panel.chosen(), panel.several[0].said.as_deref()), (Some(server_id.as_str()), Some("Committed in web.")));
+    panel.turn_to(&web_id, now);
+    assert!(!panel.move_on(now));
+    assert_eq!((panel.chosen(), panel.several[0].said.as_deref()), (Some(web_id.as_str()), None));
+    // In the one that is chosen it goes on to the next.
+    went(&mut panel);
+    assert!(panel.move_on(now));
+    assert_eq!((panel.chosen(), panel.several[0].said.as_deref()), (Some(server_id.as_str()), Some("Committed in web.")));
+}
+
 #[test]
 fn a_step_for_all_names_two_and_counts_more() {
     let says = |names: &[(&str, usize)], ahead: usize| {

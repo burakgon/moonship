@@ -301,6 +301,36 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     until(|| both.last()[1] == "Two of a kind");
 }
 
+/// While one commits a person goes on in the other: its files are ticked,
+/// and as the commit has gone they stay where they are, also back in the
+/// first one.
+#[test]
+fn files_are_ticked_in_the_other_while_one_commits() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n");
+    });
+    see(&mut both.app, "\nship allow ");
+    both.app.click("ship allow");
+    see(&mut both.app, "\nship programs-allowed ");
+    both.app.click("ship-box 0");
+    both.write_message("Say two");
+    both.press("Commit 1 File in web");
+    both.says("busy Committing…");
+    both.app.click("ship-box 1.1");
+    both.says("next Commit 1 File in server");
+    both.says("repository 0 web, 1 file, 1 added, 1 removed | open | Committing…");
+    std::fs::write(both.host.0.join("go-on"), "").unwrap();
+    both.says("said Committed in web.");
+    both.says("repository 0 web, No changes, 1 commit to push");
+    both.says("next Commit 1 File in server");
+    both.app.click("ship-repository 0");
+    both.says("next Push Branch in web");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.says("next Push Branch in web");
+    assert_eq!(both.last(), ["Say two", "Start"]);
+}
+
 #[test]
 fn words_typed_for_one_are_there_after_the_other() {
     let mut both = Both::with(changed);
