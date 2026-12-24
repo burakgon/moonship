@@ -387,6 +387,37 @@ class RepositoriesTest {
         assertEquals("Both", several.message.text)
     }
 
+    /** An agent at work in a folded one changes files while one message is written for all: the field follows, and its button takes a press. */
+    @Test fun theFieldForAllFollowsWhatChangesMeanwhile() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        open()
+        several.press(id("server"))
+        until { chosen == "server" && several.isOpen(id("server")) }
+        several.press(id("server"))
+        several.press(id("web"))
+        until { chosen == "web" }
+        idle()
+        assertFalse(several.isOpen(id("server")))
+        several.write(checkNotNull(several.together(push = false)))
+        until { several.field?.let { it.files == 4 && several.isRead(it) } == true }
+        this["server"].files += "new.rs" to false
+        several.look()
+        until { several.field?.let { it.files == 5 && several.isRead(it) } == true }
+        commitAll("Both")
+        assertEquals(listOf("commit web: Both", "commit server: Both") to 0, did to this["server"].files.size)
+    }
+
+    /** What GitHub knows better of one, as of a branch it has all of, keeps no button from being pressed. */
+    @Test fun anotherCountOfGitHubsKeepsNothingFromBeingCommitted() = withRepositories("beside", 1, change = {
+        it[0].ahead = 2
+        it[1].files = listOf("db.rs" to false)
+    }) {
+        val answer = checkNotNull(answers["ship"])
+        answers["ship"] = { words -> answer(words)?.let { if (words[1] == id("web") && "--repositories" !in words) JSONObject(it).put("ahead", 0).toString() else it } }
+        open()
+        commitAll("Both")
+        assertEquals(listOf("commit web: Both", "commit server: Both"), did)
+    }
+
     /** A step goes on also where its page was left, and what came of it is told once: as its person comes back. */
     @Test fun whatWasDoneOutOfSightIsToldAsItsPersonComesBack() = withRepositories("beside", 1, listOf("docs"), change = {
         it[1].files = listOf("db.rs" to false)

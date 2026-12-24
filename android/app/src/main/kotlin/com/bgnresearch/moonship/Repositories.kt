@@ -265,25 +265,28 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     /** Reads all of them anew, as a person asks for it. */
     suspend fun refresh() {
-        for (one in all) if (one.id == chosen || isOpen(one.id)) read(one, again = true)
+        for (one in all) if (isWhole(one.id)) read(one, again = true)
         looked()
         desk.book(chosen).settled()
     }
 
     private fun whole(id: String, look: RepositoryLook?) = desk.ship(id)?.let { RepositoryLook.of(it, look) }
 
+    /** It is read whole and stays so: the chosen one, those whose files stand open, and those one message is written for. */
+    private fun isWhole(id: String): Boolean = id == chosen || isOpen(id) || writing?.contains(id) == true
+
     private fun take(answer: Map<String, RepositoryLook>, begun: Int) {
         told = answer
         for (one in all) {
             val look = answer[one.id] ?: continue
             // What stands open says what its files say.
-            val read = (reads[one.id] ?: 0) > begun || one.id == chosen || isOpen(one.id)
+            val read = (reads[one.id] ?: 0) > begun || isWhole(one.id)
             seen[one.id] = (if (read && look.problem.isEmpty()) whole(one.id, look) else null) ?: look
         }
         unfold(afresh = false)
         // Where the computer counts otherwise now, they are read again, and the heading follows them.
         for (one in all) {
-            if (one.id != chosen && !isOpen(one.id)) continue
+            if (!isWhole(one.id)) continue
             val look = answer[one.id] ?: continue
             if (whole(one.id, look)?.counts(look) == false) read(one, github = false, again = true)
         }
@@ -319,7 +322,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     private fun settle() {
         if (!settled && looks.isNotEmpty()) choose()
-        for (one in all) if (isOpen(one.id) && desk.ship(one.id) == null) read(one)
+        for (one in all) if (isWhole(one.id) && desk.ship(one.id) == null) read(one)
         show()
     }
 
@@ -339,7 +342,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     private fun show() {
         if (shown || !looked && (!late || desk.ready)) return
-        shown = late || all.all { one -> one.id != chosen && !isOpen(one.id) || desk.ship(one.id) != null || desk.failure(one.id) != null }
+        shown = late || all.all { one -> !isWhole(one.id) || desk.ship(one.id) != null || desk.failure(one.id) != null }
     }
 
     /** Those that got changes stand open, unless they are many; one that has none any more folds, whatever a person did with it. */

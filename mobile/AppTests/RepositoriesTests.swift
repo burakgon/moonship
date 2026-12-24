@@ -445,6 +445,45 @@ import Testing
         #expect(several.said?.contains("server: ") == true && several.message.text == "Both")
     }
 
+    /// An agent at work in a folded one changes files while one message is
+    /// written for all: the field follows, and its button takes a press.
+    @Test func theFieldForAllFollowsWhatChangesMeanwhile() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.key("web"), there.key("server"))
+        several.press(server)
+        try await there.computer.until { several.takes(server) && several.isOpen(server) }
+        several.press(server)
+        several.press(web)
+        try await there.computer.until { several.takes(web) }
+        #expect(!several.isOpen(server))
+        several.write(try #require(several.together(push: false)))
+        try await there.computer.until { several.field.map { $0.files == 4 && several.isRead($0) } == true }
+        there.repositories[1].files.append(("new.rs", false))
+        several.look()
+        try await there.computer.until { several.field.map { $0.files == 5 && several.isRead($0) } == true }
+        try await commitAll("Both", there, several)
+        #expect(there.did == ["commit web: Both", "commit server: Both"] && there.repositories[1].files.isEmpty)
+    }
+
+    /// What GitHub knows better of one, as of a branch it has all of, keeps
+    /// no button from being pressed.
+    @Test func anotherCountOfGitHubsKeepsNothingFromBeingCommitted() async throws {
+        let there = try await both { $0.ahead = 2 }
+        defer { there.stop() }
+        let answer = try #require(there.computer.answers["ship"])
+        there.computer.answers["ship"] = { [web = there.repositories[0].id] words in
+            guard let said = answer(words), words[1] == web, !words.contains("--repositories") else {
+                return answer(words)
+            }
+            return said.replacing(#""ahead":2"#, with: #""ahead":0"#)
+        }
+        let several = try await there.open()
+        try await commitAll("Both", there, several)
+        #expect(there.did == ["commit web: Both", "commit server: Both"])
+    }
+
     /// A step goes on also where its page was left, and what came of it is
     /// told once: as its person comes back.
     @Test func whatWasDoneOutOfSightIsToldAsItsPersonComesBack() async throws {

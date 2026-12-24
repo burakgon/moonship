@@ -239,7 +239,7 @@ final class Repositories {
 
     /// Reads all of them anew, as a person asks for it.
     func refresh() async {
-        for one in all where one.id.key == chosen || isOpen(one.id.key) { read(one) }
+        for one in all where isWhole(one.id.key) { read(one) }
         await looked()
         await book(chosen)?.settled()
     }
@@ -248,19 +248,23 @@ final class Repositories {
         host?.projects.ships[one.id.key].map { RepositoryLook($0, of: one.id, before: look) }
     }
 
+    /// It is read whole and stays so: the chosen one, those whose files stand
+    /// open, and those one message is written for.
+    private func isWhole(_ key: Data) -> Bool { key == chosen || isOpen(key) || writing?.contains(key) == true }
+
     private func take(_ told: [Data: RepositoryLook], since begun: Int) {
         self.told = told
         for one in all {
             let key = one.id.key
             guard let look = told[key] else { continue }
             // What stands open says what its files say.
-            let read = reads[key, default: 0] > begun || key == chosen || isOpen(key)
+            let read = reads[key, default: 0] > begun || isWhole(key)
             looks[key] = look.problem.isEmpty && read ? whole(one, look) ?? look : look
         }
         unfold(afresh: false)
         // Where the computer counts otherwise now, they are read again, and
         // the heading follows them.
-        for one in all where one.id.key == chosen || isOpen(one.id.key) {
+        for one in all where isWhole(one.id.key) {
             guard let look = told[one.id.key], let whole = whole(one, look), !look.counts(as: whole) else { continue }
             read(one, github: false)
         }
@@ -296,7 +300,7 @@ final class Repositories {
     private func settle() {
         guard !all.isEmpty else { return }
         if !settled && !looks.isEmpty { choose() }
-        for one in all where isOpen(one.id.key) && host?.projects.ships[one.id.key] == nil { read(one) }
+        for one in all where isWhole(one.id.key) && host?.projects.ships[one.id.key] == nil { read(one) }
         show()
     }
 
@@ -327,7 +331,7 @@ final class Repositories {
             late
             || all.allSatisfy { one in
                 let key = one.id.key
-                guard key == chosen || isOpen(key) else { return true }
+                guard isWhole(key) else { return true }
                 return host.projects.ships[key] != nil || host.projects.troubles[key] != nil
             }
     }
