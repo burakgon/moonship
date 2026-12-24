@@ -1314,7 +1314,9 @@ fn codex_log(ms: &Moonship) -> String {
 }
 
 /// A Codex started with `words`, in a conversation of its own that begins with
-/// `said`: its Terminal and the conversation, which is not `other`.
+/// `said`: its Terminal and the conversation, which is not `other`. It has its
+/// name on the disk, which the stand-in writes there itself a moment after it
+/// is found: ended before that, it wakes without one.
 fn codex_begins(ms: &Moonship, words: &[&str], said: &str, other: &str) -> (String, String) {
     let id = ms.open(&[&["codex"], words].concat());
     let shows = |what: &str| until(what, || { let screen = ms.ok(&["read", &id]); wanted(screen.contains(what), || screen) });
@@ -1326,6 +1328,10 @@ fn codex_begins(ms: &Moonship, words: &[&str], said: &str, other: &str) -> (Stri
     let talk = until("its conversation", || {
         let talk = Wire::new(ms).talk(&id).map_err(|why| format!("{why}\n{}", codex_log(ms)))?;
         wanted(talk.session != other, || format!("{talk:?}")).map(|()| talk)
+    });
+    until("its name", || {
+        let names = std::fs::read_to_string(ms.dir.join("home/.codex/session_index.jsonl")).unwrap_or_default();
+        wanted(names.contains(&talk.session), || names)
     });
     (id, talk.session)
 }

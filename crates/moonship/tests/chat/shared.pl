@@ -781,7 +781,7 @@ $next = uuid();
 shown('Stand-in Codex in a terminal');
 if ($joins && grep { $_ eq 'resume' } @ARGV) { tells({ id => $ARGV[-1] }); shown("resumed $ARGV[-1]") }
 # Codex's own program begins a conversation of its own as it starts, at the server it joined.
-if ($joins && !grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-begin") { print $file getcwd(); close $file }
+if ($joins && !grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-begin.new") { print $file getcwd(); close $file; rename "$home/stand-in-begin.new", "$home/stand-in-begin" }
 status('idle');
 while (1) {
     my $wait = @later ? $later[0][0] - Time::HiRes::time() : 60;
@@ -842,10 +842,10 @@ while (1) {
         unlink "$home/stand-in-name";
         if (my $t = $threads{$id}) { $t->{name} = $t->{called} = $name; note($t, 'thread/name/updated', threadName => $name) }
     }
-    if ($daemon && open my $file, '<', "$home/stand-in-begin") {
+    # Taken away before it is read: the next may come in its place meanwhile.
+    if ($daemon && rename("$home/stand-in-begin", "$home/stand-in-begun") && open my $file, '<', "$home/stand-in-begun") {
         chomp(my ($cwd, $id, $said) = <$file>);
         close $file;
-        unlink "$home/stand-in-begin";
         $next = $id || uuid();
         $there = begun(undef, cwd => $cwd // '');
         note($there, 'thread/started', thread => thread_of($there));
