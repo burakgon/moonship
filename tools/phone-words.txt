@@ -5,6 +5,7 @@ file again.rs
 file agents.rs
 file agents/
 file app/
+file asleep/line.rs
 file begin.rs
 file bridge/
 file browser.rs
@@ -73,6 +74,7 @@ Ready to code?
 Claude Code
 Unsupported control request subtype: %s
 No conversation found
+Ask anything… "
 The user asked you to keep planning and said:
 The user asked you to keep planning.
 The user declined this tool call and said:
@@ -197,6 +199,9 @@ Commits of the branch, newest first:
 The repository's template:
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
+%s in Terminal %s is asleep: moonship wake %s.
+Name agents by their Terminals: 7,9.
+Use sleep ID,ID, sleep quiet or wake ID,ID.
 A request needs a key: 1 to 96 letters, digits, dots, dashes or underscores.
 Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back.
 Take it back in a window or on a phone.
@@ -347,6 +352,21 @@ A file needs its size.
 A part was not base64.
 
 # The window’s, the command line’s or a log’s alone.
+The Core answered oddly.
+It took longer than %s seconds.
+It is working.
+It asks you something.
+It is stopped with Ctrl-Z.
+It goes on by itself later.
+It has a Helper.
+It is waking.
+What you typed in “%s” and did not send is lost.
+A command it started is still running, and ends.
+%s commands it started are still running, and end.
+Its loop ends.
+Type /loop again once it is awake.
+It comes back without “%s”, which it was started with.
+Moonship cannot see whether something is typed there and not sent.
 %s chat %s at %s: the times of %s stayed in the past for %s idle turns
 Only One That Ran Out
 Every Weekly Limit
