@@ -617,6 +617,37 @@ private final class WhatRanMarker {}
         try await talk.until { talk.shows("ran-others") }
     }
 
+    /// A run that goes on, of which the phone holds nothing, as at the
+    /// beginning of a long turn: what it has printed by now is shown, and is
+    /// not taken for all of it, neither while the phone is told how it goes on
+    /// nor once it has ended.
+    @Test(arguments: [false, true]) func whatARunPrintedSoFarIsNotAllOfIt(goesOn: Bool) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        func answers(_ state: String, _ out: String) {
+            talk.answers["item"] =
+                #""item":{"id":"s1","kind":"step","verb":"run","what":"npm test","state":"\#(state)","out":"\#(out)"}"#
+        }
+        let without = items(
+            #""line":"running","about":"tests","runs":[{"step":"s1","kind":"tests","what":"npm test","how":"running"}]"#
+        ).filter { $0["id"] as? String != "s1" }
+        answers("doing", "so far")
+        talk.begin(with: without)
+        try await talk.appear()
+        try await talk.press("chat-ran")
+        try await talk.press("ran-run")
+        try await talk.until { talk.reads("so far") }
+        if goesOn {
+            talk.begin(with: without + [step("s1", ["what": "npm test", "state": "doing", "out": "so far and on"])])
+            try await talk.until { talk.reads("so far and on") }
+        }
+        #expect(talk.asked("item").count == 1)
+        answers("done", "where it began\\nthe end of it")
+        talk.begin(with: items(stale))
+        try await talk.until { talk.reads("where it began") && talk.reads("the end of it") }
+        #expect(talk.asked("item").count == 2 && !talk.reads("so far"))
+    }
+
     /// What a run printed, of so many lines.
     private func lines(_ count: Int) -> String {
         (1...count).map { "\($0) " + String(repeating: "the queue holds what waits ", count: 3) }

@@ -199,23 +199,28 @@ struct ChatRanOutput: View {
     /// As its turn tells it now: one that went on may have ended since.
     private var run: ChatRan.Run { feed.ran(in: turn)?.runs.first { $0.id == opened.id } ?? opened }
     private var held: ChatItem? { feed.items.first { $0.id == opened.step } }
-    /// Of one that goes on, what the phone holds, which grows.
-    private var step: ChatItem? { held?.state == "doing" ? held : whole ?? held }
+    /// All of it, once it was fetched. Of a run that still went on it is only
+    /// what that had printed: the phone's own part, which grows, goes before it.
+    private var fetched: ChatItem? {
+        guard let held else { return whole }
+        return held.state == "doing" || whole?.state == "doing" ? nil : whole
+    }
     /// There is more of it on the computer than here.
-    private var misses: Bool { whole == nil && held?.state != "doing" && (held.map { Self.cut($0) > 0 } ?? true) }
+    private var misses: Bool { fetched == nil && held?.state != "doing" && (held.map { Self.cut($0) > 0 } ?? true) }
 
     /// How many bytes are missing at the beginning of an output.
     private static func cut(_ step: ChatItem) -> Int { step["cut"]?.int ?? 0 }
 
     var body: some View {
         let run = run
-        let step = step
+        let fetched = fetched
+        let step = fetched ?? held
         let command = step?.copied ?? run.what
         // What the phone holds is little, and all of it is laid out: so this
         // opens at its end, where it is told how it ended. The rest may be as
         // long as a file: each part is laid out as it comes into sight.
         let here = Self.parts(held?["out"]?.string ?? "")
-        let parts = step?.state == "doing" || whole == nil ? here : all
+        let parts = fetched == nil ? here : all
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
@@ -236,7 +241,7 @@ struct ChatRanOutput: View {
                 LazyVStack(spacing: 0) { ForEach(parts.dropLast(here.count), content: printed) }
                 VStack(spacing: 0) { ForEach(parts.suffix(here.count), content: printed) }
                     .padding(.bottom, Measure.margin)
-                    .background { KeepsLines(over: whole != nil) }
+                    .background { KeepsLines(over: fetched != nil) }
             }
             .padding(.horizontal, Measure.margin)
         }
