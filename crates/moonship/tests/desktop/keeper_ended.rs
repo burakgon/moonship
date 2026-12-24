@@ -134,6 +134,18 @@ fn a_keeper_that_is_shut_down_under_a_window_is_begun_again_at_a_press_and_not_b
     std::thread::sleep(Duration::from_secs(4));
     assert!(keeper(&host).is_none());
     assert!(app.scene().contains("\nbutton begin "));
+    // In a narrow window its words go on to a second line, whole, with the
+    // button beside them.
+    let word = |scene: &str| -> Option<Vec<i32>> {
+        let line = scene.lines().find_map(|line| line.strip_prefix("link "))?;
+        Some(line.split(' ').take(4).map(|n| n.parse().unwrap()).collect())
+    };
+    let one = word(&app.scene()).unwrap();
+    app.ask("resize 620 700");
+    let two = watch(&mut app, "the word on two lines", |scene| word(scene).is_some_and(|now| now[3] > one[3]));
+    let (card, button) = (word(two.last().unwrap()).unwrap(), app.place_of("button begin"));
+    assert!(card[2] < one[2] && card[3] < 2 * one[3], "{one:?} {card:?}");
+    assert!(button[1] >= card[1] && button[1] + button[3] <= card[1] + card[3] && button[0] + button[2] <= card[0] + card[2], "{card:?} {button:?}");
     app.click("button begin");
     watch(&mut app, "the tab that was open", |scene| scene.contains("\npane 1 ") && !scene.contains("\nlink ") && names(scene) == ["Server"]);
     // They know what they did.

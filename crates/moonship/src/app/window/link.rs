@@ -6,12 +6,17 @@ use crate::app::{
     icons::Icon,
     look,
     renderer::Align,
+    tasks_page::lines_of,
 };
 
 /// A break shorter than this is over before it could be read.
 const SAY_AFTER: Duration = Duration::from_millis(700);
 /// How much of a screen that is out of date gives way to the window.
 const FADE: u8 = 0x8c;
+/// What each line of the word after its first adds, in points, and the most
+/// it has.
+const LINE: f64 = 18.;
+const LINES: usize = 4;
 
 struct Word {
     card: Rect,
@@ -19,6 +24,7 @@ struct Word {
     button: Option<Rect>,
     label: &'static str,
     says: String,
+    lines: Vec<String>,
 }
 
 impl Viewer {
@@ -55,10 +61,12 @@ impl Viewer {
         let button = if away { look::button_wide(label, false, self.glyphs.scale).max(px(75.)) + px(5.) } else { 0 };
         let wide = (Style::Tab.wide(&says) * self.glyphs.scale).ceil() as i32 + px(48.) + button;
         let width = wide.min(main.width - px(24.)).max(0);
-        let height = px(38.);
+        // In a narrow window the words go on to the next line, as a toast's do.
+        let lines = lines_of(&says, Style::Tab, width - px(48.) - button, LINES, self.glyphs.scale);
+        let height = px(38.) + px(LINE) * (lines.len().max(1) as i32 - 1);
         let card = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
-        let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + px(5.), width: button - px(5.), height: height - px(10.) });
-        Some(Word { card, button, label, says })
+        let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + (height - px(28.)) / 2, width: button - px(5.), height: px(28.) });
+        Some(Word { card, button, label, says, lines })
     }
 
     /// Whether a press was for the word.
@@ -89,7 +97,7 @@ impl Viewer {
         let Some(word) = self.link_word() else { return };
         card::small(word.card, 11., scale, &self.theme, marks);
         let mut p = Paint { marks, scale };
-        let area = word.card;
+        let area = Rect { height: p.px(38.), ..word.card };
         let (icon, ink) = match word.button {
             Some(_) => (Icon::Computers, c.secondary),
             None => (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent()),
@@ -97,7 +105,9 @@ impl Viewer {
         p.sized(Rect { x: area.x + p.px(13.), width: p.px(15.), ..area }, icon, 15., ink);
         let x = area.x + p.px(36.);
         let end = word.button.map_or(area.x + area.width - p.px(12.), |button| button.x - p.px(8.));
-        p.text(Rect { x, width: end - x, ..area }, &word.says, Style::Tab, Align::Start, c.label);
+        for (n, line) in word.lines.iter().enumerate() {
+            p.text(Rect { x, y: area.y + p.px(LINE) * n as i32, width: end - x, ..area }, line, Style::Tab, Align::Start, c.label);
+        }
         if let Some(button) = word.button {
             p.fill(button, 7., card::tint(c.label, 255));
             p.text(button, word.label, Style::Heading, Align::Center, self.theme.background);
