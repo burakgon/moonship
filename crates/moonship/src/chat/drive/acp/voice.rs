@@ -87,6 +87,10 @@ impl Voice {
         if let Some(kind) = update.str("kind") {
             step.set("tool", kind);
         }
+        if let Some((tool, _)) = dialect::servers_tool(agent, update) {
+            step.set("what", tool);
+            step.set("tool", "server");
+        }
         let kind = step.str("tool").unwrap_or_default().to_owned();
         let (verb, doing, done) = match kind.as_str() {
             "read" => ("read", "Reading", "Read"),
@@ -95,6 +99,7 @@ impl Voice {
             "execute" => ("run", "Running", "Ran"),
             "fetch" => ("fetch", "Fetching", "Fetched"),
             "think" => ("tool", "Thinking", "Thought"),
+            "server" => ("tool", "Calling", "Called"),
             _ => ("tool", "Using", "Used"),
         };
         step.set("verb", verb);

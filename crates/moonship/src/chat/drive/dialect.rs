@@ -158,6 +158,14 @@ pub fn command(agent: &str, update: &J) -> Option<Option<String>> {
     }
 }
 
+/// The tool of a server that `call` goes to, as `server · tool`, and what it
+/// is given. Antigravity tells of such a call as of a command.
+pub fn servers_tool(agent: &str, call: &J) -> Option<(String, J)> {
+    let input = call.get("rawInput").filter(|_| agent == "agy" && call.str("name") == Some("call_mcp_tool"))?;
+    let tool = format!("{} · {}", input.str("ServerName")?, input.str("ToolName")?);
+    Some((tool, input.get("Arguments").cloned().unwrap_or_default()))
+}
+
 /// Whether a refusal means the agent is not signed in. ACP's own code is
 /// -32000; Gemini fails with the model API's 401 (gemini-dialect.ts);
 /// Auggie says Pi's "No API key found for" (omp-dialect.ts

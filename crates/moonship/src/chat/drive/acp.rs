@@ -773,13 +773,16 @@ impl Acp {
             return;
         }
         let input = call.get("rawInput").cloned().unwrap_or_default();
+        let tool = dialect::servers_tool(self.who.name(), &call);
         // The command itself: ACP names it in rawInput, agy as its title.
         let whole = command_of(&input).map(str::to_owned);
         // agy names a command only in the title of the call, which it may
         // shorten: the card says that it is all there is.
-        let titled = (call.str("kind") == Some("execute")).then(|| call.str("title").map(str::to_owned)).flatten();
+        let runs = call.str("kind") == Some("execute") && tool.is_none();
+        let titled = runs.then(|| call.str("title").map(str::to_owned)).flatten();
         let command = whole.clone().or(titled);
         let title = match (&command, call.str("kind")) {
+            _ if tool.is_some() => "Use this tool?".to_owned(),
             (Some(_), _) => "Run this command?".to_owned(),
             (_, Some("edit")) => "Make this edit?".to_owned(),
             _ => format!("Allow {}?", call.str("title").unwrap_or("this")),
@@ -794,11 +797,15 @@ impl Acp {
                 item.set("code", command);
             }
             None => {
-                if let Some(what) = call.str("title") {
+                let (what, input) = match &tool {
+                    Some((tool, input)) => (Some(tool.as_str()), input),
+                    None => (call.str("title"), &input),
+                };
+                if let Some(what) = what {
                     item.set("what", what);
                 }
                 // What it is given, whole: the change, else its input.
-                match (&diff, &input) {
+                match (&diff, input) {
                     (Some(diff), _) => {
                         item.set("code", diff.as_str());
                         item.set("diff", diff.as_str());
@@ -808,7 +815,7 @@ impl Acp {
                 }
             }
         }
-        if item.get("code").is_none() || (whole.is_none() && call.str("kind") == Some("execute")) {
+        if tool.is_none() && (item.get("code").is_none() || (whole.is_none() && runs)) {
             item.set("partial", super::PARTIAL);
         }
         if let Some(why) = input.str("toolSummary").or_else(|| input.str("description")) {
@@ -1216,6 +1223,27 @@ mod tests {
         assert!(tame(told(r#"{"sessionUpdate":"tool_call","toolCallId":"c4","kind":"other","title":"todowrite","rawInput":{"todos":[{"content":"Look"}]}}"#)));
         assert!(tame(told(r#"{"sessionUpdate":"tool_call_update","toolCallId":"c4","status":"completed","title":"1 todos"}"#)));
         assert!(!tame(told(r#"{"sessionUpdate":"tool_call","toolCallId":"c5","kind":"other","title":"task","rawInput":{"prompt":"todos"}}"#)));
+    }
+
+    /// Antigravity tells of the tool of a server as of a command that is
+    /// called “MCP Tool …”: whose it is, and what it is given, says its input
+    /// alone.
+    #[test]
+    fn the_tool_of_a_server_is_named_with_it_and_is_no_command() {
+        let mut a = acp("agy");
+        let call = r#""toolCallId":"c1","name":"call_mcp_tool","kind":"execute","title":"MCP Tool create_issue","rawInput":{"Arguments":{"title":"Late"},"ServerName":"linear","ToolName":"create_issue"}"#;
+        a.line(&format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"update":{{"sessionUpdate":"tool_call","status":"in_progress",{call}}}}}}}"#));
+        a.line(&format!(r#"{{"jsonrpc":"2.0","id":"1","method":"session/request_permission","params":{{"toolCall":{{{call}}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}}]}}}}"#));
+        let told: Vec<J> = a.events().into_iter().filter_map(|e| if let Event::Set(item) = e { Some(item) } else { None }).collect();
+        let [step, card] = told.as_slice() else { panic!("{told:?}") };
+        assert_eq!((step.str("verb"), step.str("title"), step.str("what")), (Some("tool"), Some("Calling"), Some("linear · create_issue")));
+        assert!(step.get(crate::chat::ran::HERE).is_none(), "{}", step.text());
+        assert_eq!((card.str("title"), card.str("what")), (Some("Use this tool?"), Some("linear · create_issue")));
+        assert_eq!((card.str("code").and_then(J::parse), card.get("partial")), (Some(J::obj().with("title", "Late")), None));
+        // A command of its own is one still.
+        a.line(r#"{"jsonrpc":"2.0","id":"2","method":"session/request_permission","params":{"toolCall":{"toolCallId":"c2","name":"run_command","kind":"execute","title":"make"},"options":[]}}"#);
+        let card = a.events().into_iter().find_map(|e| if let Event::Set(item) = e { Some(item) } else { None }).unwrap();
+        assert_eq!((card.str("title"), card.str("code"), card.str("partial")), (Some("Run this command?"), Some("make"), Some(super::super::PARTIAL)));
     }
 
     #[test]
