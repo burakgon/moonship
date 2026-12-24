@@ -6405,6 +6405,8 @@ final class Flows: XCTestCase {
         let last = said("test result: ok. 418 passed")
         XCTAssertTrue(last.waitForExistence(timeout: 5), app.debugDescription)
         capture("What a run printed")
+        // How it ended is in sight, also after folds, which make the sheet anew.
+        XCTAssertLessThanOrEqual(last.frame.maxY, app.windows.firstMatch.frame.maxY, app.debugDescription)
         // However slow the finger, it takes the text along, and no further.
         let end = last.frame.minY
         let finger = presentedContent().coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))

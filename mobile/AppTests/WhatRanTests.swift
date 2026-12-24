@@ -686,8 +686,9 @@ private final class WhatRanMarker {}
         return try #require(talk.scroll(over: words))
     }
     /// The page of an output with so many lines on the phone, of so many on the
-    /// computer: the rest is asked for and not here yet.
-    private func output(_ talk: ScriptedChat, here: Int, all: Int) async throws -> UIScrollView {
+    /// computer: the rest is asked for and not here yet. Pressed, or `open` as
+    /// its sheet is made, as after a Duo was folded.
+    private func output(_ talk: ScriptedChat, here: Int, all: Int, open: Bool = false) async throws -> UIScrollView {
         var said = items(stale)
         said[2]["out"] = lines(all)
         said[2]["cut"] = nil
@@ -697,8 +698,13 @@ private final class WhatRanMarker {}
         if here < all { (said[2]["out"], said[2]["cut"]) = (lines(here), 2_000) }
         talk.begin(with: said)
         try await talk.appear()
-        try await talk.press("chat-ran")
-        try await talk.press("ran-run")
+        if open {
+            talk.feed.openRan(of: turn(stale))
+            talk.feed.ranPath = [try #require(talk.feed.ran(in: "t")?.runs.first)]
+        } else {
+            try await talk.press("chat-ran")
+            try await talk.press("ran-run")
+        }
         let page = try await atRest(talk, over: "the end of it")
         #expect(talk.asked("item").count == (here < all ? 1 : 0) && short(page) < 1)
         return page
@@ -723,6 +729,14 @@ private final class WhatRanMarker {}
         }
         try await tapTheStatusBar(talk, over: page)
         #expect(stands(atTheTop: page))
+    }
+
+    /// A sheet that is made with it open has no bar yet as it lays it out.
+    @Test func anOutputThatIsOpenFromTheStartStandsAtItsEnd() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let page = try await output(talk, here: 60, all: 60, open: true)
+        #expect(abs(short(page)) < 1)
     }
 
     /// The rest comes over what is read: whoever went up before it was there

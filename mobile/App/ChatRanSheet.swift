@@ -336,10 +336,12 @@ struct ChatRanOutput: View {
 }
 
 /// Behind the last lines of an output: where its end is in sight it stays
-/// there as the page becomes longer, and once the rest has come over these
-/// lines they stay where they are read. Whoever is further up is left there.
-/// The scroll view itself is asked, which knows each change of its height: a
-/// lazy stack guesses it again and again, and SwiftUI tells only some of that.
+/// there as the page becomes longer or its room another, and once the rest has
+/// come over these lines they stay where they are read. Whoever is further up
+/// is left there. The scroll view itself is asked, which knows each change: a
+/// lazy stack guesses its height again and again, a sheet that is made with
+/// this page open lays it out before there is a bar over it, and SwiftUI tells
+/// only some of that.
 private struct KeepsLines: UIViewRepresentable {
     /// What changes now is over these lines, and no more comes after them.
     let over: Bool
@@ -348,29 +350,40 @@ private struct KeepsLines: UIViewRepresentable {
 
     final class Keeper: UIView {
         var over = false
-        private var heights: NSKeyValueObservation?
+        private var looks = [NSKeyValueObservation]()
+        /// At the last look: how tall the page was, what room there was for it,
+        /// and how much of it was under what is in sight.
+        private var stood = (height: CGFloat(0), room: CGFloat(0), under: CGFloat(0))
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             isUserInteractionEnabled = false
             var above = superview
             while let view = above, !(view is UIScrollView) { above = view.superview }
-            heights = (above as? UIScrollView)?.observe(\.contentSize, options: [.old, .new]) {
-                [weak self] page, change in
-                guard let before = change.oldValue?.height, let now = change.newValue?.height, before != now
-                else { return }
-                MainActor.assumeIsolated { self?.keep(page, from: before, to: now) }
+            guard let page = above as? UIScrollView else {
+                looks = []
+                return
             }
+            looks = [
+                page.observe(\.contentSize) { [weak self] page, _ in
+                    MainActor.assumeIsolated { self?.look(at: page) }
+                },
+                page.observe(\.contentOffset) { [weak self] page, _ in
+                    MainActor.assumeIsolated { self?.look(at: page) }
+                },
+            ]
         }
 
-        private func keep(_ page: UIScrollView, from before: CGFloat, to now: CGFloat) {
+        private func look(at page: UIScrollView) {
             let insets = page.adjustedContentInset
-            let room = page.bounds.height - insets.bottom
-            let top = page.contentOffset.y + insets.top
-            // How much of it is under what is in sight.
-            let under = max(0, before - page.contentOffset.y - room)
-            guard under < 1 || over && before - top <= bounds.height else { return }
-            page.contentOffset.y = max(-insets.top, now - room - under)
+            let height = page.contentSize.height
+            let room = page.bounds.height - insets.top - insets.bottom
+            let before = stood
+            stood = (height, room, max(0, height - room - insets.top - page.contentOffset.y))
+            guard height != before.height || room != before.room,
+                before.under < 1 || over && height != before.height && before.under + before.room <= bounds.height
+            else { return }
+            page.contentOffset.y = max(-insets.top, height - room - insets.top - before.under)
         }
     }
 }
