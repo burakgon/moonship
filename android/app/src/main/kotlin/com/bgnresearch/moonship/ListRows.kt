@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.ListMark
+import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.Sidebar
@@ -329,6 +330,8 @@ internal fun listRows(
     /** The title of the profile each Terminal was started through, where the Sidebar names one (0.25). */
     titles: Map<Int, String> = emptyMap(),
     groups: List<ProjectGroup> = emptyList(),
+    /** What the list has no row of, as it was archived: no folded heading counts it. */
+    gone: (ListRow) -> Boolean = { false },
     holds: (WorkspaceInfo) -> Boolean = { false },
 ): List<Row> {
     val order = sidebar.ordered.withIndex().associate { (at, id) -> id to at }
@@ -355,9 +358,9 @@ internal fun listRows(
         // Over the first of a group's projects stands its heading. What is typed finds projects, and says no groups.
         val group = block.stand.under?.takeIf { query.isEmpty() && headed.add(it.id) }
         if (group != null) blocks.filter { it.stand.under?.id == group.id && !it.stand.archived }.let { all ->
-            rows += GroupRow("g/" + group.id, group, all.mapTo(HashSet()) { it.root }, if (group.id in folded) sum(all) else null)
+            rows += GroupRow("g/" + group.id, group, all.mapTo(HashSet()) { it.root }, if (group.id in folded) sum(all, gone) else null)
         }
-        block(block, block.root in folded, query, rows) { it.found(query) || holds(it) }
+        block(block, block.root in folded, query, rows, gone) { it.found(query) || holds(it) }
     }
     // Those on their way to a project not in the list yet: under a heading of their own.
     val away = starts.filter { started -> entries.none { it.workspace.root == started.order.source.root } }
@@ -438,7 +441,7 @@ private data class Block(val entries: List<Entry>, val starts: List<Starting>) {
 }
 
 /** A project's heading and what stands under it. */
-private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<Row>, found: (WorkspaceInfo) -> Boolean) {
+private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<Row>, gone: (ListRow) -> Boolean, found: (WorkspaceInfo) -> Boolean) {
     val (entries, starts) = of
     // Two names under one project that begin alike are cut where they differ.
     val all = entries.flatMap { it.agents }
@@ -458,7 +461,7 @@ private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<R
     fun heading(sum: Sum? = null) = ProjectRow("p/$root", first, folds, sum, if (sum == null) emptyList() else under, entries.any { it.workspace.id.isNotEmpty() })
     if (query.isEmpty()) {
         val away = folded && folds
-        rows += heading(if (away) sum(listOf(of)) else null)
+        rows += heading(if (away) sum(listOf(of), gone) else null)
         if (!away) rows += under
         return
     }
@@ -517,8 +520,9 @@ private fun rowsOf(entry: Entry): List<Row> {
     return rows + helpers { it.under == null }
 }
 
-/** All that goes on in these projects, told as one: asleep only where every agent in them is. */
-private fun sum(blocks: List<Block>): Sum {
+/** All that goes on in these projects, told as one: asleep only where every agent in them is. What is [gone] is not among it. */
+private fun sum(blocks: List<Block>, gone: (ListRow) -> Boolean): Sum {
+    var agents = 0
     var told = false
     var signal = Signal.Asleep
     var wants: Leads? = null
@@ -532,14 +536,20 @@ private fun sum(blocks: List<Block>): Sum {
     }
     for (block in blocks) {
         for (entry in block.entries) {
-            for (agent in entry.agents) tell(agent.signal, Leads.Tab(agent.terminal), agent.name)
-            for (helper in entry.helpers) tell(helper.signal, Leads.Tab(helper.terminal), helper.name)
+            // A workspace goes as one row; in the project's own folder each agent does, with its Helpers.
+            if (!entry.own && gone(ListRow(workspace = entry.workspace.id))) continue
+            fun left(terminal: Int?) = entry.own && terminal != null && gone(ListRow(terminal = terminal))
+            for (agent in entry.agents) if (!left(agent.terminal)) {
+                agents++
+                tell(agent.signal, Leads.Tab(agent.terminal), agent.name)
+            }
+            for (helper in entry.helpers) if (!left(helper.under)) tell(helper.signal, Leads.Tab(helper.terminal), helper.name)
             // A shell at rest beside them says nothing.
             if (entry.agents.isEmpty() && entry.signal > Signal.None) tell(entry.signal, entry.speaker?.let(Leads::Tab), entry.name)
         }
         for (start in block.starts) tell(if (start.failure != null) Signal.Failed else Signal.Working, Leads.Work(start), start.name)
     }
-    return Sum(blocks.sumOf { block -> block.entries.sumOf { it.agents.size } }, if (told) signal else Signal.None, wants, name)
+    return Sum(agents, if (told) signal else Signal.None, wants, name)
 }
 
 /** How much two names have in common from the start. */

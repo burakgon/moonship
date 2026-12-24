@@ -1,8 +1,10 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.ListRow
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.PlanStop
+import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.Sidebar
 import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -86,6 +88,22 @@ class ListRowsTest {
         assertEquals(Signal.Done to Leads.Tab(6), second.sum?.signal to second.sum?.wants)
         val working = listRows(listOf(orbit), plain, tabs, setOf("/code/orbit")).single() as ProjectRow
         assertNull(working.sum?.wants)
+    }
+
+    /** It said that one waits under it, and opened it showed nobody who does. */
+    @Test fun aFoldedHeadingCountsNobodyWhoWasArchived() {
+        val group = ProjectGroup("g1", "Work", null, listOf("/code/orbit"))
+        fun told(vararg gone: ListRow): List<Any?> {
+            val rows = listRows(listOf(orbit, flaky), plain, tabs, setOf("/code/orbit", "g1"), groups = listOf(group), gone = { it in gone })
+            val sums = listOf((rows[0] as GroupRow).sum!!, (rows[1] as ProjectRow).sum!!).map { listOf(it.agents, it.signal, it.wants) }
+            assertEquals(sums[0], sums[1])
+            return sums[0]
+        }
+        assertEquals(listOf(4, Signal.Waiting, Leads.Tab(4)), told())
+        assertEquals(listOf(2, Signal.Working, null), told(ListRow(workspace = "w2")))
+        // An agent in the project's own folder is a row of its own.
+        assertEquals(listOf(1, Signal.None, null), told(ListRow(workspace = "w2"), ListRow(terminal = 1)))
+        assertEquals(listOf(0, Signal.None, null), told(ListRow(workspace = "w2"), ListRow(terminal = 1), ListRow(terminal = 3)))
     }
 
     @Test fun newWorkThatDidNotStartIsWhatAFoldedProjectLeadsToAndOneOnItsWayIsNot() {

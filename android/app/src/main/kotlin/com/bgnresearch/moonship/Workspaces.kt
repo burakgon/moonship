@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.FOOT_FADE
@@ -125,7 +126,7 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
         val rows = when {
             host.id in reading -> emptyList()
             query.isNotEmpty() -> host.rows(fleet, say, if (named) "" else query, emptySet()).marked(marks, now)
-            host.profile.isBridge -> putAway(host.rows(fleet, say, "", host.folded), marks, now, filter, filters && prefs.hideDone, filters && prefs.hideEmpty,
+            host.profile.isBridge -> putAway(host.rows(fleet, say, "", host.folded, archived = filter == "archived"), marks, now, filter, filters && prefs.hideDone, filters && prefs.hideEmpty,
                 { host.board.open[it] == true }, dayBegan(clock))
             filter == "all" -> host.rows(fleet, say, "", emptySet())
             else -> emptyList()
@@ -448,14 +449,16 @@ internal fun isReading(host: Computer): Boolean {
     return host.interactive && host.projects.failure == null && (!listed || !told && !board.whole)
 }
 
-/** The rows of this computer: what goes on in its projects; or its shells, where it is reached without Moonship. */
-internal fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, folded: Set<String>): List<Row> {
+/** The rows of this computer: what goes on in its projects; or its shells, where it is reached without Moonship. A folded heading counts what was archived
+ * only where the list shows that: [archived]. */
+internal fun Computer.rows(fleet: Fleet, say: (String) -> String, query: String, folded: Set<String>, archived: Boolean = false): List<Row> {
     val tabs = tabs(say)
     if (!profile.isBridge) return shellRows(sidebar, tabs, query)
     val listing = projects.listing
     val last = buildMap { for (ws in listing.workspaces) projects.destination(ws)?.let { put(ws.id, it.id) } }
     return listRows(listing.workspaces, sidebar, tabs, folded, query, selected, last, starts(fleet, listing),
-        titles = profileTitles(sidebar.profiles, listing.profiles), groups = listing.groups) { ws ->
+        titles = profileTitles(sidebar.profiles, listing.profiles), groups = listing.groups,
+        gone = { !archived && board.marks?.put(it, 0) == ListMark.Put.Archived }) { ws ->
         ws.terminals.any { id -> sessions[id]?.documents?.any { it.path.contains(query, true) } == true }
     }
 }
