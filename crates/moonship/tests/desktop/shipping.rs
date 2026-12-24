@@ -277,6 +277,25 @@ fn a_press_opens_the_diff_of_a_file_or_a_commit_and_marks_its_row() {
     until(|| ship.host.ok(&["read", "1"]).contains("still-here"));
 }
 
+/// Where no agent can write the message it is the person's to write: the
+/// button says so, instead of doing nothing, and what is written goes.
+#[test]
+fn a_commit_without_a_message_asks_for_one_where_no_agent_can_write_it() {
+    let mut ship = Ship::with(|host, folder| {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        git_in(folder, &host.0, &["add", "."]);
+    });
+    see(&mut ship.app, " Commit 1 File\n");
+    ship.app.click("ship next");
+    see(&mut ship.app, " Write a commit message first.\n");
+    let last = |ship: &Ship| git_in(&ship.folder, &ship.host.0, &["log", "-1", "--format=%s"]);
+    assert_eq!(last(&ship), "Start");
+    ship.app.click("ship message");
+    ship.app.ask("commit Say it twice");
+    ship.app.click("ship next");
+    until(|| last(&ship) == "Say it twice");
+}
+
 #[test]
 fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
     let mut ship = Ship::with(|_, folder| {

@@ -40,7 +40,8 @@ impl Viewer {
     }
 
     /// The button was pressed: the agent writes the message of the files
-    /// chosen, or stops writing it.
+    /// chosen, or stops writing it. Where none can, the message is the
+    /// person's to write, and is asked for.
     pub(super) fn write_commit(&mut self, view: View) {
         if let Some(writing) = self.commit_writing.take() {
             writing.stop();
@@ -48,10 +49,13 @@ impl Viewer {
             return;
         }
         let Some((connection, id, files)) = self.shipping.to_write() else { return };
-        let Some(writer) = self.writer_of(&connection, &id) else { return };
-        match Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files, self.settings.git.told()) {
-            Some(writing) => self.commit_writing = Some(writing),
-            None => self.shipping.written(&connection, &id, Err("This computer has no room for another task right now.".into())),
+        let started = match self.writer_of(&connection, &id) {
+            Some(writer) => Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files, self.settings.git.told()).ok_or("This computer has no room for another task right now."),
+            None => Err("Write a commit message first."),
+        };
+        match started {
+            Ok(writing) => self.commit_writing = Some(writing),
+            Err(reason) => self.shipping.written(&connection, &id, Err(reason.into())),
         }
         view.request_frame();
     }
