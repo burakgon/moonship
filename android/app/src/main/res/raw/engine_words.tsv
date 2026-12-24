@@ -180,6 +180,7 @@ Setting up: %s	Kuruluyor: %s
 Setup failed	Kurulum başarısız oldu
 Setup ended with %s.	Kurulum %s koduyla bitti.
 Setup was stopped.	Kurulum durduruldu.
+The agent has not started yet: the setup comes first.	Ajan henüz başlamadı: önce kurulum bitmeli.
 Moonship could not run the setup: %s	Moonship kurulumu çalıştıramadı: %s
 Start Anyway	Yine de Başlat
 Run Again	Yeniden Çalıştır

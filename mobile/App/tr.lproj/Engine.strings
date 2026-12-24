@@ -181,6 +181,7 @@
 "Setup failed" = "Kurulum başarısız oldu";
 "Setup ended with %@." = "Kurulum %@ koduyla bitti.";
 "Setup was stopped." = "Kurulum durduruldu.";
+"The agent has not started yet: the setup comes first." = "Ajan henüz başlamadı: önce kurulum bitmeli.";
 "Moonship could not run the setup: %@" = "Moonship kurulumu çalıştıramadı: %@";
 "Start Anyway" = "Yine de Başlat";
 "Run Again" = "Yeniden Çalıştır";
