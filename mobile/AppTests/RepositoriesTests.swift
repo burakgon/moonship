@@ -46,6 +46,7 @@ import Testing
         let look = try #require(several.looks[beside.key("server")])
         let waits = try #require(RepositoryWords.waiting(look))
         #expect(either("1 commit to push", "Gönderilecek 1 commit").contains(waits.words) && !waits.held)
+        #expect(waits.ink == Ink.secondary)
         #expect(several.haveRequest && several.pull?.number == 12)
 
         // In a folder without Git, and in a repository that holds another.
@@ -56,6 +57,13 @@ import Testing
         let paused = try #require(several.looks[folder.key("api")])
         let held = try #require(RepositoryWords.waiting(paused))
         #expect(either("2 conflicts", "2 çakışma").contains(held.words) && held.held)
+        // Red as the files in conflict are; amber once they are settled and
+        // only Git waits.
+        #expect(held.ink == Ink.failedText)
+        let merging = RepositoryLook(branch: paused.branch, files: 2, paused: "merge")
+        let settled = try #require(RepositoryWords.waiting(merging))
+        #expect(either("Merging", "Birleştiriliyor").contains(settled.words) && settled.held)
+        #expect(settled.ink == Ink.waitingText)
         let inside = try await ToldRepositories("inside a repository", row: 0)
         defer { inside.stop() }
         several = try await inside.open()

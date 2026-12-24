@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectRepository
@@ -657,11 +658,14 @@ internal object RepositoryWords {
     }
 
     /** What one waits for, and whether that holds a commit up. */
-    data class Waiting(val words: Say, val held: Boolean)
+    data class Waiting(val words: Say, val held: Boolean, val conflict: Boolean = false) {
+        /** Red for a conflict, as the files in it are, and amber for what else holds a commit up. */
+        fun tint(ink: Ink): Color = if (conflict) ink.danger else if (held) ink.warning else ink.muted
+    }
 
     /** A conflict before all else, then an operation Git paused, its own programs, and last what is to be pushed. */
     fun waiting(look: RepositoryLook): Waiting? = when {
-        look.conflicts > 0 -> Waiting(Say.some(R.plurals.repository_conflicts, look.conflicts), true)
+        look.conflicts > 0 -> Waiting(Say.some(R.plurals.repository_conflicts, look.conflicts), true, conflict = true)
         look.paused.isNotEmpty() -> Waiting(Say.of(when (look.paused) {
             "rebase" -> R.string.changes_rebasing_bare
             "cherry-pick" -> R.string.changes_picking_bare

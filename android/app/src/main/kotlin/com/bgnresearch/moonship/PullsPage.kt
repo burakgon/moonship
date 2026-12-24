@@ -74,7 +74,7 @@ private fun PullRow(fleet: Fleet, one: WatchedPull, named: Boolean) {
     val (words, tone) = when {
         state == "merged" -> t(R.string.pull_merged) to ink.quiet
         state == "closed" -> t(R.string.pull_closed) to ink.quiet
-        pull.optBoolean("conflict") -> t(R.string.pull_conflict) to ink.warning
+        pull.optBoolean("conflict") -> t(R.string.pull_conflict) to ink.danger
         pull.optString("checks") == "failing" -> t(R.string.pull_failing) to ink.danger
         pull.optString("review") == "changes" -> t(R.string.pulls_changes_asked) to ink.warning
         pull.optString("checks") == "running" -> t(R.string.pull_running) to ink.muted

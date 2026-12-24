@@ -202,7 +202,7 @@ private class Heading(val name: String, val files: Int, val same: Boolean, val b
     }
 
     @Composable
-    fun Waits(modifier: Modifier = Modifier) = waiting?.let { Words(said(it.words), modifier, if (it.held) ink.warning else ink.muted) }
+    fun Waits(modifier: Modifier = Modifier) = waiting?.let { Words(said(it.words), modifier, it.tint(ink)) }
 
     @Composable
     fun Doing(modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

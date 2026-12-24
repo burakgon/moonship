@@ -273,9 +273,8 @@ struct RepositoryHeading: View {
             .monospacedDigit().foregroundStyle(PullMark.ink(pull)).fixedSize()
     }
 
-    private func waits(_ waiting: (words: String, held: Bool)) -> some View {
-        Text(verbatim: waiting.words).font(.subheadline)
-            .foregroundStyle(waiting.held ? Ink.waitingText : Ink.secondary)
+    private func waits(_ waiting: RepositoryWords.Waiting) -> some View {
+        Text(verbatim: waiting.words).font(.subheadline).foregroundStyle(waiting.ink)
     }
 
     private func working(_ words: String) -> some View {
@@ -291,7 +290,7 @@ struct RepositoryHeading: View {
 
     // MARK: What it says
 
-    private var waiting: (words: String, held: Bool)? { there ? look.flatMap(RepositoryWords.waiting) : nil }
+    private var waiting: RepositoryWords.Waiting? { there ? look.flatMap(RepositoryWords.waiting) : nil }
     private var pull: PullNote? { there ? look?.pull : nil }
 
     /// Why nothing can be done in it, how many files changed, or that none did.

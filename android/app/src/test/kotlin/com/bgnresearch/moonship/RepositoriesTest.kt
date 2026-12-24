@@ -57,6 +57,7 @@ class RepositoriesTest {
             val waits = checkNotNull(RepositoryWords.waiting(checkNotNull(several.looks[id("server")])))
             assertEquals("1 commit to push" to "Gönderilecek 1 commit", says(waits.words))
             assertFalse(waits.held)
+            assertEquals(day.muted, waits.tint(day))
             assertTrue(several.haveRequest)
         }
         // In a folder without Git.
@@ -66,6 +67,10 @@ class RepositoriesTest {
             val held = checkNotNull(RepositoryWords.waiting(checkNotNull(several.looks[id("api")])))
             assertEquals("2 conflicts" to "2 çakışma", says(held.words))
             assertTrue(held.held)
+            // Red as the files in conflict are; amber once they are settled and only Git waits.
+            assertEquals(day.danger, held.tint(day))
+            val settled = checkNotNull(RepositoryWords.waiting(checkNotNull(several.looks[id("api")]).copy(conflicts = 0)))
+            assertEquals(listOf("Merging" to "Birleştiriliyor", true, day.warning), listOf(says(settled.words), settled.held, settled.tint(day)))
         }
         // In a repository that holds another: not the project's own, which has nothing to commit.
         withRepositories("inside a repository", 0) {

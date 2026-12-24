@@ -705,25 +705,49 @@ enum RepositoryWords {
         count == 1 ? String(localized: "1 file") : String(localized: "\(count) files")
     }
 
-    /// What one waits for, and whether that holds a commit up: a conflict
-    /// before all else, then an operation Git paused, its own programs, and
-    /// last what is to be pushed.
-    static func waiting(_ look: RepositoryLook) -> (words: String, held: Bool)? {
+    /// What one waits for.
+    struct Waiting {
+        enum Kind { case conflict, held, push }
+        let words: String
+        let kind: Kind
+
+        /// It holds a commit up.
+        var held: Bool { kind != .push }
+        /// Red for a conflict, as the files in it are, and amber for what else
+        /// holds a commit up.
+        var ink: Color {
+            switch kind {
+            case .conflict: Ink.failedText
+            case .held: Ink.waitingText
+            case .push: Ink.secondary
+            }
+        }
+    }
+
+    /// A conflict before all else, then an operation Git paused, its own
+    /// programs, and last what is to be pushed.
+    static func waiting(_ look: RepositoryLook) -> Waiting? {
         if look.conflicts > 0 {
-            let one = look.conflicts == 1
-            return (one ? String(localized: "1 conflict") : String(localized: "\(look.conflicts) conflicts"), true)
+            let words =
+                look.conflicts == 1
+                ? String(localized: "1 conflict") : String(localized: "\(look.conflicts) conflicts")
+            return Waiting(words: words, kind: .conflict)
         }
         switch look.paused {
         case "": break
-        case "rebase": return (String(localized: "Rebasing"), true)
-        case "cherry-pick": return (String(localized: "Cherry-picking"), true)
-        case "revert": return (String(localized: "Reverting"), true)
-        default: return (String(localized: "Merging"), true)
+        case "rebase": return Waiting(words: String(localized: "Rebasing"), kind: .held)
+        case "cherry-pick": return Waiting(words: String(localized: "Cherry-picking"), kind: .held)
+        case "revert": return Waiting(words: String(localized: "Reverting"), kind: .held)
+        default: return Waiting(words: String(localized: "Merging"), kind: .held)
         }
-        if look.waits, look.files > 0 { return (String(localized: "Waits for your Allow"), true) }
+        if look.waits, look.files > 0 {
+            return Waiting(words: String(localized: "Waits for your Allow"), kind: .held)
+        }
         guard look.ahead > 0 else { return nil }
-        let one = look.ahead == 1
-        return (one ? String(localized: "1 commit to push") : String(localized: "\(look.ahead) commits to push"), false)
+        let words =
+            look.ahead == 1
+            ? String(localized: "1 commit to push") : String(localized: "\(look.ahead) commits to push")
+        return Waiting(words: words, kind: .push)
     }
 
     /// Whether what is under a name is in sight, read aloud.
