@@ -1354,7 +1354,7 @@ impl Claude {
         self.events.push(Event::State(J::obj().with("doing", J::Null).with("phase", J::Null)));
         self.events.push(Event::Ended(how));
         self.called();
-        self.told_after_a_turn();
+        self.servers_are_due();
     }
 
     /// What Claude Code or a person named the conversation, from its record.
@@ -1756,7 +1756,8 @@ impl Driver for Claude {
     }
 
     fn busy(&self) -> bool {
-        self.working || self.background || (self.process.is_some() && !self.ready)
+        // Not while it only waits for servers and nobody waits for it.
+        self.working || self.background || (self.process.is_some() && !self.ready && !self.reads_later())
     }
 
     fn terminal(&mut self) -> Result<std::process::Command, String> {
@@ -1768,12 +1769,7 @@ impl Driver for Claude {
             return Err("Claude Code goes on from there with the next message: send it, then show the Terminal.".into());
         }
         // Only once this agent is proven gone does the other start.
-        if let Some(mut process) = self.process.take() {
-            process.rest();
-            self.stop_behind();
-        }
-        self.ready = false;
-        self.booted = None;
+        self.rest();
         let path = crate::profiles::program(crate::agents::Agent::Claude).ok_or("Claude Code is not installed on this computer.")?;
         let mut command = crate::agents::command(&path);
         let words = profile_words();
@@ -1890,6 +1886,7 @@ impl Driver for Claude {
     }
 
     fn rest(&mut self) -> bool {
+        self.begins_no_more();
         let Some(mut process) = self.process.take() else { return false };
         self.panels_lost();
         process.rest();

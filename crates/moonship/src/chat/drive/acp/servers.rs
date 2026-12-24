@@ -4,8 +4,9 @@
 //! its conversation up.
 //!
 //! Some answer nothing before every server did, a minute long where one never
-//! does. A message waits five seconds for that; then the agent begins again
-//! without them, and the next message tries it once more.
+//! does. A message waits five seconds for that, and once
+//! (`drive::servers`): the agent begins again without them then, and once
+//! more with them in the quiet after a turn.
 //!
 //! Antigravity has them from a list of its own, and begins a turn whether
 //! they are there or not. It writes down what tools a server has, each time
@@ -13,6 +14,7 @@
 
 use super::{Acp, Event};
 use crate::agents::Agent;
+use crate::chat::drive::Driver;
 use crate::chat::drive::process::leaving;
 use crate::chat::drive::servers::{Servers, WAIT};
 use crate::chat::holds::servers::{Given, HELD, REFUSED};
@@ -29,14 +31,18 @@ pub(super) struct Told {
     said: bool,
     /// It would open no conversation with them, and told the chat why.
     refused: bool,
-    /// Its conversation was asked for with them, and it has not answered.
-    opening: bool,
+    /// Since when its conversation is asked for with them, until it answers.
+    opening: Option<Instant>,
     /// Until when a message waits for that.
     until: Option<Instant>,
     /// This time it begins without them.
     without: bool,
     /// Its process was ended, and begins again once that is gone.
     again: bool,
+    /// When it does so to have them once more, if it is quiet then; and
+    /// whether it begins so, with nobody waiting for it.
+    due: Option<Instant>,
+    quietly: bool,
     /// When its process began, and where Antigravity writes down the tools of
     /// those it has not begun yet, waited for until then.
     began: Option<SystemTime>,
@@ -57,9 +63,16 @@ impl Acp {
     /// Another process has none of them yet.
     pub(super) fn begins_without_servers(&mut self) {
         self.told.servers.none_yet();
-        (self.told.opening, self.told.until, self.told.again) = (false, None, false);
+        self.told.quietly = std::mem::take(&mut self.told.again) && self.prompt.is_none();
+        (self.told.opening, self.told.until, self.told.due) = (None, None, None);
         self.told.began = Some(SystemTime::now());
         self.told.tools.clear();
+    }
+
+    /// Whether it begins while nobody waits for it, as after a turn: nothing
+    /// of that is shown.
+    pub(super) fn begins_quietly(&self) -> bool {
+        self.told.quietly
     }
 
     /// The servers its conversation is asked for with, by an agent that can
@@ -69,7 +82,9 @@ impl Acp {
         self.told.said = true;
         let without = std::mem::take(&mut self.told.without);
         let none = J::Arr(Vec::new());
-        if without || !self.servers_changed() || !self.told.servers.may_come() {
+        // Those that came in vain come only while nobody waits.
+        let quiet = !without && self.prompt.is_none();
+        if !self.servers_changed() || !(self.told.servers.are_waited_for() || quiet && self.told.servers.come_after().is_some()) {
             return none;
         }
         let given = self.told.servers.give().clone();
@@ -77,37 +92,68 @@ impl Acp {
         if self.who == Agent::Antigravity {
             return none;
         }
-        self.told.opening = true;
-        // One that is shown as it is loaded would be shown twice.
-        if self.prompt.is_some() && !self.replays_now() {
-            self.told.until = Some(Instant::now() + WAIT);
+        self.told.opening = Some(Instant::now());
+        if self.prompt.is_none() {
+            self.nobody_waits();
         }
+        self.waits_for_servers();
         given
     }
 
+    /// However long it needs to begin, the chat is quiet meanwhile.
+    fn nobody_waits(&mut self) {
+        self.events.push(Event::State(J::obj().with("phase", J::Null)));
+    }
+
+    /// Whether its conversation is shown as it is loaded: it would be shown
+    /// twice if it began again then.
     fn replays_now(&self) -> bool {
         self.replay && !self.session.is_empty()
     }
 
-    /// A message is given: from now on it waits.
+    /// A message waits from now on, if one was given.
     pub(super) fn waits_for_servers(&mut self) {
-        if self.told.opening && self.told.until.is_none() && !self.replays_now() {
-            self.told.until = Some(Instant::now() + WAIT);
+        if self.told.opening.is_some() && self.told.until.is_none() && self.prompt.is_some() && !self.replays_now() {
+            let wait = if self.told.servers.are_waited_for() { WAIT } else { Duration::ZERO };
+            self.told.until = Some(Instant::now() + wait);
         }
     }
 
-    /// Its conversation is open, or could not be opened: whether it had been
-    /// asked for with servers.
-    pub(super) fn opened(&mut self) -> bool {
-        self.told.until = None;
-        std::mem::take(&mut self.told.opening)
+    /// Whether it waits for them alone, and nobody for it.
+    pub(super) fn opens_quietly(&self) -> bool {
+        self.told.opening.is_some() || self.told.quietly
+    }
+
+    /// Its conversation is open, or could not be opened: since when it had
+    /// been asked for with servers, if it had.
+    pub(super) fn opened(&mut self) -> Option<Instant> {
+        (self.told.until, self.told.quietly) = (None, false);
+        self.told.opening.take()
+    }
+
+    /// A turn is over: where they came in vain it begins again to have them,
+    /// if it stays quiet.
+    pub(super) fn servers_are_due(&mut self) {
+        self.told.due = self.told.servers.come_after().map(|quiet| Instant::now() + quiet);
+    }
+
+    /// Whether nothing of it runs, and nobody waits for it.
+    fn is_quiet(&self) -> bool {
+        self.ready && self.prompt.is_none() && self.own.is_none() && self.asks.is_empty() && !self.helpers.works()
+    }
+
+    /// Its conversation is open, with the servers it was asked for with
+    /// `since`, if it was.
+    pub(super) fn has_opened(&mut self, since: Option<Instant>) {
+        if let Some(since) = since {
+            self.told.servers.came(since.elapsed(), Vec::new());
+        }
     }
 
     /// It would not open a conversation with them: it is asked for one
     /// without, and not with these again.
     pub(super) fn refuses_servers(&mut self, why: &str) {
-        self.told.servers.in_vain();
-        self.told.servers.in_vain();
+        self.told.servers.refused();
         self.told.refused = true;
         // It may say it with a part of what it was given.
         self.note("warn", &format!("{} did not take your MCP servers. It says: {}", self.title(), crate::mcp_list::client::without_any_key(why)));
@@ -140,12 +186,13 @@ impl Acp {
 
     /// What its process has of them now.
     pub(super) fn has_servers(&self) -> Given {
-        let none = match self.told.servers.may_come() {
-            true => "",
-            false if self.told.refused => REFUSED,
-            false => HELD,
+        let none = match self.told.servers.stay_away() {
+            false => "",
+            true if self.told.refused => REFUSED,
+            true => HELD,
         };
-        Given { now: self.process.as_ref().map(|_| self.told.servers.given().clone()), commands: self.told.said && !self.told.addresses, keeps: self.told.said && self.resume.is_none(), none, ..Given::default() }
+        let now = self.process.as_ref().map(|_| if none.is_empty() { self.told.servers.given().clone() } else { J::Null });
+        Given { now, commands: self.told.said && !self.told.addresses, keeps: self.told.said && self.resume.is_none(), none, ..Given::default() }
     }
 
     pub(super) fn servers_wake(&self) -> Option<Instant> {
@@ -153,16 +200,18 @@ impl Acp {
             return Some(Instant::now() + Duration::from_millis(20));
         }
         self.process.as_ref()?;
-        if self.told.tools.is_empty() { self.told.until } else { Some(Instant::now() + Duration::from_millis(100)) }
+        let until = if self.told.tools.is_empty() { self.told.until } else { Some(Instant::now() + Duration::from_millis(100)) };
+        until.or(self.told.due.filter(|_| self.is_quiet()))
     }
 
     pub(super) fn servers_tick(&mut self, now: Instant) {
         if self.told.again && !leaving() {
+            let began = self.start();
             self.told.again = false;
-            if let Err(why) = self.start() {
+            if let Err(why) = began {
                 self.note("bad", &why);
                 self.lost_quietly();
-            } else if let Some(process) = self.process.as_mut() {
+            } else if let Some(process) = self.process.as_mut().filter(|_| self.prompt.is_some()) {
                 process.turn(true);
             }
         } else if self.process.is_some() && !self.told.tools.is_empty() {
@@ -174,12 +223,16 @@ impl Acp {
             }
         } else if self.told.until.is_some_and(|until| now >= until) {
             self.begin_again_without_servers();
+        } else if self.told.due.is_some_and(|due| now >= due) && self.is_quiet() {
+            self.told.due = None;
+            self.told.again = self.servers_changed() && self.rest();
         }
     }
 
-    /// Whether its process ended as a message waited for them.
+    /// Whether its process ended before it had opened a conversation with
+    /// them.
     pub(super) fn lost_over_servers(&self) -> bool {
-        self.told.opening && self.prompt.is_some() && !self.stopping
+        self.told.opening.is_some() && !self.stopping
     }
 
     /// It did not answer in time, or its process ended over them: what it was
@@ -191,7 +244,7 @@ impl Acp {
         let held: Vec<u64> = self.held.iter().filter_map(|line| line.num("id")).map(|id| id as u64).collect();
         self.pending.retain(|id, _| held.contains(id));
         self.told.servers.in_vain();
-        (self.told.opening, self.told.until) = (false, None);
+        (self.told.opening, self.told.until) = (None, None);
         (self.told.without, self.told.again) = (true, true);
     }
 
@@ -212,6 +265,6 @@ impl Acp {
     /// Whether it begins again before the next message, to have the servers
     /// the list gives it now.
     pub(super) fn begins_with_others(&mut self) -> bool {
-        self.process.is_some() && self.ready && self.servers_changed() && self.told.servers.may_come()
+        self.process.is_some() && self.ready && self.servers_changed() && self.told.servers.are_waited_for()
     }
 }

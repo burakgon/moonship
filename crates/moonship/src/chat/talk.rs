@@ -1420,7 +1420,7 @@ impl Talk {
                 if let Err(refusal) = &result {
                     self.plan_refused(&key, &refusal.why);
                 }
-                self.later.answer(&key, result);
+                self.later.answer(&key, result, driver.given());
             }
             // The program's own, which asked for it (`host::takeback`).
             Event::Copied(_) | Event::Opened(_) => {}

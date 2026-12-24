@@ -4,25 +4,26 @@
 //! with its arguments could not be taken away again.
 //!
 //! Claude Code reads nothing more until each of them has answered or half a
-//! minute is over. A message waits five seconds for that. Then its program,
-//! which has read nothing of the message, begins again without them, and is
-//! told them once that turn is over: from then on they are there.
+//! minute is over: no message, and nothing that a panel asks. Who waits for
+//! that waits five seconds at most, and once (`drive::servers`): its program,
+//! which has read nothing of that, begins again without them then.
 
 use super::{Claude, Event};
+use crate::chat::drive::process::leaving;
 use crate::chat::drive::servers::{Servers, WAIT};
-use crate::chat::holds::servers::{Given, REFUSED};
+use crate::chat::holds::servers::{Given, HELD, REFUSED};
 use crate::chat::js::J;
 use crate::mcp_list::given;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Default)]
 pub(super) struct Told {
     servers: Servers,
     /// The request it has not answered yet.
     asked: Option<Asked>,
-    /// It is told them only once a turn is over.
-    after_a_turn: bool,
+    /// When it is told them once more, if it is quiet then.
+    due: Option<Instant>,
     /// Its program was ended, and begins again once that is gone.
     again: bool,
     /// That it does not take them was said in this chat.
@@ -36,9 +37,11 @@ pub(super) struct Told {
 #[derive(Debug)]
 struct Asked {
     id: String,
-    /// Until when a message waits; none while none does, and where it waits
-    /// as long as it takes.
+    since: Instant,
+    /// Until when somebody waits; none while nobody does.
     until: Option<Instant>,
+    /// What goes on in the background would end with its program: it is
+    /// waited for as long as it takes.
     patient: bool,
 }
 
@@ -46,8 +49,7 @@ impl Claude {
     /// Another run of its program has none of them yet.
     pub(super) fn begins_without_servers(&mut self) {
         self.told.servers.none_yet();
-        self.told.asked = None;
-        self.told.again = false;
+        (self.told.asked, self.told.due, self.told.again) = (None, None, false);
     }
 
     /// Whether it began, and reads what it is given once it has answered for
@@ -57,11 +59,11 @@ impl Claude {
     }
 
     /// Tells it the servers, where the list gives it others than it has: it
-    /// is given nothing else until it has answered. With `patient` a message
-    /// waits for that as long as it takes.
-    pub(super) fn tell_servers(&mut self, patient: bool) {
+    /// is given nothing else until it has answered. They came in vain for
+    /// somebody already where only the `quiet` is theirs.
+    fn tell_servers(&mut self, quiet: bool) {
         let folder = Path::new(&self.folder);
-        if !self.told.servers.changed(|| given::to_claudes_chat(folder)) {
+        if !self.told.servers.changed(|| given::to_claudes_chat(folder)) || !(quiet || self.told.servers.are_waited_for()) {
             return;
         }
         let servers = match self.told.servers.give() {
@@ -70,50 +72,55 @@ impl Claude {
         };
         self.control("mcp_set_servers", J::obj().with("servers", servers));
         self.ready = false;
-        let until = (self.working && !patient).then(|| Instant::now() + WAIT);
-        self.told.asked = Some(Asked { id: format!("m{}", self.requests), until, patient });
+        let patient = self.background || !self.behind.is_empty();
+        self.told.asked = Some(Asked { id: format!("m{}", self.requests), since: Instant::now(), until: None, patient });
+        if self.working || self.panels_wait() {
+            self.waits_for_servers();
+        }
     }
 
-    /// It answered `initialize`: it is told the servers first, unless they
-    /// held a message up already.
+    /// It answered `initialize`: it is told the servers first.
     pub(super) fn told_at_its_start(&mut self) {
-        if !self.told.after_a_turn {
+        self.tell_servers(false);
+    }
+
+    /// A message is to begin a turn.
+    pub(super) fn told_before_a_message(&mut self) {
+        self.told.due = None;
+        if self.ready {
             self.tell_servers(false);
         }
     }
 
-    /// A message is to begin a turn. What goes on in the background would end
-    /// with its program, so that is waited for however long it takes.
-    pub(super) fn told_before_a_message(&mut self) {
-        if self.ready && !self.told.after_a_turn {
-            self.tell_servers(self.background || !self.behind.is_empty());
-        }
-    }
-
-    /// The message is given: it waits from now on.
+    /// Somebody waits from now on, with a message or at a panel.
     pub(super) fn waits_for_servers(&mut self) {
+        let wait = if self.told.servers.are_waited_for() { WAIT } else { Duration::ZERO };
         if let Some(asked) = self.told.asked.as_mut().filter(|asked| !asked.patient && asked.until.is_none()) {
-            asked.until = Some(Instant::now() + WAIT);
+            asked.until = Some(Instant::now() + wait);
         }
     }
 
-    /// A turn is over: it is told them now where a message could not wait.
-    pub(super) fn told_after_a_turn(&mut self) {
-        if self.ready && std::mem::take(&mut self.told.after_a_turn) {
-            self.tell_servers(true);
-        }
+    /// Nobody waits any more: where they came in vain it is told them once
+    /// more, if it stays quiet.
+    pub(super) fn servers_are_due(&mut self) {
+        self.told.due = self.told.servers.come_after().map(|quiet| Instant::now() + quiet);
+    }
+
+    /// Whether nothing of it runs, nobody waits, and none of its work would
+    /// end with its program.
+    fn is_quiet(&self) -> bool {
+        self.ready && !self.working && !self.background && self.behind.is_empty() && !self.panels_wait()
     }
 
     /// Whether `response` answers for the servers: what was held goes then.
     /// That one of them does not work is its panel's to tell; a refusal of
     /// them all ends nothing, and is said once.
     pub(super) fn heard_of_servers(&mut self, response: &J) -> bool {
-        if self.told.asked.as_ref().is_none_or(|asked| response.str("request_id") != Some(&asked.id)) {
-            return false;
-        }
-        self.told.asked = None;
+        let Some(asked) = self.told.asked.take_if(|asked| response.str("request_id") == Some(&asked.id)) else { return false };
+        let answer = response.get("response").unwrap_or(&J::Null);
         self.told.takes_none = response.str("subtype") == Some("error");
-        self.told.not_taken = not_taken(response.get("response").unwrap_or(&J::Null));
+        self.told.not_taken = not_taken(answer);
+        self.told.servers.came(asked.since.elapsed(), silent(answer));
         if self.told.takes_none && !std::mem::replace(&mut self.told.refused, true) {
             let why = response.str("error").unwrap_or_default();
             // One that does not know the request names it.
@@ -126,37 +133,38 @@ impl Claude {
 
     /// What its program has of them now.
     pub(super) fn has_servers(&self) -> Given {
-        let none = if self.told.takes_none { REFUSED } else { "" };
-        let now = self.process.as_ref().map(|_| if self.told.takes_none { J::Null } else { self.told.servers.given().clone() });
-        Given { now, none, refused: self.told.not_taken.clone(), ..Given::default() }
+        let none = if self.told.takes_none {
+            REFUSED
+        } else if self.told.servers.stay_away() {
+            HELD
+        } else {
+            ""
+        };
+        let now = self.process.as_ref().map(|_| if none.is_empty() { self.told.servers.given().clone() } else { J::Null });
+        let silent = self.told.servers.silent().iter().map(|name| (name.clone(), LEFT_OUT.to_owned()));
+        Given { now, none, refused: self.told.not_taken.iter().cloned().chain(silent).collect(), ..Given::default() }
     }
 
     pub(super) fn servers_wake(&self) -> Option<Instant> {
         if self.told.again {
-            return Some(Instant::now() + std::time::Duration::from_millis(20));
+            return Some(Instant::now() + Duration::from_millis(20));
         }
-        self.process.as_ref().and(self.told.asked.as_ref())?.until
+        let due = self.told.due.filter(|_| self.is_quiet());
+        self.told.asked.as_ref().and_then(|asked| asked.until).filter(|_| self.process.is_some()).or(due)
     }
 
     pub(super) fn servers_tick(&mut self, now: Instant) {
-        if self.told.again && !crate::chat::drive::process::leaving() {
-            self.told.again = false;
-            let held = std::mem::take(&mut self.held);
-            match self.start() {
-                Ok(()) if self.process.is_some() => {
-                    self.held = held;
-                    if let Some(process) = self.process.as_mut() {
-                        process.turn(true);
-                    }
-                }
-                Ok(()) => self.not_sent("failed"),
-                Err(why) => {
-                    self.note("bad", &why, None);
-                    self.not_sent("failed");
-                }
+        if self.told.again {
+            if !leaving() {
+                self.begins_again();
             }
-        } else if self.servers_wake().is_some_and(|until| now >= until) {
-            self.begin_again_without_servers();
+        } else if self.servers_wake().is_some_and(|at| now >= at) {
+            if self.told.asked.is_some() {
+                self.begin_again_without_servers();
+            } else {
+                self.told.due = None;
+                self.tell_servers(true);
+            }
         }
     }
 
@@ -167,36 +175,74 @@ impl Claude {
         let Some(mut process) = self.process.take() else { return };
         self.panels_lost_but_held();
         process.rest();
+        self.stop_behind();
         self.ready = false;
         self.booted = None;
         self.told.asked = None;
-        self.told.after_a_turn = true;
+        self.told.servers.in_vain();
         self.told.again = true;
     }
 
-    /// Whether its program ended as a message waited for the servers.
+    fn begins_again(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        let began = self.start();
+        self.told.again = false;
+        if let Err(why) = &began {
+            self.note("bad", why, None);
+        }
+        let Some(process) = self.process.as_mut() else {
+            self.panels_lost();
+            if self.working {
+                self.not_sent(held, "failed");
+            }
+            return;
+        };
+        self.held = held;
+        if self.working {
+            process.turn(true);
+        } else {
+            self.servers_are_due();
+        }
+    }
+
+    /// Whether its program ended before it had answered for the servers.
     pub(super) fn lost_over_servers(&self) -> bool {
-        self.working && !self.stopping && self.told.asked.is_some()
+        !self.stopping && self.told.asked.is_some()
     }
 
     /// Stopped before its program had begun again: whether that was so.
     pub(super) fn stopped_between_two(&mut self) -> bool {
         let between = std::mem::take(&mut self.told.again);
         if between {
-            self.not_sent("stopped");
+            let held = std::mem::take(&mut self.held);
+            self.not_sent(held, "stopped");
         }
         between
     }
 
-    /// What was held for it goes to nobody: the message is still the
+    /// Nothing begins again by itself any more.
+    pub(super) fn begins_no_more(&mut self) {
+        (self.told.asked, self.told.due) = (None, None);
+        if std::mem::take(&mut self.told.again) {
+            self.panels_lost();
+            self.held.clear();
+        }
+    }
+
+    /// The turn ends before its message was read, and `messages` are still the
     /// person's to send.
-    fn not_sent(&mut self, how: &'static str) {
-        self.held.clear();
-        let items: Vec<String> = self.sent.drain().map(|(_, (item, _))| item).collect();
-        self.events.extend(items.into_iter().map(Event::NotSent));
+    fn not_sent(&mut self, messages: Vec<String>, how: &'static str) {
+        for line in messages {
+            if let Some((item, _)) = J::parse(&line).and_then(|line| self.sent.remove(line.str("uuid")?)) {
+                self.events.push(Event::NotSent(item));
+            }
+        }
         self.end(how);
     }
 }
+
+/// Why it is not given one that never answered it.
+const LEFT_OUT: &str = "It did not answer Claude Code within half a minute, so this chat goes on without it.";
 
 /// Those that `answer` names as not taken, though the others were: a rule of
 /// an organization is against them. One that has no connection is taken, and
@@ -205,4 +251,11 @@ fn not_taken(answer: &J) -> Vec<(String, String)> {
     let errors = answer.get("errors").map(J::members).unwrap_or_default();
     let ruled = |why: &str| why.to_lowercase().contains("polic");
     errors.iter().filter(|(_, why)| why.as_str().is_some_and(ruled)).map(|(name, _)| (name.clone(), "Your organization does not allow Claude Code this server.".to_owned())).collect()
+}
+
+/// Those that `answer` names as silent until its time for them was over.
+fn silent(answer: &J) -> Vec<String> {
+    let code = |name: &str| answer.get("error_codes").and_then(|codes| codes.str(name));
+    let errors = answer.get("errors").map(J::members).unwrap_or_default();
+    errors.iter().filter(|(name, why)| code(name) == Some("CONNECT_TIMEOUT") || why.as_str().is_some_and(|why| why.contains("timed out"))).map(|(name, _)| name.clone()).collect()
 }

@@ -57,6 +57,24 @@ fn order(ms: &Moonship, of: &str) -> Vec<String> {
     log(ms, of).lines().filter_map(|line| line.starts_with("pid ").then(|| "begins".to_owned()).or_else(|| given(line)).or_else(|| said(line))).collect()
 }
 
+/// Waits until that is all that happened to it.
+fn comes_to(ms: &Moonship, of: &str, wanted: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while order(ms, of) != wanted {
+        assert!(Instant::now() < deadline, "{wanted:?}: {:?}\n{}", order(ms, of), log(ms, of));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Sends `text`: how long its answer took.
+fn takes(client: &mut Client, text: &str) -> Duration {
+    let began = Instant::now();
+    send(client, text);
+    client.until(|line| line.contains(&format!("You said: {text}")));
+    quiet(client);
+    began.elapsed()
+}
+
 #[test]
 fn the_list_is_set_before_the_first_message() {
     let ms = agents();
@@ -212,10 +230,11 @@ fn a_rule_against_it_ends_no_chat() {
 }
 
 /// A server that says nothing for a minute: the message goes after five
-/// seconds, by an agent that began again without the servers, and they are
-/// there from the next turn.
+/// seconds, by an agent that began again without the servers. They are there
+/// from the quiet after that turn.
 #[test]
 fn a_slow_server_holds_a_message_five_seconds() {
+    let five = Duration::from_millis(4900)..Duration::from_secs(40);
     let ms = agents();
     list(&ms, &[MEMORY]);
     let how = ms.dir.join("home/servers");
@@ -224,36 +243,149 @@ fn a_slow_server_holds_a_message_five_seconds() {
     logged(&ms, "control mcp_set_servers");
     // The next one answers.
     std::fs::remove_file(&how).unwrap();
-    let began = Instant::now();
-    send(&mut client, "first");
-    assert!(quiet(&mut client).contains("You said: first"));
-    let took = began.elapsed();
-    assert!((Duration::from_millis(4900)..Duration::from_secs(40)).contains(&took), "{took:?}");
-    send(&mut client, "second");
-    assert!(quiet(&mut client).contains("You said: second"));
-    let said = log(&ms, "claude");
-    assert_eq!(order(&ms, "claude"), ["begins", "some", "begins", "first", "some", "second"], "{said}");
+    let took = takes(&mut client, "first");
+    assert!(five.contains(&took), "{took:?}");
+    comes_to(&ms, "claude", &["begins", "some", "begins", "first", "some"]);
+    takes(&mut client, "second");
+    assert_eq!(order(&ms, "claude"), ["begins", "some", "begins", "first", "some", "second"], "{}", log(&ms, "claude"));
 
     let ms = agents();
     list(&ms, &[MEMORY]);
     let how = ms.dir.join("home/servers");
     std::fs::write(&how, "slow 60\n").unwrap();
     let mut client = gemini(&ms);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !log(&ms, "acp").contains("servers [{") {
-        assert!(Instant::now() < deadline, "{}", log(&ms, "acp"));
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    comes_to(&ms, "acp", &["begins", "some"]);
+    // Until somebody waits for it the chat is quiet.
+    let (mut other, first) = Client::hello(&ms, "1", r#"{"hello":1,"app":"test","last":40}"#);
+    other.told(&first, |line| line.contains(r#""phase":"quiet""#));
     std::fs::remove_file(&how).unwrap();
+    let took = takes(&mut client, "first");
+    assert!(five.contains(&took), "{took:?}");
+    comes_to(&ms, "acp", &["begins", "some", "begins", "none", "first", "begins", "some"]);
+    takes(&mut client, "second");
+    assert_eq!(order(&ms, "acp"), ["begins", "some", "begins", "none", "first", "begins", "some", "second"], "{}", log(&ms, "acp"));
+}
+
+/// One that never answers: somebody waits for it once. What comes while the
+/// agent waits for it in the quiet waits no more, and nothing works then.
+#[test]
+fn a_server_that_hangs_is_waited_for_once() {
+    let soon = |took: Duration| assert!(took < Duration::from_secs(4), "{took:?}");
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    std::fs::write(ms.dir.join("home/servers"), "slow 60\n").unwrap();
+    let mut client = claude(&ms);
+    logged(&ms, "control mcp_set_servers");
+    let look = |client: &mut Client, at: &str| {
+        let began = Instant::now();
+        let answer = client.ask(&format!(r#"{{"do":"look","at":"{at}"}}"#));
+        assert!(answer.contains(r#""ok":true"#), "{at}: {answer}");
+        (began.elapsed(), answer)
+    };
+    let held = |answer: &str| assert!(answer.contains(r#""none":"One of them kept your messages waiting, so it goes on without them."#) && !answer.contains(r#""name":"memory""#), "{answer}");
+    // Here at a panel, which Claude Code does not answer either.
+    let (took, servers) = look(&mut client, "mcp");
+    assert!(took >= Duration::from_millis(4900), "{took:?}");
+    held(&servers);
+    soon(look(&mut client, "context").0);
+    let mut wanted = vec!["begins", "some", "begins", "first"];
     let began = Instant::now();
-    send(&mut client, "first");
-    assert!(quiet(&mut client).contains("You said: first"));
-    let took = began.elapsed();
-    assert!((Duration::from_millis(4900)..Duration::from_secs(40)).contains(&took), "{took:?}");
-    send(&mut client, "second");
-    assert!(quiet(&mut client).contains("You said: second"));
-    let said = log(&ms, "acp");
-    assert_eq!(order(&ms, "acp"), ["begins", "some", "begins", "none", "first", "begins", "some", "second"], "{said}");
+    let first = send(&mut client, "first");
+    quiet(&mut client);
+    soon(began.elapsed());
+    // It is told them again after the turn, and hangs: the chat is quiet, so
+    // that it goes back, and the next message goes.
+    wanted.push("some");
+    comes_to(&ms, "claude", &wanted);
+    let back = client.ask(&format!(r#"{{"do":"rewind","id":"{first}"}}"#));
+    assert!(back.contains(r#""ok":true"#), "{back}");
+    soon(takes(&mut client, "second"));
+    wanted.extend(["begins", "second", "some"]);
+    comes_to(&ms, "claude", &wanted);
+    let (took, servers) = look(&mut client, "mcp");
+    soon(took);
+    held(&servers);
+    soon(takes(&mut client, "third"));
+    wanted.extend(["begins", "third"]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(order(&ms, "claude"), wanted, "{}", log(&ms, "claude"));
+
+    let ms = agents();
+    list(&ms, &[MEMORY]);
+    std::fs::write(ms.dir.join("home/servers"), "slow 60\n").unwrap();
+    let mut client = gemini(&ms);
+    takes(&mut client, "first");
+    let mut wanted = vec!["begins", "some", "begins", "none", "first", "begins", "some"];
+    comes_to(&ms, "acp", &wanted);
+    // Nor does the chat say that it starts, or that it has them.
+    let servers = client.ask_lines(r#"{"do":"look","at":"mcp"}"#).concat();
+    assert!(!servers.contains(r#""phase":"starting""#), "{servers}");
+    held(&servers);
+    soon(takes(&mut client, "second"));
+    wanted.extend(["begins", "none", "second"]);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(order(&ms, "acp"), wanted, "{}", log(&ms, "acp"));
+}
+
+/// One that needs longer than a message waits is there after the first turn,
+/// however often the agent begins.
+#[test]
+fn a_server_that_needs_longer_is_there_after_a_turn() {
+    let (slow, five) = ("slow 6\n", Duration::from_millis(4900));
+    for of in ["claude", "acp"] {
+        let ms = agents();
+        list(&ms, &[MEMORY]);
+        std::fs::write(ms.dir.join("home/servers"), slow).unwrap();
+        let mut client = if of == "claude" { claude(&ms) } else { gemini(&ms) };
+        assert!(takes(&mut client, "first") >= five);
+        let mut wanted = if of == "claude" { vec!["begins", "some", "begins", "first", "some"] } else { vec!["begins", "some", "begins", "none", "first", "begins", "some"] };
+        comes_to(&ms, of, &wanted);
+        std::thread::sleep(Duration::from_millis(6500));
+        let took = takes(&mut client, "second");
+        assert!(took < Duration::from_secs(4), "{took:?}");
+        wanted.push("second");
+        assert_eq!(order(&ms, of), wanted, "{}", log(&ms, of));
+    }
+}
+
+/// What Claude Code has at work in the background would end with its program:
+/// it is waited for then, however long a server takes.
+#[test]
+fn nothing_in_the_background_ends_for_a_slow_server() {
+    let ms = agents();
+    let mut client = claude(&ms);
+    send(&mut client, "background");
+    client.until(|line| line.contains("Started it in the background."));
+    quiet(&mut client);
+    std::fs::write(ms.dir.join("home/servers"), "slow 7\n").unwrap();
+    list(&ms, &[MEMORY]);
+    assert!(takes(&mut client, "second") >= Duration::from_millis(6900));
+    assert_eq!(order(&ms, "claude"), ["begins", "background", "some", "second"], "{}", log(&ms, "claude"));
+}
+
+/// Claude Code names those that did not answer it in half a minute: it begins
+/// without them from then on, and has the others at once.
+#[test]
+fn one_that_did_not_answer_is_left_out_until_the_list_changes() {
+    let ms = agents();
+    list(&ms, &[MEMORY, LINEAR]);
+    let how = ms.dir.join("home/servers");
+    std::fs::write(&how, "slow 1 linear\n").unwrap();
+    let mut client = claude(&ms);
+    let first = send(&mut client, "first");
+    quiet(&mut client);
+    std::fs::remove_file(&how).unwrap();
+    // It begins again.
+    let back = client.ask(&format!(r#"{{"do":"rewind","id":"{first}"}}"#));
+    assert!(back.contains(r#""ok":true"#), "{back}");
+    takes(&mut client, "second");
+    let servers = client.ask(r#"{"do":"look","at":"mcp"}"#);
+    assert!(servers.contains(r#""name":"linear""#) && servers.contains(r#""why":"It did not answer Claude Code within half a minute, so this chat goes on without it.""#), "{servers}");
+    list(&ms, &[MEMORY, &LINEAR.replace(r#""revision":1"#, r#""revision":2"#)]);
+    takes(&mut client, "third");
+    let log = log(&ms, "claude");
+    let given: Vec<bool> = log.lines().filter(|line| line.starts_with("control mcp_set_servers ")).map(|line| line.contains(r#""linear""#)).collect();
+    assert_eq!(given, [true, false, true], "{log}");
 }
 
 /// Antigravity begins a turn whether the servers of its list are there or

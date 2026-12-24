@@ -192,7 +192,9 @@ impl Acp {
         self.ready = false;
         self.booted = Some(Instant::now());
         self.begins_without_servers();
-        self.events.push(Event::State(J::obj().with("phase", "starting")));
+        if !self.begins_quietly() {
+            self.events.push(Event::State(J::obj().with("phase", "starting")));
+        }
         let capabilities = J::obj().with("fs", J::obj().with("readTextFile", false).with("writeTextFile", false)).with("terminal", false).with("subagents", J::obj());
         let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
         self.call("initialize", J::obj().with("protocolVersion", 1u64).with("clientCapabilities", capabilities).with("clientInfo", info), "initialize", true);
@@ -430,7 +432,7 @@ impl Acp {
                 let with_servers = self.opened();
                 if let Some(error) = error {
                     let signed_out = dialect::signed_out(self.who.name(), message.get("error").unwrap_or(&J::Null));
-                    if with_servers && !signed_out {
+                    if with_servers.is_some() && !signed_out {
                         self.refuses_servers(&error);
                         return self.open(J::Arr(Vec::new()));
                     }
@@ -453,6 +455,7 @@ impl Acp {
                     self.events.push(Event::State(J::obj().with("phase", J::Null)));
                     return;
                 }
+                self.has_opened(with_servers);
                 // The chat has it from now on: another process that takes it
                 // up shows nothing of it again.
                 self.replay &= !loaded;
@@ -855,6 +858,7 @@ impl Acp {
             self.events.push(Event::State(J::obj().with(crate::chat::telling::SILENT, true)));
         }
         self.events.push(Event::Ended(how));
+        self.servers_are_due();
     }
 
     /// Gone before it could take anything: what waits for it is told so.
@@ -1148,7 +1152,8 @@ impl Driver for Acp {
     }
 
     fn busy(&self) -> bool {
-        self.prompt.is_some() || self.own.is_some() || self.helpers.works() || (self.process.is_some() && !self.ready)
+        // Not while it only waits for servers and nobody waits for it.
+        self.prompt.is_some() || self.own.is_some() || self.helpers.works() || (self.process.is_some() && !self.ready && !self.opens_quietly())
     }
 
     /// Only one that can take its conversation up again rests: another

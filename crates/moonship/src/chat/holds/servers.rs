@@ -42,7 +42,7 @@ pub struct Given {
 
 /// It took none of them, which stands in the chat with its own words.
 pub const REFUSED: &str = "It did not take them, and says why in this chat";
-/// It answered nothing while it waited for them, twice.
+/// It answered nothing while somebody waited for them.
 pub const HELD: &str = "One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on";
 
 /// Why an agent with a list of its own has none of the person's: the page asks
@@ -56,7 +56,7 @@ pub struct Of {
     folder: String,
     /// It goes on in the agent's own program in a Terminal.
     follows: bool,
-    given: Given,
+    pub given: Given,
 }
 
 /// What the agent's program has of servers, each by its name.

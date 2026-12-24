@@ -109,10 +109,15 @@ impl Later {
     }
 
     /// The agent's answer to the request with `key`; none is taken for a
-    /// request given up on.
-    pub fn answer(&mut self, key: &str, result: Result<J, Refusal>) {
+    /// request given up on. `given` is what the agent has of servers now: it
+    /// may be another than as it was asked.
+    pub fn answer(&mut self, key: &str, result: Result<J, Refusal>, given: servers::Given) {
         if let Some(at) = self.waiting.iter().position(|asked| asked.key == key) {
             let Waiting { key, keep, of, .. } = self.waiting.remove(at);
+            let of = of.map(|mut of| {
+                of.given = given;
+                of
+            });
             match (result, of) {
                 (Ok(answer), Some(of)) if answer.get("servers").is_some() => self.job("mcp", &key, keep, move || Ok(of.with_the_list(Some(answer)))),
                 // Its words, too, may repeat what a server was given.

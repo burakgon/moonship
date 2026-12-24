@@ -8,6 +8,7 @@
 //! with the next message in the words Claude Code writes it down in.
 
 use super::{Claude, Event};
+use crate::chat::drive::Driver;
 use crate::chat::drive::process::Process;
 use crate::chat::js::{self, J};
 use std::collections::HashMap;
@@ -114,7 +115,14 @@ impl Claude {
         self.start()?;
         self.control(subtype, more);
         self.parity.looks.insert(format!("m{}", self.requests), (key.to_owned(), what));
+        self.waits_for_servers();
+        self.servers_are_due();
         Ok(None)
+    }
+
+    /// Whether one of them waits for an answer of its program.
+    pub(super) fn panels_wait(&self) -> bool {
+        !self.parity.looks.is_empty()
     }
 
     /// Whether `response` answers a request of a panel's: then it is told.
@@ -241,14 +249,7 @@ impl Claude {
         if let Some(what) = self.behind_now() {
             return Err(format!("Claude Code still runs {what} in the background. Ask it to stop that, or close the chat."));
         }
-        if let Some(mut process) = self.process.take() {
-            self.panels_lost();
-            process.rest();
-            self.stop_behind();
-            self.ready = false;
-            self.held.clear();
-            self.sent.clear();
-        }
+        self.rest();
         self.session = super::uuid_of(&crate::chat::journal_id());
         self.begun = false;
         self.fresh = false;
@@ -272,14 +273,7 @@ impl Claude {
         }
         // One at rest in the conversation before goes: the next message
         // starts it in this one.
-        if let Some(mut process) = self.process.take() {
-            self.panels_lost();
-            process.rest();
-            self.stop_behind();
-            self.ready = false;
-            self.held.clear();
-            self.sent.clear();
-        }
+        self.rest();
         self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::uuid_of(&crate::chat::journal_id()) };
         self.begun = super::transcript(&self.session).is_some();
         // A copy it was to begin as is begun, or the one it was is left.
