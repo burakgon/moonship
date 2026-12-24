@@ -139,7 +139,9 @@ impl Errand for Command {
 }
 
 /// `/compact`, with what the summary should keep: done once Claude Code took
-/// the line, and is at it or said why it is not.
+/// the line, and is at it or said why it is not. Words that stand in the
+/// prompt are not put aside for it: Claude Code brings them back only once it
+/// is over, and one who types on meanwhile has a message in two.
 #[derive(Debug)]
 pub(super) struct Compact(Line);
 
@@ -154,6 +156,9 @@ impl Compact {
 
 impl Errand for Compact {
     fn next(&mut self, screen: &Screen) -> Next {
+        if self.0.at == At::Looks && prompt::stands(screen) == Stands::Words {
+            return Next::Never(open::unsent());
+        }
         if let Some(next) = self.0.next(screen) {
             // Looks from here on are of what came of it.
             if self.0.at == At::In {

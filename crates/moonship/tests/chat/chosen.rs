@@ -286,20 +286,17 @@ fn a_list_that_is_not_as_moonship_knows_it_is_left_and_a_second_question_is_answ
 fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
     let ms = agents();
     let (id, mut client) = opened(&ms);
-    ms.ok(&["write", &id, "half a thought"]);
-    shows(&ms, &id, "❯ half a thought");
     let answer = client.ask("{\"do\":\"compact\",\"words\":\"the plan,\\nand the names\"}");
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     client.until(|l| l.contains("The conversation was compacted."));
     assert!(log(&ms).contains("compact the plan, and the names\n"), "{}", log(&ms));
+    // Words that stand there stay: put aside, they would come back only once
+    // it is over, among what was typed since.
+    ms.ok(&["write", &id, "half a thought"]);
     shows(&ms, &id, "❯ half a thought");
-    // Older words are put aside already: they would be lost under others.
-    ms.ok(&["write", &id, "\x13"]);
-    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("draft stashed")));
-    ms.ok(&["write", &id, "another"]);
-    shows(&ms, &id, "❯ another");
     let refused = client.ask(r#"{"do":"compact"}"#);
     assert!(refused.contains(r#""error":"There is unsent text in the Terminal's own prompt.","offer":"terminal""#), "{refused}");
+    shows(&ms, &id, "❯ half a thought");
     assert_eq!(log(&ms).matches("compact ").count(), 1, "{}", log(&ms));
 }
 
