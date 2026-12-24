@@ -45,9 +45,11 @@ repository looks and works as it always did.
 
 A repository can be in two projects, and be a project of its own beside them.
 The **×** on the page takes one out of the project again: nothing on the disk
-changes, and one that was found is not taken again by itself. A project holds up
-to 32. A submodule comes with the repository it is in, and of a worktree the
-repository itself is added.
+changes, and one that was found is not taken again by itself. Added again it is
+the one it was, with what you had written for it; so is one whose folder you
+moved, once you add it from where it is now, and the workspaces that have it go
+on. A project holds up to 32. A submodule comes with the repository it is in,
+and of a worktree the repository itself is added.
 
 **Project Folder** has the agent work in all of them where they are. **New
 Branch** makes a branch in each, all with one name:
@@ -62,6 +64,9 @@ Branch** makes a branch in each, all with one name:
 - A name that one of them has is not used in any: Moonship names the repository,
   and you write another name or untick that one. If one cannot be made, for
   instance because the disk is full, none is.
+- One that cannot take part, because its drive is away or it has no commit yet,
+  has no tick, and the page says why. Where nobody chose, as in the run of a
+  scheduled task, the branch is made in the others and the one left out is named.
 - Where the project’s folder has no Git, what stands beside the repositories is
   copied: a README, a compose file, a folder of notes. A change to a copy stays
   in this workspace. A folder of more than 200 MB or 5,000 files is not copied.
@@ -664,11 +669,13 @@ moonship projects remove FOLDER [--look | KEY]
   others from theirs there, and `--commit` from the commits they are at. Before
   any is made, the name is looked for in all of them, and `--branch` names it in
   all. The reply adds the `workspace`’s id and
-  `"repositories":[{"id","name","head","baseStatus"}]`.
+  `"repositories":[{"id","name","head","baseStatus"}]`. Without `--repositories`
+  one that is ticked and can have no branch is left out, and `warning` names it.
 - `join ID REPOSITORY` gives a workspace one more repository of its project, on
   a branch of the name its first one has: the reply has its new `id`, its
   `folder`, `branch` and `head`, and the `terminal` its setup runs in, or 0.
-  Only a person does: every agent of the workspace gets the folder.
+  Only a person does: every agent of the workspace gets the folder. After a cut,
+  as when the power went, the same command goes on from what was made.
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
   confirm. Of a workspace with several repositories its counts are of all of

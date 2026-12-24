@@ -379,6 +379,22 @@ fn each_repository_starts_where_it_is_said_to() {
     assert_eq!(why, "server gets no branch here. Name it in --repositories too.");
 }
 
+/// Where nobody said in which repositories, as on the command line and in a
+/// scheduled task's run.
+#[test]
+fn a_repository_that_takes_no_part_in_a_new_branch_is_named() {
+    let two = Two::new();
+    let away = two.server.with_file_name("elsewhere");
+    fs::rename(&two.server, &away).unwrap();
+    let answer = two.create("Fix login", &[]);
+    assert!(answer.ends_with(r#","warning":"No branch was made in server. Its folder is not there."}"#), "{answer}");
+    // One that a person names has to be able to.
+    assert_eq!(two.refused("Second", &["--repositories", &two.other]), "server: Its folder is not there.");
+    fs::rename(&away, &two.server).unwrap();
+    let answer = two.create("Second", &[]);
+    assert!(!answer.contains("warning") && two.place("second").join("server").is_dir(), "{answer}");
+}
+
 #[test]
 fn one_more_repository_joins_a_work_that_is_there() {
     let two = Two::new();
@@ -418,6 +434,184 @@ fn one_more_repository_joins_a_work_that_is_there() {
     assert!(made.contains(r#""terminals":[1,3]"#), "{made}");
     until(|| fs::read_to_string(two.host.0.join("setup-ran")).is_ok_and(|ran| ran.trim_end() == text(&server)));
     assert_eq!(refused(&work), "server is in this workspace already.");
+}
+
+/// The power went in the middle of a joining, or the window that did it was
+/// quit: Git has the worktree, and the Core was not told of it.
+#[test]
+fn a_joining_that_was_cut_off_goes_on_from_what_it_left() {
+    let two = Two::new();
+    two.create("Only web", &["--repositories", &two.row]);
+    let (place, work) = (two.place("only-web"), two.work("only-web"));
+    let (server, first) = (place.join("server"), head(&two.server));
+    let join = ["projects", "join", &work, &two.other];
+    let there = "server has a branch ms/only-web already. Rename or delete it there first.";
+    let kept = |key: &str| says(&two.server, &["config", "--local", "--get", &format!("branch.ms/only-web.{key}")]);
+    git(&two.server, &["worktree", "add", "--quiet", "--no-track", "-b", "ms/only-web", "--", text(&server), &first]);
+    // Without Moonship's note it may be a person's own.
+    assert_eq!(why_not(&two.host, &join), there);
+    // As Git leaves one it was cut off in: locked by itself, and a file not
+    // written yet. Within a moment it may still be at it.
+    let lock = private(&server).join("locked");
+    fs::write(&lock, "initializing").unwrap();
+    fs::remove_file(server.join("notes")).unwrap();
+    assert_eq!(why_not(&two.host, &join), there);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
+    fs::File::open(&lock).unwrap().set_modified(old).unwrap();
+    git(&two.server, &["commit", "--quiet", "--allow-empty", "-m", "Later"]);
+    let answer = two.host.ok(&join);
+    assert!(answer.contains(&format!(r#""folder":"{}","branch":"ms/only-web","head":"{first}""#, server.display())), "{answer}");
+    assert!(server.join("notes").exists() && !lock.exists());
+    assert_eq!((kept("moonshipBase").as_str(), kept("moonshipStart"), kept("moonshipFolder").as_str()), ("develop", first, text(&server)));
+    // It goes with the others, as any that joined.
+    let seen = two.host.ok(&["projects", "delete", &work]);
+    two.host.ok(&["projects", "delete", &work, field(&seen, "key")]);
+    assert!(!place.exists());
+    assert_eq!(says(&two.server, &["branch", "--format=%(refname:short)"]), "develop");
+}
+
+/// A second press, or another window, while the first is still at it.
+#[test]
+fn a_repository_that_joins_twice_at_once_joins_once() {
+    let two = Two::new();
+    two.create("Only web", &["--repositories", &two.row]);
+    let (place, work) = (two.place("only-web"), two.work("only-web"));
+    // What is ignored and needed is copied after Git made it.
+    fs::write(two.server.join(".env"), "KEY=1\n").unwrap();
+    let said: Vec<_> = std::thread::scope(|scope| {
+        let both: Vec<_> = (0..2).map(|_| scope.spawn(|| two.host.run(&["projects", "join", &work, &two.other]))).collect();
+        both.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    let (done, refused): (Vec<_>, Vec<_>) = said.iter().partition(|out| out.status.success());
+    assert_eq!((done.len(), refused.len()), (1, 1), "{said:?}");
+    assert!(String::from_utf8_lossy(&refused[0].stderr).contains("server is in this workspace already."), "{refused:?}");
+    stands(&place.join("server"), &two.server, "ms/only-web", "develop");
+    assert_eq!(fs::read_to_string(place.join("server/.env")).unwrap(), "KEY=1\n");
+}
+
+/// One that Moonship had noted before it ended is taken as it is, with what
+/// was written there since; and where the Core refuses it, it stays.
+#[test]
+fn what_a_joining_left_is_never_taken_back() {
+    let two = Two::new();
+    two.create("Only web", &["--repositories", &two.row]);
+    let (place, work) = (two.place("only-web"), two.work("only-web"));
+    let server = place.join("server");
+    let join = ["projects", "join", &work, &two.other];
+    git(&two.server, &["worktree", "add", "--quiet", "--no-track", "-b", "ms/only-web", "--", text(&server), "HEAD"]);
+    git(&two.server, &["config", "--local", "branch.ms/only-web.moonshipFolder", text(&server)]);
+    fs::write(server.join("draft"), "half\n").unwrap();
+    // Somebody has it as a workspace of its own.
+    let own = add(&two.host, &server);
+    assert_eq!(why_not(&two.host, &join), "Moonship could not check the new folders.");
+    assert_eq!(fs::read_to_string(server.join("draft")).unwrap(), "half\n");
+    two.host.ok(&["projects", "forget", &own]);
+    let answer = two.host.ok(&join);
+    assert!(answer.contains(&format!(r#""folder":"{}""#, server.display())), "{answer}");
+    assert_eq!(fs::read_to_string(server.join("draft")).unwrap(), "half\n");
+    assert_eq!(why_not(&two.host, &join), "server is in this workspace already.");
+}
+
+/// The folder of an added repository was moved: added from where it is now it
+/// is the one it was, and the works that have it go on with it.
+#[test]
+fn an_added_repository_that_moved_is_the_one_it_was() {
+    let two = Two::new();
+    for name in ["Fix login", "Second"] {
+        two.create(name, &[]);
+    }
+    let (first, second) = (two.place("fix-login"), two.place("second"));
+    let work = two.work("fix-login");
+    fs::write(first.join("server/draft.txt"), "mine\n").unwrap();
+    let moved = two.server.with_file_name("srv");
+    fs::rename(&two.server, &moved).unwrap();
+    // Its worktrees look for it where nothing is.
+    let why = format!("server is not at {} any more. Add it to the project from where it is now first.", two.server.display());
+    assert_eq!(why_not(&two.host, &["projects", "delete", &work]), why);
+    let answer = two.host.ok(&["projects", "repositories", text(&two.web), "add", text(&moved)]);
+    assert_eq!((field(&answer, "added"), ways(&answer)), (two.other.as_str(), vec![".".to_owned(), "../srv".to_owned()]), "{answer}");
+    assert_eq!(says(&first.join("server"), &["status", "--porcelain"]), "?? draft.txt");
+    assert_eq!(says(&second.join("server"), &["status", "--porcelain"]), "");
+    // Adding it once more says that it is there.
+    assert_eq!(why_not(&two.host, &["projects", "repositories", text(&two.web), "add", text(&moved)]), "srv is in this project already.");
+    // New work has a branch in it, and one from before is deleted with its own.
+    two.create("Third", &[]);
+    assert_eq!(branch(&two.place("third").join("srv")), "ms/third");
+    let seen = two.host.ok(&["projects", "delete", &work]);
+    assert!(seen.contains(r#""name":"srv""#) && seen.contains(r#""uncommitted":1,"branch":"ms/fix-login""#), "{seen}");
+    two.host.ok(&["projects", "delete", &work, field(&seen, "key")]);
+    assert!(!first.exists());
+    assert_eq!(says(&moved, &["branch", "--format=%(refname:short)"]), "develop\nms/second\nms/third");
+}
+
+/// The same where a person took the lost one out before.
+#[test]
+fn one_that_moved_and_was_taken_out_comes_back_as_the_one_it_was() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let moved = two.server.with_file_name("srv");
+    fs::rename(&two.server, &moved).unwrap();
+    two.host.ok(&["projects", "repositories", text(&two.web), "remove", &two.other]);
+    let answer = two.host.ok(&["projects", "repositories", text(&two.web), "add", text(&moved)]);
+    assert_eq!((field(&answer, "added"), ways(&answer)), (two.other.as_str(), vec![".".to_owned(), "../srv".to_owned()]), "{answer}");
+    assert_eq!(says(&two.place("fix-login").join("server"), &["status", "--porcelain"]), "");
+    // Another clone of it is another repository, and no worktree goes to it.
+    let clone = two.server.with_file_name("clone");
+    git(&moved, &["clone", "--quiet", ".", text(&clone)]);
+    assert_ne!(join_in(&two.host, &two.web, &clone), two.other);
+    assert_eq!(branch(&two.place("fix-login").join("server")), "ms/fix-login");
+}
+
+/// Some keep a repository bare, and work in its worktrees alone.
+#[test]
+fn a_repository_that_is_a_worktree_of_a_bare_one_takes_part() {
+    let host = Host::new();
+    let (web, source) = (filled(&host, "code/web", "main"), filled(&host, "code/source", "main"));
+    let (bare, server) = (host.0.join("code/server.git"), host.0.join("code/server"));
+    git(&source, &["clone", "--quiet", "--bare", ".", text(&bare)]);
+    git(&bare, &["worktree", "add", "--quiet", text(&server), "main"]);
+    let row = add(&host, &web);
+    let other = join_in(&host, &web, &server);
+    host.ok(&["projects", "create", &row, "Fix login"]);
+    let made = place(&host, &row, "fix-login");
+    assert_eq!((branch(&made.join("web")), branch(&made.join("server"))), ("ms/fix-login".into(), "ms/fix-login".into()));
+    // It joins one that is there, and goes with it.
+    host.ok(&["projects", "create", &row, "Only web", "--repositories", &row]);
+    let made = place(&host, &row, "only-web");
+    let work = id_of(&host.ok(&["projects", "list"]), &made.join("web"));
+    host.ok(&["projects", "join", &work, &other]);
+    assert_eq!(branch(&made.join("server")), "ms/only-web");
+    let seen = host.ok(&["projects", "delete", &work]);
+    host.ok(&["projects", "delete", &work, field(&seen, "key")]);
+    assert!(!made.exists());
+    assert_eq!(says(&bare, &["branch", "--format=%(refname:short)"]), "main\nms/fix-login");
+}
+
+/// A folder of the worktrees of one repository, which is kept bare beside
+/// them, holds no several: nothing in it is taken by itself, and a person adds
+/// one of them.
+#[test]
+fn the_worktrees_of_one_repository_are_not_found_as_several() {
+    let host = Host::new();
+    let source = filled(&host, "code/source", "main");
+    let orbit = host.0.join("code/orbit");
+    let (bare, main, feature) = (orbit.join("orbit.git"), orbit.join("main"), orbit.join("feature"));
+    fs::create_dir(&orbit).unwrap();
+    git(&source, &["clone", "--quiet", "--bare", ".", text(&bare)]);
+    git(&bare, &["worktree", "add", "--quiet", text(&main), "main"]);
+    git(&bare, &["worktree", "add", "--quiet", "-b", "feature", text(&feature), "main"]);
+    let row = add(&host, &orbit);
+    let has = |which: &str| {
+        let answer = host.ok(&["projects", "repositories", text(&orbit)]);
+        answer.split_once(&format!(r#""{which}":["#)).unwrap().1.split_once(']').unwrap().0.to_owned()
+    };
+    assert_eq!((has("repositories"), has("found")), (String::new(), format!(r#""{}","{}""#, feature.display(), main.display())));
+    join_in(&host, &orbit, &main);
+    assert_eq!((ways(&host.ok(&["projects", "repositories", text(&orbit)])), has("found")), (vec!["main".to_owned()], String::new()));
+    let again = ["projects", "repositories", text(&orbit), "add", text(&feature)];
+    assert_eq!(why_not(&host, &again), "feature is a worktree of the same repository as main, which is in this project already.");
+    host.ok(&["projects", "create", &row, "Fix login"]);
+    assert_eq!(branch(&place(&host, &row, "fix-login").join("main")), "ms/fix-login");
 }
 
 /// A work of a project of one repository is a worktree by itself. What joins

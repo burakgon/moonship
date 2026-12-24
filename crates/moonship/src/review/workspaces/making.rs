@@ -74,7 +74,12 @@ pub(crate) struct Turn(#[allow(dead_code)] Option<File>);
 impl Turn {
     /// Waits for it, `until` then at most.
     pub fn of(dir: &Path, until: Instant) -> Option<Self> {
-        let Some(folder) = common(dir).and_then(|common| File::open(common).ok()) else { return Some(Self(None)) };
+        common(dir).map_or(Some(Self(None)), |common| Self::at(&common, until))
+    }
+
+    /// The same of any folder.
+    pub fn at(folder: &Path, until: Instant) -> Option<Self> {
+        let Ok(folder) = File::open(folder) else { return Some(Self(None)) };
         loop {
             match sys::try_lock(&folder) {
                 Ok(true) => return Some(Self(Some(folder))),
@@ -192,6 +197,26 @@ fn note(it: &Sought, path: &str) {
             std::thread::sleep(Duration::from_millis(25));
         }
     }
+}
+
+/// The one an earlier making of `it` left, where Moonship ended before anybody
+/// was told of it, as when the power went: on its branch, in a folder that
+/// `ours` takes for one of such a making, and either noted as made there or cut
+/// off within Git, which finishes it now. None where a person may have made it.
+pub(crate) fn left(it: &Sought, ours: impl Fn(&Path) -> bool) -> Option<Sought> {
+    let (_, rows) = super::checkouts(it.dir.to_str()?).ok()?;
+    let row = rows.into_iter().find(|row| !row.main && !row.missing && row.branch == it.branch && ours(Path::new(&row.path)))?;
+    let found = Sought { path: PathBuf::from(&row.path), head: row.head, ..it.clone() };
+    if row.locked {
+        let private = git(&found.path, &["rev-parse", "--absolute-git-dir"], None, FAILED).ok()?;
+        let private = Path::new(OsStr::from_bytes(private.strip_suffix(b"\n")?));
+        (cut_off(&found.path, private) && finish(&found.path, private)).then_some(())?;
+        note(&found, &row.path);
+    } else {
+        let noted = git(&it.dir, &["config", "--local", "--get", &format!("branch.{}.moonshipFolder", it.branch)], None, FAILED).ok()?;
+        (noted.strip_suffix(b"\n") == Some(row.path.as_bytes())).then_some(())?;
+    }
+    Some(found)
 }
 
 /// The commit the worktree in `folder` was made at, as was noted then.

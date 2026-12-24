@@ -91,8 +91,8 @@ impl Project {
 
     /// Those that get a branch, in the project's order, each with where it
     /// starts. Named ones have to be able to; without names, one that is not
-    /// is left out.
-    fn parts(&self, options: &Options<'_>) -> Result<Vec<Part<'_>>, String> {
+    /// is left out, which is said of each in a sentence.
+    fn parts(&self, options: &Options<'_>) -> Result<(Vec<Part<'_>>, Vec<String>), String> {
         let kept = repositories::now();
         let named = match &options.repositories {
             None => None,
@@ -109,20 +109,18 @@ impl Project {
             froms.push((&one.folder, *from));
         }
         let usual = each(&wanted, |one| Point::of(self.asked(one), From::Usual));
-        let (mut parts, mut refused) = (Vec::new(), None);
+        let (mut parts, mut without) = (Vec::new(), Vec::new());
         for (one, point) in wanted.into_iter().zip(usual) {
             match point {
                 Ok(point) => parts.push(Part { one, point, fixed: false, status: "local", branches: Vec::new() }),
-                Err(issue) => {
-                    let why = format!("{}: {}", one.name, cannot(&one.folder, issue));
-                    if named.is_some() || self.is_own(one) {
-                        return Err(why);
-                    }
-                    refused.get_or_insert(why);
-                }
+                Err(issue) if named.is_some() || self.is_own(one) => return Err(format!("{}: {}", one.name, cannot(&one.folder, issue))),
+                Err(issue) => without.push((&one.name, cannot(&one.folder, issue))),
             }
         }
-        let Some(first) = parts.first() else { return Err(refused.unwrap_or_else(|| NONE.into())) };
+        let Some(first) = parts.first() else {
+            return Err(without.first().map_or_else(|| NONE.into(), |(name, why)| format!("{name}: {why}")));
+        };
+        let without = without.iter().map(|(name, why)| format!("No branch was made in {name}. {why}")).collect();
         // An earlier window says where the first one starts, and nothing of
         // the others. Where that is the branch the piece of work it asks from
         // is on, each of them starts from its own there; where it is a
@@ -153,7 +151,7 @@ impl Project {
         for (part, branches) in parts.iter_mut().zip(branches) {
             part.branches = branches.map_err(|why| format!("{}: {why}", part.one.name))?;
         }
-        Ok(parts)
+        Ok((parts, without))
     }
 
     /// The way of every repository of the project from the folder of a new
@@ -232,7 +230,7 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
     known(&mut core)?;
     let (argv, _) = workspaces::program(options.agent, options.task, &options.choice).map_err(Issue::message)?;
     let first = First { agent: options.agent, executable: if options.agent.is_empty() { "" } else { &argv[0] }, task: options.task, choice: &options.choice };
-    let mut parts = project.parts(options)?;
+    let (mut parts, without) = project.parts(options)?;
     let root = project.all.root.as_str();
     for (part, copies) in parts.iter().zip(each(&parts, |part| bring::ready(Path::new(&part.one.folder)))) {
         copies.map_err(|why| format!("{}: {why}", part.one.name))?;
@@ -280,7 +278,8 @@ pub(super) fn create(mut core: UnixStream, title: &str, id: &str, options: &Opti
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             made => made.map_err(|_| Issue::NoAccess.message())?,
         }
-        let mut warnings: Vec<String> = beside.copy(root, &place).iter().map(|name| format!("{name} could not be copied whole.")).collect();
+        let mut warnings = without.clone();
+        warnings.extend(beside.copy(root, &place).iter().map(|name| format!("{name} could not be copied whole.")));
         let sought: Vec<Sought> = parts.iter().zip(&ways).map(|(part, way)| part.point.sought(&place, place.join(way), &branch)).collect();
         if let Err((at, unmade, kept)) = make(&sought, until) {
             let after = nothing(&place, &branch, &parts, &kept);
@@ -433,6 +432,9 @@ fn tick(core: &mut UnixStream, project: &Project, parts: &[Part<'_>]) {
 pub(super) fn join(mut core: UnixStream, row: &str, id: &str, from: Option<Key>) -> Result<String, String> {
     let until = Instant::now() + making::PATIENCE;
     exchange(&mut core, false, &["repository-join"]).map_err(|why| if why == super::UNKNOWN { repositories::update("this computer") } else { why })?;
+    // One joining at a time in a piece of work: what another is at now is
+    // never taken for one that was cut off, and may be in it already then.
+    let _alone = making::Turn::at(place_of(&Project::of(&mut core, row)?.row), until).ok_or(Issue::Busy.message())?;
     let project = Project::of(&mut core, row)?;
     let one = project.find(id)?;
     let work = &project.row;
@@ -448,26 +450,38 @@ pub(super) fn join(mut core: UnixStream, row: &str, id: &str, from: Option<Key>)
     let named = |why: &str| format!("{}: {why}", one.name);
     let usual = Point::of(&one.folder, from.map_or(From::Usual, From::Key));
     let mut point = usual.map_err(|issue| named(cannot(&one.folder, issue)))?;
+    let (within, path) = beside(work, one).ok_or_else(|| Issue::NoAccess.message().to_owned())?;
+    // One that an earlier joining made, of which the Core was not told: the
+    // power went then, or the window that made it. It goes on from there.
+    let left = making::left(&point.sought(&within, path.clone(), &branch), |folder| in_place(work, folder));
     let there = making::branches(Path::new(&one.folder)).map_err(&named)?;
-    if let Some(known) = making::clash(&there, &branch) {
+    if let Some(known) = making::clash(&there, &branch).filter(|_| left.is_none()) {
         return Err(format!("{} has a branch {known} already. Rename or delete it there first.", one.name));
     }
     bring::ready(Path::new(&one.folder)).map_err(|why| named(&why))?;
-    let status = point.newest();
-    let (within, path) = beside(work, one).ok_or_else(|| Issue::NoAccess.message().to_owned())?;
-    let sought = point.sought(&within, path, &branch);
+    let was_there = left.is_some();
+    let (sought, status) = match left {
+        Some(left) => (left, "local"),
+        None => {
+            let status = point.newest();
+            (point.sought(&within, path, &branch), status)
+        }
+    };
     let after = |stays: bool| making::after(&sought.path, &branch, &[one.name.as_str()][..usize::from(stays)]);
-    making::make(&sought, until).map_err(|unmade| match unmade {
-        Unmade::Taken => named("This branch or folder already exists. Nothing was made."),
-        Unmade::Busy => named(Issue::Busy.message()),
-        Unmade::Why(why) => named(&format!("{why} {}", after(false))),
-        Unmade::Left(why) => named(&format!("{why} {}", after(true))),
-    })?;
+    if !was_there {
+        making::make(&sought, until).map_err(|unmade| match unmade {
+            Unmade::Taken => named("This branch or folder already exists. Nothing was made."),
+            Unmade::Busy => named(Issue::Busy.message()),
+            Unmade::Why(why) => named(&format!("{why} {}", after(false))),
+            Unmade::Left(why) => named(&format!("{why} {}", after(true))),
+        })?;
+    }
     let warnings = along(&one.name, &one.folder, &sought.path);
     let folder = sought.path.to_str().ok_or(Issue::NoAccess.message())?;
     let told = match exchange(&mut core, false, &["repository-join", row, &one.id, folder]) {
         Ok(told) => told,
-        Err(why) if why == super::CHECK => return Err(why),
+        // One that was there may have work in it by now: it stays.
+        Err(why) if why == super::CHECK || was_there => return Err(why),
         Err(why) => return Err(format!("{why} {}", after(making::unmake(&sought)))),
     };
     // Its id in this piece of work, and the tab its setup runs in.
@@ -479,6 +493,23 @@ pub(super) fn join(mut core: UnixStream, row: &str, id: &str, from: Option<Key>)
     ))
 }
 
+/// The folder of a piece of work: its own, or the worktree that it is.
+fn place_of(work: &Of) -> &Path {
+    Path::new(if work.place.is_empty() { &work.start } else { &work.place })
+}
+
+/// Whether `folder` is where one that joins `work` is made: within it, or
+/// beside one that is a worktree by itself, by its name.
+fn in_place(work: &Of, folder: &Path) -> bool {
+    let place = place_of(work);
+    if place.to_str().and_then(super::checkout::describe).is_none() {
+        return folder != place && folder.starts_with(place);
+    }
+    let name = |path: &Path| path.file_name().and_then(|name| name.to_str()).map(|name| format!("{name}-"));
+    let after = |begins: String| name(folder).is_some_and(|name| name.len() > begins.len() && name.starts_with(&begins));
+    folder.parent() == place.parent() && name(place).is_some_and(after)
+}
+
 /// Where a repository that joins `work` goes, and the folder it is made in:
 /// where it stands among those the work has as they do in the project, else
 /// beside them by its name. A work that is one worktree by itself has none
@@ -487,7 +518,7 @@ fn beside(work: &Of, one: &Repository) -> Option<(PathBuf, PathBuf)> {
     let free = |path: &PathBuf| path.symlink_metadata().is_err();
     let numbered = |within: &Path, name: String| (1..100).map(|n| within.join(if n == 1 { name.clone() } else { format!("{name}-{n}") })).find(|path| free(path));
     let name = Path::new(&one.folder).file_name()?.to_str()?;
-    let place = Path::new(if work.place.is_empty() { &work.start } else { &work.place });
+    let place = place_of(work);
     if super::checkout::describe(place.to_str()?).is_some() {
         let within = place.parent()?;
         return Some((within.into(), numbered(within, format!("{}-{name}", place.file_name()?.to_str()?))?));
