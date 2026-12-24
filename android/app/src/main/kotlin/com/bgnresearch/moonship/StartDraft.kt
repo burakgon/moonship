@@ -65,25 +65,28 @@ internal data class StartAsk(
     /** Null: where the project's work goes by itself. */
     val place: StartPlace? = null,
     val found: StartFound? = null,
+    /** Of several repositories, which get a new branch and where it starts in each; null: as the project has them. */
+    val ticks: StartTicks? = null,
 ) {
     val empty get() = files.isEmpty() && words.isBlank()
 
     /** The same words and files, for the same project, with the same chosen for them. */
     fun same(other: StartAsk) = words == other.words && files.map { it.file } == other.files.map { it.file } && computer == other.computer &&
-        source?.root == other.source?.root && agent == other.agent && chat == other.chat && model == other.model && place == other.place
+        source?.root == other.source?.root && agent == other.agent && chat == other.chat && model == other.model && place == other.place && ticks == other.ticks
 
     fun json(): JSONObject = JSONObject().put("words", words).put("files", JSONArray(files.map { it.json() })).putOpt("computer", computer)
         .putOpt("source", source?.kept()).putOpt("row", row?.kept()).putOpt("agent", agent).putOpt("chat", chat)
         .putOpt("model", model?.let { JSONObject().put("id", it.id).put("effort", it.effort) }).putOpt("place", place?.kept).putOpt("found", found?.json())
+        .putOpt("ticks", ticks?.json())
 
     companion object {
         fun of(json: JSONObject) = StartAsk(json.optString("words"), json.optJSONArray("files").objects().map(ChatFile::of), json.opt("computer") as? String,
             json.optJSONObject("source")?.let(::workspace), json.optJSONObject("row")?.let(::workspace), json.opt("agent") as? String,
             json.opt("chat") as? Boolean, json.optJSONObject("model")?.let { ModelPick(it.optString("id"), it.optString("effort")) },
-            StartPlace.of(json.opt("place") as? String), json.optJSONObject("found")?.let(StartFound::of))
+            StartPlace.of(json.opt("place") as? String), json.optJSONObject("found")?.let(StartFound::of), json.optJSONObject("ticks")?.let(StartTicks::of))
 
         private fun WorkspaceInfo.kept(): JSONObject = JSONObject().put("id", id).put("project", project).put("root", root).put("name", name).put("folder", folder)
-            .put("branch", branch).put("git", git)
+            .put("branch", branch).put("git", hasGit)
 
         private fun workspace(json: JSONObject) = WorkspaceInfo(json.optString("id"), json.optString("project"), json.optString("root"), json.optString("name"),
             json.optString("folder"), json.optString("branch"), emptyList(), json.optBoolean("git"))
@@ -126,6 +129,8 @@ internal class StartDraft(
     var model by mutableStateOf(ask.model)
         private set
     var place by mutableStateOf(ask.place)
+    /** Which of several repositories get a new branch, and where it starts in each. It stays so while the work goes in the project's folder instead. */
+    var ticks by mutableStateOf(ask.ticks)
     /** The branch chosen for a new one, kept while the work goes in the project's folder instead. */
     private var base by mutableStateOf(base)
     var found by mutableStateOf(ask.found)
@@ -150,7 +155,7 @@ internal class StartDraft(
     /** There is something to be kept of it. */
     val holds get() = !empty || missing.isNotEmpty() || shot != null
 
-    val ask get() = StartAsk(words, files, computer, source, row, agent, chat, model, place, found)
+    val ask get() = StartAsk(words, files, computer, source, row, agent, chat, model, place, found, ticks)
 
     // The words and their files.
 
@@ -192,6 +197,7 @@ internal class StartDraft(
         if (source != null && (computer != on || source?.id != item?.id)) {
             place = null
             base = null
+            ticks = null
         }
         computer = on
         source = item
@@ -235,6 +241,7 @@ internal class StartDraft(
         chat = ask.chat
         model = ask.model
         place = ask.place
+        ticks = ask.ticks
         source = ask.source
         computer = ask.computer
         said = null

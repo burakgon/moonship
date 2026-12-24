@@ -60,11 +60,17 @@ internal data class StartHalf(val kind: Kind, val title: String, val says: Says,
     }
 
     sealed interface Says {
-        data class Plain(val words: String) : Says
+        /** All there is to say, and shorter ways to say it for where that has no room. */
+        data class Plain(val ways: List<String>) : Says {
+            constructor(words: String) : this(listOf(words))
+            val words get() = ways.first()
+        }
         /** Who is at work there: nobody is kept from starting beside them. */
         data class Busy(val words: String) : Says
         /** The branch chosen, by the name the words give it, and what it starts from; none while that is not known. */
         data class Branch(val from: String?) : Says
+        /** The same in several repositories: where it starts in them, in words from the fullest to the shortest. */
+        data class Each(val from: List<String>) : Says
     }
 }
 
@@ -75,10 +81,10 @@ internal class StartWords(private val words: Words, locale: Locale) {
     private fun say(id: Int, vararg values: Any) = words(id, values)
 
     /** A branch's name in a sentence: of a long one its two ends, by which it is known among those of its kind. */
-    private fun short(name: String): String {
+    private fun short(name: String, to: Int = 28): String {
         val length = name.codePointCount(0, name.length)
-        if (length <= 28) return name
-        return name.substring(0, name.offsetByCodePoints(0, 14)) + "…" + name.substring(name.offsetByCodePoints(name.length, -13))
+        if (length <= to) return name
+        return name.substring(0, name.offsetByCodePoints(0, to / 2)) + "…" + name.substring(name.offsetByCodePoints(name.length, 1 - to / 2))
     }
 
     private fun from(name: String) = BranchWords.from(short(name), turkish)
@@ -89,17 +95,13 @@ internal class StartWords(private val words: Words, locale: Locale) {
 
     /** On what the work in a project's own folder goes on: the branch there, or the commit where it is on none; and how many files are not
      * committed, left out until the computer has counted them. */
-    fun folder(head: Head?, changed: Int?): String {
-        val files = when (val count = changed ?: 0) {
-            0 -> say(R.string.place_files)
-            else -> say(R.plurals.place_files_some, count)
-        }
-        return when (head) {
-            is Head.Branch -> say(R.string.place_on, on(head.name), files)
-            is Head.Commit -> say(R.string.place_on_commit, head.name, files)
-            null -> files.replaceFirstChar(Char::uppercaseChar)
-        }
+    fun folder(head: Head?, changed: Int?): String = when (head) {
+        is Head.Branch -> say(R.string.place_on, on(head.name), files(changed))
+        is Head.Commit -> say(R.string.place_on_commit, head.name, files(changed))
+        null -> files(changed).replaceFirstChar(Char::uppercaseChar)
     }
+
+    private fun files(changed: Int?) = if (changed == null || changed == 0) say(R.string.place_files) else say(R.plurals.place_files_some, changed)
 
     /** A new branch that is not chosen. */
     fun branch(from: String?) = if (from == null) say(R.string.place_own_folder) else say(R.string.place_from_own_folder, from(from))
@@ -110,22 +112,81 @@ internal class StartWords(private val words: Words, locale: Locale) {
     /** What the branch starts from, beside its name; and the ending behind that which says from where, in the language that has one. */
     fun beside(base: String) = say(R.string.place_from, base) to BranchWords.from(base, turkish).drop(base.length)
 
+    // In several repositories.
+
+    /** What the branch starts from in one of them. */
+    fun start(base: String) = say(R.string.place_from, from(base))
+
+    /** All of them by their names, as a sentence has them. */
+    private fun names(all: List<String>) = words.listed(all.map(RepositoryWords::short))
+
+    /** What the project's own folders are on, each by its name, and their files; more than [MOST_NAMED] of them are counted. */
+    fun folders(there: List<Pair<Head?, String>>, changed: Int?): List<String> {
+        val files = files(changed)
+        val counted = if ((changed ?: 0) > 0) say(R.plurals.place_count_files, there.size, files) else say(R.plurals.place_count_own, there.size)
+        if (there.size > MOST_NAMED) return listOf(counted)
+        val on = there.filter { it.first != null }.groupBy({ it.first }, { it.second }).map { (head, within) ->
+            say(R.string.place_each, if (head is Head.Commit) say(R.string.place_commit, head.name) else on((head as Head.Branch).name), names(within))
+        }
+        return if (on.isEmpty()) listOf(files.replaceFirstChar(Char::uppercaseChar)) else listOf(say(R.string.place_on, on.joinToString(", "), files), counted)
+    }
+
+    /** Where a new branch starts in those that get it, as "from" is followed by it: from the fullest that can be said of it to the shortest. */
+    fun starts(taking: List<StartSeveral.One>): List<String> {
+        val groups = taking.groupBy({ it.from }, { it.name }).toList()
+        val count = taking.size
+        fun counted(from: String) = say(R.plurals.place_in_count, count, from)
+        if (groups.size < 2) {
+            val from = from(groups.firstOrNull()?.first ?: return emptyList())
+            val whole = when {
+                count == 1 -> say(R.string.place_in_alone, from, names(groups[0].second))
+                count <= MOST_NAMED -> say(R.string.place_in_names, from, names(groups[0].second))
+                else -> counted(from)
+            }
+            return listOf(whole, counted(from), from).filterIndexed { at, _ -> at != 1 || count in 2..MOST_NAMED }
+        }
+        val points = say(if (taking.any { it.commit }) R.plurals.place_points else R.plurals.place_bases, groups.size)
+        return buildList {
+            if (count <= MOST_NAMED) add(groups.joinToString(", ") { (from, within) -> say(R.string.place_each, from(from), names(within)) })
+            if (groups.size == 2) add(counted(say(R.string.place_two_bases, short(groups[0].first, 16), BranchWords.from(short(groups[1].first, 16), turkish))))
+            add(counted(points))
+            add(points)
+        }
+    }
+
+    /** A new branch in several that is not chosen. */
+    fun branches(starts: List<String>) = starts.map { say(R.string.place_from_each, it) }
+    /** One that is, before a word gives it its name; and what it starts from, under its name. */
+    fun unnamedEach(starts: List<String>) = starts.map { say(R.string.place_named_from_each, it) }
+    fun besideEach(starts: List<String>) = starts.map { say(R.string.place_from, it) }
+
+    /** What becomes of the files beside the repositories in a folder without Git: they go along, but for those that are too [large]. */
+    fun along(some: Boolean, large: List<String>): List<String> = buildList {
+        if (some) add(say(R.string.place_beside))
+        if (large.isNotEmpty()) add(say(if (large.size == 1) R.string.place_large_one else R.string.place_large, words.listed(large)))
+    }
+
     /** The folder of a work that is there already. */
     fun work(branch: String) = if (branch.isEmpty()) say(R.string.place_has) else say(R.string.place_on_has, on(branch))
 
-    /** A folder that is the only place, and why there are no branches. */
-    fun alone(folder: String, git: Boolean, busy: String?) = (busy?.let { "$it." } ?: say(R.string.place_itself, folder)) + " " +
-        say(if (git) R.string.place_no_commit else R.string.place_no_git)
+    /** A folder that is the only place, and why there are no branches. Of several repositories [lacks] is the one that has no commit yet, "" where none of them has. */
+    fun alone(folder: String, git: Boolean, busy: String?, lacks: String? = null) = (busy?.let { "$it." } ?: say(R.string.place_itself, folder)) + " " + when {
+        !git -> say(R.string.place_no_git)
+        lacks == null -> say(R.string.place_no_commit)
+        lacks.isEmpty() -> say(R.string.place_no_commit_any)
+        else -> say(R.string.place_no_commit_in, RepositoryWords.short(lacks))
+    }
 
-    /** Who is at work in a folder: up to two by name, more as a number. They wait only where every one of them does. None: nobody is. */
-    fun busy(there: List<Worker>): String? {
+    /** Who is at work in a folder, or in the repositories [within] it: up to two by name, more as a number. They wait only where every one of them does. None: nobody is. */
+    fun busy(there: List<Worker>, within: List<String> = emptyList()): String? {
         val waits = there.all { it.waits }
+        val place = if (within.isEmpty()) say(R.string.place_there) else words.within(within.map(RepositoryWords::short))
         return when {
             there.isEmpty() -> null
-            there.size == 1 -> say(if (waits) R.string.place_waits else R.string.place_works, there[0].name)
+            there.size == 1 -> say(if (waits) R.string.place_waits else R.string.place_works, there[0].name, place)
             there.size == 2 && there[0].name != there[1].name ->
-                say(if (waits) R.string.place_two_wait else R.string.place_two_work, there[0].name, there[1].name)
-            else -> say(if (waits) R.plurals.place_some_wait else R.plurals.place_some_work, there.size)
+                say(if (waits) R.string.place_two_wait else R.string.place_two_work, there[0].name, there[1].name, place)
+            else -> say(if (waits) R.plurals.place_some_wait else R.plurals.place_some_work, there.size, place)
         }
     }
 }

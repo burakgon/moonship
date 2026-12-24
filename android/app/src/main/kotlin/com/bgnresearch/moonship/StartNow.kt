@@ -3,10 +3,12 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.AgentModel
 import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.BaseList
 import com.bgnresearch.moonship.bridge.BranchBase
 import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.PlanReading
 import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.bridge.RepositoryBase
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import org.json.JSONObject
 
@@ -66,7 +68,16 @@ internal data class StartBranches(
     val changed: Int? = null,
     /** How it names a new branch; null until the computer has told. */
     val naming: BranchNaming? = null,
-)
+    /** The repositories of a project that has several, as a new branch would start in each: [bases] are those of the first that gets one. */
+    val repositories: List<RepositoryBase> = emptyList(),
+    /** What lies beside them in a folder without Git: what goes along into the folder of new work, and what is too large for that. */
+    val loose: List<String> = emptyList(),
+    val large: List<String> = emptyList(),
+) {
+    /** As they were read of [source] on a [computer]. */
+    constructor(computer: String, source: WorkspaceInfo, read: BaseList, changed: Int? = read.changed, naming: BranchNaming? = null) :
+        this(computer, source.id, source.root, read.bases, changed, naming, read.repositories, read.loose, read.large)
+}
 
 /** The accounts whose agent's commands go without a project's variables in its Terminal, as the project's computer told: none where the project has no variables, or
  * its computer says nothing of them. */
@@ -154,8 +165,10 @@ internal class StartNow(
 
     /** The branches of the project, once they were read. */
     val branches: StartBranches? = read?.takeIf { it.computer == there?.id && it.source == source?.id }
-    /** The project has branches to start from: it is in Git, with a commit. */
-    val git get() = source?.git == true && branches?.bases?.isEmpty() != true
+    /** The project's repositories, where it has several, each with where a new branch would start in it now. */
+    val several: StartSeveral? = source?.let { row -> branches?.let { StartSeveral.of(it, row, listing?.primary(row.root), draft.ticks, draft.place) } }
+    /** The project has branches to start from: it is in Git, or its repositories are, with a commit. */
+    val git get() = source?.hasGit == true && branches?.bases?.isEmpty() != true && several?.stuck != true
     /** The branch new work starts from where none is chosen. The computer marks it where another one is checked out in the project's folder; else it is that
      * one, the first it lists. */
     val defaultBase: BranchBase? get() = branches?.bases?.mainOne()
@@ -177,14 +190,32 @@ internal class StartNow(
         val place = draft.place?.takeIf { it != StartPlace.Row } ?: last.place ?: StartPlace.Main
         return if (place == StartPlace.Folder && !sharesFolder) StartPlace.Main else place
     }
-    /** Someone is at work in the project's own folder. */
-    val busy get() = source?.let { there?.atWork(it.root) }.orEmpty().isNotEmpty()
+    /** Who is at work in the project's own folders, and in which of its repositories where nobody is in the one that agents start in. */
+    private val workers: Pair<List<Worker>, List<String>> get() {
+        val there = there ?: return emptyList<Worker>() to emptyList()
+        val root = source?.root ?: return emptyList<Worker>() to emptyList()
+        val own = there.atWork(root)
+        val others = home?.repositories.orEmpty().filter { it.source != root }.map { it.name to there.atWork(it.source) }.filter { it.second.isNotEmpty() }
+        return own + others.flatMap { it.second } to if (own.isEmpty()) others.map { it.first } else emptyList()
+    }
+    /** Someone is at work in the project's own folders. */
+    val busy get() = workers.first.isNotEmpty()
 
     /** What is checked out in the project's own folder: as told with the branches, for the list may still say what it was before. */
     private val head: Head? get() {
         val home = home ?: return null
-        val first = branches?.takeIf { it.source == home.id }?.bases?.firstOrNull() ?: return home.branch.ifEmpty { null }?.let(Head::Branch)
-        return if (first.name == "HEAD") Head.Commit(first.short) else Head.Branch(first.name)
+        val first = branches?.takeIf { it.source == home.id }?.bases?.firstOrNull()
+            ?: return home.branch.ifEmpty { home.repositories.singleOrNull()?.branch.orEmpty() }.ifEmpty { null }?.let(Head::Branch)
+        return first.head
+    }
+
+    /** The same in each of several repositories that is there, by its name. */
+    private val heads: List<Pair<Head?, String>> get() {
+        val home = home ?: return emptyList()
+        val read = several?.takeIf { branches?.source == home.id }
+        return home.repositories.filterNot { it.missing }.map { one ->
+            (read?.ones?.firstOrNull { it.id == one.id }?.here?.head ?: one.branch.ifEmpty { null }?.let(Head::Branch)) to one.name
+        }
     }
 
     /** Where the work can go: the project's own folder and a new branch, both always in sight. Where there is nothing to choose there is one, which says why;
@@ -196,18 +227,23 @@ internal class StartNow(
             val says = say.busy(there.atWork(row.folder))?.let(StartHalf.Says::Busy) ?: StartHalf.Says.Plain(say.work(visibleText(row.branch)))
             return listOf(StartHalf(StartHalf.Kind.Work, visibleText(row.name), says))
         }
-        val busy = say.busy(there.atWork(source.root))
+        val busy = workers.let { (who, within) -> say.busy(who, within) }
         if (!git) {
-            val words = say.alone(abbreviate(source.root), source.git, busy)
+            val words = say.alone(abbreviate(source.root), source.hasGit, busy, several?.let { it.lacks.orEmpty() })
             return listOf(StartHalf(StartHalf.Kind.Folder, say.folder, if (busy == null) StartHalf.Says.Plain(words) else StartHalf.Says.Busy(words)))
         }
-        val place = place
+        val chosen = place != StartPlace.Folder
         val base = (place as? StartPlace.From)?.name ?: defaultBranch
-        val branch = StartHalf(StartHalf.Kind.Branch, say.branch, if (place == StartPlace.Folder) StartHalf.Says.Plain(say.branch(base)) else StartHalf.Says.Branch(base),
-            chosen = place != StartPlace.Folder, alone = !sharesFolder, more = place != StartPlace.Folder && (branches?.bases?.size ?: 0) > 1)
+        val starts = several?.let { say.starts(it.taking) }
+        val branch = StartHalf(StartHalf.Kind.Branch, say.branch, when {
+            starts != null -> if (chosen) StartHalf.Says.Each(starts) else StartHalf.Says.Plain(say.branches(starts))
+            chosen -> StartHalf.Says.Branch(base)
+            else -> StartHalf.Says.Plain(say.branch(base))
+        }, chosen, alone = !sharesFolder, more = chosen && (several != null || (branches?.bases?.size ?: 0) > 1))
         if (!sharesFolder) return listOf(branch)
-        return listOf(StartHalf(StartHalf.Kind.Folder, say.folder, busy?.let(StartHalf.Says::Busy) ?: StartHalf.Says.Plain(say.folder(head, branches?.changed)),
-            chosen = place == StartPlace.Folder, alone = false), branch)
+        val heads = heads
+        val folder = if (heads.size > 1) say.folders(heads, branches?.changed) else listOf(say.folder(head, branches?.changed))
+        return listOf(StartHalf(StartHalf.Kind.Folder, say.folder, busy?.let(StartHalf.Says::Busy) ?: StartHalf.Says.Plain(folder), chosen = !chosen, alone = false), branch)
     }
 
     /** What the branch for [words] will be called: by the first name that is free there, as a start tries them. Null before a word is written, and while the
@@ -243,9 +279,13 @@ internal class StartNow(
     fun order(): StartOrder? {
         val there = there ?: return null
         val source = source ?: return null
-        val place = place
+        // Of several repositories each says for itself where its branch starts.
+        val several = several?.takeIf { place != StartPlace.Folder && place != StartPlace.Row }
+        val place = if (several == null) place else StartPlace.Main
+        // The next work is made in the same ones as this; of what goes on from a work only where they were chosen here.
+        val named = draft.ticks?.on != null || source.folder == source.root
         val ask = draft.ask.copy(computer = there.id, source = source, agent = agent, model = picked, chat = if (canChat) chat else draft.chat,
-            place = place.takeIf { git || row != null })
+            place = place.takeIf { git || row != null }, ticks = several?.asked(named) ?: draft.ticks)
         val standIn = standIn
         val starts = standIn?.profile ?: profile
         // Through the profile: the model and effort only where they were changed here, as the options of "+" say them, and only for an agent they are of.
@@ -334,6 +374,9 @@ internal sealed interface StartClaim {
     /** The agent's commands go without the project's variables. */
     data object Withheld : StartClaim
 }
+
+/** What is checked out where this is the first of all there is to start from. */
+internal val BranchBase.head get() = if (name == HEAD) Head.Commit(short) else Head.Branch(name)
 
 /** The one marked as the project's default branch, else the first, which is checked out in its folder. */
 internal fun List<BranchBase>.mainOne(): BranchBase? = firstOrNull { it.main } ?: firstOrNull()

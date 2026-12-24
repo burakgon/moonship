@@ -50,7 +50,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -171,10 +170,10 @@ private fun reads(page: NewWork, now: StartNow, host: Computer?): Boolean {
     /** The connection the computer can be asked on now. */
     val link = host?.connectionId?.takeIf { host.interactive && now.known }
     LaunchedEffect(host, link, source?.id) {
-        if (host == null || link == null || source == null || now.gone || !source.git) return@LaunchedEffect
+        if (host == null || link == null || source == null || now.gone || !source.hasGit) return@LaunchedEffect
         val read = ask { ProjectDirectory(host::request).bases(source.id) } ?: return@LaunchedEffect
         val before = page.branches?.takeIf { it.computer == host.id && it.root == source.root }
-        page.branches = StartBranches(host.id, source.id, source.root, read.bases, read.changed?.takeIf { source.folder == source.root } ?: before?.changed, before?.naming)
+        page.branches = StartBranches(host.id, source, read, read.changed?.takeIf { source.folder == source.root } ?: before?.changed, before?.naming)
     }
     /** The project, once it is known to have branches to start from. */
     val started = now.branches?.source?.takeIf { now.git }
@@ -466,60 +465,5 @@ private fun AddFiles(fleet: Fleet, draft: StartDraft, enabled: Boolean) {
     Box {
         HeadControl(G.Plus, t(R.string.foot_add), tag = "new-workspace-attach", enabled = enabled) { open = true }
         MenuPopup(open, { open = false }) { chosenBy(pickers, files = true, pictures = true, camera) }
-    }
-}
-
-// Another branch to start from.
-
-/** Every branch of the project, on the computer and on its remotes, to find the one a new branch starts from. */
-internal class BranchSheet(val page: NewWork) : Panel, Overlay {
-    val draft = page.draft
-    val query = TextFieldState()
-    override val subject: Any get() = listOf("start-branches", draft.id)
-}
-
-@Composable
-internal fun BranchSheetScreen(fleet: Fleet, sheet: BranchSheet) {
-    val page = sheet.page
-    val now = page.now()
-    // Other words stand in the field: a branch would be chosen for them.
-    LaunchedEffect(page.draft === sheet.draft) { if (page.draft !== sheet.draft) fleet.close(sheet) }
-    WholeSheet(t(R.string.branch_other), { if (fleet.panel === sheet) fleet.back() }, "branches") { go ->
-        SearchField(sheet.query, t(R.string.branch_find), "branch-query", most = 256)
-        val typed = sheet.query.text.toString()
-        val all = now.branches?.bases.orEmpty()
-        val found = remember(all, typed) { ClientSearch(typed).let { search -> all.filter { search.score(it.name) != null } } }
-        val first = now.defaultBase?.name
-        if (found.isEmpty()) return@WholeSheet PlaceState(PlaceState.Empty, "", tag = "branch-none", failed = "",
-            empty = PlaceWords(t(R.string.home_no_results, visibleText(typed)), icon = G.Search))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("branch-rows"), contentPadding = PaddingValues(bottom = Measure.margin)) {
-            items(found, { it.key }) { base ->
-                val place = if (base.name == first) StartPlace.Main else StartPlace.From(base.name)
-                val chosen = now.place == place
-                SignRow(if (base.remote) G.Globe else G.GitBranch, Modifier.tagged("branch-" + base.name).semantics { this.selected = chosen }, press = {
-                    sheet.draft.place = place
-                    go()
-                }, end = if (chosen) ({ Glyph(G.Check, tint = Brand.word, size = 20.dp.grown()) }) else null) {
-                    BranchName(if (base.name == "HEAD") t(R.string.branch_commit) else visibleText(base.name), base.short.takeUnless { chosen })
-                }
-            }
-        }
-    }
-}
-
-/** A branch, and its commit's number at the row's end where both fit whole in one line. Else the number stands under the name, which has the row's width. */
-@Composable
-internal fun BranchName(name: String, number: String?) = Layout({
-    NameText(name, style = ChangesRow.name, maxLines = 3)
-    if (number != null) Text(number, color = ink.quiet, style = Type.code, maxLines = 1, softWrap = false)
-}, Modifier.fillMaxWidth()) { parts, constraints ->
-    val loose = constraints.copy(minWidth = 0, minHeight = 0)
-    val beside = parts.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } + 12.dp.roundToPx() <= constraints.maxWidth
-    val first = parts[0].measure(loose)
-    val second = parts.getOrNull(1)?.measure(loose)
-    val height = if (second == null) first.height else if (beside) maxOf(first.height, second.height) else first.height + second.height
-    layout(constraints.maxWidth, height) {
-        first.placeRelative(0, if (beside) (height - first.height) / 2 else 0)
-        second?.placeRelative(if (beside) constraints.maxWidth - second.width else 0, if (beside) (height - second.height) / 2 else first.height)
     }
 }

@@ -300,14 +300,18 @@ private fun FileMark(file: ChangedFile, tick: Tick, enabled: Boolean, taken: Boo
         Tick.Off -> ToggleableState.Off
     }
     Box(place.triStateToggleable(state, enabled, Role.Checkbox, onClick = press).tagged("mark-$tag").semantics { contentDescription = words }
-        .padding(start = Measure.margin, end = 12.dp).alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) {
-        val size = minOf(20.dp.grown(), ChangesRow.sign)
-        if (tick == Tick.Off) Glyph(G.Circle, tint = ink.quiet, size = size)
-        // As wide as the ring round it is while it is empty.
-        else Box(Modifier.size(size * .92f).then(if (taken) Modifier.background(ink.text, CircleShape) else Modifier.border(1.5.dp, ink.muted, CircleShape)),
-            contentAlignment = Alignment.Center) {
-            Glyph(if (tick == Tick.On) G.Check else G.Minus, tint = if (taken) ink.base else ink.muted, size = size * .64f)
-        }
+        .padding(start = Measure.margin, end = 12.dp).alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) { TickRound(tick, taken) }
+}
+
+/** The round of a tick: full, or a ring where it is not [taken]. */
+@Composable
+internal fun TickRound(tick: Tick, taken: Boolean = true) {
+    val size = minOf(20.dp.grown(), ChangesRow.sign)
+    if (tick == Tick.Off) Glyph(G.Circle, tint = ink.quiet, size = size)
+    // As wide as the ring round it is while it is empty.
+    else Box(Modifier.size(size * .92f).then(if (taken) Modifier.background(ink.text, CircleShape) else Modifier.border(1.5.dp, ink.muted, CircleShape)),
+        contentAlignment = Alignment.Center) {
+        Glyph(if (tick == Tick.On) G.Check else G.Minus, tint = if (taken) ink.base else ink.muted, size = size * .64f)
     }
 }
 

@@ -50,6 +50,7 @@ class StartDraftTest {
         draft.choose("claude@work", ModelPick("claude-haiku-5-5", "low"))
         draft.chat = false
         draft.place = StartPlace.From("topic")
+        draft.ticks = StartTicks(setOf("web"), mapOf("server" to "topic"))
         draft.add("a.png")
         val gone = draft.add("b.png")
         before.keep()
@@ -59,6 +60,7 @@ class StartDraftTest {
         val again = drafts.waiting("studio", "/w/orbit")!!
         assertEquals("Fix the flicker", again.words)
         assertEquals(listOf("claude@work", ModelPick("claude-haiku-5-5", "low"), false, StartPlace.From("topic")), listOf(again.agent, again.model, again.chat, again.place))
+        assertEquals(draft.ticks, again.ticks)
         assertEquals("retry" to "retry", again.source?.id to again.row?.id)
         assertEquals(listOf("a.png"), again.files.map { it.name })
         // One that is not on the device any more is said, until the words are gone.

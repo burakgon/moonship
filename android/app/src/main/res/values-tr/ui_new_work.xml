@@ -27,18 +27,65 @@
     <string name="place_itself">%1$s klasörünün kendisinde çalışır.</string>
     <string name="place_no_git">Git olmadan dal olmaz.</string>
     <string name="place_no_commit">Dal açmak için ilk commit’i yapın.</string>
-    <string name="place_works">%1$s şu an orada çalışıyor</string>
-    <string name="place_waits">%1$s orada sizi bekliyor</string>
-    <string name="place_two_work">%1$s ve %2$s şu an orada çalışıyor</string>
-    <string name="place_two_wait">%1$s ve %2$s orada sizi bekliyor</string>
+    <!-- Her birinin son değeri yeridir: "orada", "server deposunda". -->
+    <string name="place_works">%1$s şu an %2$s çalışıyor</string>
+    <string name="place_waits">%1$s %2$s sizi bekliyor</string>
+    <string name="place_two_work">%1$s ve %2$s şu an %3$s çalışıyor</string>
+    <string name="place_two_wait">%1$s ve %2$s %3$s sizi bekliyor</string>
     <plurals name="place_some_work">
-        <item quantity="one">Şu an orada %1$d ajan çalışıyor</item>
-        <item quantity="other">Şu an orada %1$d ajan çalışıyor</item>
+        <item quantity="one">Şu an %2$s %1$d ajan çalışıyor</item>
+        <item quantity="other">Şu an %2$s %1$d ajan çalışıyor</item>
     </plurals>
     <plurals name="place_some_wait">
-        <item quantity="one">%1$d ajan orada sizi bekliyor</item>
-        <item quantity="other">%1$d ajan orada sizi bekliyor</item>
+        <item quantity="one">%1$d ajan %2$s sizi bekliyor</item>
+        <item quantity="other">%1$d ajan %2$s sizi bekliyor</item>
     </plurals>
+    <string name="place_there">orada</string>
+    <!-- Aynısı, birkaç deposu olan bir projede: adlarıyla ya da kaç tane olduklarıyla. -->
+    <string name="place_within">%1$s deposunda</string>
+    <string name="place_within_names">%1$s depolarında</string>
+    <plurals name="place_within_count">
+        <item quantity="one">%1$d depoda</item>
+        <item quantity="other">%1$d depoda</item>
+    </plurals>
+    <!-- Her birinin nerede olduğu: "web main’de", "web ve server 1a2b3c4 commit’inde". -->
+    <string name="place_each">%2$s %1$s</string>
+    <string name="place_commit">%1$s commit’inde</string>
+    <plurals name="place_count_files">
+        <item quantity="one">%1$d depoda, %2$s</item>
+        <item quantity="other">%1$d depoda, %2$s</item>
+    </plurals>
+    <plurals name="place_count_own">
+        <item quantity="one">%1$d depoda, kendi dosyalarınızda</item>
+        <item quantity="other">%1$d depoda, kendi dosyalarınızda</item>
+    </plurals>
+    <!-- Yeni dalın onlarda nereden başladığı: "main’den, web ve server depolarında". -->
+    <string name="place_from_each">%1$s</string>
+    <string name="place_named_from_each">Adını işinizden alır; %1$s başlar</string>
+    <string name="place_in_alone">%1$s, yalnızca %2$s deposunda</string>
+    <string name="place_in_names">%1$s, %2$s depolarında</string>
+    <plurals name="place_in_count">
+        <item quantity="one">%2$s, %1$d depoda</item>
+        <item quantity="other">%2$s, %1$d depoda</item>
+    </plurals>
+    <string name="place_two_bases">%1$s ve %2$s</string>
+    <plurals name="place_bases">
+        <item quantity="one">%1$d daldan</item>
+        <item quantity="other">%1$d daldan</item>
+    </plurals>
+    <plurals name="place_points">
+        <item quantity="one">%1$d başlangıç noktasından</item>
+        <item quantity="other">%1$d başlangıç noktasından</item>
+    </plurals>
+    <string name="place_no_commit_in">Dal açmak için %1$s deposunda ilk commit’i yapın.</string>
+    <string name="place_no_commit_any">Dal açmak için depolarından birinde ilk commit’i yapın.</string>
+    <!-- Dalın hangilerinde açılacağı. -->
+    <string name="place_repositories">Depolarını ve her birinde nereden başlayacağını seçin</string>
+    <string name="place_own">Projenin kendi deposu</string>
+    <string name="place_last">Yeni dal en az bir depoda açılır</string>
+    <string name="place_beside">Depoların yanındaki dosyalar kopyalanır: onlardaki değişiklik bu işte kalır.</string>
+    <string name="place_large_one">%1$s kopyalanmaz: çok büyük.</string>
+    <string name="place_large">%1$s kopyalanmaz: çok büyükler.</string>
     <string name="place_other">Başka Bir Yer Seç</string>
     <string name="place_branches">Başlayabileceği dalları göster</string>
     <string name="branch_other">Başka Dal</string>
@@ -82,6 +129,7 @@
     <string name="new_work_withheld">Codex’in Terminal’de çalıştırdığı komutlar bu projenin değişkenlerini almaz. Sohbette alır.</string>
     <!-- Ne olduğu -->
     <string name="new_work_branch_gone">O dal artık yok. Başlamak için başka bir dal seçin.</string>
+    <string name="new_work_branch_gone_in">%1$s deposundaki o dal artık yok. Başlamak için başka bir dal seçin.</string>
     <string name="new_work_nothing_started">%1$s Hiçbir şey başlatılmadı. Tekrar deneyin.</string>
     <string name="new_work_unsure">Bilgisayar başlayıp başlamadığını söylemedi. Yeniden göndermeden önce listeye bakın.</string>
     <string name="new_work_never">Başlamadı: bağlantı koptu.</string>

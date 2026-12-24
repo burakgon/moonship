@@ -8,6 +8,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -42,6 +43,7 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -196,7 +198,7 @@ private fun Half(page: NewWork, now: StartNow, half: StartHalf, enabled: Boolean
     val ground = if (!half.chosen) Color.Transparent else if (ink.dark) ink.text.copy(alpha = .12f) else Brand.blue.copy(alpha = .14f)
     val tint = if (half.chosen) ink.text else ink.text.copy(alpha = .8f)
     val draft = page.draft
-    val branches = t(R.string.place_branches)
+    val branches = t(if (now.several == null) R.string.place_branches else R.string.place_repositories)
     // Chooses it; pressed once more, a new branch asks from which it starts.
     val choose = { if (!half.chosen) draft.choose(folder = half.kind == StartHalf.Kind.Folder) else if (half.more) page.fleet.open(BranchSheet(page)) }
     val still = !enabled || half.alone && !half.more
@@ -265,17 +267,68 @@ private object HalfPolicy : MeasurePolicy {
 private fun Says(page: NewWork, now: StartNow, half: StartHalf) {
     @Composable fun line(words: String, tint: Color, modifier: Modifier = Modifier) =
         Text(words, modifier, color = tint, style = Type.second, maxLines = MOST, overflow = TextOverflow.Ellipsis)
-    // As high as it is before it is chosen: nothing moves as the branch gets its name.
-    if (half.kind == StartHalf.Kind.Branch) line(startWords().branch("main"), Color.Transparent, Modifier.clearAndSetSemantics {})
+    // As high as it is before it is chosen, and of several repositories as it is before it has its name: nothing moves as the branch gets that.
+    if (half.kind == StartHalf.Kind.Branch) {
+        val several = now.several?.let { startWords().unnamedEach(startWords().starts(it.taking)) }
+        if (several == null) line(startWords().branch("main"), Color.Transparent, Modifier.clearAndSetSemantics {})
+        else Ways(several, Color.Transparent, Modifier.clearAndSetSemantics {})
+    }
     when (val says = half.says) {
-        is StartHalf.Says.Plain -> line(says.words, ink.muted)
+        is StartHalf.Says.Plain -> if (says.ways.size > 1) Ways(says.ways, ink.muted) else line(says.words, ink.muted)
         is StartHalf.Says.Busy -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val high = with(androidx.compose.ui.platform.LocalDensity.current) { Type.second.lineHeight.toDp() }
             Box(Modifier.heightIn(min = high), contentAlignment = Alignment.Center) { Box(Modifier.size(6.dp).background(ink.warning, CircleShape)) }
             line(says.words, ink.warning)
         }
         is StartHalf.Says.Branch -> BranchSays(page, now, says.from, half.more)
+        is StartHalf.Says.Each -> EachSays(says.from, now.branch(page.draft.words), half.more)
     }
+}
+
+/** A sentence in the fullest of its [ways] that there is room for, all of its lines; the shortest is cut where even that has too little. Read aloud it is the fullest. */
+@Composable
+private fun Ways(ways: List<String>, tint: Color, modifier: Modifier = Modifier, more: Boolean = false) =
+    Fullest(ways.map { way -> { Branching(way, tint, more, if (way == ways.last()) MOST else Int.MAX_VALUE) } }, modifier.clearAndSetSemantics { text = AnnotatedString(ways.first()) })
+
+/** The first of [all] that has room for as high as it wants to be, else the last. They ask for the room of the first. */
+@Composable
+private fun Fullest(all: List<@Composable () -> Unit>, modifier: Modifier) = Layout(all, modifier, object : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val ways = measurables.map { it.single() }
+        val way = (ways.firstOrNull { it.maxIntrinsicHeight(constraints.maxWidth) <= constraints.maxHeight } ?: ways.last()).measure(constraints.copy(minWidth = 0, minHeight = 0))
+        return layout(way.width, way.height) { way.placeRelative(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int) = measurables.first().single().maxIntrinsicHeight(width)
+})
+
+/** Words, and behind them the arrow of what a press opens where there is [more]. */
+@Composable
+private fun Branching(words: String, tint: Color, more: Boolean, lines: Int = MOST) {
+    val arrow = mapOf("arrow" to InlineTextContent(Placeholder(11.sp, 11.sp, PlaceholderVerticalAlign.TextCenter)) { Glyph(G.ChevronDown, tint = tint, size = 11.dp.grown()) })
+    Text(buildAnnotatedString {
+        append(words)
+        // The arrow goes to the next line with the last word, never alone.
+        if (more) {
+            append('\u00A0')
+            appendInlineContent("arrow", "\u200B")
+        }
+    }, color = tint, style = Type.second, maxLines = lines, overflow = TextOverflow.Ellipsis, inlineContent = arrow)
+}
+
+/** What a new branch in several repositories says once it is chosen: its name, which has a line of its own here, and under it where it starts in them. With one line left both
+ * share that, as with one repository. */
+@Composable
+private fun EachSays(starts: List<String>, name: String?, more: Boolean) {
+    val words = startWords()
+    if (name == null) return Ways(words.unnamedEach(starts), ink.muted, more = more)
+    val ways = words.besideEach(starts)
+    Fullest(ways.map<String, @Composable () -> Unit> { way -> {
+        Column {
+            Text(name, color = ink.text, style = Type.second, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            Branching(way, ink.muted, more, Int.MAX_VALUE)
+        }
+    } } + { NameAndBase(name, ways.last() to "", more) }, Modifier.clearAndSetSemantics { text = AnnotatedString("$name, ${ways.first()}") })
 }
 
 /** As many lines as a sentence of the card has at most. */
@@ -324,17 +377,7 @@ internal fun NameAndBase(name: String, base: Pair<String, String>?, more: Boolea
 private fun BranchSays(page: NewWork, now: StartNow, from: String?, more: Boolean) {
     val words = startWords()
     val name = now.branch(page.draft.words)
-    val arrow = mapOf("arrow" to InlineTextContent(Placeholder(11.sp, 11.sp, PlaceholderVerticalAlign.TextCenter)) { Glyph(G.ChevronDown, tint = ink.muted, size = 11.dp.grown()) })
-    fun line(says: String) = buildAnnotatedString {
-        append(says)
-        // The arrow goes to the next line with the last word, never alone.
-        if (more) {
-            append('\u00A0')
-            appendInlineContent("arrow", "\u200B")
-        }
-    }
-    if (name == null) Text(line(words.unnamed(from)), color = ink.muted, style = Type.second, maxLines = MOST, overflow = TextOverflow.Ellipsis, inlineContent = arrow)
-    else NameAndBase(name, from?.let(words::beside), more)
+    if (name == null) Branching(words.unnamed(from), ink.muted, more) else NameAndBase(name, from?.let(words::beside), more)
 }
 
 // Who.

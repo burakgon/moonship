@@ -689,3 +689,15 @@ internal object RepositoryWords {
     /** Words for an agent, which may have begun in another of them. */
     fun about(one: ProjectRepository, words: String): String = "$words\n\nThis is about the repository ${one.name}, in ${one.folder}."
 }
+
+/** So many repositories are named in a sentence; of more it is said how many they are. */
+internal const val MOST_NAMED = 3
+
+/** Names in a sentence: "web, server and docs". */
+internal fun Words.listed(all: List<String>): String =
+    if (all.size < 2) all.joinToString() else this(R.string.task_and, arrayOf(all.dropLast(1).joinToString(", "), all.last()))
+
+/** In which repositories something is, by their [names]: "in web and server". */
+internal fun Words.within(names: List<String>): String =
+    if (names.size > MOST_NAMED) this(R.plurals.place_within_count, arrayOf(names.size))
+    else this(if (names.size == 1) R.string.place_within else R.string.place_within_names, arrayOf(listed(names)))

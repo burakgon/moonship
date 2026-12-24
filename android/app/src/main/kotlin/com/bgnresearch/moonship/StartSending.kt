@@ -2,6 +2,8 @@ package com.bgnresearch.moonship
 
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.edit
+import com.bgnresearch.moonship.bridge.BaseList
+import com.bgnresearch.moonship.bridge.BranchInEach
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
@@ -26,6 +28,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** What a computer says where a name is another's: nothing was made then. */
 private val TAKEN = setOf("That name is already in use here. Choose another workspace name.", "This branch or folder already exists. Choose another name.")
+/** The same of one of several repositories, which it names. */
+private const val TAKEN_IN = " already. Write another name"
 /** What it says where it does not know itself what came of it. */
 private val UNSURE = setOf("The result is uncertain. Refresh before trying again.",
     "Could not confirm the change. Refresh and check this computer before trying again.")
@@ -306,13 +310,18 @@ private suspend fun Fleet.make(start: Starting, host: Computer): Started {
     if (here && !shares) return Started(ProjectDirectory(host::answerTo).open(order.source.id), "", "")
     val task = firstTask(order, host)
     val agent = order.program.ifEmpty { null }
-    if (!here && order.source.git) {
-        val bases = try {
-            ProjectDirectory(host::answerTo).bases(order.source.id).bases
+    if (!here && order.source.hasGit) {
+        val read = try {
+            ProjectDirectory(host::answerTo).bases(order.source.id)
         } catch (error: LinkException) {
             // Without a commit it works in the project's own folder.
-            if (error.remoteWords() == NO_COMMIT) emptyList() else throw error
+            if (error.remoteWords() == NO_COMMIT) BaseList(emptyList()) else throw error
         }
+        StartSeveral.of(StartBranches(host.id, order.source, read), order.source, host.projects.listing.primary(order.source.root), order.ask.ticks, order.place)?.let {
+            val each = inEach(it, order.ask.ticks?.on != null, host)
+            return attempt(start, host) { name -> this.start(order.source.id, name, null, latest = false, agent, task, order.choice, each) }
+        }
+        val bases = read.bases
         val base = (order.place as? StartPlace.From)?.let { bases.named(it.name) } ?: bases.mainOne().takeIf { order.place == StartPlace.Main }
         if (base != null) return attempt(start, host) { name ->
             this.start(order.source.id, name, base.key, latest = order.tasks, agent, task, order.choice)
@@ -321,6 +330,18 @@ private suspend fun Fleet.make(start: Starting, host: Computer): Started {
     }
     val item = folder(order, host)
     return attempt(start, host) { name -> this.start(item.id, name, null, latest = false, agent, task, order.choice) }
+}
+
+/** The branch in each of [several] repositories that gets it: which they are, where the start is to say so ([named]), and what it starts from in those where that is not
+ * their default branch, as each has its branches now. */
+private suspend fun Fleet.inEach(several: StartSeveral, named: Boolean, host: Computer): BranchInEach {
+    val from = several.taking.mapNotNull { one ->
+        val name = one.chosen ?: return@mapNotNull null
+        val base = one.here?.takeIf { it.name == name } ?: ProjectDirectory(host::answerTo).bases(one.asks).bases.named(name)
+            ?: throw StartRefused(app.getString(R.string.new_work_branch_gone_in, visibleText(one.name)))
+        one.id to base.key
+    }
+    return BranchInEach(if (named) several.taking.map { it.id } else null, from)
 }
 
 /** The workspace whose folder new work shares. Where the list has a project by its branches alone, its own folder is taken into it first. */
@@ -411,7 +432,7 @@ private suspend fun Fleet.sure(start: Starting, name: String, host: Computer, as
             throw error
         }
         val words = error.remoteWords() ?: throw StartUnsure()
-        throw if (words in TAKEN) NameTaken(words) else if (words in UNSURE) StartUnsure() else StartRefused(words)
+        throw if (words in TAKEN || TAKEN_IN in words) NameTaken(words) else if (words in UNSURE) StartUnsure() else StartRefused(words)
     }
 }
 

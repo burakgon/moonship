@@ -27,18 +27,65 @@
     <string name="place_itself">Works in %1$s itself.</string>
     <string name="place_no_git">Without Git there are no branches.</string>
     <string name="place_no_commit">Make the first commit to start branches.</string>
-    <string name="place_works">%1$s is at work there now</string>
-    <string name="place_waits">%1$s waits for you there</string>
-    <string name="place_two_work">%1$s and %2$s are at work there now</string>
-    <string name="place_two_wait">%1$s and %2$s wait for you there</string>
+    <!-- The last value of each is where: "there", "in server". -->
+    <string name="place_works">%1$s is at work %2$s now</string>
+    <string name="place_waits">%1$s waits for you %2$s</string>
+    <string name="place_two_work">%1$s and %2$s are at work %3$s now</string>
+    <string name="place_two_wait">%1$s and %2$s wait for you %3$s</string>
     <plurals name="place_some_work">
-        <item quantity="one">%1$d agent is at work there now</item>
-        <item quantity="other">%1$d agents are at work there now</item>
+        <item quantity="one">%1$d agent is at work %2$s now</item>
+        <item quantity="other">%1$d agents are at work %2$s now</item>
     </plurals>
     <plurals name="place_some_wait">
-        <item quantity="one">%1$d agent waits for you there</item>
-        <item quantity="other">%1$d agents wait for you there</item>
+        <item quantity="one">%1$d agent waits for you %2$s</item>
+        <item quantity="other">%1$d agents wait for you %2$s</item>
     </plurals>
+    <string name="place_there">there</string>
+    <!-- The same in a project with several repositories, by their names or by how many they are. -->
+    <string name="place_within">in %1$s</string>
+    <string name="place_within_names">in %1$s</string>
+    <plurals name="place_within_count">
+        <item quantity="one">in %1$d repository</item>
+        <item quantity="other">in %1$d repositories</item>
+    </plurals>
+    <!-- What each of them is on: "main in web", "commit 1a2b3c4 in web and server". -->
+    <string name="place_each">%1$s in %2$s</string>
+    <string name="place_commit">commit %1$s</string>
+    <plurals name="place_count_files">
+        <item quantity="one">In %1$d repository, %2$s</item>
+        <item quantity="other">In %1$d repositories, %2$s</item>
+    </plurals>
+    <plurals name="place_count_own">
+        <item quantity="one">In your own files, in %1$d repository</item>
+        <item quantity="other">In your own files, in %1$d repositories</item>
+    </plurals>
+    <!-- What a new branch starts from in them. It follows "from": "main, in web and server". -->
+    <string name="place_from_each">From %1$s</string>
+    <string name="place_named_from_each">Named after your task, from %1$s</string>
+    <string name="place_in_alone">%1$s, in %2$s alone</string>
+    <string name="place_in_names">%1$s, in %2$s</string>
+    <plurals name="place_in_count">
+        <item quantity="one">%2$s, in %1$d repository</item>
+        <item quantity="other">%2$s, in %1$d repositories</item>
+    </plurals>
+    <string name="place_two_bases">%1$s and %2$s</string>
+    <plurals name="place_bases">
+        <item quantity="one">%1$d branch</item>
+        <item quantity="other">%1$d branches</item>
+    </plurals>
+    <plurals name="place_points">
+        <item quantity="one">%1$d starting point</item>
+        <item quantity="other">%1$d starting points</item>
+    </plurals>
+    <string name="place_no_commit_in">Make the first commit in %1$s to start branches.</string>
+    <string name="place_no_commit_any">Make the first commit in one of its repositories to start branches.</string>
+    <!-- Which of them get the branch. -->
+    <string name="place_repositories">Choose its repositories and what it starts from in each</string>
+    <string name="place_own">The project’s own</string>
+    <string name="place_last">A new branch is made in one repository at least</string>
+    <string name="place_beside">Files beside the repositories are copied: a change to them stays in this work.</string>
+    <string name="place_large_one">%1$s is not copied: it is too large.</string>
+    <string name="place_large">%1$s are not copied: they are too large.</string>
     <string name="place_other">Choose Another Place</string>
     <string name="place_branches">Show the branches it can start from</string>
     <string name="branch_other">Other Branch</string>
@@ -82,6 +129,7 @@
     <string name="new_work_withheld">Codex’s commands in a Terminal go without this project’s variables. In a chat they have them.</string>
     <!-- What became of it -->
     <string name="new_work_branch_gone">That branch is gone. Choose another one to start from.</string>
+    <string name="new_work_branch_gone_in">That branch of %1$s is gone. Choose another one to start from.</string>
     <string name="new_work_nothing_started">%1$s Nothing was started. Try again.</string>
     <string name="new_work_unsure">The computer did not say whether it started. Look in the list before you send it again.</string>
     <string name="new_work_never">It did not start: the connection was lost.</string>

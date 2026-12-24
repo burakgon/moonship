@@ -101,7 +101,9 @@ internal fun Fleet.openFolder(host: Computer, item: WorkspaceInfo) {
 internal fun Fleet.newBranch(host: Computer, item: WorkspaceInfo) {
     if (locked || host !in saved) return
     val draft = draft(host, item)
-    draft.place = if (draft.row == null || item.branch.isEmpty()) StartPlace.Main else StartPlace.From(item.branch)
+    val ticks = if (draft.row == null) null else StartTicks.of(item, host.projects.listing)
+    draft.ticks = ticks
+    draft.place = if (draft.row == null || ticks != null || item.branch.isEmpty()) StartPlace.Main else StartPlace.From(item.branch)
     present(draft, keyboard = true, host)
 }
 
