@@ -4,6 +4,7 @@
 use super::seen::{orbit_and_atlas, workspace};
 use super::*;
 
+const RETURN: u16 = 0x24;
 const ESCAPE: u16 = 0x35;
 
 /// What a person presses in a window.
@@ -19,7 +20,7 @@ pub(super) fn in_front(app: &mut App) -> Option<u32> {
 fn writes_for(app: &mut App) -> Option<String> {
     let scene = app.scene();
     let lead = scene.lines().find(|line| line.starts_with("new-lead page "))?;
-    lead.rsplit(' ').next().map(str::to_owned)
+    lead.split(" on ").next()?.rsplit(' ').next().map(str::to_owned)
 }
 
 /// How a window looks once it stands still, but for what it hears
@@ -265,6 +266,52 @@ fn new_work_written_for_a_project_is_in_the_window_that_has_it() {
     until(|| shown(&mut app) != asks && shown(&mut app) != "shows");
     let new = shown(&mut app);
     assert_terminal_folder(&host, &new, &workspace(&host, "Search").1);
+}
+
+/// The project chosen on the page for new work takes the words along to the
+/// window that has it, also from the page of another computer. The first
+/// window shows what it did before.
+#[test]
+fn words_for_new_work_go_along_to_the_window_of_the_project_chosen() {
+    let pair = Pair::new();
+    let (mut app, _) = orbit_and_atlas(&pair.here);
+    terminal_in(&pair.there, "Moss", "There");
+    pair.run(&["bridge", "connect", "studio"]);
+    see(&mut app, "\nworkspace studio.Moss ");
+    let orbit = open(&mut app, &project(&pair.here, "Orbit"));
+    app.back_to("studio.Moss");
+    see(&mut app, "active-computer studio ");
+    let moss = open(&mut app, &project(&pair.there, "Moss"));
+    app.back_to("local.Atlas");
+    see(&mut app, "active-computer local ");
+    let ways: [(u32, &str, &str, Press); 3] = [
+        (orbit, "Orbit", "Fix the build", |app| app.choose("Orbit")),
+        (moss, "Moss", "Look at it there", |app| app.choose("Moss")),
+        (orbit, "Orbit", "Draw it", |app| {
+            app.choose("Open Folder…");
+            see(app, "picker card ");
+            app.ask("commit orbit");
+            see(app, " chosen Orbit");
+            send_key(app, RETURN, 0);
+        }),
+    ];
+    for (own, name, says, choose) in ways {
+        keys_to(&mut app, Some(1));
+        let before = looks(&mut app);
+        app.ask("command 81");
+        until(|| page_of(&mut app).as_deref() == Some("Atlas"));
+        assert_eq!(page_words(&mut app), "");
+        app.ask(&format!("commit {says}"));
+        app.click("chip project");
+        choose(&mut app);
+        until(|| in_front(&mut app) == Some(own));
+        within(&mut app, own, |app| {
+            until(|| writes_for(app).as_deref() == Some(name) && page_words(app) == says);
+            app.ask("commit , please");
+            assert_eq!(page_words(app), format!("{says}, please"));
+        });
+        until(|| looks(&mut app) == before);
+    }
 }
 
 /// What is of all of Moonship opens in the main window, which comes forward

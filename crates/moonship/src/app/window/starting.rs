@@ -6,7 +6,7 @@ use crate::app::{
     folders::{self, Folders},
     new_workspace::{self, Change, Drafts, Drawer, NewWorkspace, Of, Part, Place, Room, Source, Work},
     projects::{self, Workspace},
-    sidebar::Goes,
+    sidebar::{Goes, Holds},
     starts::{self, Landed, Made, News, Start},
     talk::Fill,
 };
@@ -292,7 +292,10 @@ impl Viewer {
     }
 
     fn compose(&mut self, view: View, source: Option<Source>, to: To) {
-        if let Some(there) = source.as_ref().and_then(|source| self.window_of_page(&source.id)) {
+        // What was written on a page of another computer for it comes onto a
+        // page here first, and goes with that.
+        let brings = source.as_ref().is_some_and(|source| self.starting.drafts.brings(self.connection.name(), &source.root));
+        if let Some(there) = source.as_ref().filter(|_| !brings).and_then(|source| self.window_of_page(&source.id)) {
             let computer = self.connection.name().to_owned();
             return self.lead(view, there, &computer, move |there, view| there.compose(view, source, to));
         }
@@ -325,7 +328,32 @@ impl Viewer {
         self.starting.back = left.map(|(from, ..)| from);
         self.pressed = None;
         self.lay_page(view, there);
+        if brings {
+            self.hand_page(view, false);
+        }
         view.request_frame();
+    }
+
+    /// Where another window has the project that was chosen on the page, it
+    /// goes there with what is written on it, and is to `start` there where
+    /// that was pressed already. Here what was before it is there again.
+    /// Whether it went.
+    fn hand_page(&mut self, view: View, start: bool) -> bool {
+        let Some(source) = self.starting.card.as_ref().and_then(|card| card.source.clone()) else { return false };
+        let Some(there) = self.window_of_page(&source.id) else { return false };
+        let Some(goes) = self.bar.as_mut().map(|bar| bar.goes_to(&Holds::Project(source.root))) else { return false };
+        let (route, back) = (self.connection.clone(), self.starting.back.take());
+        let along = self.starting_part(view, &route, &goes);
+        self.lead(view, there, route.name(), move |there, view| {
+            there.join_starting(view, along, true);
+            if start {
+                there.start_card(view);
+            }
+        });
+        if let Some(back) = back {
+            self.go_to(view, &back);
+        }
+        true
     }
 
     /// Takes out the new work that goes to another window. Where the page
@@ -477,7 +505,7 @@ impl Viewer {
                         let waited = card.take_waiting();
                         self.starting.keep();
                         // Return was pressed while it was read: it starts now.
-                        if waited {
+                        if !self.hand_page(view, waited) && waited {
                             self.start_card(view);
                         }
                     }
@@ -917,8 +945,12 @@ impl Viewer {
             return self.open_projects(view, crate::app::projects_page::Pick::Add, computer);
         }
         if let Some(card) = &mut self.starting.card {
+            let goes = matches!(change, Change::Project(_));
             card.change(view, change);
             self.starting.keep();
+            if goes {
+                self.hand_page(view, false);
+            }
         }
     }
 

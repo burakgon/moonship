@@ -296,6 +296,11 @@ impl Drafts {
             .map(|page| ((computer.to_owned(), root.to_owned()), page.id, Instant::now()));
     }
 
+    /// Whether something goes on on the next page of this project.
+    pub fn brings(&self, computer: &str, root: &str) -> bool {
+        self.carried.as_ref().is_some_and(|((to, of), _, since)| to == computer && of == root && since.elapsed() < PATIENCE)
+    }
+
     /// The page's work is on its way: what was written for it is no draft
     /// any more, and stays in the file until it is made.
     pub fn sent(&mut self) {
