@@ -2184,6 +2184,8 @@
 "%@ answered it already. What you wrote for it is in the field." = "%@ zaten yanıtladı. Onun için yazdıklarınız alanda.";
 
 /* What is new since 0.38, on the page of that name */
+"Several repositories in one project" = "Bir projede birkaç depo";
+"Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both." = "Bilgisayarda bir web sitesiyle sunucusunu tek projede toplayın: ikisi için tek ajan, tek yeni dal ve tek Değişiklikler sayfası.";
 "An agent can sleep" = "Ajanlar uyuyabilir";
 "Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it." = "Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.";
 "One list of MCP servers" = "Tek bir MCP sunucusu listesi";
@@ -2198,9 +2200,7 @@
 "Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour." = "Yerini değiştirmek için bir projeye, çalışma alanına ya da gruba basılı tutun. Projeleri adı ve rengi olan gruplarda toplayın.";
 "Go back in a conversation" = "Konuşmada geri dönün";
 "Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back." = "Buradan Düzenle, Terminal’de çalışan Claude Code, Codex ve Pi’nin sohbetinde de var. Geri Al her şeyi geri getirir.";
-"Notes on a plan" = "Plana notlar";
-"Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along." = "Sizi bekleyen bir planın satırına dokunup neyin değişmesi gerektiğini yazın. Yanıtınız notları da götürür.";
-"Sleep and MCP servers need Moonship 0.40 on the computer too, what ran needs 0.39, and groups, going back and notes 0.38." = "Uyku ve MCP sunucuları için bilgisayarda da Moonship 0.40 gerekir; neyin çalıştığını görmek için 0.39, gruplar, geri dönme ve notlar için 0.38 yeter.";
+"Several repositories need Moonship 0.42 on the computer too, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38." = "Birkaç depo için bilgisayarda da Moonship 0.42 gerekir; uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar ve geri dönme için 0.38 yeter.";
 
 /* What ran in a turn: the button under its answer, and the sheet that opens, a row for each run */
 "What Ran" = "Neler Çalıştı";

@@ -11,7 +11,9 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
-    <string name="release_computer">Sleep and MCP servers need Moonship 0.40 on the computer too, what ran needs 0.39, and groups, going back and notes 0.38.</string>
+    <string name="release_computer">Several repositories need Moonship 0.42 on the computer too, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38.</string>
+    <string name="release_repositories">Several repositories in one project</string>
+    <string name="release_repositories_hint">Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both.</string>
     <string name="release_sleep">An agent can sleep</string>
     <string name="release_sleep_hint">Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it.</string>
     <string name="release_servers">One list of MCP servers</string>
@@ -26,6 +28,4 @@
     <string name="release_groups_hint">Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour.</string>
     <string name="release_back">Go back in a conversation</string>
     <string name="release_back_hint">Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back.</string>
-    <string name="release_notes">Notes on a plan</string>
-    <string name="release_notes_hint">Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along.</string>
 </resources>

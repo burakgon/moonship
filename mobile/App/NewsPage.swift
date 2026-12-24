@@ -23,6 +23,11 @@ struct NewsPage: View {
             }
             Section {
                 NewRow(
+                    sign: "folder.badge.plus", name: "Several repositories in one project",
+                    detail:
+                        "Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both."
+                )
+                NewRow(
                     sign: "moon.zzz", name: "An agent can sleep",
                     detail:
                         "Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it."
@@ -57,14 +62,9 @@ struct NewsPage: View {
                     detail:
                         "Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back."
                 )
-                NewRow(
-                    sign: "checklist", name: "Notes on a plan",
-                    detail:
-                        "Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along."
-                )
             } footer: {
                 Text(
-                    "Sleep and MCP servers need Moonship 0.40 on the computer too, what ran needs 0.39, and groups, going back and notes 0.38."
+                    "Several repositories need Moonship 0.42 on the computer too, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38."
                 )
             }
             Section {
