@@ -303,6 +303,19 @@ fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
     assert_eq!(log(&ms).matches("compact ").count(), 1, "{}", log(&ms));
 }
 
+/// Where too little was said to sum up, its Terminal alone told so, and the
+/// chat took the press and said nothing.
+#[test]
+fn a_conversation_with_too_little_to_compact_says_so() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    say(&ms, &id, "few", "minded", 1);
+    let refused = client.ask(r#"{"do":"compact"}"#);
+    assert!(refused.contains(r#""error":"It could not compact the conversation: Not enough messages to compact.""#), "{refused} {}", ms.ok(&["read", &id]));
+    client.ask(r#"{"do":"send","text":"and on"}"#);
+    client.until(|l| l.contains("Terminal answer to: and on"));
+}
+
 /// A message sent as a choice goes in waits for it, and the other way round.
 #[test]
 fn a_choice_and_a_message_go_into_the_terminal_one_after_the_other() {

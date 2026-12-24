@@ -575,6 +575,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         return $answers->(error => 'session.load: refused by a hook') if $told_to{forbidden};
         return $answers->(error => 'a turn is running') if $working && $menu eq '' && !$ask;
         return $answers->(error => 'a turn, a dialog or another machine holds the conversation; it is swapped between turns') if $held || $working || $menu ne '' || $ask || $picker || $sure || $list;
+        return $answers->(error => 'Not enough messages to compact.') if $asked->{do} eq 'compact' && $told_to{few};
         if ($asked->{do} eq 'compact') { logged('mod compacts', $asked->{words} // ''); $answers->(ok => {}); return $compacts->() }
         my $to = $asked->{id} // sprintf('%08x-3333-4333-8333-%012x', $$, int(Time::HiRes::time() * 1000));
         return $answers->(error => "no conversation $to") if $asked->{id} && !-e "$home/projects/stand-in/$to.jsonl";
@@ -796,9 +797,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         if ($line =~ m{^/compact(?: (.+))?$}) {
             my $about = $1 // ''; utf8::encode($about); logged('compact', $about);
+            if ($told_to{few}) { my $words = "❯ /compact\n  ⎿  Not enough messages to compact."; utf8::encode($words); $back->(); $draw->(); $say->($words); next }
             $compacts->(); next;
         }
-        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
+        if ($line =~ /^(warm|odd|stuck|heavy|hook|screen|dull|forbidden|mute|early|few)$/) { $told_to{$1} = 1; logged('told to', $1); $say->('minded'); next }
         # `claude -p` run by its own Bash tool: below it, with the same
         # secret, it tells of a session of its own while it runs.
         if ($line eq 'nested') {

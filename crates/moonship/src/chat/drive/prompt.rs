@@ -299,6 +299,13 @@ pub fn prompt(screen: &Screen) -> Option<Prompt> {
     Some(Prompt { draft: draft.join("\n"), sure: theirs || !any, stashed, works })
 }
 
+/// What Claude Code says came of the last command: the row under it, near
+/// the line.
+pub fn came_of(screen: &Screen) -> Option<String> {
+    let (above, _) = rules(screen)?;
+    (above.saturating_sub(12)..above).rev().find_map(|at| row(screen, at, 0).0.trim_start().strip_prefix('⎿').map(|said| said.trim().to_owned()))
+}
+
 /// What stands under the line, broken over rows in a narrow Terminal.
 fn under(screen: &Screen, below: usize) -> String {
     let rows: Vec<String> = (below + 1..screen.size().1 as usize).map(|at| row(screen, at, 0).0).collect();

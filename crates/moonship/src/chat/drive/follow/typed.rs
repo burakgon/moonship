@@ -126,7 +126,13 @@ impl Errand for Compact {
         }
         let here = prompt(screen).filter(|prompt| !prompt.draft.starts_with("/compact"));
         match here {
-            Some(prompt) if prompt.works || self.0.looks >= LOOKS / 2 => Next::Done,
+            Some(prompt) if prompt.works => Next::Done,
+            // It is not at it. That there is too little to sum up it says
+            // there alone.
+            Some(_) if self.0.looks >= LOOKS / 2 => match prompt::came_of(screen).filter(|said| said.contains("Not enough messages")) {
+                Some(said) => Next::Never(format!("It could not compact the conversation: {said}").into()),
+                None => Next::Done,
+            },
             _ => Next::Wait,
         }
     }
@@ -407,6 +413,11 @@ mod tests {
         assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact\x1b[201~\r");
         waits(&mut compact, &quiet(), LOOKS / 2 - 1);
         assert_eq!(compact.next(&quiet()), Next::Done);
+        let little = screen(&["❯ /compact", "  ⎿  Not enough messages to compact.", "", RULE, "❯ ", RULE, "  ⏸ manual mode on"]);
+        let mut compact = Compact::new("").unwrap();
+        assert_eq!(keys(compact.next(&quiet())), "\x1b[200~/compact\x1b[201~\r");
+        waits(&mut compact, &little, LOOKS / 2 - 1);
+        assert_eq!(compact.next(&little), Next::Never("It could not compact the conversation: Not enough messages to compact.".into()));
         // A long line becomes a mark there, and no command.
         assert!(Compact::new(&"word ".repeat(200)).is_none());
     }
