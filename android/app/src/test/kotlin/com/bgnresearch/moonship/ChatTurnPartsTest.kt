@@ -89,11 +89,39 @@ class ChatTurnPartsTest {
         // Where they go back in none it is said why, and with one repository nothing is named.
         val none = items(JSONObject("""{"id":"m","kind":"user","at":1}"""),
             JSONObject("""{"id":"t","kind":"turn","at":2,"checkpoint":{"name":"web","folder":"$folder","why":"the disk was full.","others":[{"name":"server","folder":"/home/dev/server","why":"the disk was full."}]}}"""))
-        assertEquals(Stays(R.string.rewind_files_why, "the disk was full."), filesStay(none, none.first(), folder, git = true) { false })
+        assertEquals(Stays(R.string.repository_rewind_why, "the disk was full.", "web"), filesStay(none, none.first(), folder, git = true) { false })
+        assertEquals("The files cannot be taken back in web: it is gone." to "web deposundaki dosyalar geri alınamaz: it is gone.",
+            AppWords.says(Say.of(R.string.repository_rewind_why, "web", "it is gone.")))
         assertNull(whereFilesGoBack(none.filesBack(none.first(), folder)))
         val plain = items(JSONObject("""{"id":"m","kind":"user","at":1}"""), JSONObject("""{"id":"t","kind":"turn","at":2,"checkpoint":{"before":"a1"}}"""))
         assertNull(whereFilesGoBack(plain.filesBack(plain.first(), folder)))
         assertEquals(1, plain.filesBack(plain.first(), folder).size)
+    }
+
+    /** In the repository the chat works in a person's own changes go back too; in those beside it, where others work as well, only what the conversation
+     * changed. */
+    @Test fun itIsSaidInWhichAPersonsOwnChangesGoBack() {
+        fun says(item: ChatItem, here: String = folder) = AppWords.says(whatGoesBack(chat.filesBack(item, here)))
+        val ignored = " Files Git ignores stay as they are." to " Git’in yok saydığı dosyalar olduğu gibi kalır."
+        fun said(english: String, turkish: String) = "Take the Files Back Too $english." + ignored.first to "Dosyaları da Geri Al, $turkish." + ignored.second
+        assertEquals(said("also undoes what changed in web since then, yours included, and in server and docs what this conversation changed",
+            "web deposunda o zamandan beri değişenleri sizinkiler dahil, server ve docs depolarında ise bu konuşmanın değiştirdiklerini geri alır"), says(first))
+        // The files of server stay: the sentence before says so.
+        assertEquals(said("also undoes what changed in web since then, yours included, and in docs what this conversation changed",
+            "web deposunda o zamandan beri değişenleri sizinkiler dahil, docs deposunda ise bu konuşmanın değiştirdiklerini geri alır"), says(second))
+        // It works above them all, in none of them.
+        assertEquals(said("undoes what this conversation changed in web, server and docs",
+            "bu konuşmanın web, server ve docs depolarında değiştirdiklerini geri alır"), says(first, "/home/dev"))
+        fun back(json: String) = items(JSONObject("""{"id":"m","kind":"user","at":1}"""), JSONObject("""{"id":"t","kind":"turn","at":2,"checkpoint":$json}""")).let { it.filesBack(it.first(), folder) }
+        val alone = back("""{"name":"web","folder":"$folder","before":"a1","others":[{"name":"server","folder":"/home/dev/server","why":"another agent worked in it at the same time."}]}""")
+        assertEquals(said("also undoes what changed in web since then, yours included",
+            "web deposunda o zamandan beri değişenleri sizinkiler dahil geri alır"), AppWords.says(whatGoesBack(alone)))
+        assertEquals("The files can go back too, in web. Those in server stay as they are: another agent worked in it at the same time." to
+            "web deposundaki dosyalar da geri alınabilir. server deposundakiler olduğu gibi kalıyor: aynı anda orada başka bir ajan çalıştı.", AppWords.says(whereFilesGoBack(alone)))
+        val beside = back("""{"name":"web","folder":"$folder","why":"it is gone.","others":[{"name":"server","folder":"/home/dev/server","before":"b2"}]}""")
+        assertEquals(said("undoes what this conversation changed in server", "bu konuşmanın server deposunda değiştirdiklerini geri alır"), AppWords.says(whatGoesBack(beside)))
+        // With one repository every word stays as it was.
+        assertNull(whatGoesBack(back("""{"before":"a1"}""")))
     }
 
     /** The project had one repository as the first of the turns began, and another since: that one is the chat's own all along. */

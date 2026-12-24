@@ -67,6 +67,13 @@
     <string name="repository_back_one">The files can go back too, in %1$s.</string>
     <string name="repository_back">The files can go back too, in %1$s.</string>
     <string name="repository_back_later">Another chat works in %1$s now: the files can be taken back once it stops.</string>
+    <!-- What becomes of the files with the second answer: in the one the chat works in, and in one or more beside it. -->
+    <string name="repository_rewind_own">Take the Files Back Too also undoes what changed in %1$s since then, yours included. Files Git ignores stay as they are.</string>
+    <string name="repository_rewind_one">Take the Files Back Too also undoes what changed in %1$s since then, yours included, and in %2$s what this conversation changed. Files Git ignores stay as they are.</string>
+    <string name="repository_rewind">Take the Files Back Too also undoes what changed in %1$s since then, yours included, and in %2$s what this conversation changed. Files Git ignores stay as they are.</string>
+    <string name="repository_rewind_beside_one">Take the Files Back Too undoes what this conversation changed in %1$s. Files Git ignores stay as they are.</string>
+    <string name="repository_rewind_beside">Take the Files Back Too undoes what this conversation changed in %1$s. Files Git ignores stay as they are.</string>
+    <string name="repository_rewind_why">The files cannot be taken back in %1$s: %2$s</string>
     <!-- One more of its project's repositories for a piece of work, and what gives its folder to an agent in a Terminal there. -->
     <string name="repository_add">Add Repository</string>
     <string name="repository_adding">Adding %1$s…</string>

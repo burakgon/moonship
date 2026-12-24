@@ -37,6 +37,8 @@ internal data class ChatFilesBack(
     val name: String = "", val folder: String = "",
     /** Why they stay as they are, where no checkpoint of before is kept; empty where nothing says it. */
     val stays: String? = null,
+    /** The chat works in it: there all that changed since goes back, and in the others what the turns that go had changed. */
+    val own: Boolean = false,
 )
 
 /** What a turn tells of each repository: of the one the chat's folder is in first, as a turn always told it, then of the others in the project's order. */
@@ -64,7 +66,7 @@ internal fun List<ChatItem>.filesBack(message: ChatItem, here: String): List<Cha
         val own = part.folder.isEmpty() || i == 0 && part.folder.holds(here)
         val before = all[if (own) "" else part.folder]
         all[if (own) "" else part.folder] = when {
-            before == null -> ChatFilesBack(part.name, part.folder, if (part.kept) null else part.why.orEmpty())
+            before == null -> ChatFilesBack(part.name, part.folder, if (part.kept) null else part.why.orEmpty(), own)
             before.name.isEmpty() -> before.copy(name = part.name, folder = part.folder)
             else -> before
         }
@@ -83,6 +85,20 @@ internal fun whereFilesGoBack(all: List<ChatFilesBack>): Say? {
         said += Say.theirs("Those in ${one.name} stay as they are" + if (one.stays.isEmpty()) "." else ": ${one.stays}")
     }
     return Say.all(*said.toTypedArray())
+}
+
+/** What becomes of a person's own changes as the files go back in several repositories; none where there are not several. */
+internal fun whatGoesBack(all: List<ChatFilesBack>): Say? {
+    if (all.size < 2) return null
+    val back = all.filter { it.stays == null }
+    val own = back.firstOrNull { it.own }?.let { visibleText(it.name) }
+    val beside = back.filter { !it.own }.map { it.name }
+    val one = beside.size == 1
+    return when {
+        own == null -> Say.of(if (one) R.string.repository_rewind_beside_one else R.string.repository_rewind_beside, RepositoryWords.listed(beside))
+        beside.isEmpty() -> Say.of(R.string.repository_rewind_own, own)
+        else -> Say.of(if (one) R.string.repository_rewind_one else R.string.repository_rewind, own, RepositoryWords.listed(beside))
+    }
 }
 
 /** What [turn] changed as it can be looked at: for each repository where it changed a file the trees its checkpoints kept. [repositories] are those of its

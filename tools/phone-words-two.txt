@@ -22,3 +22,5 @@ in %s | one repository is "web deposunda", several are "web ve server depoların
 %s repositories | where they are counted "3 depo", where something of them is lost "3 deponun"
 Named after your task, from %s | in several repositories a list follows, with commas of its own: a semicolon stands before it
 The files can go back too, in %s. | one repository is "deposundaki", several are "depolarındaki"
+Take the Files Back Too also undoes what changed in %s since then, yours included, and in %s what this conversation changed. Files Git ignores stay as they are. | one beside it is "deposunda", several are "depolarında"
+Take the Files Back Too undoes what this conversation changed in %s. Files Git ignores stay as they are. | one repository is "deposunda", several are "depolarında"

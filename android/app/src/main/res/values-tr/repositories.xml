@@ -67,6 +67,13 @@
     <string name="repository_back_one">%1$s deposundaki dosyalar da geri alınabilir.</string>
     <string name="repository_back">%1$s depolarındaki dosyalar da geri alınabilir.</string>
     <string name="repository_back_later">Şu an %1$s deposunda başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.</string>
+    <!-- What becomes of the files with the second answer: in the one the chat works in, and in one or more beside it. -->
+    <string name="repository_rewind_own">Dosyaları da Geri Al, %1$s deposunda o zamandan beri değişenleri sizinkiler dahil geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>
+    <string name="repository_rewind_one">Dosyaları da Geri Al, %1$s deposunda o zamandan beri değişenleri sizinkiler dahil, %2$s deposunda ise bu konuşmanın değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>
+    <string name="repository_rewind">Dosyaları da Geri Al, %1$s deposunda o zamandan beri değişenleri sizinkiler dahil, %2$s depolarında ise bu konuşmanın değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>
+    <string name="repository_rewind_beside_one">Dosyaları da Geri Al, bu konuşmanın %1$s deposunda değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>
+    <string name="repository_rewind_beside">Dosyaları da Geri Al, bu konuşmanın %1$s depolarında değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.</string>
+    <string name="repository_rewind_why">%1$s deposundaki dosyalar geri alınamaz: %2$s</string>
     <!-- One more of its project's repositories for a piece of work, and what gives its folder to an agent in a Terminal there. -->
     <string name="repository_add">Depo Ekle</string>
     <string name="repository_adding">%1$s ekleniyor…</string>

@@ -2092,6 +2092,12 @@
 "%@ returns to the field to be edited and sent again, and the conversation goes back to before it, in its Terminal too. Undo brings it all back." = "%@ düzenlenip yeniden gönderilmek üzere alana döner, konuşma da onun öncesine döner, Terminal’inde de. Geri Al hepsini geri getirir.";
 "Take the Files Back Too also undoes what the agent changed in the files since then. A file changed after that stays as it is and is named. Files Git ignores stay as they are." = "Dosyaları da Geri Al, ajanın o zamandan beri dosyalarda değiştirdiklerini de geri alır. Ondan sonra değişen bir dosya olduğu gibi kalır ve adıyla söylenir. Git’in yok saydığı dosyalar olduğu gibi kalır.";
 "The files cannot be taken back: %@" = "Dosyalar geri alınamaz: %@";
+"The files cannot be taken back in %@: %@" = "%@ deposundaki dosyalar geri alınamaz: %@";
+"Take the Files Back Too also undoes what changed in %@ since then, yours included. Files Git ignores stay as they are." = "Dosyaları da Geri Al, %@ deposunda o zamandan beri değişenleri sizinkiler dahil geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
+"files.undoes.one %@ %@" = "Dosyaları da Geri Al, %@ deposunda o zamandan beri değişenleri sizinkiler dahil, %@ deposunda ise bu konuşmanın değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
+"Take the Files Back Too also undoes what changed in %@ since then, yours included, and in %@ what this conversation changed. Files Git ignores stay as they are." = "Dosyaları da Geri Al, %@ deposunda o zamandan beri değişenleri sizinkiler dahil, %@ depolarında ise bu konuşmanın değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
+"files.undoes.one %@" = "Dosyaları da Geri Al, bu konuşmanın %@ deposunda değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
+"Take the Files Back Too undoes what this conversation changed in %@. Files Git ignores stay as they are." = "Dosyaları da Geri Al, bu konuşmanın %@ depolarında değiştirdiklerini geri alır. Git’in yok saydığı dosyalar olduğu gibi kalır.";
 "The files cannot be taken back: no checkpoint of them was kept when it was sent." = "Dosyalar geri alınamaz: gönderildiğinde dosyaların kontrol noktası tutulmadı.";
 "Set Up…" = "Kur…";
 "Set Up" = "Kur";

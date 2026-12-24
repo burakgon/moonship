@@ -30,6 +30,9 @@ struct ChatFilesBack: Equatable {
     /// Why they stay as they are, where no checkpoint of before is kept;
     /// empty where nothing says it.
     var stays: String?
+    /// The chat works in it: there all that changed since goes back, and in
+    /// the others what the turns that go had changed.
+    var own = false
 }
 
 extension ChatItem {
@@ -76,7 +79,7 @@ extension ChatFeed {
                 let folder = own ? nil : part.folder
                 guard let at = all.firstIndex(where: { $0.folder == folder }) else {
                     let stays = part.kept ? nil : part.why ?? ""
-                    all.append((folder, ChatFilesBack(name: part.name, folder: part.folder, stays: stays)))
+                    all.append((folder, ChatFilesBack(name: part.name, folder: part.folder, stays: stays, own: own)))
                     continue
                 }
                 if all[at].one.name.isEmpty { (all[at].one.name, all[at].one.folder) = (part.name, part.folder) }
@@ -101,6 +104,46 @@ extension ChatFeed {
             one.stays.map { "Those in \(one.name) stay as they are" + ($0.isEmpty ? "." : ": " + $0) }
         }
         return ([goes] + stay.map { ChatWords.sentences(ReviewSource.visible($0)) }).joined(separator: " ")
+    }
+
+    /// What becomes of a person's own changes as the files go back in several
+    /// repositories; nothing where there are not several.
+    func saysWhatGoesBack(_ message: ChatItem) -> String? {
+        let all = filesBack(to: message)
+        guard all.count > 1 else { return nil }
+        let back = all.filter { $0.stays == nil }
+        let beside = back.filter { !$0.own }.map(\.name)
+        let others = RepositoryWords.listed(beside)
+        guard let own = back.first(where: \.own).map({ ReviewSource.visible($0.name) }) else {
+            return beside.count == 1
+                ? String(
+                    localized: "files.undoes.one %@",
+                    defaultValue:
+                        "Take the Files Back Too undoes what this conversation changed in \(others). Files Git ignores stay as they are."
+                )
+                : String(
+                    localized:
+                        "Take the Files Back Too undoes what this conversation changed in \(others). Files Git ignores stay as they are."
+                )
+        }
+        return switch beside.count {
+        case 0:
+            String(
+                localized:
+                    "Take the Files Back Too also undoes what changed in \(own) since then, yours included. Files Git ignores stay as they are."
+            )
+        case 1:
+            String(
+                localized: "files.undoes.one %@ %@",
+                defaultValue:
+                    "Take the Files Back Too also undoes what changed in \(own) since then, yours included, and in \(others) what this conversation changed. Files Git ignores stay as they are."
+            )
+        default:
+            String(
+                localized:
+                    "Take the Files Back Too also undoes what changed in \(own) since then, yours included, and in \(others) what this conversation changed. Files Git ignores stay as they are."
+            )
+        }
     }
 }
 

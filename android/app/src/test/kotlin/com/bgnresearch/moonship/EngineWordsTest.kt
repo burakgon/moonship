@@ -289,6 +289,17 @@ class EngineWordsTest {
                 "Buradaki turlar server deposundaki dosyalarıyla birlikte geri alınamaz: kısmi bir klonda; Git dosyaları okumak için onları ağdan indirebilir.",
             "This turn could not be recorded in web, so its files there cannot be taken back: it was typed in the Terminal, where its files are not kept as a turn begins." to
                 "Bu tur web deposunda kaydedilemedi, bu yüzden oradaki dosyaları geri alınamaz: Terminal’de yazıldı; orada bir tur başlarken dosyaları tutulmuyor.",
+            // Other agents work in the repositories beside the conversation's own.
+            "Those in server stay as they are: another agent worked in it at the same time." to
+                "server deposundakiler olduğu gibi kalıyor: aynı anda orada başka bir ajan çalıştı.",
+            "Those in server stay as they are: Moonship could not tell whether another agent worked in it at the same time." to
+                "server deposundakiler olduğu gibi kalıyor: Moonship aynı anda orada başka bir ajanın çalışıp çalışmadığını öğrenemedi.",
+            "The files cannot be taken back in web: another agent worked in it at the same time." to
+                "web deposundaki dosyalar geri alınamaz: aynı anda orada başka bir ajan çalıştı.",
+            "A deletion that was cut off left its files at /home/dev/.fix. There are others at /home/dev/fix by now: move those away first." to
+                "Yarıda kalan bir silmenin dosyaları şurada duruyor: /home/dev/.fix. Şurada artık başka dosyalar var: /home/dev/fix. Önce onları başka yere taşıyın.",
+            "Only on this computer" to
+                "Yalnızca bu bilgisayarda",
             // What an agent was told of them: our words to it stay as it got them.
             "Kimi was told: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits." to
                 "Kimi ajanına şu söylendi: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits.",

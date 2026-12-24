@@ -64,19 +64,35 @@ import Testing
 
     /// A chat with a program of its own, whose project has three
     /// repositories: two messages, each with its turn.
-    private func chat() async throws -> ScriptedChat {
+    private func chat(in folder: String = "/home/dev/web") async throws -> ScriptedChat {
+        try await self.chat(
+            in: folder,
+            with: [
+                ["id": "i1", "kind": "user", "text": "Add a health check", "state": "sent"],
+                try Told.said("turn"),
+                ["id": "i3", "kind": "user", "text": "And one for the pages", "state": "sent"],
+                try Told.said("unkept"),
+                try Told.said("unkeptNote"),
+            ])
+    }
+
+    private func chat(in folder: String, with items: [[String: Any]]) async throws -> ScriptedChat {
         let talk = try await ScriptedChat()
-        talk.folder = "/home/dev/web"
-        talk.begin(with: [
-            ["id": "i1", "kind": "user", "text": "Add a health check", "state": "sent"],
-            try Told.said("turn"),
-            ["id": "i3", "kind": "user", "text": "And one for the pages", "state": "sent"],
-            try Told.said("unkept"),
-            try Told.said("unkeptNote"),
-        ])
+        talk.folder = folder
+        talk.begin(with: items)
         try await talk.appear()
-        try await talk.until { talk.feed.items.count == 5 }
+        try await talk.until { talk.feed.items.count == items.count }
         return talk
+    }
+
+    /// One message whose turn kept the files as `checkpoint` tells.
+    private func chat(keeping checkpoint: [String: Any]) async throws -> ScriptedChat {
+        try await self.chat(
+            in: "/home/dev/web",
+            with: [
+                ["id": "m", "kind": "user", "text": "Add a health check", "state": "sent"],
+                ["id": "t", "kind": "turn", "end": "done", "checkpoint": checkpoint],
+            ])
     }
 
     @Test func goingBackNamesWhereTheFilesGoAndWhyTheyStay() async throws {
@@ -103,6 +119,80 @@ import Testing
                 "web ve docs depolarındaki dosyalar da geri alınabilir. "
                     + "server deposundakiler olduğu gibi kalıyor: Git dosyaları tutamadı.",
             ].contains(some))
+    }
+
+    /// In the repository the chat works in a person's own changes go back
+    /// too; in those beside it, where others work as well, only what the
+    /// conversation changed.
+    @Test func itIsSaidInWhichAPersonsOwnChangesGoBack() async throws {
+        func said(_ english: String, _ turkish: String) -> [String?] {
+            [
+                "Take the Files Back Too \(english). Files Git ignores stay as they are.",
+                "Dosyaları da Geri Al, \(turkish). Git’in yok saydığı dosyalar olduğu gibi kalır.",
+            ]
+        }
+        func all(_ turkish: String) -> String { "web deposunda o zamandan beri değişenleri sizinkiler dahil" + turkish }
+        let talk = try await chat()
+        defer { talk.end() }
+        let (first, second) = (try #require(talk.feed.items.first), talk.feed.items[2])
+        #expect(
+            said(
+                "also undoes what changed in web since then, yours included, "
+                    + "and in server and docs what this conversation changed",
+                all(", server ve docs depolarında ise bu konuşmanın değiştirdiklerini geri alır")
+            ).contains(talk.feed.saysWhatGoesBack(first)))
+        // The files of server stay: the sentence before says so.
+        #expect(
+            said(
+                "also undoes what changed in web since then, yours included, "
+                    + "and in docs what this conversation changed",
+                all(", docs deposunda ise bu konuşmanın değiştirdiklerini geri alır")
+            ).contains(talk.feed.saysWhatGoesBack(second)))
+        // It works above them all, in none of them.
+        let above = try await chat(in: "/home/dev")
+        defer { above.end() }
+        #expect(
+            said(
+                "undoes what this conversation changed in web, server and docs",
+                "bu konuşmanın web, server ve docs depolarında değiştirdiklerini geri alır"
+            ).contains(above.feed.saysWhatGoesBack(try #require(above.feed.items.first))))
+        func place(_ name: String, _ how: [String: Any]) -> [String: Any] {
+            how.merging(["name": name, "folder": "/home/dev/" + name]) { $1 }
+        }
+        let shared = "another agent worked in it at the same time."
+        let alone = try await chat(
+            keeping: place("web", ["before": "a1", "others": [place("server", ["why": shared])]]))
+        defer { alone.end() }
+        let one = try #require(alone.feed.items.first)
+        #expect(
+            said("also undoes what changed in web since then, yours included", all(" geri alır"))
+                .contains(alone.feed.saysWhatGoesBack(one)))
+        #expect(
+            [
+                "The files can go back too, in web. Those in server stay as they are: " + shared,
+                "web deposundaki dosyalar da geri alınabilir. "
+                    + "server deposundakiler olduğu gibi kalıyor: aynı anda orada başka bir ajan çalıştı.",
+            ].contains(alone.feed.saysWhereFilesGoBack(one)))
+        let beside = try await chat(
+            keeping: place("web", ["why": shared, "others": [place("server", ["before": "b2"])]]))
+        defer { beside.end() }
+        #expect(
+            said(
+                "undoes what this conversation changed in server",
+                "bu konuşmanın server deposunda değiştirdiklerini geri alır"
+            ).contains(beside.feed.saysWhatGoesBack(try #require(beside.feed.items.first))))
+        // Where they go back in none, the first one's name stands before why.
+        let none = try await chat(keeping: place("web", ["why": shared]))
+        defer { none.end() }
+        #expect(
+            [
+                "The files cannot be taken back in web: " + shared,
+                "web deposundaki dosyalar geri alınamaz: aynı anda orada başka bir ajan çalıştı.",
+            ].contains(none.feed.filesStay(try #require(none.feed.items.first), others: [])))
+        // With one repository every word stays as it was.
+        let plain = try await chat(keeping: ["before": "a1"])
+        defer { plain.end() }
+        #expect(plain.feed.saysWhatGoesBack(try #require(plain.feed.items.first)) == nil)
     }
 
     /// The files go back in every repository or in none; the conversation

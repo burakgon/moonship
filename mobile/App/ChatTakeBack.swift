@@ -87,7 +87,14 @@ extension ChatFeed {
     private func unkept(_ turn: ChatItem?) -> String {
         let noted = turn.flatMap { turn in items.first { $0.id == "unrecorded-" + turn.id } }
         let said = [turn?["checkpoint"]?["why"], noted?["why"]].compactMap { ChatAsk.words($0?.string) }
-        if let why = said.first { return String(localized: "The files cannot be taken back: \(ChatWords.local(why))") }
+        if let why = said.first {
+            // With several repositories that of the first is told, which has
+            // a name.
+            guard let name = ChatAsk.words(turn?["checkpoint"]?["name"]?.string).map(ReviewSource.visible) else {
+                return String(localized: "The files cannot be taken back: \(ChatWords.local(why))")
+            }
+            return String(localized: "The files cannot be taken back in \(name): \(ChatWords.local(why))")
+        }
         if let off = ChatAsk.words(items.first { $0.id == "checkpoints-off" }?.text) { return ChatWords.sentences(off) }
         return hello?.git == false
             ? String(
@@ -219,10 +226,11 @@ struct ChatRewindQuestion: ViewModifier {
                         localized:
                             "Take the Files Back Too also undoes what the agent changed in the files since then. A file changed after that stays as it is and is named. Files Git ignores stay as they are."
                     )
-                    : String(
-                        localized:
-                            "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are."
-                    ))
+                    : feed.saysWhatGoesBack(item)
+                        ?? String(
+                            localized:
+                                "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are."
+                        ))
             let goes =
                 there
                 ? String(
