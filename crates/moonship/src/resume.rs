@@ -190,8 +190,21 @@ pub fn wrapped(shell: &str, then: &[String], command: Vec<String>, theirs: &[Str
     // Names only: one sh could not unset would end it before the shell.
     let theirs: Vec<&str> = theirs.iter().map(String::as_str).filter(|name| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')).collect();
     let unset = if theirs.is_empty() { String::new() } else { format!("unset {}; ", theirs.join(" ")) };
-    let script = format!(r#"trap : INT; "$@"; {unset}exec {}"#, then.join(" "));
+    let script = format!("{WAITS}{unset}exec {}", then.join(" "));
     Some(["/bin/sh", "-c", &script, shell].into_iter().map(str::to_owned).chain(command).collect())
+}
+
+/// How the sh begins that waits for an agent which came back.
+const WAITS: &str = r#"trap : INT; "$@"; "#;
+
+/// The program an sh in process `pid` waits for that `wrapped` made: none
+/// once it has ended, nor of any other shell. It runs in the group of that
+/// sh, which has the terminal all the while, as a shell has at its prompt.
+pub fn waited_for(pid: sys::Pid) -> Option<sys::Pid> {
+    if !matches!(&sys::arguments(pid)[..], [_, flag, script, ..] if flag == "-c" && script.starts_with(WAITS)) {
+        return None;
+    }
+    sys::children(pid).into_iter().find(|&child| sys::process(child).is_some_and(|child| child.parent == pid && child.group == pid))
 }
 
 /// The keys this version knows: a report that needs any other is no good.

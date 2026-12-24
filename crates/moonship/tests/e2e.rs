@@ -10136,6 +10136,60 @@ fn an_agent_that_tells_how_to_resume_it_comes_back_resumed_after_a_reboot() {
     ms.wait_for_screen(resumed, at_prompt);
 }
 
+/// It runs in the group of the sh that waits for it, which has the terminal
+/// all the while and is no shell at its prompt.
+#[test]
+fn an_agent_that_came_back_has_its_name_before_it_tells_a_word_and_takes_it_along_as_it_ends() {
+    use std::os::unix::net::UnixStream;
+    let ms = Moonship::with_agents();
+    // Codex and Antigravity tell no Status before their first message.
+    let works = r"printf '\033]7501;state=working:app=claude-code\033\\'; read line";
+    write_program(&ms.dir.join("bin/claude"), format!("{AGENT}{works}\n").as_bytes());
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "claude\r"]);
+    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    ms.reboot();
+    let id = ms.ok(&["restore"]).trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    // Its Status, and its name.
+    let told = |wanted: [&str; 2]| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let line = facts_line(&ms, &id);
+            let columns: Vec<&str> = line.split('\t').collect();
+            if [columns[4], columns[6]] == wanted {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{wanted:?} is not told: {line}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // What is asked before a tab closes: the program in front, and whether
+    // its work would end.
+    let runs = || {
+        let mut core = UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+        core.write_all(&[&5u32.to_le_bytes()[..], &[22], &id.parse::<u32>().unwrap().to_le_bytes()].concat()).unwrap();
+        let (tag, told) = read_frame(&mut core);
+        assert_eq!(tag, 15);
+        let (name, busy) = told[4..].split_at(told.len() - 8);
+        (String::from_utf8_lossy(name).into_owned(), busy != [0; 4])
+    };
+    // The kernel of a Mac calls a script by its interpreter.
+    let at_work = || { let (name, busy) = runs(); busy && (name == "claude" || cfg!(target_os = "macos")) };
+    told(["-", "claude-code"]);
+    assert!(at_work(), "{:?}", runs());
+    ms.ok(&["write", &id, "\r"]);
+    told(["working", "claude-code"]);
+    ms.crash_core();
+    told(["working", "claude-code"]);
+    assert!(at_work(), "{:?}", runs());
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, at_prompt);
+    told(["-", "-"]);
+    assert!(!runs().1, "{:?}", runs());
+}
+
 /// Claude Code as far as a profile goes: notes in `$HOME/ran` the program
 /// it was run as, each word it was given and what it finds of a profile in
 /// its environment, then tells how to resume it as the stand-ins do.

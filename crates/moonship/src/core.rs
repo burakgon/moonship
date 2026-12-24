@@ -137,6 +137,8 @@ struct Typed {
     agent: Option<Agent>,
     /// Whether the agent is a job its shell holds stopped.
     stopped: bool,
+    /// Whether it came back, in the group of the sh that waits for it.
+    back: bool,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -746,23 +748,29 @@ impl Core {
         let Some(t) = self.terminals.get_mut(&id).filter(|t| shell && !t.ended && t.exit_status.is_none()) else { return };
         let (was, stopped) = (t.typed.agent, t.typed.stopped);
         let top = sys::process(t.pid);
-        let prompt = top.as_ref().is_some_and(|top| top.foreground == t.pid && SHELLS.contains(&top.name.as_str()));
+        let shell = top.as_ref().and_then(|top| Shell::of(t.pid, top));
         // What Ctrl-Z stopped gave its shell the terminal, and stays.
-        let job = if prompt { sys::stopped_job(t.pid) } else { None };
-        let front = match top {
-            Some(top) if !prompt => top.foreground,
+        let job = if shell == Some(Shell::AtPrompt) { sys::stopped_job(t.pid) } else { None };
+        let front = match (top, shell) {
+            (_, Some(Shell::Runs(agent))) => agent,
+            (Some(top), None) => top.foreground,
             _ => job.or_else(|| sys::given_since(t.pid)).unwrap_or(0),
         };
+        let mut gone = false;
         if t.typed.front != front {
-            t.typed = Typed { front, ..Typed::default() };
+            gone = t.typed.back;
+            t.typed = Typed { front, back: matches!(shell, Some(Shell::Runs(_))), ..Typed::default() };
         }
         if front > 0 && t.typed.agent.is_none() && t.typed.looks < 10 {
             t.typed.looks += 1;
             t.typed.agent = Agent::in_front(front);
         }
         t.typed.stopped = job.is_some() && t.typed.agent.is_some();
-        if t.typed.agent != was || t.typed.stopped != stopped {
+        if t.typed.agent != was || t.typed.stopped != stopped || gone {
             self.changed.insert(id);
+        }
+        if gone {
+            self.program_gone(id);
         }
     }
 
@@ -2317,6 +2325,13 @@ impl Core {
         if program.foreground != t.pid {
             self.memory_changed |= self.layout.set_front(id, Some(program.foreground));
             false
+        } else if t.typed.back {
+            // The sh that waits for it has the terminal all the while.
+            let gone = sys::group_of(t.typed.front) != Some(t.pid);
+            if gone {
+                self.find_typed(id);
+            }
+            gone
         } else if self.layout.front(id).is_some_and(|job| sys::holds_stopped(t.pid, job)) {
             // Ctrl-Z stopped it and gave its shell the terminal: it is not
             // gone, `fg` brings it back.
@@ -2328,6 +2343,8 @@ impl Core {
             self.program_gone(id);
             true
         } else {
+            // It may have come back, and told something for the first time.
+            self.find_typed(id);
             false
         }
     }
@@ -3386,15 +3403,36 @@ fn agent_in_front(program: Pid, pid: Pid, title: &str, shown: bool) -> bool {
     elsewhere && sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
 }
 
+/// What a shell does that has its Terminal's terminal itself.
+#[derive(Clone, Copy, PartialEq)]
+enum Shell {
+    /// It waits at its prompt.
+    AtPrompt,
+    /// It waits for this one, an agent that came back: that runs in the
+    /// shell's own group, where what is typed to a shell has another.
+    Runs(Pid),
+}
+
+impl Shell {
+    /// Of `program`, process `pid`, a Terminal's own: none where that is no
+    /// shell, or where what runs in front of it has the terminal.
+    fn of(pid: Pid, program: &sys::Process) -> Option<Shell> {
+        let has = program.foreground == pid && SHELLS.contains(&program.name.as_str());
+        has.then(|| resume::waited_for(pid).map_or(Shell::AtPrompt, Shell::Runs))
+    }
+}
+
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the
 /// Terminal's own shell. Not knowing, it would.
 fn foreground(pid: sys::Pid) -> (String, bool) {
     let Some(program) = sys::process(pid) else { return (String::new(), true) };
-    if program.foreground == pid && SHELLS.contains(&program.name.as_str()) {
-        return (program.name, false);
-    }
-    let front = (program.foreground > 0).then(|| sys::process(program.foreground)).flatten();
+    let front = match Shell::of(pid, &program) {
+        Some(Shell::AtPrompt) => return (program.name, false),
+        Some(Shell::Runs(agent)) => agent,
+        None => program.foreground,
+    };
+    let front = (front > 0).then(|| sys::process(front)).flatten();
     (front.map_or(program.name, |front| front.name), true)
 }
 
