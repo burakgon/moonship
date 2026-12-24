@@ -12,7 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::{
     cmp::Ordering,
     fs,
-    io::Read,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -334,7 +334,15 @@ fn flushed(at: &Path) -> std::io::Result<()> {
     if kind.is_dir() {
         fs::read_dir(at)?.try_for_each(|entry| flushed(&entry?.path()))?;
     }
-    if kind.is_dir() || kind.is_file() { fs::File::open(at)?.sync_all() } else { Ok(()) }
+    if !kind.is_dir() && !kind.is_file() {
+        return Ok(());
+    }
+    // A file system that has no such thing, for a folder above all, says so:
+    // nothing is wrong there.
+    match fs::File::open(at)?.sync_all() {
+        Err(e) if matches!(e.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => Ok(()),
+        done => done,
+    }
 }
 
 /// Puts the installed Moonship on the disk where one before 0.39 brought it,
@@ -534,6 +542,9 @@ mod tests {
         std::os::unix::fs::symlink("nowhere", temp.0.join("broken")).unwrap();
         flushed(&temp.0).unwrap();
         assert!(flushed(&temp.0.join("gone")).is_err());
+        // Where the file system has no such thing, as this one, that is no
+        // fault of the update.
+        flushed(Path::new("/proc/sys/fs/epoll")).unwrap();
     }
 
     #[test]
