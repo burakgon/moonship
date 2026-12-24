@@ -112,6 +112,11 @@ fn a_light_read_says_what_waits_in_each() {
     // to commit.
     let waits = Brief { files: 1, waits: true, ahead: 2, ..Brief::default() };
     assert_eq!((waits.waiting(), Brief { files: 0, ..waits.clone() }.waiting()), (Some(("Waits for your Allow".into(), Holds::Up)), Some(("2 commits to push".into(), Holds::Nothing))));
+    // What the computer says of that is no reason beside its name.
+    let body = told::changes("beside").replacen(r#""problem":""}"#, r#""problem":"This repository’s own Git settings run programs.","allow":true}"#, 2);
+    let row = text(&read(&body).unwrap(), "workspace").unwrap();
+    let light = Light::parse(&body, &row).unwrap();
+    assert_eq!(light.briefs.iter().map(|(_, brief)| (brief.waits, brief.problem.as_str())).collect::<Vec<_>>(), [(true, ""), (true, "")]);
     // An answer about another row is none.
     assert_eq!(Light::parse(told::changes("beside"), SERVER), None);
 }

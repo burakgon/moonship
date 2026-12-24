@@ -60,6 +60,7 @@ impl Brief {
                 ..PullMark::default()
             })
         });
+        let waits = flag(body, value, "allow") == Some(true);
         Some(Self {
             branch: given("branch")?,
             files: many("files")?,
@@ -71,8 +72,10 @@ impl Brief {
             conflicts: many("conflicts")?,
             paused: Operation::named(&given("paused")?),
             pull,
-            problem: given("problem")?,
-            waits: flag(body, value, "allow") == Some(true),
+            // That its programs wait for a yes is no problem of what is
+            // read, and has words of its own.
+            problem: given("problem").filter(|_| !waits).unwrap_or_default(),
+            waits,
         })
     }
 
