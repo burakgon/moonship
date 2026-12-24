@@ -2,9 +2,13 @@
 //! does (`update.rs`): with the key and every value in curl's own settings
 //! given on its standard input, never in its arguments, where any program
 //! of the computer could read them.
+//!
+//! `run` gives the whole of what a service answered; `begin` gives an answer
+//! as it comes, with its status and headers, whatever they are: a server of
+//! tools may go on with one for as long as it likes.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 /// Why a service did not answer with words.
@@ -104,24 +108,63 @@ impl Call {
         self
     }
 
-    /// Runs it: what the service answered, when it was a success.
-    pub fn run(self) -> Result<Vec<u8>, Fault> {
+    /// The body itself: JSON, whose lines end nowhere inside a word of it.
+    pub fn text(mut self, body: &str) -> Call {
+        self.lines.push(format!("data-raw = {}", quoted(body)));
+        self
+    }
+
+    /// Asks in another way than for a page, or with a body for an answer to it.
+    pub fn method(mut self, name: &str) -> Call {
+        self.lines.push(format!("request = {}", quoted(name)));
+        self
+    }
+
+    /// By way of `proxy`, but to the hosts that `not` names.
+    pub fn through(mut self, proxy: &str, not: &str) -> Call {
+        self.lines.push(format!("proxy = {}", quoted(proxy)));
+        self.lines.push(format!("noproxy = {}", quoted(not)));
+        self
+    }
+
+    /// curl begun with these settings, `more` of its own, and `seconds` at
+    /// most for all of it.
+    fn curl(&self, more: &[&str], seconds: u64, end: &str) -> std::io::Result<Child> {
         let curl = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
-        let mut config = self.lines.join("\n");
-        config.push_str("\nwrite-out = \"\\n%{http_code}\"\n");
         let mut child = Command::new(curl)
             .args(["--disable", "--globoff", "--silent", "--show-error", "--proto", "=https,http", "--connect-timeout", "10"])
+            .args(more)
             .arg("--max-time")
-            .arg(self.seconds.max(5).to_string())
+            .arg(seconds.to_string())
             .args(["--config", "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
+            .spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(config.as_bytes());
+            let _ = stdin.write_all(format!("{}\n{end}", self.lines.join("\n")).as_bytes());
         }
+        Ok(child)
+    }
+
+    /// Asks, and gives the answer once its head is there. It ends as it is
+    /// dropped, and with `seconds`.
+    pub fn begin(self) -> Result<Answer, NoAnswer> {
+        let mut child = self.curl(&["--no-buffer", "--include", "--suppress-connect-headers"], self.seconds.max(1), "").map_err(|e| NoAnswer { code: 0, why: format!("curl: {e}") })?;
+        let Some(out) = child.stdout.take() else { return Err(NoAnswer { code: 0, why: "curl: no answer".into() }) };
+        let mut answer = Answer { child, body: BufReader::new(out), status: 0, headers: Vec::new() };
+        // What comes before the answer itself has a head of its own.
+        while answer.status < 200 {
+            if answer.head().is_none() {
+                return Err(answer.none());
+            }
+        }
+        Ok(answer)
+    }
+
+    /// Runs it: what the service answered, when it was a success.
+    pub fn run(self) -> Result<Vec<u8>, Fault> {
+        let child = self.curl(&[], self.seconds.max(5), "write-out = \"\\n%{http_code}\"\n").map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
         let out = child.wait_with_output().map_err(|e| Fault::Unreached(format!("curl: {e}")))?;
         let mut body = out.stdout;
         // The last line is the status curl was told to write.
@@ -143,8 +186,75 @@ impl Call {
     }
 }
 
+/// An answer as it comes.
+pub struct Answer {
+    child: Child,
+    pub body: BufReader<ChildStdout>,
+    pub status: u16,
+    headers: Vec<(String, String)>,
+}
+
+/// Why no answer began: the number curl ends with, none where it did not
+/// even begin, and its own words, which name the host and no more of the
+/// address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoAnswer {
+    pub code: i32,
+    pub why: String,
+}
+
+impl Answer {
+    /// The value of the header `name`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str())
+    }
+
+    /// Reads one head; none where the answer ends before it does.
+    fn head(&mut self) -> Option<()> {
+        const MOST: u64 = 64 << 10;
+        self.headers.clear();
+        let mut lines = (&mut self.body).take(MOST);
+        let mut line = Vec::new();
+        let mut first = true;
+        loop {
+            line.clear();
+            lines.read_until(b'\n', &mut line).ok()?;
+            let text = String::from_utf8_lossy(line.strip_suffix(b"\n")?).trim_end().to_owned();
+            if first {
+                self.status = text.strip_prefix("HTTP/")?.split(' ').nth(1)?.parse().ok()?;
+                first = false;
+            } else if text.is_empty() {
+                return Some(());
+            } else if let Some((name, value)) = text.split_once(':') {
+                self.headers.push((name.to_owned(), value.trim().to_owned()));
+            }
+        }
+    }
+
+    /// Why there is none, once curl has ended.
+    fn none(mut self) -> NoAnswer {
+        let mut why = String::new();
+        if let Some(stderr) = self.child.stderr.take() {
+            let _ = stderr.take(4096).read_to_string(&mut why);
+        }
+        let code = self.child.wait().ok().and_then(|status| status.code()).unwrap_or(0);
+        // Before its words stands its name, with that number.
+        let why = why.trim();
+        let why = why.strip_prefix("curl: ").unwrap_or(why);
+        let why = why.split_once(") ").filter(|(number, _)| number.starts_with('(')).map_or(why, |(_, why)| why);
+        NoAnswer { code, why: why.to_owned() }
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// The message of an error a service answered with, as JSON or as text.
-fn said(body: &[u8]) -> String {
+pub fn said(body: &[u8]) -> String {
     let text = String::from_utf8_lossy(body);
     let json = crate::chat::js::J::parse(&text);
     let message = json.as_ref().and_then(|j| {
