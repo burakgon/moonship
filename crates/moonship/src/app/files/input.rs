@@ -1,6 +1,14 @@
 use super::{Action, Dialog, Files, Outcome, editor::By, layout::Bounds};
-use crate::app::{menus::Command, question::Part, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme};
+use crate::app::{menus::Command, question::Part, renderer::Mark, sidebar::Rect, text_field::TextField, text_keys, theme::Theme, windows::Each};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers::*};
+use std::cell::Cell;
+
+/// Whether the window's View menu has yet to hear that the file in front
+/// wraps its long lines, or lets them run on.
+fn wrap_is_news(wrap: bool) -> bool {
+    static TICKED: Each<Cell<Option<bool>>> = Each::new();
+    TICKED.with(|ticked| ticked.replace(Some(wrap))) != Some(wrap)
+}
 
 impl Files {
     pub fn draw(
@@ -21,12 +29,10 @@ impl Files {
         }
         // The View menu's Word Wrap is ticked as files of the kind in front
         // are shown.
-        if let Some(e) = self.current().filter(|_| !self.previewing() && self.table.is_none()) {
-            static TICKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-            let want = 1 + u8::from(e.wrap);
-            if TICKED.swap(want, std::sync::atomic::Ordering::Relaxed) != want {
-                let _ = view.check(Command::WordWrap as isize, e.wrap);
-            }
+        if let Some(e) = self.current().filter(|_| !self.previewing() && self.table.is_none())
+            && wrap_is_news(e.wrap)
+        {
+            let _ = view.check(Command::WordWrap as isize, e.wrap);
         }
         let scene = self.scene(b, theme, true);
         if let Some(r) = scene.cursor {
@@ -648,10 +654,25 @@ impl Files {
 mod tests {
     use super::super::{Goal, editor::Editor};
     use super::*;
+    use crate::app::windows::{Own, enter};
     use crate::{app::connection::Connection, review::files::Document};
 
     fn key(code: u16) -> Event {
         Event::Key(Key { kind: Some(KeyKind::Down), code, ..Default::default() })
+    }
+
+    /// The files of two windows can wrap alike. The menu of the second hears
+    /// it as well, though the first's was told the same.
+    #[test]
+    fn the_menu_of_each_window_hears_how_its_own_file_wraps() {
+        let (one, other) = (Own::default(), Own::default());
+        let _here = enter(&one);
+        assert!(wrap_is_news(true) && !wrap_is_news(true));
+        {
+            let _here = enter(&other);
+            assert!(wrap_is_news(true));
+        }
+        assert!(!wrap_is_news(true) && wrap_is_news(false));
     }
 
     #[test]
