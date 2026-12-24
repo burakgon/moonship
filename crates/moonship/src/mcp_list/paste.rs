@@ -6,6 +6,7 @@
 //! computer. So `~/` and `$NAME` stay as they stand: the computer that starts
 //! the server knows what they are there.
 
+use super::own::{FILE, FOLDER, HELPER, SOCKET, SSE};
 use super::{LONGEST_NAME, Runs, Server, cut, host, read as settings};
 use crate::chat::js::J;
 
@@ -17,8 +18,8 @@ pub struct Pasted {
     /// the text has none for them, or words that stand for one, as
     /// YOUR_API_KEY.
     pub missing: Vec<String>,
-    /// What of it the list cannot keep, in the words of `told::Found`; empty
-    /// where it keeps all of it.
+    /// Why the list cannot have it, in the words of `told::Found`; empty
+    /// where it can.
     pub cannot: String,
 }
 
@@ -27,19 +28,13 @@ pub const NOT_UNDERSTOOD: &str = "Moonship cannot read this as a command, an add
 /// What is said of an address for SSE.
 pub const OLD_ADDRESS: &str = "This address is for SSE, an older way that most agents no longer take. The server's page may name a newer one, often ending in /mcp.";
 
-const SSE: &str = "it speaks SSE";
-const WEBSOCKET: &str = "it speaks WebSocket";
-const FOLDER: &str = "it starts in a folder of its own";
-const HELPER: &str = "its headers come from a command";
-const FILE: &str = "its variables come from a file";
-
 impl Pasted {
     /// Why it cannot go into the list as the text has it, in whole sentences.
     pub fn objection(&self) -> Option<String> {
         match self.cannot.as_str() {
             "" => None,
             SSE => Some(OLD_ADDRESS.into()),
-            what => Some(format!("Moonship cannot keep all of it: {what}.")),
+            why => Some(super::not_added(why)),
         }
     }
 }
@@ -215,11 +210,11 @@ fn of_block(name: &str, said: &J) -> Option<Pasted> {
     Some(made(name, runs, values, cannot, speaks))
 }
 
-/// What the list cannot keep of a server that speaks as `way` says.
+/// Why the list cannot have a server that speaks as `way` says.
 fn spoken(way: &str) -> &'static str {
     match way.to_ascii_lowercase().as_str() {
         "sse" => SSE,
-        "ws" | "wss" | "websocket" => WEBSOCKET,
+        "ws" | "wss" | "websocket" => SOCKET,
         _ => "",
     }
 }
@@ -240,7 +235,7 @@ fn made(name: &str, runs: Runs, values: Vec<(String, String)>, cannot: &str, spe
     };
     let cannot = match &runs {
         Runs::Address(address) if cannot.is_empty() => match () {
-            () if ["ws://", "wss://"].iter().any(|start| address.starts_with(start)) => WEBSOCKET,
+            () if ["ws://", "wss://"].iter().any(|start| address.starts_with(start)) => SOCKET,
             () if speaks.is_empty() && ends_in_sse(address) => SSE,
             () => "",
         },
@@ -784,9 +779,9 @@ mod tests {
         assert_eq!(objection("claude mcp add --transport sse a https://a.example/events").as_deref(), Some(OLD_ADDRESS));
         assert_eq!(objection("https://a.example/sse").as_deref(), Some(OLD_ADDRESS));
         assert_eq!(objection(r#"{"a":{"type":"http","url":"https://a.example/sse"}}"#), None);
-        assert_eq!(objection(r#"{"a":{"url":"wss://a.example"}}"#).unwrap(), "Moonship cannot keep all of it: it speaks WebSocket.");
-        assert_eq!(objection(r#"{"a":{"command":"a","cwd":"/srv/a"}}"#).unwrap(), "Moonship cannot keep all of it: it starts in a folder of its own.");
-        assert_eq!(objection(r#"{"a":{"url":"https://a.example","headersHelper":"key"}}"#).unwrap(), "Moonship cannot keep all of it: its headers come from a command.");
+        assert_eq!(objection(r#"{"a":{"url":"wss://a.example"}}"#).unwrap(), "Cannot be added: it speaks WebSocket, which not every agent does.");
+        assert_eq!(objection(r#"{"a":{"command":"a","cwd":"/srv/a"}}"#).unwrap(), "Cannot be added: it starts in a folder of its own, and not every agent can start it there.");
+        assert_eq!(objection(r#"{"a":{"url":"https://a.example","headersHelper":"key"}}"#).unwrap(), "Cannot be added: its headers come from a command, and not every agent takes them from one.");
         assert_eq!(objection("npx -y mcp-remote https://a.example/sse"), None);
     }
 

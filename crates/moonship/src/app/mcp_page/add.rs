@@ -34,7 +34,7 @@ pub struct Form {
 pub struct Draft {
     pub fields: Fields,
     pub ticked: bool,
-    /// What of it the list cannot keep.
+    /// Why the list cannot have it, in whole sentences.
     pub cannot: Option<String>,
     /// As the text said it.
     server: Server,
@@ -159,6 +159,11 @@ impl Form {
             (_, 1) => ("Add 1 Server".into(), true),
             (_, ticked) => (format!("Add {ticked} Servers"), true),
         }
+    }
+
+    /// No key of it stays readable.
+    pub fn close_eyes(&mut self) {
+        self.read.iter_mut().for_each(|draft| draft.fields.close_eyes(true));
     }
 
     /// Why the name of the server at `at` cannot be its own: it is taken in

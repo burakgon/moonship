@@ -98,7 +98,7 @@
       "kind": "address",
       "shown": "jira.example.com",
       "names": [],
-      "cannot": "its headers come from a command"
+      "cannot": "its headers come from a command, and not every agent takes them from one"
     },
     {
       "name": "old",
@@ -111,7 +111,7 @@
       "kind": "address",
       "shown": "events.example.com",
       "names": [],
-      "cannot": "it speaks SSE"
+      "cannot": "it speaks SSE, which not every agent does"
     }
   ],
   "file": "~/.config/moonship/mcp-servers",

@@ -77,7 +77,6 @@ impl Viewer {
         page.used = self.settings.usage_used;
         page.ask(&view.waker(), false);
         self.agents_card = Some(page);
-        self.read_mcp_for_agents(view);
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -208,10 +207,7 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agents_card(view),
-            Outcome::Refresh => {
-                card.ask(&view.waker(), true);
-                self.read_mcp_for_agents(view);
-            }
+            Outcome::Refresh => card.ask(&view.waker(), true),
             Outcome::Servers => {
                 let computer = card.section().map(|section| section.computer.clone());
                 self.open_mcp_page(view, computer.as_deref(), crate::app::mcp_page::Show::List);
@@ -342,14 +338,14 @@ impl Viewer {
             view.request_frame();
         }
         // The page opened before the window had read a computer's list.
-        let came = !late.is_empty();
         for (computer, profiles, versions) in late {
             card.read_late(&computer, profiles, versions, &view.waker());
             view.request_frame();
         }
         card.look(&view.waker());
-        if came {
-            self.read_mcp_for_agents(view);
+        let due: Vec<String> = card.sections.iter_mut().filter_map(|section| std::mem::take(&mut section.servers_due).then(|| section.computer.clone())).collect();
+        if !due.is_empty() {
+            self.read_mcp_for_agents(view, &due);
         }
     }
 

@@ -1,0 +1,94 @@
+//! What a person sees of a server's command and of its address while they
+//! write in neither: dots for each key, until its eye is pressed. The same
+//! keys are hidden in what the server says.
+use super::{looks_like_a_key, refers};
+use crate::profiles::{hidden, looks_secret, password_of};
+
+const DOTS: &str = "••••••••";
+
+/// A command as it is shown to a person while they do not write in it: dots
+/// for each key in its words. None where there is no key.
+pub fn command_with_dots(words: &[String]) -> Option<Vec<String>> {
+    let mut any = false;
+    let dotted = after_options(words).map(|(option, word)| with_dots(word, &keys_in(option, word)).inspect(|_| any = true).unwrap_or_else(|| word.to_owned())).collect::<Vec<_>>();
+    any.then(|| words.iter().take(1).cloned().chain(dotted).collect())
+}
+
+/// The same of an address.
+pub fn address_with_dots(address: &str) -> Option<String> {
+    with_dots(address, &keys_at(address))
+}
+
+/// `text` with dots for each of `keys`, which are parts of it in their order.
+/// What only names a variable is none: that is where the key does not stand.
+fn with_dots(text: &str, keys: &[&str]) -> Option<String> {
+    let mut dotted = String::new();
+    let mut from = 0;
+    for key in keys.iter().filter(|key| !key.is_empty() && !refers(key)) {
+        let at = key.as_ptr() as usize - text.as_ptr() as usize;
+        dotted.push_str(&text[from..at]);
+        dotted.push_str(DOTS);
+        from = at + key.len();
+    }
+    (from > 0).then(|| dotted + &text[from..])
+}
+
+/// The words after a command's program, each with the option before it where
+/// that may take it.
+pub fn after_options(words: &[String]) -> impl Iterator<Item = (&str, &str)> {
+    let mut option = "";
+    words.iter().skip(1).map(move |word| (std::mem::replace(&mut option, if word.starts_with('-') && !word.contains('=') { word } else { "" }), word.as_str()))
+}
+
+/// The keys in a word of a command: what is called like one, by the option
+/// before it or in one word with its name, or begins as one, and those of an
+/// address.
+pub fn keys_in<'a>(option: &str, word: &'a str) -> Vec<&'a str> {
+    let named = word.split_once(['=', ':']).filter(|(name, value)| !name.contains("//") && !value.starts_with("//"));
+    let (name, value) = named.unwrap_or((option, word));
+    let is_header = ["authorization", "proxy-authorization", "cookie"].contains(&name.to_ascii_lowercase().as_str());
+    match () {
+        () if is_header || looks_secret(&name.trim_start_matches('-').replace('-', "_")) => vec![value.trim()],
+        // A name within, as in `--env=API_KEY=…`.
+        () if named.is_some() => keys_in("", value),
+        () if value.contains("://") => keys_at(value),
+        () if hidden("", value) => vec![value.trim()],
+        () => Vec::new(),
+    }
+}
+
+/// The keys in an address: the password of who asks, or who asks where that
+/// looks like a key, and what of its path and of what it asks with is called
+/// or looks like one. None in what is no address.
+fn keys_at(address: &str) -> Vec<&str> {
+    let Some((_, rest)) = address.split_once("://") else { return Vec::new() };
+    let alone = || Some(rest.split(['/', '?', '#']).next()?.rsplit_once('@')?.0).filter(|who| looks_like_a_key(who));
+    let who = password_of(address).or_else(alone);
+    let after = who.map_or(rest, |who| &rest[who.as_ptr() as usize + who.len() - rest.as_ptr() as usize..]);
+    let (place, asks) = after.split_once('?').unwrap_or((after, ""));
+    let parts = place.split(['/', '#']).skip(1).filter(|part| looks_like_a_key(part));
+    let asked = asks.split(['&', '#']).filter_map(|ask| ask.split_once('=')).filter(|(name, value)| looks_secret(name) || looks_like_a_key(value)).map(|(_, value)| value);
+    who.into_iter().chain(parts).chain(asked).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A key in a word of a command stood in its field for everyone who saw
+    /// the screen.
+    #[test]
+    fn a_command_and_an_address_are_shown_without_their_keys() {
+        let shown = |words: &[&str]| command_with_dots(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).map(|words| words.join(" "));
+        for (words, dotted) in [(&["npx", "-y", "@upstash/context7-mcp", "--api-key", "made-up"][..], "npx -y @upstash/context7-mcp --api-key ••••••••"), (&["serve", "--token=made-up", "--port", "80"], "serve --token=•••••••• --port 80"), (&["docker", "run", "-e", "API_KEY=made-up", "--env=GH_PAT=made-up", "image"], "docker run -e API_KEY=•••••••• --env=GH_PAT=•••••••• image"), (&["npx", "mcp-remote", "https://a.example/mcp?key=made-up&x=1", "--header", "Authorization: Bearer made-up"], "npx mcp-remote https://a.example/mcp?key=••••••••&x=1 --header Authorization: ••••••••"), (&["serve", "sk-made-up"], "serve ••••••••"), (&["npx", "server-postgres", "postgresql://reader:made/up@db.example.com/orbit"], "npx server-postgres postgresql://reader:••••••••@db.example.com/orbit")] {
+            assert_eq!(shown(words).as_deref(), Some(dotted));
+        }
+        // What only says where a key stands, and what is none.
+        for words in [&["npx", "-y", "@playwright/mcp@latest"][..], &["serve", "--api-key", "$SERVICE_KEY", "--token=${TOKEN}"], &["mcp-remote", "https://a.example/mcp", "--header", "Authorization:${HEADER}"], &["docker", "run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"], &["uvx", "--from", "git+ssh://git@github.com/made/up", "serve", "--url=http://localhost:3000/mcp"], &["serve", "--api-key"]] {
+            assert_eq!(shown(words), None, "{words:?}");
+        }
+        for (address, dotted) in [("https://a.example/mcp?api_key=made-up&x=1#top", Some("https://a.example/mcp?api_key=••••••••&x=1#top")), ("https://me:made-up@a.example/mcp", Some("https://me:••••••••@a.example/mcp")), ("https://0123456789abcdef0123@a.example/mcp", Some("https://••••••••@a.example/mcp")), ("https://me@a.example/mcp", None), ("https://a.example/v1/0123456789abcdef0123/mcp", Some("https://a.example/v1/••••••••/mcp")), ("https://a.example/@scope/mcp?read_only=true", None), ("http://localhost:3845/mcp", None)] {
+            assert_eq!(address_with_dots(address).as_deref(), dotted, "{address}");
+        }
+    }
+}

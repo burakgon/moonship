@@ -151,8 +151,8 @@ impl McpPage {
                     return signing.back.paint_in(Style::Mono, p, theme, self.text_rect(&spot, r, p.scale), focused, "http://localhost…");
                 }
             }
-            Part::Eye(at, open) => {
-                let state = self.state(&Spot::Eye(*at));
+            Part::Eye(field, open) => {
+                let state = self.state(&Spot::Eye(*field));
                 if state.focus {
                     look::ring(p, r, scale::HIGHLIGHT, theme);
                 }
@@ -255,7 +255,7 @@ impl McpPage {
         let (typed, style, room) = (fields.typed(field)?, style_of(&spot), self.text_rect(&spot, r, p.scale));
         let from = p.marks.len();
         let caret = typed.field.paint_in(style, p, theme, room, focused, placeholder);
-        let fits = as_fits(&typed.field.value, style, room.width, p.scale);
+        let fits = as_fits(&self.rests_as(field)?, style, room.width, p.scale);
         if !focused && fits != typed.field.value {
             p.marks.truncate(from);
             p.text(room, &fits, style, Align::Start, theme.chrome.label);
@@ -299,9 +299,12 @@ impl McpPage {
                 Part::Saved => writeln!(out, "mcp-saved {r}"),
                 Part::Field(field) => {
                     let row = |at: &usize| self.fields().and_then(|fields| fields.rows.get(*at));
-                    let dotted = matches!(field, Field::Value(at) if row(at).is_some_and(|row| row.dotted() && !row.value.typed()));
                     let typed = self.fields().and_then(|fields| fields.typed(*field));
-                    writeln!(out, "mcp-field {} {r}{}{} | {}", field.word(), if dotted { " dotted" } else { "" }, typed.map(|typed| typed.field.describe()).unwrap_or_default(), typed.map_or("", |typed| typed.field.value.as_str()))
+                    let value = typed.map(|typed| typed.field.value.clone()).unwrap_or_default();
+                    // As it is on the screen.
+                    let shown = if self.focus == Some(Spot::Field(*field)) { value.clone() } else { self.rests_as(*field).unwrap_or_default() };
+                    let dotted = shown != value || matches!(field, Field::Value(at) if row(at).is_some_and(|row| row.dotted() && !row.value.typed()));
+                    writeln!(out, "mcp-field {} {r}{}{} | {shown}", field.word(), if dotted { " dotted" } else { "" }, typed.map(|typed| typed.field.describe()).unwrap_or_default())
                 }
                 Part::Said => writeln!(out, "mcp-said {r}"),
                 Part::Paste => writeln!(out, "mcp-paste {r} | {:?}", self.computer().and_then(|computer| computer.form.as_ref()).map_or("", |form| form.paste.field.value.as_str())),

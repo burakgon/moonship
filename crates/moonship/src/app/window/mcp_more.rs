@@ -3,7 +3,7 @@
 use super::confirm::Matter;
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::mcp_page::{Asks, Do, Outcome, pretend};
+use crate::app::mcp_page::{Asks, Do, Known, Outcome, pretend};
 use crate::app::projects_page::title_of;
 use crate::app::settings_screen::{Place, Section};
 
@@ -43,20 +43,27 @@ impl Viewer {
         self.mcp_page.inside = place;
     }
 
-    /// The lists of the computers that answer, for the Agents page to say
+    /// The lists of these computers, by name, for the Agents page to say
     /// which servers each agent is given.
-    pub(super) fn read_mcp_for_agents(&mut self, view: View) {
-        self.mcp_page.read_for(self.mcp_computers(), &view.waker());
+    pub(super) fn read_mcp_for_agents(&mut self, view: View, of: &[String]) {
+        let mut computers = self.mcp_computers();
+        computers.retain(|computer| of.contains(&computer.name));
+        self.mcp_page.read_for(computers, &view.waker());
     }
 
     /// The computers of the page: the one in front first, then this one, then
     /// the others whose lists are there.
-    fn mcp_computers(&self) -> Vec<(String, String, Connection)> {
+    fn mcp_computers(&self) -> Vec<Known> {
         let routes = self.fleet.routes();
-        let ready: Vec<&str> = self.fleet.ready_bars().map(|(name, _)| name).filter(|name| *name != self.connection.name()).collect();
-        let mut others: Vec<&Connection> = routes.iter().filter(|route| ready.contains(&route.name())).collect();
-        others.sort_by_key(|route| route.name() != "local");
-        std::iter::once(&self.connection).chain(others).map(|route| (route.name().to_owned(), title_of(route), route.clone())).collect()
+        let ready: Vec<(&str, &Bar)> = self.fleet.ready_bars().filter(|(name, _)| *name != self.connection.name()).collect();
+        let mut others: Vec<(&Connection, Option<&Bar>)> = routes.iter().filter_map(|route| Some((route, Some(ready.iter().find(|(name, _)| *name == route.name())?.1)))).collect();
+        others.sort_by_key(|(route, _)| route.name() != "local");
+        let known = |(route, bar): (&Connection, Option<&Bar>)| {
+            // This computer's list is read here, whatever its Core is.
+            let asked = if route.remote() { bar.filter(|bar| bar.projects.ready).map(|bar| bar.projects.profiles.is_some()) } else { Some(true) };
+            Known { name: route.name().to_owned(), title: title_of(route), connection: route.clone(), asked }
+        };
+        std::iter::once((&self.connection, self.bar.as_ref())).chain(others).map(known).collect()
     }
 
     /// What goes on without a press: answers that came, also to a page that

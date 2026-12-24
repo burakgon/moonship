@@ -22,8 +22,9 @@ pub struct Theirs {
     /// As the person's list would have it. None of what is no whole server,
     /// as a line that only turns one off.
     pub server: Option<Server>,
-    /// What of it that list cannot keep, as “it speaks SSE”; empty for most.
-    pub cannot: &'static str,
+    /// Why it cannot be in that list, as `told::Found` says it; empty for
+    /// most.
+    pub cannot: String,
     /// Of its entry, by which Moonship knows its own.
     pub digest: String,
 }
@@ -126,7 +127,8 @@ pub struct Listed {
 impl Listed {
     /// What stands there now.
     pub fn servers(&self) -> Vec<Theirs> {
-        self.files.iter().filter_map(|(path, shape)| Some(servers(&file(path, *shape)?, *shape))).flatten().collect()
+        let all = self.files.iter().filter_map(|(path, shape)| Some(servers(&file(path, *shape)?, *shape))).flatten();
+        all.map(|theirs| Theirs { cannot: theirs.cannot.replace(AGENT, &self.title), ..theirs }).collect()
     }
 
     #[cfg(test)]
@@ -319,7 +321,7 @@ pub(super) fn theirs(name: &str, entry: &J) -> Theirs {
     let runs = match address.clone() {
         _ if is_command => Runs::Command(command.iter().map(|word| said(word)).collect()),
         Some(address) => Runs::Address(said(&address)),
-        None => return Theirs { name: name.to_owned(), server: None, cannot: if entry.get("tcp").is_some() { SOCKET } else { "" }, digest },
+        None => return Theirs { name: name.to_owned(), server: None, cannot: if entry.get("tcp").is_some() { SOCKET.into() } else { String::new() }, digest },
     };
     let mut server = Server::new(&plain_name(name), runs);
     let mut values: Vec<(String, String)> = Vec::new();
@@ -339,14 +341,34 @@ pub(super) fn theirs(name: &str, entry: &J) -> Theirs {
     }
     let cannot = cannot(entry, &command, address.as_deref().filter(|_| !is_command), &values);
     server.values = values.into_iter().map(|(name, value)| (name, said(&value))).collect();
-    let cannot = if cannot.is_empty() && server.check().is_err() { if super::check_name(&server.name).is_err() { "its name is one it does not take" } else { "a value of it is one it does not take" } } else { cannot };
+    let cannot = if cannot.is_empty() { server.check().err().map(|why| within(&why)).unwrap_or_default() } else { cannot.to_owned() };
     Theirs { name: name.to_owned(), server: Some(server), cannot, digest }
 }
 
-const SSE: &str = "it speaks SSE";
-const SOCKET: &str = "it speaks WebSocket";
+/// A sentence as the end of another.
+fn within(sentence: &str) -> String {
+    let words = sentence.trim_end_matches('.');
+    // A name keeps its letters.
+    let is_word = words.split(' ').next().is_some_and(|word| word.chars().skip(1).all(char::is_lowercase));
+    let mut chars = words.chars();
+    chars.next().filter(|_| is_word).map_or_else(|| words.to_owned(), |first| first.to_lowercase().chain(chars).collect())
+}
 
-/// What of `entry` the person's list cannot keep.
+/// Why a server cannot be in a list that is for every agent, each as the end
+/// of “Cannot be added: …”. `AGENT` stands for the one that has it.
+const AGENT: &str = "{agent}";
+pub(super) const SSE: &str = "it speaks SSE, which not every agent does";
+pub(super) const SOCKET: &str = "it speaks WebSocket, which not every agent does";
+pub(super) const HELPER: &str = "its headers come from a command, and not every agent takes them from one";
+pub(super) const FOLDER: &str = "it starts in a folder of its own, and not every agent can start it there";
+pub(super) const FILE: &str = "some of its values are in a file, and not every agent reads them there";
+const COMMAND: &str = "one of its values comes from a command, and not every agent takes it from one";
+const FILLED: &str = "only {agent} can fill in one of its values";
+const ADDRESS: &str = "its address has a variable in it, and not every agent fills that in";
+const SIGN_IN: &str = "its sign-in has settings of its own, and a list for every agent has no place for them";
+const TOOLS: &str = "some of its tools are turned off in {agent}, and a list for every agent has no place for that";
+
+/// Why the person's list cannot have `entry`.
 fn cannot(entry: &J, command: &[String], address: Option<&str>, values: &[(String, String)]) -> &'static str {
     let there = |keys: &[&str]| {
         keys.iter().any(|key| match entry.get(key) {
@@ -369,14 +391,14 @@ fn cannot(entry: &J, command: &[String], address: Option<&str>, values: &[(Strin
     }
     let texts = || command.iter().map(String::as_str).chain(address).chain(values.iter().map(|(_, value)| value.as_str()));
     match () {
-        () if there(&["headersHelper", "http_headers_helper"]) => "its headers come from a command",
-        () if there(&["cwd"]) => "it starts in a folder of its own",
-        () if values.iter().any(|(_, value)| value.starts_with('!')) => "a value of it is a command",
-        () if there(&["envFile"]) || texts().any(|text| text.contains("{file:")) => "a value of it stands in another file",
-        () if texts().any(|text| text.contains("${workspaceFolder") || text.contains("${input:")) => "a value of it is that agent's own",
-        () if address.is_some_and(|address| address.contains("${") || address.contains("{env:")) => "its address has a variable in it",
-        () if there(&["oauth", "auth", "scopes", "oauth_resource", "authProviderType"]) => "its sign-in has settings of its own",
-        () if there(&["enabled_tools", "disabled_tools", "includeTools", "excludeTools", "disabledTools"]) => "some of its tools are turned off there",
+        () if there(&["headersHelper", "http_headers_helper"]) => HELPER,
+        () if there(&["cwd"]) => FOLDER,
+        () if values.iter().any(|(_, value)| value.starts_with('!')) => COMMAND,
+        () if there(&["envFile"]) || texts().any(|text| text.contains("{file:")) => FILE,
+        () if texts().any(|text| text.contains("${workspaceFolder") || text.contains("${input:")) => FILLED,
+        () if address.is_some_and(|address| address.contains("${") || address.contains("{env:")) => ADDRESS,
+        () if there(&["oauth", "auth", "scopes", "oauth_resource", "authProviderType"]) => SIGN_IN,
+        () if there(&["enabled_tools", "disabled_tools", "includeTools", "excludeTools", "disabledTools"]) => TOOLS,
         () => "",
     }
 }
@@ -486,25 +508,28 @@ mod tests {
             (r#"{"httpUrl":"https://a.example/mcp","headers":{"X":"y"}}"#, r#"{"name":"My-Server","url":"https://a.example/mcp","headers":{"X":"y"}}"#),
             (r#"{"url":"https://a.example/mcp","bearer_token_env_var":"T","env_http_headers":{"X":"Y"}}"#, r#"{"name":"My-Server","url":"https://a.example/mcp","headers":{"X":"${Y}","Authorization":"Bearer ${T}"}}"#),
         ] {
-            assert_eq!((server(entry).as_str(), read(entry).cannot), (is, ""), "{entry}");
+            assert_eq!((server(entry).as_str(), read(entry).cannot.as_str()), (is, ""), "{entry}");
         }
         for (entry, cannot) in [
-            (r#"{"type":"sse","url":"https://a.example/mcp"}"#, "it speaks SSE"),
-            (r#"{"url":"https://a.example/sse/"}"#, "it speaks SSE"),
-            (r#"{"type":"ws","url":"wss://a.example/mcp"}"#, "it speaks WebSocket"),
-            (r#"{"url":"https://a.example/mcp","headersHelper":"x"}"#, "its headers come from a command"),
-            (r#"{"command":"x","cwd":"/y"}"#, "it starts in a folder of its own"),
-            (r#"{"url":"https://a.example/mcp","headers":{"X":"!pass show x"}}"#, "a value of it is a command"),
-            (r#"{"command":"x","env":{"A":"{file:~/key}"}}"#, "a value of it stands in another file"),
-            (r#"{"command":"x","args":["${workspaceFolder}"]}"#, "a value of it is that agent's own"),
-            (r#"{"url":"https://${HOST}/mcp"}"#, "its address has a variable in it"),
-            (r#"{"url":"https://a.example/mcp","oauth":{"clientId":"x"}}"#, "its sign-in has settings of its own"),
-            (r#"{"command":"x","disabled_tools":["a"]}"#, "some of its tools are turned off there"),
-            (r#"{"command":"x","env":{"MOONSHIP_TERMINAL":"1"}}"#, "a value of it is one it does not take"),
+            (r#"{"type":"sse","url":"https://a.example/mcp"}"#, SSE),
+            (r#"{"url":"https://a.example/sse/"}"#, SSE),
+            (r#"{"type":"ws","url":"wss://a.example/mcp"}"#, SOCKET),
+            (r#"{"url":"https://a.example/mcp","headersHelper":"x"}"#, HELPER),
+            (r#"{"command":"x","cwd":"/y"}"#, FOLDER),
+            (r#"{"url":"https://a.example/mcp","headers":{"X":"!pass show x"}}"#, COMMAND),
+            (r#"{"command":"x","env":{"A":"{file:~/key}"}}"#, FILE),
+            (r#"{"command":"x","args":["${workspaceFolder}"]}"#, FILLED),
+            (r#"{"url":"https://${HOST}/mcp"}"#, ADDRESS),
+            (r#"{"url":"https://a.example/mcp","oauth":{"clientId":"x"}}"#, SIGN_IN),
+            (r#"{"command":"x","disabled_tools":["a"]}"#, TOOLS),
+            // What the list itself says of a server, as the end of a sentence.
+            (r#"{"command":"x","env":{"MOONSHIP_TERMINAL":"1"}}"#, "MOONSHIP_TERMINAL is Moonship's own"),
+            (r#"{"url":"https://a.example/mcp","headers":{"X":"a\nb"}}"#, "the value of X is one line"),
+            (r#"{"url":"a.example/mcp"}"#, "an address begins with https://, or with http://, and names a host"),
         ] {
             assert_eq!(read(entry).cannot, cannot, "{entry}");
         }
-        assert_eq!(theirs("moonship", &J::parse(r#"{"command":"moonship","args":["mcp"]}"#).unwrap()).cannot, "its name is one it does not take");
+        assert_eq!(theirs("moonship", &J::parse(r#"{"command":"moonship","args":["mcp"]}"#).unwrap()).cannot, "that name is Moonship's own");
         // A line that only turns one off is no server.
         assert_eq!(read(r#"{"enabled":false}"#).server, None);
     }

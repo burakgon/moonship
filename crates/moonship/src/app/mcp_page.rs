@@ -11,6 +11,7 @@ mod draw;
 mod fields;
 #[cfg(test)]
 mod tests;
+mod way_out;
 
 use super::{
     connection::Connection,
@@ -27,7 +28,7 @@ use super::{
 use crate::mcp_list::{self, told};
 use add::Form;
 use computer::{Computer, Happened, Job, On, Step, What};
-pub use computer::{Pick, pretend};
+pub use computer::{Known, Pick, pretend};
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, Waker, modifiers};
 use fields::{Field, Fields, Own, Typed};
 use std::time::{Duration, Instant};
@@ -66,6 +67,10 @@ const TOOL: f64 = 22.;
 /// The most lines of a server's last words at once, and of a button's words.
 const SAID: i32 = 6;
 
+/// What a field that is left has changed, if anything: what of the server,
+/// what was typed, and as it is sent; or which field says why it cannot be.
+type Changed = Result<Option<(What, String, String)>, (Field, String)>;
+
 /// What can be pressed on the page, or hold the keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -95,8 +100,9 @@ pub enum Spot {
     /// At an address, or a command.
     Runs(bool),
     Field(Field),
+    /// Of a value, or of the command or the address.
+    Eye(Field),
     /// Of a row of the variables or headers.
-    Eye(usize),
     Cross(usize),
     CrossRemove(usize),
     CrossKeep(usize),
@@ -136,7 +142,8 @@ impl Spot {
             Spot::CopyCommand(agent) => format!("copy-{agent}"),
             Spot::Runs(address) => (if *address { "at-an-address" } else { "a-command" }).into(),
             Spot::Field(field) => field.word(),
-            Spot::Eye(at) => format!("eye-{at}"),
+            Spot::Eye(Field::Value(at)) => format!("eye-{at}"),
+            Spot::Eye(field) => format!("eye-{}", field.word()),
             Spot::Cross(at) => format!("cross-{at}"),
             Spot::CrossRemove(at) => format!("cross-remove-{at}"),
             Spot::CrossKeep(at) => format!("cross-keep-{at}"),
@@ -161,7 +168,7 @@ impl Spot {
     /// The row of the variables or headers it is in.
     fn row(&mut self) -> Option<&mut usize> {
         match self {
-            Spot::Field(Field::ValueName(at) | Field::Value(at)) | Spot::Eye(at) | Spot::Cross(at) | Spot::CrossRemove(at) | Spot::CrossKeep(at) => Some(at),
+            Spot::Field(Field::ValueName(at) | Field::Value(at)) | Spot::Eye(Field::Value(at)) | Spot::Cross(at) | Spot::CrossRemove(at) | Spot::CrossKeep(at) => Some(at),
             _ => None,
         }
     }
@@ -217,7 +224,7 @@ enum Part {
     Runs(bool),
     Field(Field),
     Back(String),
-    Eye(usize, bool),
+    Eye(Field, bool),
     Cross(usize),
     Saved,
     Tools(usize, bool),
@@ -249,7 +256,7 @@ impl Part {
             Part::Runs(_) => runs_at(r, scale).1.into_iter().zip([false, true]).map(|(r, address)| (Spot::Runs(address), r)).collect(),
             Part::Field(field) => one(Spot::Field(*field)),
             Part::Back(agent) => one(Spot::Back(agent.clone())),
-            Part::Eye(at, _) => one(Spot::Eye(*at)),
+            Part::Eye(field, _) => one(Spot::Eye(*field)),
             Part::Cross(at) => one(Spot::Cross(*at)),
             Part::Tools(..) => one(Spot::Tools),
             Part::Said => one(Spot::Said),
@@ -572,19 +579,14 @@ pub struct McpPage {
 }
 
 impl McpPage {
-    /// Settings shows it, for `computers`, the one in front first: each by
-    /// its name, as a tab says it, and the way to it.
-    pub fn show(&mut self, computers: Vec<(String, String, Connection)>, waker: &Waker) {
-        let mut known = std::mem::take(&mut self.computers);
-        known.append(&mut self.elsewhere);
-        for (name, title, connection) in computers {
-            let at = known.iter().position(|computer| computer.name == name);
-            let mut computer = at.map_or_else(|| Computer::new(name, title, connection.clone()), |at| known.remove(at));
-            (computer.connection, computer.away) = (connection, None);
+    /// Settings shows it, for `computers`, the one in front first.
+    pub fn show(&mut self, computers: Vec<Known>, waker: &Waker) {
+        self.elsewhere.splice(0..0, std::mem::take(&mut self.computers));
+        for now in computers {
+            let computer = self.taken_up(now);
             self.computers.push(computer);
         }
         self.look(waker);
-        self.elsewhere = known;
         (self.tab, self.list_top, self.detail_top) = (0, 0, 0);
         (self.focus, self.hover, self.held, self.over) = (None, None, None, None);
     }
@@ -592,17 +594,32 @@ impl McpPage {
     /// Settings shows it still, and these computers answer now: one that did
     /// not before has its tab after the others. One that does not any more
     /// keeps its own, with what is written there.
-    pub fn go_on(&mut self, computers: Vec<(String, String, Connection)>, waker: &Waker) {
-        for (name, title, connection) in computers {
-            if let Some(known) = self.computers.iter_mut().find(|known| known.name == name) {
-                known.connection = connection;
+    pub fn go_on(&mut self, computers: Vec<Known>, waker: &Waker) {
+        for now in computers {
+            if let Some(computer) = self.computers.iter_mut().find(|computer| computer.name == now.name) {
+                if computer.known(now) {
+                    computer.away = None;
+                    computer.look(waker);
+                }
                 continue;
             }
-            let at = self.elsewhere.iter().position(|computer| computer.name == name);
-            let mut computer = at.map_or_else(|| Computer::new(name, title, connection.clone()), |at| self.elsewhere.remove(at));
-            (computer.connection, computer.away) = (connection, None);
+            let mut computer = self.taken_up(now);
             computer.look(waker);
             self.computers.push(computer);
+        }
+    }
+
+    /// The computer the page has a tab for now: as it was left, with what is
+    /// written there, or for the first time.
+    fn taken_up(&mut self, now: Known) -> Computer {
+        match self.elsewhere.iter().position(|computer| computer.name == now.name) {
+            Some(at) => {
+                let mut computer = self.elsewhere.remove(at);
+                computer.known(now);
+                computer.away = None;
+                computer
+            }
+            None => Computer::new(now),
         }
     }
 
@@ -615,16 +632,19 @@ impl McpPage {
 
     /// Reads the lists of these computers where another page says what their
     /// agents are given: this one need not be shown for that.
-    pub fn read_for(&mut self, computers: Vec<(String, String, Connection)>, waker: &Waker) {
-        for (name, title, connection) in computers {
-            if let Some(known) = self.computers.iter_mut().chain(&mut self.elsewhere).find(|known| known.name == name) {
-                known.connection = connection;
-                known.look(waker);
-                continue;
+    pub fn read_for(&mut self, computers: Vec<Known>, waker: &Waker) {
+        for now in computers {
+            match self.computers.iter_mut().chain(&mut self.elsewhere).find(|computer| computer.name == now.name) {
+                Some(computer) => {
+                    computer.known(now);
+                    computer.look(waker);
+                }
+                None => {
+                    let mut computer = Computer::new(now);
+                    computer.look(waker);
+                    self.elsewhere.push(computer);
+                }
             }
-            let mut computer = Computer::new(name, title, connection);
-            computer.look(waker);
-            self.elsewhere.push(computer);
         }
     }
 
@@ -648,10 +668,9 @@ impl McpPage {
         self.put_form_away();
         self.wants = None;
         for computer in &mut self.computers {
-            for row in computer.open.iter_mut().flat_map(|open| &mut open.fields.rows).filter(|row| row.open) {
-                (row.open, row.known) = (false, None);
-                row.refill();
-            }
+            computer.open.iter_mut().for_each(|open| open.fields.close_eyes(false));
+            // One that is on its way was not put away.
+            computer.form.iter_mut().for_each(Form::close_eyes);
         }
     }
 
@@ -744,7 +763,8 @@ impl McpPage {
         if computer.adding() {
             return;
         }
-        if let Some(form) = computer.form.take() {
+        if let Some(mut form) = computer.form.take() {
+            form.close_eyes();
             computer.draft = Some(form).filter(Form::written);
             self.detail_top = 0;
         }
@@ -962,7 +982,7 @@ impl McpPage {
         let computer = self.computers.iter().find(|known| known.name == computer)?;
         let told = computer.told.as_ref()?;
         let server = told.server(server)?;
-        let have: Vec<&told::Agent> = told.agents.iter().filter(|agent| server.used.iter().any(|used| used.agent == agent.id && computer.switched(&server.name, used).0)).collect();
+        let have: Vec<&told::Agent> = told.agents.iter().filter(|agent| server.used.iter().any(|used| used.agent == agent.id && computer.loses(&server.name, used))).collect();
         let names = |of: &[&told::Agent]| page::names(&of.iter().map(|agent| agent.title.clone()).collect::<Vec<_>>());
         let start: Vec<&told::Agent> = have.iter().copied().filter(|agent| AS_THEY_START.contains(&agent.id.as_str())).collect();
         // What it has, once its computer told it whole. Something is always
@@ -978,11 +998,11 @@ impl McpPage {
         let mut lines = vec![(Tone::Lost, lost.to_owned())];
         let terminal = match start.len() {
             0 => String::new(),
-            1 => format!(" In a Terminal, {} loses it once it starts again.", names(&start)),
-            _ => format!(" In a Terminal, {} lose it once they start again.", names(&start)),
+            1 => format!(" In a Terminal, {} loses it once Moonship starts it again.", names(&start)),
+            _ => format!(" In a Terminal, {} lose it once Moonship starts them again.", names(&start)),
         };
         if !have.is_empty() {
-            lines.push((Tone::Plain, format!("{} {} it from the next message on.{terminal}", names(&have), if have.len() == 1 { "loses" } else { "lose" })));
+            lines.push((Tone::Plain, format!("{} {} it from your next message on.{terminal}", names(&have), if have.len() == 1 { "loses" } else { "lose" })));
         }
         Some(Question::new(WORDS, format!("Remove {}?", server.name), lines, "Remove Server"))
     }
@@ -1129,9 +1149,10 @@ impl McpPage {
         let have = capital(&have);
         let them = if can == 1 { "it" } else { "them" };
         let says = match can {
-            0 => format!("{have} None of them can be kept here as it is."),
+            0 if all == 1 => format!("{have} It cannot be added here."),
+            0 => format!("{have} None of them can be added here."),
             _ if can == all => format!("{have} Add {them} here, and every agent on {place} has {them}."),
-            _ => format!("{have} {can} of them can be added here, and every agent on {place} has {them} then."),
+            _ => format!("{have} Add {can} of them here, and every agent on {place} has {them}."),
         };
         let mut buttons = vec![(Spot::FirstAdd, ADD.to_owned(), Kind::Plain)];
         if can > 0 {
@@ -1208,7 +1229,7 @@ impl McpPage {
                     } else {
                         0
                     };
-                let whole = if taking { "Adding…".to_owned() } else { whose(found) };
+                let whole = if taking { "Adding…".to_owned() } else { format!("In {}", whose(found)) };
                 let fits = wide(Style::Message, &whole, scale) <= room;
                 if !fits || wide(Style::Quiet, &found.name, scale) > room {
                     col.laid.tips.push((r, Zone::List, format!("{} · {whole}", found.name)));
@@ -1343,7 +1364,7 @@ impl McpPage {
                 col.y += px(12.);
             }
             None if standing == Standing::Failed => {
-                col.words(&computer.sentence(&server.why), Style::Quiet, Ink::Label, 20.);
+                col.words(&computer.failure(&server.why), Style::Quiet, Ink::Label, 20.);
                 if let Some(open) = computer.open.as_ref().filter(|open| open.server == server.name && !open.said.field.value.is_empty()) {
                     col.y += px(6.);
                     let high = open.said.height(col.width, scale).min(px(18.) * SAID + px(16.));
@@ -1569,10 +1590,11 @@ impl McpPage {
     fn lay_out_name(&self, col: &mut Col, fields: &Fields, taken: Option<&str>) {
         col.label("Name");
         let r = Rect { width: col.px(260.).min(col.value_w), ..col.value() };
-        self.lay_out_field(col, Field::Name, r, fields.refused(Field::Name).or(taken));
+        self.lay_out_field(col, Field::Name, r, None, fields.refused(Field::Name).or(taken));
     }
 
-    /// What it runs: a choice of the two, where `both`, and its field.
+    /// What it runs: a choice of the two, where `both`, and its field, with
+    /// an eye where a key stands in it.
     fn lay_out_runs(&self, col: &mut Col, fields: &Fields, both: bool) {
         if both {
             col.label("Runs");
@@ -1582,16 +1604,20 @@ impl McpPage {
         }
         col.label(if fields.address { "Address" } else { "Command" });
         let (field, r) = (fields.runs(), col.value());
-        self.lay_out_field(col, field, r, fields.refused(field));
+        self.lay_out_field(col, field, r, fields.eye(field), fields.refused(field));
     }
 
-    fn lay_out_field(&self, col: &mut Col, field: Field, r: Rect, why: Option<&str>) {
+    fn lay_out_field(&self, col: &mut Col, field: Field, r: Rect, eye: Option<bool>, why: Option<&str>) {
         col.put(Part::Field(field), r);
+        if let Some(open) = eye {
+            col.put(Part::Eye(field, open), eye_at(r, col.scale));
+        }
         if !self.forming() && self.computer().and_then(Computer::saved) == Some(field) {
             // Beside a short field, in a long one's end.
             let w = super::card::saved_wide(col.scale);
             let x = r.x + r.width + col.px(10.);
-            let x = if x + w <= col.value_x + col.value_w { x } else { r.x + r.width - w - col.px(6.) };
+            let end = if eye.is_some() { col.px(28.) } else { 0 };
+            let x = if x + w <= col.value_x + col.value_w { x } else { r.x + r.width - end - w - col.px(6.) };
             col.put(Part::Saved, Rect { x, width: w, ..r });
         }
         col.y += col.px(CONTROL + 8.);
@@ -1616,16 +1642,17 @@ impl McpPage {
         let over = whole.width - beside - 2 * gap - cross < px(PAIR);
         let name_w = if over { (whole.width - gap - cross).max(0) } else { beside };
         let saved = self.computer().and_then(Computer::saved).filter(|_| !self.forming());
-        for (at, row) in fields.rows.iter().enumerate() {
+        for at in 0..fields.rows.len() {
             let line = col.value();
             let name = Rect { width: name_w, ..line };
             let value = if over { Rect { y: name.y + px(CONTROL + 4.), ..name } } else { Rect { x: name.x + name_w + gap, width: (line.width - name_w - 2 * gap - cross).max(0), ..line } };
             col.put(Part::Field(Field::ValueName(at)), name);
             col.put(Part::Field(Field::Value(at)), value);
-            if row.hidden && row.held.is_some() {
-                col.put(Part::Eye(at, row.open), Rect { x: value.x + value.width - px(28.), y: value.y + (value.height - px(24.)) / 2, width: px(24.), height: px(24.) });
+            let eye = fields.eye(Field::Value(at));
+            if let Some(open) = eye {
+                col.put(Part::Eye(Field::Value(at), open), eye_at(value, scale));
             }
-            for (field, r, end) in [(Field::ValueName(at), name, 0), (Field::Value(at), value, if row.hidden { px(28.) } else { 0 })] {
+            for (field, r, end) in [(Field::ValueName(at), name, 0), (Field::Value(at), value, if eye.is_some() { px(28.) } else { 0 })] {
                 if saved == Some(field) {
                     let w = super::card::saved_wide(scale);
                     col.put(Part::Saved, Rect { x: r.x + r.width - end - w - px(6.), width: w, ..r });
@@ -1703,13 +1730,13 @@ impl McpPage {
         let px = |n: f64| (n * scale).round() as i32;
         let taking = computer.taking(agent, &found.name);
         let buttons = if found.cannot.is_empty() { vec![(Spot::Take(agent.to_owned(), found.name.clone()), if taking { "Adding…".to_owned() } else { "Add to the List".to_owned() }, Kind::Main, taking)] } else { Vec::new() };
-        let mut col = self.lay_out_head(&found.name, (whose(found), Ink::Third, false), "", true, buttons, detail, scale, laid);
+        let mut col = self.lay_out_head(&found.name, (format!("In {}", whose(found)), Ink::Third, false), "", true, buttons, detail, scale, laid);
         if let Some(why) = computer.refused(&found.name, &On::Found) {
             col.words(why, Style::Quiet, Ink::Red, 20.);
             col.y += px(12.);
         }
         if !found.cannot.is_empty() {
-            col.words(&format!("Moonship cannot keep all of it: {}.", found.cannot), Style::Quiet, Ink::Label, 20.);
+            col.words(&mcp_list::not_added(&found.cannot), Style::Quiet, Ink::Label, 20.);
             col.y += px(12.);
         }
         col.label(if found.address { "Address" } else { "Command" });
@@ -1734,7 +1761,7 @@ impl McpPage {
             col.y += px(8.);
         }
         col.y += px(4.);
-        col.words("Moonship changes nothing there.", Style::Message, Ink::Third, 19.);
+        col.words(&format!("It stays as it is in {}.", whose(found)), Style::Message, Ink::Third, 19.);
         col.end();
     }
 
@@ -1927,22 +1954,31 @@ impl McpPage {
     /// Where the words of a field stand in it: before its eye.
     fn text_rect(&self, spot: &Spot, r: Rect, scale: f64) -> Rect {
         let px = |n: f64| (n * scale).round() as i32;
-        let eye = matches!(spot, Spot::Field(Field::Value(at)) if self.fields().and_then(|fields| fields.rows.get(*at)).is_some_and(|row| row.hidden && row.held.is_some()));
-        Rect { x: r.x + px(10.), width: (r.width - px(if eye { 42. } else { 20. })).max(0), ..r }
+        let eye = if let Spot::Field(field) = spot { self.fields().and_then(|fields| fields.eye(*field)) } else { None };
+        Rect { x: r.x + px(10.), width: (r.width - px(if eye.is_some() { 42. } else { 20. })).max(0), ..r }
+    }
+
+    /// What `field` shows while nobody writes in it: what stands there, but
+    /// for a key in it whose eye is closed.
+    fn rests_as(&self, field: Field) -> Option<String> {
+        let fields = self.fields()?;
+        let dotted = (field == fields.runs() && !fields.open).then(|| fields.dotted()).flatten();
+        dotted.or_else(|| Some(fields.typed(field)?.field.value.clone()))
     }
 
     /// What is under the pointer says, where a tip has something to say.
     fn tip_at(&self, laid: &Laid, spot: Option<&Spot>, x: f64, y: f64) -> Option<String> {
         let named = |at: &usize| self.fields().and_then(|fields| fields.rows.get(*at)).map(|row| row.name.text().to_owned()).filter(|name| !name.is_empty());
         match spot {
-            Some(Spot::Eye(at)) => {
-                let open = self.fields().and_then(|fields| fields.rows.get(*at)).is_some_and(|row| row.open);
-                return Some((if open { "Hide its value" } else { "Show its value" }).into());
+            Some(Spot::Eye(field)) => {
+                let open = self.fields().and_then(|fields| fields.eye(*field)).unwrap_or_default();
+                let what = if matches!(field, Field::Value(_)) { "value" } else { "key" };
+                return Some(format!("{} its {what}", if open { "Hide" } else { "Show" }));
             }
             Some(Spot::Cross(at)) => return Some(named(at).map_or_else(|| "Remove this row".into(), |name| format!("Remove {name}"))),
             // A field that shows only the beginning of what it says.
             Some(Spot::Field(field)) if self.focus.as_ref() != spot => {
-                let (text, r) = (self.fields()?.typed(*field)?.text().to_owned(), laid.rect(spot?)?);
+                let (text, r) = (self.rests_as(*field)?.trim().to_owned(), laid.rect(spot?)?);
                 return (wide(style_of(spot?), &text, laid.scale) > self.text_rect(spot?, r, laid.scale).width).then_some(text);
             }
             Some(Spot::Use(agent)) => {
@@ -2190,7 +2226,7 @@ impl McpPage {
         }
         let text = typed.text().to_owned();
         // What is wrong, or what is to be said of it.
-        let change: Result<Option<(What, String, String)>, (Field, String)> = match field {
+        let change: Changed = match field {
             Field::Name if text == server => Ok(None),
             Field::Name => match mcp_list::check_name(&text).err().or_else(|| taken(&text)) {
                 Some(why) => Err((field, why)),
@@ -2347,7 +2383,7 @@ impl McpPage {
         match spot {
             Spot::Tab(at) => {
                 self.go_to_tab(at, waker);
-                self.focus = Some(Spot::Tab(at)).filter(|_| self.focus.is_some());
+                self.focus = self.focus.is_some().then_some(Spot::Tab(at));
             }
             Spot::Add | Spot::FirstAdd => self.begin(waker),
             Spot::HeadMore => return laid.rect(&Spot::HeadMore).map_or(Outcome::Stay, Outcome::HeadMore),
@@ -2408,7 +2444,12 @@ impl McpPage {
                     self.focus = Some(Spot::Field(if address { Field::Address } else { Field::Command }));
                 }
             }
-            Spot::Eye(at) => self.press_eye(at, waker),
+            Spot::Eye(Field::Value(at)) => self.press_eye(at, waker),
+            Spot::Eye(_) => {
+                if let Some(fields) = self.fields_mut() {
+                    fields.open ^= true;
+                }
+            }
             Spot::Cross(at) => self.press_cross(at, waker),
             Spot::CrossRemove(at) => {
                 self.asks = None;
@@ -2588,6 +2629,12 @@ const PASTE_ENV: &str = "Paste .env…";
 /// What stands for a value that is not shown.
 const DOTS: &str = "••••••••••••";
 
+/// The eye at the end of the field in `r`.
+fn eye_at(r: Rect, scale: f64) -> Rect {
+    let px = |n: f64| (n * scale).round() as i32;
+    Rect { x: r.x + r.width - px(28.), y: r.y + (r.height - px(24.)) / 2, width: px(24.), height: px(24.) }
+}
+
 /// The head's one button.
 fn head_buttons(off: bool) -> [page::Button<'static>; 1] {
     [page::Button { icon: Some(Icon::Plus), off, ..page::Button::words(ADD) }]
@@ -2673,7 +2720,7 @@ fn is_first(computer: &Computer, told: &Told) -> bool {
 
 /// Whose a server of the agents' own is.
 fn whose(found: &told::Found) -> String {
-    format!("In {}", page::names(&found.of.iter().map(|(_, title)| title.clone()).collect::<Vec<_>>()))
+    page::names(&found.of.iter().map(|(_, title)| title.clone()).collect::<Vec<_>>())
 }
 
 /// A profile as a sentence names it: the plain one, which has no name, by its
@@ -2700,9 +2747,9 @@ fn tried_tip(server: &told::Server) -> String {
     if server.version.is_empty() { format!("Tried {ago}") } else { format!("Tried {ago} · version {}", server.version) }
 }
 
-/// The agents that are given the list as they start, and so have a change in
-/// a Terminal once they start again; the others read a list of their own
-/// before each message.
+/// The agents that are given the list as Moonship starts them, and so have a
+/// change in a Terminal once it starts them again; the others read a list of
+/// their own before each message.
 const AS_THEY_START: [&str; 3] = ["claude", "pi", "opencode"];
 
 /// From when a change is there, and what the agents have outside Moonship.
@@ -2710,10 +2757,10 @@ fn changes_say(told: &Told) -> String {
     let start: Vec<String> = told.agents.iter().filter(|agent| AS_THEY_START.contains(&agent.id.as_str()) && agent.why.is_empty()).map(|agent| agent.title.clone()).collect();
     let terminal = match start.len() {
         0 => String::new(),
-        1 => format!(" In a Terminal, {} has it once it starts again, and started by its name in a shell it has only its own servers.", start[0]),
-        _ => format!(" In a Terminal, {} have it once they start again, and started by their name in a shell they have only their own servers.", page::names(&start)),
+        1 => format!(" In a Terminal, {} has it once Moonship starts it again. Typed in a shell, it has only its own servers.", start[0]),
+        _ => format!(" In a Terminal, {} have it once Moonship starts them again. Typed in a shell, they have only their own servers.", page::names(&start)),
     };
-    format!("A change is there from the next message on.{terminal}")
+    format!("Chats have a change from your next message on.{terminal}")
 }
 
 fn unnamed(address: bool) -> String {

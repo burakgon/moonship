@@ -20,6 +20,7 @@ pub mod own;
 pub mod paste;
 mod read;
 pub mod run;
+pub mod shown;
 pub mod signing;
 pub mod told;
 pub mod written;
@@ -591,6 +592,12 @@ pub fn taken(name: &str) -> String {
 
 fn gone(name: &str) -> String {
     format!("There is no “{name}” in your list.")
+}
+
+/// What is said of a server that the list cannot have, `why` as
+/// `told::Found` tells it.
+pub fn not_added(why: &str) -> String {
+    format!("Cannot be added: {why}.")
 }
 
 /// What is said to a change of a server that is another by now.

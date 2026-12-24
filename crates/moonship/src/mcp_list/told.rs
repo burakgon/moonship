@@ -147,8 +147,8 @@ pub struct Found {
     pub shown: String,
     /// The names of its variables or headers.
     pub names: Vec<String>,
-    /// What of it the list cannot keep, as “its headers come from a command”:
-    /// it cannot be taken then.
+    /// Why the list cannot have it, as “it speaks SSE, which not every agent
+    /// does”: it is not taken then.
     pub cannot: String,
 }
 

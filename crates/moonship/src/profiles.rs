@@ -487,10 +487,20 @@ pub fn hidden(name: &str, value: &str) -> bool {
 /// Whether `value` is an address with a password before its host, as a
 /// database's is: `postgresql://reader:word@host/data`.
 fn has_password(value: &str) -> bool {
-    let Some((who, _)) = value.split_once("://").and_then(|(_, rest)| rest.rsplit_once('@')) else { return false };
-    let Some((_, word)) = who.split(['/', '?', '#']).next().and_then(|place| place.split_once(':')) else { return false };
+    password_of(value).is_some()
+}
+
+/// The password before the host of an address that has one there: `word` of
+/// `postgresql://reader:word@host/data`.
+pub(crate) fn password_of(address: &str) -> Option<&str> {
+    let (_, rest) = address.split_once("://")?;
+    let place = rest.split(['/', '?', '#']).next()?;
+    // A password may hold one of these, and then the @ comes after it.
+    let (who, _) = place.rsplit_once('@').or_else(|| rest.rsplit_once('@'))?;
+    let (_, password) = who.split_once(':').filter(|(name, _)| !name.contains(['/', '?', '#', '[']))?;
+    let start = password.split(['/', '?', '#']).next()?;
     // Where the @ belongs to a path, a port stands there.
-    !word.is_empty() && (who.ends_with(word) || !word.bytes().all(|c| c.is_ascii_digit()))
+    (!start.is_empty() && (start == password || !start.bytes().all(|c| c.is_ascii_digit()))).then_some(password)
 }
 
 /// The options by which each agent is told which conversation to go on

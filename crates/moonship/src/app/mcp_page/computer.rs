@@ -6,6 +6,7 @@
 //! once.
 use super::add::Form;
 use super::fields::{Field, Fields};
+use super::way_out::way_out;
 use crate::app::{connection::Connection, multiline::Editor, text_field::TextField};
 use crate::chat::js::J;
 use crate::mcp_list::signing::Signing;
@@ -152,11 +153,23 @@ struct Trying {
     answer: Answer,
 }
 
+/// A computer as the window knows it.
+pub struct Known {
+    /// Its name, `local` for this one, and as its tab says it.
+    pub name: String,
+    pub title: String,
+    pub connection: Connection,
+    /// Whether it can be asked for its servers: one of before 0.25 ends the
+    /// talk at such words. None until its list of Terminals was read.
+    pub asked: Option<bool>,
+}
+
 pub struct Computer {
     /// Its name, `local` for this one, and as its tab says it.
     pub name: String,
     pub title: String,
     pub connection: Connection,
+    asked: Option<bool>,
     /// Whether the page shows it: what is refused is said there, else by
     /// the window.
     pub seen: bool,
@@ -290,8 +303,8 @@ impl Job {
 }
 
 impl Computer {
-    pub fn new(name: String, title: String, connection: Connection) -> Computer {
-        Computer { name, title, connection, seen: false, told: None, away: None, chosen: None, open: None, left: Vec::new(), form: None, draft: None, refused: None, saved: None, changes: 0, list: None, whole: None, values: Vec::new(), signed: Vec::new(), queue: VecDeque::new(), sent: None, to_try: VecDeque::new(), trying: Vec::new(), signing: Vec::new(), came: Vec::new() }
+    pub fn new(Known { name, title, connection, asked }: Known) -> Computer {
+        Computer { name, title, connection, asked, seen: false, told: None, away: None, chosen: None, open: None, left: Vec::new(), form: None, draft: None, refused: None, saved: None, changes: 0, list: None, whole: None, values: Vec::new(), signed: Vec::new(), queue: VecDeque::new(), sent: None, to_try: VecDeque::new(), trying: Vec::new(), signing: Vec::new(), came: Vec::new() }
     }
 
     /// As a sentence names it: "this Mac", or its name.
@@ -309,7 +322,14 @@ impl Computer {
         if self.name == "local" {
             return words.to_owned();
         }
-        words.replace("this Mac", &self.title).replace("this computer", &self.title)
+        ["this Mac", "this computer", "This Mac", "This computer"].iter().fold(words.to_owned(), |words, this| words.replace(this, &self.title))
+    }
+
+    /// Why a server did not answer, and what a person can do about it.
+    pub fn failure(&self, why: &str) -> String {
+        let on = if self.name == "local" { String::new() } else { format!(" on {}", self.title) };
+        let way_out = way_out(why, &on).map(|way_out| format!(" {way_out}")).unwrap_or_default();
+        self.sentence(why) + &way_out
     }
 
     pub fn server(&self, name: &str) -> Option<&told::Server> {
@@ -346,10 +366,21 @@ impl Computer {
         ask(&self.connection, words.iter().map(|word| (*word).to_owned()).collect(), waker)
     }
 
-    /// Asks for the list as it is now.
+    /// The way to it as it is now, and whether it can be asked: whether that
+    /// is news.
+    pub fn known(&mut self, now: Known) -> bool {
+        self.connection = now.connection;
+        let news = now.asked.is_some() && now.asked != self.asked;
+        self.asked = now.asked.or(self.asked);
+        news
+    }
+
+    /// Asks for the list as it is now; one that cannot be asked says so.
     pub fn look(&mut self, waker: &Waker) {
-        if self.list.is_none() {
-            self.list = Some((self.changes, self.ask(&["list"], waker)));
+        match self.asked {
+            Some(true) if self.list.is_none() => self.list = Some((self.changes, self.ask(&["list"], waker))),
+            Some(false) => self.away = Some(self.older()),
+            _ => {}
         }
     }
 
@@ -379,7 +410,10 @@ impl Computer {
 
     /// The open server is put away, with what was typed there.
     fn put_open_away(&mut self) {
-        self.left.extend(self.open.take().filter(|open| open.fields.any_typed()));
+        if let Some(mut open) = self.open.take().filter(|open| open.fields.any_typed()) {
+            open.fields.close_eyes(false);
+            self.left.push(open);
+        }
     }
 
     /// Asks what the open server still wants: itself whole, where it changed
@@ -448,8 +482,19 @@ impl Computer {
     }
 
     /// Whether an agent has a server of that name: the list's, or its own.
+    /// One whose own list could not be changed has what stands there; one that
+    /// is kept from it has it not, though the list of another of its profiles
+    /// may.
     pub fn has(&self, server: &str, used: &Used) -> bool {
-        self.switched(server, used).0 || !used.theirs.is_empty()
+        let (on, pending) = self.switched(server, used);
+        let given = if pending || used.fixed || used.why.is_empty() { on } else { used.written };
+        given || !used.theirs.is_empty()
+    }
+
+    /// Whether an agent has the list's server in any of its profiles, and so
+    /// loses it with the list.
+    pub fn loses(&self, server: &str, used: &Used) -> bool {
+        used.written || self.switched(server, used).0
     }
 
     /// Since when `server` is tried.
@@ -1023,6 +1068,7 @@ pub enum Trial {
     Ended(&'static str, &'static str),
     Refused(&'static str, &'static str),
     Sent(Job),
+    Saved(What),
 }
 
 #[cfg(test)]
@@ -1030,7 +1076,7 @@ impl Computer {
     /// A computer that told `told`.
     pub fn trial(name: &str, title: &str, mut told: Told) -> Computer {
         told.servers.sort_by_key(|server| server.name.to_lowercase());
-        let mut computer = Computer::new(name.into(), title.into(), Connection::new(None, true));
+        let mut computer = Computer::new(Known { name: name.into(), title: title.into(), connection: Connection::new(None, true), asked: Some(true) });
         computer.chosen = told.servers.first().map(|server| Pick::Server(server.name.clone()));
         computer.told = Some(told);
         computer
@@ -1057,6 +1103,7 @@ impl Computer {
             Trial::Ended(agent, why) => self.signing.push(signing(agent, Step::Ended((*why).into()), Instant::now())),
             Trial::Refused(agent, why) => self.refuse(server, On::Agent((*agent).into()), (*why).into()),
             Trial::Sent(job) => self.sent = Some((job.clone(), nothing())),
+            Trial::Saved(what) => self.saved = Some((server.to_owned(), what.clone(), Instant::now())),
         }
     }
 }

@@ -74,7 +74,7 @@ fn stands_right(laid: &Laid, called: &str) {
         assert!(r.width > 0 && r.height > 0, "{called}: {part:?} has no room: {r:?}");
         assert!(r.x >= column.x && r.x + r.width <= column.x + column.width, "{called}: {part:?} {r:?} leaves {column:?}");
         for (other, o, of) in &laid.parts[n + 1..] {
-            if of != zone || inner(part) || inner(other) {
+            if of != zone || inner(part) != inner(other) {
                 continue;
             }
             assert!(!over(r, o), "{called}: {part:?} {r:?} over {other:?} {o:?}");
@@ -276,8 +276,29 @@ fn every_agent_is_said_where_each_of_them_has_it() {
         said(&page.lay_out((1200, 800), 1.)).lines().find_map(|line| line.strip_prefix("github | ")).unwrap().to_owned()
     };
     assert_eq!(says(|_| {}), "Every agent");
+    // Also where another of its profiles has it in a list of its own.
     assert_eq!(says(|used| (used.on, used.fixed, used.why) = (false, true, "Update Codex to give it this server".into())), "Claude Code and OpenCode");
     assert_eq!(says(|used| (used.fixed, used.why, used.theirs) = (false, String::new(), "GitHub".into())), "Every agent");
+}
+
+/// An agent whose own list could not be changed has what stands there,
+/// whatever its switch says.
+#[test]
+fn a_row_names_no_agent_that_was_not_given_the_server() {
+    let mut page = every_state();
+    page.inside = Some(Place::of(Section::Mcp, (1200, 800), 1.));
+    let told = page.computers[0].told.as_mut().unwrap();
+    told.agents.truncate(2);
+    let titles = told.agents.iter().map(|agent| agent.title.as_str()).collect::<Vec<_>>();
+    assert_eq!(titles, ["Claude Code", "Codex"]);
+    let mut says = |on: bool, written: bool| {
+        let told = page.computers[0].told.as_mut().unwrap();
+        let github = told.servers.iter_mut().find(|server| server.name == "github").unwrap();
+        let codex = github.used.iter_mut().find(|used| used.agent == "codex").unwrap();
+        (codex.on, codex.written, codex.why) = (on, written, "Its list could not be changed: Moonship may not write to it.".into());
+        said(&page.lay_out((1200, 800), 1.)).lines().find_map(|line| line.strip_prefix("github | ")).unwrap().to_owned()
+    };
+    assert_eq!((says(true, false), says(false, true)), ("Claude Code".to_owned(), "Every agent".to_owned()));
 }
 
 /// The menu of a row has the words its page has on its buttons.
@@ -335,15 +356,60 @@ fn an_agent_that_could_not_lose_a_server_says_so_beside_its_switch() {
     });
 }
 
+/// A key in what a server runs has an eye in the end of its field, as that of
+/// a variable has.
+#[test]
+fn the_eye_of_a_command_and_of_an_address_stands_right() {
+    let mut page = every_state();
+    for (name, field, shown) in [("postgres", Field::Command, "npx -y @modelcontextprotocol/server-postgres postgresql://reader:••••••••@db.example.com/orbit"), ("tracker", Field::Address, "https://tracker.example.com/mcp?key=••••••••")] {
+        show(&mut page, server(name));
+        let fields = &mut page.computers[0].open.as_mut().unwrap().fields;
+        if field == Field::Command {
+            fields.command.field.value = fields.command.field.value.replace("postgresql://localhost", "postgresql://reader:made-up@db.example.com");
+        }
+        sizes(|size, scale, place, called| {
+            page.inside = Some(place);
+            page.computers[0].goes_on(name, &Trial::Saved(What::Runs));
+            let laid = page.lay_out(size, scale);
+            stands_right(&laid, called);
+            let at = |wants: &dyn Fn(&Part) -> bool| laid.parts.iter().find(|(part, ..)| wants(part)).map(|(_, r, _)| *r);
+            let (eye, whole) = (at(&|part| matches!(part, Part::Eye(of, false) if *of == field)).unwrap(), at(&|part| matches!(part, Part::Field(of) if *of == field)).unwrap());
+            assert!(eye.x > whole.x + whole.width - eye.width * 2 && eye.x + eye.width <= whole.x + whole.width, "{called}: {eye:?} is not in the end of {whole:?}");
+            assert!(laid.parts.iter().any(|(part, ..)| *part == Part::Saved), "{called}");
+            assert_eq!(page.rests_as(field).as_deref(), Some(shown));
+        });
+        page.fields_mut().unwrap().open = true;
+        assert!(page.rests_as(field).is_some_and(|text| text.contains("made-up")));
+    }
+    // One without a key has none.
+    show(&mut page, server("github"));
+    assert_eq!(page.fields().unwrap().eye(Field::Command), None);
+}
+
+/// What there is to do about a failure stands after it.
+#[test]
+fn a_failure_says_what_to_do_next() {
+    let mut page = page_of(&[("local", "This Mac", EVERY), ("orbit", "orbit", EVERY)]);
+    let mut says = |name: &str| {
+        show(&mut page, server(name));
+        page.inside = Some(Place::of(Section::Mcp, (1200, 1400), 1.));
+        said(&page.lay_out((1200, 1400), 1.)).replace('\n', " ")
+    };
+    let figma = says("figma");
+    assert!(figma.contains("The variable FIGMA_TOKEN is not set. Set it in your shell's startup file, or write the token itself below."), "{figma}");
+    let playwright = says("playwright");
+    assert!(playwright.contains("npx is not on this Mac. It comes with Node.js: install that, then try again."), "{playwright}");
+}
+
 /// Under the agents: from when a change is there, and which of those that are
 /// there have none of the list in a shell.
 #[test]
 fn from_when_a_change_is_there_is_said_of_the_agents_that_are_there() {
-    const CHANGE: &str = "A change is there from the next message on.";
+    const CHANGE: &str = "Chats have a change from your next message on.";
     let mut told = Told::parse(EVERY).expect("a list");
-    assert_eq!(changes_say(&told), format!("{CHANGE} In a Terminal, Claude Code, OpenCode and Pi have it once they start again, and started by their name in a shell they have only their own servers."));
+    assert_eq!(changes_say(&told), format!("{CHANGE} In a Terminal, Claude Code, OpenCode and Pi have it once Moonship starts them again. Typed in a shell, they have only their own servers."));
     told.agents.retain(|agent| !["claude", "opencode"].contains(&agent.id.as_str()));
-    assert_eq!(changes_say(&told), format!("{CHANGE} In a Terminal, Pi has it once it starts again, and started by its name in a shell it has only its own servers."));
+    assert_eq!(changes_say(&told), format!("{CHANGE} In a Terminal, Pi has it once Moonship starts it again. Typed in a shell, it has only its own servers."));
     told.agents.retain(|agent| agent.id != "pi");
     assert_eq!(changes_say(&told), CHANGE);
 }
@@ -354,7 +420,9 @@ fn another_computers_words_name_that_computer() {
     show(&mut page, server("playwright"));
     page.inside = Some(Place::of(Section::Mcp, (1200, 1400), 1.));
     let says = said(&page.lay_out((1200, 1400), 1.));
-    assert!(says.contains("npx is not on orbit.") && says.contains("Kept on orbit, in a file only you can read."), "{says}");
+    let says = says.replace('\n', " ");
+    assert!(says.contains("npx is not on orbit. It comes with Node.js: install that on orbit, then try again.") && says.contains("Kept on orbit, in a file only you can read."), "{says}");
+    assert_eq!(page.computers[0].sentence("This computer did not answer."), "orbit did not answer.");
     page.computers[0].told = None;
     assert!(said(&page.lay_out((1200, 1400), 1.)).contains("Reading the servers of orbit…"));
     page.computers[0].away = Some(page.computers[0].older());
@@ -462,16 +530,22 @@ fn all_that_can_be_added_are_one_of_each_name() {
     assert_eq!(names(&page), ["browser", "context7"]);
     page.inside = Some(Place::of(Section::Mcp, (1200, 1400), 1.));
     let says = said(&page.lay_out((1200, 1400), 1.)).replace('\n', " ");
-    assert!(says.contains("have 5 of their own. 2 of them can be added here, and every agent on this ") && says.contains("Add 2 Servers"), "{says}");
+    assert!(says.contains("have 5 of their own. Add 2 of them here, and every agent on this ") && says.contains("Add 2 Servers"), "{says}");
 }
 
 #[test]
 fn removing_says_who_loses_it() {
-    let page = every_state();
+    let mut page = every_state();
     let question = page.removal("local", "postgres").expect("a question");
     assert_eq!(question.title, "Remove postgres?");
-    assert_eq!(question.lines[1].1, "Claude Code and Codex lose it from the next message on. In a Terminal, Claude Code loses it once it starts again.");
+    assert_eq!(question.lines[1].1, "Claude Code and Codex lose it from your next message on. In a Terminal, Claude Code loses it once Moonship starts it again.");
     assert_eq!(page.removal("local", "new").expect("a question").lines.len(), 1);
+    // One that is kept from it in one of its profiles loses it in the other.
+    let told = page.computers[0].told.as_mut().unwrap();
+    let github = told.servers.iter_mut().find(|server| server.name == "github").unwrap();
+    github.used.retain(|used| used.agent == "codex");
+    (github.used[0].on, github.used[0].fixed, github.used[0].why) = (false, true, "web has a “github” of its own, which Codex would mix with this one".into());
+    assert_eq!(page.removal("local", "github").expect("a question").lines[1].1, "Codex loses it from your next message on.");
 }
 
 /// What goes is what the server has. Something always does: a removal is a

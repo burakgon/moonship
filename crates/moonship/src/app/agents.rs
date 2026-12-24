@@ -56,6 +56,9 @@ pub struct Section {
     /// What each of its agents is given of its list of MCP servers, by the
     /// agent: nothing before it told that, or where it keeps none.
     pub servers: Vec<(String, Given)>,
+    /// It told its profiles, and that it keeps such a list: that is read
+    /// next. One that says nothing of it is not asked.
+    pub servers_due: bool,
     /// The window had not read the computer's list when the page opened:
     /// the page takes its profiles from it once it has, and asks then. One
     /// read without them is of before 0.25, and is asked nothing.
@@ -70,7 +73,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, servers: vec![], unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, servers: vec![], servers_due: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -80,6 +83,7 @@ impl Section {
         self.versions = flag(body, &root, crate::profiles::VERSIONS);
         self.setup = flag(body, &root, crate::profiles::SETUP);
         self.carries = flag(body, &root, crate::profiles::CARRY);
+        self.servers_due = !self.connection.remote() || flag(body, &root, crate::mcp_list::asked::HERE);
         self.problems = problems(body, &root);
         if !self.connection.remote() {
             self.file = text(&root, "file").unwrap_or_default();

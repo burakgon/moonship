@@ -417,8 +417,6 @@ sub unheld {
     }
     $data
 }
-# None of them keeps a list of MCP servers: the word is refused.
-push @tells, "mcpServers";
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
@@ -430,7 +428,6 @@ while (1) {
         my ($kind, $c) = unpack "CV", $head;
         if ($held && $kind == 2) { $data = unheld($c, $data) } elsif ($kind == 3) { delete $head{$c}; delete $left{$c} }
     }
-    elsif ($data =~ /^.{4}\x3e.{4}\x03\0\0\0mcp/s) { substr($data, 13, 1) = "-" }
     elsif ($before31 && $data =~ /^.{4}\x82/s) { $data =~ s/(\x05\0\0\0)kinds/$1-inds/g }
     # An earlier computer does not tell what goes with a project it removes.
     elsif ($data =~ /^.{4}\x38\x03\0\0\0\x06\0\0\0remove/s) { substr($data, 13, 1) = "-" }

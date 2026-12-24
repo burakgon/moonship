@@ -1,7 +1,7 @@
 //! What of a server is told to nobody: its keys, as the list has them and as
 //! those variables have them that it names.
 
-use crate::mcp_list::{Runs, Server, looks_like_a_key};
+use crate::mcp_list::{Runs, Server, looks_like_a_key, shown};
 use crate::profiles::{hidden, looks_secret};
 use std::ops::Range;
 
@@ -25,16 +25,9 @@ impl Secrets {
         }
         match &server.runs {
             Runs::Command(words) => {
-                let mut option = "";
-                for word in words.iter().skip(1) {
+                for (option, word) in shown::after_options(words) {
                     let text = secrets.whole(word, variable);
-                    // After its option, or in one word with it.
-                    let (name, value) = text.split_once(['=', ':']).filter(|(name, _)| !name.contains("//")).unwrap_or((option, &text));
-                    let is_header = ["authorization", "proxy-authorization", "cookie"].contains(&name.to_ascii_lowercase().as_str());
-                    if is_header || hidden(&name.trim_start_matches('-').replace('-', "_"), value) {
-                        secrets.hide(value.trim());
-                    }
-                    option = if word.starts_with('-') && !word.contains('=') { word } else { "" };
+                    shown::keys_in(option, &text).into_iter().for_each(|key| secrets.hide(key));
                 }
             }
             Runs::Address(address) => keys_of(address).iter().for_each(|key| secrets.hide(key)),
@@ -196,6 +189,12 @@ mod tests {
         ] {
             assert_eq!(of(header(word), &format!("Using custom headers for https://a.example/mcp: {said}")), format!("Using custom headers for https://a.example/mcp: {told}"));
         }
+        // An address among its words, which a program that finds no such place
+        // says whole.
+        let postgres = command(&["npx", "-y", "server-postgres", "postgresql://reader:made-up@db.example.com/orbit"], &[]);
+        assert_eq!(of(postgres, "no answer from postgresql://reader:made-up@db.example.com/orbit, not even to made-up"), "no answer from postgresql://reader:••••••••@db.example.com/orbit, not even to ••••••••");
+        assert_eq!(of(command(&["mcp-remote", "https://a.example/mcp?api_key=abcd9876"], &[]), "Connecting to https://a.example/mcp?api_key=abcd9876"), "Connecting to https://a.example/mcp?api_key=••••••••");
+        assert_eq!(of(command(&["docker", "run", "--env=API_KEY=abcd9876", "x"], &[]), "bad API_KEY=abcd9876"), "bad API_KEY=••••••••");
         // The longer one whole, where one is the beginning of the other.
         assert_eq!(of(command(&["serve"], &[("A_KEY", "abcd1234"), ("B_KEY", "abcd1234efgh")]), "abcd1234efgh abcd1234"), "•••••••• ••••••••");
     }

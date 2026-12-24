@@ -187,7 +187,7 @@ fn a_change_touches_what_it_names_and_a_paste_goes_in_whole_or_not_at_all() {
 fn what_is_pasted_goes_in_whole_or_not_at_all() {
     let two = |entry: &str| asked::pasted(&format!(r#"{{"mcpServers":{{"one":{{"command":"one"}},"two":{entry}}}}}"#), None).map(|servers| servers.len());
     assert_eq!(two(r#"{"command":"two","env":{"KEY":"value"}}"#), Ok(2));
-    assert_eq!(two(r#"{"command":"two","cwd":"/work"}"#), Err("Moonship cannot keep all of it: it starts in a folder of its own.".into()));
+    assert_eq!(two(r#"{"command":"two","cwd":"/work"}"#), Err("Cannot be added: it starts in a folder of its own, and not every agent can start it there.".into()));
     assert_eq!(two(r#"{"command":"two","env":{"KEY":""}}"#), Err("KEY of two has no value yet: give it one.".into()));
 }
 
@@ -288,7 +288,7 @@ fn what_an_agent_has_itself_is_found_and_taken_over_with_its_values() {
     let told = Told::parse(&text).unwrap();
     let rows: Vec<String> = told.found.iter().map(|row| format!("{} {} {} {} {}", row.name, row.shown, row.names.join(","), row.of.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join("+"), row.cannot)).collect();
     // One that two have alike is there once; one the list has is not there.
-    assert_eq!(rows, ["tickets tickets.example Authorization claude+codex ", "old old.example  claude it speaks SSE", "build build TOKEN codex "]);
+    assert_eq!(rows, ["tickets tickets.example Authorization claude+codex ", "old old.example  claude it speaks SSE, which not every agent does", "build build TOKEN codex "]);
     // An agent that has it itself in one of its homes alone is given the
     // person's in the other.
     let used = |told: &Told, server: &str, agent: &str| told.server(server).unwrap().used.iter().find(|used| used.agent == agent).unwrap().clone();
@@ -307,7 +307,7 @@ fn what_an_agent_has_itself_is_found_and_taken_over_with_its_values() {
     assert_eq!(read_at(&path).unwrap().of("tickets").unwrap().values, [("Authorization".to_owned(), "Bearer secret-two".to_owned())]);
     let before = kept.text();
     for (words, why) in [
-        (["take", "claude", "old"], "Moonship cannot keep all of it: it speaks SSE."),
+        (["take", "claude", "old"], "Cannot be added: it speaks SSE, which not every agent does."),
         (["take", "claude", "gone"], "There is no “gone” there any more."),
         (["take", "gemini", "old"], "There is no “old” there any more."),
         (["take", "claude", "Linear"], "There is a “linear” in your list already."),

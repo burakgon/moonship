@@ -346,7 +346,7 @@ fn what_the_agents_have_comes_by_a_press_and_stays_theirs() {
     let mut app = window(&host);
     app.ask("settings mcp-servers");
     see(&mut app, "\nmcp-sheet ");
-    says(&mut app, "Claude Code, Codex and Antigravity have 6 of their own. 4 of them can be added here");
+    says(&mut app, "Claude Code, Codex and Antigravity have 6 of their own. Add 4 of them here, and every agent on this");
     for row in ["claude-events", "claude-files", "codex-Search", "agy-search", "claude-tracker", "codex-tracker_of_work"] {
         assert!(app.scene().contains(&format!("\nmcp-row found-{row} ")), "{row}: {}", app.scene());
     }
@@ -459,6 +459,57 @@ fn a_value_is_dotted_until_its_eye_is_pressed() {
     to_another_section_and_back(&mut app);
     see(&mut app, "\nmcp-field value-0 ");
     assert!(dotted(&mut app), "{}", app.scene());
+}
+
+/// So does a key that is a word of the command or a part of the address, in
+/// the form as on the page. Where it is written it stands as it is, and so it
+/// is copied.
+#[test]
+fn a_key_in_a_command_or_an_address_is_dotted_too() {
+    const WHOLE: &str = "/nowhere/notes-server --api-key made-up-secret-0003";
+    const DOTTED: &str = " | /nowhere/notes-server --api-key ••••••••";
+    let host = Client::new();
+    private(&host.0.join("config/mcp-servers"), FILE);
+    let mut app = with_agents(&host);
+    app.click("mcp-button add");
+    see(&mut app, " form\n");
+    app.ask(&format!("paste {WHOLE}"));
+    reads(&mut app, "mcp-field command ", DOTTED);
+    press(&mut app, "eye-command");
+    reads(&mut app, "mcp-field command ", &format!(" | {WHOLE}"));
+    // Put away the form keeps what was typed, but does not show the key.
+    app.click("mcp-button row-github");
+    app.click("mcp-button add");
+    see(&mut app, " form\n");
+    reads(&mut app, "mcp-field command ", DOTTED);
+    press(&mut app, "save");
+    see(&mut app, " chosen=row-notes\n");
+    reads(&mut app, "mcp-field command ", DOTTED);
+    assert!(!app.scene().contains("made-up-secret"), "{}", app.scene());
+    press(&mut app, "command");
+    reads(&mut app, "mcp-field command ", &format!(" | {WHOLE}"));
+    app.ask("select-all");
+    assert!(app.ask("copy").contains(WHOLE));
+    // The keys go on to its eye, which they open.
+    send_key(&mut app, TAB, 0);
+    reads(&mut app, "mcp-field command ", DOTTED);
+    send_key(&mut app, SPACE, 0);
+    reads(&mut app, "mcp-field command ", &format!(" | {WHOLE}"));
+    to_another_section_and_back(&mut app);
+    see(&mut app, "\nmcp-field command ");
+    reads(&mut app, "mcp-field command ", DOTTED);
+    // Written anew it is kept as it is written, not as it shows.
+    press(&mut app, "command");
+    app.ask("select-all");
+    app.ask("commit /nowhere/notes-server --quiet --api-key made-up-secret-0004");
+    send_key(&mut app, RETURN, 0);
+    see(&mut app, "\nmcp-saved ");
+    assert!(kept(&host).contains("made-up-secret-0004") && !kept(&host).contains("made-up-secret-0003"), "{}", kept(&host));
+    press(&mut app, "row-tracker");
+    reads(&mut app, "mcp-field address ", " dotted | https://tracker.example.com/mcp?key=••••••••");
+    assert!(!app.scene().contains("made-up-0002"), "{}", app.scene());
+    press(&mut app, "eye-address");
+    reads(&mut app, "mcp-field address ", " | https://tracker.example.com/mcp?key=made-up-0002");
 }
 
 /// What is written in the form waits there while it is put away, while
@@ -613,15 +664,19 @@ fn a_narrow_window_keeps_every_button() {
 /// nothing can be added there.
 #[test]
 fn an_older_computer_says_what_to_do() {
-    let pair = Pair::earlier("0.37");
-    let mut app = window(&pair.here);
-    app.ask("settings mcp-servers");
-    // It answers a moment after the window opened: its tab comes then.
-    see(&mut app, "\nmcp-computer 1 studio\n");
-    app.click("mcp-button tab-1");
-    says(&mut app, "Update Moonship on studio to set up its MCP servers here.");
-    app.click("mcp-button tab-0");
-    says(&mut app, "No MCP servers yet");
+    // The first is of before a computer's profiles were asked for, and would
+    // end the talk at such words; the other says it does not know them.
+    for version in ["0.24", "0.37"] {
+        let pair = Pair::earlier(version);
+        let mut app = window(&pair.here);
+        app.ask("settings mcp-servers");
+        // It answers a moment after the window opened: its tab comes then.
+        see(&mut app, "\nmcp-computer 1 studio\n");
+        app.click("mcp-button tab-1");
+        says(&mut app, "Update Moonship on studio to set up its MCP servers here.");
+        app.click("mcp-button tab-0");
+        says(&mut app, "No MCP servers yet");
+    }
 }
 
 /// The same page of another computer: its own list, read and changed there.
@@ -655,9 +710,9 @@ fn a_found_server_is_never_started() {
     page(&mut app, &answers);
     press(&mut app, "found-claude-browser");
     see(&mut app, " chosen=found-claude-browser\n");
-    says(&mut app, "npx chrome-devtools-mcp@latest Moonship changes nothing there.");
+    says(&mut app, "npx chrome-devtools-mcp@latest It stays as it is in Claude Code and Cursor.");
     press(&mut app, "found-claude-jira");
-    says(&mut app, "Moonship cannot keep all of it: its headers come from a command.");
+    says(&mut app, "Cannot be added: its headers come from a command, and not every agent takes them from one.");
     assert!(!app.scene().contains("\nmcp-button take-claude-jira "));
     press(&mut app, "found-claude-browser");
     assert!(!answers.asked().contains(" try "), "{}", answers.asked());

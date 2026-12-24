@@ -4,7 +4,7 @@
 //! filled with, so what a person typed is told from what stands there, and
 //! no answer that comes meanwhile writes over it.
 use crate::app::text_field::TextField;
-use crate::mcp_list::{self, Runs, Server, paste, told::Entry};
+use crate::mcp_list::{self, Runs, Server, paste, shown, told::Entry};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// A field of a server; of a row by its number.
@@ -171,6 +171,8 @@ pub struct Fields {
     pub address: bool,
     pub command: Typed,
     pub url: Typed,
+    /// The eye of the command or the address is open: a key in it shows.
+    pub open: bool,
     pub rows: Vec<Row>,
     refused: Vec<Refused>,
 }
@@ -301,6 +303,38 @@ impl Fields {
     /// The field of what it runs.
     pub fn runs(&self) -> Field {
         if self.address { Field::Address } else { Field::Command }
+    }
+
+    /// The command or the address with dots for each key in it, as it shows
+    /// while nobody writes there and its eye is closed. None without a key.
+    pub fn dotted(&self) -> Option<String> {
+        if self.address {
+            return shown::address_with_dots(self.url.text());
+        }
+        let text = self.command.text();
+        // One that is not whole yet by its spaces.
+        let words = paste::words(text).unwrap_or_else(|| text.split_whitespace().map(str::to_owned).collect());
+        shown::command_with_dots(&words).map(|words| paste::line(&words))
+    }
+
+    /// Whether `field` has an eye, and whether that is open.
+    pub fn eye(&self, field: Field) -> Option<bool> {
+        match field {
+            Field::Value(at) => self.rows.get(at).filter(|row| row.hidden && row.held.is_some()).map(|row| row.open),
+            field if field == self.runs() => self.dotted().map(|_| self.open),
+            _ => None,
+        }
+    }
+
+    /// No value stays readable. What only its computer keeps is asked for
+    /// again as its eye is opened; in the form it stands nowhere else.
+    pub fn close_eyes(&mut self, forming: bool) {
+        self.open = false;
+        for row in self.rows.iter_mut().filter(|row| row.open) {
+            row.open = false;
+            row.known = row.known.take().filter(|_| forming);
+            row.refill();
+        }
     }
 
     /// What there is to say of what is typed in a field: why it cannot be

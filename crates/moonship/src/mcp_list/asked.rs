@@ -11,6 +11,7 @@ use super::{List, Runs, Server, client, given, paste, signing};
 use crate::chat::js::J;
 use crate::profiles::Profile;
 use crate::projects::tools::tilde;
+use crate::versions::and;
 use std::path::Path;
 
 /// What a computer tells with its profiles since it keeps such a list, by
@@ -177,7 +178,7 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
             let gone = || format!("There is no “{name}” there any more.");
             let theirs = theirs.into_iter().find(|theirs| theirs.name == *name).ok_or_else(gone)?;
             if !theirs.cannot.is_empty() {
-                return Err(format!("Moonship cannot keep all of it: {}.", theirs.cannot));
+                return Err(super::not_added(&theirs.cannot));
             }
             let server = theirs.server.ok_or_else(gone)?;
             change(&mut |list| list.add(server.clone()))?;
@@ -207,9 +208,49 @@ pub fn tell(path: &Path, here: &Here) -> Told {
     // One that is out of the list and still in an agent's.
     let place = |entry: &super::Written| here.places.iter().find(|place| place.is(&entry.agent, Path::new(&entry.home)));
     let why = |entry: &super::Written| list.refused.iter().find(|row| (&row.agent, &row.home, &row.name) == (&entry.agent, &entry.home, &entry.name)).map(|row| &row.why);
-    let left = list.written.iter().filter(|entry| list.of(&entry.name).is_none()).filter_map(|entry| Some((entry, place(entry)?, why(entry)?)));
-    let note = left.map(|(entry, place, why)| format!("{} is out of your list, but still in {}: {why}.", entry.name, tilde(&place.file()))).collect::<Vec<_>>().join(" ");
-    Told { found: if problem.is_empty() { found(&list, &theirs) } else { Vec::new() }, agents, servers, file: tilde(path), problem, added: Vec::new(), note }
+    let left = list.written.iter().filter(|entry| list.of(&entry.name).is_none()).filter_map(|entry| Some((entry.name.clone(), tilde(&place(entry)?.file()), why(entry)?.clone()))).collect();
+    Told { found: if problem.is_empty() { found(&list, &theirs) } else { Vec::new() }, agents, servers, file: tilde(path), problem, added: Vec::new(), note: still_there(left) }
+}
+
+/// Says of servers that are out of the list, each by its name, a file it
+/// still stands in and why: once for all that stand in the same files for the
+/// same reason.
+fn still_there(left: Vec<(String, String, String)>) -> String {
+    let mut each: Vec<(String, Vec<String>, String)> = Vec::new();
+    for (name, file, why) in left {
+        match each.iter_mut().find(|(known, _, reason)| *known == name && *reason == why) {
+            Some((_, files, _)) => files.push(file),
+            None => each.push((name, vec![file], why)),
+        }
+    }
+    let mut all: Vec<(Vec<String>, Vec<String>, String)> = Vec::new();
+    for (name, files, why) in each {
+        match all.iter_mut().find(|(_, known, reason)| *known == files && *reason == why) {
+            Some((names, ..)) => names.push(name),
+            None => all.push((vec![name], files, why)),
+        }
+    }
+    let says = |(names, files, why): (Vec<String>, Vec<String>, String)| {
+        let why = if files.len() > 1 { of_several(&why) } else { why };
+        format!("{} {} out of your list, but still in {}: {why}.", and(&names), if names.len() == 1 { "is" } else { "are" }, and(&files))
+    };
+    all.into_iter().map(says).collect::<Vec<_>>().join(" ")
+}
+
+/// What is in the way of changing a list, said of several that have the same.
+fn of_several(why: &str) -> String {
+    const DOES: [(&str, &str); 6] = [("is", "are"), ("was", "were"), ("does", "do"), ("has", "have"), ("holds", "hold"), ("stands", "stand")];
+    let mut words: Vec<&str> = why.split(' ').collect();
+    for at in 0..words.len() {
+        let does = words.get(at + 1).and_then(|next| DOES.iter().find(|(one, _)| one == next));
+        match (words[at], does) {
+            ("it", Some((_, several))) => (words[at], words[at + 1]) = ("they", *several),
+            ("it", None) => words[at] = "them",
+            ("its", _) => words[at] = "their",
+            _ => {}
+        }
+    }
+    words.join(" ").replace("are a link that leads", "are links that lead")
 }
 
 /// How each agent stands to `server`.
@@ -368,4 +409,44 @@ pub fn pasted(text: &str, name: Option<&str>) -> Result<Vec<Server>, String> {
             (None, None) => pasted.server.check().map(|()| pasted.server),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each file had a sentence of its own, with the same server and the same
+    /// reason in all of them.
+    #[test]
+    fn a_server_that_stays_in_several_lists_is_said_once() {
+        let left = |rows: &[(&str, &str, &str)]| still_there(rows.iter().map(|(name, file, why)| ((*name).to_owned(), (*file).to_owned(), (*why).to_owned())).collect());
+        const WRITE: &str = "Moonship may not write to it";
+        assert_eq!(left(&[]), "");
+        assert_eq!(left(&[("files", "~/.codex/config.toml", WRITE)]), "files is out of your list, but still in ~/.codex/config.toml: Moonship may not write to it.");
+        let three = [("files", "~/a.json", WRITE), ("files", "~/.codex/config.toml", WRITE), ("files", "~/work/config.toml", WRITE)];
+        assert_eq!(left(&three), "files is out of your list, but still in ~/a.json, ~/.codex/config.toml and ~/work/config.toml: Moonship may not write to them.");
+        // Two of them in the same files, and one of them in another for
+        // another reason.
+        let more = [("files", "~/a.json", WRITE), ("search", "~/a.json", WRITE), ("files", "~/b.toml", WRITE), ("search", "~/b.toml", WRITE), ("search", "~/c.toml", "Codex did not answer")];
+        assert_eq!(left(&more), "files and search are out of your list, but still in ~/a.json and ~/b.toml: Moonship may not write to them. search is out of your list, but still in ~/c.toml: Codex did not answer.");
+    }
+
+    #[test]
+    fn what_is_in_the_way_reads_of_several_lists_as_of_one() {
+        for (one, several) in [
+            ("Moonship may not read it", "Moonship may not read them"),
+            ("it is not text", "they are not text"),
+            ("it does not read as TOML", "they do not read as TOML"),
+            ("it is a link that leads nowhere", "they are links that lead nowhere"),
+            ("it was changed at that very moment", "they were changed at that very moment"),
+            ("it has a comment or a comma too many, which plain JSON has not", "they have a comment or a comma too many, which plain JSON has not"),
+            ("its mcpServers are something else than servers by their names", "their mcpServers are something else than servers by their names"),
+            ("it holds something else than settings", "they hold something else than settings"),
+            ("Codex itself cannot read it", "Codex itself cannot read them"),
+            ("Codex would have changed more of it than its servers, so it is as it was", "Codex would have changed more of them than their servers, so they are as they were"),
+            ("Codex did not take the change", "Codex did not take the change"),
+        ] {
+            assert_eq!(of_several(one), several);
+        }
+    }
 }
