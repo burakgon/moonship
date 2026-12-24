@@ -244,6 +244,8 @@ fn what_the_menus_say_stays_as_a_command_gets_other_keys() {
     app.click("explorer-file notes.txt");
     see(&mut app, "\nfiles-lines ");
     app.ask("command 26"); // Hide Sidebar
+    // The menus say it once the file is drawn.
+    until(|| app.ask("menu-checked word-wrap").trim() == "ok true" && app.ask("menus").contains("item Move to Right Split\t"));
     let mut says = |keys: &str| {
         until(|| app.ask("menus").contains(&format!("item New Tab\tcommand:\t{keys}\t")));
         let splits = app.ask("menus").contains("item Move to Right Split\t");
