@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.pm.PackageManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bgnresearch.moonship.bridge.LinkException
@@ -14,6 +15,16 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class DeviceModelTest {
     private val test = InstrumentationRegistry.getInstrumentation()
+
+    /** Android lists on its page of the app what the app may ask for. So nothing stands there that it has no use for, nor what a library
+     * would bring along. */
+    @Test fun theAppMayAskOnlyForWhatItUses() {
+        val app = test.targetContext
+        val asked = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        val used = listOf("INTERNET", "ACCESS_NETWORK_STATE", "ACCESS_LOCAL_NETWORK", "USE_BIOMETRIC", "CAMERA").map { "android.permission.$it" }
+        // The app's own, which keeps other apps from what its parts tell each other.
+        assertEquals((used + "${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION").sorted(), asked.sorted())
+    }
 
     @Test fun opaqueCoverSurvivesPngAttachmentAndReadOnlyExport() = runBlocking {
         val context = test.targetContext
