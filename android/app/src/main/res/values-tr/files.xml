@@ -51,7 +51,7 @@
     <string name="file_permissions">Özgün dosya izinleri korunamıyor. Bir kopya kaydedin.</string>
     <string name="file_unsupported">Bu bilgisayarda dosya tek işlemde değiştirilemiyor. Bir kopya kaydedin.</string>
     <string name="file_uncertain">Kayıt onaylanmadı. Yeniden denemeden önce dosyayı kontrol edin.</string>
-    <string name="file_keep">Bu terminalde kaydedilmemiş bir taslak var. Başka dosya düzenlemeden önce taslağa dönün.</string>
+    <string name="file_keep">Bu Terminal’de kaydedilmemiş bir taslak var. Başka dosya düzenlemeden önce taslağa dönün.</string>
     <string name="file_indent">Girintiyi Artır</string>
     <string name="file_position">Satır %1$d, Sütun %2$d</string>
     <string name="file_replace">Değiştir</string>

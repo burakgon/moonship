@@ -30,7 +30,7 @@
     <string name="connection_type">Bağlantı türü</string>
     <string name="connection_ssh">SSH ile Bağlan</string>
     <string name="mode_moonship">Moonship Çalışma Alanı</string>
-    <string name="mode_moonship_hint">Bilgisayarınızdaki terminalleri, bölmeleri ve ajanları açın.</string>
+    <string name="mode_moonship_hint">Bilgisayarınızdaki Terminalleri, bölmeleri ve ajanları açın.</string>
     <string name="mode_shell">SSH Kabuğu</string>
     <string name="mode_shell_hint">Herhangi bir SSH sunucusunda, her girişte yeni bir kabuk açar.</string>
     <string name="mode_session_hint">Adlandırılmış bir %1$s oturumu açın veya oluşturun.</string>
@@ -90,10 +90,10 @@
     <string name="interruptions">Kesintiler</string>
     <string name="recovery_time">Son toparlanma</string>
     <string name="transfer_size">Alınan ve gönderilen</string>
-    <string name="privacy_note">Tanılamada terminal metinleri veya parolalar bulunmaz.</string>
+    <string name="privacy_note">Tanılamada Terminal metinleri veya parolalar bulunmaz.</string>
     <string name="path_handovers">Doğrulanmış yol geçişleri</string>
     <string name="restored_lists">Yeniden istenen oturum listeleri</string>
-    <string name="restored_views">Yenilenen terminal ekranları</string>
+    <string name="restored_views">Yenilenen Terminal ekranları</string>
     <string name="stalled_input">Eksik tuş onayları</string>
     <string name="stalled_scroll">Eksik kaydırma onayları</string>
     <string name="remove_computer">Bu Bilgisayarı Kaldır…</string>

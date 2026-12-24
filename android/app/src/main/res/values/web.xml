@@ -10,7 +10,7 @@
     <string name="web_not_listed">Direct previews need a listed development server. Refresh Servers or use SSH.</string>
     <string name="web_full">Close a tab or a forwarded port to make room.</string>
     <string name="web_address">Address or port</string>
-    <string name="web_terminal_links">Links from this terminal</string>
+    <string name="web_terminal_links">Links from this Terminal</string>
     <string name="web_recent">Recently opened</string>
     <string name="web_forward">Forward</string>
     <string name="web_new">New Tab</string>
@@ -24,7 +24,7 @@
     <string name="web_preview">Open preview</string>
     <string name="web_review">Review the destination</string>
     <string name="web_tunnel">Moonship connects to the selected port on this computer. Close the tab to end the connection.</string>
-    <string name="web_tunnel_private">This opens a temporary Direct connection. Your terminal stays disconnected. Leaving the preview closes it.</string>
+    <string name="web_tunnel_private">This opens a temporary Direct connection. Your Terminal stays disconnected. Leaving the preview closes it.</string>
     <string name="web_wait">Waiting for the same computer to reconnect…</string>
     <string name="web_exposed">Other apps on this Android device can use the local port while it is open. Only forward a service you trust.</string>
     <string name="web_apps">Development servers</string>

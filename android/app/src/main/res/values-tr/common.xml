@@ -17,7 +17,7 @@
     <string name="retry">Tekrar Dene</string>
     <string name="reconnecting">Yeniden bağlanıyor…</string>
     <string name="wait_network">Ağ bekleniyor</string>
-    <string name="review_keeper">Yeni terminalleri incele</string>
+    <string name="review_keeper">Yeni Terminalleri İncele</string>
     <string name="ended">Program sonlandı</string>
     <string name="search">Ara</string>
     <string name="clear">Temizle</string>
@@ -70,7 +70,7 @@
     <string name="failure_expired">Bu telefonun eşleşmesinin süresi doldu. Bilgisayarınızdaki Moonship’te yeniden eşleştirin: Bilgisayarlar ▸ Telefon Bağla…</string>
     <string name="failure_auth">SSH bağlantısı kurulamadı. Hesap ve giriş yöntemini kontrol edin.</string>
     <string name="failure_host_key">Giriş yapmadan önce bilgisayarın SSH parmak izini doğrulayın.</string>
-    <string name="failure_keeper">Moonship yeniden başlatıldı. Bağlanmadan önce yeni terminalleri inceleyin.</string>
+    <string name="failure_keeper">Moonship yeniden başlatıldı. Bağlanmadan önce yeni Terminalleri inceleyin.</string>
     <string name="failure_installation">Moonship kurulumu değişti. Bilgisayarı doğrulayıp yeniden eşleştirin.</string>
     <string name="failure_key">Özel anahtar okunamadı. Biçimi ve anahtar parolasını kontrol edin.</string>
     <string name="failure_proxy">Vekil sunucu üzerinden bağlantı kurulamadı. Adresi ve giriş bilgilerini kontrol edin.</string>
@@ -85,5 +85,5 @@
     <string name="storage_error">Bu aygıttaki şifreli veri açılamadı veya kaydedilemedi. Kilidi açıp yeniden deneyin.</string>
     <string name="local_permission_title">Yerel bağlantılara izin ver</string>
     <string name="local_permission_text">Moonship’in seçtiğiniz bilgisayarları bulup bağlanabilmesi için yerel ağ izni gerekiyor.</string>
-    <string name="target_changed">Terminal veya bağlantı değişti. Aracı istediğiniz terminalden yeniden açın.</string>
+    <string name="target_changed">Terminal veya bağlantı değişti. Aracı istediğiniz Terminal’den yeniden açın.</string>
 </resources>

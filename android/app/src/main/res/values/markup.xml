@@ -29,6 +29,6 @@
     <string name="media_upload_info">Check the preview for private information. This copy will be saved in ~/.moonship-uploads on this computer.</string>
     <string name="media_upload_done">Preview uploaded</string>
     <string name="media_copy_path">Copy File Path</string>
-    <string name="media_insert_note">Paste the path without pressing Enter in terminal #%1$d.</string>
+    <string name="media_insert_note">Paste the path without pressing Enter in Terminal %1$d.</string>
     <string name="media_uncertain">The upload couldn’t be confirmed. Check the private folder before trying again.</string>
 </resources>

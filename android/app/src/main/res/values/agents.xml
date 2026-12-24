@@ -5,12 +5,12 @@
     <string name="agent_queued">Queued</string>
     <string name="agent_clarified">Clarified</string>
     <string name="agent_stopping">Stopping…</string>
-    <string name="agent_closed">This terminal has closed. You can still read the conversation.</string>
+    <string name="agent_closed">This Terminal has closed. You can still read the conversation.</string>
     <string name="agent_changed">The conversation changed. Review it before continuing.</string>
     <string name="agent_expired">The computer no longer has this result.</string>
     <string name="agent_limit">Too many requests are running. Wait for one to finish.</string>
     <string name="agent_key_used">This request is already recorded. Check the inbox before continuing.</string>
-    <string name="agent_refused">The computer declined this message. Check the terminal for details.</string>
+    <string name="agent_refused">The computer declined this message. Check the Terminal for details.</string>
     <string name="agent_uncertain">Delivery is unconfirmed. Check the conversation before trying again.</string>
     <string name="agent_send">Send</string>
     <string name="agent_reply">Reply</string>

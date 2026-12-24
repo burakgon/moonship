@@ -10,7 +10,7 @@
     <string name="web_not_listed">Direct ile önizleme için geliştirme sunucusu listede olmalı. Sunucular’ı yenileyin veya SSH kullanın.</string>
     <string name="web_full">Yer açmak için bir sekmeyi veya port yönlendirmesini kapatın.</string>
     <string name="web_address">Adres ya da port</string>
-    <string name="web_terminal_links">Bu terminaldeki bağlantılar</string>
+    <string name="web_terminal_links">Bu Terminal’deki bağlantılar</string>
     <string name="web_recent">Son açılanlar</string>
     <string name="web_forward">İleri</string>
     <string name="web_new">Yeni Sekme</string>

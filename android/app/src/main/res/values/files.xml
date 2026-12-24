@@ -51,7 +51,7 @@
     <string name="file_permissions">The original permissions can’t be preserved. Save a copy instead.</string>
     <string name="file_unsupported">This computer can’t replace a file atomically. Save a copy instead.</string>
     <string name="file_uncertain">Save wasn’t confirmed. Check the file before trying again.</string>
-    <string name="file_keep">An unsaved draft is open for this terminal. Resume it before editing another file.</string>
+    <string name="file_keep">An unsaved draft is open for this Terminal. Resume it before editing another file.</string>
     <string name="file_indent">Indent</string>
     <string name="file_position">Ln %1$d, Col %2$d</string>
     <string name="file_replace">Replace</string>

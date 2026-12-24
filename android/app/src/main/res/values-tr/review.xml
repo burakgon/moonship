@@ -22,7 +22,7 @@
     <string name="review_remove">Notu Kaldır</string>
     <string name="review_transfer">Notları Taslağa Aktar</string>
     <string name="review_tip">Not eklemek veya bir değişiklik hakkında soru sormak için satıra dokunun.</string>
-    <string name="review_note_hint">Notlarınız taslağa aktarılana kadar bu terminalde kalır.</string>
+    <string name="review_note_hint">Notlarınız taslağa aktarılana kadar bu Terminal’de kalır.</string>
     <string name="review_too_long">Bu seçim taslak için fazla uzun. Daha az satır seçin.</string>
     <string name="review_notes_full">Bu notlar tek taslağa sığmıyor. Notları kısaltın veya ikinci bir inceleme başlatın.</string>
     <string name="review_draft_full">Taslakta yeterli yer yok. Taslağı kısaltıp tekrar deneyin.</string>
@@ -32,7 +32,7 @@
     <string name="review_folder">Git klasörü</string>
     <string name="review_unavailable">Bu inceleme artık güncel değil. Önce yenileyin.</string>
     <string name="commit_busy">Başka bir Git işlemi sürüyor. Bitmesini bekleyin.</string>
-    <string name="commit_changed">Çalışma ağacı, terminal veya hazırlanan dosyalar değişti. Değişiklikleri yeniden inceleyin.</string>
+    <string name="commit_changed">Çalışma ağacı, Terminal veya hazırlanan dosyalar değişti. Değişiklikleri yeniden inceleyin.</string>
     <string name="commit_done">Commit oluşturuldu</string>
     <string name="commit_hooks">Git kancaları bu bilgisayarda program çalıştırabilir. Yalnızca bu depoya güveniyorsanız devam edin.</string>
     <string name="commit_initial">İlk commit</string>

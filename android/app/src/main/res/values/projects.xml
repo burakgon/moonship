@@ -1,5 +1,5 @@
 <resources>
-    <string name="project_no_repo">There’s no Git project in this terminal’s folder.</string>
+    <string name="project_no_repo">There’s no Git project in this Terminal’s folder.</string>
     <string name="project_no_access">Check access to the Moonship Workspaces folder in your home folder.</string>
     <string name="project_changed">The project or starting point changed. Refresh and review it again.</string>
     <string name="project_missing">This folder moved or was removed. Choose another folder.</string>
@@ -7,7 +7,7 @@
     <string name="project_conflict">This branch or folder already exists. Choose another name.</string>
     <string name="project_invalid">Use a short name with letters or numbers.</string>
     <string name="project_agent_gone">This agent is no longer installed. Choose another.</string>
-    <string name="project_launch">Couldn’t start a terminal. Check the folder and startup command.</string>
+    <string name="project_launch">Couldn’t start a Terminal. Check the folder and startup command.</string>
     <string name="project_check">Opening wasn’t confirmed. Refresh Workspaces before trying again.</string>
     <string name="project_busy">The computer is busy. Try again shortly.</string>
     <string name="project_old">Update Moonship on this computer to continue.</string>
@@ -22,7 +22,7 @@
     <string name="project_large">This change is too large to preview.</string>
     <string name="project_binary">Review binary files and unsupported file types in Git.</string>
     <string name="project_merge">Resolve the merge conflict before staging this file.</string>
-    <string name="project_folder_changed">The terminal folder changed. Reopen this tool from the terminal.</string>
+    <string name="project_folder_changed">The Terminal folder changed. Reopen this tool from the Terminal.</string>
     <string name="project_update_failed">Git couldn’t update the index. Refresh and review the change.</string>
     <string name="project_unconfirmed">Update wasn’t confirmed. Refresh to check what happened before trying again.</string>
     <string name="project_opened">Workspace opened. Find it in Terminals.</string>

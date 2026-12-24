@@ -22,7 +22,7 @@
     <string name="review_remove">Remove Note</string>
     <string name="review_transfer">Move Notes to Draft</string>
     <string name="review_tip">Tap a line to add a note or ask about a change.</string>
-    <string name="review_note_hint">Your notes stay in this terminal until you move them to a draft.</string>
+    <string name="review_note_hint">Your notes stay in this Terminal until you move them to a draft.</string>
     <string name="review_too_long">This selection is too long for a draft. Choose fewer lines.</string>
     <string name="review_notes_full">These notes won’t fit in one draft. Shorten them or start a second review.</string>
     <string name="review_draft_full">There isn’t enough room in this draft. Shorten it and try again.</string>
@@ -32,7 +32,7 @@
     <string name="review_folder">Git folder</string>
     <string name="review_unavailable">This review is no longer current. Refresh it first.</string>
     <string name="commit_busy">Another Git operation is in progress. Wait for it to finish.</string>
-    <string name="commit_changed">The checkout, terminal or staged files changed. Review Changes again.</string>
+    <string name="commit_changed">The checkout, Terminal or staged files changed. Review Changes again.</string>
     <string name="commit_done">Commit created</string>
     <string name="commit_hooks">Git hooks may run programs on this computer. Continue only if you trust this checkout.</string>
     <string name="commit_initial">Initial commit</string>

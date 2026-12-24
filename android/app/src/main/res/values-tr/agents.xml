@@ -5,12 +5,12 @@
     <string name="agent_queued">Sırada</string>
     <string name="agent_clarified">Açıklığa kavuştu</string>
     <string name="agent_stopping">Durduruluyor…</string>
-    <string name="agent_closed">Bu terminal kapandı. Yazışmayı okumaya devam edebilirsiniz.</string>
+    <string name="agent_closed">Bu Terminal kapandı. Yazışmayı okumaya devam edebilirsiniz.</string>
     <string name="agent_changed">Yazışma değişti. Devam etmeden önce gözden geçirin.</string>
     <string name="agent_expired">Bu sonuç artık bilgisayarda bulunmuyor.</string>
     <string name="agent_limit">Çok fazla istek çalışıyor. Birinin tamamlanmasını bekleyin.</string>
     <string name="agent_key_used">Bu istek daha önce kaydedilmiş. Devam etmeden önce gelen kutusuna bakın.</string>
-    <string name="agent_refused">Bilgisayar bu mesajı kabul etmedi. Ayrıntılar için terminali kontrol edin.</string>
+    <string name="agent_refused">Bilgisayar bu mesajı kabul etmedi. Ayrıntılar için Terminal’i kontrol edin.</string>
     <string name="agent_uncertain">Mesajın ulaştığı doğrulanamadı. Tekrar denemeden önce yazışmayı kontrol edin.</string>
     <string name="agent_send">Gönder</string>
     <string name="agent_reply">Yanıtla</string>

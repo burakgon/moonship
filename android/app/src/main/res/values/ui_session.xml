@@ -19,7 +19,7 @@
     <string name="session_close_title">Close “%1$s”?</string>
     <string name="session_keep_helpers">Keep Its Helpers</string>
     <string name="session_close_runs">%1$s is running.</string>
-    <string name="session_close_may_run">Closing this terminal may end running work.</string>
+    <string name="session_close_may_run">Closing this Terminal may end running work.</string>
     <string name="session_close_detaches">This detaches the client. The session stays on the computer.</string>
     <string name="session_close_words">What you wrote there and did not send is lost.</string>
     <string name="session_close_files">What you wrote in %1$s is not saved. It goes with the tab.</string>

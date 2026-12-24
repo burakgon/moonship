@@ -30,7 +30,7 @@
     <string name="connection_type">Connection type</string>
     <string name="connection_ssh">Connect Using SSH</string>
     <string name="mode_moonship">Moonship Workspace</string>
-    <string name="mode_moonship_hint">Open the same terminals, panes and agents as on your computer.</string>
+    <string name="mode_moonship_hint">Open the same Terminals, panes and agents as on your computer.</string>
     <string name="mode_shell">SSH Shell</string>
     <string name="mode_shell_hint">For any SSH server. Opens a new shell on each login.</string>
     <string name="mode_session_hint">Open or create a named %1$s session.</string>
@@ -90,10 +90,10 @@
     <string name="interruptions">Interruptions</string>
     <string name="recovery_time">Last recovery</string>
     <string name="transfer_size">Received and sent</string>
-    <string name="privacy_note">Diagnostics contain no terminal text or passwords.</string>
+    <string name="privacy_note">Diagnostics contain no Terminal text or passwords.</string>
     <string name="path_handovers">Verified route switches</string>
     <string name="restored_lists">Session list retries</string>
-    <string name="restored_views">Restored terminal views</string>
+    <string name="restored_views">Restored Terminal views</string>
     <string name="stalled_input">Missing key confirmations</string>
     <string name="stalled_scroll">Missing scroll confirmations</string>
     <string name="remove_computer">Remove This Computer…</string>

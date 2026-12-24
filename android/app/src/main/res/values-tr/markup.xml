@@ -29,6 +29,6 @@
     <string name="media_upload_info">Önizlemede özel bilgi olup olmadığını kontrol edin. Bu kopya bilgisayardaki ~/.moonship-uploads klasörüne kaydedilecek.</string>
     <string name="media_upload_done">Önizleme yüklendi</string>
     <string name="media_copy_path">Dosya Yolunu Kopyala</string>
-    <string name="media_insert_note">Yol, Enter’a basılmadan #%1$d numaralı terminale yapıştırılacak.</string>
+    <string name="media_insert_note">Yol, Enter’a basılmadan Terminal %1$d içine yapıştırılacak.</string>
     <string name="media_uncertain">Yükleme doğrulanamadı. Yeniden denemeden önce özel klasörü kontrol edin.</string>
 </resources>

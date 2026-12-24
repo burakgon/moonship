@@ -11,7 +11,7 @@
     <string name="doc_flat">Current folder</string>
     <string name="doc_flat_note">This folder is outside Git. Only visible files in this folder are listed.</string>
     <string name="doc_line_hint">Open at line %1$d</string>
-    <string name="doc_changed">The project or terminal changed. Reopen files from the original terminal.</string>
+    <string name="doc_changed">The project or Terminal changed. Reopen files from the original Terminal.</string>
     <string name="doc_unsupported">Choose a regular UTF-8 text file. Links and binary files can’t be opened here.</string>
     <string name="doc_large">Text must fit in 512 KB, including line endings.</string>
     <string name="doc_project_size">Too many files to list. Check the project ignore rules.</string>
@@ -31,7 +31,7 @@
     <string name="doc_empty_quote">Select a line of code or text to ask about.</string>
     <string name="doc_long_quote">Choose a shorter passage to leave room for your question.</string>
     <string name="doc_changed_quote">The file changed. Review both versions before adding a quote.</string>
-    <string name="doc_drafts">Drafts in this terminal</string>
+    <string name="doc_drafts">Drafts in this Terminal</string>
     <string name="doc_draft">My draft</string>
     <string name="doc_disk">Computer</string>
     <string name="doc_check">Check File</string>
@@ -44,7 +44,7 @@
     <string name="doc_save_note">Moonship will replace this file only if it still matches the version you opened.</string>
     <string name="doc_keep_draft">Keep Draft</string>
     <string name="doc_leave">Keep your changes?</string>
-    <string name="doc_leave_detail">Keep a draft in this terminal until the app or terminal closes. You can also copy the text before leaving.</string>
+    <string name="doc_leave_detail">Keep a draft in this Terminal until the app or Terminal closes. You can also copy the text before leaving.</string>
     <string name="doc_read_only">Read only</string>
     <string name="doc_quote">Ask an Agent</string>
     <string name="doc_quote_open">Open Agent Draft</string>

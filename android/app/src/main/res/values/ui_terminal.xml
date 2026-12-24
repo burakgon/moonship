@@ -16,9 +16,9 @@
     </plurals>
     <string name="line_unsent">Input wasn’t sent</string>
     <string name="line_uncertain">Check the last line</string>
-    <string name="line_uncertain_spoken">Input may have arrived. Check the terminal.</string>
+    <string name="line_uncertain_spoken">Input may have arrived. Check the Terminal.</string>
     <string name="line_keep_typing">Keep Typing</string>
-    <string name="line_updating">Updating terminal</string>
+    <string name="line_updating">Updating Terminal</string>
     <string name="line_stale">Terminal isn’t updating</string>
     <string name="line_close_tab">Close Tab</string>
     <string name="line_connecting">Connecting to %1$s</string>

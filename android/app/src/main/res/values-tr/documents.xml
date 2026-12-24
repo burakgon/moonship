@@ -11,7 +11,7 @@
     <string name="doc_flat">Geçerli klasör</string>
     <string name="doc_flat_note">Bu klasör Git dışında. Yalnızca bu klasördeki görünür dosyalar listeleniyor.</string>
     <string name="doc_line_hint">%1$d. satırda aç</string>
-    <string name="doc_changed">Proje veya terminal değişti. Dosyaları ilk terminalden yeniden açın.</string>
+    <string name="doc_changed">Proje veya Terminal değişti. Dosyaları ilk Terminal’den yeniden açın.</string>
     <string name="doc_unsupported">UTF-8 biçiminde bir metin dosyası seçin. Bağlantılar ve ikili dosyalar burada açılamaz.</string>
     <string name="doc_large">Satır sonları dahil metin en fazla 512 KB olabilir.</string>
     <string name="doc_project_size">Listelenecek çok fazla dosya var. Projenin yok sayma kurallarını denetleyin.</string>
@@ -31,7 +31,7 @@
     <string name="doc_empty_quote">Sormak istediğiniz kod veya metin satırını seçin.</string>
     <string name="doc_long_quote">Sorunuza yer kalması için daha kısa bir bölüm seçin.</string>
     <string name="doc_changed_quote">Dosya değişti. Alıntı eklemeden önce iki sürümü de inceleyin.</string>
-    <string name="doc_drafts">Bu terminaldeki taslaklar</string>
+    <string name="doc_drafts">Bu Terminal’deki taslaklar</string>
     <string name="doc_draft">Taslağım</string>
     <string name="doc_disk">Bilgisayar</string>
     <string name="doc_check">Dosyayı Denetle</string>
@@ -44,7 +44,7 @@
     <string name="doc_save_note">Moonship bu dosyayı yalnızca açtığınız sürümle hâlâ aynıysa değiştirecek.</string>
     <string name="doc_keep_draft">Taslağı Tut</string>
     <string name="doc_leave">Düzenlemeleriniz tutulsun mu?</string>
-    <string name="doc_leave_detail">Taslağınız, uygulama veya terminal kapanana kadar bu terminalde tutulur. Ayrılmadan önce metni de kopyalayabilirsiniz.</string>
+    <string name="doc_leave_detail">Taslağınız, uygulama veya Terminal kapanana kadar bu Terminal’de tutulur. Ayrılmadan önce metni de kopyalayabilirsiniz.</string>
     <string name="doc_read_only">Salt okunur</string>
     <string name="doc_quote">Ajana Sor</string>
     <string name="doc_quote_open">Ajan Taslağını Aç</string>

@@ -49,6 +49,12 @@ class OneNameTest {
         assertEquals(listOf(listOf("Tell the Agent", "Ajana Bildir"), listOf("Open on GitHub", "GitHub’da Aç")), named(R.string.pull_watch, R.string.pull_github))
     }
 
+    /** A Terminal has its capital wherever a sentence names one, in both languages. */
+    @Test fun aTerminalIsWrittenWithItsCapital() {
+        val low = listOf(en, tr).flatMap { words -> words.filterValues { said -> said.any { Regex("\\bterminal").containsMatchIn(it) } }.map { "${it.key}: ${it.value}" } }
+        assertEquals("", low.joinToString("\n"))
+    }
+
     /** The button says Edit, so what stands beside it says edited. */
     @Test fun aMessageThatIsEditedIsCalledSo() {
         for (name in listOf("wait_changing", "wait_change_first", "rewind_line", "there_rewind_line")) {

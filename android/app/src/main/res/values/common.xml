@@ -17,7 +17,7 @@
     <string name="retry">Try Again</string>
     <string name="reconnecting">Reconnecting…</string>
     <string name="wait_network">Waiting for a network</string>
-    <string name="review_keeper">Review new terminals</string>
+    <string name="review_keeper">Review New Terminals</string>
     <string name="ended">Program ended</string>
     <string name="search">Search</string>
     <string name="clear">Clear</string>
@@ -70,7 +70,7 @@
     <string name="failure_expired">This phone\'s pairing expired. Pair again in Moonship on your computer: Computers ▸ Connect a Phone…</string>
     <string name="failure_auth">SSH sign-in failed. Check the account and login method.</string>
     <string name="failure_host_key">Verify this computer’s SSH fingerprint before signing in.</string>
-    <string name="failure_keeper">Moonship restarted. Review the new terminals before reconnecting.</string>
+    <string name="failure_keeper">Moonship restarted. Review the new Terminals before reconnecting.</string>
     <string name="failure_installation">The Moonship installation changed. Verify the computer and pair again.</string>
     <string name="failure_key">Couldn’t read this private key. Check the format and passphrase.</string>
     <string name="failure_proxy">Couldn’t connect through this proxy. Check its address and login.</string>
@@ -85,5 +85,5 @@
     <string name="storage_error">Couldn’t open or save the encrypted data on this device. Unlock it and try again.</string>
     <string name="local_permission_title">Allow local connections</string>
     <string name="local_permission_text">Moonship needs local network access to find and connect to computers you choose.</string>
-    <string name="target_changed">This terminal or connection changed. Open the tool again from the intended terminal.</string>
+    <string name="target_changed">This Terminal or connection changed. Open the tool again from the intended Terminal.</string>
 </resources>

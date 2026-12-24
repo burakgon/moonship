@@ -1,7 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <plurals name="terminal_count">
-        <item quantity="one">%1$d terminal</item>
-        <item quantity="other">%1$d terminals</item>
+        <item quantity="one">%1$d Terminal</item>
+        <item quantity="other">%1$d Terminals</item>
     </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program ended with status %1$d</string>
@@ -27,11 +27,11 @@
     <string name="compose_message">Write a message or command</string>
     <string name="paste_confirm">Paste multiple lines?</string>
     <string name="paste_warning">Line breaks can run commands immediately. Check every line.</string>
-    <string name="paste_hidden">Hidden characters appear as ⟨U+…⟩. The terminal filters out some controls.</string>
+    <string name="paste_hidden">Hidden characters appear as ⟨U+…⟩. The Terminal filters out some controls.</string>
     <string name="paste_length" tools:ignore="PluralsCandidate">Scroll to review the full text (%1$,d bytes).</string>
     <string name="paste_end">End of text</string>
     <string name="compose_insert">Insert Without Return</string>
     <string name="compose_discard">Discard Draft</string>
     <string name="split_drag">Resize split</string>
-    <string name="keeper_warning">Review the new workspace before typing. Previous terminals may no longer be available.</string>
+    <string name="keeper_warning">Review the new workspace before typing. Previous Terminals may no longer be available.</string>
 </resources>

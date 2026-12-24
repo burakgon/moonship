@@ -1,5 +1,5 @@
 <resources>
-    <string name="project_no_repo">Bu terminalin klasöründe Git projesi yok.</string>
+    <string name="project_no_repo">Bu Terminal’in klasöründe Git projesi yok.</string>
     <string name="project_no_access">Ana klasörünüzdeki Moonship Workspaces klasörünün izinlerini kontrol edin.</string>
     <string name="project_changed">Proje veya başlangıç sürümü değişti. Yenileyip tekrar kontrol edin.</string>
     <string name="project_missing">Bu klasör taşındı veya silindi. Başka bir klasör seçin.</string>

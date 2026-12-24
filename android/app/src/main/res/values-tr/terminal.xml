@@ -1,7 +1,7 @@
 <resources>
     <plurals name="terminal_count">
-        <item quantity="one">%1$d terminal</item>
-        <item quantity="other">%1$d terminal</item>
+        <item quantity="one">%1$d Terminal</item>
+        <item quantity="other">%1$d Terminal</item>
     </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program %1$d durum koduyla sona erdi</string>
@@ -33,5 +33,5 @@
     <string name="compose_insert">Enter Tuşuna Basmadan Ekle</string>
     <string name="compose_discard">Taslağı Sil</string>
     <string name="split_drag">Bölme boyutunu değiştir</string>
-    <string name="keeper_warning">Yazmadan önce yeni çalışma alanını kontrol edin. Önceki terminaller artık bulunmayabilir.</string>
+    <string name="keeper_warning">Yazmadan önce yeni çalışma alanını kontrol edin. Önceki Terminaller artık bulunmayabilir.</string>
 </resources>
