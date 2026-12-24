@@ -10190,6 +10190,49 @@ fn an_agent_that_came_back_has_its_name_before_it_tells_a_word_and_takes_it_alon
     assert!(!runs().1, "{:?}", runs());
 }
 
+/// The sh that waits for an agent which came back collects it a moment after
+/// it ended: looked at in between, it is gone all the same.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_agent_that_came_back_is_gone_before_the_sh_that_waits_has_collected_it() {
+    let ms = Moonship::with_agents();
+    let works = r"printf '\033]7501;state=working:app=claude-code\033\\'; echo pid $$ of $PPID; read line";
+    write_program(&ms.dir.join("bin/claude"), format!("{AGENT}{works}\n").as_bytes());
+    let a = ms.open(&["sh", "-i"]);
+    ms.wait_for_screen(&a, at_prompt);
+    ms.ok(&["write", &a, "claude\r"]);
+    ms.wait_for_screen(&a, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    ms.reboot();
+    let id = ms.ok(&["restore"]).trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.starts_with("pid ")));
+    let status = || facts_line(&ms, &id).split('\t').nth(4).unwrap().to_owned();
+    let until = |wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while status() != wanted {
+            assert!(Instant::now() < deadline, "{wanted:?} is not told: {}", status());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until("working");
+    std::thread::sleep(Duration::from_millis(1500));
+    let line = ms.ok(&["read", &id]);
+    let line = line.lines().rev().find(|line| line.starts_with("pid ")).unwrap().to_owned();
+    let pids: Vec<&str> = line.split(' ').collect();
+    let (agent, sh) = (pids[1].trim(), pids[3].trim());
+    let signal = |how: &str, pid: &str| assert!(Command::new("kill").args([how, pid]).status().unwrap().success());
+    signal("-STOP", sh);
+    signal("-KILL", agent);
+    // Something is told in the Terminal, and the Core looks who is there.
+    std::thread::sleep(Duration::from_millis(200));
+    ms.ok(&["write", &id, "\r"]);
+    std::thread::sleep(Duration::from_millis(1500));
+    signal("-CONT", sh);
+    ms.wait_for_screen(&id, at_prompt);
+    until("-");
+}
+
 /// Claude Code as far as a profile goes: notes in `$HOME/ran` the program
 /// it was run as, each word it was given and what it finds of a profile in
 /// its environment, then tells how to resume it as the stand-ins do.
