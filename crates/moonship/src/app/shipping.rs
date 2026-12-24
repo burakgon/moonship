@@ -2400,9 +2400,10 @@ impl Shipping {
     }
 
     /// The pull request's form is to open, for the repository with this id:
-    /// a commit, its push and the form were asked for at once.
-    pub fn take_opening(&mut self) -> Option<String> {
-        let work = self.of_row().find(|work| work.opening)?;
+    /// a commit, its push and the form were asked for at once. It waits as
+    /// long as another is open, for what is `written` on that.
+    pub fn take_opening(&mut self, written: bool) -> Option<String> {
+        let work = self.of_row().find(|work| work.opening && !written)?;
         work.opening = false;
         Some(work.id.clone())
     }

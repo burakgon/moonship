@@ -1127,6 +1127,16 @@ fn a_message_an_agent_wrote_is_committed_unread_only_where_the_commit_waited_for
     assert_eq!(message(&amend.works[0]), Some((true, "Retry uploads".into())));
 }
 
+/// A form that opens after its commit and push opens once no other is
+/// written on: that one is not put away for it.
+#[test]
+fn a_pull_request_that_is_to_open_waits_while_another_is_written() {
+    let mut work = work(changes(&[("a", true)], &[]), None);
+    work.opening = true;
+    let mut panel = Shipping { works: vec![work], front: true, ..Shipping::default() };
+    assert_eq!([true, true, false, false].map(|written| panel.take_opening(written)), [None, None, Some(ID.into()), None]);
+}
+
 /// With an amend open, the next window has what was put by for it: an amend's
 /// own words are of a commit there is. What cannot be read is all someone may
 /// have, and is not written over.

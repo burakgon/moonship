@@ -395,7 +395,7 @@ impl Viewer {
             menu.end();
             self.offer_at(view, menu, Some(under));
         }
-        if let Some(of) = self.shipping.take_opening() {
+        if let Some(of) = self.shipping.take_opening(self.pull_request.is_some()) {
             self.open_pull_request(view, &of);
         }
     }
