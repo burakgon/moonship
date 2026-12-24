@@ -17,7 +17,7 @@ struct LossWordsTests {
     }
 
     private func says(_ plan: DeletionPreview, _ words: LossWords) -> [String] {
-        words.lost(plan) + [words.goes(plan)] + [words.stash(plan)].compactMap { $0 }
+        words.lost(plan) + [words.goes(plan)] + [words.gone(plan), words.stash(plan)].compactMap { $0 }
     }
 
     private struct Part {
@@ -174,6 +174,66 @@ struct LossWordsTests {
             #expect(words.goes(plan) == says)
             #expect(try local.goes(plan) == turkish)
         }
+    }
+
+    /// Nothing is deleted of one whose folder was gone before: the others go
+    /// by their names then, also where one is left.
+    @Test func ofOneWhoseFolderIsGoneAlreadyItIsSaidThatNothingIsDeleted() throws {
+        // Those of the list, of which the computer's answer has the first.
+        func all(_ names: [String], _ words: LossWords) throws -> LossWords {
+            let rows = names.enumerated().map { at, name in
+                [
+                    "id": String(format: "%032x", at + 1), "name": name, "at": name, "folder": "/w/fix/" + name,
+                    "source": "/w/" + name, "branch": "ms/fix",
+                ]
+            }
+            let decoder = JSONDecoder()
+            decoder.userInfo[try #require(CodingUserInfoKey(rawValue: "projectConnection"))] = UUID()
+            var words = words
+            words.all = try decoder.decode(
+                [ProjectRepository].self, from: JSONSerialization.data(withJSONObject: rows))
+            return words
+        }
+        let (web, server) = (Part(name: "web"), Part(name: "server"))
+        #expect(
+            try says(deletion([web]), all(["web", "server"], words)) == [
+                "The folder and the branch of web go.",
+                "server’s folder is gone already: nothing of it is deleted.",
+            ])
+        #expect(
+            try says(deletion([web]), all(["web", "server"], local)) == [
+                "web deposunun klasörü ve dalı silinir.",
+                "server deposunun klasörü zaten yok: ondan hiçbir şey silinmez.",
+            ])
+        let one = try deletion([Part(name: "web", commits: 2, uncommitted: 1)])
+        #expect(
+            try says(one, all(["web", "server", "docs"], words)) == [
+                "The folder of web goes. Its branch ms/fix stays: 2 commits are nowhere else.",
+                "The folders of server and docs are gone already: nothing of them is deleted.",
+                "1 uncommitted file of web is kept in Git’s stash.",
+            ])
+        #expect(
+            try says(one, all(["web", "server", "docs"], local)) == [
+                "web deposunun klasörü silinir. ms/fix dalı kalır: 2 commit başka hiçbir yerde yok.",
+                "server ve docs depolarının klasörleri zaten yok: onlardan hiçbir şey silinmez.",
+                "web deposundaki 1 commit edilmemiş dosya Git’in stash’inde saklanır.",
+            ])
+        #expect(
+            try says(deletion([Part(name: "web", branch: "")]), all(["web", "a", "b", "c", "d"], words)) == [
+                "The folder of web goes.",
+                "The folders of 4 repositories are gone already: nothing of them is deleted.",
+            ])
+        let two = try deletion([web, server])
+        #expect(
+            try says(two, all(["web", "server", "docs"], words)) == [
+                "The folders and branches of web and server go.",
+                "docs’ folder is gone already: nothing of it is deleted.",
+            ])
+        // All of them are there, or the folder stays: not a word more.
+        #expect(try all(["web", "server"], words).gone(two) == nil)
+        #expect(try all(["web", "server"], words).gone(told("shared", web, [web])) == nil)
+        // An earlier computer names none of them.
+        #expect(try all(["web", "server"], words).gone(told("deleted", web)) == nil)
     }
 
     /// One repository alone in a folder of its own is no more than that; what

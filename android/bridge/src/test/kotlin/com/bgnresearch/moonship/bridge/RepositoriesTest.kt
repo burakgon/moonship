@@ -265,8 +265,8 @@ class RepositoriesTest {
     @Test fun aDeletionTellsWhatGoesOfEachAndWhatIsKept() {
         val seen = works("deletion") { deletion(id(4)) }
         assertEquals(listOf(1, 1, 1) to listOf("server/.env.local", "notes.md"), listOf(seen.uncommitted, seen.commits, seen.terminals) to seen.lost)
-        assertEquals(listOf(RepositoryLoss("web", 0, "ms/fix-login", 1, emptyList(), 0), RepositoryLoss("server", 1, "ms/fix-login", 0, listOf(".env.local"), 0),
-            RepositoryLoss("notes", 0, "ms/fix-login", 0, emptyList(), 0)), seen.repositories)
+        assertEquals(listOf(RepositoryLoss(id(4), "web", 0, "ms/fix-login", 1, emptyList(), 0), RepositoryLoss(id(5), "server", 1, "ms/fix-login", 0, listOf(".env.local"), 0),
+            RepositoryLoss(id(6), "notes", 0, "ms/fix-login", 0, emptyList(), 0)), seen.repositories)
         assertEquals(listOf("notes.md"), seen.loose)
         val kept = works("deleted") { delete(seen) }
         assertEquals("Moonship workspace \"Fix login\"" to "ms/fix-login", kept.stash to kept.branch)

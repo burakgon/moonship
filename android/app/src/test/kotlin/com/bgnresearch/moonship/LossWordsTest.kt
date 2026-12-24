@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.Deletion
 import com.bgnresearch.moonship.bridge.Kept
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.RepositoryKept
 import com.bgnresearch.moonship.bridge.RepositoryLoss
@@ -16,11 +17,13 @@ import org.junit.Test
 
 /** What the question before a deletion says. Its English is the window's, whose own tests hold the same sentences. */
 class LossWordsTest {
-    private fun words(turkish: Boolean) = LossWords(if (turkish) NewTabTest.turkish else NewTabTest.english)
-    private fun says(seen: Deletion, turkish: Boolean = false) = words(turkish).run { lost(seen) + goes(seen) + listOfNotNull(stash(seen)) }
+    private fun words(turkish: Boolean, vararg all: String) = LossWords(if (turkish) NewTabTest.turkish else NewTabTest.english,
+        all.map { ProjectRepository(it, it, ".", "/w/$it", "/w/$it", "ms/fix", missing = false) })
+    private fun says(seen: Deletion, turkish: Boolean = false, vararg all: String) =
+        words(turkish, *all).run { lost(seen) + goes(seen) + listOfNotNull(gone(seen), stash(seen)) }
 
     private fun part(name: String, commits: Int = 0, uncommitted: Int = 0, lost: List<String> = emptyList(), more: Int = 0, branch: String = "ms/fix") =
-        RepositoryLoss(name, uncommitted, branch, commits, lost, more)
+        RepositoryLoss(name, name, uncommitted, branch, commits, lost, more)
 
     /** As a computer tells it: the sums first, then each of [parts], where there are any. */
     private fun told(folder: String, branch: String, commits: Int, uncommitted: Int, lost: List<String>, more: Int, parts: List<RepositoryLoss> = emptyList(),
@@ -30,7 +33,7 @@ class LossWordsTest {
         val answer = JSONObject().put("version", 1).put("workspace", "w").put("key", "0".repeat(64)).put("folder", folder).put("terminals", JSONArray())
             .of(uncommitted, branch, commits, lost, more)
         if (parts.isNotEmpty()) answer.put("loose", JSONArray(loose)).put("repositories",
-            JSONArray(parts.map { JSONObject().put("name", it.name).of(it.uncommitted, it.branch, it.commits, it.lost, it.more) }))
+            JSONArray(parts.map { JSONObject().put("id", it.id).put("name", it.name).of(it.uncommitted, it.branch, it.commits, it.lost, it.more) }))
         return runBlocking { ProjectDirectory { Reply.Text(answer.toString()) }.deletion("w") }
     }
     private fun deletion(vararg parts: RepositoryLoss, loose: List<String> = emptyList(), more: Int = 0) = told("deleted", parts.first().branch, parts.sumOf { it.commits },
@@ -89,6 +92,28 @@ class LossWordsTest {
             listOf(part("a", branch = ""), part("b", branch = ""), part("c", branch = ""), part("d", branch = "")) to
                 ("The folders of 4 repositories go." to "4 deponun klasörleri silinir."),
         )) assertEquals(said, goes(*parts.toTypedArray()))
+    }
+
+    /** Nothing is deleted of one whose folder was gone before: the others go by their names then, also where one is left. */
+    @Test fun ofOneWhoseFolderIsGoneAlreadyItIsSaidThatNothingIsDeleted() {
+        assertEquals(listOf("The folder and the branch of web go.", "server’s folder is gone already: nothing of it is deleted."),
+            says(deletion(part("web")), false, "web", "server"))
+        assertEquals(listOf("web deposunun klasörü ve dalı silinir.", "server deposunun klasörü zaten yok: ondan hiçbir şey silinmez."),
+            says(deletion(part("web")), true, "web", "server"))
+        val one = deletion(part("web", 2, 1))
+        assertEquals(listOf("The folder of web goes. Its branch ms/fix stays: 2 commits are nowhere else.",
+            "The folders of server and docs are gone already: nothing of them is deleted.", "1 uncommitted file of web is kept in Git’s stash."), says(one, false, "server", "web", "docs"))
+        assertEquals(listOf("web deposunun klasörü silinir. ms/fix dalı kalır: 2 commit başka hiçbir yerde yok.",
+            "server ve docs depolarının klasörleri zaten yok: onlardan hiçbir şey silinmez.", "web deposundaki 1 commit edilmemiş dosya Git’in stash’inde saklanır."), says(one, true, "server", "web", "docs"))
+        assertEquals(listOf("The folder of web goes.", "The folders of 4 repositories are gone already: nothing of them is deleted."),
+            says(deletion(part("web", branch = "")), false, "web", "a", "b", "c", "d"))
+        val two = deletion(part("web"), part("server"))
+        assertEquals(listOf("The folders and branches of web and server go.", "docs’ folder is gone already: nothing of it is deleted."), says(two, false, "web", "server", "docs"))
+        // All of them are there, or the folder stays: not a word more.
+        assertNull(words(false, "web", "server").gone(two))
+        assertNull(words(false, "web", "server").gone(told("shared", "ms/fix", 0, 0, emptyList(), 0, listOf(part("web")))))
+        // An earlier computer names none of them.
+        assertNull(words(false, "web", "server").gone(told("deleted", "ms/fix", 0, 0, emptyList(), 0)))
     }
 
     /** One repository alone in a folder of its own is no more than that; what lies beside it there is named all the same. */

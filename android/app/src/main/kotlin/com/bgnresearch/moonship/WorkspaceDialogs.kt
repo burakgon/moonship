@@ -123,7 +123,7 @@ private fun lines(host: Computer, row: WorkspaceInfo, seen: Deletion): List<Pair
     val sessions = row.terminals.mapNotNull(host.sessions::get)
     val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.tabTitle) }
     val unsaved = sessions.sumOf { session -> session.documents.count { it.dirty } }
-    val say = LossWords(appWords())
+    val say = LossWords(appWords(), row.repositories)
     return buildList {
         for (words in say.lost(seen)) add(words to ink.danger)
         // Where the folder stays, what is not saved can still be saved there.
@@ -132,6 +132,7 @@ private fun lines(host: Computer, row: WorkspaceInfo, seen: Deletion): List<Pair
         if (working.size == 1) add(t(R.string.delete_working_one, working.first()) to ink.warning)
         else if (working.isNotEmpty()) add(pluralStringResource(R.plurals.home_still_working, working.size, working.size) to ink.warning)
         add(say.goes(seen) to ink.muted)
+        say.gone(seen)?.let { add(it to ink.muted) }
         say.stash(seen)?.let { add(it to ink.muted) }
         if (seen.terminals > 0) add(pluralStringResource(R.plurals.delete_tabs, seen.terminals, seen.terminals) to ink.muted)
     }

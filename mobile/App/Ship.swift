@@ -108,10 +108,10 @@ struct WorkspaceDeletion: View {
     /// In the order of what matters: what is lost, what still works there,
     /// and then what becomes of the rest. The desktop's words (`upkeep.rs`).
     @MainActor static func lines(_ plan: DeletionPreview, on host: Computer) -> [(Tone, String)] {
-        let words = LossWords()
+        let row = host.projects.row(of: plan.workspace.word)
+        let words = LossWords(all: row?.workspace?.repos ?? [])
         var lines = words.lost(plan).map { (Tone.lost, $0) }
         // Drafts stay on this device, and have no file left to be saved to.
-        let row = host.projects.row(of: plan.workspace.word)
         let folders = Set([row?.folder].compactMap { $0 } + (row?.workspace?.repos.map(\.folder) ?? []))
         let unsaved = Set(folders.flatMap(FileShelf.of(host).drafts(under:)).map(\.id)).count
         if unsaved > 0, plan.folder == "deleted" {
@@ -131,6 +131,7 @@ struct WorkspaceDeletion: View {
         }
         if let working = working(plan.terminals, on: host) { lines.append((.busy, working)) }
         lines.append((.plain, words.goes(plan)))
+        if let gone = words.gone(plan) { lines.append((.plain, gone)) }
         if let stash = words.stash(plan) { lines.append((.plain, stash)) }
         if !plan.terminals.isEmpty {
             lines.append(

@@ -632,7 +632,7 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             return w.data
         }
         #expect(throws: NoLines.notText) { try call.response(refusal("This file has no lines to show."), 2) }
-        #expect(throws: BridgeFailure.remote("Its folder is not there any more.")) {
+        #expect(throws: BridgeFailure.remote("Its folder is not there.")) {
             try call.response(refusal("This workspace or its folder is gone. Refresh Changes."), 1)
         }
     }

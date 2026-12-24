@@ -82,12 +82,13 @@ class BranchInEach(
 }
 
 /** What goes with one repository of a piece of work that is deleted. */
-data class RepositoryLoss(val name: String, val uncommitted: Int, val branch: String, val commits: Int, val lost: List<String>, val more: Int) {
+data class RepositoryLoss(val id: String, val name: String, val uncommitted: Int, val branch: String, val commits: Int, val lost: List<String>, val more: Int) {
     internal companion object {
-        fun list(answer: JSONObject): List<RepositoryLoss> = answer.each {
+        fun list(answer: JSONObject): List<RepositoryLoss> = answer.each { ids ->
             val lost = getJSONArray("lost")
             verify(lost.length() <= 100)
-            RepositoryLoss(text("name"), count("uncommitted"), text("branch"), count("commits"), List(lost.length()) { lost.getString(it) }, count("more"))
+            RepositoryLoss(text("id"), text("name"), count("uncommitted"), text("branch"), count("commits"), List(lost.length()) { lost.getString(it) }, count("more"))
+                .also { verify(it.id.safeLabel() && ids.add(it.id)) }
         }
     }
 }

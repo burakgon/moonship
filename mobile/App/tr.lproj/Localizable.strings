@@ -29,7 +29,7 @@
 "Can’t open files over Direct. Check the connection and update Moonship on the computer." = "Dosyalar Direct üzerinden açılamıyor. Bağlantıyı kontrol edin ve bilgisayardaki Moonship’i güncelleyin.";
 "Check Git and folder access, then refresh Changes." = "Git’i ve klasör erişimini kontrol edip Değişiklikler’i yenileyin.";
 "No Git repository in this Terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
-"Its folder is not there any more." = "Klasörü artık yerinde değil.";
+"Its folder is not there." = "Klasörü yerinde değil.";
 "Resolve the merge conflict before staging this file." = "Bu dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokunun, tekrarlamak için sürükleyin.";
 "Terminal folder changed. Reopen Changes from the Terminal." = "Terminal’in klasörü değişti. Değişiklikler’i Terminal’den yeniden açın.";
@@ -485,6 +485,12 @@
 "Its folder goes. The branch %@ stays: 1 commit is nowhere else." = "Klasörü silinir. %@ dalı kalır: 1 commit başka hiçbir yerde yok.";
 "Its folder goes. The branch %@ stays: %lld commits are nowhere else." = "Klasörü silinir. %@ dalı kalır: %lld commit başka hiçbir yerde yok.";
 "Its folder is gone already." = "Klasörü zaten yok.";
+"The folder and the branch of %@ go." = "%@ deposunun klasörü ve dalı silinir.";
+"The folder of %@ goes. Its branch %@ stays: %@." = "%@ deposunun klasörü silinir. %@ dalı kalır: %@.";
+"The folder of %@ goes." = "%@ deposunun klasörü silinir.";
+"loss.gone %@" = "%@ deposunun klasörü zaten yok: ondan hiçbir şey silinmez.";
+"loss.gone.s %@" = "%@ deposunun klasörü zaten yok: ondan hiçbir şey silinmez.";
+"The folders of %@ are gone already: nothing of them is deleted." = "%@ klasörleri zaten yok: onlardan hiçbir şey silinmez.";
 "Kept on the computer" = "Bilgisayarda kaldı";
 "Light" = "Açık";
 "Lost for good, as Git ignores them: %@." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@.";

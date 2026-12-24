@@ -86,6 +86,14 @@
     <string name="delete_folders_of_go">%1$s klasörleri silinir.</string>
     <!-- What becomes of the branches follows: one of the next lines, or two with a semicolon between them. -->
     <string name="delete_folders_go">Klasörleri silinir. %1$s.</string>
+    <!-- Where the folders of the others were gone before: what becomes of the only one that is there, and that nothing is deleted of those. The second of a
+         kind is for a name that ends in s. -->
+    <string name="delete_both_of_go">%1$s deposunun klasörü ve dalı silinir.</string>
+    <string name="delete_folder_of_goes">%1$s deposunun klasörü silinir.</string>
+    <string name="delete_folder_of_goes_alone">%1$s deposunun klasörü silinir. %2$s dalı kalır: %3$s.</string>
+    <string name="delete_gone">%1$s deposunun klasörü zaten yok: ondan hiçbir şey silinmez.</string>
+    <string name="delete_gone_s">%1$s deposunun klasörü zaten yok: ondan hiçbir şey silinmez.</string>
+    <string name="delete_gone_all">%1$s klasörleri zaten yok: onlardan hiçbir şey silinmez.</string>
     <string name="delete_one_goes">%1$s %2$s dalı da silinir</string>
     <!-- The first is the branch, the second is "in web and server". -->
     <string name="delete_branch_goes">%1$s dalı %2$s da silinir</string>

@@ -139,7 +139,7 @@ public struct GitReview: Sendable {
             case "This patch is too large to preview.": throw NoLines.tooLarge
             case "Use Git to review this file type.", "This file has no lines to show.": throw NoLines.notText
             case "This workspace or its folder is gone. Refresh Changes.":
-                throw BridgeFailure.remote(String(localized: "Its folder is not there any more."))
+                throw BridgeFailure.remote(String(localized: "Its folder is not there."))
             case "Resolve the merge conflict before staging this file.":
                 throw BridgeFailure.remote(String(localized: "Resolve the merge conflict before staging this file."))
             case "Terminal folder changed. Reopen Changes from the terminal.":

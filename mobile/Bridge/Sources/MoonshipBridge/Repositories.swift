@@ -247,6 +247,7 @@ public struct JoinedRepository: ProjectResponse, Equatable {
 
 /// What goes with one repository of a piece of work that is deleted.
 public struct RepositoryLoss: Decodable, Sendable, Equatable {
+    public let id: ProjectID
     public let name, branch: String
     public let uncommitted, commits, more: Int
     public let lost: [String]
