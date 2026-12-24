@@ -299,7 +299,7 @@ impl Viewer {
     pub(super) fn draw_fall(&self, marks: &mut Vec<Mark<'_>>) {
         self.carry.close.set(None);
         let Some((_, words)) = self.fall_in_front() else { return };
-        if self.opening() {
+        if self.opening_told() {
             return;
         }
         let chrome = self.theme.chrome;
@@ -351,7 +351,7 @@ impl Viewer {
 
     pub(super) fn describe_fall(&self) -> String {
         match self.fall_in_front() {
-            Some((id, words)) if !self.opening() => format!("profiles fallen {id} {} | {words}\n", self.fall_area(&words).0),
+            Some((id, words)) if !self.opening_told() => format!("profiles fallen {id} {} | {words}\n", self.fall_area(&words).0),
             _ => String::new(),
         }
     }

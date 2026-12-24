@@ -158,7 +158,10 @@ pub(super) fn put(app: &mut App, host: &Client, id: &str) {
 }
 
 pub(super) fn window(host: &Client, wide: u32, high: u32) -> App {
-    let mut app = App::start(host, &["app", "--control"]);
+    laid_out(App::start(host, &["app", "--control"]), wide, high)
+}
+
+fn laid_out(mut app: App, wide: u32, high: u32) -> App {
     app.ask(&format!("resize {wide} {high}"));
     app.ask("focus in");
     until(|| app.scene().lines().any(|line| line == "projects-ready"));
@@ -802,9 +805,16 @@ fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
 /// A window whose notes of a review were sent to an agent that slept, which
 /// `asks` something as it wakes; and the agent's Terminal.
 pub(super) fn sent_to_one_that_asks(host: &Client, asks: &str) -> (App, String) {
+    sent_in(host, asks, "120000")
+}
+
+/// The same in a window that waits this many ms for one to wake.
+fn sent_in(host: &Client, asks: &str, wait: &str) -> (App, String) {
     std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
     let id = claude(host);
-    let mut app = window(host, 1280, 800);
+    let mut command = host.command(&["app", "--control"]);
+    command.env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("MOONSHIP_WAKE_WAIT_MS", wait);
+    let mut app = laid_out(App::launch(&mut command), 1280, 800);
     until_offered(&mut app, &format!("agent local.{id}"), "Put to Sleep");
     put(&mut app, host, &id);
     host.ok(&["focus", "1"]);
@@ -817,6 +827,9 @@ pub(super) fn sent_to_one_that_asks(host: &Client, asks: &str) -> (App, String) 
     until_written(host, &id, asks.lines().next().unwrap_or("direnv"));
     (app, id)
 }
+
+/// How Claude Code asks how to go on with a long conversation.
+const RESUMES: &str = "❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is";
 
 /// Where the agent asks something as it wakes, the notes of a review do not
 /// go into that question: it is answered in its Terminal, by the first keys
@@ -851,12 +864,251 @@ fn asks_first(asks: &str) {
 
 #[test]
 fn what_an_agent_asks_as_it_wakes_is_answered_before_the_words_that_woke_it() {
-    asks_first("❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is");
+    asks_first(RESUMES);
 }
 
 #[test]
 fn what_an_agent_tells_that_it_asks_is_answered_before_the_words_that_woke_it() {
     asks_first("Do you trust the files in this folder?");
+}
+
+/// What a person does while what they sent waits for the agent of Terminal
+/// `id` to have its field.
+#[track_caller]
+fn meanwhile(app: &mut App, id: &str, what: &str) {
+    let press = |app: &mut App, across: fn(&[i32]) -> [i32; 2]| {
+        let scene = app.scene();
+        let pane = scene.lines().find_map(|line| line.strip_prefix(&format!("pane {id} "))).unwrap_or_else(|| panic!("{scene}")).to_owned();
+        let [x, y] = across(&pane.split(' ').take(4).map(|n| n.parse().unwrap()).collect::<Vec<_>>());
+        app.at_once(&["down", "up"].map(|kind| format!("mouse {kind} 0 {x} {y} 1")));
+    };
+    match what {
+        "another app" => {
+            app.ask("focus out");
+            app.ask("focus in");
+        }
+        // Command-Tab, Alt-Tab: the window hears the first of the two.
+        "another app by its keys" => {
+            app.ask(if cfg!(target_os = "macos") { "key flags 37 100108 - - -" } else { "key flags 3a 80120 - - -" });
+            meanwhile(app, id, "another app");
+        }
+        "its Terminal" => press(app, |at| [at[0] + at[2] / 2, at[1] + at[3] / 3]),
+        "the ground of the list" => press(app, |at| [at[0] / 2, at[1] + at[3] * 3 / 4]),
+        "Find" => {
+            app.ask("command 8");
+            see(app, "\nfind ");
+            app.ask("commit zebra");
+        }
+        "Settings" => {
+            app.ask("command 1");
+            see(app, "\nsetting card ");
+            app.ask(&format!("key down {ESCAPE:x} 0 1b 1b 1b"));
+            app.ask(&format!("key up {ESCAPE:x} 0 1b 1b 1b"));
+            until(|| !app.scene().contains("\nsetting card "));
+        }
+        "another tab" => {
+            app.click("tab 1");
+            see(app, "\npane-keys 1 ");
+        }
+        what => panic!("{what}"),
+    }
+    app.still();
+}
+
+/// Sends the notes on the diff in front with a press on Send, or by its key.
+fn send_notes(app: &mut App, by_key: bool) {
+    if !by_key {
+        return app.click("notes-head send");
+    }
+    let held = if cfg!(target_os = "macos") { "100000" } else { "40000" };
+    for kind in ["down", "up"] {
+        app.ask(&format!("key {kind} 24 {held} 0d 0d 0d"));
+    }
+}
+
+/// What was sent to an agent that sleeps goes into its prompt once that is
+/// there, whatever the person turns to while it wakes.
+#[track_caller]
+fn goes_in_all_the_same(cases: &[(&str, bool)]) {
+    for &(what, by_key) in cases {
+        let host = computer();
+        let (mut app, login) = beside_a_shell(&host);
+        super::handing::note(&mut app, "Why this line?");
+        hold(&host);
+        send_notes(&mut app, by_key);
+        bar_says(&mut app, &login, "waking | Waking…");
+        see(&mut app, "What you sent goes to the agent");
+        meanwhile(&mut app, &login, what);
+        let_go_on(&host);
+        if what == "another tab" {
+            // It has its prompt, and is not in front.
+            until_written(&host, &login, NOTHING_TYPED);
+            app.still();
+            host.ok(&["focus", &login]);
+        }
+        let deadline = patience();
+        while !rows_of(&host, &login).contains("Whythisline?") {
+            assert!(std::time::Instant::now() < deadline, "{what}: {} {}", rows_of(&host, &login), app.scene());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!rows_of(&host, &login).contains("zebra") && !app.scene().contains("\nopening "), "{what}: {}", app.scene());
+    }
+}
+
+#[test]
+fn what_was_sent_to_a_sleeper_goes_in_whatever_app_comes_in_front() {
+    goes_in_all_the_same(&[("another app", false), ("another app by its keys", false), ("another app", true)]);
+}
+
+#[test]
+fn what_was_sent_to_a_sleeper_goes_in_whatever_is_pressed() {
+    goes_in_all_the_same(&[("its Terminal", false), ("the ground of the list", true), ("Find", false)]);
+}
+
+#[test]
+fn what_was_sent_to_a_sleeper_goes_in_whatever_else_is_looked_at() {
+    goes_in_all_the_same(&[("Settings", false), ("another tab", false)]);
+}
+
+/// Escape in its Terminal, a press on the line of it and its tab closed take
+/// back what was sent to an agent that wakes, and say so.
+#[test]
+fn what_was_sent_to_a_sleeper_is_taken_back_by_the_person_alone_and_that_is_said() {
+    for (before, how) in [("", "Escape"), ("its Terminal", "Escape"), ("another app", "the line"), ("the ground of the list", "the line"), ("", "its tab closed"), ("its Terminal", "its tab closed")] {
+        let host = computer();
+        let (mut app, login) = beside_a_shell(&host);
+        super::handing::note(&mut app, "Why this line?");
+        hold(&host);
+        app.click("notes-head send");
+        bar_says(&mut app, &login, "waking | Waking…");
+        see(&mut app, "What you sent goes to the agent");
+        if !before.is_empty() {
+            meanwhile(&mut app, &login, before);
+        }
+        match how {
+            "Escape" => {
+                app.ask(&format!("key down {ESCAPE:x} 0 1b 1b 1b"));
+                app.ask(&format!("key up {ESCAPE:x} 0 1b 1b 1b"));
+            }
+            "the line" => app.click("opening holding"),
+            _ => {
+                host.ok(&["close", &login]);
+            }
+        }
+        until(|| toasts(&mut app).iter().any(|says| says == "Not sent. The notes still wait."));
+        assert!(!app.scene().contains("\nopening "), "{before}, {how}: {}", app.scene());
+        let_go_on(&host);
+        if how != "its tab closed" {
+            until_written(&host, &login, NOTHING_TYPED);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            assert!(rows_of(&host, &login).contains(&NOTHING_TYPED.replace(' ', "")), "{before}, {how}: {}", rows_of(&host, &login));
+        }
+        host.ok(&["focus", "1"]);
+        see(&mut app, "\npane-keys 1 ");
+        app.ask("review-changes");
+        see(&mut app, "\nnotes-head send ");
+    }
+}
+
+/// What stands nowhere else, as what a failed action printed, is on the
+/// clipboard where it does not go in after all, and the window says so.
+#[test]
+fn what_was_sent_to_a_sleeper_and_does_not_go_in_is_on_the_clipboard() {
+    for woken in [true, false] {
+        let host = computer();
+        let folder = host.0.join("Orbit");
+        std::fs::write(folder.join("fail.sh"), "echo 'Tests  1 failed | 12 passed (13)'\nexit 3\n").unwrap();
+        host.ok(&["projects", "actions", folder.to_str().unwrap(), "add", "Test", "sh fail.sh"]);
+        let (mut app, login) = beside_a_shell(&host);
+        app.ask("command 210");
+        see(&mut app, "\nfailure-bar ");
+        if woken {
+            hold(&host);
+        } else {
+            std::fs::rename(host.0.join(PROGRAM), host.0.join("away")).unwrap();
+        }
+        app.click("failure-button ask");
+        if woken {
+            bar_says(&mut app, &login, "waking | Waking…");
+            meanwhile(&mut app, &login, "its Terminal");
+            app.ask(&format!("key down {ESCAPE:x} 0 1b 1b 1b"));
+            until(|| toasts(&mut app).iter().any(|says| says == "Not sent. What you sent is on the clipboard."));
+        } else {
+            let says = format!(" {REMOVED} What you sent is on the clipboard.");
+            until(|| app.scene().lines().any(|line| line.starts_with("opening failed ") && line.ends_with(&says)));
+        }
+        let kept = app.ask("pasteboard");
+        assert!(kept.contains("Tests  1 failed | 12 passed (13)"), "{kept}");
+    }
+}
+
+/// The agent's question takes its answer whatever was done beside it, and what
+/// was sent goes in after that.
+#[test]
+fn what_was_sent_goes_in_once_the_question_is_answered_whatever_was_done_beside_it() {
+    for what in ["the ground of the list", "another app by its keys", "Settings"] {
+        let host = computer();
+        let (mut app, id) = sent_to_one_that_asks(&host, RESUMES);
+        see(&mut app, "Answer the agent first. What you sent goes in then.");
+        meanwhile(&mut app, &id, what);
+        see(&mut app, "Answer the agent first. What you sent goes in then.");
+        answered(&mut app, &host, &id);
+    }
+}
+
+/// Nor does it matter how long the question stood there.
+#[test]
+fn the_question_of_a_woken_agent_takes_its_answer_however_long_it_stood() {
+    stands_long("");
+}
+
+#[test]
+fn the_question_of_a_woken_agent_takes_its_answer_however_long_ago_the_person_turned_away() {
+    stands_long("its Terminal");
+}
+
+#[track_caller]
+fn stands_long(before: &str) {
+    let host = computer();
+    let (mut app, id) = sent_in(&host, RESUMES, "10000");
+    let since = std::time::Instant::now();
+    see(&mut app, "Answer the agent first. What you sent goes in then.");
+    if !before.is_empty() {
+        meanwhile(&mut app, &id, before);
+    }
+    std::thread::sleep(std::time::Duration::from_secs(11).saturating_sub(since.elapsed()));
+    see(&mut app, "\nopening asks ");
+    answered(&mut app, &host, &id);
+}
+
+/// A question that nobody can tell for one gets the answer too once the time
+/// is over, and it is said that the notes did not go in.
+#[test]
+fn what_a_woken_agent_asks_in_a_way_of_its_own_takes_the_answer_once_the_time_is_over() {
+    let host = computer();
+    let (mut app, _) = sent_in(&host, "Shall it go on?", "6000");
+    until(|| toasts(&mut app).iter().any(|says| says == "Timed out · check terminal before retrying"));
+    for code in ["13 0 32 32 32", "24 0 0d 0d 0d"] {
+        app.ask(&format!("key down {code}"));
+        app.ask(&format!("key up {code}"));
+    }
+    until(|| std::fs::read_to_string(host.0.join("asked")).is_ok_and(|asked| asked == "2\n"));
+    host.ok(&["focus", "1"]);
+    see(&mut app, "\npane-keys 1 ");
+    app.ask("review-changes");
+    see(&mut app, "\nnotes-head send ");
+}
+
+/// Answers it with the second, and sees that the notes stand in its field.
+#[track_caller]
+fn answered(app: &mut App, host: &Client, id: &str) {
+    for code in ["13 0 32 32 32", "24 0 0d 0d 0d"] {
+        app.ask(&format!("key down {code}"));
+        app.ask(&format!("key up {code}"));
+    }
+    until_written(host, id, "Pasted text #1");
+    assert_eq!(std::fs::read_to_string(host.0.join("asked")).unwrap(), "2\n");
+    until(|| !app.scene().contains("\nopening "));
 }
 
 /// A line that stands there before the agent draws its field, as one of its

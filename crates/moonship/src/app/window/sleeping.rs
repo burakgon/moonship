@@ -597,7 +597,7 @@ impl Viewer {
                         bar.sleep_on(slept);
                     }
                     self.update_groups(view);
-                    if !self.not_woken(view, &reason) {
+                    if !self.not_woken(view, &parts, &reason) {
                         self.toast_failed(view, reason);
                     }
                 }

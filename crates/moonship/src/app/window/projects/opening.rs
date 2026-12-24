@@ -18,9 +18,13 @@ const OPEN_WAIT: Duration = Duration::from_secs(15);
 /// first.
 const START_WAIT: Duration = Duration::from_secs(180);
 const START_INPUT_WAIT: Duration = Duration::from_secs(20);
+const TIMED_OUT: &str = "Timed out · check terminal before retrying";
 /// An agent that sleeps has a minute to come back, and those that were asked
-/// before it wake first.
-const WAKE_WAIT: Duration = Duration::from_secs(120);
+/// before it wake first. `MOONSHIP_WAKE_WAIT_MS` gives it, so that a test need
+/// not wait two minutes.
+fn wake_wait() -> Duration {
+    std::env::var("MOONSHIP_WAKE_WAIT_MS").ok().and_then(|ms| ms.parse().ok()).map_or(Duration::from_secs(120), Duration::from_millis)
+}
 /// How long its field stands before they go in.
 const FIELD_STAYS: Duration = Duration::from_millis(400);
 /// How long what it writes in the place of its field stands still before that
@@ -95,9 +99,10 @@ pub(in super::super) struct Opening {
     /// of its own, as a Codex typed in its shell, takes them once its
     /// program is known in front with bracketed paste (0.29).
     running: bool,
-    /// The agent they are for slept, and was asked to wake for them: until
-    /// it did, its Terminal shows its last screen and takes nothing.
-    wakes: bool,
+    /// The Terminal of the agent they are for, which slept and was asked to
+    /// wake for them: until it did, that shows its last screen and takes
+    /// nothing.
+    wakes: Option<u32>,
     /// Since when the agent woken for them shows its field. What it asks
     /// first, as how to go on with a long conversation, reads a paste as
     /// well, and would take them for its answer.
@@ -129,15 +134,83 @@ pub(in super::super) struct Opening {
 }
 
 impl Opening {
+    fn new(route: Connection, label: String, from: Option<u32>, launch: Launch) -> Self {
+        Self {
+            interruptions: route.interruptions(),
+            route,
+            label,
+            start: None,
+            from,
+            launch,
+            earlier: Vec::new(),
+            since: Instant::now(),
+            deadline: Instant::now() + OPEN_WAIT,
+            blank_until: None,
+            #[cfg(target_os = "linux")]
+            previous_paste: None,
+            held: Vec::new(),
+            bytes: 0,
+            words: Vec::new(),
+            running: false,
+            wakes: None,
+            field_since: None,
+            question: None,
+            slept: Vec::new(),
+            update: None,
+            chat: false,
+            into: None,
+            instead_of: None,
+            closed: false,
+            place: None,
+        }
+    }
+
     fn limit_input(&mut self, view: View) {
         let wait = if self.start.is_some() && !matches!(self.launch, Launch::Opened(_)) { START_INPUT_WAIT } else { INPUT_WAIT };
         self.deadline = self.deadline.min(Instant::now() + wait);
         view.waker().wake_after(wait + Duration::from_millis(1));
     }
 
-    /// Whether nothing was typed for it, nor waits to be.
+    /// The time an agent has to wake begins anew, once half of it is over.
+    fn more_time(&mut self, view: View) {
+        if self.deadline.saturating_duration_since(Instant::now()) < wake_wait() / 2 {
+            self.wake_until(view);
+        }
+    }
+
+    fn wake_until(&mut self, view: View) {
+        self.deadline = Instant::now() + wake_wait();
+        view.waker().wake_after(wake_wait() + Duration::from_millis(1));
+    }
+
+    /// Whether words were sent to an agent that slept, which only the person
+    /// takes back.
+    fn for_sleeper(&self) -> bool {
+        self.wakes.is_some() && !self.words.is_empty()
+    }
+
+    /// Whether nothing goes with it where the person turns to something else.
     fn loses_nothing(&self) -> bool {
-        self.held.is_empty() && self.words.is_empty()
+        self.held.is_empty() || self.for_sleeper() && !self.typed()
+    }
+
+    /// What was typed for it goes nowhere, and what was sent waits on.
+    fn untype(&mut self) {
+        self.held = self.words.iter().map(|words| Input::Paste(words.text.clone())).collect();
+        self.bytes = self.words.iter().map(|words| words.text.len()).sum();
+        if let Some(asked) = &mut self.question {
+            asked.held = self.held.len();
+        }
+    }
+
+    /// `why` what was sent does not go in, and where it is now: notes still
+    /// wait where they were written, and other words go on the clipboard.
+    fn not_sent(&self, view: View, why: &str) -> String {
+        let loose: Vec<&str> = self.words.iter().filter(|words| words.notes.is_none() && words.files.is_none()).map(|words| words.text.as_str()).collect();
+        if loose.is_empty() || view.set_pasteboard_text(&loose.join("\n\n")).is_err() {
+            return why.to_owned();
+        }
+        format!("{}. What you sent is on the clipboard.", why.trim_end_matches('.'))
     }
 
     /// Whether something was typed for it, beside the words it is given.
@@ -175,7 +248,7 @@ impl Opening {
             let agent = facts.is_some_and(|facts| !facts.status.is_empty() || self.running && known.is_some());
             let live = lock(&pane.live);
             let reads = agent && live.screen.modes().bracketed_paste;
-            if !self.wakes {
+            if self.wakes.is_none() {
                 return !reads;
             }
             let says = facts.is_some_and(|facts| facts.attention_status() == "blocked");
@@ -318,45 +391,80 @@ impl Viewer {
         })
     }
 
+    /// Whether the line of what is being opened stands at the foot, or that of
+    /// what waits for the agent of the Terminal in front.
+    pub(in super::super) fn opening_told(&self) -> bool {
+        self.opening() || self.waits_here().is_some()
+    }
+
+    /// Which of what was sent to agents that slept waits for the one whose
+    /// Terminal is in front.
+    fn waits_here(&self) -> Option<usize> {
+        let covered = self.blocking_dialog() || self.starting.writing() || self.page_in_front() || self.files.is_some() || self.changes.is_some();
+        if covered || self.connection.stale() {
+            return None;
+        }
+        self.waits_for_agent(self.panes.get(self.focused)?.id)
+    }
+
+    /// Which of them waits for the agent of Terminal `id`, on the computer in
+    /// front.
+    fn waits_for_agent(&self, id: u32) -> Option<usize> {
+        self.project_actions.waiting.iter().position(|job| job.wakes == Some(id) && self.connection.same(&job.route))
+    }
+
+    /// The person turned to something else. What was sent to an agent that
+    /// slept waits on by itself, and only its receipt is left here.
+    fn aside(&mut self, view: View, mut job: Opening) -> Opening {
+        let Some(id) = job.wakes.filter(|_| job.for_sleeper()) else { return job };
+        let mut receipt = Opening::new(job.route.clone(), String::new(), job.from, Launch::Opened(id));
+        (receipt.earlier, receipt.interruptions) = (std::mem::take(&mut job.earlier), job.interruptions);
+        job.untype();
+        job.launch = Launch::Opened(id);
+        self.project_actions.waiting.push(job);
+        view.waker().wake();
+        receipt
+    }
+
+    fn put_aside(&mut self, view: View) -> Option<Opening> {
+        let job = self.project_actions.opening.take()?;
+        Some(self.aside(view, job))
+    }
+
+    /// The person takes back what they sent to an agent that slept: Escape in
+    /// its Terminal, a press on the line of it, or its tab closed.
+    fn taken_back(&mut self, view: View, job: &Opening) {
+        let waits = job.words.iter().any(|words| words.notes.is_some() || words.files.is_some());
+        let says = job.not_sent(view, if waits { "Not sent. The notes still wait." } else { "Not sent." });
+        self.toast(view, None, says, None);
+        view.request_frame();
+    }
+
+    /// Takes back what waits for the agent of the Terminal in front; whether
+    /// anything did.
+    pub(in super::super) fn take_back_here(&mut self, view: View) -> bool {
+        let Some(at) = self.waits_here() else { return false };
+        let job = self.project_actions.waiting.remove(at);
+        self.taken_back(view, &job);
+        true
+    }
+
     fn track_opening(&mut self, view: View, label: String, launch: Launch) {
         let interruptions = self.connection.interruptions();
         let earlier = self
-            .project_actions
-            .opening
-            .take()
+            .put_aside(view)
             .or_else(|| self.project_actions.pressed_launch.take())
             .filter(|job| {
                 self.connection.same(&job.route) && job.interruptions == interruptions && Instant::now() < job.deadline
             })
             .map(Opening::superseded)
             .unwrap_or_default();
+        let from = self.bar.as_ref().and_then(Bar::focus);
         self.project_actions.opening = Some(Opening {
-            route: self.connection.clone(),
-            interruptions,
-            label,
-            start: None,
-            from: self.bar.as_ref().and_then(Bar::focus),
-            launch,
             earlier,
-            since: Instant::now(),
-            deadline: Instant::now() + OPEN_WAIT,
-            blank_until: None,
             #[cfg(target_os = "linux")]
             previous_paste: view.pending_paste(),
-            held: Vec::new(),
-            bytes: 0,
-            words: Vec::new(),
-            running: false,
-            wakes: false,
-            field_since: None,
-            question: None,
-            slept: Vec::new(),
-            update: None,
-            chat: false,
-            into: None,
-            instead_of: None,
-            closed: false,
-            place: None,
+            ..Opening::new(self.connection.clone(), label, from, launch)
         });
         view.waker().wake_after(OPEN_WAIT + Duration::from_millis(1));
         view.waker().wake_after(SHOW_AFTER + Duration::from_millis(1));
@@ -445,21 +553,37 @@ impl Viewer {
         }
     }
 
-    /// The words on their way are for an agent that sleeps, and wakes now.
-    pub(in super::super) fn opening_wakes(&mut self, view: View) {
-        if let Some(job) = &mut self.project_actions.opening {
-            job.wakes = true;
-            job.deadline = Instant::now() + WAKE_WAIT;
-            view.waker().wake_after(WAKE_WAIT + Duration::from_millis(1));
-        }
+    /// Whether words are to wait for the agent of Terminal `id` to have its
+    /// field: it sleeps, or others wait for that already.
+    pub(in super::super) fn is_to_wake(&self, id: u32) -> bool {
+        self.bar.as_ref().is_some_and(|bar| bar.sleeps(id)) || self.waits_for_agent(id).is_some()
     }
 
-    /// The agent they are for was not woken: they go nowhere, and why is
-    /// said in their place. Whether any waited.
-    pub(in super::super) fn not_woken(&mut self, view: View, why: &str) -> bool {
-        let waited = self.project_actions.opening.as_ref().is_some_and(|job| job.wakes);
-        if waited {
-            self.opening_failed(view, why);
+    /// The words on their way are for the agent of Terminal `id`, which
+    /// sleeps, and wakes now. What waits for it already goes with them.
+    pub(in super::super) fn opening_wakes(&mut self, view: View, id: u32) {
+        let before = self.waits_for_agent(id).map(|at| self.project_actions.waiting.remove(at));
+        let Some(job) = &mut self.project_actions.opening else { return };
+        job.wakes = Some(id);
+        if let Some(before) = before {
+            (job.held, job.words, job.bytes, job.slept) = (before.held, before.words, before.bytes, before.slept);
+        }
+        job.wake_until(view);
+    }
+
+    /// Of the agents asked to wake, those of `parts` were not: words for them
+    /// go nowhere, and why is said in their place. Whether any waited.
+    pub(in super::super) fn not_woken(&mut self, view: View, parts: &[(Connection, Vec<u32>)], why: &str) -> bool {
+        let theirs = |job: &mut Opening| job.wakes.is_some_and(|id| parts.iter().any(|(route, ids)| route.same(&job.route) && ids.contains(&id)));
+        let (first, others) = (self.project_actions.opening.take_if(theirs), self.project_actions.waiting.extract_if(.., theirs).collect::<Vec<_>>());
+        let waited = first.is_some() || !others.is_empty();
+        if let Some(job) = first {
+            let says = job.not_sent(view, why);
+            self.opening_failed(view, &says);
+        }
+        for job in others {
+            let says = job.not_sent(view, why);
+            self.toast_failed(view, says);
         }
         waited
     }
@@ -532,7 +656,7 @@ impl Viewer {
     }
 
     pub(in super::super) fn stop_waiting(&mut self, view: View) {
-        self.project_actions.opening = None;
+        self.put_aside(view);
         view.request_frame();
     }
 
@@ -582,7 +706,7 @@ impl Viewer {
     pub(in super::super) fn opening_failed(&mut self, view: View, message: &str) {
         #[cfg(target_os = "linux")]
         view.cancel_paste();
-        self.project_actions.opening = None;
+        self.put_aside(view);
         self.fall_refused();
         self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
         view.request_frame();
@@ -590,8 +714,10 @@ impl Viewer {
 
     /// Another tab came in front before it was there: that is said only
     /// where something was typed for it, which goes nowhere.
-    fn opening_left(&mut self, view: View, job: &Opening) {
-        if job.loses_nothing() {
+    fn opening_left(&mut self, view: View, job: Opening) {
+        let nothing = job.loses_nothing();
+        self.aside(view, job);
+        if nothing {
             view.request_frame();
         } else {
             self.opening_failed(view, "Focus changed · input discarded");
@@ -638,7 +764,9 @@ impl Viewer {
             self.project_actions.pressed_launch = None;
         }
         if !self.opening() {
-            return false;
+            // What was sent waits on whatever is pressed, but its own line.
+            let line = press && self.waits_here().is_some() && matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
+            return line && self.take_back_here(view);
         }
         if self.project_actions.opening.is_some()
             && matches!(event, Event::Command(n) if matches!(Command::numbered(*n),
@@ -657,10 +785,14 @@ impl Viewer {
             let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
             self.fleet.cancel_visit();
             self.given.let_go();
-            let pending = self.project_actions.opening.take();
-            if press
+            // Why something went wrong is put away first.
+            let back = (escape || clicked_notice) && self.project_actions.failure.is_none();
+            if back && let Some(job) = self.project_actions.opening.take_if(|job| job.for_sleeper()) {
+                self.taken_back(view, &job);
+            }
+            if let Some(mut job) = self.put_aside(view)
+                && press
                 && !clicked_notice
-                && let Some(mut job) = pending
             {
                 // A row can open its workspace on mouse-up. Cancel the input
                 // on press, but keep its receipt until this click finishes.
@@ -713,8 +845,10 @@ impl Viewer {
             Event::Text(text) => Input::Keys(text.as_bytes().to_vec()),
             Event::Paste(text) => Input::Paste(text.clone()),
             Event::Key(key) => {
-                // Releasing the shortcut that created the tab isn't typing.
-                if job.held.is_empty() && key.kind != Some(KeyKind::Down) {
+                // Releasing the shortcut that created the tab, or sent what
+                // waits, isn't typing, nor is the first key of the one that
+                // brings another app in front.
+                if !job.typed() && key.kind != Some(KeyKind::Down) {
                     return true;
                 }
                 Input::Physical(key.clone())
@@ -755,6 +889,12 @@ impl Viewer {
     /// Words for the Agent that is on its way to the front.
     pub(in super::super) fn hold_words(&mut self, view: View, words: Words) {
         if let Some(job) = &mut self.project_actions.opening {
+            // Notes that were sent before and still wait are among these.
+            let again = |sent: &Words| words.files.is_some() && sent.files.as_ref().map(|files| &files.place) == words.files.as_ref().map(|files| &files.place);
+            if job.words.iter().any(again) {
+                job.words.retain(|sent| !again(sent));
+                job.untype();
+            }
             job.bytes += words.text.len();
             job.held.push(Input::Paste(words.text.clone()));
             // Words held before for the same Agent go too, and so do theirs.
@@ -777,7 +917,123 @@ impl Viewer {
         self.project_actions.opening.as_ref().is_some_and(|job| job.blank_until.is_some())
     }
 
+    /// What was sent to an agent that slept goes on by itself, whatever the
+    /// person does meanwhile. Returned while it waits on.
+    fn tend(&mut self, view: View, mut job: Opening) -> Option<Opening> {
+        let id = job.wakes?;
+        let why = if job.route.retired() {
+            "Disconnected".to_owned()
+        } else if !self.connection.same(&job.route) || job.route.stale() || !self.told {
+            return Some(job);
+        } else if self.bar.as_ref().is_some_and(|bar| bar.terminal_facts(id).is_none()) {
+            self.taken_back(view, &job);
+            return None;
+        } else if let Err(why) = self.wakes_for(id) {
+            why
+        } else {
+            // The window has the screens of the tab in front alone: behind
+            // another one it waits until its own is there again.
+            let Some(index) = self.panes.iter().position(|pane| pane.id == id) else {
+                job.more_time(view);
+                return Some(job);
+            };
+            let (over, takes) = {
+                let live = lock(&self.panes[index].live);
+                (live.over(), live.accepting().is_some())
+            };
+            if over {
+                // Of a tab that is closed its Pane may tell first.
+                if self.bar.as_ref().and_then(|bar| bar.terminal_facts(id)).is_some_and(|facts| facts.exited.is_none()) {
+                    return Some(job);
+                }
+                "Program ended".to_owned()
+            } else if Instant::now() >= job.deadline && !job.asks() {
+                TIMED_OUT.to_owned()
+            } else if !takes {
+                return Some(job);
+            } else if self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, id)) == Some(true) {
+                if !self.talks.made(&self.connection, id) || !self.talks.ready(&self.connection, id) {
+                    return Some(job);
+                }
+                self.words_for_chat(view, &mut job, id)?.to_owned()
+            } else {
+                match self.before_field(view, &mut job, index) {
+                    Ok(true) => return Some(job),
+                    Ok(false) => {
+                        self.give_words(view, job, index);
+                        return None;
+                    }
+                    Err(why) => why,
+                }
+            }
+        };
+        let says = job.not_sent(view, &why);
+        self.toast_failed(view, says);
+        None
+    }
+
+    /// Whether the agent of the Pane at `index` is still to have its field, or
+    /// a new shell its prompt; what is typed meanwhile where it asks something
+    /// goes there. Or why it did not wake.
+    fn before_field(&mut self, view: View, job: &mut Opening, index: usize) -> Result<bool, String> {
+        let id = self.panes[index].id;
+        if job.wakes.is_some() && self.wakes_for(id)? {
+            // As long as its old field stands, nothing of what it shows was
+            // written since it woke.
+            let screen = &lock(&self.panes[index].live).screen;
+            let agent = self.bar.as_ref().and_then(|bar| bar.terminal_facts(id)).and_then(|facts| crate::agents::Agent::offered(facts.agent()));
+            if agent.is_some_and(|agent| crate::chat::field_begins(screen, agent).is_some()) {
+                job.slept = screen.rows();
+            }
+            return Ok(true);
+        }
+        if !job.awaiting_prompt(view, &self.panes[index], self.bar.as_ref()) {
+            return Ok(false);
+        }
+        // Who is asked something takes as long as they need.
+        if job.asks() {
+            job.more_time(view);
+        }
+        for input in job.answer() {
+            self.panes[index].queue(input);
+        }
+        Ok(true)
+    }
+
+    fn give_words(&mut self, view: View, job: Opening, index: usize) {
+        let mut given = handing::Given::default();
+        for words in &job.words {
+            given.add(words.given());
+        }
+        self.write_words_for_agent(view, index, job.held, None, given);
+    }
+
+    /// Words for the agent of a chat go in its field as `hand` gives them to
+    /// a chat that is open, whatever is in front of it; what they hold leaves
+    /// only once they are there. Those it did not take stay, and why is said.
+    fn words_for_chat(&mut self, view: View, job: &mut Opening, id: u32) -> Option<&'static str> {
+        let (mut given, mut refused) = (handing::Given::default(), None);
+        for words in std::mem::take(&mut job.words) {
+            if let Some(at) = job.held.iter().position(|input| matches!(input, Input::Paste(text) if *text == words.text)) {
+                job.held.remove(at);
+            }
+            match self.talks.paste_now(&self.connection, id, words.text.clone()) {
+                Ok(()) => given.add(words.given()),
+                Err(why) => {
+                    refused = refused.or(Some(why.words()));
+                    job.words.push(words);
+                }
+            }
+        }
+        self.handed(view, given);
+        refused
+    }
+
     pub(in super::super) fn settle_opening(&mut self, view: View) {
+        for job in std::mem::take(&mut self.project_actions.waiting) {
+            let waits = self.tend(view, job);
+            self.project_actions.waiting.extend(waits);
+        }
         let Some(mut job) = self.project_actions.opening.take() else {
             return;
         };
@@ -785,6 +1041,7 @@ impl Viewer {
             view.request_frame();
         }
         if !self.connection.same(&job.route) {
+            self.aside(view, job);
             view.request_frame();
             return;
         }
@@ -795,10 +1052,20 @@ impl Viewer {
             return;
         }
         if job.route.retired() || job.route.stale() || job.interruptions != job.route.interruptions() {
-            self.opening_failed(view, if job.loses_nothing() { "Disconnected" } else { "Disconnected · input discarded" });
+            let (nothing, waits) = (job.loses_nothing(), job.for_sleeper());
+            self.aside(view, job);
+            if !nothing || !waits {
+                self.opening_failed(view, if nothing { "Disconnected" } else { "Disconnected · input discarded" });
+            }
             return;
         }
-        if Instant::now() >= job.deadline {
+        if Instant::now() >= job.deadline && !job.asks() {
+            // Said over all, it leaves the keys to the Terminal, where its
+            // agent may ask in a way that nobody can tell.
+            if job.for_sleeper() && !job.typed() {
+                self.aside(view, job);
+                return;
+            }
             // A chat whose program never said it is one has its Terminal in
             // front, and nothing was typed for it.
             let there = matches!(job.launch, Launch::Opened(id) if self.panes.get(self.focused).is_some_and(|p| p.id == id && lock(&p.live).accepting().is_some()));
@@ -806,9 +1073,8 @@ impl Viewer {
                 view.request_frame();
                 return;
             }
-            // One that was woken for words asks something still.
-            let asks = job.wakes && !job.words.is_empty() && matches!(job.launch, Launch::Opened(id) if self.wakes_for(id) == Ok(false));
-            self.opening_failed(view, if asks { handing::ANSWER_FIRST } else { "Timed out · check terminal before retrying" });
+            let says = job.not_sent(view, TIMED_OUT);
+            self.opening_failed(view, &says);
             return;
         }
         if job.awaiting_focus() {
@@ -819,7 +1085,7 @@ impl Viewer {
         let target = match &job.launch {
             Launch::Restoring(shortcut) => {
                 if job.from.is_some() && !job.expected(focus) {
-                    self.opening_left(view, &job);
+                    self.opening_left(view, job);
                     return;
                 }
                 if self.wait_for_selection(*shortcut) {
@@ -883,10 +1149,13 @@ impl Viewer {
         // Its program is over already, as an action's that fails at once:
         // nothing is waited for, and nothing takes what was typed.
         if self.panes.get(self.focused).is_some_and(|p| p.id == target && lock(&p.live).over()) {
-            if job.held.is_empty() {
+            let nothing = job.loses_nothing();
+            let job = self.aside(view, job);
+            if nothing {
                 view.request_frame();
             } else {
-                self.opening_failed(view, "Program ended · input discarded");
+                let says = job.not_sent(view, "Program ended · input discarded");
+                self.opening_failed(view, &says);
             }
             return;
         }
@@ -930,23 +1199,9 @@ impl Viewer {
                     }
                     return;
                 }
-                // Words for its agent go in its field as `hand` gives them to
-                // a chat that is open, whatever is in front of it; what they
-                // hold leaves only once they are there.
                 let place = job.place.take().filter(|_| job.held.is_empty());
-                let mut given = handing::Given::default();
-                let mut refused = None;
-                for words in std::mem::take(&mut job.words) {
-                    if let Some(at) = job.held.iter().position(|input| matches!(input, Input::Paste(text) if *text == words.text)) {
-                        job.held.remove(at);
-                    }
-                    let theirs = words.given();
-                    match self.talks.paste_now(&self.connection, target, words.text) {
-                        Ok(()) => given.add(theirs),
-                        Err(why) => refused = refused.or(Some(why)),
-                    }
-                }
-                for input in job.held {
+                let refused = self.words_for_chat(view, &mut job, target);
+                for input in std::mem::take(&mut job.held) {
                     let event = match input {
                         Input::Keys(bytes) => Event::Text(String::from_utf8_lossy(&bytes).into_owned()),
                         Input::Paste(text) => Event::Paste(text),
@@ -954,9 +1209,9 @@ impl Viewer {
                     };
                     self.chat_input(view, &event);
                 }
-                self.handed(view, given);
                 if let Some(why) = refused {
-                    self.opening_failed(view, why.words());
+                    let says = job.not_sent(view, why);
+                    self.opening_failed(view, &says);
                 }
                 if let Some(place) = place {
                     self.find_place(view, place);
@@ -964,29 +1219,16 @@ impl Viewer {
                 view.request_frame();
                 return;
             }
-            if job.wakes {
-                match self.wakes_for(target) {
-                    Ok(false) => {}
-                    Ok(true) => {
-                        // As long as its old field stands, nothing of what
-                        // it shows was written since it woke.
-                        let screen = &lock(&self.panes[self.focused].live).screen;
-                        let agent = self.bar.as_ref().and_then(|bar| bar.terminal_facts(target)).and_then(|facts| crate::agents::Agent::offered(facts.agent()));
-                        if agent.is_some_and(|agent| crate::chat::field_begins(screen, agent).is_some()) {
-                            job.slept = screen.rows();
-                        }
-                        self.project_actions.opening = Some(job);
-                        return;
-                    }
-                    Err(why) => return self.opening_failed(view, &why),
+            match self.before_field(view, &mut job, self.focused) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.project_actions.opening = Some(job);
+                    return;
                 }
-            }
-            if job.awaiting_prompt(view, &self.panes[self.focused], self.bar.as_ref()) {
-                for input in job.answer() {
-                    self.panes[self.focused].queue(input);
+                Err(why) => {
+                    let says = job.not_sent(view, &why);
+                    return self.opening_failed(view, &says);
                 }
-                self.project_actions.opening = Some(job);
-                return;
             }
             let place = job.place.take().filter(|_| job.held.is_empty());
             if job.words.is_empty() {
@@ -998,11 +1240,7 @@ impl Viewer {
                     }
                 }
             } else {
-                let mut given = handing::Given::default();
-                for words in &job.words {
-                    given.add(words.given());
-                }
-                self.write_words_for_agent(view, self.focused, job.held, None, given);
+                self.give_words(view, job, self.focused);
             }
             if let Some(place) = place {
                 self.find_place(view, place);
@@ -1011,8 +1249,15 @@ impl Viewer {
         } else if job.expected(focus) || focus == Some(target) {
             self.project_actions.opening = Some(job);
         } else {
-            self.opening_left(view, &job);
+            self.opening_left(view, job);
         }
+    }
+
+    /// What the line at the foot is about, where that is no failure: what is
+    /// being opened, or what waits for the agent of the Terminal in front.
+    fn told_of(&self) -> Option<&Opening> {
+        let waits = || self.waits_here().filter(|_| !self.opening()).map(|at| &self.project_actions.waiting[at]);
+        self.project_actions.opening.as_ref().or_else(waits)
     }
 
     /// What is said of it, and whether something went wrong.
@@ -1024,7 +1269,7 @@ impl Viewer {
         if let Some((says, _)) = self.given.says() {
             return (says, false);
         }
-        let Some(job) = &self.project_actions.opening else {
+        let Some(job) = self.told_of() else {
             let host = self.fleet.connecting_to().unwrap_or_default();
             let there = host == self.connection.name() && !self.connection.stale();
             return (if there { "Reading the projects…".into() } else { format!("Connecting to {host}…") }, false);
@@ -1033,7 +1278,8 @@ impl Viewer {
             return (format!("Answer {} first. What you sent goes in then.", job.label), false);
         }
         let verb = if job.start.is_some() { "Starting" } else { "Opening" };
-        let says = if job.held.is_empty() { format!("{verb} {}…", job.label) } else { format!("What you typed goes to {}", job.label) };
+        let what = if job.for_sleeper() && !job.typed() { "sent" } else { "typed" };
+        let says = if job.held.is_empty() { format!("{verb} {}…", job.label) } else { format!("What you {what} goes to {}", job.label) };
         (says, false)
     }
 
@@ -1041,7 +1287,7 @@ impl Viewer {
     /// where an agent asks at the foot, whose answers it would hide.
     fn opening_area(&self, says: &str) -> (Rect, Vec<String>) {
         let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32, HIGH);
-        let low = self.project_actions.opening.as_ref().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
+        let low = self.told_of().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
         let y = if low { self.main_workspace().y + (self.glyphs.scale * 16.).round() as i32 } else { area.y };
         (Rect { y, ..area }, lines)
     }
@@ -1050,10 +1296,10 @@ impl Viewer {
         if let Some(text) = self.connection.identity_notice() {
             rows.push_str(&format!("keeper unverified {text}\nkeeper-card {}\n", self.identity_area(&text).0));
         }
-        if !self.opening() {
+        if !self.opening_told() {
             return;
         }
-        let state = match &self.project_actions.opening {
+        let state = match self.told_of() {
             _ if self.project_actions.failure.is_some() => "failed",
             _ if let Some((_, held)) = self.given.says() => if held { "holding" } else { "waiting" },
             Some(job) if job.asks() => "asks",
@@ -1090,8 +1336,8 @@ impl Viewer {
 
     pub(in super::super) fn draw_opening(&self, marks: &mut Vec<Mark<'_>>) {
         // A Terminal opens in less time than it takes to read this.
-        let slow = self.given.slow(SHOW_AFTER) && self.project_actions.opening.as_ref().is_none_or(|job| !job.held.is_empty() || job.since.elapsed() >= SHOW_AFTER);
-        if !self.opening() || !slow && self.project_actions.failure.is_none() {
+        let slow = self.given.slow(SHOW_AFTER) && self.told_of().is_none_or(|job| !job.held.is_empty() || job.since.elapsed() >= SHOW_AFTER);
+        if !self.opening_told() || !slow && self.project_actions.failure.is_none() {
             return;
         }
         let chrome = self.theme.chrome;
@@ -1102,7 +1348,7 @@ impl Viewer {
         let area = Rect { height: p.px(HIGH), ..area };
         let (icon, ink) = if wrong {
             (Icon::Problem, chrome.status[4])
-        } else if self.project_actions.opening.as_ref().is_some_and(Opening::asks) {
+        } else if self.told_of().is_some_and(Opening::asks) {
             (Icon::Question, chrome.status[2])
         } else {
             (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent())

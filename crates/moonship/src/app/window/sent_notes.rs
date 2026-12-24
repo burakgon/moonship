@@ -56,7 +56,7 @@ impl Viewer {
         let sent = self.sent_notes.as_ref().filter(|s| !s.over())?;
         // The card of a Terminal opening is in the same place: its time
         // begins once it is in sight.
-        if self.opening() {
+        if self.opening_told() {
             return None;
         }
         if sent.since.get().is_none() {

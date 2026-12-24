@@ -134,8 +134,8 @@ impl Viewer {
         self.opening_for_running_agent();
         // One that sleeps in its Terminal wakes for them; in a chat they
         // wait in its field, and it wakes once they are sent.
-        if !chat && self.bar.as_ref().is_some_and(|bar| bar.sleeps(id)) {
-            self.opening_wakes(view);
+        if !chat && self.is_to_wake(id) {
+            self.opening_wakes(view, id);
             self.wake_here(view, id);
         }
         self.hold_words(view, words);

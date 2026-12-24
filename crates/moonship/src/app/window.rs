@@ -2464,6 +2464,10 @@ impl Viewer {
                 if key.kind == Some(KeyKind::Modifiers) && !self.marked.0.is_empty() {
                     return;
                 }
+                // Escape takes back what waits for the agent here.
+                if key.code == ESCAPE && key.kind == Some(KeyKind::Down) && !key.composing && self.take_back_here(view) {
+                    return;
+                }
                 if self.sleeping_key(view, &key) {
                     return;
                 }

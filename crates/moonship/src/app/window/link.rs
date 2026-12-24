@@ -98,7 +98,7 @@ impl Viewer {
     fn link_word(&self) -> Option<Word> {
         // The card of the computers says it too, and is enough. So is a chat
         // that says it.
-        if self.opening() || self.computers.is_some() || self.chats_in_sight() && self.talks.said_away() {
+        if self.opening_told() || self.computers.is_some() || self.chats_in_sight() && self.talks.said_away() {
             return None;
         }
         let (says, label) = self.lost_word()?;

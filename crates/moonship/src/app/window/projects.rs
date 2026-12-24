@@ -10,6 +10,9 @@ pub(super) struct ProjectActions {
     pub(super) startup: Option<Connection>,
     pub(super) pressed_launch: Option<Opening>,
     opening: Option<Opening>,
+    /// What was sent to agents that slept and goes on by itself, while the
+    /// person does something else: into its field, once each has that.
+    waiting: Vec<Opening>,
     failure: Option<String>,
 }
 
