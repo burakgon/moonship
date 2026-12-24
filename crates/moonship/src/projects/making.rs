@@ -361,10 +361,26 @@ pub(super) fn find(core: &mut std::os::unix::net::UnixStream, root: &str, store:
     })
 }
 
+/// Whether the repository at `to` is a copy of the one that stood at `from`,
+/// and not that one moved: Git's own folder in it is another then. Its origin
+/// may have another name since, as one has that was renamed there too. Of one
+/// that was never noted nobody can say it.
+pub(super) fn is_copy(known: &super::settings::Identity, from: &Path, to: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if known.inode == 0 {
+        return false;
+    }
+    let Ok(here) = to.join(".git").symlink_metadata() else { return true };
+    // A disk can have another number once the computer has started again: that
+    // of the place it stood in is the one to go by.
+    let disk = || from.ancestors().find_map(|up| up.metadata().ok()).map(|meta| meta.dev());
+    here.ino() != known.inode || here.dev() != known.device && Some(here.dev()) != disk()
+}
+
 /// How the repository at `to` differs from the one the project had, as a
 /// person reads it before joining its workspaces to it; none where nothing
 /// says it is another.
-pub(super) fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
+fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
     if known.first.is_empty() {
         return Some("Moonship never noted this project’s first commit, so it cannot tell whether that folder holds the same repository.".into());
     }
@@ -500,6 +516,10 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     // It keeps its place in the list and its group, which go with the last
     // of its rows.
     let _ = super::exchange(core, false, &["moved", root, to]);
+    // Those in it are where they were in it, and are noted there.
+    for way in super::repositories::inside(to) {
+        note(&to_path.join(way).to_string_lossy());
+    }
     for id in ids {
         let _ = super::exchange(core, false, &["forget", &id]);
     }
@@ -509,4 +529,30 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
         note = [note, format!("Its settings stayed behind: {why}")].join(" ").trim().to_owned();
     }
     Ok(format!(r#"{{"version":1,"root":{},"workspace":{},"joined":{},"note":{}}}"#, quoted(to), quoted(&workspace), linked.values().map(Vec::len).sum::<usize>(), quoted(&note)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::settings::Identity;
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn a_copy_is_told_from_the_repository_that_moved_by_gits_own_folder() {
+        let dir = std::env::temp_dir().join(format!("moonship-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let [old, moved, copy] = ["old", "moved", "copy"].map(|name| dir.join(name));
+        [&moved, &copy].iter().for_each(|folder| fs::create_dir_all(folder.join(".git")).unwrap());
+        let its = moved.join(".git").symlink_metadata().unwrap();
+        let of = |device: u64, inode: u64| {
+            let known = Identity { first: "9f3c".into(), remote: "git@example.com:o/old".into(), device, inode, ..Identity::default() };
+            [&moved, &copy, &old].map(|to| is_copy(&known, &old, to))
+        };
+        assert_eq!(of(its.dev(), its.ino()), [false, true, true]);
+        // The disk had another number before the computer started again.
+        assert_eq!(of(its.dev() + 1, its.ino()), [false, true, true]);
+        // One that was never noted.
+        assert_eq!(of(0, 0), [false; 3]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

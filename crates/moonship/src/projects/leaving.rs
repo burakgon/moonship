@@ -66,7 +66,7 @@ impl Plan {
 
 /// The rows of a project, its own folder's first, each with how many
 /// Terminals are open in it.
-fn rows_of(core: &mut UnixStream, root: &str) -> Result<Vec<(String, usize)>, String> {
+pub(super) fn rows_of(core: &mut UnixStream, root: &str) -> Result<Vec<(String, usize)>, String> {
     let listing = super::exchange(core, false, &["list"])?;
     let value = crate::json::parse(&listing).ok_or(super::UPDATE)?;
     let Some(Value { kind: Kind::Array(items), .. }) = value.get("workspaces") else { return Err(super::UPDATE.into()) };

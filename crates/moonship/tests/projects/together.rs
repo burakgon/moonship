@@ -1265,3 +1265,69 @@ fn a_copy_added_while_the_original_is_away_takes_no_workspace_from_it() {
     let list = two.host.ok(&["projects", "repositories", text(&two.web)]);
     assert_eq!(head(&at), mine, "{said:?}\n{list}\n{}", fs::read_to_string(at.join(".git")).unwrap());
 }
+
+/// A repository got another name where it is kept, and so did its folder: the
+/// way a person renames one. Git's own folder in it is the one it was.
+#[test]
+fn one_renamed_together_with_its_origin_is_the_one_it_was() {
+    let two = Two::new();
+    let hub = two.host.0.join("hub");
+    fs::create_dir(&hub).unwrap();
+    git(&two.server, &["clone", "--quiet", "--bare", ".", text(&hub.join("server.git"))]);
+    git(&two.server, &["remote", "add", "origin", text(&hub.join("server.git"))]);
+    two.create("Fix login", &[]);
+    let (at, work) = (two.place("fix-login").join("server"), two.work("fix-login"));
+    let api = two.server.with_file_name("api");
+    fs::rename(hub.join("server.git"), hub.join("api.git")).unwrap();
+    fs::rename(&two.server, &api).unwrap();
+    git(&api, &["remote", "set-url", "origin", text(&hub.join("api.git"))]);
+    let answer = two.host.ok(&["projects", "repositories", text(&two.web), "add", text(&api)]);
+    let seen = two.host.run(&["projects", "delete", &work]);
+    assert!(field(&answer, "added") == two.other && seen.status.success(), "{answer}\n{seen:?}\n{}", fs::read_to_string(at.join(".git")).unwrap());
+}
+
+/// server is a project of its own as well, in the list by a workspace alone,
+/// and its folder moved. That workspace goes with it too, and not only what
+/// web has of it.
+#[test]
+fn a_project_in_the_list_by_a_workspace_alone_is_joined_with_all_it_has() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let own = add(&two.host, &two.server);
+    two.host.ok(&["projects", "create", &own, "Its own"]);
+    two.host.ok(&["projects", "about", text(&two.server)]);
+    two.host.ok(&["projects", "forget", &own]);
+    let list = two.host.ok(&["projects", "list"]);
+    let its = list.split(r#"{"id":""#).find(|row| row.contains(r#""name":"Its own""#)).unwrap_or_else(|| panic!("{list}"));
+    let (its, api) = (PathBuf::from(field(its, "folder")), two.server.with_file_name("api"));
+    fs::rename(&two.server, &api).unwrap();
+    two.host.ok(&["projects", "repositories", text(&two.web), "add", text(&api)]);
+    let said = two.host.run(&["projects", "relocate", text(&two.server), text(&api)]);
+    let links = [&its, &two.place("fix-login").join("server")].map(|at| fs::read_to_string(at.join(".git")).unwrap());
+    assert!(links.iter().all(|link| link.contains(text(&api))), "{said:?}\n{links:?}");
+    let all = two.host.ok(&["projects", "repositories", text(&two.web)]);
+    assert_eq!(ways(&all), [".", "../api"], "{all}");
+}
+
+/// The folder without Git that it was found in had moved before.
+#[test]
+fn one_that_moved_out_of_a_folder_that_had_moved_is_the_one_it_was() {
+    let host = Host::new();
+    for name in ["api", "web"] {
+        filled(&host, &format!("acme/{name}"), "main");
+    }
+    let (acme, company) = (host.0.join("acme"), host.0.join("company"));
+    let id = add(&host, &acme);
+    host.ok(&["projects", "create", &id, "Fix login"]);
+    let list = host.ok(&["projects", "list"]);
+    let place = fs::read_dir(host.0.join("Moonship Workspaces")).unwrap().flatten().next().unwrap().path().join("fix-login");
+    let work = id_of(&list, &place);
+    fs::rename(&acme, &company).unwrap();
+    let joined = host.ok(&["projects", "relocate", text(&acme), text(&company)]);
+    assert!(joined.contains(r#""joined":2"#), "{joined}");
+    let out = host.0.join("api-server");
+    fs::rename(company.join("api"), &out).unwrap();
+    let answer = host.ok(&["projects", "repositories", text(&company), "add", text(&out)]);
+    let seen = host.run(&["projects", "delete", &work]);
+    assert!(seen.status.success(), "{answer}\n{seen:?}\n{}", fs::read_to_string(place.join("api/.git")).unwrap());
+}

@@ -6,7 +6,7 @@
 //! Core follows them by.
 use super::super::checkout::{self, describe, linked, same_repository, submodule_of, worktrees};
 use super::super::tools::{expand, git_said};
-use super::super::{Route, UNKNOWN, asked, catalog, exchange, making, saved_folder, saved_place, settings, setup_root, valid_id};
+use super::super::{Route, UNKNOWN, asked, catalog, exchange, leaving, making, saved_folder, saved_place, settings, setup_root, valid_id};
 use super::{FOUND, KeptRow, Of, TAKEN_OUT, named, now, path_ok};
 use crate::json::quoted;
 use crate::review::workspaces::home;
@@ -231,12 +231,13 @@ fn saved(root: &str) -> Result<(), String> {
 /// for it where nothing is. They are joined to it again, and what is kept of
 /// it goes on here. A copy keeps them too, but not what was committed in them
 /// since it was made, and the original may only be away: such a one is
-/// another repository. A project's own is moved on its page, with its row.
+/// another repository. One that is a project in the list too, if only by a
+/// workspace, is moved on that one's page, with all its rows.
 fn joined_again(core: &mut UnixStream, folder: &str) -> bool {
     let (kept, its) = (now(), worktrees(folder));
     let parts = || kept.works.iter().flat_map(|work| &work.parts).filter(|part| its.contains(&part.folder));
     let Some(from) = parts().map(|part| part.source.as_str()).find(|from| *from != folder && !Path::new(from).exists()) else { return false };
-    if catalog::rows_now().iter().any(|(_, row)| row == from) || making::difference(&settings::identity_of(&settings::load(), from), Path::new(folder)).is_some() {
+    if leaving::rows_of(core, from).map_or(true, |rows| !rows.is_empty()) || making::is_copy(&settings::identity_of(&settings::load(), from), Path::new(from), Path::new(folder)) {
         return false;
     }
     let mut repair = vec!["worktree", "repair", "--"];
