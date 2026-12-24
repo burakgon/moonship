@@ -772,6 +772,93 @@ fn a_narrower_run_makes_up_for_none_that_failed_whichever_option_widened_that() 
 }
 
 #[test]
+fn a_later_run_makes_up_for_one_that_failed_by_what_it_ran_however_that_is_spelled() {
+    let again = |first: &str, then: &str, bad: &str, well: &str| Turn::new().ran(first, 101, bad).edit().ran(then, 0, well);
+    let py = |first: &str, then: &str| again(first, then, "1 failed, 41 passed in 0.1s", "42 passed in 0.1s");
+    let go = |first: &str, then: &str| again(first, then, "FAIL", "ok  \ta\t0.1s");
+    let cargo = |first: &str, then: &str| again(first, then, &fails(3, 1), &passes(5));
+    let builds = |first: &str, then: &str| again(first, then, "error: could not compile `orbit`", &passes(5));
+    hold(vec![
+        (py("pytest -q", "pytest -q -n auto"), "passed tests 42"),
+        (py("pytest", "PYTHONPATH=. pytest --cov=src --durations 5 -p no:cacheprovider"), "passed tests 42"),
+        (py("pytest --cov=src", "pytest --cov=src --cov-report term"), "passed tests 42"),
+        (py("pytest tests/a.py", "pytest tests/a.py tests/b.py"), "passed tests 42"),
+        (py("pytest tests/a.py::test_x[1]", "pytest tests/a.py::test_x"), "passed tests 42"),
+        (go("go test ./...", "go test -count=1 -timeout 60s ./..."), "passed tests"),
+        (go("go test ./a", "go test ./a ./b"), "passed tests"),
+        (cargo("cargo test -p a", "cargo test -p a --package b"), "passed tests 5"),
+        (cargo("cargo test --lib", "cargo test --lib --bins"), "passed tests 5"),
+        (cargo("cargo test --bin orbit", "cargo test --bins"), "passed tests 5"),
+        (cargo("cargo nextest run", "cargo test"), "passed tests 5"),
+        (again("mvn test", "mvn clean test", "[INFO] BUILD FAILURE", "[INFO] BUILD SUCCESS"), "passed tests"),
+        (again("make lint test", "make -j4 lint test", "make: *** [Makefile:4: test] Error 1", ""), "passed tests"),
+        // Cargo compiles what it tests, whichever of them it runs.
+        (builds("cargo check", "cargo test"), "passed tests 5"),
+        (builds("cargo build", "cargo test retry"), "passed tests 5"),
+        (builds("cargo check -p a", "cargo clippy -p a"), "passed lint"),
+        (builds("cargo check --all-targets", "cargo test"), "stale types failed"),
+        (builds("cargo build --release", "cargo test"), "stale build failed"),
+        (builds("cargo clippy", "cargo test"), "stale lint failed"),
+        (builds("cargo check", "cargo test -p a"), "stale types failed"),
+        (again("dotnet test --no-build", "dotnet test", "Failed!  - Failed:     1, Passed:     3, Skipped:     0, Total:     4, Duration: 3 ms - a.dll (net9.0)", ""), "passed tests"),
+        // It ran less than that one did, or another thing.
+        (again("dotnet test", "dotnet test --no-build", "a.cs(3,7): error CS1002: ; expected", ""), "stale tests failed"),
+        (py("pytest --cov=src --cov-fail-under=90", "pytest"), "stale tests failed"),
+        (go("go test -count=100 ./...", "go test ./..."), "stale tests failed"),
+        (cargo("cargo +1.75 test", "cargo test"), "stale tests failed"),
+        (cargo("cargo test --lib --bins", "cargo test --lib"), "stale tests failed"),
+        (cargo("cargo test --lib --test retry", "cargo test --test retry"), "stale tests failed"),
+        (cargo("cargo test", "cargo nextest run"), "stale tests failed"),
+        (cargo("cargo test", "cargo test --tests"), "stale tests failed"),
+        (py("pytest tests/a.py tests/b.py", "pytest tests/a.py"), "stale tests failed"),
+        (again("./test.sh e2e", "./test.sh", "", ""), "stale tests failed"),
+        (again("./test.sh e2e", "./test.sh e2e", "", ""), "passed tests"),
+        (again("make lint test", "make lint test FAST=1", "make: *** [Makefile:4: test] Error 1", ""), "unknown tests"),
+        (again("./gradlew :a:test :b:test", "./gradlew :a:test :b:test --tests RetryTest", "> Task :a:test FAILED\n\nBUILD FAILED in 3s\n", "BUILD SUCCESSFUL in 3s\n"), "stale tests failed"),
+    ]);
+    // One of which nobody knows how it went makes up for none that failed.
+    let then = |line: &str| Turn::new().ran("cargo test", 101, &fails(3, 1)).ran(line, 0, "thread 'a' panicked at src/a.rs:1:1:\n");
+    assert_eq!(then("cargo test 2>&1 | grep -A5 panicked").line(), "failed tests 1/3");
+    assert_eq!(then("cargo test 2>&1 | grep -A5 panicked").runs(), ["cargo test: failed", "cargo test 2>&1 | grep -A5 panicked: unknown"]);
+}
+
+#[test]
+fn numbers_are_added_up_only_where_no_test_can_be_counted_twice() {
+    let two = |first: &str, one: &str, second: &str, other: &str| Turn::new().ran(first, 0, one).ran(second, 0, other);
+    let cargo = |first: &str, second: &str| two(first, &passes(4), second, &passes(3));
+    let py = |first: &str, second: &str| two(first, "4 passed in 0.1s", second, "3 passed in 0.1s");
+    let web = "\n> web@1.0.0 test\n> vitest run\n\n Test Files  2 passed (2)\n      Tests  5 passed (5)\n";
+    let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s\n";
+    hold(vec![
+        (two("cargo test", &passes(4), "pytest", "3 passed in 0.1s"), "passed tests 7"),
+        (cargo("cargo test -p a", "cargo test -p b"), "passed tests 7"),
+        (cargo("cargo test --lib", "cargo test --test retry"), "passed tests 7"),
+        (py("pytest tests/a.py", "pytest tests/b.py"), "passed tests 7"),
+        (two("cd web && npm test", web, "cd api && npm test", web), "passed tests 10"),
+        // They may have run the same ones.
+        (two("npx vitest run", web, "npm test", web), "passed tests"),
+        (cargo("cargo test retry", "cargo test once"), "passed tests"),
+        (cargo("cargo test --test retry", "cargo test --tests once"), "passed tests"),
+        (py("pytest -k retry", "pytest -k once"), "passed tests"),
+        (py("python3 -m unittest tests.test_a", "pytest tests/test_a.py"), "passed tests"),
+        (two("python3 -m unittest tests", "Ran 4 tests in 0.1s\n\nOK", "python3 -m unittest tests.test_a.TestA", "Ran 3 tests in 0.1s\n\nOK"), "passed tests"),
+        (two("rspec spec/a_spec.rb:12", "4 examples, 0 failures", "rspec spec/a_spec.rb:30", "1 example, 0 failures"), "passed tests"),
+        (two("rspec spec/a_spec.rb:12", "4 examples, 0 failures", "rspec spec/b_spec.rb:30", "1 example, 0 failures"), "passed tests 5"),
+        // One runs them all, the other some of these again.
+        (cargo("cargo test retry", "cargo test"), "passed tests 3"),
+        // Where one ran none, others did.
+        (two("cargo test retry_onc", none, "cargo test retry_once", &passes(5)), "passed tests 5"),
+        (two("cargo test retry_onc", none, "cargo test 2>&1 | grep panicked", ""), "unknown tests"),
+        (two("cargo test retry_onc", none, "cargo test once", none), "none tests"),
+    ]);
+    // What its agent left out may stand in the middle of a line.
+    for mark in ["…21371 chars truncated…", "[... omitted 120 of 400 lines ...]", "... [omitted 12 lines] ..."] {
+        let out = format!("running 500 tests\ntest engine::a ... ok\ntest engine::b ..{mark} ok\n\n{}{}", passes(180), passes(5));
+        assert_eq!(Turn::new().ran("cargo test", 0, &out).line(), "passed tests", "{mark}");
+    }
+}
+
+#[test]
 fn what_stands_after_the_tests_in_their_own_line_may_have_changed_files() {
     // One step that took 0.8 of its second, and the newest change at `latest`.
     let line = |what: &str, latest: f64, out: &str| Turn::new().step("run", what, &format!(r#""exit":0,"ms":800,"out":{}"#, J::from(out).text())).looked(2, latest);

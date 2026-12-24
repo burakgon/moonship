@@ -160,7 +160,19 @@ fn time(text: &str) -> bool {
 
 /// What the agent, or the tool, left out of what it shows says so itself.
 fn cut_inside(lines: &[String]) -> bool {
-    lines.iter().any(|line| line.starts_with("<persisted-output>") || line.starts_with("Output too large (") || line.starts_with(['.', '…', '[', '<', '-']) && line.contains("truncated"))
+    lines.iter().any(|line| line.starts_with("<persisted-output>") || line.starts_with("Output too large (") || line.starts_with(['.', '…', '[', '<', '-']) && line.contains("truncated") || marks_a_cut(line))
+}
+
+/// Whether what an agent puts where it left something out stands in a line,
+/// wherever that is: `…21371 chars truncated…`, `[omitted 120 of 400 lines]`.
+fn marks_a_cut(line: &str) -> bool {
+    if !line.contains("truncated") && !line.contains("omitted") {
+        return false;
+    }
+    let words: Vec<&str> = line.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    let gone = |word: &str| matches!(word, "truncated" | "omitted");
+    let many = |words: &[&str]| words.len() > 1 && words[0].bytes().all(|b| b.is_ascii_digit()) && matches!(words[1], "chars" | "characters" | "tokens" | "lines" | "bytes");
+    (0..words.len()).filter(|at| gone(words[*at])).any(|at| at > 1 && many(&words[at - 2..]) || many(&words[at + 1..]) || words.get(at + 2) == Some(&"of") && many(&words[at + 3..]))
 }
 
 /// What is in sight of a text its agent may have cut: Pi keeps the end.
@@ -857,7 +869,8 @@ fn gradle(lines: &[String], tool: Tool, words: &[String], whole: bool) -> Said {
         return if its || tool == Tool::Gradle { only(Own::Failed) } else { Said::default() };
     }
     // By a script it may have been asked for anything.
-    let asks = words.is_empty() || words.iter().skip(1).map(|w| w.rsplit(':').next().unwrap_or(w)).any(|w| tests(w) || w == "check");
+    let own = if tool == Tool::GradleTask { 1 } else { words.len() };
+    let asks = words.is_empty() || words.iter().skip(1).take(own).map(|w| w.rsplit(':').next().unwrap_or(w)).any(|w| tests(w) || w == "check");
     if asks && lines.iter().any(|line| line.starts_with("There were failing tests.")) {
         return only(Own::Failed);
     }

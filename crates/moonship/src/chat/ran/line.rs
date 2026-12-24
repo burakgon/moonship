@@ -498,10 +498,10 @@ pub fn name_of(word: &str) -> &str {
     }
 }
 
-/// Settings of the terminal or the printing alone: they are no part of what
-/// was run.
+/// Settings that say how a command prints, how fast it goes, where it builds or
+/// finds its code: they are no part of what was run.
 fn about_printing(set: &str) -> bool {
-    matches!(set.split('=').next(), Some("RUST_BACKTRACE" | "RUST_LOG" | "FORCE_COLOR" | "NO_COLOR" | "CLICOLOR" | "CLICOLOR_FORCE" | "CARGO_TERM_COLOR" | "CARGO_TERM_PROGRESS_WHEN" | "PYTHONUNBUFFERED" | "TERM" | "COLUMNS" | "LINES" | "PAGER" | "GIT_PAGER"))
+    matches!(set.split('=').next(), Some("CARGO_TARGET_DIR" | "CARGO_INCREMENTAL" | "CARGO_BUILD_JOBS" | "RUST_TEST_THREADS" | "PYTHONPATH" | "PYTHONDONTWRITEBYTECODE" | "TMPDIR" | "RUST_BACKTRACE" | "RUST_LOG" | "FORCE_COLOR" | "NO_COLOR" | "CLICOLOR" | "CLICOLOR_FORCE" | "CARGO_TERM_COLOR" | "CARGO_TERM_PROGRESS_WHEN" | "PYTHONUNBUFFERED" | "TERM" | "COLUMNS" | "LINES" | "PAGER" | "GIT_PAGER"))
 }
 
 /// Takes the first of `words` away, then its options, of which `valued` take
@@ -681,6 +681,8 @@ fn interprets(name: &str) -> bool {
 #[derive(Debug, Default)]
 struct Is {
     checks: Vec<(Kind, Tool, Option<String>)>,
+    /// What several of them are given together: options, with their words.
+    given: Vec<String>,
     writes: Option<String>,
     away: bool,
     unknown: bool,
@@ -1057,9 +1059,10 @@ fn script(words: &[String], folder: &str) -> Is {
 
 /// `make` and `just`: each target that is named.
 fn targets(program: &str, rest: &[&str]) -> Is {
-    let mut names = Vec::new();
+    let (mut names, mut given) = (Vec::new(), Vec::new());
     let mut n = 0;
     while let Some(word) = rest.get(n) {
+        let at = n;
         n += 1;
         match *word {
             "-n" | "--dry-run" | "--just-print" | "--help" | "--version" | "--list" | "-l" | "--summary" => return known(),
@@ -1072,8 +1075,10 @@ fn targets(program: &str, rest: &[&str]) -> Is {
                 if program == "just" {
                     break;
                 }
+                continue;
             }
         }
+        given.extend(rest[at..n.min(rest.len())].iter().map(|w| (*w).to_owned()));
     }
     let mut all = Is::default();
     let several = names.len() > 1;
@@ -1084,7 +1089,7 @@ fn targets(program: &str, rest: &[&str]) -> Is {
         all.writes = all.writes.or(is.writes);
         all.checks.extend(is.checks.into_iter().map(|(kind, tool, _)| (kind, tool, several.then(|| format!("{program} {name}")))));
     }
-    if names.is_empty() { unknown() } else { Is { prints: true, ..all } }
+    if names.is_empty() { unknown() } else { Is { prints: true, given, ..all } }
 }
 
 /// The scripts of a `package.json`, by whichever program runs them.
@@ -1257,9 +1262,10 @@ fn gradle(program: &str, rest: &[&str]) -> Is {
     if rest.iter().any(|w| matches!(*w, "-m" | "--dry-run" | "--version" | "-v" | "--help" | "-h" | "--stop" | "--status")) {
         return known();
     }
-    let (mut tasks, mut skipped) = (Vec::new(), Vec::new());
+    let (mut tasks, mut skipped, mut given) = (Vec::new(), Vec::new(), Vec::new());
     let mut n = 0;
     while let Some(word) = rest.get(n) {
+        let at = n;
         n += 1;
         match *word {
             "-x" | "--exclude-task" => {
@@ -1268,10 +1274,14 @@ fn gradle(program: &str, rest: &[&str]) -> Is {
             }
             "--tests" | "-p" | "--project-dir" | "-b" | "--build-file" | "-c" | "-g" | "-I" | "--init-script" | "--console" | "--max-workers" => n += 1,
             word if word.starts_with('-') => {}
-            word => tasks.push(word),
+            word => {
+                tasks.push(word);
+                continue;
+            }
         }
+        given.extend(rest[at..n.min(rest.len())].iter().map(|w| (*w).to_owned()));
     }
-    let mut all = Is::default();
+    let mut all = Is { given, ..Is::default() };
     let last = |task: &str| task.rsplit(':').next().unwrap_or(task).to_owned();
     let tests = |name: &str| name == "test" || name.ends_with("Test") || name.ends_with("Tests");
     let untested = skipped.iter().any(|task| tests(&last(task)));
@@ -1855,7 +1865,7 @@ impl Walk<'_> {
                 .map(|(kind, tool, task)| {
                     let mut part = part(Some((*kind, *tool)), there(task.clone().unwrap_or_else(|| text.clone()), &self.here, self.folder));
                     if let Some(task) = task {
-                        part.words = task.split(' ').map(str::to_owned).collect();
+                        part.words = task.split(' ').map(str::to_owned).chain(is.given.iter().cloned()).collect();
                     }
                     part
                 })

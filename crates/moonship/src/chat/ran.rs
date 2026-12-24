@@ -197,6 +197,9 @@ struct Write {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Scope {
     name: Vec<String>,
+    /// Its program and that one's own word for what it does: `cargo test`.
+    short: String,
+    tool: Tool,
     here: String,
     /// All of the project, whatever the folder: `--workspace`, `./...`.
     wide: bool,
@@ -206,18 +209,34 @@ struct Scope {
     picks: BTreeMap<String, BTreeSet<String>>,
     /// What it left out, with the option that names it.
     without: BTreeSet<String>,
+    /// How much of the code its tests reach is measured beside them, and may be
+    /// what fails: `--cov`.
+    measured: bool,
 }
 
-/// Options that change what is printed, or how fast it goes, and no more;
-/// and those of them that take a word along.
-const PRINTS: [&str; 46] = [
+/// Options that change what is printed, how fast it goes or where it builds,
+/// and no more; and those of them that take a word along.
+const PRINTS: [&str; 70] = [
     "-v", "-vv", "-vvv", "-q", "-qq", "-s", "-ra", "-rA", "-rs", "--verbose", "--quiet", "--silent", "--nocapture", "--no-capture", "--show-output", "--no-color", "--no-header", "--no-summary", "--info", "--stacktrace", "--no-progress", "--ci", "--run", "--watch=false", "--watchAll=false", "--no-watch",
     "--no-fail-fast", "--fail-fast", "-x", "--exitfirst", "--bail", "--locked", "--offline", "--frozen", "--runInBand", "--pretty", "--no-daemon", "--parallel", "--continue", "--timings", "-quiet", "-json", "--json", "--coverage=false", "--", "run",
+    "--no-cov", "--no-coverage", "-count=1", "-u", "--update", "--updateSnapshot", "--update-snapshots", "--forceExit", "--detectOpenHandles", "--passWithNoTests", "--nologo", "--no-restore", "--no-parallel", "--rerun-tasks", "--rerun", "--no-build-cache", "-ntp",
+    "--no-transfer-progress", "-B", "--batch-mode", "--failfast", "--keepdb", "--noinput", "--no-input",
 ];
-const PRINTS_WITH: [&str; 13] = ["--color", "--colour", "--reporter", "--format", "--message-format", "--tb", "--console", "--test-threads", "-j", "--jobs", "--maxfail", "--max-workers", "--workers"];
+const PRINTS_WITH: [&str; 26] = [
+    "--color", "--colour", "--reporter", "--format", "--message-format", "--tb", "--console", "--test-threads", "-j", "--jobs", "--maxfail", "--max-workers", "--workers", "--durations", "--numprocesses", "--dist", "--junitxml", "--timeout", "--testTimeout", "-timeout", "-parallel",
+    "-derivedDataPath", "-resultBundlePath", "--logger", "--verbosity", "--target-dir",
+];
 /// Options that hold a run to a part of what it would run without them.
-const PICKS_WITH: [&str; 19] = ["-p", "--package", "--bin", "--test", "-k", "-m", "-t", "--testNamePattern", "--testPathPattern", "--testPathPatterns", "--grep", "-g", "--filter", "--tests", "-run", "--project", "--selectProjects", "-only-testing", "--shard"];
-const PICKS: [&str; 11] = ["--lib", "--bins", "--doc", "--exact", "--lf", "--last-failed", "--stepwise", "--sw", "-short", "--onlyChanged", "--changed"];
+const PICKS_WITH: [&str; 17] = ["-p", "--package", "-k", "-m", "-t", "--testNamePattern", "--testPathPattern", "--testPathPatterns", "--grep", "-g", "--filter", "--tests", "-run", "--project", "--selectProjects", "-only-testing", "--shard"];
+const PICKS: [&str; 8] = ["--exact", "--lf", "--last-failed", "--stepwise", "--sw", "-short", "--onlyChanged", "--changed"];
+/// What cargo builds and tests of a package, each named by an option of its
+/// own: together they are what it was held to.
+const TARGETS: &str = "targets";
+/// Options that measure how much of the code the tests reach.
+const MEASURES: [&str; 3] = ["--cov", "--cov-branch", "--coverage"];
+const MEASURES_WITH: [&str; 2] = ["--cov-report", "--cov-fail-under"];
+/// Options that run what was built before: what fails to compile is not told.
+const BUILT: [&str; 2] = ["--no-build", "--skip-build"];
 /// Options that leave out of a run what their word names.
 const WITHOUT: [&str; 5] = ["--exclude", "--skip", "--deselect", "--ignore", "-skip-testing"];
 /// What cargo takes along only where it is asked for: by an option alone, or
@@ -225,10 +244,20 @@ const WITHOUT: [&str; 5] = ["--exclude", "--skip", "--deselect", "--ignore", "-s
 const BESIDE: [&str; 3] = ["--examples", "--benches", "--tests"];
 const BESIDE_WITH: [&str; 3] = ["--example", "--bench", "--test"];
 /// Options with a word of their own that make it another run.
-const OTHER_WITH: [&str; 18] = ["--features", "-F", "--target", "--profile", "--manifest-path", "--config", "-c", "-scheme", "-destination", "-workspace", "-project", "-configuration", "-sdk", "-derivedDataPath", "-testPlan", "-resultBundlePath", "--package-path", "--rootdir"];
+const OTHER_WITH: [&str; 16] = ["--features", "-F", "--target", "--profile", "--manifest-path", "--config", "-c", "-scheme", "-destination", "-workspace", "-project", "-configuration", "-sdk", "-testPlan", "--package-path", "--rootdir"];
+/// What each does on its way that another is there for: cargo compiles what
+/// it tests.
+const ON_THE_WAY: [(&str, &[&str]); 5] = [
+    ("cargo test", &["cargo check", "cargo build", "cargo nextest"]),
+    ("cargo nextest", &["cargo check", "cargo build"]),
+    ("cargo build", &["cargo check"]),
+    ("cargo clippy", &["cargo check"]),
+    ("swift test", &["swift build"]),
+];
 
 impl Scope {
     fn new(part: &Part, kind: Kind, tool: Tool) -> Scope {
+        let tool = if tool == Tool::GradleTask { Tool::Gradle } else { tool };
         let mut words = part.words.iter().map(String::as_str).collect::<Vec<_>>();
         let first = words.first().map(|w| w.rsplit('/').next().unwrap_or(w)).unwrap_or_default();
         // Of these the second word says what they do.
@@ -251,7 +280,10 @@ impl Scope {
         // an option holds them to a part.
         let narrows = kind == Kind::Tests || tool.compiles();
         let beside = first == "cargo" && tool.compiles();
-        let mut scope = Scope { name, here: part.here.clone(), wide: false, other: part.set.iter().map(|set| format!("${set}")).collect(), picks: BTreeMap::new(), without: BTreeSet::new() };
+        // What a script of the project's does with a word is its own affair.
+        let script = tool == Tool::Any && !named && !matches!(first, "make" | "gmake" | "just" | "rake" | "cargo");
+        let short = format!("{} {}", name[0], name[name.len() - 1]);
+        let mut scope = Scope { name, short, tool, here: part.here.clone(), wide: false, other: part.set.iter().map(|set| format!("${set}")).collect(), picks: BTreeMap::new(), without: BTreeSet::new(), measured: false };
         let mut n = 0;
         while let Some(word) = words.get(n) {
             n += 1;
@@ -266,9 +298,17 @@ impl Scope {
                     words.get(n - 1).map_or_else(String::new, |w| (*w).to_owned())
                 })
             };
-            if PRINTS.contains(word) {
-            } else if PRINTS_WITH.contains(&flag) {
+            let jobs = word.strip_prefix("-j").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            if PRINTS.contains(word) || jobs || *word == "clean" && matches!(tool, Tool::Maven | Tool::Gradle) {
+            } else if PRINTS_WITH.contains(&flag) || tool == Tool::Pytest && matches!(flag, "-n" | "-p") {
                 with();
+            } else if MEASURES.contains(&flag) || MEASURES_WITH.contains(&flag) {
+                scope.measured = true;
+                if MEASURES_WITH.contains(&flag) {
+                    with();
+                }
+            } else if BUILT.contains(word) {
+                scope.without.insert((*word).to_owned());
             } else if matches!(first, "cargo") && matches!(*word, "--workspace" | "--all") || first == "go" && *word == "./..." || scripts && matches!(*word, "-r" | "--recursive") {
                 scope.wide = true;
             } else if beside && BESIDE.contains(word) && (kind != Kind::Tests || *word != "--tests") {
@@ -279,15 +319,21 @@ impl Scope {
             } else if narrows && !named && WITHOUT.contains(&flag) {
                 let value = with();
                 scope.without.insert(format!("{flag} {}", place(&value)));
-            } else if narrows && (PICKS.contains(word) || first == "cargo" && *word == "--tests") {
+            } else if beside && matches!(*word, "--lib" | "--bins" | "--doc" | "--tests") {
+                scope.picks.entry(TARGETS.to_owned()).or_default().insert((*word).to_owned());
+            } else if beside && matches!(flag, "--bin" | "--test") {
+                let value = with();
+                scope.picks.entry(TARGETS.to_owned()).or_default().insert(format!("{flag} {value}"));
+            } else if narrows && PICKS.contains(word) {
                 scope.picks.entry(flag.to_owned()).or_default();
             } else if narrows && !named && PICKS_WITH.contains(&flag) {
                 let value = with();
+                let flag = if flag == "--package" { "-p" } else { flag };
                 scope.picks.entry(flag.to_owned()).or_default().insert(place(&value));
             } else if OTHER_WITH.contains(&flag) || scripts && matches!(flag, "--filter" | "-w" | "--workspace" | "-C" | "--dir" | "--cwd" | "--prefix") {
                 let value = with();
                 scope.other.insert(format!("{flag} {value}"));
-            } else if word.starts_with('-') {
+            } else if script || word.starts_with(['-', '+']) {
                 scope.other.insert((*word).to_owned());
             } else if line::assigns(word) {
                 // `make test SLOW=1`, as `SLOW=1 make test` sets it.
@@ -309,14 +355,79 @@ impl Scope {
 
     /// Whether this one ran at least all that `other` did.
     fn covers(&self, other: &Scope) -> bool {
-        let within = |all: &BTreeSet<String>, one: &String| all.iter().any(|a| a == one || one.strip_prefix(a.as_str()).is_some_and(|rest| rest.starts_with('/') || rest.starts_with("::")));
-        self.name == other.name
+        let same = self.name == other.name;
+        let does = || ON_THE_WAY.iter().any(|(all, on)| *all == self.short && on.contains(&other.short.as_str()));
+        // Whichever tests it is held to by their names, it compiles all.
+        let compiles = !same && matches!(other.tool, Tool::Cargo | Tool::SwiftBuild);
+        let holds = |by: &String| !(compiles && matches!(by.as_str(), "" | "--exact" | "--filter"));
+        (same || does())
             && self.here == other.here
             && self.other == other.other
             && (self.wide || !other.wide)
-            && self.without.iter().all(|one| within(&other.without, one))
-            && self.picks.iter().all(|(by, own)| other.picks.get(by).is_some_and(|its| its.iter().all(|one| within(own, one)) && own.iter().all(|a| its.iter().any(|one| within(&BTreeSet::from([a.clone()]), one)))))
+            && (self.measured || !other.measured)
+            && self.without.iter().all(|one| other.without.iter().any(|all| takes_in("", all, one)))
+            && self.picks.iter().filter(|(by, _)| holds(by)).all(|(by, own)| other.picks.get(by).is_some_and(|its| its.iter().all(|one| own.iter().any(|all| takes_in(by, all, one)))))
     }
+
+    /// Whether it surely ran none of the tests that `other` ran, so that the
+    /// numbers of both can be added up.
+    fn apart(&self, other: &Scope) -> bool {
+        // Tests written for one of these may run with the others beside it.
+        let whose = |scope: &Scope| match scope.tool {
+            Tool::CargoTest | Tool::Nextest => "Rust",
+            Tool::Pytest | Tool::Unittest => "Python",
+            Tool::Jest | Tool::Vitest | Tool::Mocha | Tool::Bun | Tool::Deno | Tool::Node => "JavaScript",
+            Tool::Playwright => "Playwright",
+            Tool::Phpunit | Tool::Pest => "PHP",
+            Tool::Rspec | Tool::Minitest => "Ruby",
+            Tool::Swift | Tool::Xcode => "Swift",
+            Tool::Gradle | Tool::Maven => "Java",
+            Tool::Go => "Go",
+            Tool::Mix => "Elixir",
+            Tool::Dotnet => ".NET",
+            // Whatever the project has it run.
+            _ => "",
+        };
+        let (own, its) = (whose(self), whose(other));
+        if own != its && !own.is_empty() && !its.is_empty() {
+            return true;
+        }
+        let known = |here: &str| !here.contains(['?', '$', '*']);
+        if own != its || self.wide || other.wide || !known(&self.here) || !known(&other.here) {
+            return false;
+        }
+        if self.here != other.here {
+            // Two folders of which neither is in the other.
+            let packages = |scope: &Scope| !own.is_empty() || matches!(scope.name[0].as_str(), "npm" | "pnpm" | "yarn" | "bun");
+            return !takes_in("", &self.here, &other.here) && !takes_in("", &other.here, &self.here) && packages(self) && packages(other);
+        }
+        if own.is_empty() {
+            return false;
+        }
+        // Files and folders that are named as they stand; some take a word for
+        // a piece of any path.
+        let files: fn(&String) -> bool = match self.tool {
+            Tool::Jest | Tool::Vitest | Tool::Bun | Tool::Playwright => |word: &String| word.contains('/') && word.rsplit('/').next().is_some_and(|name| name.contains('.')),
+            Tool::Pytest | Tool::Unittest | Tool::Go | Tool::Rspec | Tool::Minitest | Tool::Phpunit | Tool::Pest | Tool::Mix | Tool::Deno | Tool::Node | Tool::Mocha => |_: &String| true,
+            _ => |_: &String| false,
+        };
+        ["-p", TARGETS, ""].iter().any(|by| {
+            let Some((own, its)) = self.picks.get(*by).zip(other.picks.get(*by)) else { return false };
+            let plain = |word: &String| !word.is_empty() && !word.contains(['*', '?', '$', '{']) && (!by.is_empty() || files(word));
+            // `tests.test_a` is a part of `tests`, and a line of a file may be
+            // that of a group in which another line stands: `a_spec.rb:12`.
+            let file = |word: &str| word.split([':', '[']).next().unwrap_or_default().to_owned();
+            let line = |word: &str| word.rsplit([':', '[']).next().is_some_and(|line| line.starts_with(|c: char| c.is_ascii_digit()));
+            let holds = |all: &String, one: &String| takes_in(by, all, one) || self.tool == Tool::Unittest && one.starts_with(all.as_str()) || line(all) && file(all) == file(one);
+            own.iter().chain(its).all(plain) && own.iter().all(|one| its.iter().all(|other| !holds(one, other) && !holds(other, one)))
+        })
+    }
+}
+
+/// Whether what a run was held to by an option, `all`, takes `one` in: itself,
+/// a file of that folder, a test of that file or in that line of it.
+fn takes_in(by: &str, all: &str, one: &str) -> bool {
+    all == one || one.strip_prefix(all).is_some_and(|rest| rest.starts_with(['/', ':', '['])) || by == TARGETS && (all == "--bins" && one.starts_with("--bin ") || all == "--tests" && one != "--doc")
 }
 
 /// A path as two of them are compared: without `./` before it, nor `/` or
@@ -777,7 +888,9 @@ impl Seen {
                 continue;
             }
             let after = |other: &&Run| other.at > run.at && other.how != How::Refused;
-            let covered = self.runs.iter().filter(after).any(|later| later.scope.covers(&run.scope));
+            // One that failed counts on where nobody knows how the next went.
+            let known = |later: &&Run| run.how != How::Failed || !matches!(later.how, How::Unknown | How::Unfinished);
+            let covered = self.runs.iter().filter(after).filter(known).any(|later| later.scope.covers(&run.scope));
             let before: Vec<&Run> = self.runs.iter().filter(|other| other.at < run.at && other.how != How::Refused && other.scope == run.scope).collect();
             let times = if run.how == How::Passed && before.iter().any(|other| other.how != How::Passed) { before.len() + 1 } else { 0 };
             // The look after the turn tells of what changed after a run
@@ -808,7 +921,8 @@ impl Seen {
                 });
                 own.or_else(|| later.writes.iter().find(|write| write.sure && beside(write.at.0) && (!write.away || run.abroad)))
             });
-            let then = then.flatten().map(|write| write.name.clone());
+            // What nobody can name has no words of its own.
+            let then = then.flatten().map(|write| if write.name.is_empty() { "…".to_owned() } else { write.name.clone() });
             let run = &mut self.runs[n];
             (run.covered, run.times, run.stale, run.then) = (covered, times, stale, then);
         }
@@ -912,20 +1026,26 @@ fn line_of(runs: &[Run], untested: impl Fn() -> bool) -> Option<Line> {
         let all: Vec<&Run> = then.iter().map(|(_, run)| *run).collect();
         return Some(Line { told: say("then", Some(about(&all))).with("then", run.then.clone().unwrap_or_default()), of: Some(*n) });
     }
-    for (how, word) in [(How::Empty, "none"), (How::Unfinished, "unfinished"), (How::Unknown, "unknown")] {
-        if let Some((n, _)) = tests.iter().find(|(_, run)| run.how == how) {
+    // That one of them ran none says nothing of the others.
+    let ran: Vec<(usize, &Run)> = tests.iter().copied().filter(|(_, run)| run.how != How::Empty).collect();
+    for (how, word) in [(How::Unfinished, "unfinished"), (How::Unknown, "unknown")] {
+        if let Some((n, _)) = ran.iter().find(|(_, run)| run.how == how) {
             return Some(Line { told: say(word, Some("tests")), of: Some(*n) });
         }
     }
-    if let Some((n, _)) = tests.first() {
+    if let Some((n, _)) = ran.first() {
         let mut told = say("passed", Some("tests"));
-        // Added up where each has a number, and none twice.
-        let apart = |run: &Run| !tests.iter().any(|(_, other)| other.at != run.at && other.scope.covers(&run.scope));
-        let numbers: Option<Vec<u64>> = tests.iter().filter(|(_, run)| apart(run)).map(|(_, run)| run.said.passed).collect();
-        if let Some(all) = numbers.filter(|all| !all.is_empty()) {
+        // Added up where each has a number, and none was counted twice.
+        let all: Vec<&Run> = ran.iter().map(|(_, run)| *run).filter(|run| !ran.iter().any(|(_, other)| other.at != run.at && other.scope.covers(&run.scope))).collect();
+        let apart = all.iter().enumerate().all(|(n, run)| all[n + 1..].iter().all(|other| run.scope.apart(&other.scope)));
+        let numbers: Option<Vec<u64>> = all.iter().map(|run| run.said.passed).collect();
+        if let Some(all) = numbers.filter(|all| apart && !all.is_empty()) {
             told.set("n", all.iter().sum::<u64>());
         }
         return Some(Line { told, of: Some(*n) });
+    }
+    if let Some((n, _)) = tests.first() {
+        return Some(Line { told: say("none", Some("tests")), of: Some(*n) });
     }
     if untested() {
         return Some(Line { told: say("untested", None), of: None });
@@ -997,7 +1117,7 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
     let last = |n: &usize| {
         let run = &seen.runs[*n];
         let again = seen.runs.iter().any(|other| other.at > run.at && other.scope == run.scope && (other.how != How::Refused || run.how == How::Refused));
-        !again && (!run.covered || run.how == How::Passed)
+        if run.how == How::Failed { !run.covered } else { !again && (!run.covered || run.how == How::Passed) }
     };
     let mut rows: Vec<usize> = (0..seen.runs.len()).filter(last).collect();
     if let Some(first) = line.of {

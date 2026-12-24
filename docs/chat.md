@@ -698,11 +698,11 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
     then        they passed, and a command that writes files ran after them, with nothing here to tell whether it changed one:
                 "Tests passed, then cargo fmt ran". So it says, where a file changed since their line began, of any after them
                 in that line that may have written it, as all of a line ends at once
-    none        no test met the filter: "0 tests ran", never "passed"
+    none        no test met the filter, in none of the runs: "0 tests ran", never "passed"
     unfinished  stopped, killed, or past a time limit: "Tests did not finish"
     unknown     "Tests ran, result not known"
-    passed      "42 tests passed" where every run told its number, else "Tests passed"; with no tests "Build passed",
-                "Checks passed" for several kinds
+    passed      "42 tests passed" where every run told its number and none can have run a test of another's again, else
+                "Tests passed"; with no tests "Build passed", "Checks passed" for several kinds
     untested    "No tests ran", before the checks that passed: files changed, tests exist here, the turn ended by itself
                 and nothing in it was out of sight, as what is below is
     commands    "Ran 6 commands"
@@ -710,18 +710,20 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
     answers     "2 allowed, 1 not"
 
 `runs` are at most 12, `more` those left out; the first is the one the line speaks of. Of the same command the last run
-stands, `times` how often it ran. One that began nothing, as its program, its folder or its script was not there, is no
-run. `exit` is there only where it is the run's own, `ms` where the step ran nothing else. Where it is not, the last words
-of its tool say how it ended, as far as they are in sight and can be nobody else's: behind `tail`, behind a search that
-leaves every line of one that failed, beside others in its line. An `unknown` one, of which they do not say it either,
-says `why`: its output was `piped` through the program `hid`, which hides how it ended; it was `joined` with others in one
-line; the agent told no exit status (`untold`). It says none where its tool ended well, though what is in sight of its output says
-that no test ran, and where it still ran as its chat was closed or forked, so that nobody tells how it ended. `running`
-counts from `began`. A `refused` one never ran. `what` begins with `cd FOLDER && ` where that folder is not the chat's.
-`clips` are at most 4 recordings of Moonship's browser that were there by then, by their path on this computer; a picture
-it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`) counts as no command. `answers`
-are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused` count them all; the words of a
-standing answer are its `what`.
+stands, `times` how often it ran, and one that failed until a run at least as wide after it came to an end that is
+known. One that began nothing, as its program, its folder or its script was not there, is no run. A script or a target
+called `check` is a run of tests where what it printed tells of some, else a command like others. `exit` is there only
+where it is the run's own, `ms` where the step ran nothing else. Where it is not, the last words of its tool say how it
+ended, as far as they are in sight and can be nobody else's: behind `tail`, behind a search that leaves every line of
+one that failed, beside others in its line. An `unknown` one, of which they do not say it either, says `why`: its
+output was `piped` through the program `hid`, which hides how it ended; it was `joined` with others in one line; the
+agent told no exit status (`untold`). It says none where its tool ended well, though what is in sight of its output
+says that no test ran, and where it still ran as its chat was closed or forked, so that nobody tells how it ended.
+`running` counts from `began`. A `refused` one never ran. `what` begins with `cd FOLDER && ` where that folder is not
+the chat's. `clips` are at most 4 recordings of Moonship's browser that were there by then, by their path on this
+computer; a picture it took is one of its step's `pictures`. What only drives that browser (`moonship browser …`)
+counts as no command. `answers` are the last 5 of the turn's cards for something to be allowed, `allowed` and `refused`
+count them all; the words of a standing answer are its `what`.
 
 Out of sight is a program or a script that nobody knows, a line that cannot be taken apart (`$(…)`, a loop, a
 here-document, one of more than 16 KB or 200 commands), a tool whose name does not say that it only looks, a line of the
