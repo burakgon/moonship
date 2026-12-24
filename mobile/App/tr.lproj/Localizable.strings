@@ -995,7 +995,6 @@
 /* 0.30: a scheduled task made and edited on the phone, and Repeat This… of a chat message */
 "New Task" = "Yeni Görev";
 "Edit Task" = "Görevi Düzenle";
-"Making…" = "Oluşturuluyor…";
 "Saving…" = "Kaydediliyor…";
 "Computer" = "Bilgisayar";
 "Choose a Project" = "Bir Proje Seçin";
@@ -1079,7 +1078,6 @@
 "It stays on GitHub, closed; it can be opened again there." = "GitHub’da kapalı olarak kalır; orada yeniden açılabilir.";
 "New" = "Yeni";
 "New Tab" = "Yeni Sekme";
-"New Workspace" = "Yeni Çalışma Alanı";
 "No commits" = "Commit yok";
 "Nothing to show" = "Gösterilecek bir şey yok";
 "On the whole" = "Bütünü üzerine";

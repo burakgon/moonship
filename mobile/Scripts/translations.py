@@ -54,6 +54,10 @@ def check(bundle, tables):
         missing = required.difference(entries)
         if missing:
             raise SystemExit(f"Missing in {file}: {sorted(missing)!r}")
+        # A release leaves out what only a build for tests asks for.
+        unasked = set(entries).difference(required) if table == "Localizable" else set()
+        if unasked and bundle.parent.name.startswith("Debug"):
+            raise SystemExit(f"Asked for by no code in {file}: {sorted(unasked)!r}")
         for key, value in entries.items():
             if not value.strip() or fields(key) != fields(value):
                 raise SystemExit(f"Check translation in {file}: {key!r}")
