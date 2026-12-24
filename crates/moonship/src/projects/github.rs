@@ -8,7 +8,14 @@ use std::time::Duration;
 const REPOSITORY: &str = "Choose a GitHub repository for this branch.";
 
 pub(super) const INSTALL: &str = "Install GitHub CLI (gh) on this computer, then refresh.";
-pub(super) const SIGN_IN: &str = "Check your connection and run gh auth login --hostname github.com on this computer.";
+const SIGN_IN: &str = "Sign in to GitHub on this computer with gh auth login --hostname github.com, then refresh.";
+const REFUSED: &str = "GitHub no longer takes the sign-in on this computer. Sign in again with gh auth login --hostname github.com, then refresh.";
+const LOCKED: &str = if cfg!(target_os = "macos") {
+    "This Mac’s keychain is locked, so GitHub’s sign-in cannot be read. Log in at the Mac, then refresh."
+} else {
+    "This computer’s keyring is locked, so GitHub’s sign-in cannot be read. Unlock it there, then refresh."
+};
+const AWAY: &str = "This computer cannot reach GitHub. Check its connection, then refresh.";
 
 // Leave room for interactive Bridge requests while GitHub is slow.
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -77,8 +84,32 @@ impl Github {
     pub(super) fn connect(repo: String) -> Result<Self, String> {
         let program = crate::agents::github_program().ok_or(INSTALL)?;
         let gh = Self { program, repo };
-        gh.run_with_input(&["auth", "status", "--hostname", "github.com", "--active"], None, SIGN_IN)?;
-        Ok(gh)
+        let why = gh.tries(&["auth", "status", "--hostname", "github.com", "--active"]).err().and_then(|said| gh.unsigned(said));
+        why.map_or(Ok(gh), |why| Err(why.into()))
+    }
+
+    /// Why `gh`, whose own check failed and `said` this, has no sign-in to go
+    /// by; none where it has one after all. It calls the token invalid
+    /// whether GitHub refuses it, the keychain that holds it is shut, as for
+    /// what a phone starts while nobody is logged in at a Mac, or there is no
+    /// connection. A person sent to sign in again would do so for nothing.
+    fn unsigned(&self, said: Option<String>) -> Option<&'static str> {
+        let Some(said) = said else { return Some(AWAY) };
+        if self.tries(&["auth", "token", "--hostname", "github.com"]).is_err() {
+            return Some(if said.contains("github.com account") { LOCKED } else { SIGN_IN });
+        }
+        match self.tries(&["api", "--hostname", "github.com", "rate_limit", "--silent"]) {
+            Ok(()) => None,
+            Err(Some(said)) if said.contains("HTTP 401") => Some(REFUSED),
+            Err(_) => Some(AWAY),
+        }
+    }
+
+    /// Whether `gh` does this, and what it says where it does not: none of
+    /// one that did not answer in time. What it prints is not read, which can
+    /// be the token, and what it says is looked through and never shown.
+    fn tries(&self, args: &[&str]) -> Result<(), Option<String>> {
+        super::tail::complaint(&mut self.command(args), Duration::from_secs(8), 16 << 10).map_err(|said| said.map(|said| String::from_utf8_lossy(&said).into_owned()))
     }
 
     pub(super) fn graphql(&self, request: &str, failure: &'static str) -> Result<String, String> {
@@ -184,4 +215,37 @@ pub(super) fn item_number<'a>(text: &'a str, row: &Value, repo: &str) -> Option<
     }
     let url = format!("https://github.com/{repo}/pull/{n}");
     row.get("url")?.as_str()?.eq_ignore_ascii_case(&url).then_some((n, url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `gh` 2.103 says and how it ends, for each reason it cannot act.
+    #[test]
+    fn why_there_is_no_sign_in_is_said_as_it_is() {
+        let folder = std::env::temp_dir().join(format!("moonship-gh-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let why = |status: &str, token: &str, api: &str| {
+            let program = folder.join("gh");
+            let script = format!("#!/bin/sh\ncase \"$1 $2\" in\n'auth status') {status} ;;\n'auth token') {token} ;;\n'api --hostname') {api} ;;\nesac\nexit 1\n");
+            std::fs::write(&program, script).unwrap();
+            std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+            let gh = Github { program, repo: "team/Orbit".into() };
+            gh.tries(&["auth", "status", "--hostname", "github.com", "--active"]).err().map(|said| gh.unsigned(said))
+        };
+        let none = "echo 'no oauth token found for github.com' >&2";
+        let invalid = "echo '  X Failed to log in to github.com account sam (keyring)' >&2; echo '  - The token in keyring is invalid.' >&2";
+        let there = "echo gho_secret; exit 0";
+        assert_eq!(why("exit 0", none, none), None);
+        assert_eq!(why("echo 'You are not logged into any GitHub hosts. To log in, run: gh auth login' >&2", none, none), Some(Some(SIGN_IN)));
+        assert_eq!(why(invalid, none, none), Some(Some(LOCKED)));
+        assert_eq!(why(invalid, there, "echo 'gh: Bad credentials (HTTP 401)' >&2"), Some(Some(REFUSED)));
+        assert_eq!(why(invalid, there, "echo 'error connecting to api.github.com' >&2"), Some(Some(AWAY)));
+        // GitHub answered the second time.
+        assert_eq!(why(invalid, there, "exit 0"), Some(None));
+        // The window offers to sign in by these words, where that helps.
+        assert_eq!([SIGN_IN, REFUSED, LOCKED, AWAY].map(|why| why.contains("gh auth login")), [true, true, false, false]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

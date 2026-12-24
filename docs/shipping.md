@@ -370,7 +370,9 @@ line up to 512 UTF-8 bytes. Descriptions and commit messages take up to
 24 KB and accept `-` to read standard input. Opening a pull request needs
 two existing branches in the same github.com repository. Install
 [GitHub CLI](https://cli.github.com/) and use `gh auth login --hostname github.com`
-on the computer with the folder.
+on the computer with the folder. Where that is not enough, the refusal says what
+is: GitHub no longer takes the sign-in, the computer cannot reach GitHub, or its
+keychain is locked, as on a Mac at which nobody is logged in.
 
 For `view`, follow `pr.url`. A draft can also have checks running. If a
 reply is lost, run `ship WORKSPACE --refresh`. An existing pull request
@@ -470,7 +472,11 @@ moonship projects pulls
 `pull-page` reads the branch's pull request, or the one with that number: its
 state, branches, reviewers, checks, review threads and comments, and what
 merging takes. `checks_state` is `failing`, `running`, `passing` or
-`none`. `pull-log` gives the end of a failed job's log, with `step`, the
+`none`. The number may be that of another branch’s pull request, or of one
+that is over while the branch has a newer one: that one is read, acted on and
+asked about alone, and what the computer watches and tells for the workspace
+stays its own. The answer then has no `watch`, `untold`, `outside`, `tell` and
+`own`, which say that of the workspace's. `pull-log` gives the end of a failed job's log, with `step`, the
 step it failed at, and `annotations`, the notes the check left on lines.
 
 `pull-ask` gives the text Moonship hands an agent for `checks`,
@@ -503,7 +509,8 @@ opening a pull request with `pr WORKSPACE KEY …`, `pull-watch` and
 say, `failures`, `everything` or `off`. Every two minutes the computer looks
 at its pull request, and tells the workspace's first agent of failed checks,
 a conflict and new comments, once per change and only while the agent is
-free. One that is [asleep](agents.md#put-to-sleep) is woken by them. After
+free. A conflict stays the same one while GitHub works out anew whether it is
+there, as after every push to the base. One that is [asleep](agents.md#put-to-sleep) is woken by them. After
 five tells of comments alone in a row it stops by itself.
 
 What it tells by itself goes only through `moonship chat give`, under

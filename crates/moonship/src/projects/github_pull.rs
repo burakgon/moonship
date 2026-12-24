@@ -281,6 +281,7 @@ pub(super) fn parse(text: &str, repo: &str, now: u64) -> Option<Page> {
         state,
         author: login(pr.get("author")),
         branch: pr.str("headRefName")?.to_owned(),
+        fork: pr.flag("isCrossRepository"),
         base: pr.str("baseRefName")?.to_owned(),
         head: head.to_owned(),
         updated: host::seconds(pr.str("updatedAt").unwrap_or_default()),

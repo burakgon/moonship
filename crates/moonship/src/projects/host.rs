@@ -129,6 +129,9 @@ pub(crate) struct Page {
     pub state: &'static str,
     pub author: String,
     pub branch: String,
+    /// Its branch is in another repository, which has branches of the same
+    /// names.
+    pub fork: bool,
     pub base: String,
     pub head: String,
     pub updated: u64,
@@ -402,6 +405,8 @@ impl Page {
             state: one_of(j.str("state"), &["open", "draft", "merged", "closed"]),
             author: said(j, "author"),
             branch: said(j, "branch"),
+            // The computer's to know: no window asks for it.
+            fork: false,
             base: said(j, "base"),
             head: said(j, "head"),
             updated: count(j, "updated"),

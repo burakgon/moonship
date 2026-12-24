@@ -670,6 +670,11 @@
 "Tab %@" = "Sekme %@";
 "Install GitHub CLI (gh) on this computer, then refresh." = "Bu bilgisayara GitHub CLI (gh) kurun, sonra yenileyin.";
 "Check your connection and run gh auth login --hostname github.com on this computer." = "Bağlantınızı denetleyin ve bu bilgisayarda gh auth login --hostname github.com çalıştırın.";
+"Sign in to GitHub on this computer with gh auth login --hostname github.com, then refresh." = "Bu bilgisayarda gh auth login --hostname github.com ile GitHub’a giriş yapın, sonra yenileyin.";
+"GitHub no longer takes the sign-in on this computer. Sign in again with gh auth login --hostname github.com, then refresh." = "GitHub bu bilgisayardaki girişi artık kabul etmiyor. gh auth login --hostname github.com ile yeniden giriş yapın, sonra yenileyin.";
+"This Mac’s keychain is locked, so GitHub’s sign-in cannot be read. Log in at the Mac, then refresh." = "Bu Mac’in Anahtar Zinciri kilitli olduğu için GitHub girişi okunamıyor. Mac’te oturum açın, sonra yenileyin.";
+"This computer’s keyring is locked, so GitHub’s sign-in cannot be read. Unlock it there, then refresh." = "Bu bilgisayarın anahtarlığı kilitli olduğu için GitHub girişi okunamıyor. Kilidini orada açın, sonra yenileyin.";
+"This computer cannot reach GitHub. Check its connection, then refresh." = "Bu bilgisayar GitHub’a ulaşamıyor. Bağlantısını denetleyin, sonra yenileyin.";
 "GitHub did not answer. Check the connection on this computer, then refresh." = "GitHub yanıt vermedi. Bu bilgisayardaki bağlantıyı denetleyin, sonra yenileyin.";
 "GitHub answered in a way this Moonship does not know. Refresh, or open it on GitHub." = "GitHub, bu Moonship’in bilmediği bir biçimde yanıt verdi. Yenileyin ya da GitHub’da açın.";
 "GitHub did not do it. Refresh to see where it stands, then try again." = "GitHub bunu yapmadı. Ne durumda olduğunu görmek için yenileyin, sonra tekrar deneyin.";
@@ -700,6 +705,7 @@
 "%@ (you)" = "%@ (siz)";
 "Merged into %@." = "%@ dalına birleştirildi.";
 "It conflicts with %@ now." = "Artık %@ ile çakışıyor.";
+"It conflicts with %@ and cannot be merged." = "%@ ile çakışıyor, bu yüzden birleştirilemiyor.";
 "%@ failed." = "%@ başarısız oldu.";
 "A check failed." = "Bir denetim başarısız oldu.";
 "%@ approved it." = "%@ onayladı.";

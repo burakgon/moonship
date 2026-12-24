@@ -110,23 +110,25 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let _permit = github::Permit::acquire()?;
             let (gh, branch) = host_of(&folder)?;
             let page = gh.page(&branch, number)?;
+            let answer = J::obj().with("version", 1u64).with("pull", page.as_ref().map_or(J::Null, Page::json));
             // What the person sees is seen: the watcher tells no more of it.
-            if let Some(page) = &page {
-                Note::seen(id, &gh.repo, &branch, page, false);
+            // That of another branch it does not watch, and says nothing of
+            // it: a `pull-watch` from there would be for the workspace's own.
+            if page.as_ref().is_some_and(|page| !Note::looked(id, &gh.repo, &branch, page)) {
+                return Ok(answer.text());
             }
-            let note = Note::read(id).filter(|note| note.level() != "off");
+            let noted = Note::read(id);
+            let level = noted.as_ref().map_or_else(|| crate::settings::current().pull_tell.to_owned(), |note| note.level().to_owned());
+            let itself = noted.as_ref().is_some_and(|note| !note.tell.is_empty());
+            let note = noted.filter(|note| note.level() != "off");
             let outside = note.as_ref().zip(page.as_ref()).map_or(0, |(note, page)| note.unshown(page).len());
-            let level = Note::read(id).map_or_else(|| crate::settings::current().pull_tell.to_owned(), |note| note.level().to_owned());
-            let own = Note::read(id).is_some_and(|note| !note.tell.is_empty());
-            Ok(J::obj()
-                .with("version", 1u64)
-                .with("pull", page.as_ref().map_or(J::Null, Page::json))
+            Ok(answer
                 .with("watch", note.is_some())
                 .with("untold", note.as_ref().map_or("", |note| note.untold.as_str()))
                 .with("outside", outside)
                 // 0.31: what it tells, and whether this one says so itself.
                 .with("tell", level)
-                .with("own", own)
+                .with("own", itself)
                 .text())
         }
         // 0.31: what the tab of a pull request shows beyond its page.
@@ -164,13 +166,16 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let _permit = github::Permit::acquire()?;
             let (gh, branch) = host_of(&folder)?;
             let page = gh.page(&branch, Some(number))?.ok_or("GitHub has no such pull request any more.")?;
+            let noted = Note::read(id).filter(|note| note.on(&gh.repo, &branch, &page).is_some());
+            // What is handed over is noted where the note is of this one.
+            let change = |change: &dyn Fn(&mut Note) -> bool| if noted.is_some() { Note::change(id, change) } else { None };
             let text = match (*what, rest) {
                 ("checks", []) => ask_checks(&page, &gh).ok_or("No check of it failed.")?,
                 ("review", []) => {
                     let text = ask_review(&page, None, true).ok_or("No comment of it waits for an answer.")?;
                     // What people outside the repository wrote is handed
                     // over with it.
-                    Note::change(id, |note| {
+                    change(&|note| {
                         let outside = note.outside(&page);
                         let any = !outside.is_empty();
                         note.hand(outside);
@@ -184,19 +189,19 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 // What stands now is handed over whole, told before or not:
                 // the person reads it before it is sent.
                 ("news", []) => {
-                    let note = Note::read(id).unwrap_or_default();
+                    let note = noted.clone().unwrap_or_default();
                     let fresh = Note { told: Vec::new(), ..note.clone() };
                     let (keys, text, _) = super::watch::tellable(&page, &fresh, &gh, true).ok_or("Nothing waits to be told: no check failed, and no comment is open.")?;
                     let outside = note.outside(&page);
-                    Note::change(id, |note| {
-                        for key in keys {
-                            if !note.told.contains(&key) {
-                                note.told.push(key);
+                    change(&|note| {
+                        for key in &keys {
+                            if !note.told.contains(key) {
+                                note.told.push(key.clone());
                             }
                         }
                         let keep = note.told.len().saturating_sub(20);
                         note.told.drain(..keep);
-                        note.hand(outside);
+                        note.hand(outside.clone());
                         note.missed.clear();
                         note.untold.clear();
                         true
@@ -249,7 +254,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let act = completed(act, &page)?;
             gh.act(&page.id, &act)?;
             let page = gh.page(&branch, Some(number)).ok().flatten().unwrap_or(page);
-            Note::seen(id, &gh.repo, &branch, &page, false);
+            Note::looked(id, &gh.repo, &branch, &page);
             Ok(J::obj().with("version", 1u64).with("pull", page.json()).text())
         }
         _ => Err(super::UNKNOWN.into()),
@@ -626,6 +631,11 @@ pub(super) struct Note {
     pub missed: Vec<String>,
 }
 
+/// Whether a pull request of this state can still be merged.
+pub(super) fn live(state: &str) -> bool {
+    matches!(state, "open" | "draft")
+}
+
 /// Runs `f` while no other process of this computer changes a note: the
 /// watcher's look and the person's press each read a note, change their own
 /// fields and write it, and neither loses what the other wrote.
@@ -852,7 +862,14 @@ impl Note {
         note.state = page.state.to_owned();
         note.checks = page.checks_state().to_owned();
         note.failed = failed;
-        note.conflict = page.mergeable == "no";
+        // GitHub works it out anew after every push to the base, and says for
+        // that while that it does not know: what was known still stands.
+        note.conflict = live(page.state)
+            && match page.mergeable {
+                "no" => true,
+                "yes" => false,
+                _ => same && before.is_some_and(|before| before.conflict),
+            };
         note.review = page.review.to_owned();
         note.open = page.open_threads().count() as u64;
         note.head.clone_from(&page.head);
@@ -860,7 +877,7 @@ impl Note {
         note.vouched = Self::others(page, true);
         note.seen = now();
         // It left the merge queue without being merged.
-        if note.queue > 0 && page.queue == 0 && matches!(page.state, "open" | "draft") {
+        if note.queue > 0 && page.queue == 0 && live(page.state) {
             note.dequeued.clone_from(&page.head);
         }
         note.queue = page.queue;
@@ -884,7 +901,7 @@ impl Note {
         };
         match what {
             "merged" => format!("Merged into {}.", page.base),
-            "conflict" => format!("It conflicts with {} now.", page.base),
+            "conflict" => format!("It conflicts with {} and cannot be merged.", page.base),
             "failing" => {
                 let new: Vec<&String> = failed.iter().filter(|name| !before.failed.contains(name) || before.head != page.head).collect();
                 let names = if new.is_empty() { failed.iter().collect() } else { new };
@@ -919,6 +936,41 @@ impl Note {
             }
             (before, note)
         })
+    }
+
+    /// The same of a look or an act of the person's, who may ask for any
+    /// pull request by its number. Of one that this note is not of nothing
+    /// is noted, else the watcher would go on with that one in place of the
+    /// workspace's own; whether it is.
+    fn looked(id: &str, repo: &str, branch: &str, page: &Page) -> bool {
+        let mut before = Self::read(id).unwrap_or_default();
+        if before.strays(repo, page) {
+            Self::forget(id);
+            before = Self::default();
+        }
+        let on = before.on(repo, branch, page).map(|branch| Self::seen(id, repo, branch, page, false));
+        on.is_some()
+    }
+
+    /// Whether it is of `page`, which is not of its branch: up to 0.41 any
+    /// pull request that somebody looked at by its number was noted as the
+    /// workspace's own, and its news were told as if they were theirs.
+    pub(super) fn strays(&self, repo: &str, page: &Page) -> bool {
+        self.repo == repo && self.number == page.number && (page.fork || page.branch != self.branch)
+    }
+
+    /// The branch that `page` is noted with: that of the workspace, whose own
+    /// it is, or the one the note has already where it is of this very pull
+    /// request, as after a checkout went on to another branch. None of any
+    /// other, and none of an earlier one of the branch while the one that is
+    /// open now is watched.
+    fn on<'a>(&'a self, repo: &str, branch: &'a str, page: &Page) -> Option<&'a str> {
+        let own = page.branch == branch && !page.fork;
+        if self.repo == repo && self.number == page.number {
+            return if own { Some(branch) } else { (!self.strays(repo, page)).then_some(&self.branch) };
+        }
+        let watched = self.repo == repo && self.branch == branch && live(&self.state);
+        (own && (live(page.state) || !watched)).then_some(branch)
     }
 
     /// Changes the note as it is now, read again under the lock, and writes
@@ -1001,6 +1053,57 @@ mod tests {
             }],
             ..Page::default()
         }
+    }
+
+    /// A person looks at any pull request by its number: what the workspace
+    /// watches stays the one of its branch.
+    #[test]
+    fn a_look_goes_into_the_note_of_the_workspaces_own_pull_request_alone() {
+        let of = |number: u64, branch: &str, state: &'static str| Page { number, branch: branch.into(), state, ..page(&[], &[]) };
+        let none = Note::default();
+        let own = Note::after(None, "team/Orbit", "topic", &of(12, "topic", "open"), false);
+        assert_eq!(none.on("team/Orbit", "topic", &of(12, "topic", "open")), Some("topic"));
+        assert_eq!(none.on("team/Orbit", "topic", &of(8, "other", "open")), None);
+        // A fork has a branch of the same name, and the branch had one before.
+        assert_eq!(own.on("team/Orbit", "topic", &Page { fork: true, ..of(9, "topic", "open") }), None);
+        assert_eq!(own.on("team/Orbit", "topic", &of(7, "topic", "merged")), None);
+        // A new one of the branch, and the last one of the branch it is on now.
+        assert_eq!(own.on("team/Orbit", "topic", &of(13, "topic", "draft")), Some("topic"));
+        assert_eq!(own.on("team/Orbit", "fix", &of(20, "fix", "merged")), Some("fix"));
+        // Its own goes on being noted from another branch and once it is over,
+        // and one of that number in another repository is not it.
+        assert_eq!(own.on("team/Orbit", "main", &of(12, "topic", "merged")), Some("topic"));
+        assert_eq!(own.on("team/Atlas", "main", &of(12, "topic", "merged")), None);
+        // Up to 0.41 one of another branch was noted as this one's.
+        let wrong = Note::after(None, "team/Orbit", "topic", &of(8, "other", "open"), false);
+        assert!(wrong.strays("team/Orbit", &of(8, "other", "open")) && !wrong.strays("team/Orbit", &of(12, "topic", "open")));
+        assert_eq!(wrong.on("team/Orbit", "topic", &of(8, "other", "open")), None);
+        assert_eq!(wrong.on("team/Orbit", "other", &of(8, "other", "open")), Some("other"));
+        assert!(!own.strays("team/Orbit", &of(12, "topic", "merged")) && !own.strays("team/Atlas", &of(12, "other", "open")));
+    }
+
+    /// After every push to the base GitHub does not know for a while whether
+    /// the two still conflict.
+    #[test]
+    fn a_conflict_is_told_once_while_it_lasts() {
+        let of = |mergeable: &'static str, state: &'static str| Page { mergeable, state, base: "main".into(), ..page(&[], &[]) };
+        let first = Note::after(None, "team/Orbit", "topic", &of("yes", "open"), true);
+        let told = Note::after(Some(&first), "team/Orbit", "topic", &of("no", "open"), true);
+        assert_eq!((told.event, told.what.as_str(), told.news.as_str(), told.conflict), (1, "conflict", "It conflicts with main and cannot be merged.", true));
+        let mut note = told;
+        for _ in 0..3 {
+            for mergeable in ["unknown", "no"] {
+                note = Note::after(Some(&note), "team/Orbit", "topic", &of(mergeable, "open"), true);
+                assert_eq!((note.event, note.conflict), (1, true), "{mergeable}");
+            }
+        }
+        // Resolved, and in conflict again: that is news.
+        let resolved = Note::after(Some(&note), "team/Orbit", "topic", &of("yes", "open"), true);
+        assert!(!resolved.conflict && !Note::after(Some(&resolved), "team/Orbit", "topic", &of("unknown", "open"), true).conflict);
+        assert_eq!(Note::after(Some(&resolved), "team/Orbit", "topic", &of("no", "open"), true).event, 2);
+        // One that is over conflicts with nothing, and another starts anew.
+        assert!(!Note::after(Some(&note), "team/Orbit", "topic", &of("unknown", "merged"), true).conflict);
+        assert!(!Note::after(Some(&note), "team/Orbit", "topic", &Page { number: 129, ..of("unknown", "open") }, true).conflict);
     }
 
     #[test]

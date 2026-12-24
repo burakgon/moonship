@@ -11,7 +11,7 @@
 //! tells the agents, and asks the Core as any client would: an answer
 //! nobody foresaw can end that process, never the Core, and the Core's loop
 //! never waits.
-use super::pulls::{Note, ask_checks, ask_conflicts, ask_review, host_of};
+use super::pulls::{Note, ask_checks, ask_conflicts, ask_review, host_of, live};
 use super::host::{Host, Page};
 use crate::chat::js::J;
 use crate::wire::{Reply, Request};
@@ -116,6 +116,27 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
+/// The pull request of the workspace's own branch: the one of its note while
+/// that is open, which is asked for by its number, else the one that GitHub
+/// has of the branch. A note that strays (`Note::strays`) is forgotten; one
+/// that is over is asked for by its number where the branch has none.
+fn page_of(id: &str, gh: &super::github::Github, branch: &str, before: &mut Option<Note>) -> Option<Page> {
+    let noted = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo);
+    let (number, open) = (noted.map(|note| note.number), noted.is_some_and(|note| live(&note.state)));
+    let mut page = gh.page(branch, number.filter(|_| open)).ok()?;
+    if page.is_none() && number.is_some() {
+        page = gh.page(branch, number).ok()?;
+    }
+    if before.as_ref().zip(page.as_ref()).is_some_and(|(note, page)| note.strays(&gh.repo, page)) {
+        Note::forget(id);
+        *before = None;
+        if page.as_ref().is_some_and(|page| page.fork || page.branch != branch) {
+            page = if open { gh.page(branch, None).ok()? } else { None };
+        }
+    }
+    page
+}
+
 fn look() {
     let Some(list) = workspaces() else { return };
     let agents = agents();
@@ -128,14 +149,13 @@ fn look() {
     // Every workspace's pull request, whether a chat or a Terminal is open
     // there or not (0.31); its agent is told only where one is.
     for open in list.iter().filter(|w| super::valid_id(&w.id)) {
-        let before = Note::read(&open.id);
+        let mut before = Note::read(&open.id);
         if before.as_ref().is_some_and(|note| matches!(note.state.as_str(), "merged" | "closed") && note.seen + SELDOM > now()) {
             continue;
         }
         let Ok(_permit) = super::github::Permit::acquire() else { return };
         let Ok((gh, branch)) = host_of(&open.folder) else { continue };
-        let number = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo && matches!(note.state.as_str(), "open" | "draft")).map(|note| note.number);
-        let Ok(Some(page)) = gh.page(&branch, number) else { continue };
+        let Some(page) = page_of(&open.id, &gh, &branch, &mut before) else { continue };
         let (_, note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
         if before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
@@ -143,7 +163,7 @@ fn look() {
         // What its agent is told: off, failures, or everything, which
         // tells a merge or a close once as well.
         let level = note.level().to_owned();
-        if level == "off" || open.terminals.is_empty() || !matches!(page.state, "open" | "draft") && level != "everything" {
+        if level == "off" || open.terminals.is_empty() || !live(page.state) && level != "everything" {
             continue;
         }
         // Whom to tell: the workspace's first agent, when it is free.
@@ -243,12 +263,17 @@ fn post(open: &Open, note: &Note) {
         "merged" => "Merged",
         _ => return,
     };
+    // A conflict is one thing however often it comes: the newest stands.
+    let key = match note.what.as_str() {
+        "conflict" => format!("pr-conflict:{}#{}", note.repo, note.number),
+        what => format!("pr-{what}:{}#{}:{}", note.repo, note.number, note.event),
+    };
     let new = New::new(Kind::Checks, title)
         .body(note.news.clone())
         .workspace(open.id.clone())
         .terminal(open.terminals.first().copied().unwrap_or(0))
         .link(note.url.clone())
-        .key(format!("pr-{}:{}#{}:{}", note.what, note.repo, note.number, note.event));
+        .key(key);
     let _ = crate::cli::ask_running(&crate::notifications::request(&new));
     if note.what == "merged" {
         use crate::rows::{Row, Why, done};
@@ -352,7 +377,7 @@ fn tellable_at(page: &Page, note: &Note, gh: &super::github::Github, everyone: b
 fn waiting(page: &Page, note: &Note, everyone: bool, level: &str) -> Vec<String> {
     let mut keys = Vec::new();
     if level == "everything" {
-        if !matches!(page.state, "open" | "draft") {
+        if !live(page.state) {
             keys.push(format!("ended:{}", page.state));
             keys.retain(|key| !note.told.contains(key));
             return keys;
@@ -370,7 +395,9 @@ fn waiting(page: &Page, note: &Note, everyone: bool, level: &str) -> Vec<String>
     if page.checks_state() == "failing" {
         keys.push(format!("checks:{}:{}", page.head, note.failed.join(",")));
     }
-    if page.mergeable == "no" {
+    // One that GitHub works out anew still waits: what could not be told
+    // would be said again after every push to the base.
+    if page.mergeable == "no" || note.conflict && page.mergeable != "yes" {
         keys.push(format!("conflict:{}", page.head));
     }
     if let Some(newest) = if everyone { note.said.last() } else { note.vouched.last() } {

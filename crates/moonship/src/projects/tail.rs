@@ -10,9 +10,26 @@ use std::time::{Duration, Instant};
 const ALL: usize = 96 << 20;
 
 pub(super) fn capture(command: &mut Command, timeout: Duration, most: usize) -> Result<Vec<u8>, ()> {
-    let mut child = command.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| ())?;
+    let (done, kept) = run(command.stdout(Stdio::piped()).stderr(Stdio::null()), timeout, most)?;
+    if done { Ok(kept) } else { Err(()) }
+}
+
+/// What a program that fails says of it, in what it writes for errors alone.
+/// The error has nothing of one that did not end in time.
+pub(super) fn complaint(command: &mut Command, timeout: Duration, most: usize) -> Result<(), Option<Vec<u8>>> {
+    match run(command.stdout(Stdio::null()).stderr(Stdio::piped()), timeout, most) {
+        Ok((true, _)) => Ok(()),
+        Ok((false, kept)) => Err(Some(kept)),
+        Err(()) => Err(None),
+    }
+}
+
+/// Whether it succeeded, and the end of the one stream of it that is read.
+fn run(command: &mut Command, timeout: Duration, most: usize) -> Result<(bool, Vec<u8>), ()> {
+    let mut child = command.process_group(0).stdin(Stdio::null()).spawn().map_err(|_| ())?;
     let group = child.id() as crate::sys::Pid;
-    let Some(mut out) = child.stdout.take() else {
+    let out = child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>);
+    let Some(mut out) = out.or_else(|| child.stderr.take().map(|out| Box::new(out) as Box<dyn Read + Send>)) else {
         let _ = crate::sys::signal_group(group, crate::sys::SIGKILL);
         let _ = child.wait();
         return Err(());
@@ -69,5 +86,5 @@ pub(super) fn capture(command: &mut Command, timeout: Duration, most: usize) -> 
             }
         }
     };
-    if status.success() { Ok(kept) } else { Err(()) }
+    Ok((status.success(), kept))
 }

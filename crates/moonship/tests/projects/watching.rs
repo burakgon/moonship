@@ -134,6 +134,63 @@ fn a_core_of_before_an_update_goes_on_looking() {
 /// the watcher reads before it tells.
 const FAILING_PAGE: &str = r#"{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/Orbit","pullRequest":{"id":"PR_1","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"OPEN","isDraft":false,"headRefName":"topic","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"0123456789abcdef0123456789abcdef01234567","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}]}}}}]}}}}}"#;
 
+/// Up to 0.41 a pull request that somebody looked at by its number was noted
+/// as the one of the workspace it was opened from: of a proposal by someone
+/// else to the project came the news that it conflicts, after every push.
+#[test]
+fn a_pull_request_of_another_branch_is_no_news_of_the_workspace() {
+    let host = Host::new();
+    let folder = host.repo();
+    git(&folder, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
+    let id = field(&host.ok(&["projects", "add", folder.to_str().unwrap()]), "id").to_owned();
+    // What `main` has at GitHub, asked by the branch, and #12 by its number.
+    let conflicts = FAILING_PAGE.replace("MERGEABLE", "CONFLICTING");
+    host.install(
+        "bin/gh",
+        &format!(
+            r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+case "$(cat)" in
+    *'"branch":'*) echo branch >> "$HOME/calls"; cat "$HOME/branch" ;;
+    *'"number":12'*) echo page >> "$HOME/calls"; printf '%s' '{conflicts}' ;;
+esac
+"#
+        ),
+    );
+    std::fs::write(host.0.join("branch"), r#"{"data":{"repository":{"pullRequests":{"nodes":[]}}}}"#).unwrap();
+    let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+    let noted = |state: &str| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+        std::fs::write(&note, format!(r#"{{"version":1,"repo":"team/Orbit","branch":"main","number":12,"title":"Search","url":"https://github.com/team/Orbit/pull/12","state":"{state}","checks":"","failed":[],"conflict":false,"review":"","open":0,"head":"","said":[],"seen":1,"watch":false,"told":[],"event":22,"what":"conflict","news":"","streak":0}}"#)).unwrap();
+        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    // While it is open, and one that is over, which is asked for once.
+    for state in ["open", "merged"] {
+        noted(state);
+        assert!(host.ok(&["projects", "pulls"]).contains(r#""number":12"#));
+        host.ok(&["projects", "pull-watch", "--once"]);
+        assert!(!note.exists(), "{state}: {}", std::fs::read_to_string(&note).unwrap());
+        assert_eq!(host.ok(&["projects", "pulls"]).trim(), r#"{"version":1,"pulls":[]}"#);
+        let bell = host.ok(&["notifications"]);
+        assert!(!bell.contains("conflicts"), "{state}: {bell}");
+    }
+    // The person may look at it here: it is shown, and nothing is noted.
+    let page = host.ok(&["projects", "pull-page", &id, "12"]);
+    assert!(page.contains(r#""number":12"#) && page.contains(r#""mergeable":"no""#) && !page.contains(r#""watch""#), "{page}");
+    assert!(!note.exists());
+    // Also where the note of before is there still, as until the first look.
+    noted("open");
+    let page = host.ok(&["projects", "pull-page", &id, "12"]);
+    assert!(page.contains(r#""number":12"#) && !page.contains(r#""watch""#) && !note.exists(), "{page}");
+    // One of its own branch is noted, and what comes of it is told.
+    git(&folder, &["switch", "-qc", "topic"]);
+    std::fs::write(host.0.join("branch"), r#"{"data":{"repository":{"pullRequests":{"nodes":[{"number":12,"state":"OPEN","isCrossRepository":false,"headRefName":"topic"}]}}}}"#).unwrap();
+    host.ok(&["projects", "pull-watch", "--once"]);
+    let own = std::fs::read_to_string(&note).unwrap();
+    assert!(own.contains(r#""branch":"topic""#) && own.contains(r#""conflict":true"#), "{own}");
+}
+
 /// The person closes the eye while the watcher reads a failed check's log:
 /// the agent is not told, and the eye stays closed.
 #[test]

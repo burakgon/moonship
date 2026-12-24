@@ -9,7 +9,7 @@ const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 /// GitHub's answer is a file. What was asked is one as well.
 const GH: &str = r#"#!/bin/sh
 case "$1 $2" in
-    "auth status") [ ! -f "$HOME/signed-out" ] ;;
+    "auth status" | "auth token") [ ! -f "$HOME/signed-out" ] ;;
     *)
         input=$(cat)
         case "$input" in
