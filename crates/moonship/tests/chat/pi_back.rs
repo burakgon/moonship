@@ -219,11 +219,13 @@ fn a_copy_of_a_chat_with_pi_goes_back_to_what_came_along() {
         if !made {
             write_program(&program, b"#!/bin/sh\necho 'no such option' >&2\nexit 3\n");
         }
-        let (mut copy, _) = goes_on(&ms, "chat:pi", &field(&hello, "chat").unwrap(), &at, &[]);
+        let (mut copy, told) = goes_on(&ms, "chat:pi", &field(&hello, "chat").unwrap(), &at, &[]);
         if made {
             copied(&ms, n);
         } else {
-            copy.until(|l| l.contains("no such option"));
+            if !told.contains("no such option") {
+                copy.until(|l| l.contains("no such option"));
+            }
             write_program(&program, include_str!("pi.pl").as_bytes());
         }
         goes_back(&mut copy, "two");
