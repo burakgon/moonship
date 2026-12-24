@@ -104,6 +104,19 @@ impl Workspace {
     pub fn name_of(&self, id: &str) -> Option<&str> {
         self.repository(id).filter(|_| self.several()).map(|repository| repository.name.as_str())
     }
+
+    /// What is said of the setup of one of several repositories, with a long
+    /// name cut as a row and a button have room for it: its computer says it
+    /// whole.
+    pub fn in_a_row(&self, said: &str) -> String {
+        let cut = |head: &str| {
+            let rest = said.strip_prefix(head)?;
+            let named = |name: &&str| rest.strip_prefix(*name).is_some_and(|rest| rest.starts_with([':', ' ']));
+            let name = self.repositories.iter().map(|one| one.name.as_str()).filter(named).max_by_key(|name| name.len())?;
+            Some(format!("{head}{}{}", crate::app::shipping::short(name), &rest[name.len()..]))
+        };
+        ["Setting up ", "Setup of "].into_iter().find_map(cut).unwrap_or_else(|| said.to_owned())
+    }
 }
 
 impl Projects {

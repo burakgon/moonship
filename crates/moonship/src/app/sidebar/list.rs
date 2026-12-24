@@ -1020,11 +1020,12 @@ impl Bar {
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
         if !message.is_empty() {
+            let message = self.workspace_of(id).map_or_else(|| message.to_owned(), |ws| ws.in_a_row(message));
             // What an agent asks is a sentence, however it writes it.
             let mut rest = message.chars();
             return match rest.next() {
                 Some(first) if self.state(id) == State::Waiting => first.to_uppercase().chain(rest).collect(),
-                _ => message.to_owned(),
+                _ => message.clone(),
             };
         }
         match (facts.attention_status(), facts.attention_kind()) {
@@ -2745,6 +2746,26 @@ mod tests {
         assert_eq!((bar.called("/code/someone", "someone"), bar.tile("/code/someone", "someone").0), ("Home".into(), "~".into()));
         // Any other folder goes by its own name.
         assert_eq!((bar.called("/code/orbit", "orbit"), bar.tile("/code/orbit", "orbit").0), ("orbit".into(), letters("orbit")));
+    }
+
+    /// The computer names a repository whole; the row cuts a long name in
+    /// its middle, as the button of Changes does, and keeps what runs there.
+    #[test]
+    fn the_setup_of_a_repository_with_a_long_name_leaves_room_for_what_runs() {
+        let mut bar = listing(&[("web", "/code/web", "main", "", &[1])]);
+        bar.projects.workspaces = crate::app::projects::told::rows("beside");
+        bar.projects.workspaces[0].repositories[1].name = "customer-notifications-service".into();
+        bar.projects.workspaces[0].terminals = vec![1];
+        bar.projects.index();
+        for (said, line) in [
+            ("Setting up customer-notifications-service: uv sync", "Setting up customer-…-service: uv sync"),
+            ("Setup of customer-notifications-service failed", "Setup of customer-…-service failed"),
+            ("Setting up web: pnpm install", "Setting up web: pnpm install"),
+            ("Setting up the tests of customer-notifications-service", "Setting up the tests of customer-notifications-service"),
+        ] {
+            agent(&mut bar, 1, "working", said);
+            assert_eq!(bar.says(1), line);
+        }
     }
 
     pub(super) fn agent(bar: &mut Bar, id: u32, status: &str, message: &str) {
