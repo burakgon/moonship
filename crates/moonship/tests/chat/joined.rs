@@ -37,7 +37,11 @@ pub(super) fn anew(ms: &Moonship, id: &str, mut client: Client) -> (Client, Vec<
         assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
     }
     assert!(client.ends());
-    while !follower().is_empty() {
+    // A busy computer closes the socket of a program that was killed a while
+    // after it left the list of processes and its client was let go: whoever
+    // comes meanwhile is taken, and answered nothing.
+    let socket = ms.dir.join(format!("run/chat/{id}.sock"));
+    while !follower().is_empty() || UnixStream::connect(&socket).is_ok() {
         std::thread::sleep(Duration::from_millis(10));
     }
     Client::reach(ms, id)
