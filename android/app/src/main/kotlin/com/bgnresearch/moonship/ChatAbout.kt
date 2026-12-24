@@ -177,7 +177,7 @@ internal fun AboutColumn(fleet: Fleet, session: Session, room: ChatRoom) {
 @Composable
 internal fun About(fleet: Fleet, session: Session, room: ChatRoom, leave: (() -> Unit)?) {
     val place = room.about
-    val servers = "mcp" in room.state?.can.orEmpty()
+    val servers = tellsServers(room.state?.can.orEmpty())
     // How many there are is said on the first page.
     LaunchedEffect(room, servers) { if (servers) room.tells.servers.read() }
     BackHandler(place.inside != null) { place.inside = null }
@@ -308,7 +308,7 @@ private fun aboutRows(fleet: Fleet, session: Session, room: ChatRoom, going: Lis
 
         row("apart") { AboutApart() }
         if ("agents" in can) row(AboutPart.Agents.name) { FactRow(t(R.string.helpers_title), "", "about-agents") { place.inside = AboutInside.Agents } }
-        if ("mcp" in can) row(AboutPart.Servers.name) {
+        if (tellsServers(can)) row(AboutPart.Servers.name) {
             FactRow(t(R.string.panel_mcp), if (servers > 0) "$servers" else "", "about-mcp") { place.inside = AboutInside.Servers }
         }
         row("shows") { ShowsRow() }

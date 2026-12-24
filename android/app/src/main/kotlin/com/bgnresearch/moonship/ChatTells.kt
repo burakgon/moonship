@@ -164,6 +164,9 @@ internal fun tellsKinds(can: Collection<String>) = "context" in can
 /** or, like every one of these, at least how full it is. Either word may come and go while the conversation goes on. */
 internal fun tellsRoom(can: Collection<String>) = tellsKinds(can) || "room" in can
 
+/** It has MCP servers to show, whether its agent tells how each stands or not. */
+internal fun tellsServers(can: Collection<String>) = "mcp" in can || "servers" in can
+
 /** How much a conversation holds and can hold, as its chat says now, else as the agent [told] when it was asked; none while neither is known. */
 internal fun roomOf(chat: ChatState?, told: JSONObject?): Pair<Long, Long>? {
     val of = chat?.of?.takeIf { it > 0 }
@@ -211,29 +214,63 @@ internal class ContextTold(val used: Long, val of: Long,
     }
 }
 
-/** An MCP server as the agent tells of it. [can]: what may be asked of it. */
-internal class McpServer(val name: String, val state: State, val where: String, val why: String, val can: Set<String>,
+/** An MCP server of a chat's agent. [state]: how it stands; none where nothing tells that. [listed]: it is of the person's list on that computer.
+ * [whenever]: since or until when the chat has it, where that is not now. [why]: it failed, or the chat is not given it. [can]: what may be asked of it. */
+internal class McpServer(val name: String, val state: State?, val where: String, val listed: Boolean, val whenever: When?, val why: String, val can: Set<String>,
     /** Its tools by name, each with what it is for. */
     val tools: List<Pair<String, String>>) {
     enum class State { On, Off, SignIn, Starting, Ready, Failed }
+    enum class When { FromMessage, FromStart, FromChat, UntilMessage, UntilStart, UntilChat }
 
     companion object {
-        fun all(told: JSONObject): List<McpServer> = told.optJSONArray("servers").objects(100).mapNotNull { server ->
+        /** Those of one of the answer's rows. [stands]: the agent tells how its servers stand. */
+        fun all(told: JSONObject, rows: String = "servers", stands: Boolean = true): List<McpServer> = told.optJSONArray(rows).objects(100).mapNotNull { server ->
             val name = server.text("name", 200).ifBlank { null } ?: return@mapNotNull null
+            val listed = server.optBoolean("list")
             McpServer(name, when (server.text("state")) {
                 "on" -> State.On
                 "off" -> State.Off
                 "signin" -> State.SignIn
                 "starting" -> State.Starting
                 "ready" -> State.Ready
+                "" -> if (stands && !listed) State.Failed else null
                 else -> State.Failed
-            }, server.text("where", 40), server.text("why", 2_000).flowing(), server.optJSONArray("can").names(),
+            }, server.text("where", 40), listed, whenever(server.text("from", 20), server.text("until", 20)), server.text("why", 2_000).flowing(),
+                server.optJSONArray("can").names(),
                 server.optJSONArray("tools").objects(200).map { it.text("name", 200) to it.text("about", 1_000).flowing() }.filter { it.first.isNotBlank() })
         }.distinctBy { it.name }
+
+        private fun whenever(from: String, until: String) = when {
+            from == "start" -> When.FromStart
+            from == "chat" -> When.FromChat
+            from.isNotEmpty() -> When.FromMessage
+            until == "start" -> When.UntilStart
+            until == "chat" -> When.UntilChat
+            until.isNotEmpty() -> When.UntilMessage
+            else -> null
+        }
 
         /** Without the lines it was written in: a row has its own. */
         private fun String.flowing() = trim().replace(Regex("\\s+"), " ")
         private fun JSONArray?.names(): Set<String> = if (this == null) emptySet() else (0 until length()).mapNotNullTo(HashSet()) { opt(it) as? String }
+    }
+}
+
+/** The MCP servers a chat's computer tells of: those the agent [has], and those of the person's list there that the chat has not yet ([soon]).
+ * [tells]: of an agent that tells a chat no state, the word its Terminal shows it by, empty where nothing does. [listed]: the computer has a list for
+ * every agent. [commands]: the agent takes no server at an address. [none]: why it is given nothing of the list. [problem]: why the list does not read. */
+internal class McpTold(val has: List<McpServer>, val soon: List<McpServer>, val tells: String?, val listed: Boolean, val commands: Boolean, val none: String,
+    val problem: String) {
+    val all get() = has + soon
+
+    companion object {
+        fun of(told: JSONObject): McpTold {
+            val tells = if (told.has("tells")) told.text("tells", 40) else null
+            val has = McpServer.all(told, stands = tells == null)
+            val names = has.mapTo(HashSet()) { it.name }
+            return McpTold(has, McpServer.all(told, "soon").filter { it.name !in names }, tells, tells != null || told.has("soon"), told.optBoolean("commands"),
+                told.text("none", 1_000).trim(), told.text("problem", 1_000).trim())
+        }
     }
 }
 

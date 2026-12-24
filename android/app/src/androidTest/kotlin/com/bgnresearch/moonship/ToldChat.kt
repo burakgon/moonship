@@ -213,10 +213,11 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
             "commands" -> answer.put("commands", JSONArray())
             "look", "new-agent" -> looks[request.optString("at", what)]?.let { told -> for (name in told.keys()) answer.put(name, told.get(name)) }
             "mcp" -> {
-                val servers = looks.getValue("mcp").getJSONArray("servers")
+                val told = looks.getValue("mcp")
+                val servers = told.getJSONArray("servers")
                 val on = if (request.getString("act") == "off") "off" else "on"
                 for (at in 0 until servers.length()) servers.getJSONObject(at).let { if (it.getString("name") == request.getString("server")) it.put("state", on) }
-                answer.put("servers", servers)
+                for (name in told.keys()) answer.put(name, told.get(name))
             }
             "item" -> answer.put("item", wholes[request.getString("id")] ?: items[request.getString("id")] ?: return say(answer.put("error", "There is no such item.")))
         }

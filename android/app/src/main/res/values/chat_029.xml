@@ -150,8 +150,7 @@
     <string name="panel_compact">Compact</string>
     <string name="panel_todos_none">No to-dos in this conversation yet: they show here once the agent makes a list of what it does.</string>
     <string name="panel_mcp_none">No MCP servers are set up for this conversation.</string>
-    <string name="panel_mcp_how">Add one with claude mcp add in a Terminal, or in the project\'s .mcp.json, then press Refresh.</string>
-    <string name="panel_mcp_how_codex">Add one under [mcp_servers] in Codex\'s config.toml, then press Refresh.</string>
+    <string name="panel_mcp_how">Add one in MCP Servers, on a computer.</string>
     <string name="panel_refresh">Refresh</string>
     <string name="panel_mcp_connected">%1$d of %2$d connected</string>
     <plurals name="mcp_tools">
@@ -171,6 +170,23 @@
     <string name="mcp_where_local">Yours, in this project</string>
     <string name="mcp_where_managed">Your organization</string>
     <string name="mcp_where_dynamic">Given at start</string>
+    <string name="mcp_where_list">Your list</string>
+    <string name="mcp_from_message">From your next message</string>
+    <string name="mcp_from_start">Once it is started again</string>
+    <string name="mcp_from_chat">In a new chat</string>
+    <string name="mcp_until_message">Until your next message</string>
+    <string name="mcp_until_start">Until it is started again</string>
+    <string name="mcp_until_chat">For as long as this chat goes on</string>
+    <string name="mcp_mend">Try or change one of your list in MCP Servers, on a computer.</string>
+    <string name="mcp_none">%1$s has none of your list. %2$s.</string>
+    <string name="mcp_commands">%1$s takes only servers that are a command.</string>
+    <string name="mcp_untold">%1$s does not tell a chat whether they are connected.</string>
+    <string name="mcp_tells">%1$s tells its state in its own /mcp, in its Terminal.</string>
+    <string name="mcp_tells_mcps">%1$s tells its state in its own /mcps, in its Terminal.</string>
+    <plurals name="mcp_servers">
+        <item quantity="one">%d server</item>
+        <item quantity="other">%d servers</item>
+    </plurals>
     <!-- A turn a message sent into it cut short, folded. -->
     <string name="chat_cut_short">Cut short</string>
     <string name="chat_cut_short_after">Cut short after %1$s</string>

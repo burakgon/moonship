@@ -1552,3 +1552,15 @@ For a sub-agent	Bir alt ajan için
 Could not make %1$s: %2$s	Oluşturulamadı: %1$s (%2$s)
 Could not write %1$s: %2$s	Yazılamadı: %1$s (%2$s)
 No new sub-agent is made here: %1$s leads out of this project, to %2$s.	Burada yeni alt ajan oluşturulmaz: %1$s bu projenin dışına, %2$s konumuna gidiyor.
+No answer within a minute.	Bir dakika içinde yanıt gelmedi.
+Its arguments say no servers	Argümanları sunucu kullanılmamasını söylüyor
+Your organization manages its servers	Sunucularını kuruluşunuz yönetiyor
+It reads servers only from a list of its own, and MCP Servers has not asked you yet whether yours go there	Sunucuları yalnızca kendi listesinden okur ve MCP Sunucuları, sizinkiler oraya eklensin mi diye henüz sormadı
+Its list could not be changed: Moonship may not write to it.	Listesi değiştirilemedi: Moonship’in oraya yazma izni yok.
+Update %s to give it this server	Bu sunucuyu alması için %s güncellenmeli
+Moonship could not read your MCP servers in %1$s: %2$s. It changes none of them until that file reads again.	Moonship MCP sunucularınızı okuyamadı (%1$s): %2$s. O dosya yeniden okunana kadar hiçbirini değiştirmez.
+It did not take them, and says why in this chat	Onları kabul etmedi; nedenini bu sohbette söylüyor
+One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on	Biri mesajlarınızı beklettiği için onlarsız devam ediyor. MCP Sunucuları’nda her birini deneyin: yanıt vermeyen, o andan sonra dışarıda bırakılır
+Your organization does not allow Claude Code this server.	Kuruluşunuz Claude Code’un bu sunucuyu kullanmasına izin vermiyor.
+%1$s did not take your MCP servers. It says: %2$s	%1$s, MCP sunucularınızı kabul etmedi. Söylediği: %2$s
+Update Claude Code to give it your MCP servers.	MCP sunucularınızı alması için Claude Code güncellenmeli.

@@ -65,6 +65,34 @@ class ChatAboutTest {
         assertTrue(McpServer.all(JSONObject()).isEmpty())
     }
 
+    /** One of the person's list says so, and what the chat has not yet of it stands beside the agent's own. */
+    @Test fun aServerOfTheListIsToldFromTheAgentsOwn() {
+        val told = McpTold.of(JSONObject("""{"servers":[{"name":"github","state":"on","where":"dynamic","list":true},{"name":"jira","state":"on","where":"user"},
+            {"name":"notion","state":"on","where":"dynamic","list":true,"until":"message"},{"name":"moonship","state":"failed","where":"dynamic","why":"It ended at once."}],
+            "soon":[{"name":"docs","where":"dynamic","list":true,"from":"message"},{"name":"slow","where":"dynamic","list":true,"why":"No answer within a minute."},{"name":"jira","list":true}]}"""))
+        assertEquals(listOf("github On true null", "jira On false null", "notion On true UntilMessage", "moonship Failed false null", "docs null true FromMessage", "slow null true null"),
+            told.all.map { "${it.name} ${it.state} ${it.listed} ${it.whenever}" })
+        assertEquals(4 to 2, told.has.size to told.soon.size)
+        assertTrue(told.listed && told.tells == null && told.none.isEmpty() && !told.commands)
+        assertEquals("No answer within a minute.", told.soon[1].why)
+        // An earlier Moonship there has no list, and a server it says nothing of has failed as before.
+        val earlier = McpTold.of(JSONObject("""{"servers":[{"name":"docs","state":"ready"},{"name":"old"}]}"""))
+        assertEquals(listOf(McpServer.State.Ready, McpServer.State.Failed), earlier.all.map { it.state })
+        assertFalse(earlier.listed)
+    }
+
+    /** An agent that tells a chat no state of its servers has them all the same, by a word an earlier phone does not know. */
+    @Test fun aServerOfAnAgentThatTellsNoStateHasNotFailed() {
+        val told = McpTold.of(JSONObject("""{"servers":[{"name":"github","where":"dynamic","list":true},{"name":"postgres","where":"dynamic","list":true,"from":"start"},
+            {"name":"wiki","where":"user"},{"name":"new","list":true,"from":"chat"},{"name":"old","list":true,"until":"chat"}],"tells":"","commands":true,
+            "none":"Its arguments say no servers"}"""))
+        assertEquals(listOf("github null null", "postgres null FromStart", "wiki null null", "new null FromChat", "old null UntilChat"),
+            told.all.map { "${it.name} ${it.state} ${it.whenever}" })
+        assertTrue(told.listed && told.commands)
+        assertEquals("" to "Its arguments say no servers", told.tells to told.none)
+        assertTrue(tellsServers(listOf("servers")) && tellsServers(listOf("mcp")) && !tellsServers(listOf("agents")))
+    }
+
     @Test fun aFileThatWasChangedOftenIsCountedOnce() {
         val chat = Line()
         chat.tells("""{"id":"a","kind":"step","at":1,"verb":"edit","state":"done","what":"src/pane.rs"},{"id":"b","kind":"step","at":2,"verb":"edit","state":"done","what":"src/pane.rs"},

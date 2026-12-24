@@ -40,7 +40,7 @@ internal class Slash(
             Slash("/status", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
             Slash("/context", R.string.slash_context, offered = { tellsRoom(it.can) }, run = Run.Context, yields = { !tellsKinds(it.can) }),
             Slash("/agents", R.string.slash_agents, offered = { "agents" in it.can }, run = Run.Agents),
-            Slash("/mcp", R.string.slash_mcp, offered = { "mcp" in it.can }, run = Run.Mcp),
+            Slash("/mcp", R.string.slash_mcp, offered = { tellsServers(it.can) }, run = Run.Mcp),
             Slash("/todos", R.string.slash_todos, agents = setOf("claude", "codex"), offered = { true }, run = Run.Todos),
             Slash("/cost", R.string.about_slash_cost, offered = { "status" in it.can }, run = Run.Context),
             Slash("/usage", R.string.about_slash_usage, offered = { "status" in it.can }, run = Run.Usage),

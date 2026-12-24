@@ -142,8 +142,7 @@
     <string name="panel_compact">Özetle</string>
     <string name="panel_todos_none">Bu konuşmada henüz yapılacak yok: ajan yapacaklarının listesini çıkarınca burada görünür.</string>
     <string name="panel_mcp_none">Bu konuşmada kurulu MCP sunucusu yok.</string>
-    <string name="panel_mcp_how">Bir Terminal\'de claude mcp add ile ya da projenin .mcp.json dosyasında bir tane ekleyin, sonra Yenile\'ye basın.</string>
-    <string name="panel_mcp_how_codex">Codex için config.toml dosyasında [mcp_servers] altına bir tane ekleyin, sonra Yenile’ye basın.</string>
+    <string name="panel_mcp_how">Bir bilgisayarda MCP Sunucuları’ndan ekleyin.</string>
     <string name="panel_refresh">Yenile</string>
     <string name="panel_mcp_connected">%2$d sunucudan %1$d bağlı</string>
     <plurals name="mcp_tools">
@@ -163,6 +162,23 @@
     <string name="mcp_where_local">Sizin, bu projede</string>
     <string name="mcp_where_managed">Kuruluşunuz</string>
     <string name="mcp_where_dynamic">Başlarken verildi</string>
+    <string name="mcp_where_list">Listenizden</string>
+    <string name="mcp_from_message">Bir sonraki mesajınızla</string>
+    <string name="mcp_from_start">Yeniden başlatılınca</string>
+    <string name="mcp_from_chat">Yeni bir sohbette</string>
+    <string name="mcp_until_message">Bir sonraki mesajınıza kadar</string>
+    <string name="mcp_until_start">Yeniden başlatılana kadar</string>
+    <string name="mcp_until_chat">Bu sohbet sürdükçe</string>
+    <string name="mcp_mend">Listenizdeki bir sunucuyu, bir bilgisayarda MCP Sunucuları’nda deneyin ya da değiştirin.</string>
+    <string name="mcp_none">%1$s, listenizdeki sunuculardan hiçbirini almıyor. %2$s.</string>
+    <string name="mcp_commands">%1$s yalnızca komutla başlayan sunucuları alır.</string>
+    <string name="mcp_untold">%1$s, bağlı olup olmadıklarını sohbete söylemez.</string>
+    <string name="mcp_tells">%1$s, durumunu Terminal’indeki kendi /mcp’sinde söyler.</string>
+    <string name="mcp_tells_mcps">%1$s, durumunu Terminal’indeki kendi /mcps’inde söyler.</string>
+    <plurals name="mcp_servers">
+        <item quantity="one">%d sunucu</item>
+        <item quantity="other">%d sunucu</item>
+    </plurals>
     <!-- A turn a message sent into it cut short, folded. -->
     <string name="chat_cut_short">Yarıda kesildi</string>
     <string name="chat_cut_short_after">%1$s sonra yarıda kesildi</string>

@@ -57,11 +57,11 @@ internal class AboutTest {
     private var left = 0
 
     /** Draws the About of a chat that can do [can] and [tells] this. */
-    private fun about(vararg can: String, window: Shown = Shown(), tells: ToldChat.() -> Unit = {}) {
+    private fun about(vararg can: String, window: Shown = Shown(), agent: Pair<String, String> = "claude" to "Claude Code", tells: ToldChat.() -> Unit = {}) {
         settings = Preferences(ui.activity)
         ui.runOnUiThread {
             shown = window
-            chat = ToldChat(ui.activity, *can).apply(tells)
+            chat = ToldChat(ui.activity, *can, agent = agent).apply(tells)
         }
         ui.setContent {
             MoonTheme(settings) {
@@ -109,10 +109,11 @@ internal class AboutTest {
         looks["context"] = JSONObject("""{"used":38000,"of":200000,"compacts":167000,"kinds":[{"name":"System prompt","tokens":3100},{"name":"Memory files","tokens":5200},
             {"name":"Messages","tokens":29700},{"name":"MCP tools","tokens":9000,"later":true}],"files":[{"path":"/orbit/CLAUDE.md","shown":"CLAUDE.md","tokens":2100},
             {"path":"/Users/ada/Developer/orbit/crates/moonship/src/app/window/CLAUDE.md","tokens":3100}]}""")
-        looks["mcp"] = JSONObject("""{"servers":[{"name":"github","state":"on","where":"user","can":["toggle","reconnect"],
+        looks["mcp"] = JSONObject("""{"servers":[{"name":"github","state":"on","where":"dynamic","list":true,"until":"message","can":["toggle","reconnect"],
             "tools":[{"name":"create_issue","about":"Creates an issue in a repository."},{"name":"merge_pull_request","about":"Merges a pull request."}]},
             {"name":"files","state":"failed","where":"project","why":"spawn npx ENOENT","can":["toggle","reconnect"]},{"name":"linear","state":"signin","where":"claudeai","can":["toggle"]},
-            {"name":"figma","state":"off","where":"user","can":["toggle"]}]}""")
+            {"name":"figma","state":"off","where":"user","can":["toggle"]}],"soon":[{"name":"postgres","where":"dynamic","list":true,"from":"message"},
+            {"name":"search","where":"dynamic","list":true,"why":"No answer within a minute."}],"none":"Its arguments say no servers"}""")
         tells(turn("t1"), step("s1", "t1", "edit").put("at", 1), step("s2", "t1", "edit").put("at", 2).put("what", "docs/release notes.md"),
             JSONObject().put("id", "t2").put("kind", "turn").put("at", 5).put("began", 1),
             JSONObject().put("id", "p").put("kind", "plan").put("at", 6).put("turn", "t2").put("steps", JSONArray("""[{"text":"Count the frames of each pane","state":"done"},
@@ -325,6 +326,41 @@ internal class AboutTest {
         tap("mcp-reconnect-files")
         ui.waitUntil(5_000) { !there("mcp-reconnect-files") }
         assertEquals(listOf("github off", "files reconnect", "files reconnect"), acts())
+    }
+
+    /** One of the person's list says so, with since or until when the chat has it; what the chat has not yet says no state. */
+    @Test fun aServerSaysWhetherItIsOfTheListAndWhenTheChatHasIt() {
+        about(*ALL) { full() }
+        tap("about-mcp")
+        val list = text(R.string.mcp_where_list)
+        says("mcp-github", "${text(R.string.mcp_on)} · $list · ${text(R.string.mcp_until_message)}")
+        says("mcp-files", "${text(R.string.mcp_failed)} · ${text(R.string.mcp_where_project)}")
+        says("mcp-postgres", "${text(R.string.mcp_from_message)} · $list")
+        says("mcp-search", "No answer within a minute.")
+        for (soon in listOf("postgres", "search")) assertFalse(there("mcp-toggle-$soon"))
+        // One that is left out leads on: what is wrong with it is mended on a computer.
+        says("mcp-note-0", text(R.string.mcp_mend))
+        saysSo(ui.activity.getString(R.string.panel_mcp_connected, 1, 4))
+    }
+
+    /** Pi tells a chat nothing of its servers: they are shown without a state, with where to look. An empty page says where one is added. */
+    @Test fun anAgentThatTellsNoStateHasItsServersAndWhereToLook() {
+        about("servers", agent = "pi" to "Pi") {
+            looks["mcp"] = JSONObject("""{"servers":[{"name":"github","where":"dynamic","list":true,"tools":[{"name":"create_issue"}]},{"name":"wiki","where":"user"}],"tells":"/mcp"}""")
+        }
+        says("about-mcp", "2")
+        tap("about-mcp")
+        says("mcp-github", "${text(R.string.mcp_where_list)} · ${ui.activity.resources.getQuantityString(R.plurals.mcp_tools, 1, 1)}")
+        says("mcp-wiki", text(R.string.mcp_where_user))
+        assertTrue(ui.onAllNodesWithText(text(R.string.mcp_failed), substring = true).fetchSemanticsNodes().isEmpty())
+        saysSo(ui.activity.resources.getQuantityString(R.plurals.mcp_servers, 2, 2))
+        says("mcp-note-0", ui.activity.getString(R.string.mcp_tells, "Pi"))
+        main {
+            chat.looks["mcp"] = JSONObject("""{"servers":[],"tells":"/mcp"}""")
+            chat.room.tells.servers.read()
+        }
+        saysSo(text(R.string.panel_mcp_none))
+        saysSo(text(R.string.panel_mcp_how))
     }
 
     private fun acts() = chat.heard("mcp").map { it.getString("server") + " " + it.getString("act") }

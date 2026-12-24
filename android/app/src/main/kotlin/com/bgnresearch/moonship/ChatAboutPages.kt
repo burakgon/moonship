@@ -309,70 +309,105 @@ private fun CompactNow(room: ChatRoom) {
     }
 }
 
-/** The MCP servers the agent works with: how each stands and why, its tools, and turning it on or off. */
+/** The MCP servers the agent works with: how each stands and why, its tools, and turning it on or off. Of one that tells a chat no state they are shown
+ * without it, and where to look. */
 @Composable
 internal fun AboutServers(fleet: Fleet, room: ChatRoom, column: Boolean, back: () -> Unit) {
     val told = room.tells.servers
     LaunchedEffect(room) { told.read() }
     val last = told.last
-    val servers = remember(last) { last?.let { McpServer.all(it) }.orEmpty() }
+    val servers = remember(last) { last?.let(McpTold::of) }
+    val notes = servers?.let { serverNotes(room.agentName(), it) }.orEmpty()
     // The one whose tools are seen.
     var open by rememberSaveable { mutableStateOf("") }
     Column(Modifier.fillMaxSize().tagged("panel-mcp")) {
         PageHead(t(R.string.panel_mcp), back = back, tag = "about-inside")
-        if (servers.isNotEmpty()) AboutBody(fleet, room, serverRows(room, servers, open) { open = if (it == open) "" else it }, "about-mcp-rows", column, told)
+        if (servers != null && servers.all.isNotEmpty())
+            AboutBody(fleet, room, serverRows(room, servers, notes, open) { open = if (it == open) "" else it }, "about-mcp-rows", column, told)
         else AboutPlaceState(fleet, room, "about-mcp-place", read = last != null && !told.reads, failed = told.failed, empty = last != null, words = unanswered(room, told),
-            nothing = PlaceWords(t(R.string.panel_mcp_none), t(if (room.hello?.agent == "codex") R.string.panel_mcp_how_codex else R.string.panel_mcp_how), t(R.string.panel_refresh)) {
-                told.read()
-            }, retry = told::read)
+            nothing = PlaceWords(t(R.string.panel_mcp_none), (listOfNotNull(if (servers?.listed == true) t(R.string.panel_mcp_how) else null) + notes).ifEmpty { null }
+                ?.joinToString("\n"), t(R.string.panel_refresh)) { told.read() }, retry = told::read)
     }
 }
 
+/** What is said under the servers of [agent], as why one of the list is not there. */
 @Composable
-private fun serverRows(room: ChatRoom, servers: List<McpServer>, open: String, unfold: (String) -> Unit): List<AboutRow> {
+private fun serverNotes(agent: String, told: McpTold): List<String> {
+    val name = visibleText(agent)
+    return listOfNotNull(
+        told.problem.ifEmpty { null }?.let { saidSentences(visibleText(it)) },
+        // What is wrong with it is mended there: a phone reads the list only.
+        if (told.all.any { it.listed && it.why.isNotEmpty() }) t(R.string.mcp_mend) else null,
+        told.none.ifEmpty { null }?.let { t(R.string.mcp_none, name, said(visibleText(it))) },
+        if (told.commands) t(R.string.mcp_commands, name) else null,
+        if (told.has.isEmpty()) null else when (told.tells) {
+            null -> null
+            "" -> t(R.string.mcp_untold, name)
+            "/mcps" -> t(R.string.mcp_tells_mcps, name)
+            else -> t(R.string.mcp_tells, name)
+        },
+    )
+}
+
+@Composable
+private fun serverRows(room: ChatRoom, told: McpTold, notes: List<String>, open: String, unfold: (String) -> Unit): List<AboutRow> {
     val tells = room.tells
     val again = t(if (room.hello?.agent == "codex") R.string.mcp_read_again else R.string.mcp_reconnect)
     return buildList {
         fun row(key: String, content: @Composable () -> Unit) { add(AboutRow(key, content)) }
-        row("count") { SectionTitle(t(R.string.panel_mcp_connected, servers.count { it.state == McpServer.State.On }, servers.size)) }
-        for (server in servers) {
+        val count = told.has.size
+        if (count > 0) row("count") {
+            SectionTitle(if (told.tells != null) pluralStringResource(R.plurals.mcp_servers, count, count)
+                else t(R.string.panel_mcp_connected, told.has.count { it.state == McpServer.State.On }, count))
+        }
+        for (server in told.all) {
             val name = server.name
             val failed = server.state == McpServer.State.Failed
             val reach = "reconnect" in server.can && server.state != McpServer.State.Off
             val more = server.tools.isNotEmpty() || reach && !failed
             val seen = more && open == name
-            row("server-$name") { ServerRow(room, server, seen, if (more) ({ unfold(name) }) else null) }
+            row("server-$name") { ServerRow(room, server, told.tells == null, seen, if (more) ({ unfold(name) }) else null) }
             // The way on from one that failed is in sight at once.
             if (reach && (failed || seen)) row("reach-$name") {
                 WordRow(again, "mcp-reconnect-$name", room.there, inside = true, busy = name in tells.asked) { tells.server(name, "reconnect") }
             }
             if (seen) server.tools.forEachIndexed { at, (tool, about) -> row("tool-$name-$at") { ToolRow(tool, about) } }
         }
+        notes.forEachIndexed { at, note ->
+            row("note-$at") {
+                NameText(note, Modifier.padding(horizontal = Measure.margin).padding(top = if (at == 0) 14.dp else 6.dp).tagged("mcp-note-$at"), color = ink.muted, style = Type.second)
+            }
+        }
     }
 }
 
+/** [stands]: the agent tells how its servers stand, so that each has a sign; one the chat has not yet is as quiet as one that is off. */
 @Composable
-private fun ServerRow(room: ChatRoom, server: McpServer, open: Boolean, unfold: (() -> Unit)?) {
+private fun ServerRow(room: ChatRoom, server: McpServer, stands: Boolean, open: Boolean, unfold: (() -> Unit)?) {
     val tells = room.tells
     val asked = server.name in tells.asked
     val name = visibleText(server.name)
     val tools = server.tools.size
-    val stands = listOfNotNull(t(server.state.words), whereWords(server.where), if (tools == 0) null else pluralStringResource(R.plurals.mcp_tools, tools, tools)).joinToString(" · ")
+    val state = server.state?.let { t(it.words) }
+    val place = if (server.listed) t(R.string.mcp_where_list) else whereWords(server.where)
+    val whenever = server.whenever?.let { t(it.words) }
+    val line = (if (state == null) listOf(whenever, place) else listOf(state, place, whenever)) + if (tools == 0) null else pluralStringResource(R.plurals.mcp_tools, tools, tools)
     val unfolded = t(if (open) R.string.desktop_expanded else R.string.desktop_collapsed)
     RuledRow((if (unfold == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(role = Role.Button, onClick = unfold).semantics { stateDescription = unfolded })
-        .tagged("mcp-${server.name}"), sign = {
+        .tagged("mcp-${server.name}"), sign = if (!stands) null else ({
         when (server.state) {
             McpServer.State.On -> Dot(ink.good)
             McpServer.State.SignIn -> Dot(ink.warning)
             McpServer.State.Starting -> TurningRing(size = 14.dp.grown())
-            McpServer.State.Off, McpServer.State.Ready -> Dot(ink.quiet)
+            McpServer.State.Off, McpServer.State.Ready, null -> Dot(ink.quiet)
             McpServer.State.Failed -> Dot(ink.danger)
         }
-    }) {
+    })) {
         Column(Modifier.weight(1f)) {
             NameText(name, style = Type.body)
-            NameText(stands, color = ink.muted, style = Type.second)
-            if (server.state == McpServer.State.Failed && server.why.isNotEmpty()) NameText(said(visibleText(server.why)), color = ink.danger, style = Type.second, maxLines = 3)
+            line.filterNotNull().ifEmpty { null }?.let { NameText(it.joinToString(" · "), color = ink.muted, style = Type.second) }
+            if ((server.state == McpServer.State.Failed || server.state == null) && server.why.isNotEmpty())
+                NameText(said(visibleText(server.why)), color = if (server.state == null) ink.muted else ink.danger, style = Type.second, maxLines = 3)
             if (server.state == McpServer.State.SignIn) NameText(t(R.string.about_signin, name), color = ink.muted, style = Type.second)
             tells.refused[server.name]?.let { NameText(said(it), color = ink.danger, style = Type.second) }
         }
@@ -392,6 +427,17 @@ private val McpServer.State.words: Int
         McpServer.State.Starting -> R.string.mcp_starting
         McpServer.State.Ready -> R.string.mcp_ready
         McpServer.State.Failed -> R.string.mcp_failed
+    }
+
+@get:StringRes
+private val McpServer.When.words: Int
+    get() = when (this) {
+        McpServer.When.FromMessage -> R.string.mcp_from_message
+        McpServer.When.FromStart -> R.string.mcp_from_start
+        McpServer.When.FromChat -> R.string.mcp_from_chat
+        McpServer.When.UntilMessage -> R.string.mcp_until_message
+        McpServer.When.UntilStart -> R.string.mcp_until_start
+        McpServer.When.UntilChat -> R.string.mcp_until_chat
     }
 
 /** Where a server is set up, in words. */
