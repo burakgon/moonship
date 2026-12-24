@@ -652,17 +652,16 @@ impl Editor {
                 }
             }
             if l.text.is_empty() {
-                p.text(
-                    Rect {
-                        x: r.x + p.px(4.),
-                        width: r.width - p.px(4.),
-                        ..r
-                    },
-                    placeholder,
-                    self.look.style,
-                    Align::Start,
-                    theme.chrome.secondary,
-                );
+                // On as many lines as there is room for: cut short, it says
+                // nothing.
+                let (style, width) = (self.look.style, r.width - p.px(4.));
+                let most = (a.page() as usize).max(1);
+                let hint = wrap(placeholder, f64::from(width) / p.scale, |words| style.wide(words));
+                for (at, line) in hint.iter().take(most).enumerate() {
+                    let words = if at + 1 == most { &placeholder[line.start..] } else { placeholder[line.clone()].trim_end() };
+                    let r = Rect { x: r.x + p.px(4.), y: r.y + at as i32 * a.line, width, ..r };
+                    p.text(r, words, style, Align::Start, theme.chrome.secondary);
+                }
             } else if let Some(heard) = self.heard.as_ref().filter(|h| !h.text.is_empty()) {
                 // The words being said: those that may still change are
                 // lighter than what stands.
@@ -753,6 +752,27 @@ mod tests {
         // Scrolled out of sight, nothing of it shows.
         let above = Rect { y: 400, ..page };
         assert_eq!(clips(Some(above))[1].map(|clip| clip.height), Some(0));
+    }
+    /// “Message. Left empty, Codex…” said nothing in a panel as wide as it is
+    /// at first, over two empty lines.
+    #[test]
+    fn a_hint_goes_on_in_the_next_line_where_the_field_has_one() {
+        use crate::app::renderer::Mark;
+        let editor = Editor::new(String::new());
+        let hint = "Message. Left empty, Codex writes it.";
+        let said = |width: i32, lines: f64| {
+            let mut marks = Vec::new();
+            let height = (editor.look.line * lines + 2. * editor.look.inset.1).ceil() as i32;
+            editor.draw_focused(&mut Paint { marks: &mut marks, scale: 1. }, Rect { x: 10, y: 0, width, height }, &crate::app::theme::DARK, hint, true);
+            let words = marks.iter().filter_map(|mark| if let Mark::Label { text, y, .. } = mark { Some((text.to_string(), *y)) } else { None });
+            words.collect::<Vec<_>>()
+        };
+        assert_eq!(said(600, 3.).into_iter().map(|(words, _)| words).collect::<Vec<_>>(), [hint]);
+        let narrow = said(180, 3.);
+        assert!((2..=3).contains(&narrow.len()) && narrow.windows(2).all(|two| two[0].1 < two[1].1), "{narrow:?}");
+        assert_eq!(narrow.iter().map(|(words, _)| words.as_str()).collect::<Vec<_>>().join(" "), hint);
+        // A field of one line has it whole: it is cut where it is drawn.
+        assert_eq!(said(180, 1.).into_iter().map(|(words, _)| words).collect::<Vec<_>>(), [hint]);
     }
     #[test]
     fn wraps_graphemes_keeps_all_bytes_and_includes_empty_rows() {
