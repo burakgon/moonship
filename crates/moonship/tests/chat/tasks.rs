@@ -583,7 +583,10 @@ fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspa
     write(&acme.join("build/deploy.sh"), "first\n");
     let root = acme.to_str().unwrap();
     project(&ms, &acme, &[]);
-    super::folders::trusts(&ms, &[&acme, &api, &web]);
+    // The person said yes to each in Claude Code's own program alone, which
+    // knows nothing of the workspaces.
+    let yes = [&acme, &api, &web].map(|at| format!(r#"{at:?}:{{"hasTrustDialogAccepted":true}}"#)).join(",");
+    std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"projects":{{{yes}}}}}"#)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"web""#) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["projects", "repositories", root]));

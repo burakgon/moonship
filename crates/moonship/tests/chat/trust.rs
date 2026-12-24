@@ -168,6 +168,24 @@ fn claudes_own_record_trusts_a_folder_and_the_worktrees_of_a_trusted_repository(
     assert!(card.contains(&format!(r#""what":"{}""#, beside.display())), "{card}");
 }
 
+/// Of a project without Git, as of a repository's worktrees.
+#[test]
+fn claudes_own_yes_to_a_project_is_one_for_the_workspaces_made_of_it() {
+    let ms = untrusted();
+    let [api, web] = ["api", "web"].map(|name| repository(&ms.dir.join("folder/acme").join(name)));
+    let acme = api.parent().unwrap().to_owned();
+    project(&ms, &acme, &[]);
+    let yes = [&acme, &api, &web].map(|at| format!(r#"{at:?}:{{"hasTrustDialogAccepted":true}}"#)).join(",");
+    std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"projects":{{{yes}}}}}"#)).unwrap();
+    let made = workspace(&ms, &id_of(&ms.ok(&["projects", "list"]), &acme), "One", &[]).1;
+    let (_, mut client, first) = chat_in(&ms, &made, Some("first words"));
+    let mut turn = first.join("\n");
+    if !turn.contains("You said: first words") {
+        turn += &client.until(|l| l.contains("You said: first words")).join("\n");
+    }
+    assert!(!turn.contains("Do you trust"), "{turn}");
+}
+
 #[test]
 fn a_record_that_cannot_be_read_trusts_nothing() {
     let ms = untrusted();

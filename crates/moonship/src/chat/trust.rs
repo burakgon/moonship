@@ -13,13 +13,15 @@
 //! has none, by the folder Git keeps it in. One for a project's folder that
 //! lies in no repository is for the workspaces Moonship makes of it too,
 //! which have worktrees of its repositories, each with a yes of its own, and
-//! copies of what stands beside them. Codex asks only in a Git
-//! repository (outside one it does not ask and its server reads no folder's
-//! settings), its yes is for the repository's main folder with its
-//! subfolders and worktrees, and a yes it keeps for a folder inside one is
-//! for that folder alone (measured on 0.178), as is one for a worktree of a
-//! repository without a main folder. Its server says yes by itself to a
-//! repository it starts a conversation in, so the card comes before that.
+//! copies of what stands beside them; and so is one in Claude Code's own
+//! record, though its program would ask in each of them: it cannot know what
+//! Moonship made them of. Codex asks only in a Git repository (outside one
+//! it does not ask and its server reads no folder's settings), its yes is
+//! for the repository's main folder with its subfolders and worktrees, and a
+//! yes it keeps for a folder inside one is for that folder alone (measured
+//! on 0.178), as is one for a worktree of a repository without a main
+//! folder. Its server says yes by itself to a repository it starts a
+//! conversation in, so the card comes before that.
 //! The agents' files are only ever read; that yes is written to
 //! `<state>/trusted`, one folder a line.
 
@@ -362,15 +364,17 @@ fn in_git(folder: &Path) -> bool {
 pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let folder = real(folder);
     let (home, repository) = (home(), repository(&folder));
+    let project = if repository.is_none() { made_of(&folder) } else { None };
     // The home folder's own trust is never recorded by Claude Code: a
     // record of it counts for nothing but itself.
-    let whole = |record: &PathBuf| holds(&real(record), &folder, repository.as_deref(), home.as_deref());
-    // An agent's own record has each of these folders by itself.
-    let project = if repository.is_none() { made_of(&folder) } else { None };
-    let made = |record: &PathBuf| project.as_deref().is_some_and(|project| holds(&real(record), project, None, home.as_deref()));
-    ours().iter().any(|record| whole(record) || made(record))
+    let says = |record: &PathBuf| {
+        let record = real(record);
+        let of_project = || project.as_deref().is_some_and(|project| holds(&record, project, None, home.as_deref()));
+        holds(&record, &folder, repository.as_deref(), home.as_deref()) || of_project()
+    };
+    ours().iter().any(says)
         || match agent {
-            Agent::Claude => claudes(config).iter().any(whole),
+            Agent::Claude => claudes(config).iter().any(says),
             Agent::Antigravity => antigravitys(config).iter().any(|record| real(record) == folder),
             Agent::Codex => {
                 let main = repository.as_deref().and_then(codexs_main);
