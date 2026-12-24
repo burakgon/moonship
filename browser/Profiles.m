@@ -247,7 +247,7 @@ void tellState(Page *page) {
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     page.statePending = NO;
     if (page->host)
-      notifyWindow(page.number, PageState);
+      notifyWindow(page, PageState);
   });
 }
 
@@ -392,7 +392,7 @@ static void finishImport(NSString *error) {
     importManager = NULL;
   }
   importCookiesList = nil;
-  notifyWindow(0, PageImported);
+  notifyWindow(nil, PageImported);
 }
 
 // {"profile": id, "sites": [site], "replace": [host], "cookies": [{url,

@@ -253,6 +253,13 @@ def exercise(cli, home, server, listener):
         except (sp.CalledProcessError, IndexError):
             return None
 
+    def windows(title=".*"):
+        found = sp.run(["xdotool", "search", "--onlyvisible", "--name", title], env=env, capture_output=True, text=True, timeout=10)
+        return set(found.stdout.split())
+
+    def named(title):
+        return min(windows(f"^{title}$"), key=int, default=None)
+
     app = None
     try:
         quiet = os.environ.get("MOONSHIP_TEST_BROWSER_IDLE") == "1"
@@ -357,6 +364,51 @@ def exercise(cli, home, server, listener):
             print("Keys pressed without a pause arrived in their order")
             check_frame(web, reopened, xdo, out, server.server_port, lambda: click(px + pw // 2, py + ph // 2))
             print("A frame of another site took the keys, and the page none")
+
+            # The pointer and the keys of the display reach a page in another
+            # window too, and in its first one again.
+            moving = str(web("open", url.replace("/input", "/moves")))
+            web("wait", moving, "#field")
+            web("show", moving)
+            retry(lambda: rect("browser-pane", moving))
+
+            def into(page, window, x, y):
+                """A press and a key, once the page hears the pointer there:
+                before the window has laid it out both go past it."""
+                def over():
+                    xdo("mousemove", "--window", window, x - 1, y, "mousemove", "--window", window, x, y)
+                    return web("eval", page, "over")
+
+                xdo("windowfocus", "--sync", window)
+                web("eval", page, "over = false, document.onmousemove = () => over = true, 1")
+                retry(over)
+                xdo("click", "1", "key", "z")
+
+            def type_z(there):
+                if there:
+                    ask("page elsewhere show")
+                    # The field is at the foot of where the page is laid out.
+                    return into(moving, retry(lambda: named("Elsewhere")), 125, 395)
+                x, y, w, h = rect("browser-pane", moving)
+                into(moving, win, x + border + 120, y + top + h - 50)
+
+            fixture["check_moves"](lambda text: ask(text)[3:].strip(), web, moving, reopened, type_z)
+
+            # What a page asks over a window that closes is asked over the next.
+            ask(f"page elsewhere take {moving}")
+            ask(f"page elsewhere layout {moving},20,40,500,400,0")
+            ask("page elsewhere show")
+            retry(lambda: named("Elsewhere"))
+            before = windows()
+            web("eval", moving, "answer = null, setTimeout(() => answer = confirm('Go on?'), 50)")
+            retry(lambda: windows() - before)
+            ask("page elsewhere close")
+            question = min(retry(lambda: windows() - before), key=int)
+            xdo("windowfocus", "--sync", question)
+            xdo("key", "Return")
+            retry(lambda: question not in windows())
+            assert web("eval", moving, "answer") is True
+            print("A page's question goes along with it")
             print("quit", file=app.stdin, flush=True)
             assert app.wait(timeout=12) == 0
             print("Reopened after the last tab and quit with a loaded page")

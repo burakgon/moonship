@@ -461,8 +461,8 @@ Capture *captureOf(const std::weak_ptr<Page> &weak, unsigned long generation) {
   Capture *capture = page ? page->capture.get() : nullptr;
   return capture && capture->generation == generation ? capture : nullptr;
 }
-bool windowShown() {
-  GtkWindow *window = browserWindow();
+bool windowShown(const P &page) {
+  GtkWindow *window = browserWindow(page);
   if (!window || !gtk_widget_get_mapped(GTK_WIDGET(window)))
     return false;
   GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
@@ -1148,7 +1148,7 @@ void Review::save() {
 void Review::build() {
   window = gtk_window_new();
   gtk_window_set_title(GTK_WINDOW(window), video ? "Review Recording" : "Mark Up Screenshot");
-  gtk_window_set_transient_for(GTK_WINDOW(window), browserWindow());
+  gtk_window_set_transient_for(GTK_WINDOW(window), browserWindow(capture->owner()));
   gtk_window_set_destroy_with_parent(GTK_WINDOW(window), TRUE);
   gtk_window_set_default_size(GTK_WINDOW(window), 820, 606);
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -1343,7 +1343,7 @@ void Capture::fail(const std::string &reason) {
   bool alert = !byAgent && !browserTesting() && page->attached;
   reset(reason);
   if (alert)
-    noticeSheet(reason, "");
+    noticeSheet(browserOverlay(owner()), reason, "");
 }
 void Capture::present(const std::string &data, int width, int height) {
   feedback = Json();
@@ -1435,7 +1435,7 @@ void Capture::requestStill() {
 std::string Capture::begin(bool video, bool agent) {
   if (busy)
     return "A capture is already in progress";
-  if (!page->attached || !page->host || (!browserTesting() && !windowShown()))
+  if (!page->attached || !page->host || (!browserTesting() && !windowShown(owner())))
     return "Show this tab before recording";
   if (review && !agent) {
     review->show();
@@ -1630,24 +1630,47 @@ bool captureTest(const P &page, const std::string &action) {
 
 // ---- Pages closed lately ---------------------------------------------------
 
-// Only in this App: the ten last addresses, the last first to come back.
-static std::vector<std::pair<unsigned, std::string>> closedTabs;
+// Only in this App: the ten last addresses, the last first to come back, in
+// the window that had the page.
+struct Closed {
+  unsigned number;
+  std::string address;
+  GtkWidget *overlay;
+};
+static std::vector<Closed> closedTabs;
 
+static std::vector<Closed>::iterator lastClosed(GtkWidget *overlay) {
+  auto found = std::find_if(closedTabs.rbegin(), closedTabs.rend(),
+                            [overlay](const Closed &tab) { return tab.overlay == overlay; });
+  return found == closedTabs.rend() ? closedTabs.end() : std::prev(found.base());
+}
 void rememberTab(const P &page) {
   if (page->address.size() > 8192 || !webURL(page->address))
     return;
   if (closedTabs.size() >= 10)
     closedTabs.erase(closedTabs.begin());
-  closedTabs.emplace_back(page->number, page->address);
+  closedTabs.push_back({(unsigned)page->number, page->address, page->overlay});
 }
 // The page that would open again: the number it had.
-std::string closedLast() {
-  return closedTabs.empty() ? "" : std::to_string(closedTabs.back().first);
+std::string closedLast(GtkWidget *overlay) {
+  auto last = lastClosed(overlay);
+  return last == closedTabs.end() ? "" : std::to_string(last->number);
 }
-std::string reopenAddress() {
-  if (closedTabs.empty())
+std::string reopenAddress(GtkWidget *overlay) {
+  auto last = lastClosed(overlay);
+  if (last == closedTabs.end())
     return "";
-  std::string address = closedTabs.back().second;
-  closedTabs.pop_back();
+  std::string address = last->address;
+  closedTabs.erase(last);
   return address;
+}
+void takeClosed(unsigned number, GtkWidget *overlay) {
+  for (auto &tab : closedTabs)
+    if (tab.number == number)
+      tab.overlay = overlay;
+}
+void leaveClosed(GtkWidget *overlay, GtkWidget *to) {
+  for (auto &tab : closedTabs)
+    if (tab.overlay == overlay)
+      tab.overlay = to;
 }

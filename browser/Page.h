@@ -48,6 +48,12 @@ typedef NS_ENUM(unsigned, PageNews) {
 @property(nonatomic) int number;
 @property(nonatomic, copy) NSString *title, *address;
 @property(nonatomic, weak) NSWindow *nativeWindow;
+// The view of the window that has it, and where that one shows it, in
+// points from its top left, with the card's bottom corners it reaches.
+@property(nonatomic, weak) NSView *home;
+@property(nonatomic) BOOL placed;
+@property(nonatomic) NSRect frame;
+@property(nonatomic) unsigned corners;
 // The Terminal it was opened from, how it came, and when it was last shown.
 @property(nonatomic) unsigned opener, operatorID, lastAgent;
 @property(nonatomic, copy) NSString *origin, *size;
@@ -149,12 +155,12 @@ int askWhereToSave(struct _cef_download_handler_t *self, cef_browser_t *browser,
 void tellState(Page *page);
 NSString *loadProfileFunctions(void *library);
 NSArray<Page *> *openPages(void);
-void notifyWindow(unsigned page, PageNews news);
+// The window that has a page, or the main one of what is no page's.
+void notifyWindow(Page *page, PageNews news);
 
 BOOL webURL(NSString *url);
 BOOL webDocument(NSString *url);
-NSWindow *browserSheetParent(void);
-BOOL browserFirstMouse(NSTimeInterval timestamp);
+NSWindow *browserSheetParent(Page *page);
 
 // A page's capture or selection changed: the window hears of a recording.
 void refreshTabs(Page *page);

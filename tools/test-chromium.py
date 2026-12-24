@@ -36,6 +36,19 @@ console.info('fixture-received',message,e.isTrusted);
 </script></html>""".encode()
 
 
+# A page that goes from window to window. Its sound is a minute of silence.
+MOVES = b"""<!doctype html><meta charset=utf-8><title>Moves</title>
+<style>body{height:4000px}input{position:fixed;left:20px;bottom:20px;width:200px;height:60px}</style>
+<input id=field autocomplete=off><audio id=sound src=/silence.wav></audio>
+<script>
+born = Math.random();
+hid = 0;
+document.addEventListener('visibilitychange', () => hid++);
+</script>"""
+SILENCE = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 480036, b"WAVE", b"fmt ", 16, 1, 1, 8000, 8000, 1, 8,
+                      b"data", 480000) + b"\x80" * 480000
+
+
 class Server(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -45,7 +58,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+            "default-src 'none'; connect-src 'self'; media-src 'self'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
         )
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -87,6 +100,10 @@ for (const type of ['click','keydown'])
         elif self.path == "/slow.css":
             self.server.styled.wait(20)
             self.reply(b"", "text/css")
+        elif self.path == "/moves":
+            self.reply(MOVES, "text/html")
+        elif self.path == "/silence.wav":
+            self.reply(SILENCE, "audio/wav")
         else:
             self.send_error(404)
 
@@ -158,6 +175,64 @@ def closed(fn):
     """A page closed in the window can be brought back for eight seconds:
     until then it is out of sight, and not gone."""
     return retry(fn, 20)
+
+
+def check_moves(ask, run, page, other, type_z):
+    """A page in front goes to another window and comes back as that one
+    closes, the same page all the time: what was typed in it, its scroll and
+    its sound stay. `type_z(there)` gives it a press and a key in either
+    window. Another page shows in its first one meanwhile."""
+    def now():
+        return run("eval", page, "[born, field.value, field.selectionStart, document.activeElement.id, scrollY, sound.paused]")
+
+    def clocks():
+        return run("eval", page, "[performance.now() / 1000, sound.currentTime]")
+
+    def shown(*pages):
+        return {str(p["page"]) for p in run("list") if p["visible"]} == set(pages)
+
+    def width():
+        return run("eval", page, "innerWidth")
+
+    def typed(there):
+        type_z(there)
+        retry(lambda: run("eval", page, "field.value").count("z") == 1)
+
+    run("cdp", page, "Runtime.evaluate", json.dumps({"expression": "sound.play()", "userGesture": True, "awaitPromise": True}))
+    run("click", page, "#field")
+    run("type", page, "half a word")
+    run("eval", page, "field.setSelectionRange(4, 4), scrollTo(0, 900), hid = 0")
+    here, before, (began, sound) = width(), now(), clocks()
+    assert before[1:] == ["half a word", 4, "field", 900, False], before
+    ask(f"page elsewhere take {page}")
+    ask(f"page elsewhere layout {page},20,40,500,400,0")
+    retry(lambda: width() == 500)
+    assert now() == before, (before, now())
+    assert run("eval", page, "hid") == 0, "it was told that nobody sees it"
+    run("show", other)
+    retry(lambda: shown(page, other))
+    run("eval", page, "document.title = 'Elsewhere'")
+    retry(lambda: f"{page}:2" in ask("page elsewhere told").split())
+    typed(there=True)
+    run("eval", page, "field.value = 'half a word', field.setSelectionRange(4, 4)")
+    # One that closes there would open again there, whatever closes here.
+    address = run("eval", page, "location.href")
+    gone = ask(f"page elsewhere open 0 {address}")
+    run("close", gone)
+    run("close", str(run("open", "--background", address)))
+    retry(lambda: ask("page elsewhere closed") == gone)
+    ask("page elsewhere close")
+    retry(lambda: shown(other))
+    run("show", page)
+    retry(lambda: shown(page) and width() == here)
+    assert now() == before, (before, now())
+    typed(there=False)
+    ask(f"page elsewhere take {gone}")
+    assert ask("page elsewhere closed") == gone, "its place did not go along"
+    ask("page elsewhere close")
+    ended, heard = clocks()
+    assert (ended - began) - (heard - sound) < .5, ("its sound stopped", ended - began, heard - sound)
+    print("A page went to another window and came back as it was", flush=True)
 
 
 def check_cover(path, share):
@@ -1261,6 +1336,22 @@ def exercise(home, cli, httpd, listener, window_input=False):
         retry(lambda: str(remote) in [str(p["page"]) for p in run("list")] and where(remote) == "tab")
         run("close", remote)
         run("close", second)
+        retry(lambda: state()["pages"] == 1)
+        moving = str(run("open", url + "moves"))
+        run("show", moving)
+        run("wait", moving, "#field")
+        retry(lambda: state()["page"] == int(moving) and state()["attached"])
+
+        def type_z(there):
+            if LINUX:
+                run("click", moving, "#field")
+                return run("type", moving, "z")
+            for what in (f"click-content-100-{run('eval', moving, 'innerHeight') - 50}", "click-key-letter"):
+                done = json.loads(ask(f"page elsewhere {what} {moving}")) if there else state(what)
+                assert done["clicked"], what
+
+        check_moves(ask, run, moving, tab, type_z)
+        run("close", moving)
         retry(lambda: state()["pages"] == 1)
         assert url in ms("read", tid)
         proc.stdin.close()

@@ -396,7 +396,7 @@ void forgetDeadElementFolders(void) {
   if (self.pickingMany) {
     self.pickingMany = NO;
     [self endGuard];
-    notifyWindow(self.number, PageElements);
+    notifyWindow(self, PageElements);
   }
 }
 - (void)armPicking {
@@ -428,7 +428,7 @@ void forgetDeadElementFolders(void) {
   [self startGuard];
   [self armPicking];
   refreshTabs(self);
-  notifyWindow(self.number, PageElements);
+  notifyWindow(self, PageElements);
 }
 // Pointing's guard in every document of the page from now on and in those
 // there are, and the frames of other processes covered as Chromium tells
@@ -729,7 +729,7 @@ void forgetDeadElementFolders(void) {
     return;
   self.elementsDropped++;
   tellState(self);
-  notifyWindow(self.number, PageElements);
+  notifyWindow(self, PageElements);
 }
 - (void)keepElement:(NSMutableDictionary *)entry picture:(BOOL)picture then:(NSNumber *)hover {
   entry[@"note"] = @"";
@@ -739,7 +739,7 @@ void forgetDeadElementFolders(void) {
   void (^keep)(void) = ^{
     if (self.elements.count < 32)
       [self.elements addObject:entry];
-    notifyWindow(self.number, PageElements);
+    notifyWindow(self, PageElements);
     if (hover)
       [self hoverAgain:hover];
   };
@@ -773,7 +773,7 @@ void forgetDeadElementFolders(void) {
   [self.elements removeAllObjects];
   self.elementsDropped = 0;
   tellState(self);
-  notifyWindow(self.number, PageElements);
+  notifyWindow(self, PageElements);
 }
 // The list thrown away, the pictures of what it held with it.
 - (void)discardElements {
@@ -788,7 +788,7 @@ void forgetDeadElementFolders(void) {
   for (NSDictionary *element in [self.elements objectsAtIndexes:at])
     removePicture(element[@"picture"]);
   [self.elements removeObjectsAtIndexes:at];
-  notifyWindow(self.number, PageElements);
+  notifyWindow(self, PageElements);
 }
 // Every picture of the page's, sent ones too: it closed.
 - (void)forgetPictures {

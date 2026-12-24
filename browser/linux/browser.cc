@@ -20,14 +20,12 @@
 #include <gdk/x11/gdkx.h>
 #endif
 
-static GtkWidget *overlay;
+// The windows that show pages, each by the overlay of its view, the main
+// one's first: a page no window asked for, or whose window closed, is its.
+static std::vector<GtkWidget *> overlays;
 static void (*notifyPane)(void *, unsigned, unsigned);
-// Where the window shows pages, by number, in points from its top left,
-// with the card's bottom corners each reaches.
-static std::map<unsigned, GdkRectangle> frames;
-static std::map<unsigned, unsigned> corners;
 static unsigned long shows;
-static bool testing, isolatedProfile, started, failed, bridged, bound, switching;
+static bool testing, isolatedProfile, started, failed, bridged, switching;
 bool browserQuitting;
 static std::vector<P> pages;
 static std::map<int, cef_browser_t *> admin;
@@ -42,7 +40,9 @@ bool browserBridged() { return bridged; }
 const std::vector<P> &allPages() { return pages; }
 P selectedPage() { return selected; }
 void selectPage(const P &page) { selected = page; }
-GtkWidget *browserOverlay() { return overlay; }
+GtkWidget *browserOverlay(const P &page) {
+  return page && page->overlay ? page->overlay : overlays.empty() ? nullptr : overlays.front();
+}
 double monotonic() { return g_get_monotonic_time() / 1e6; }
 
 #define API(name) static __typeof__(&name) fn_##name
@@ -222,8 +222,8 @@ static P pageFor(cef_browser_t *b) {
 static void detach(const P &page);
 static void present(const P &page);
 static void fitBrowser();
-static P newPage(unsigned opener, const std::string &url, std::string &error, bool internal,
-                 const std::string &origin);
+static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
+                 bool internal, const std::string &origin);
 static void enroll(const P &page);
 
 // Chromium's Linux loop dispatches GTK sources on the same GLib context.
@@ -253,6 +253,7 @@ static void checkTermination() {
 }
 
 void tell(const P &page, PageNews news) {
+  GtkWidget *overlay = browserOverlay(page);
   if (!browserQuitting && overlay && notifyPane && page && page->number)
     notifyPane(overlay, (unsigned)page->number, news);
 }
@@ -262,7 +263,7 @@ static P numbered(const std::string &number) {
       return page;
   return nullptr;
 }
-void focusTerminal() {
+static void focusTerminal(GtkWidget *overlay) {
   if (testing || !overlay)
     return;
   GtkWidget *terminal = gtk_overlay_get_child(GTK_OVERLAY(overlay));
@@ -277,25 +278,24 @@ static void detach(const P &page) {
   leavePane(page);
   // GTK leaves the keyboard nowhere when its widget goes away.
   if (focused && !switching)
-    focusTerminal();
+    focusTerminal(page->overlay);
 }
 static void present(const P &page) {
   if (!page)
     return;
-  auto frame = frames.find(page->number);
-  if (frame == frames.end() || !overlay || !page->host) {
+  if (!page->placed || !page->overlay || !page->host) {
     detach(page);
     return;
   }
   // The App supplies points from the top left of its view.
-  GdkRectangle r = frame->second;
+  GdkRectangle r = page->frame;
   if (r.width < 120 || r.height - kToolbar < 60) {
     detach(page);
     return;
   }
   if (!page->attached)
     page->shown = ++shows;
-  showPane(page, r, corners[page->number]);
+  showPane(page, r, page->corners);
   if (page->focusWhenShown && !testing)
     focusPane(page, page->address.empty() || page->address == "about:blank");
   page->focusWhenShown = false;
@@ -313,27 +313,63 @@ static void fitBrowser() {
   // Pages that go first, so that the keyboard can move to one that comes.
   std::vector<P> all = pages;
   for (auto &page : all)
-    if (!frames.count(page->number))
+    if (!page->placed)
       present(page);
   for (auto &page : all)
-    if (frames.count(page->number))
+    if (page->placed)
       present(page);
 }
-// Each page shown: "number,x,y,width,height,corners". The others go.
-static void applyLayout(const char *arg) {
-  frames.clear();
-  corners.clear();
+// Each page a window shows: "number,x,y,width,height,corners". Its others
+// go; those of another window stay as they are.
+static void applyLayout(GtkWidget *overlay, const char *arg) {
+  for (auto &page : pages)
+    if (page->overlay == overlay)
+      page->placed = false;
   gchar **parts = g_strsplit(arg, " ", -1);
   for (gchar **part = parts; *part; part++) {
     unsigned number, round = 0;
     int x, y, w, h;
     if (sscanf(*part, "%u,%d,%d,%d,%d,%u", &number, &x, &y, &w, &h, &round) < 5)
       continue;
-    frames[number] = GdkRectangle{x, y, w, h};
-    corners[number] = round;
+    for (auto &page : pages)
+      if ((unsigned)page->number == number && page->overlay == overlay) {
+        page->placed = true;
+        page->frame = GdkRectangle{x, y, w, h};
+        page->corners = round;
+      }
   }
   g_strfreev(parts);
   fitBrowser();
+}
+// A page goes to another window as it is, which shows it with its next
+// layout. One that is shown stays awake until then, so that what plays in
+// it plays on.
+static void take(const P &page, GtkWidget *overlay) {
+  if (page->overlay == overlay)
+    return;
+  bool shown = page->attached;
+  if (shown)
+    page->wake();
+  detach(page);
+  removePane(page->number);
+  page->overlay = overlay;
+  page->placed = false;
+  if (page->host && overlay)
+    page->host->set_windowless_frame_rate(page->host, paneRefresh(overlay));
+  if (shown)
+    page->settle();
+  moveScriptDialog(page);
+}
+// A window closes, and leaves the pages it had to the main one.
+static void unbind(GtkWidget *overlay) {
+  overlays.erase(std::remove(overlays.begin(), overlays.end(), overlay), overlays.end());
+  if (panesDragging() == overlay)
+    setPanesDragging(nullptr);
+  std::vector<P> all = pages;
+  for (auto &page : all)
+    if (page->overlay == overlay)
+      take(page, browserOverlay(nullptr));
+  leaveClosed(overlay, browserOverlay(nullptr));
 }
 void updateBrowserActivity(const P &page) {
   if (!page)
@@ -428,7 +464,7 @@ static int CEF_CALLBACK beforePopup(cef_life_span_handler_t *, cef_browser_t *br
       !(url.empty() || webURL(url) || url == "about:blank" || prefixed(url, "blob:")))
     return 1;
   windowless(info, opener->width, opener->height);
-  settings->windowless_frame_rate = paneRefresh();
+  settings->windowless_frame_rate = paneRefresh(browserOverlay(opener));
   settings->background_color = 0xffffffff;
   return 0;
 }
@@ -439,7 +475,7 @@ static void CEF_CALLBACK beforeTools(cef_life_span_handler_t *, cef_browser_t *b
   Ref a{browser};
   P source = pageFor(browser);
   windowless(info, source ? source->width : kDefaultWidth, source ? source->height : 600);
-  settings->windowless_frame_rate = paneRefresh();
+  settings->windowless_frame_rate = paneRefresh(browserOverlay(source));
   settings->background_color = 0xffffffff;
   if (out && *out != &client.value) {
     releaseCEF(*out);
@@ -485,6 +521,7 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   page->identifier = browser->get_identifier(browser);
   page->host = host;
   page->number = ++nextNumber;
+  page->overlay = opener->overlay;
   page->opener = opener->opener;
   // A tab right after the page it came from: the window decides.
   page->origin = "page " + std::to_string(opener->number);
@@ -514,7 +551,6 @@ static void CEF_CALLBACK beforeClose(cef_life_span_handler_t *, cef_browser_t *b
   page->cancel("The page closed");
   bool enrolled = std::find(pages.begin(), pages.end(), page) != pages.end();
   pages.erase(std::remove(pages.begin(), pages.end(), page), pages.end());
-  frames.erase(page->number);
   removePane(page->number);
   if (selected == page)
     selected = nullptr;
@@ -698,7 +734,8 @@ static int CEF_CALLBACK openFromTab(cef_request_handler_t *, cef_browser_t *brow
     if (!source || !source->host || browserQuitting)
       return;
     std::string error;
-    if (!newPage(source->opener, url, error, false, "page " + std::to_string(source->number)))
+    if (!newPage(source->overlay, source->opener, url, error, false,
+                 "page " + std::to_string(source->number)))
       browserNotice(source, error);
   });
   return 1;
@@ -725,7 +762,7 @@ static int CEF_CALLBACK screenInfo(cef_render_handler_t *, cef_browser_t *browse
                                    cef_screen_info_t *info) {
   P page = pageFor(browser);
   releaseCEF(browser);
-  info->device_scale_factor = (float)(page ? page->scale : paneScale());
+  info->device_scale_factor = (float)(page ? page->scale : paneScale(browserOverlay(page)));
   info->depth = 24;
   info->depth_per_component = 8;
   info->is_monochrome = 0;
@@ -861,7 +898,8 @@ static int CEF_CALLBACK menuCommand(cef_context_menu_handler_t *, cef_browser_t 
     soon([page, link] {
       std::string error;
       if (page->host)
-        newPage(page->opener, link, error, false, "page " + std::to_string(page->number));
+        newPage(page->overlay, page->opener, link, error, false,
+                "page " + std::to_string(page->number));
     });
     return 1;
   }
@@ -1099,12 +1137,13 @@ static void closeAdmin() {
     releaseCEF(host);
   }
 }
-static void extensions(bool manage) {
+static void extensions(const P &page, bool manage) {
   if (browserQuitting || (isolatedProfile && !g_getenv("MOONSHIP_TEST_BROWSER_WINDOWS")))
     return;
   if (bridged || admin.size() >= 8) {
     if (!testing)
-      noticeSheet("Chromium needs a window", "Check the display or close an extension window.");
+      noticeSheet(browserOverlay(page), "Chromium needs a window",
+                  "Check the display or close an extension window.");
     return;
   }
   cef_window_info_t info = {};
@@ -1117,7 +1156,8 @@ static void extensions(bool manage) {
   auto *b = fn_cef_browser_host_create_browser_sync(&info, lend(adminClient), url, &settings,
                                                     nullptr, nullptr);
   if (!b && !testing)
-    noticeSheet("Could not open Chromium", "The extension window could not be created.");
+    noticeSheet(browserOverlay(page), "Could not open Chromium",
+                "The extension window could not be created.");
   releaseCEF(b);
 }
 
@@ -1311,8 +1351,8 @@ static void enroll(const P &page) {
   if (!page->tools)
     page->startObserving();
 }
-static P newPage(unsigned opener, const std::string &url, std::string &error, bool internal,
-                 const std::string &origin) {
+static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
+                 bool internal, const std::string &origin) {
   if (browserQuitting) {
     error = "Moonship is closing";
     return nullptr;
@@ -1333,7 +1373,8 @@ static P newPage(unsigned opener, const std::string &url, std::string &error, bo
   page->origin = origin;
   page->address = url;
   page->internal = internal;
-  page->scale = paneScale();
+  page->overlay = overlay;
+  page->scale = paneScale(browserOverlay(page));
   if (selected) {
     page->width = selected->width;
     page->height = selected->height;
@@ -1343,7 +1384,7 @@ static P newPage(unsigned opener, const std::string &url, std::string &error, bo
   windowless(&info, page->width, page->height);
   cef_browser_settings_t settings = {};
   settings.size = sizeof(settings);
-  settings.windowless_frame_rate = paneRefresh();
+  settings.windowless_frame_rate = paneRefresh(browserOverlay(page));
   settings.background_color = 0xffffffff;
   P outer = adopting;
   adopting = page;
@@ -1471,7 +1512,7 @@ void Page::perform(const std::string &op) {
   else if (op == "stop")
     browser->stop_load(browser);
   else if (op == "manage-extensions" || op == "visit-store")
-    extensions(op == "manage-extensions");
+    extensions(self, op == "manage-extensions");
   else if (op == "close-admin" && testing)
     closeAdmin();
   else if (op == "new")
@@ -1496,7 +1537,7 @@ void Page::perform(const std::string &op) {
                              address.c_str());
   } else if (op == "external" && webURL(address) && !isolatedProfile) {
     GtkUriLauncher *launcher = gtk_uri_launcher_new(address.c_str());
-    gtk_uri_launcher_launch(launcher, browserWindow(), nullptr, nullptr, nullptr);
+    gtk_uri_launcher_launch(launcher, browserWindow(self), nullptr, nullptr, nullptr);
     g_object_unref(launcher);
   }
 }
@@ -1515,14 +1556,14 @@ void Page::inspect() {
   windowless(&info, width, height);
   cef_browser_settings_t settings = {};
   settings.size = sizeof(settings);
-  settings.windowless_frame_rate = paneRefresh();
+  settings.windowless_frame_rate = paneRefresh(browserOverlay(shared_from_this()));
   toolsFor = number;
   host->show_dev_tools(host, &info, lend(client), &settings, nullptr);
 }
 
-void browserNotice(const P &, const std::string &message) {
+void browserNotice(const P &page, const std::string &message) {
   if (!testing)
-    noticeSheet(message, "");
+    noticeSheet(browserOverlay(page), message, "");
 }
 
 // Without a display of its own Chromium keeps a private clipboard. Text
@@ -1657,7 +1698,7 @@ static bool listed(const std::string &value, std::initializer_list<const char *>
 
 static void agentRequest(unsigned caller, const std::vector<std::string> &args, Response reply) {
   const std::string cmd = args.empty() ? "" : args[0];
-  if (browserQuitting || !bound) {
+  if (browserQuitting || overlays.empty()) {
     reply("", "Moonship is closing");
     return;
   }
@@ -1691,7 +1732,8 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
     // Beside the agent's own Terminal, or a tab behind: never the keys.
     std::string error;
     std::string origin = (background ? "agent-background " : "agent ") + std::to_string(caller);
-    P p = newPage(caller, args.back(), error, false, origin);
+    // The main window hears of it, and decides where it goes.
+    P p = newPage(browserOverlay(nullptr), caller, args.back(), error, false, origin);
     if (!p) {
       reply("", error);
       return;
@@ -1894,19 +1936,28 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
                                        void (*callback)(void *, unsigned, unsigned)) {
   if (!action)
     return nullptr;
+  auto *overlay = (GtkWidget *)raw;
+  // Each window that shows pages, once.
   if (!strncmp(action, "bind", 4)) {
-    if (bound || !raw || !GTK_IS_OVERLAY(raw))
-      return bound ? "bound" : nullptr;
-    overlay = GTK_WIDGET(raw);
-    notifyPane = callback;
-    testing = !strcmp(action, "bind-test");
-    isolatedProfile = testing || !strcmp(action, "bind-window-test");
-    nextNumber = g_random_int_range(100000, 1000000);
+    if (!raw || !GTK_IS_OVERLAY(raw))
+      return nullptr;
+    if (std::find(overlays.begin(), overlays.end(), overlay) != overlays.end())
+      return "bound";
+    if (!notifyPane) {
+      notifyPane = callback;
+      testing = !strcmp(action, "bind-test");
+      isolatedProfile = testing || !strcmp(action, "bind-window-test");
+      nextNumber = g_random_int_range(100000, 1000000);
+    }
     installOverlay(overlay);
-    bound = true;
+    overlays.push_back(overlay);
     return "bound";
   }
-  if (!bound)
+  if (!strcmp(action, "unbind")) {
+    unbind(overlay);
+    return "ok";
+  }
+  if (!notifyPane)
     return nullptr;
   if (!strcmp(action, "stop-loop")) {
     stopBrowserLoop();
@@ -1919,7 +1970,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   if (browserQuitting)
     return nullptr;
   if (!strncmp(action, "layout", 6)) {
-    applyLayout(action);
+    applyLayout(overlay, action);
     return "ok";
   }
   std::string request = action;
@@ -1959,11 +2010,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     return "ok";
   }
   if (op == "focus-terminal") {
-    focusTerminal();
+    focusTerminal(overlay);
     return "ok";
   }
   if (op == "drag-on" || op == "drag-off") {
-    setPanesDragging(op == "drag-on");
+    setPanesDragging(op == "drag-on" ? overlay : nullptr);
     return "ok";
   }
   if (op == "title") {
@@ -2007,8 +2058,17 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     page->perform(tokens[2]);
     return "ok";
   }
+  // From its window to this one, as it is: a page, or where one closed
+  // lately was, to come back here.
+  if (op == "take" && tokens.size() == 2) {
+    if (page)
+      take(page, overlay);
+    else
+      takeClosed((unsigned)strtoul(tokens[1].c_str(), nullptr, 10), overlay);
+    return "ok";
+  }
   if (op == "closed") {
-    actionResult = closedLast();
+    actionResult = closedLast(overlay);
     return actionResult.c_str();
   }
   // A page opened from a Terminal: its number.
@@ -2021,15 +2081,15 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       url = request.substr(op.size() + tokens[1].size() + 2);
     }
     if (op == "reopen") {
-      url = reopenAddress();
+      url = reopenAddress(overlay);
       if (url.empty())
         return nullptr;
     }
     std::string error;
-    P p = newPage(opener, url, error, false, "");
+    P p = newPage(overlay, opener, url, error, false, "");
     if (!p) {
       if (!testing)
-        noticeSheet("Could not open Chromium", error);
+        noticeSheet(overlay, "Could not open Chromium", error);
       else
         g_printerr("moonship: browser: %s\n", error.c_str());
       return nullptr;
@@ -2053,12 +2113,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     return "ok";
   P shown = page;
   Json state = Json::object();
-  bool inside = true;
-  auto frame = shown ? frames.find(shown->number) : frames.end();
-  if (shown && frame != frames.end() && gtk_widget_get_width(overlay) > 0)
-    inside = frame->second.x >= 0 && frame->second.y >= 0 &&
-             frame->second.x + frame->second.width <= gtk_widget_get_width(overlay) &&
-             frame->second.y + frame->second.height <= gtk_widget_get_height(overlay);
+  bool inside = !shown || shown->overlay == overlay;
+  if (shown && shown->placed && gtk_widget_get_width(overlay) > 0)
+    inside = inside && shown->frame.x >= 0 && shown->frame.y >= 0 &&
+             shown->frame.x + shown->frame.width <= gtk_widget_get_width(overlay) &&
+             shown->frame.y + shown->frame.height <= gtk_widget_get_height(overlay);
   state.set("attached", shown && shown->attached && inside);
   state.set("loaded", shown && !shown->title.empty() && shown->browser &&
                           !shown->browser->is_loading(shown->browser));
@@ -2094,9 +2153,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   state.set("scale", shown ? captureScale(shown) : 0);
   state.set("feedback", shown && captureShared(shown));
   state.set("failure", shown ? captureFailure(shown) : "");
-  state.set("dragging", panesDragging());
+  state.set("dragging", panesDragging() != nullptr);
   state.set("clicked", clicked);
-  state.set("terminalResponder", terminalFocused());
+  state.set("terminalResponder", terminalFocused(overlay));
   state.set("started", started);
   state.set("page", shown ? shown->number : 0);
   std::string activity;

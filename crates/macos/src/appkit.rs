@@ -752,6 +752,8 @@ impl Drop for Window {
     /// at once, or after the event it is at.
     fn drop(&mut self) {
         let (view, window) = (self.view.0, self.id());
+        // The pages of the browser are the other windows' from now on.
+        let _ = crate::browser::call(view, "unbind");
         let state = state_of(view);
         state.open.set(false);
         SHARED.with_borrow_mut(|shared| shared.open.retain(|open| *open != view));

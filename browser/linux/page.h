@@ -93,6 +93,13 @@ struct Page : std::enable_shared_from_this<Page> {
   cef_browser_host_t *host = nullptr;
   cef_registration_t *observer = nullptr;
   int number = 0, identifier = -1;
+  // The window that has it, and where that one shows it, in points from its
+  // top left, with the card's bottom corners it reaches: 1 the left, 2 the
+  // right.
+  GtkWidget *overlay = nullptr;
+  bool placed = false;
+  GdkRectangle frame = {0, 0, 0, 0};
+  unsigned corners = 0;
   std::string title, address, status;
   // The Terminal it was opened from, how it came, its size and when it was
   // last shown.
@@ -194,7 +201,6 @@ bool browserBridged();
 void browserNotice(const P &page, const std::string &message);
 bool webURL(const std::string &url);
 bool webDocument(const std::string &url);
-void focusTerminal();
 unsigned after(unsigned milliseconds, std::function<void()> work);
 void soon(std::function<void()> work);
 // Runs the work off the main thread, then the result on it.
@@ -218,7 +224,8 @@ std::string dataFolder();
 std::string hostName(const std::string &url);
 std::string tabName(const P &page);
 double monotonic();
-GtkWidget *browserOverlay();
+// The window a page is in, or else the main one.
+GtkWidget *browserOverlay(const P &page);
 std::string uuid();
 void exportSelection(const P &page);
 void pasteClipboard(const P &page);
@@ -240,22 +247,22 @@ void setPageCursor(const P &page);
 void setPageTooltip(const P &page);
 void setPaneColor(double r, double g, double b);
 void paneColor(double &r, double &g, double &b);
-void setPanesDragging(bool dragging);
-bool panesDragging();
+// The window a tab is dragged in, if any.
+void setPanesDragging(GtkWidget *overlay);
+GtkWidget *panesDragging();
 bool testClick(const P &page, const std::string &identifier);
-double paneScale();
-int paneRefresh();
-bool terminalFocused();
-void confirmSheet(const std::string &message, const std::string &detail, const std::string &accept,
-                  std::function<void(bool)> done);
-void noticeSheet(const std::string &message, const std::string &detail);
-GtkWindow *browserWindow();
+double paneScale(GtkWidget *overlay);
+int paneRefresh(GtkWidget *overlay);
+bool terminalFocused(GtkWidget *overlay);
+void noticeSheet(GtkWidget *overlay, const std::string &message, const std::string &detail);
+GtkWindow *browserWindow(const P &page);
 void showContextMenu(const P &page, struct _cef_context_menu_params_t *params,
                      struct _cef_menu_model_t *model,
                      struct _cef_run_context_menu_callback_t *callback);
 void showScriptDialog(const P &page, int kind, const std::string &message, const std::string &value,
                       struct _cef_jsdialog_callback_t *callback);
 void closeScriptDialog(const P &page);
+void moveScriptDialog(const P &page);
 void showFileDialog(const P &page, int mode, const std::string &title, const std::string &path,
                     struct _cef_file_dialog_callback_t *callback);
 void imeRange(const P &page);
@@ -300,5 +307,7 @@ bool captureTest(const P &page, const std::string &action);
 bool flattenPNG(const std::string &png, std::string &out);
 // Addresses of pages closed lately, the last first to come back.
 void rememberTab(const P &page);
-std::string closedLast();
-std::string reopenAddress();
+std::string closedLast(GtkWidget *overlay);
+std::string reopenAddress(GtkWidget *overlay);
+void takeClosed(unsigned number, GtkWidget *overlay);
+void leaveClosed(GtkWidget *overlay, GtkWidget *to);

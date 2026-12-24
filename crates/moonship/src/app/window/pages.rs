@@ -4,11 +4,14 @@
 //!
 //! With `--control` and no browser, a stand-in asked for by `page on` keeps
 //! pages as words, so that the window's part can be tested without Chromium.
+//! With one, `page elsewhere` has another window for its pages, for tests of
+//! a page that goes from window to window.
 use super::*;
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
 use crate::app::browser_pane::{Dock, Place};
 use crate::app::icons::Icon;
 use crate::app::sidebar::Opening;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
 /// What the browser tells of a page, as `browser/Page.h` numbers it.
@@ -412,9 +415,59 @@ impl Viewer {
     }
 
     /// A line of the control channel for the stand-in: what an agent or a
-    /// page itself would do.
+    /// page itself would do. Or for the other window.
     pub(super) fn obey_pages(&mut self, words: &[&str]) -> Result<String, String> {
-        self.stand_in.obey(words)
+        match words {
+            ["elsewhere", words @ ..] => self.page_elsewhere(&words.join(" ")),
+            _ => self.stand_in.obey(words),
+        }
+    }
+
+    /// `page elsewhere WORDS`: words for the browser from the other window,
+    /// which the first of them opens. `show` puts it on the screen, `told`
+    /// says what pages told it, the number and the news of each, and with
+    /// `close` its pages are this window's again, as they come in front.
+    fn page_elsewhere(&mut self, words: &str) -> Result<String, String> {
+        if words == "close" {
+            self.stand_in.elsewhere = None;
+            return Ok(String::new());
+        }
+        let there = match &mut self.stand_in.elsewhere {
+            Some(there) => there,
+            none => none.insert(Elsewhere::open(self.renderer.device())?),
+        };
+        match words {
+            "show" => there.window.show(),
+            "told" => return Ok(there.told.take().join(" ")),
+            _ => return there.window.view().browser(words),
+        }
+        Ok(String::new())
+    }
+}
+
+/// A window that has pages and nothing else.
+struct Elsewhere {
+    window: Window,
+    told: Rc<RefCell<Vec<String>>>,
+}
+
+impl Elsewhere {
+    fn open(device: &desktop::graphics::Device) -> Result<Elsewhere, String> {
+        let told = Rc::<RefCell<Vec<String>>>::default();
+        let window = Window::new("Elsewhere", (900.0, 640.0), device, true, true, Box::new(Hearing(told.clone())))?;
+        window.view().browser("bind")?;
+        Ok(Elsewhere { window, told })
+    }
+}
+
+/// Keeps what pages told that window.
+struct Hearing(Rc<RefCell<Vec<String>>>);
+
+impl Handler for Hearing {
+    fn event(&mut self, _: View, event: Event) {
+        if let Event::Browser { id, action } = event {
+            self.0.borrow_mut().push(format!("{id}:{action}"));
+        }
     }
 }
 
@@ -464,6 +517,8 @@ pub(super) struct StandIn {
     terminals: Vec<(u32, String)>,
     /// The cookies given last, by their count.
     imported: usize,
+    /// The other window for a real browser's pages.
+    elsewhere: Option<Elsewhere>,
 }
 
 impl StandIn {

@@ -92,7 +92,7 @@ static NSTimeInterval now(void) { return NSProcessInfo.processInfo.systemUptime;
   if (alert) {
     NSAlert *a = [NSAlert new];
     a.messageText = reason;
-    [a beginSheetModalForWindow:browserSheetParent() completionHandler:nil];
+    [a beginSheetModalForWindow:browserSheetParent(self.page) completionHandler:nil];
   }
 }
 - (void)present:(NSData *)data {

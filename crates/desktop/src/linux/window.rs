@@ -630,6 +630,8 @@ impl Drop for Window {
     /// through, and at once where nothing of it is at work.
     fn drop(&mut self) {
         let Some((_here, s)) = self.0.enter() else { return };
+        // The pages of the browser are the other windows' from now on.
+        let _ = super::browser::call(s.overlay, "unbind");
         if let Some(name) = s.saved_frame.borrow().as_deref()
             && unsafe { gtk_window_is_fullscreen(s.native) } == 0
         {

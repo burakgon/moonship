@@ -19,11 +19,13 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 
-static __weak NSView *terminal;
+// The windows that show pages, each by its view, the main one's first: a
+// page no window asked for, or whose window closed, is its.
+static NSMutableArray<NSView *> *homes;
 static void (*notifyPane)(void *, unsigned, unsigned);
-// Where the window shows pages, by number, in points from its top left.
-static NSMutableDictionary<NSNumber *, NSValue *> *frames;
-static BOOL testing, isolatedProfile, started, quitting, dragging;
+static BOOL testing, isolatedProfile, started, quitting;
+// The window a tab is dragged in, if any.
+static __weak NSView *dragging;
 static NSMutableArray<Page *> *pages;
 static Page *selected;
 static NSTimeInterval activated;
@@ -33,8 +35,13 @@ static NSUInteger shows;
 static cef_color_t cardColor;
 static BOOL cardDark;
 
-BOOL browserFirstMouse(NSTimeInterval timestamp) {
-  NSWindow *parent = terminal.window;
+static NSView *homeIn(NSWindow *window) {
+  for (NSView *home in homes)
+    if (window && home.window == window)
+      return home;
+  return nil;
+}
+static BOOL browserFirstMouse(NSWindow *parent, NSTimeInterval timestamp) {
   if (!parent || parent.attachedSheet || NSApp.modalWindow ||
       (!testing && (!NSApp.active || timestamp <= activated)))
     return NO;
@@ -46,8 +53,15 @@ BOOL browserFirstMouse(NSTimeInterval timestamp) {
 
 BOOL browserTesting(void) { return testing; }
 static int nextNumber;
-// Addresses of pages closed lately, the last first to come back.
-static NSMutableArray<NSDictionary *> *closed;
+// Addresses of pages closed lately, the last first to come back, in the
+// window that had the page.
+static NSMutableArray<NSMutableDictionary *> *closed;
+static NSMutableDictionary *lastClosed(NSView *home) {
+  for (NSMutableDictionary *entry in closed.reverseObjectEnumerator)
+    if (entry[@"home"] == home)
+      return entry;
+  return nil;
+}
 static int liveWindows;
 static void *library;
 
@@ -153,9 +167,9 @@ static void fitBrowser(void);
 static void checkTermination(void);
 static void assistPump(void);
 static void finishBrowserInput(void);
-static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString *profile,
-                     NSString **error);
-static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *origin,
+static Page *newPage(NSView *home, unsigned opener, NSString *url, NSString *origin,
+                     NSString *profile, NSString **error);
+static Page *attachView(cef_browser_view_t *view, NSView *home, unsigned opener, NSString *origin,
                         NSString *profile, BOOL popup);
 
 static void chromeCommand(Page *page, const char *name) {
@@ -220,9 +234,10 @@ static NSString *browserKey(NSEvent *event) {
 // submenus, address suggestions or a sheet.
 static NSWindow *outsideMenuPress(NSEvent *event) {
   NSWindow *owner = NSApp.keyWindow;
-  NSWindow *parent = terminal.window;
-  if (testing || !parent || owner.parentWindow != parent || !owner.childWindows.count ||
-      (event.window != parent && event.window != owner) || !browserFirstMouse(event.timestamp))
+  NSWindow *parent = owner.parentWindow;
+  if (testing || !homeIn(parent) || !owner.childWindows.count ||
+      (event.window != parent && event.window != owner) ||
+      !browserFirstMouse(parent, event.timestamp))
     return nil;
   for (NSWindow *child in owner.childWindows)
     if (child.visible && child.level == NSPopUpMenuWindowLevel)
@@ -286,13 +301,14 @@ static __weak NSMenu *contextMenu;
   // Let AppKit consume the dismissal itself. End tracking immediately
   // so the next click reaches its target. Leave submenus to AppKit.
   if (dequeue && [mode isEqual:NSEventTrackingRunLoopMode] && contextMenu) {
+    NSWindow *key = NSApp.keyWindow, *parent = homeIn(key) ? key : key.parentWindow;
     BOOL outside = event.type == NSEventTypeLeftMouseDown && event.window &&
-                   (event.window == terminal.window || event.window == NSApp.keyWindow);
+                   (homeIn(event.window) || event.window == key);
     BOOL escape = event.type == NSEventTypeKeyDown && event.keyCode == kVK_Escape &&
                   !contextMenu.highlightedItem.submenu &&
                   !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                            NSEventModifierFlagOption | NSEventModifierFlagShift));
-    if ((outside || escape) && browserFirstMouse(event.timestamp))
+    if ((outside || escape) && browserFirstMouse(parent, event.timestamp))
       [contextMenu cancelTrackingWithoutAnimation];
   }
   return event;
@@ -300,7 +316,7 @@ static __weak NSMenu *contextMenu;
 - (void)sendEvent:(NSEvent *)event {
   // Only explicit --control gestures belong to a private test window.
   // Physical mouse motion may otherwise interrupt a scripted drag.
-  if (testing && event.type == NSEventTypeMouseMoved && event.window == terminal.window)
+  if (testing && event.type == NSEventTypeMouseMoved && homeIn(event.window))
     return;
   BOOL press = event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
                event.type == NSEventTypeOtherMouseDown;
@@ -308,7 +324,7 @@ static __weak NSMenu *contextMenu;
                  event.type == NSEventTypeOtherMouseUp;
   BOOL input = started && (press || release || event.type == NSEventTypeKeyDown ||
                            event.type == NSEventTypeKeyUp);
-  BOOL browserInput = input && (event.window != terminal.window || NSApp.keyWindow != terminal.window);
+  BOOL browserInput = input && (!homeIn(event.window) || !homeIn(NSApp.keyWindow));
   BOOL old = self.handlingSendEvent;
   self.handlingSendEvent = YES;
   @try {
@@ -418,12 +434,12 @@ static __weak NSMenu *contextMenu;
       }
     }
     NSWindow *owner = press && started ? outsideMenuPress(event) : nil;
+    NSWindow *parent = owner.parentWindow;
     [super sendEvent:event];
     // Chromium can keep mouse capture and an overlapping omnibox popup
     // throughout the menu fade, swallowing the next click. Let Chrome
     // consume the dismissal first. Resigning key ends capture immediately.
     // Restore the browser only if it was the destination of this press.
-    NSWindow *parent = terminal.window;
     if (owner && owner.keyWindow && owner.parentWindow == parent && NSApp.active &&
         !parent.attachedSheet && !NSApp.modalWindow) {
       [parent makeKeyWindow];
@@ -432,12 +448,12 @@ static __weak NSMenu *contextMenu;
     }
     // A cancelled drag, dismissed menu or control that did not select a
     // new pane can leave the parent key while Chromium is still selected.
+    NSView *home = homeIn(event.window);
     if (!testing && (press || event.type == NSEventTypeLeftMouseUp || event.type == NSEventTypeRightMouseUp) &&
-        event.window && event.window == terminal.window &&
-        !NSEvent.pressedMouseButtons && terminal.window.keyWindow &&
-        terminal.window.firstResponder == terminal && !terminal.window.attachedSheet && NSApp.active) {
+        home && !NSEvent.pressedMouseButtons && home.window.keyWindow &&
+        home.window.firstResponder == home && !home.window.attachedSheet && NSApp.active) {
       for (Page *p in pages)
-        if (p.nativeWindow.parentWindow)
+        if (p.home == home && p.nativeWindow.parentWindow)
           tell(p, PageReconcile);
     }
   } @finally {
@@ -600,11 +616,12 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
       closed = [NSMutableArray array];
     if (closed.count >= 10)
       [closed removeObjectAtIndex:0];
-    [closed addObject:@{
+    [closed addObject:[@{
       @"number" : @(page.number),
       @"address" : page.address,
-      @"profile" : page.profile ?: @"default"
-    }];
+      @"profile" : page.profile ?: @"default",
+      @"home" : page.home ?: (id)NSNull.null
+    } mutableCopy]];
   }
   [page.capture revoke];
   detach(page);
@@ -615,7 +632,6 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
   [pages removeObject:page];
   pageGone(page);
   [page forgetPictures];
-  [frames removeObjectForKey:@(page.number)];
   if (selected == page)
     selected = nil;
   releaseCEF(page->observer);
@@ -799,7 +815,7 @@ static int popupCreated(cef_browser_view_delegate_t *self, cef_browser_view_t *s
   }
   // A tab right after the page it came from: the window decides.
   NSString *origin = [NSString stringWithFormat:@"page %d", opener.number];
-  return attachView(popup, opener.opener, origin, opener.profile, YES) != nil;
+  return attachView(popup, opener.home, opener.opener, origin, opener.profile, YES) != nil;
 }
 
 // The Chrome app menu can create a separate BrowserNativeWidgetWindow.
@@ -860,7 +876,7 @@ static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int c
       return;
     NSString *error = nil;
     NSString *origin = [NSString stringWithFormat:@"page %d", source.number];
-    if (!newPage(source.opener, url, origin, source.profile, &error))
+    if (!newPage(source.home, source.opener, url, origin, source.profile, &error))
       browserNotice(source, error);
   });
   return 1;
@@ -1005,12 +1021,13 @@ static NSString *startChromium(void) {
 }
 
 static void tell(Page *page, PageNews news) {
-  if (!quitting && terminal && page.number)
-    notifyPane((__bridge void *)terminal, page.number, news);
+  if (!quitting && page.home && page.number)
+    notifyPane((__bridge void *)page.home, page.number, news);
 }
-void notifyWindow(unsigned number, PageNews news) {
-  if (!quitting && terminal)
-    notifyPane((__bridge void *)terminal, number, news);
+void notifyWindow(Page *page, PageNews news) {
+  NSView *home = page ? page.home : homes.firstObject;
+  if (!quitting && home)
+    notifyPane((__bridge void *)home, page.number, news);
 }
 NSArray<Page *> *openPages(void) { return pages ?: @[]; }
 BOOL browserIsolated(void) { return isolatedProfile; }
@@ -1020,16 +1037,16 @@ static Page *numbered(NSString *number) {
       return p;
   return nil;
 }
-static void focusTerminal(void) {
+static void focusTerminal(NSView *home) {
   if (testing)
     return;
-  [terminal.window makeKeyWindow];
-  [terminal.window makeFirstResponder:terminal];
+  [home.window makeKeyWindow];
+  [home.window makeFirstResponder:home];
 }
 static void detach(Page *page) {
   [page.capture hide];
   if (page.nativeWindow.parentWindow) {
-    [terminal.window removeChildWindow:page.nativeWindow];
+    [page.nativeWindow.parentWindow removeChildWindow:page.nativeWindow];
     if (page->window)
       page->window->hide(page->window);
     finishBrowserInput();
@@ -1038,20 +1055,21 @@ static void detach(Page *page) {
 // Native child windows normally cover the Metal drag preview. Keep each
 // view attached during a drag so its state and mouse tracking survive.
 static void updateDrag(Page *page) {
-  page.nativeWindow.ignoresMouseEvents = testing || dragging;
-  page.nativeWindow.alphaValue = testing ? 0 : dragging ? 0.15 : 1;
+  BOOL dragged = dragging && dragging == page.home;
+  page.nativeWindow.ignoresMouseEvents = testing || dragged;
+  page.nativeWindow.alphaValue = testing ? 0 : dragged ? 0.15 : 1;
 }
 static void present(Page *page) {
-  NSValue *value = frames[@(page.number)];
-  if (!page || !value || !terminal.window || !page->host) {
+  NSView *home = page.home;
+  if (!page.placed || !home.window || !page->host) {
     detach(page);
     return;
   }
-  NSRect frame = value.rectValue;
+  NSRect frame = page.frame;
   // The layout's origin is top left. The Terminal can be either flipped
   // or unflipped. Child windows always take screen coordinates.
-  BOOL flipped = terminal.isFlipped;
-  CGFloat height = NSHeight(terminal.bounds);
+  BOOL flipped = home.isFlipped;
+  CGFloat height = NSHeight(home.bounds);
   NSRect chrome = NSMakeRect(NSMinX(frame), flipped ? NSMinY(frame) : height - NSMaxY(frame),
                              NSWidth(frame), NSHeight(frame));
   if (NSWidth(frame) < 120 || NSHeight(chrome) < 60) {
@@ -1067,13 +1085,13 @@ static void present(Page *page) {
   // opaque: it keeps its square corners.
   if (!testing)
     roundCorners(page);
-  NSRect screen = [terminal.window convertRectToScreen:[terminal convertRect:chrome toView:nil]];
+  NSRect screen = [home.window convertRectToScreen:[home convertRect:chrome toView:nil]];
   if (!NSEqualRects(child.frame, screen))
     [child setFrame:screen display:YES];
   if (!child.parentWindow) {
     updateDrag(page);
     child.hasShadow = NO;
-    [terminal.window addChildWindow:child ordered:NSWindowAbove];
+    [home.window addChildWindow:child ordered:NSWindowAbove];
     [child orderFront:nil];
     page.shown = ++shows;
     assistPump();
@@ -1129,26 +1147,51 @@ static void applyTheme(Page *page) {
           open->window->theme_changed(open->window);
     });
 }
-// Each page shown: "number,x,y,width,height,corners" in points, with the
-// card's bottom corners it reaches: 1 the left, 2 the right. The others go.
-static NSMutableDictionary<NSNumber *, NSNumber *> *corners;
-static void applyLayout(NSString *arg) {
-  [frames removeAllObjects];
-  corners = [NSMutableDictionary dictionary];
+// Each page a window shows: "number,x,y,width,height,corners" in points,
+// with the card's bottom corners it reaches: 1 the left, 2 the right. Its
+// others go; those of another window stay as they are.
+static void applyLayout(NSView *home, NSString *arg) {
+  for (Page *page in pages)
+    if (page.home == home)
+      page.placed = NO;
   for (NSString *part in [arg componentsSeparatedByString:@" "]) {
     unsigned number, round = 0;
     int x, y, w, h;
-    if (sscanf(part.UTF8String, "%u,%d,%d,%d,%d,%u", &number, &x, &y, &w, &h, &round) >= 5) {
-      frames[@(number)] = [NSValue valueWithRect:NSMakeRect(x, y, w, h)];
-      corners[@(number)] = @(round);
-    }
+    if (sscanf(part.UTF8String, "%u,%d,%d,%d,%d,%u", &number, &x, &y, &w, &h, &round) < 5)
+      continue;
+    for (Page *page in pages)
+      if (page.number == (int)number && page.home == home) {
+        page.placed = YES;
+        page.frame = NSMakeRect(x, y, w, h);
+        page.corners = round;
+      }
   }
   fitBrowser();
+}
+// A page goes to another window as it is, which shows it with its next
+// layout. Chromium's own window only hangs on another one. Until then it is
+// out of sight, but not hidden for a second, so that what plays in it plays on.
+static void take(Page *page, NSView *home) {
+  if (page.home == home)
+    return;
+  [page.capture hide];
+  NSWindow *child = page.nativeWindow;
+  if (child.parentWindow) {
+    [child.parentWindow removeChildWindow:child];
+    child.alphaValue = 0;
+    child.ignoresMouseEvents = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+      if (page->window && !page.nativeWindow.parentWindow)
+        page->window->hide(page->window);
+    });
+  }
+  page.home = home;
+  page.placed = NO;
 }
 // Rounds the page where it meets the card's corners, as the card is.
 static void roundCorners(Page *page) {
   NSView *view = page.nativeWindow.contentView;
-  unsigned round = corners[@(page.number)].unsignedIntValue;
+  unsigned round = page.corners;
   view.wantsLayer = YES;
   // A flipped layer has its least y at the top.
   BOOL flipped = view.layer.geometryFlipped || view.isFlipped;
@@ -1220,7 +1263,7 @@ static void observePage(Page *page) {
   selected = self;
   if ([@[ @"annotate", @"record", @"review", @"pick", @"pick-many", @"tools", @"find" ] containsObject:op] && !testing &&
       !self.nativeWindow.keyWindow && self.nativeWindow.parentWindow &&
-      !terminal.window.attachedSheet)
+      !self.home.window.attachedSheet)
     [self.nativeWindow makeKeyWindow];
   if ([op isEqual:@"annotate"] && !self.nativeWindow.parentWindow) {
     self.markWhenShown = YES;
@@ -1278,7 +1321,7 @@ static void observePage(Page *page) {
 
 // Consumes the reference to the BrowserView. Each Chrome-style view has
 // its own CEF window. Only the pages the window shows are attached to it.
-static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *origin,
+static Page *attachView(cef_browser_view_t *view, NSView *home, unsigned opener, NSString *origin,
                         NSString *profile, BOOL popup) {
   retainCEF(&windows.value);
   cef_window_t *window = fn_cef_window_create_top_level(&windows.value);
@@ -1324,6 +1367,7 @@ static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *ori
   page->host = browser->get_host(browser);
   page.nativeWindow = native(window);
   page.number = ++nextNumber;
+  page.home = home;
   page.opener = opener;
   page.origin = origin ?: @"";
   page.profile = profile ?: @"default";
@@ -1343,8 +1387,8 @@ static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *ori
   return page;
 }
 
-static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString *profile,
-                     NSString **error) {
+static Page *newPage(NSView *home, unsigned opener, NSString *url, NSString *origin,
+                     NSString *profile, NSString **error) {
   if (quitting) {
     *error = @"Moonship is closing";
     return nil;
@@ -1369,7 +1413,7 @@ static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString 
   cef_browser_view_t *view =
       fn_cef_browser_view_create(&client.value, &address, &settings, NULL, context, &views.value);
   free(address.str);
-  Page *page = view ? attachView(view, opener, origin, profile, NO) : nil;
+  Page *page = view ? attachView(view, home, opener, origin, profile, NO) : nil;
   if (page && !page.address.length)
     page.address = url;
   if (!page)
@@ -1377,14 +1421,14 @@ static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString 
   return page;
 }
 
-NSWindow *browserSheetParent(void) {
-  return terminal.window;
+NSWindow *browserSheetParent(Page *page) {
+  return page.home.window;
 }
 void browserNotice(Page *page, NSString *message) {
   if (!testing) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = message;
-    [alert beginSheetModalForWindow:browserSheetParent() completionHandler:nil];
+    [alert beginSheetModalForWindow:browserSheetParent(page) completionHandler:nil];
   }
 }
 void guarded(Page *page, void (^work)(void), void (^instead)(void)) {
@@ -1570,7 +1614,8 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
       return;
     }
     NSString *origin = [NSString stringWithFormat:background ? @"agent-background %u" : @"agent %u", caller];
-    Page *p = newPage(caller, args.lastObject, origin, profile, &error);
+    // The main window hears of it, and decides where it goes.
+    Page *p = newPage(homes.firstObject, caller, args.lastObject, origin, profile, &error);
     if (!p) {
       reply(nil, error);
       return;
@@ -1681,18 +1726,40 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     MoonshipApplication *app = [MoonshipApplication sharedApplication];
     return [app isKindOfClass:MoonshipApplication.class] ? "installed" : NULL;
   }
+  NSView *home = (__bridge NSView *)raw;
   if (!strncmp(action, "first-mouse ", 12))
-    return browserFirstMouse(strtod(action + 12, NULL)) ? "yes" : "no";
+    return browserFirstMouse(home.window, strtod(action + 12, NULL)) ? "yes" : "no";
+  // A window closes, and leaves the pages it had to the main one.
+  if (!strcmp(action, "unbind")) {
+    [homes removeObject:home];
+    if (dragging == home)
+      dragging = nil;
+    for (Page *page in pages.copy)
+      if (page.home == home)
+        take(page, homes.firstObject);
+    for (NSMutableDictionary *entry in closed)
+      if (entry[@"home"] == home)
+        entry[@"home"] = homes.firstObject ?: (id)NSNull.null;
+    return "ok";
+  }
+  // Each window that shows pages, once.
   if (!strncmp(action, "bind", 4)) {
-    terminal = (__bridge NSView *)raw;
-    notifyPane = callback;
-    frames = [NSMutableDictionary dictionary];
-    testing = !strcmp(action, "bind-test");
-    isolatedProfile = testing || !strcmp(action, "bind-window-test");
+    if ([homes containsObject:home])
+      return "bound";
+    BOOL first = !homes;
+    if (first) {
+      homes = [NSMutableArray array];
+      notifyPane = callback;
+      testing = !strcmp(action, "bind-test");
+      isolatedProfile = testing || !strcmp(action, "bind-window-test");
+    }
+    [homes addObject:home];
     // Native hit tests briefly order the transparent parent on screen.
     // Desktop clicks must pass through to the user's own windows.
     if (testing)
-      terminal.window.ignoresMouseEvents = YES;
+      home.window.ignoresMouseEvents = YES;
+    if (!first)
+      return "bound";
     pages = [NSMutableArray array];
     nextNumber = (int)arc4random_uniform(900000) + 100000;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
@@ -1712,7 +1779,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
                       // also opens a context menu with a left press.
                       NSMenu *menu = note.object;
                       NSWindow *key = NSApp.keyWindow;
-                      if (!testing && terminal.window && key.parentWindow == terminal.window &&
+                      if (!testing && homeIn(key.parentWindow) &&
                           NSApp.currentEvent.window == key && !menu.supermenu && menu != NSApp.mainMenu)
                         contextMenu = menu;
                     }];
@@ -1727,29 +1794,30 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
            NSWindowDidExitFullScreenNotification, NSWindowDidEnterFullScreenNotification
          ]) {
       [center addObserverForName:event
-                          object:terminal.window
+                          object:nil
                            queue:nil
                       usingBlock:^(NSNotification *note) {
-                        fitBrowser();
+                        if (homeIn(note.object))
+                          fitBrowser();
                       }];
     }
     // End recordings before the red indicator disappears.
     for (NSString *event in
          @[ NSWindowDidMiniaturizeNotification, NSApplicationDidHideNotification ]) {
       [center addObserverForName:event
-                          object:[event isEqual:NSApplicationDidHideNotification] ? (id)NSApp
-                                                                                  : terminal.window
+                          object:nil
                            queue:nil
                       usingBlock:^(NSNotification *note) {
                         for (Page *p in pages)
-                          [p.capture hide];
+                          if (note.object == NSApp || note.object == p.home.window)
+                            [p.capture hide];
                       }];
     }
     return "bound";
   }
   NSString *request = [NSString stringWithUTF8String:action];
   if ([request hasPrefix:@"layout"]) {
-    applyLayout(request);
+    applyLayout(home, request);
     return "ok";
   }
   NSArray *tokens = [request componentsSeparatedByString:@" "];
@@ -1847,11 +1915,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     return actionResult.UTF8String;
   }
   if ([op isEqual:@"focus-terminal"]) {
-    focusTerminal();
+    focusTerminal(home);
     return "ok";
   }
   if ([op isEqual:@"drag-on"] || [op isEqual:@"drag-off"]) {
-    dragging = [op isEqual:@"drag-on"];
+    dragging = [op isEqual:@"drag-on"] ? home : nil;
     for (Page *p in pages)
       updateDrag(p);
     return "ok";
@@ -1908,7 +1976,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     NSString *profile = profileNamed(tokens[2]);
     NSString *error = nil;
     NSString *url = page.address.length ? page.address : @"about:blank";
-    Page *p = profile ? newPage(page.opener, url, @"", profile, &error) : nil;
+    Page *p = profile ? newPage(page.home, page.opener, url, @"", profile, &error) : nil;
     if (!p)
       return NULL;
     [page requestClose];
@@ -1930,9 +1998,19 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     if (!profileNext)
       return NULL;
   }
+  // From its window to this one, as it is: a page, or where one closed
+  // lately was, to come back here.
+  if ([op isEqual:@"take"] && tokens.count == 2) {
+    if (page)
+      take(page, home);
+    for (NSMutableDictionary *entry in closed)
+      if ([entry[@"number"] intValue] == [tokens[1] intValue])
+        entry[@"home"] = home;
+    return "ok";
+  }
   // The page that would open again: the number it had.
   if ([op isEqual:@"closed"]) {
-    actionResult = [closed.lastObject[@"number"] stringValue] ?: @"";
+    actionResult = [lastClosed(home)[@"number"] stringValue] ?: @"";
     return actionResult.UTF8String;
   }
   if ([op isEqual:@"open"] || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
@@ -1944,19 +2022,20 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     if ([op isEqual:@"open"] && tokens.count > 2)
       url = [request substringFromIndex:op.length + [tokens[1] length] + 2];
     if ([op isEqual:@"reopen"]) {
-      if (!closed.count)
+      NSMutableDictionary *last = lastClosed(home);
+      if (!last)
         return NULL;
-      url = closed.lastObject[@"address"];
-      profile = profileNamed(closed.lastObject[@"profile"]) ?: profile;
-      [closed removeLastObject];
+      url = last[@"address"];
+      profile = profileNamed(last[@"profile"]) ?: profile;
+      [closed removeObjectIdenticalTo:last];
     }
-    Page *p = newPage(opener, url, @"", profile, &error);
+    Page *p = newPage(home, opener, url, @"", profile, &error);
     if (!p) {
       if (!testing) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Could not open Chromium";
         alert.informativeText = error;
-        [alert beginSheetModalForWindow:terminal.window completionHandler:nil];
+        [alert beginSheetModalForWindow:home.window completionHandler:nil];
       }
       return NULL;
     }
@@ -1979,8 +2058,8 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       return NULL;
   }
   NSDictionary *state = @{
-    @"attached" : @(page && page.nativeWindow.parentWindow == terminal.window &&
-                    NSContainsRect(terminal.window.frame, page.nativeWindow.frame)),
+    @"attached" : @(page && page.nativeWindow.parentWindow == home.window &&
+                    NSContainsRect(home.window.frame, page.nativeWindow.frame)),
     @"loaded" : @(page && page.title.length && !page->browser->is_loading(page->browser)),
     @"visible" : @(page && page.nativeWindow.isVisible &&
                    page->window->base.base.is_visible(&page->window->base.base)),
@@ -2000,11 +2079,11 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     @"scale" : @(page.capture.testScale),
     @"feedback" : @(page.capture.feedback != nil),
     @"failure" : page.capture.failure ?: @"",
-    @"dragging" : @(dragging),
+    @"dragging" : @(dragging != nil),
     @"clicked" : @(clicked),
-    @"firstMouse" : @([terminal acceptsFirstMouse:nil]),
-    @"terminalResponder" : @(terminal.window.firstResponder == terminal),
-    @"ignoresDesktopMouse" : @(terminal.window.ignoresMouseEvents),
+    @"firstMouse" : @([home acceptsFirstMouse:nil]),
+    @"terminalResponder" : @(home.window.firstResponder == home),
+    @"ignoresDesktopMouse" : @(home.window.ignoresMouseEvents),
     @"started" : @(started),
     @"page" : @(page.number),
     @"activity" : [agentActivity(page) componentsJoinedByString:@" "],
@@ -2056,7 +2135,8 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
       @"key-new" : @[ @17, @"t", @(command) ],
       @"key-close" : @[ @13, @"w", @(command) ],
       @"key-next-tab" : @[ @48, @"\t", @(NSEventModifierFlagControl) ],
-      @"key-browser" : @[ @11, @"B", @(command | shift) ]
+      @"key-browser" : @[ @11, @"B", @(command | shift) ],
+      @"key-letter" : @[ @6, @"z", @0 ]
     };
     NSArray *key = keys[identifier];
     if (!key || !self.nativeWindow)
@@ -2074,6 +2154,15 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
                                        keyCode:[key[0] unsignedShortValue]]];
     return YES;
   }
+  // What an input method does as it writes a word and settles it.
+  if ([identifier isEqual:@"compose"]) {
+    id<NSTextInputClient> field = (id)self.nativeWindow.firstResponder;
+    if (![field conformsToProtocol:@protocol(NSTextInputClient)])
+      return NO;
+    [field setMarkedText:@"\u306b\u307b" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    [field insertText:@"\u65e5\u672c" replacementRange:NSMakeRange(NSNotFound, 0)];
+    return YES;
+  }
   if ([identifier isEqual:@"location"])
     return [self focusLocation];
   if ([identifier hasPrefix:@"main-"] || [identifier hasPrefix:@"content-"]) {
@@ -2081,7 +2170,7 @@ static BOOL pressMenuItem(id node, NSString *label, unsigned depth) {
     if (args.count != 3)
       return NO;
     BOOL chrome = [args[0] isEqual:@"content"];
-    NSView *root = terminal;
+    NSView *root = self.home;
     NSWindow *w = chrome ? self.nativeWindow : root.window;
     if (!w)
       return NO;

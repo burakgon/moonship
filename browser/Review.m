@@ -375,7 +375,7 @@ static NSColor *byLook(unsigned light, unsigned dark) {
   self.panel.delegate = self;
   self.panel.review = self;
   // Light or dark as Moonship's window is, which need not be the Mac's look.
-  self.panel.appearanceSource = browserSheetParent();
+  self.panel.appearanceSource = browserSheetParent(capture.page);
   self.panel.releasedWhenClosed = NO;
   self.panel.hidesOnDeactivate = NO;
   self.panel.contentMinSize = NSMakeSize(705, 402);

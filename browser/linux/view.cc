@@ -95,9 +95,11 @@ struct Button {
   bool enabled = true;
 };
 
-// A page the window shows: its address row and the page under it.
+// A page a window shows: its address row and the page under it, over the
+// window's view.
 struct Pane {
   unsigned number = 0;
+  GtkWidget *overlay = nullptr;
   GtkWidget *root = nullptr, *chrome = nullptr, *entry = nullptr, *web = nullptr;
   GtkIMContext *im = nullptr;
   P page;
@@ -115,7 +117,7 @@ struct Pane {
 };
 std::map<unsigned, Pane *> panes;
 double stripColor[3] = {0.11, 0.11, 0.12};
-bool dragging;
+GtkWidget *dragging;
 GtkCssProvider *style;
 
 Pane *paneFor(unsigned number) {
@@ -455,6 +457,9 @@ void popupMenu(GtkWidget *widget, double x, double y, const std::vector<MenuItem
     return;
   GdkRectangle at = {(int)x, (int)y, 1, 1};
   gtk_popover_set_pointing_to(popover, &at);
+  // Its page may go while it is open, as to another window.
+  g_signal_connect_object(widget, "unmap", G_CALLBACK(gtk_popover_popdown), popover,
+                          G_CONNECT_SWAPPED);
   gtk_popover_set_position(popover, GTK_POS_BOTTOM);
   gtk_widget_set_halign(GTK_WIDGET(popover), GTK_ALIGN_START);
   gtk_popover_popup(popover);
@@ -856,7 +861,7 @@ gboolean rootKey(GtkEventControllerKey *controller, guint keyval, guint keycode,
     return TRUE;
   // The window's chords reach it from a page, as its menus do.
   if (windowChord(keyval, keycode, state)) {
-    GtkWidget *terminal = gtk_overlay_get_child(GTK_OVERLAY(browserOverlay()));
+    GtkWidget *terminal = gtk_overlay_get_child(GTK_OVERLAY(pane->overlay));
     if (terminal)
       return gtk_event_controller_key_forward(controller, terminal);
   }
@@ -1308,7 +1313,7 @@ void restyle() {
 }
 
 void resizePage(const P &page, int width, int height) {
-  double scale = paneScale();
+  double scale = paneScale(browserOverlay(page));
   width = MAX(1, width);
   height = MAX(1, height);
   bool sized = page->width != width || page->height != height;
@@ -1394,9 +1399,10 @@ void webMapped(GtkWidget *widget, gpointer data) {
   }
 }
 
-Pane *makePane(unsigned number) {
+Pane *makePane(unsigned number, GtkWidget *overlay) {
   Pane *pane = new Pane;
   pane->number = number;
+  pane->overlay = overlay;
   Hooks *root = new Hooks;
   Hooks *chrome = new Hooks;
   Hooks *web = new Hooks;
@@ -1515,7 +1521,7 @@ Pane *makePane(unsigned number) {
   g_signal_connect(pane->web, "unmap", G_CALLBACK(webMapped), pane);
 
   gtk_widget_set_visible(pane->root, FALSE);
-  gtk_overlay_add_overlay(GTK_OVERLAY(browserOverlay()), pane->root);
+  gtk_overlay_add_overlay(GTK_OVERLAY(overlay), pane->root);
   panes[number] = pane;
   return pane;
 }
@@ -1528,12 +1534,12 @@ void installOverlay(GtkWidget *overlay) {
   g_signal_connect(overlay, "notify::scale-factor", G_CALLBACK(rescale), nullptr);
   restyle();
 }
-GtkWindow *browserWindow() {
-  GtkRoot *root = browserOverlay() ? gtk_widget_get_root(browserOverlay()) : nullptr;
+static GtkWindow *windowOf(GtkWidget *overlay) {
+  GtkRoot *root = overlay ? gtk_widget_get_root(overlay) : nullptr;
   return root && GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr;
 }
-double paneScale() {
-  GtkWidget *overlay = browserOverlay();
+GtkWindow *browserWindow(const P &page) { return windowOf(browserOverlay(page)); }
+double paneScale(GtkWidget *overlay) {
   if (!overlay || browserTesting())
     return 1;
   GtkNative *native = gtk_widget_get_native(overlay);
@@ -1543,8 +1549,7 @@ double paneScale() {
   return MAX(1, gtk_widget_get_scale_factor(overlay));
 }
 // Paint as often as the display shows. Chromium's default is 30 a second.
-int paneRefresh() {
-  GtkWidget *overlay = browserOverlay();
+int paneRefresh(GtkWidget *overlay) {
   GtkNative *native = overlay ? gtk_widget_get_native(overlay) : nullptr;
   GdkSurface *surface = native ? gtk_native_get_surface(native) : nullptr;
   GdkMonitor *monitor = surface ? gdk_display_get_monitor_at_surface(
@@ -1556,7 +1561,7 @@ int paneRefresh() {
 void showPane(const P &page, const GdkRectangle &frame, unsigned corners) {
   Pane *pane = paneFor((unsigned)page->number);
   if (!pane)
-    pane = makePane((unsigned)page->number);
+    pane = makePane((unsigned)page->number, page->overlay);
   // Round where it meets the card's corners, as the card is.
   const char *round[] = {(corners & 1) ? "moonship-left" : "moonship-page",
                          (corners & 2) ? "moonship-right" : "moonship-page", nullptr};
@@ -1585,13 +1590,14 @@ void showPane(const P &page, const GdkRectangle &frame, unsigned corners) {
   syncToolbar(page);
   setPageCursor(page);
   setPageTooltip(page);
-  gtk_widget_set_opacity(pane->root, dragging ? 0.15 : 1);
-  gtk_widget_set_can_target(pane->root, !dragging);
+  bool dragged = dragging == pane->overlay;
+  gtk_widget_set_opacity(pane->root, dragged ? 0.15 : 1);
+  gtk_widget_set_can_target(pane->root, !dragged);
   if (!gtk_widget_get_visible(pane->root))
     gtk_widget_set_visible(pane->root, TRUE);
   if (moved) {
     gtk_widget_queue_allocate(pane->root);
-    gtk_widget_queue_allocate(browserOverlay());
+    gtk_widget_queue_allocate(pane->overlay);
   }
   gtk_widget_queue_draw(pane->web);
 }
@@ -1637,7 +1643,7 @@ void removePane(unsigned number) {
   GtkIMContext *im = pane->im;
   GtkWidget *root = pane->root;
   pane->root = pane->chrome = pane->entry = pane->web = nullptr;
-  gtk_overlay_remove_overlay(GTK_OVERLAY(browserOverlay()), root);
+  gtk_overlay_remove_overlay(GTK_OVERLAY(pane->overlay), root);
   g_object_unref(im);
   // A handler of this pane may still be on the stack.
   soon([pane] { delete pane; });
@@ -1645,15 +1651,15 @@ void removePane(unsigned number) {
 bool paneAttached(const P &page) { return page && page->attached && paneOf(page); }
 bool paneHasFocus(unsigned number) {
   Pane *pane = paneFor(number);
-  GtkWindow *window = browserWindow();
+  GtkWindow *window = pane ? windowOf(pane->overlay) : nullptr;
   GtkWidget *focus = window ? gtk_window_get_focus(window) : nullptr;
-  return pane && pane->root && focus &&
+  return focus && pane->root &&
          (focus == pane->root || gtk_widget_is_ancestor(focus, pane->root));
 }
-bool terminalFocused() {
-  GtkWindow *window = browserWindow();
+bool terminalFocused(GtkWidget *overlay) {
+  GtkWindow *window = windowOf(overlay);
   GtkWidget *focus = window ? gtk_window_get_focus(window) : nullptr;
-  return browserOverlay() && focus == gtk_overlay_get_child(GTK_OVERLAY(browserOverlay()));
+  return window && focus == gtk_overlay_get_child(GTK_OVERLAY(overlay));
 }
 void focusPane(const P &page, bool location) {
   Pane *pane = paneOf(page);
@@ -1740,46 +1746,25 @@ void paneColor(double &r, double &g, double &b) {
 }
 // The App draws its drop preview below the pane. Let it show through, and
 // let the pointer reach the App for the length of the drag.
-void setPanesDragging(bool on) {
-  dragging = on;
+void setPanesDragging(GtkWidget *overlay) {
+  dragging = overlay;
   for (auto &entry : panes)
     if (entry.second->root) {
-      gtk_widget_set_opacity(entry.second->root, on ? 0.15 : 1);
-      gtk_widget_set_can_target(entry.second->root, !on);
+      bool dragged = dragging == entry.second->overlay;
+      gtk_widget_set_opacity(entry.second->root, dragged ? 0.15 : 1);
+      gtk_widget_set_can_target(entry.second->root, !dragged);
     }
 }
-bool panesDragging() { return dragging; }
+GtkWidget *panesDragging() { return dragging; }
 
 // ---- Sheets and menus ---------------------------------------------------
 
-void confirmSheet(const std::string &message, const std::string &detail, const std::string &accept,
-                  std::function<void(bool)> done) {
-  GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", message.c_str());
-  if (!detail.empty())
-    gtk_alert_dialog_set_detail(dialog, detail.c_str());
-  const char *buttons[] = {"Cancel", accept.c_str(), nullptr};
-  gtk_alert_dialog_set_buttons(dialog, buttons);
-  gtk_alert_dialog_set_cancel_button(dialog, 0);
-  gtk_alert_dialog_set_default_button(dialog, 1);
-  gtk_alert_dialog_set_modal(dialog, TRUE);
-  gtk_alert_dialog_choose(
-      dialog, browserWindow(), nullptr,
-      [](GObject *source, GAsyncResult *result, gpointer data) {
-        auto *done = (std::function<void(bool)> *)data;
-        int chosen = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, nullptr);
-        if (*done)
-          (*done)(chosen == 1);
-        delete done;
-      },
-      new std::function<void(bool)>(std::move(done)));
-  g_object_unref(dialog);
-}
-void noticeSheet(const std::string &message, const std::string &detail) {
+void noticeSheet(GtkWidget *overlay, const std::string &message, const std::string &detail) {
   GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", message.c_str());
   if (!detail.empty())
     gtk_alert_dialog_set_detail(dialog, detail.c_str());
   gtk_alert_dialog_set_modal(dialog, TRUE);
-  gtk_alert_dialog_show(dialog, browserWindow());
+  gtk_alert_dialog_show(dialog, windowOf(overlay));
   g_object_unref(dialog);
 }
 
@@ -1824,8 +1809,9 @@ struct Script {
   cef_jsdialog_callback_t *callback;
   GCancellable *cancel;
   GtkWidget *window = nullptr, *field = nullptr;
-  int page = 0;
-  bool done = false;
+  int page = 0, kind = 0;
+  std::string message;
+  bool done = false, moving = false;
 };
 std::map<int, Script *> scripts;
 void answerScript(Script *script, bool ok, const char *typed) {
@@ -1855,6 +1841,46 @@ gboolean promptClosed(GtkWindow *, gpointer data) {
   answerScript((Script *)data, false, nullptr);
   return TRUE;
 }
+std::string whoAsks(const P &page) {
+  std::string host = hostName(page->address);
+  return host.empty() ? "This page says" : host + " says";
+}
+// All but a prompt, in a dialog of GTK's.
+void askScript(const P &page, Script *script) {
+  int kind = script->kind;
+  bool leaving = kind >= 3;
+  GtkAlertDialog *dialog = gtk_alert_dialog_new(
+      "%s",
+      leaving ? (kind == 4 ? "Reload this page?" : "Leave this page?") : whoAsks(page).c_str());
+  gtk_alert_dialog_set_detail(
+      dialog, leaving ? "Changes you made may not be saved." : script->message.c_str());
+  const char *one[] = {"OK", nullptr};
+  const char *two[] = {"Cancel", leaving ? (kind == 4 ? "Reload" : "Leave") : "OK", nullptr};
+  gtk_alert_dialog_set_buttons(dialog, kind == 0 ? one : two);
+  gtk_alert_dialog_set_cancel_button(dialog, kind == 0 ? -1 : 0);
+  gtk_alert_dialog_set_default_button(dialog, kind == 0 ? 0 : 1);
+  gtk_alert_dialog_set_modal(dialog, TRUE);
+  gtk_alert_dialog_choose(
+      dialog, browserWindow(page), script->cancel,
+      [](GObject *source, GAsyncResult *result, gpointer data) {
+        Script *script = (Script *)data;
+        GError *error = nullptr;
+        int chosen = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, &error);
+        bool ok = !error && (script->kind == 0 || chosen == 1);
+        bool moving = error && script->moving;
+        g_clear_error(&error);
+        script->moving = false;
+        for (auto &page : allPages())
+          if (moving && page->number == script->page) {
+            g_object_unref(script->cancel);
+            script->cancel = g_cancellable_new();
+            return askScript(page, script);
+          }
+        answerScript(script, ok, nullptr);
+      },
+      script);
+  g_object_unref(dialog);
+}
 } // namespace
 
 // alert, confirm, prompt, then leaving and reloading a page with unsaved work.
@@ -1863,15 +1889,15 @@ void showScriptDialog(const P &page, int kind, const std::string &message, const
   closeScriptDialog(page);
   Script *script = new Script{callback, g_cancellable_new()};
   script->page = page->number;
+  script->kind = kind;
+  script->message = message;
   retainCEF(callback);
   scripts[page->number] = script;
-  std::string host = hostName(page->address);
-  std::string title = host.empty() ? "This page says" : host + " says";
   if (kind == 2) {
     GtkWidget *window = gtk_window_new();
     script->window = window;
-    gtk_window_set_title(GTK_WINDOW(window), title.c_str());
-    gtk_window_set_transient_for(GTK_WINDOW(window), browserWindow());
+    gtk_window_set_title(GTK_WINDOW(window), whoAsks(page).c_str());
+    gtk_window_set_transient_for(GTK_WINDOW(window), browserWindow(page));
     gtk_window_set_modal(GTK_WINDOW(window), TRUE);
     gtk_window_set_default_size(GTK_WINDOW(window), 420, -1);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
@@ -1901,37 +1927,30 @@ void showScriptDialog(const P &page, int kind, const std::string &message, const
     gtk_window_present(GTK_WINDOW(window));
     return;
   }
-  bool leaving = kind >= 3;
-  GtkAlertDialog *dialog = gtk_alert_dialog_new(
-      "%s", leaving ? (kind == 4 ? "Reload this page?" : "Leave this page?") : title.c_str());
-  gtk_alert_dialog_set_detail(dialog,
-                              leaving ? "Changes you made may not be saved." : message.c_str());
-  const char *one[] = {"OK", nullptr};
-  const char *two[] = {"Cancel", leaving ? (kind == 4 ? "Reload" : "Leave") : "OK", nullptr};
-  gtk_alert_dialog_set_buttons(dialog, kind == 0 ? one : two);
-  gtk_alert_dialog_set_cancel_button(dialog, kind == 0 ? -1 : 0);
-  gtk_alert_dialog_set_default_button(dialog, kind == 0 ? 0 : 1);
-  gtk_alert_dialog_set_modal(dialog, TRUE);
-  g_object_set_data(G_OBJECT(dialog), "moonship-kind", GINT_TO_POINTER(kind));
-  gtk_alert_dialog_choose(
-      dialog, browserWindow(), script->cancel,
-      [](GObject *source, GAsyncResult *result, gpointer data) {
-        Script *script = (Script *)data;
-        GError *error = nullptr;
-        int chosen = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, &error);
-        int kind = GPOINTER_TO_INT(g_object_get_data(source, "moonship-kind"));
-        bool ok = !error && (kind == 0 || chosen == 1);
-        g_clear_error(&error);
-        answerScript(script, ok, nullptr);
-      },
-      script);
-  g_object_unref(dialog);
+  askScript(page, script);
+}
+// Its page is in another window now, and asks there: GTK's dialog would go
+// with the window it is over, unanswered, and the page wait for ever.
+void moveScriptDialog(const P &page) {
+  auto found = scripts.find(page->number);
+  if (found == scripts.end())
+    return;
+  Script *script = found->second;
+  if (script->window) {
+    gtk_window_set_transient_for(GTK_WINDOW(script->window), browserWindow(page));
+    return;
+  }
+  script->moving = true;
+  GCancellable *cancel = (GCancellable *)g_object_ref(script->cancel);
+  g_cancellable_cancel(cancel);
+  g_object_unref(cancel);
 }
 void closeScriptDialog(const P &page) {
   auto found = scripts.find(page->number);
   if (found == scripts.end())
     return;
   Script *script = found->second;
+  script->moving = false;
   GCancellable *cancel = (GCancellable *)g_object_ref(script->cancel);
   if (script->window)
     answerScript(script, false, nullptr);
@@ -1940,7 +1959,7 @@ void closeScriptDialog(const P &page) {
   g_object_unref(cancel);
 }
 
-void showFileDialog(const P &, int mode, const std::string &title, const std::string &path,
+void showFileDialog(const P &page, int mode, const std::string &title, const std::string &path,
                     cef_file_dialog_callback_t *callback) {
   GtkFileDialog *dialog = gtk_file_dialog_new();
   if (!title.empty())
@@ -1991,13 +2010,13 @@ void showFileDialog(const P &, int mode, const std::string &title, const std::st
     releaseCEF(callback);
   };
   if (mode == FILE_DIALOG_OPEN_MULTIPLE)
-    gtk_file_dialog_open_multiple(dialog, browserWindow(), nullptr, done, callback);
+    gtk_file_dialog_open_multiple(dialog, browserWindow(page), nullptr, done, callback);
   else if (mode == FILE_DIALOG_SAVE)
-    gtk_file_dialog_save(dialog, browserWindow(), nullptr, done, callback);
+    gtk_file_dialog_save(dialog, browserWindow(page), nullptr, done, callback);
   else if (mode == FILE_DIALOG_OPEN_FOLDER)
-    gtk_file_dialog_select_folder(dialog, browserWindow(), nullptr, done, callback);
+    gtk_file_dialog_select_folder(dialog, browserWindow(page), nullptr, done, callback);
   else
-    gtk_file_dialog_open(dialog, browserWindow(), nullptr, done, callback);
+    gtk_file_dialog_open(dialog, browserWindow(page), nullptr, done, callback);
   g_object_unref(dialog);
 }
 
