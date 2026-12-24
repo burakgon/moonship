@@ -33,6 +33,7 @@ The file could not be read: the change is shown as Claude gave it.	Dosya okunama
 %s can read, change and run files here, and settings kept in the folder can run commands without asking.	%s buradaki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; klasördeki ayarlar sormadan komut çalıştırabilir.
 %s was not started. Its folder is not trusted.	%s başlatılmadı. Klasörüne güvenilmiyor.
 Claude Code has not started here: its folder is not trusted yet.	Claude Code burada başlamadı: klasörüne henüz güvenilmiyor.
+Codex has not started here: its folder is not trusted yet.	Codex burada başlamadı: klasörüne henüz güvenilmiyor.
 Claude Code is not signed in on this computer.	Claude Code bu bilgisayarda giriş yapmamış.
 Sign In in Terminal	Terminal’de Oturum Aç
 Sign in with claude in a Terminal, then send again.	Bir Terminal’de claude ile giriş yapıp yeniden gönderin.
