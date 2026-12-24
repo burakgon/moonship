@@ -42,9 +42,11 @@ pub const GUARD: Duration = Duration::from_millis(1500);
 const PAUSE: Duration = Duration::from_millis(700);
 /// What the field says of words written before a card, sent while it asks.
 const WAITS: &str = "It waits its turn: it goes once the question above is answered.";
-/// The row over an approval's buttons that says how many notes go along: how
-/// far under its title, and how high.
-const GOES: (f64, f64) = (6., 20.);
+/// The words over an approval's buttons that say how many notes go along: how
+/// far under its title, how high their first line is and each one more, and
+/// how far in they begin, after their sign.
+const GOES: (f64, f64, f64) = (6., 20., 18.);
+const GOES_IN: f64 = 22.;
 /// How soon after an answer given here the next card is the one awaited;
 /// and how long what a card shows takes no press once it came: a double
 /// click is for the question it began on, and a press just as a card comes is
@@ -133,7 +135,7 @@ pub struct Approval {
     beside: String,
     under: Vec<String>,
     /// How many notes on its plan go with any answer, in words.
-    goes: Option<String>,
+    goes: Vec<String>,
     pub code: Vec<String>,
     /// It came cut, and the rest is on its way; what the agent says of
     /// having given only part.
@@ -220,6 +222,7 @@ impl Approval {
         let why = if ask.str("why").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("why")), Style::Entry, inner) };
         let partial = if ask.str("partial").is_empty() { vec![] } else { text::wrap_words(&prose(ask.str("partial")), Style::Entry, inner) };
         let goes = ask.j.num("notes").map(|notes| if notes == 1. { "1 note goes with your answer".to_owned() } else { format!("{notes} notes go with your answer") });
+        let goes = goes.map_or_else(Vec::new, |goes| text::wrap_words(&goes, Style::Message, inner - GOES_IN));
         let rows = allow_rows(ask, inner);
         let names = choices_of(ask);
         let lines = |n: &usize| names.get(*n).map_or(1, |choice| name_lines(&said_on(ask, choice).0, inner).len());
@@ -235,7 +238,7 @@ impl Approval {
 
     /// How far down the card its command's box begins, in points.
     fn code_at(&self) -> f64 {
-        let goes = self.goes.as_ref().map_or(0., |_| GOES.0 + GOES.1);
+        let goes = if self.goes.is_empty() { 0. } else { GOES.0 + GOES.1 + GOES.2 * (self.goes.len() - 1) as f64 };
         15. + 20. * self.title.len() as f64 + if self.under.is_empty() { 0. } else { 2. + 18. * self.under.len() as f64 } + goes + 11.
     }
 
@@ -756,11 +759,13 @@ impl Talk {
                     }
                     at += px(18. * a.under.len() as f64);
                 }
-                if let Some(goes) = &a.goes {
+                if !a.goes.is_empty() {
                     let row = Rect { x: inner.x + px(1.), y: at + px(GOES.0), width: px(12.), height: px(GOES.1) };
                     p.sized(row, Icon::Chat, 12., c.secondary);
-                    p.text(Rect { x: inner.x + px(22.), width: inner.width - px(22.), ..row }, goes, Style::Message, Align::Start, c.secondary);
-                    at += px(GOES.0 + GOES.1);
+                    for (k, words) in a.goes.iter().enumerate() {
+                        p.text(Rect { x: inner.x + px(GOES_IN), y: row.y + px(GOES.2 * k as f64), width: inner.width - px(GOES_IN), ..row }, words, Style::Message, Align::Start, c.secondary);
+                    }
+                    at += px(GOES.0 + GOES.1 + GOES.2 * (a.goes.len() - 1) as f64);
                 }
                 if rows > 0 {
                     let pre = Rect { x: inner.x, y: at + px(11.), width: inner.width, height: px(20. + ROW * shown as f64) };
@@ -898,8 +903,8 @@ impl Talk {
         // An approval's answers as they are named; with notes on its plan,
         // how many go along.
         if let Some(ask) = self.ask_shown().filter(|ask| ask.str("of") == "allow") {
-            if let Some(goes) = self.approval().and_then(|approval| approval.goes) {
-                let _ = writeln!(out, "talk-goes {} 0 0 0 0 {goes}", ask.id);
+            if let Some(goes) = self.approval().map(|approval| approval.goes).filter(|goes| !goes.is_empty()) {
+                let _ = writeln!(out, "talk-goes {} 0 0 0 0 {}", ask.id, goes.join(" "));
             }
             for choice in choices_of(&ask) {
                 let _ = writeln!(out, "talk-choice {} 0 0 0 0 {}{}", choice.0, said_on(&ask, &choice).0, if choice.2 { " (main)" } else { "" });
@@ -1100,6 +1105,23 @@ pub(super) mod tests {
             }
             assert_eq!(card.rows.iter().flatten().count(), 3, "{width}");
         }
+    }
+
+    /// How many notes go along is said whole on a card of any width, and what
+    /// is under it goes down by each line more.
+    #[test]
+    fn how_many_notes_go_along_is_never_cut() {
+        let ask = |notes: &str| {
+            let j = J::parse(&format!(r#"{{"id":"a","kind":"ask","of":"allow","state":"open","title":"Go on?"{notes},"choices":[{{"id":"1","name":"Allow","main":true}},{{"id":"3","name":"Don’t Allow","no":true}}]}}"#)).unwrap();
+            super::super::model::Item::of(j, 1).unwrap()
+        };
+        for width in (150..700).step_by(7).map(f64::from) {
+            let (card, without) = (Approval::of(&ask(r#","notes":12"#), width), Approval::of(&ask(""), width));
+            assert_eq!(card.goes.join(" "), "12 notes go with your answer", "{width}");
+            assert!(card.goes.iter().all(|line| text::wide(Style::Message, line) <= width - 32. - GOES_IN), "{width}: {:?}", card.goes);
+            assert_eq!(card.height(0) - without.height(0), GOES.0 + GOES.1 + GOES.2 * (card.goes.len() - 1) as f64, "{width}");
+        }
+        assert_eq!(Approval::of(&ask(r#","notes":1"#), 700.).goes, ["1 note goes with your answer"]);
     }
 
     /// The lines an approval shows are all the lines its change has, and the
