@@ -8,6 +8,7 @@ use super::{Asked, Begun, Found, MOST_SAID, opened_here, says, stopped, update};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::mcp_list::{Server, Tool};
+use crate::sys::Pid;
 use crate::usage::codex::Server as Its;
 use std::path::Path;
 use std::process::Command;
@@ -77,6 +78,10 @@ impl Codex {
 }
 
 impl Asked for Codex {
+    fn program(&self) -> Option<Pid> {
+        self.its.program()
+    }
+
     fn signed(&mut self, until: Instant) -> Result<Option<Found>, String> {
         let status = self.status(until)?;
         let error = status.str("toolsError").unwrap_or_default();

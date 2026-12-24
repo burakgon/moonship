@@ -788,6 +788,11 @@ impl Run {
         Ok(run)
     }
 
+    /// Its process, which leads a group of its own.
+    pub(crate) fn pid(&self) -> sys::Pid {
+        self.child.id() as sys::Pid
+    }
+
     /// Writes a line to its input; false once it reads no more.
     pub(crate) fn say(&mut self, line: &str) -> bool {
         let Some(input) = self.input.as_mut() else { return false };

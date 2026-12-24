@@ -558,29 +558,87 @@ fn sign_in_port(service: [u8; 16]) -> Option<u16> {
     Some(u16::from_be_bytes(port.try_into().ok()?)).filter(|port| *port >= 1024)
 }
 
-/// To the agent of this computer that waits at `port`: one that signs in to
-/// a server of the list right now, which this process asked for the port
-/// itself, else whatever `is_agent` knows as an agent's program of this
-/// account, for a sign-in that a chat began.
+/// To the agent of this computer that waits at `port`, one that `is_agent`
+/// knows. Who listens there is looked at for every connection: the port stands
+/// in an address that a service of the web had a hand in, and what else may
+/// listen at it is nobody's business there.
 fn dial_sign_in(port: u16, is_agent: impl Fn(i32) -> bool) -> Result<TcpStream, &'static str> {
-    // By its name an agent may wait at either address of the computer itself.
-    let dial = |ipv6: bool| TcpStream::connect_timeout(&Server { ipv6, ..Server::sign_in(port) }.socket(), Duration::from_secs(2));
-    if crate::mcp_list::signing::waits_at(port) {
-        return dial(false).or_else(|_| dial(true)).map_err(|_| UNREACHABLE);
+    let waits = agents_at(port, &is_agent)?.into_iter().next().ok_or(GONE)?;
+    let at = Server { ipv6: waits.ipv6, ..Server::sign_in(port) };
+    let tcp = TcpStream::connect_timeout(&at.socket(), Duration::from_secs(2)).map_err(|_| UNREACHABLE)?;
+    // It is still there, so nobody else took its place.
+    if agents_at(port, &is_agent)?.contains(&waits) { Ok(tcp) } else { Err(GONE) }
+}
+
+/// Whether an agent that can be signed in waits at `port` of this computer
+/// itself.
+pub(crate) fn an_agent_waits_at(port: u16) -> bool {
+    agents_at(port, signs_in).is_ok_and(|agents| !agents.is_empty())
+}
+
+/// An agent's program that waits for a browser.
+#[derive(PartialEq, Eq)]
+struct Waits {
+    pid: i32,
+    started: u64,
+    /// By its name an agent may wait at either address of the computer itself.
+    ipv6: bool,
+}
+
+fn agents_at(port: u16, is_agent: impl Fn(i32) -> bool) -> Result<Vec<Waits>, &'static str> {
+    let waits = |(pid, ipv6)| Some(Waits { pid, started: crate::sys::process(pid)?.started, ipv6 });
+    Ok(who_listens_at(port)?.into_iter().filter(|(pid, _)| is_agent(*pid)).filter_map(waits).collect())
+}
+
+/// The processes of this account that listen at `port` of this computer
+/// itself, each with whether that is its newer address.
+#[cfg(not(target_os = "linux"))]
+fn who_listens_at(port: u16) -> Result<Vec<(i32, bool)>, &'static str> {
+    listening(&["-u", &crate::sys::uid().to_string(), &format!("-iTCP:{port}")]).map(|data| parse_own(&data))
+}
+
+/// The same out of the kernel's own tables: many a server has no lsof, and a
+/// sign-in there asks nobody to install one.
+#[cfg(target_os = "linux")]
+fn who_listens_at(port: u16) -> Result<Vec<(i32, bool)>, &'static str> {
+    let mut sockets = Vec::new();
+    for (table, ipv6) in [("/proc/net/tcp", false), ("/proc/net/tcp6", true)] {
+        let text = std::fs::read_to_string(table).unwrap_or_default();
+        sockets.extend(sockets_at(&text, ipv6, port, crate::sys::uid()).into_iter().map(|inode| (PathBuf::from(format!("socket:[{inode}]")), ipv6)));
     }
-    let waiting = || -> Result<Vec<(i32, u64, bool)>, &'static str> {
-        let data = listening(&["-u", &crate::sys::uid().to_string(), &format!("-iTCP:{port}")])?;
-        Ok(parse_own(&data).into_iter().filter(|(pid, _)| is_agent(*pid)).filter_map(|(pid, ipv6)| Some((pid, crate::sys::process(pid)?.started, ipv6))).collect())
+    let mut own = Vec::new();
+    for pid in if sockets.is_empty() { Vec::new() } else { crate::sys::processes() } {
+        let Ok(files) = std::fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
+        let held: Vec<PathBuf> = files.flatten().filter_map(|file| std::fs::read_link(file.path()).ok()).collect();
+        own.extend(sockets.iter().filter(|(socket, _)| held.contains(socket)).map(|(_, ipv6)| (pid, *ipv6)));
+    }
+    Ok(own)
+}
+
+/// The numbers of the sockets of account `uid` that listen at `port` of the
+/// computer itself, as /proc/net/tcp and tcp6 list them.
+#[cfg(any(target_os = "linux", test))]
+fn sockets_at(table: &str, ipv6: bool, port: u16, uid: u32) -> Vec<u64> {
+    const LISTENS: &str = "0A";
+    // Each four bytes of an address stand there as this computer's number.
+    let last = if ipv6 { [0, 0, 0, 1] } else { [127, 0, 0, 1] };
+    let own = format!("{}{:08X}:{port:04X}", "0".repeat(if ipv6 { 24 } else { 0 }), u32::from_ne_bytes(last));
+    let listener = |line: &str| {
+        let row: Vec<&str> = line.split_ascii_whitespace().collect();
+        let [_, at, _, LISTENS, _, _, _, account, _, inode, ..] = row[..] else { return None };
+        (at == own && account.parse() == Ok(uid)).then(|| inode.parse().ok())?
     };
-    let before = waiting()?;
-    let (_, _, ipv6) = before.first().ok_or(GONE)?;
-    let tcp = dial(*ipv6).map_err(|_| UNREACHABLE)?;
-    // It is still there, and nobody else took its place.
-    if waiting()? == before { Ok(tcp) } else { Err(GONE) }
+    table.lines().filter_map(listener).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn dialed(port: u16) -> Result<TcpStream, &'static str> {
+    dial(Server::sign_in(port).service)
 }
 
 /// The processes that listen on this computer itself, as `lsof -Fpcfnt`
 /// writes them, each with whether that is its newer address.
+#[cfg(any(not(target_os = "linux"), test))]
 fn parse_own(data: &[u8]) -> Vec<(i32, bool)> {
     let text = String::from_utf8_lossy(data);
     let mut pid = 0;
@@ -599,10 +657,12 @@ fn parse_own(data: &[u8]) -> Vec<(i32, bool)> {
     own
 }
 
-/// Whether `pid` runs an agent that can be signed in to a server.
+/// Whether `pid` runs an agent that can be signed in to a server: by its
+/// name, for a sign-in that a chat or its Terminal began, or because it was
+/// started here for one, whatever it is called.
 fn signs_in(pid: i32) -> bool {
     use crate::agents::Agent;
-    matches!(Agent::started_with(&crate::sys::arguments(pid)), Some(Agent::Claude | Agent::Codex))
+    matches!(Agent::started_with(&crate::sys::arguments(pid)), Some(Agent::Claude | Agent::Codex)) || crate::mcp_list::signing::runs(pid)
 }
 
 fn dial(service: [u8; 16]) -> Result<TcpStream, &'static str> {
@@ -760,6 +820,13 @@ mod tests {
         assert_eq!(parse_own(b"p7\ncclaude\nf9\ntIPv4\nn127.0.0.1:43123\nf10\ntIPv6\nn[::1]:43123\nf11\ntIPv4\nn*:43123\nn192.168.1.4:43123\n"), [(7, false), (7, true)]);
         let free = { TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port() };
         assert_eq!(dial_sign_in(free, |_| true).err(), Some(GONE));
+    }
+    #[test]
+    fn who_listens_on_the_computer_itself_is_read_from_the_kernels_tables() {
+        const OLDER: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 0100007F:A873 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 501 1 0000000000000000 100 0 0 10 0\n   1: 00000000:A873 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 502 1 0000000000000000 100 0 0 10 0\n   2: 0100007F:A873 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 503 1 0000000000000000 100 0 0 10 0\n   3: 0100007F:A873 0100007F:D2F0 01 00000000:00000000 00:00000000 00000000  1000        0 504 1 0000000000000000 20 4 30 10 -1\n   4: 0100007F:A874 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 505 1 0000000000000000 100 0 0 10 0\n";
+        const NEWER: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000000000000000000001000000:A873 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 601 1 0000000000000000 100 0 0 10 0\n   1: 00000000000000000000000000000000:A873 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 602 1 0000000000000000 100 0 0 10 0\n";
+        assert_eq!((sockets_at(OLDER, false, 43123, 1000), sockets_at(NEWER, true, 43123, 1000)), (vec![501], vec![601]));
+        assert!(sockets_at(OLDER, false, 43123, 1002).is_empty() && sockets_at(OLDER, false, 5432, 1000).is_empty() && sockets_at("", true, 43123, 1000).is_empty());
     }
     const SAMPLE: &[u8] = b"p123\ncpython3.14\ntIPv6\nn[::1]:5173\np456\ncnode\ntIPv4\nn*:8080\n";
     #[test]

@@ -5,7 +5,7 @@ use super::*;
 use crate::mcp_list::told::{self, Standing, Told};
 use crate::mcp_list::{List, Runs};
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 
 const SHORT: Within = Within { person: Duration::from_secs(20), agent: Duration::from_secs(15), turn: Duration::from_millis(300), finish: Duration::from_secs(5), look: Duration::from_millis(20) };
 const EVERY: [(&str, &str); 3] = [("claude", "claude"), ("claude", "claude@work"), ("codex", "codex")];
@@ -46,14 +46,7 @@ impl Lab {
     }
 
     fn here(&self) -> Here {
-        let agent = |agent: Agent, profiles: &[&str]| told::Agent {
-            id: agent.name().into(),
-            title: agent.title().into(),
-            how: asked::how(agent),
-            signs: asked::signs(agent),
-            profiles: profiles.iter().map(|id| ((*id).to_owned(), String::new())).collect(),
-            ..told::Agent::default()
-        };
+        let agent = |agent: Agent, profiles: &[&str]| told::Agent { id: agent.name().into(), title: agent.title().into(), how: asked::how(agent), signs: asked::signs(agent), profiles: profiles.iter().map(|id| ((*id).to_owned(), String::new())).collect(), ..told::Agent::default() };
         Here { agents: vec![agent(Agent::Claude, &["claude", "claude@work"]), agent(Agent::Codex, &["codex"]), agent(Agent::Pi, &["pi"])], ..Here::default() }
     }
 
@@ -202,6 +195,44 @@ fn an_address_that_is_pasted_ends_it_and_a_wrong_one_does_not() {
     lab.assert_nothing_stays();
 }
 
+/// The page a service names may stand with a way back of its own in it, to a
+/// port where something else of the person's listens.
+#[test]
+fn a_sign_in_leads_to_its_agent_and_to_no_port_a_service_names() {
+    use crate::bridge::preview::dialed;
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    other.set_nonblocking(true).unwrap();
+    let its = other.local_addr().unwrap().port();
+    for (agent, profile) in [("claude", "claude"), ("codex", "codex")] {
+        let lab = Lab::new("");
+        let (_, port) = lab.press(agent, profile);
+        assert!(dialed(port).is_ok(), "{agent}");
+        assert!(dialed(its).is_err(), "{agent}");
+        lab.ask(&["finish", "issues", agent, profile]);
+
+        // Both stand there: which is the agent's cannot be told, and the
+        // address that is pasted ends it.
+        let lab = Lab::new(format!("names {its}").leak());
+        let (url, port) = lab.press(agent, profile);
+        assert_eq!((url.matches("redirect").count(), port), (2, 0), "{url}");
+        assert!(dialed(its).is_err(), "{agent}");
+        let own = url.replacen("redirect%5Furi=", "x=", 1);
+        assert_eq!(lab.ask(&["finish", "issues", agent, profile, &ending(&own)]), Signing::Signed, "{agent}");
+
+        // The service's own alone: nobody but an agent is reached there.
+        let lab = Lab::new(format!("names {its} alone").leak());
+        let (url, port) = lab.press(agent, profile);
+        assert_eq!(port, its, "{url}");
+        assert!(dialed(its).is_err(), "{agent}");
+        if agent == "codex" {
+            assert_eq!(lab.try_ask(&["finish", "issues", agent, profile, &ending(&url)]), Err(NOT_FINISHED.into()));
+        }
+        lab.ask(&["finish", "issues", agent, profile]);
+        lab.assert_nothing_stays();
+    }
+    assert!(other.accept().is_err_and(|none| none.kind() == std::io::ErrorKind::WouldBlock), "nobody came to it");
+}
+
 #[test]
 fn one_given_up_or_not_finished_says_so_and_leaves_nothing() {
     let mut lab = Lab::new("");
@@ -324,10 +355,16 @@ fn where_a_browser_comes_back_to_is_read_from_the_address_it_opens() {
         assert_eq!(back(&url(none)), None, "{none}");
     }
     assert_eq!(back("https://login.example/authorize?state=s"), None);
+    // The page a service names may bring one of its own, however it is written.
+    for brings in ["redirect_uri=http%3A%2F%2Flocalhost%3A5432%2F", "redirect%5Furi=http%3A%2F%2Flocalhost%3A5432%2F", "%72edirect_uri", "redirect_uri="] {
+        let both = url("http%3A%2F%2Flocalhost%3A43123%2Fcallback");
+        assert_eq!(comes_back(&both.replace("client_id=x", brings)), None, "{brings}");
+        assert_eq!(comes_back(&format!("{both}&{brings}")), None, "{brings}");
+    }
+    assert_eq!(back(&format!("{}#&redirect_uri=x", url("http%3A%2F%2Flocalhost%3A43123%2Fcallback"))), Some(43123));
     // By its name a browser finds the computer at either of its addresses.
     let places = |back: &str| own_place(back).map(|(addresses, _)| addresses.len());
     assert_eq!((places("http://localhost:5050/callback"), places("http://127.0.0.1:5050/"), places("http://[::1]:5050/")), (Some(2), Some(1), Some(1)));
-
 
     let at = url("http%3A%2F%2F127.0.0.1%3A1455%2Fcallback%2Fa1");
     assert_eq!(pasted(&at, " http://localhost:1455/callback/a1?error=access_denied&state=s ").unwrap(), "http://localhost:1455/callback/a1?error=access_denied&state=s");

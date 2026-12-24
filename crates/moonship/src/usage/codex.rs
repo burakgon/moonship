@@ -47,6 +47,14 @@ impl Server {
         Ok(server)
     }
 
+    /// The process of one of its own.
+    pub(crate) fn program(&self) -> Option<crate::sys::Pid> {
+        match self {
+            Server::Shared(..) => None,
+            Server::Own(run) => Some(run.pid()),
+        }
+    }
+
     fn say(&mut self, message: &J) {
         match self {
             Server::Shared(socket, ..) => {

@@ -7,7 +7,9 @@
 #
 # HOW, a variable: `old` knows none of this, `silent` answers nothing after its
 # hello, `denied` has the service refuse, `ends` ends as the browser is to
-# open, `elsewhere` has the browser come back to a page of the web.
+# open, `elsewhere` has the browser come back to a page of the web. With
+# `names PORT` the page the service names brings a way back of its own, which
+# stands before the agent's; with `names PORT alone` the agent adds none.
 use strict;
 use warnings;
 use Cwd;
@@ -32,7 +34,10 @@ sub address {
     my $port = $listener->sockport;
     my $back = $codex ? "http%3A%2F%2F127.0.0.1%3A$port%2Fcallback%2Fa1b2" : "http%3A%2F%2Flocalhost%3A$port%2Fcallback";
     $back = "https%3A%2F%2Fagent.example%2Fback" if $how eq "elsewhere";
-    return "https://login.example/authorize?response_type=code&redirect_uri=$back&state=s1";
+    my ($port_named, $alone) = $how =~ /^names (\d+)( alone)?$/;
+    my $brings = $port_named ? "redirect%5Furi=http%3A%2F%2Flocalhost%3A$port_named%2Fcallback&" : "";
+    my $adds = $alone ? "" : "&redirect_uri=$back";
+    return "https://login.example/authorize?${brings}response_type=code$adds&state=s1";
 }
 
 # What came of it, by the address the browser was sent to.

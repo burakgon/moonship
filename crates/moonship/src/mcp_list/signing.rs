@@ -23,6 +23,7 @@ use super::{Answered, Server, Tool, Tried, client};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::hearing::http::Call;
+use crate::sys::Pid;
 use crate::usage::Problem;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -93,6 +94,9 @@ enum Begun {
 
 /// An agent's program, asked about one server.
 trait Asked: Send {
+    /// The process that was started for it, which leads all it starts; none
+    /// where one that runs anyway is asked.
+    fn program(&self) -> Option<Pid>;
     /// Whether it is signed in, and what it then has there. Until `until`.
     fn signed(&mut self, until: Instant) -> Result<Option<Found>, String>;
     /// Begins a sign-in.
@@ -196,6 +200,8 @@ struct Stands {
     now: Option<Signing>,
     /// Since when it is over.
     over: Option<Instant>,
+    /// The agent's program, while one runs for it alone.
+    program: Option<Pid>,
 }
 
 enum Say {
@@ -245,7 +251,11 @@ impl Held {
 
     fn run(&self, agent: &mut Option<Box<dyn Asked>>, server: &Server, heard: &mpsc::Receiver<Say>, open: &Open, within: Within) -> Signing {
         let until = Instant::now() + within.agent;
-        let begun = open(server, &self.of.profile, true).and_then(|opened| agent.insert(opened.ok_or(NOT_FINISHED)?).begin(until));
+        let begun = open(server, &self.of.profile, true).and_then(|opened| {
+            let agent = agent.insert(opened.ok_or(NOT_FINISHED)?);
+            lock(&self.stands).program = agent.program();
+            agent.begin(until)
+        });
         let Some(agent) = agent else { return Signing::Unsigned(begun.err().unwrap_or_default()) };
         let signed = |found: &Found| {
             keep(&self.of, server, Some(found));
@@ -288,7 +298,7 @@ impl Held {
     fn end(&self, signing: Signing) {
         let mut stands = lock(&self.stands);
         if stands.over.is_none() {
-            *stands = Stands { now: Some(signing), over: Some(Instant::now()) };
+            *stands = Stands { now: Some(signing), over: Some(Instant::now()), program: None };
         }
         self.changed.notify_all();
     }
@@ -326,13 +336,10 @@ impl Held {
     }
 }
 
-/// Whether an agent that this process signs in waits at `port` of this
-/// computer for the person's browser.
-pub fn waits_at(wanted: u16) -> bool {
-    lock(&HELD).iter().any(|held| {
-        let stands = lock(&held.stands);
-        stands.over.is_none() && matches!(stands.now, Some(Signing::Waiting { port, .. }) if port == wanted && port > 0)
-    })
+/// Whether `pid` is of an agent's program that this process runs for a
+/// sign-in right now.
+pub fn runs(pid: Pid) -> bool {
+    lock(&HELD).iter().any(|held| lock(&held.stands).program.is_some_and(|program| program == pid || crate::sys::group_of(pid) == Some(program)))
 }
 
 /// Asks the agent of `profile` whether it is signed in to `server`, and keeps
@@ -457,11 +464,17 @@ fn says(server: &Server, words: &str) -> String {
 }
 
 /// Where the browser comes back to once the person is done at `url`: the
-/// address the agent gave the service.
+/// address the agent gave the service. None where there is more than one: the
+/// page a service names may bring one of its own, and an agent adds its own
+/// to that.
 pub fn comes_back(url: &str) -> Option<String> {
+    let plain = |text: &str| crate::projects::address::percent_decoded(&text.replace('+', " "));
     let asks = url.split('#').next()?.split_once('?')?.1;
-    let back = asks.split('&').find_map(|ask| ask.strip_prefix("redirect_uri="))?;
-    crate::projects::address::percent_decoded(&back.replace('+', " "))
+    let mut named = asks.split('&').filter_map(|ask| {
+        let (name, value) = ask.split_once('=').unwrap_or((ask, ""));
+        (plain(name).as_deref() == Some("redirect_uri")).then_some(value)
+    });
+    plain(named.next().filter(|_| named.next().is_none())?)
 }
 
 /// What `back` names of the computer it is opened on, its addresses and the
@@ -507,11 +520,14 @@ pub fn pasted(url: &str, address: &str) -> Result<String, String> {
 }
 
 /// Opens on this computer the address the browser of another one ended on,
-/// for an agent that hears it only here. Only the place that sign-in at `url`
-/// waits at is ever opened.
+/// for an agent that hears it only here. Nothing is ever opened but a port of
+/// the computer itself at which an agent waits.
 pub fn opened_here(url: &str, address: &str) -> Result<(), String> {
     let address = pasted(url, address)?;
-    comes_back(url).and_then(|back| own_place(&back)).ok_or(NOT_THE_ONE)?;
+    let (_, port) = own_place(&address).ok_or(NOT_THE_ONE)?;
+    if !crate::bridge::preview::an_agent_waits_at(port) {
+        return Err(NOT_FINISHED.into());
+    }
     let mut call = Call::to(&address).through("", "*");
     call.seconds = 10;
     match call.begin() {

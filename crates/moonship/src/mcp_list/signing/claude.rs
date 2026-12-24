@@ -9,12 +9,12 @@ use super::{Asked, Begun, Found, MOST_SAID, says, stopped, update};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use crate::mcp_list::{Server, Tool, given};
+use crate::sys::Pid;
 use crate::usage::{Problem, Run, Stop};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 const QUIET: [&str; 12] = ["-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#];
-
 
 /// How long a service, or the server, is waited for after a pasted address.
 const SLOW: Duration = Duration::from_secs(20);
@@ -103,10 +103,7 @@ impl Claude {
             return Ok(State::Failed("Claude Code did not take this server.".into()));
         };
         Ok(match server.str("status").unwrap_or_default() {
-            "connected" => State::Connected(Found {
-                version: server.get("serverInfo").and_then(|info| info.str("version")).unwrap_or_default().to_owned(),
-                tools: server.arr("tools").iter().filter_map(|tool| Some(Tool { name: tool.str("name")?.to_owned(), about: tool.str("description").unwrap_or_default().to_owned() })).collect(),
-            }),
+            "connected" => State::Connected(Found { version: server.get("serverInfo").and_then(|info| info.str("version")).unwrap_or_default().to_owned(), tools: server.arr("tools").iter().filter_map(|tool| Some(Tool { name: tool.str("name")?.to_owned(), about: tool.str("description").unwrap_or_default().to_owned() })).collect() }),
             "needs-auth" => State::NeedsYou,
             "pending" => State::Pending,
             _ => State::Failed(format!("Claude Code has no connection to it: {}.", says(&self.server, server.str("error").unwrap_or_default()))),
@@ -115,6 +112,10 @@ impl Claude {
 }
 
 impl Asked for Claude {
+    fn program(&self) -> Option<Pid> {
+        Some(self.run.pid())
+    }
+
     fn signed(&mut self, until: Instant) -> Result<Option<Found>, String> {
         self.give(until)?;
         loop {
