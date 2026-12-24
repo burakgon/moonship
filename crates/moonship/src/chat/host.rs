@@ -734,6 +734,7 @@ impl Host {
             self.ahead_of_next();
             self.talk.send_next(self.driver.as_mut());
         }
+        self.talk.rouse(self.driver.as_mut());
         self.checkpoints();
         self.tell_session();
         let name = self.talk.head.str("name").unwrap_or_default().to_owned();

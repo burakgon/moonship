@@ -1779,6 +1779,7 @@ There is no agent in it that can sleep.	İçinde uyuyabilecek bir ajan yok.
 Asleep · Press Return to wake it	Uykuda · Uyandırmak için Return’e basın
 It did not wake: %s	Uyanmadı: %s
 Asleep. Your next message wakes it.	Uykuda. Yazacağınız mesaj onu uyandırır.
+Asleep. A new message wakes it.	Uykuda. Yeni bir mesaj onu uyandırır.
 Waking %s…	%s uyandırılıyor…
 %1$s did not wake: %2$s	%1$s uyanmadı: %2$s
 %s did not wake: Its conversation is gone.	%s uyanmadı: Konuşması artık yok.

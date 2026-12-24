@@ -1780,6 +1780,7 @@
 "Asleep · Press Return to wake it" = "Uykuda · Uyandırmak için Return’e basın";
 "It did not wake: %@" = "Uyanmadı: %@";
 "Asleep. Your next message wakes it." = "Uykuda. Yazacağınız mesaj onu uyandırır.";
+"Asleep. A new message wakes it." = "Uykuda. Yeni bir mesaj onu uyandırır.";
 "Waking %@…" = "%@ uyandırılıyor…";
 "%1$@ did not wake: %2$@" = "%1$@ uyanmadı: %2$@";
 "%@ did not wake: Its conversation is gone." = "%@ uyanmadı: Konuşması artık yok.";

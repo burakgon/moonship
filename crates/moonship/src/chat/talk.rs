@@ -293,6 +293,9 @@ pub struct Talk {
     pub helper: bool,
     /// The pictures each answer names, by its text, as last looked at.
     named: HashMap<String, Named>,
+    /// Of what waits, the messages sent since the queue is held, which wait
+    /// for the agent alone: what holds the others does not hold these.
+    past: Vec<String>,
 }
 
 /// What an answer's text named, by a mark of the text: where its pictures
@@ -445,6 +448,7 @@ impl Talk {
             outside_git: false,
             helper: false,
             named: HashMap::new(),
+            past: Vec::new(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -564,7 +568,21 @@ impl Talk {
             self.put(item);
         }
         if self.entries.iter().any(|e| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting")) {
-            self.held = Some(RESTARTED.into());
+            self.hold(RESTARTED);
+        }
+    }
+
+    /// What waits now is held, for the reason `why`.
+    fn hold(&mut self, why: &str) {
+        self.held = Some(why.into());
+        self.past.clear();
+    }
+
+    /// The hold of a stop or a restart is about what waited then: once each
+    /// of those is sent or taken away, nothing is held (0.29).
+    fn hold_ends(&mut self) {
+        if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
+            self.held = None;
         }
     }
 
@@ -1073,7 +1091,7 @@ impl Talk {
         match (end, self.held.as_deref()) {
             // What waits for a Helper is held where it is kept.
             _ if self.helper => {}
-            ("failed", _) => self.held = Some(if by_plan { going_on::WAITS } else { FAILED }.into()),
+            ("failed", _) => self.hold(if by_plan { going_on::WAITS } else { FAILED }),
             // A later turn that ended well makes those words untrue: what
             // waited goes on in its order, as after Resume (0.29). A line
             // the person ran says nothing of whether the agent takes words
@@ -1191,7 +1209,7 @@ impl Talk {
         if !self.next_goes(driver) || self.gate {
             return;
         }
-        while let Some(id) = self.queue().first().cloned() {
+        while let Some(id) = self.due() {
             let Some(mut item) = self.memory(&id).cloned() else { return };
             // The words of a scheduled run that is gone never go by
             // themselves: the person may send them again.
@@ -1204,14 +1222,53 @@ impl Talk {
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+            self.hold_ends();
             return;
         }
     }
 
-    /// Whether a waiting message would go now: none goes, and nothing
-    /// holds the queue. The files are kept first.
+    /// The waiting messages that wait for the agent, or for a turn, alone.
+    fn unheld(&self) -> impl Iterator<Item = String> {
+        self.queue().into_iter().filter(|id| self.held.is_none() || self.past.contains(id))
+    }
+
+    /// The waiting message that would go now if the agent takes one: none
+    /// goes, and nothing holds it.
+    fn due(&self) -> Option<String> {
+        if self.helper || self.running.is_some() || self.gated.is_some() || self.holds() {
+            return None;
+        }
+        self.unheld().next()
+    }
+
+    /// Whether a waiting message would go now. The files are kept first.
     pub fn next_goes(&self, driver: &dyn Driver) -> bool {
-        !self.helper && self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds() && !driver.blocked() && !self.queue().is_empty()
+        self.due().is_some() && !driver.blocked()
+    }
+
+    /// An agent that sleeps is woken for a message that nothing else keeps
+    /// back, whatever way it came to wait. One that is held wakes nothing,
+    /// and what the agent's chat says of the next message goes by that.
+    /// Asked once all that the agent told is taken in: what waited for one
+    /// that did not wake is not sent then, and waits no more.
+    pub fn rouse(&self, driver: &mut dyn Driver) {
+        driver.holds(self.held.is_some() && !self.queue().is_empty());
+        if driver.asleep() && self.unheld().next().is_some() {
+            driver.waiting();
+        }
+    }
+
+    /// `item` goes as soon as the agent takes a message, past what holds the
+    /// others that wait: it stands before those, after such as it.
+    fn goes_past(&mut self, item: &mut J) {
+        let id = item.str("id").unwrap_or_default().to_owned();
+        self.past.retain(|past| *past != id);
+        let others = self.queue().into_iter().filter(|other| *other != id);
+        let place = others.collect::<Vec<_>>().iter().rposition(|other| self.past.contains(other)).map_or(0, |last| last + 1);
+        if let Some(at) = self.place_at(place, Some(&id)) {
+            item.set("at", at);
+        }
+        self.past.push(id);
     }
 
     /// The files are kept: the message that waited for them goes, sent or
@@ -1360,7 +1417,8 @@ impl Talk {
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
                 self.going_stopped();
-                for id in self.queue() {
+                // What something else holds did not wait for the agent.
+                for id in self.unheld().collect::<Vec<_>>() {
                     self.user_state(&id, "failed", Some("It was not sent."));
                 }
             }
@@ -1371,6 +1429,11 @@ impl Talk {
                     item.remove("turn");
                     item.set("at", first.map_or(self.next_at, |at| at - 1.0));
                     self.put(item);
+                    // On its way as the agent fell asleep, it goes once
+                    // that is awake.
+                    if driver.asleep() {
+                        self.past.push(id);
+                    }
                 }
             }
             Event::Ended(end) => self.settle(end),
@@ -1989,10 +2052,14 @@ impl Talk {
             self.put(item);
         } else if driver.blocked() {
             // It waits for the agent, which may not start yet: it asks.
-            // For nothing else, where it is the only one: not for the word
-            // of the person that a turn which failed has the others wait for.
+            // For nothing else: not for the word of the person that a turn
+            // which failed has the others wait for, as one that an agent
+            // takes at once goes past them.
             if !waiting {
                 self.held = None;
+            }
+            if self.held.is_some() {
+                self.goes_past(&mut item);
             }
             item.set("state", "waiting");
             self.put(item);
@@ -2019,8 +2086,9 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.helper && !self.queue().is_empty() && self.held.is_none() && !go_on {
-            self.held = Some(PAUSED.into());
+        if !self.helper && !self.queue().is_empty() && !go_on {
+            let why = self.held.take().unwrap_or_else(|| PAUSED.into());
+            self.hold(&why);
         }
         Ok(J::obj())
     }
@@ -2366,8 +2434,9 @@ impl Talk {
 
     /// A waiting message goes now (0.29): into the turn that runs where the
     /// agent reads one meanwhile, else as the next turn, past a held queue.
+    /// An agent that sleeps is woken for it.
     fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
-        let item = self.waiting(request)?;
+        let mut item = self.waiting(request)?;
         let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if let Some(why) = self.held_by_form() {
@@ -2380,15 +2449,19 @@ impl Talk {
         if self.gated.is_some() {
             return Err("A moment: the files are being kept for the message before it.".into());
         }
+        if self.running.is_none() && driver.asleep() {
+            self.goes_past(&mut item);
+            self.put(item);
+            driver.waiting();
+            return Ok(J::obj());
+        }
         if self.running.is_none() && driver.blocked() {
             return Err(format!("{name} can't take it yet."));
         }
         let at = self.new_at();
         let running = self.running.is_some();
         self.dispatch(item.with("at", at), running, driver);
-        if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
-            self.held = None;
-        }
+        self.hold_ends();
         Ok(J::obj())
     }
 
@@ -2408,9 +2481,7 @@ impl Talk {
             self.sends.remove(key);
         }
         self.remove(&[item.str("id").unwrap_or_default().to_owned()]);
-        if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
-            self.held = None;
-        }
+        self.hold_ends();
         Ok(J::obj())
     }
 
@@ -2618,11 +2689,20 @@ mod tests {
         asked: Vec<String>,
         /// Its last program still ends.
         leaves: bool,
+        /// It sleeps, and how often it was asked for.
+        sleeps: bool,
+        woken: usize,
     }
 
     impl Driver for Taker {
         fn blocked(&self) -> bool {
-            self.leaves
+            self.leaves || self.sleeps
+        }
+        fn asleep(&self) -> bool {
+            self.sleeps
+        }
+        fn waiting(&mut self) {
+            self.woken += 1;
         }
         fn takes_a_moment(&self, _what: &str) -> bool {
             self.moment
@@ -3151,6 +3231,36 @@ mod tests {
         d.leaves = false;
         t.next(&mut d);
         assert_eq!(d.sent, ["first", "again"]);
+        // It goes past others which that turn holds.
+        let (mut t, mut d) = failed_with_news("leaves-with-news");
+        d.leaves = true;
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"again"}"#), &mut d);
+        t.request(&person(), &request(r#"{"key":"c","do":"send","text":"and more"}"#), &mut d);
+        d.leaves = false;
+        t.next(&mut d);
+        assert_eq!((d.sent.last().map(String::as_str), t.queue().len(), t.state().str("held")), (Some("again"), 3, Some(FAILED)));
+        // Whatever waits as a person stops a turn waits for Resume.
+        t.request(&person(), &request(r#"{"key":"e","do":"stop"}"#), &mut d);
+        t.apply(Event::Ended("stopped"), &mut d);
+        t.next(&mut d);
+        assert_eq!((d.sent.len(), t.queue().len(), t.state().str("held")), (2, 3, Some(FAILED)));
+    }
+
+    /// What is held wakes no agent; one of those sent now does, and ends the
+    /// hold as it goes where it was the last.
+    #[test]
+    fn a_held_message_sent_now_to_an_agent_that_sleeps_wakes_it_and_goes() {
+        let (mut t, mut d) = (talk("sleeps"), Taker { sleeps: true, ..Taker::default() });
+        t.put(request(r#"{"id":"u1","kind":"user","text":"One","state":"waiting"}"#));
+        t.settle_after_open();
+        t.rouse(&mut d);
+        assert_eq!((d.woken, t.state().str("held")), (0, Some(RESTARTED)));
+        assert!(t.request(&person(), &request(r#"{"key":"a","do":"now","id":"u1"}"#), &mut d).contains(r#""ok":true"#));
+        t.next(&mut d);
+        assert_eq!((d.woken, d.sent.len(), t.queue().len()), (1, 0, 1));
+        d.sleeps = false;
+        t.next(&mut d);
+        assert!(d.sent == ["One"] && t.held.is_none(), "{:?} {:?}", d.sent, t.held);
     }
 
     /// The restart's hold is about what waited then (0.29): once the person

@@ -409,6 +409,9 @@ pub trait Driver {
     }
     /// A message waits for the agent, which may not start: it asks.
     fn waiting(&mut self) {}
+    /// Whether messages wait there that something else holds, as a turn that
+    /// was stopped does: they wake no agent that sleeps.
+    fn holds(&mut self, _held: bool) {}
     /// Whether the agent began with other MCP servers than the person's list
     /// gives it now, and takes them only as it begins: it rests before the
     /// next message then, where nothing runs, and begins with these.

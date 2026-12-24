@@ -306,6 +306,10 @@ impl Driver for Setup {
         self.inner.waiting();
     }
 
+    fn holds(&mut self, held: bool) {
+        self.inner.holds(held);
+    }
+
     fn outdated(&mut self) -> bool {
         self.inner.outdated()
     }

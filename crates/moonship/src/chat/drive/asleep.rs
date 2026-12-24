@@ -90,6 +90,8 @@ pub struct Asleep {
     note: Option<J>,
     /// A message waits for the agent.
     waits: bool,
+    /// Others do that something else holds, which wake it not.
+    holds: bool,
     /// As it wakes: whether it asks something before its prompt, whether it
     /// stood at its prompt at the last look, and what stood there then.
     asks: bool,
@@ -137,6 +139,7 @@ impl Asleep {
             kept: HashMap::new(),
             note: None,
             waits: false,
+            holds: false,
             asks: false,
             stood: false,
             shown: String::new(),
@@ -172,8 +175,6 @@ impl Asleep {
         let Some((watch, told)) = self.inner_mut().and_then(|inner| inner.slept()) else { return };
         let last = self.inner_mut().map(|inner| inner.events()).unwrap_or_default();
         self.learns(&last);
-        // A message it was given and did not type wakes the agent again.
-        self.waits = last.iter().any(|event| matches!(event, Event::Unread(_)));
         self.events.extend(last);
         self.events.push(Event::State(resting(&self.state)));
         (self.watch, self.phase) = (watch, Phase::Asleep);
@@ -342,6 +343,8 @@ impl Asleep {
         let name = &self.name;
         let (of, tone, text, buttons) = match self.phase {
             Phase::Awake => return,
+            // One that waits there held would be taken for the next.
+            Phase::Asleep if self.holds => ("asleep", "plain", "Asleep. A new message wakes it.".to_owned(), vec![WAKE]),
             Phase::Asleep => ("asleep", "plain", "Asleep. Your next message wakes it.".to_owned(), vec![WAKE]),
             Phase::NotWoken if why.is_empty() => ("asleep", "bad", format!("{name} did not wake."), vec![TRY_AGAIN, SHOW]),
             Phase::NotWoken => ("asleep", "bad", format!("{name} did not wake: {why}"), vec![TRY_AGAIN, SHOW]),
@@ -433,10 +436,16 @@ impl Driver for Asleep {
         if self.phase == Phase::Awake {
             return;
         }
-        if !self.under_way() {
+        // Where the Core could not be asked it is again, in a while.
+        if !std::mem::replace(&mut self.waits, true) && !self.under_way() {
             self.wakes(Instant::now());
         }
-        self.waits = true;
+    }
+
+    fn holds(&mut self, held: bool) {
+        if std::mem::replace(&mut self.holds, held) != held && self.phase == Phase::Asleep {
+            self.tell("");
+        }
     }
 
     fn tick(&mut self, now: Instant) {
@@ -687,7 +696,7 @@ mod tests {
     use super::super::watch::CLOSED;
     use super::*;
     use crate::asleep::{CONVERSATION_GONE, TALK_ASLEEP};
-    use crate::chat::talk::{Talk, Who};
+    use crate::chat::talk::{FAILED, PAUSED, Talk, Who};
     use crate::wire::{Reply, Request};
     use std::cell::RefCell;
     use std::os::unix::net::UnixStream;
@@ -857,6 +866,7 @@ mod tests {
                 self.talk.apply(event, &mut self.driver);
             }
             self.talk.send_next(&mut self.driver);
+            self.talk.rouse(&mut self.driver);
         }
 
         fn turn(&mut self) {
@@ -877,21 +887,22 @@ mod tests {
             turns
         }
 
-        /// Sends `text` as a person: its item's id.
-        fn say(&mut self, text: &str) -> String {
+        /// A person's request, and its answer.
+        fn asks(&mut self, what: &str, request: J) -> J {
             self.sends += 1;
-            let request = J::obj().with("key", format!("k{}", self.sends)).with("do", "send").with("text", text);
-            let answer = self.talk.request(&Who::default(), &request, &mut self.driver);
+            let answer = self.talk.request(&Who::default(), &request.with("key", format!("k{}", self.sends)).with("do", what), &mut self.driver);
             self.turn();
-            J::parse(&answer).unwrap().str("id").unwrap_or_else(|| panic!("{answer}")).to_owned()
+            J::parse(&answer).unwrap()
+        }
+
+        /// Sends `text`: its item's id.
+        fn say(&mut self, text: &str) -> String {
+            let answer = self.asks("send", J::obj().with("text", text));
+            answer.str("id").unwrap_or_else(|| panic!("{answer:?}")).to_owned()
         }
 
         fn press(&mut self, action: &str) -> J {
-            self.sends += 1;
-            let request = J::obj().with("key", format!("k{}", self.sends)).with("do", "act").with("id", NOTE).with("action", action);
-            let answer = self.talk.request(&Who::default(), &request, &mut self.driver);
-            self.turn();
-            J::parse(&answer).unwrap()
+            self.asks("act", J::obj().with("id", NOTE).with("action", action))
         }
 
         /// Why its model cannot be chosen now, as its choice shows it.
@@ -901,11 +912,21 @@ mod tests {
 
         /// Chooses `model` as a person: why it was not taken.
         fn choose(&mut self, model: &str) -> Option<String> {
-            self.sends += 1;
-            let request = J::obj().with("key", format!("k{}", self.sends)).with("do", "option").with("id", "model").with("value", model);
-            let answer = self.talk.request(&Who::default(), &request, &mut self.driver);
-            self.turn();
-            J::parse(&answer).unwrap().str("error").map(str::to_owned)
+            self.asks("option", J::obj().with("id", "model").with("value", model)).str("error").map(str::to_owned)
+        }
+
+        /// The agent is awake now, and stands at its prompt.
+        fn wakes(&mut self) {
+            self.room.borrow_mut().shows = prompt();
+            self.tell(told(42, "idle", ""));
+            self.turns(Duration::from_secs(3));
+        }
+
+        /// What waits, in its order, and why it is held.
+        fn queue(&self) -> (Vec<String>, Option<String>) {
+            let state = self.talk.state();
+            let words = state.arr("queue").iter().filter_map(|id| self.part(id.as_str()?, "text"));
+            (words.collect(), state.str("held").map(str::to_owned))
         }
 
         fn part(&self, id: &str, part: &str) -> Option<String> {
@@ -1049,8 +1070,118 @@ mod tests {
         assert_eq!(chat.room.borrow().given, ["Go on"]);
         chat.room.borrow_mut().tells = vec![Event::Unread(id.clone())];
         chat.sleeps();
+        chat.turn();
         assert_eq!((chat.room.borrow().woken, chat.part(&id, "state").as_deref()), (1, Some("waiting")));
         assert_eq!(chat.note(), note("waking", "Waking Claude Code…", &[]));
+    }
+
+    /// The chat of an agent whose turn, with "Second" waiting behind it,
+    /// ended as `end` says.
+    fn behind(end: &'static str) -> Chat {
+        let turn = J::obj().with("id", "t1").with("kind", "turn").with("began", 1.0);
+        let mut chat = Chat::awake(vec![Event::State(state().with("phase", "working")), Event::Set(turn)]);
+        chat.asks("send", J::obj().with("text", "Second").with("when", "after"));
+        if end == "stopped" {
+            assert!(chat.asks("stop", J::obj()).flag("ok"));
+        }
+        assert!(chat.talk.working() && chat.queue().0 == ["Second"]);
+        chat.room.borrow_mut().tells = vec![Event::Ended(end), Event::State(state())];
+        chat
+    }
+
+    /// What waits at the stop of a turn is paused, which wakes no agent and
+    /// is no next message; the person's new message lifts that, as with one
+    /// that is awake, and so do Resume, Send Now and Don't Send.
+    #[test]
+    fn what_a_stopped_turn_paused_wakes_nothing_and_goes_in_its_order_with_the_next_message() {
+        let queue = |waits: &[&str], held: Option<&str>| (waits.iter().map(|words| (*words).to_owned()).collect::<Vec<_>>(), held.map(str::to_owned));
+        let asleep = || {
+            let mut chat = behind("stopped");
+            chat.turn();
+            chat.sleeps();
+            chat.turns(Duration::from_secs(5));
+            let held = "Asleep. A new message wakes it.";
+            assert_eq!((chat.note(), chat.not_now()), (note("asleep", held, &["Wake"]), why(held)));
+            assert_eq!((chat.queue(), chat.room.borrow().woken), (queue(&["Second"], Some(PAUSED)), 0));
+            chat
+        };
+        for (what, waits, held, given) in [("send", &["Second", "Third"][..], None, &["Second", "Third"][..]), ("go", &["Second"][..], None, &["Second"][..]), ("now", &["Second"][..], Some(PAUSED), &["Second"][..])] {
+            let mut chat = asleep();
+            let id = chat.talk.state().arr("queue")[0].clone();
+            let answer = chat.asks(what, J::obj().with("text", "Third").with("id", id));
+            assert_eq!((answer.str("error"), chat.queue()), (None, queue(waits, held)), "{what}");
+            chat.turns(Duration::from_secs(5));
+            assert_eq!((chat.room.borrow().woken, chat.note()), (1, note("waking", "Waking Claude Code…", &[])), "{what}");
+            chat.wakes();
+            assert_eq!((chat.room.borrow().given.as_slice(), chat.queue(), chat.note()), (given.iter().map(|words| (*words).to_owned()).collect::<Vec<_>>().as_slice(), queue(&[], None), None), "{what}");
+        }
+        // Once that is taken away, the next message is the only one.
+        let mut chat = asleep();
+        let id = chat.talk.state().arr("queue")[0].clone();
+        assert!(chat.asks("drop", J::obj().with("id", id)).flag("ok"));
+        chat.turn();
+        assert_eq!((chat.note(), chat.room.borrow().woken), (note("asleep", "Asleep. Your next message wakes it.", &["Wake"]), 0));
+    }
+
+    /// A message that waited for the turn's end, which is heard as the agent
+    /// falls asleep or once it is awake again, was due then.
+    #[test]
+    fn a_message_that_waited_behind_the_last_turn_wakes_the_agent() {
+        for ended in [true, false] {
+            let mut chat = behind("done");
+            let tells = std::mem::take(&mut chat.room.borrow_mut().tells);
+            if ended {
+                chat.room.borrow_mut().tells = tells.clone();
+            }
+            chat.sleeps();
+            chat.turns(Duration::from_secs(5));
+            assert_eq!((chat.room.borrow().woken, chat.note(), chat.queue().0.len()), (1, note("waking", "Waking Claude Code…", &[]), 1));
+            if !ended {
+                chat.room.borrow_mut().tells = tells;
+            }
+            chat.wakes();
+            assert_eq!((chat.room.borrow().given.as_slice(), chat.queue().0.len()), (["Second".to_owned()].as_slice(), 0));
+        }
+    }
+
+    /// As with one that is awake, a new message goes past what a failed turn
+    /// holds, which stays held.
+    #[test]
+    fn a_message_wakes_the_agent_and_goes_past_what_a_failed_turn_holds() {
+        let asleep = || {
+            let mut chat = behind("failed");
+            chat.turn();
+            chat.sleeps();
+            assert_eq!(chat.note(), note("asleep", "Asleep. A new message wakes it.", &["Wake"]));
+            chat
+        };
+        let held = |waits: &[&str]| (waits.iter().map(|words| (*words).to_owned()).collect::<Vec<_>>(), why(FAILED));
+        let mut chat = asleep();
+        let (third, fourth) = (chat.say("Third"), chat.say("Fourth"));
+        assert_eq!((chat.queue(), chat.room.borrow().woken), (held(&["Third", "Fourth", "Second"]), 1));
+        chat.wakes();
+        chat.turn();
+        assert_eq!((chat.room.borrow().given.as_slice(), chat.queue()), (["Third".to_owned(), "Fourth".to_owned()].as_slice(), held(&["Second"])));
+        assert_eq!((chat.part(&third, "state").as_deref(), chat.part(&fourth, "state").as_deref()), (Some("sent"), Some("sent")));
+        chat.asks("go", J::obj());
+        assert_eq!((chat.room.borrow().given.last().cloned(), chat.queue().0.len()), (why("Second"), 0));
+        // Where the agent does not wake, the message alone is not sent.
+        let mut chat = asleep();
+        let third = chat.say("Third");
+        chat.tell(told(0, TALK_NOT_WOKEN, CONVERSATION_GONE));
+        chat.turns(Duration::from_secs(5));
+        assert_eq!((chat.part(&third, "state").as_deref(), chat.queue(), chat.room.borrow().woken), (Some("failed"), held(&["Second"]), 1));
+        assert_eq!(chat.note(), note("asleep", "Claude Code did not wake: Its conversation is gone.", &["Try Again", "Show Terminal"]));
+        // One on its way past it as the agent fell asleep goes still.
+        let mut chat = behind("failed");
+        chat.turn();
+        let third = chat.say("Third");
+        assert_eq!(chat.room.borrow().given, ["Third"]);
+        chat.room.borrow_mut().tells = vec![Event::Unread(third)];
+        chat.sleeps();
+        assert_eq!((chat.queue(), chat.room.borrow().woken), (held(&["Third", "Second"]), 1));
+        chat.wakes();
+        assert_eq!((chat.room.borrow().given.len(), chat.queue()), (2, held(&["Second"])));
     }
 
     #[test]

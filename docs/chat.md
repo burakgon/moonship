@@ -104,7 +104,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `talks`, and its chat goes on. A follower that was there rests with all it told; one that starts meanwhile shows the
   conversation as it was kept, whole, or says "Its conversation shows again once it is awake." where it could not be.
   At the end stands one note, always with the id `asleep`, changed in its place, whose `of` says how the agent stands:
-  `asleep`, "Asleep. Your next message wakes it.", with the action `wake`; `waking`, "Waking Claude Code…"; `asleep` with
+  `asleep`, "Asleep. Your next message wakes it.", with the action `wake`, or "Asleep. A new message wakes it." while
+  messages wait there that are `held`: those wake nothing; `waking`, "Waking Claude Code…"; `asleep` with
   the tone `bad`, "Claude Code did not wake: Its folder is no longer there.", with `wake` and `terminal`; and `asks`,
   "Claude Code asks something in the Terminal.", with `terminal`, where it wants an answer before its prompt. It is
   `gone` once the agent is awake. `{"key","do":"act","id":"asleep","action":"wake"}` wakes it, and so does any message:

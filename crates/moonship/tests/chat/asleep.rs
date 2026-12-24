@@ -3,7 +3,7 @@
 //! their chats are tried with; the Core puts them to sleep and wakes them as a
 //! person's.
 use super::claude::STAND_IN;
-use super::follow::say;
+use super::follow::{records, say, tool, user};
 use super::joined::{anew, listed, talks};
 use super::*;
 
@@ -429,6 +429,33 @@ fn it_is_kept_where_the_agent_does_not_wake() {
     assert_eq!(Agent::Claude.heard(&ms, "after the night"), 0);
     says(Agent::Claude, &mut client, "after the night");
     assert_eq!(Agent::Claude.heard(&ms, "after the night"), 1);
+}
+
+/// What waited as a turn was stopped is paused: it wakes nothing, and the
+/// chat does not say that it would. A new message lifts that, as with an agent
+/// that is awake: what waited goes first, then it, each once.
+#[test]
+fn a_new_message_wakes_one_whose_queue_was_paused_and_all_goes_in_its_order() {
+    let ms = agents();
+    let (id, mut client, _) = Agent::Claude.talks(&ms, "hello");
+    records(&ms, "step", &[user("u-run", "Run it", "01:00"), tool("a-run", "toolu_run", "Bash", r#"{"command":"sleep 30"}"#, "01:01")]);
+    say(&ms, &id, "status working", "told", 1);
+    say(&ms, &id, "append step", "appended", 1);
+    client.until(|l| l.contains(r#""phase":"working""#) && l.contains("Running sleep 30"));
+    let waits = field(&client.ask(r#"{"do":"send","text":"behind it","when":"after"}"#), "id").unwrap();
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
+    client.until(|l| l.contains(r#""id":"t-u-run""#) && l.contains(r#""end":"stopped""#));
+    let fell = falls_asleep(&ms, &id, &mut client) + "\n" + &rest(&mut client);
+    assert!(note(&fell).unwrap().contains(r#""of":"asleep","text":"Asleep. A new message wakes it.""#), "{fell}");
+    assert!(fell.contains(r#""held":"Paused since you stopped it.""#), "{fell}");
+    let (sent, woke) = says(Agent::Claude, &mut client, "after the night");
+    for id in [&waits, &sent] {
+        assert_eq!(states(&woke, id, "state").last().map(String::as_str), Some("sent"), "{woke}");
+    }
+    assert!(woke.lines().any(awake) && !rest(&mut client).contains(r#""held""#), "{woke}");
+    let said = std::fs::read_to_string(ms.dir.join("home/said")).unwrap();
+    let heard: Vec<&str> = said.lines().filter_map(|line| ["behind it", "after the night"].into_iter().find(|words| line.contains(words))).collect();
+    assert_eq!(heard, ["behind it", "after the night"], "{said}");
 }
 
 /// The words Moonship gives an agent because the person set it so, as of a
