@@ -63,6 +63,8 @@
     <string name="repository_goes_with">%1$s ile birlikte</string>
     <!-- What a turn changed, where there is no room for the names of its repositories. -->
     <string name="repository_files">%2$d depoda %1$d dosya</string>
+    <string name="repository_missed">%1$s deposunun dosyalarında arama yapılmadı.</string>
+    <string name="repository_missed_all">%1$s depolarının dosyalarında arama yapılmadı.</string>
     <!-- Going back to before a message: in which of them its files can go back, and what holds that up. -->
     <string name="repository_back_one">%1$s deposundaki dosyalar da geri alınabilir.</string>
     <string name="repository_back">%1$s depolarındaki dosyalar da geri alınabilir.</string>

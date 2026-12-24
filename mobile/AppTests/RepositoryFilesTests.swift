@@ -118,6 +118,20 @@ import Testing
         #expect(there.terminal.projectDrafts.first?.text.contains("// app") == true)
     }
 
+    /// One that cannot be listed is left out, and what looks for a file says so.
+    @Test func theOthersStayWhereOneCannotBeListed() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["docs"])
+        defer { there.stop() }
+        there.computer.kept[there.repositories[2].id] = nil
+        let names = try await names(there, 2)
+        #expect(names.parts.map { $0.repository?.name } == ["web", "server"] && names.missed == ["docs"])
+        let tr = try #require(Bundle.main.path(forResource: "tr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        let one = RepositoryWords.notSearched(names.missed, bundle: tr)
+        #expect(one == "docs deposunun dosyalarında arama yapılmadı.")
+        let both = RepositoryWords.notSearched(["server", "docs"], bundle: tr)
+        #expect(both == "server ve docs depolarının dosyalarında arama yapılmadı.")
+    }
+
     /// The marks at changed files are of all repositories with changes, by
     /// the whole path of each.
     @Test func theChangedFilesOfEachAreMarked() async throws {

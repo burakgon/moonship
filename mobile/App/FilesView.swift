@@ -342,6 +342,9 @@ struct FolderPage: View {
         } else if let trouble = files.namesTrouble, files.names == nil, trouble != .offline {
             Text(verbatim: ProjectCopy.message(trouble)).font(.footnote).foregroundStyle(Ink.secondary)
                 .modifier(FolderRowLook(id: "file-search-trouble"))
+        } else if let missed = files.names?.missed, !missed.isEmpty, path == nil {
+            Text(verbatim: RepositoryWords.notSearched(missed)).font(.footnote).foregroundStyle(Ink.secondary)
+                .modifier(FolderRowLook(id: "file-search-missed"))
         }
     }
 

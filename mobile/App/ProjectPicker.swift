@@ -423,6 +423,10 @@ private struct ProjectOutline: View {
                 ForEach(matches, id: \.self) { i in
                     if let (part, path) = names.file(i) { entry(Entry(path: part.shown(path), depth: 0, file: i)) }
                 }
+                if !names.missed.isEmpty {
+                    Text(verbatim: RepositoryWords.notSearched(names.missed)).font(.footnote)
+                        .foregroundStyle(Ink.secondary).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                }
             } else {
                 ForEach(rows) { row in entry(row) }
             }

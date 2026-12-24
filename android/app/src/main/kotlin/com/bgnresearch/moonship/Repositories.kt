@@ -775,6 +775,9 @@ internal object RepositoryWords {
     /** What a step did in some: "Committed in web and server." */
     fun done(pushed: Boolean, names: List<String>): Say = Say.of(if (pushed) R.string.repository_pushed else R.string.repository_committed, together(names))
 
+    /** What a search says of those whose files it could not list: "The files of server and docs were not searched." */
+    fun notSearched(names: List<String>): Say = Say.of(if (names.size > 1) R.string.repository_missed_all else R.string.repository_missed, listed(names))
+
     /** What is said of one: "server: Its folder is not there." */
     fun of(name: String, words: Say): Say = Say.of(R.string.repository_says, visibleText(name), words)
 

@@ -882,6 +882,19 @@ enum RepositoryWords {
         }
     }
 
+    /// What a search says of those whose files it could not list: "The files
+    /// of server and docs were not searched."
+    static func notSearched(_ names: [String], bundle: Bundle = .main) -> String {
+        let listed = listed(names, bundle: bundle)
+        guard names.count > 1 else {
+            return String(
+                localized: "files.missed.one %@", defaultValue: "The files of \(listed) were not searched.",
+                bundle: bundle)
+        }
+        return String(
+            localized: "files.missed.all %@", defaultValue: "The files of \(listed) were not searched.", bundle: bundle)
+    }
+
     /// What is said of one: "server: Its folder is not there."
     static func of(_ name: String, _ words: String) -> String { ReviewSource.visible(name) + ": " + words }
 

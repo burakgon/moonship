@@ -360,10 +360,14 @@ struct ProjectNames: Sendable {
     let index: ProjectSearch
     /// The repositories they were asked for.
     fileprivate let among: [ProjectID]
+    /// The names of those whose files could not be listed: nothing is found in
+    /// them.
+    let missed: [String]
 
     /// `rest`: what was listed of the other `repositories`.
     @concurrent static func build(
-        _ own: ProjectFiles, _ rest: [Part] = [], among repositories: [ProjectRepository], recent: RecentProjectFiles
+        _ own: ProjectFiles, _ rest: [Part] = [], among repositories: [ProjectRepository], missed: [String] = [],
+        recent: RecentProjectFiles
     ) async throws -> Self {
         let here = repositories.first { SourceFile.same($0.folder, own.root) }
         var parts = [Part(files: own, repository: here)]
@@ -382,7 +386,7 @@ struct ProjectNames: Sendable {
         let index = try await ProjectSearch.build(
             parts.map { .init(name: $0.repository?.name, paths: $0.files.paths) },
             recent: recent.latest(in: parts.map(\.files.key)))
-        return Self(own: own, parts: parts, index: index, among: repositories.map(\.id))
+        return Self(own: own, parts: parts, index: index, among: repositories.map(\.id), missed: missed)
     }
 
     /// A file by its place among all of them: the part it is in, and its
@@ -546,9 +550,10 @@ final class FilesModel {
         if !fresh, let known { return known }
         // What was listed of the others stays until they are listed anew.
         let rest = known?.parts.filter { !SourceFile.same($0.files.root, known?.own.root ?? "") } ?? []
+        let missed = known?.missed ?? []
         let task = Task { [recent = terminal.recentFiles] in
             let own = try await bridge.projectFiles(terminal: terminal.id, in: folder)
-            return try await ProjectNames.build(own, rest, among: repositories, recent: recent)
+            return try await ProjectNames.build(own, rest, among: repositories, missed: missed, recent: recent)
         }
         naming = (branches, task)
         defer { if naming?.task == task { naming = nil } }
@@ -570,7 +575,7 @@ final class FilesModel {
     }
 
     /// Lists the files of the other repositories, a few at once, and then
-    /// shows them all together. One that cannot be listed is left out.
+    /// shows them all together. One that cannot be listed is left out by name.
     private func readOthers(_ repositories: [ProjectRepository], beside names: ProjectNames, over bridge: Bridge) {
         others?.cancel()
         let rest = repositories.filter { !$0.isMissing && !SourceFile.same($0.folder, names.own.root) }
@@ -587,8 +592,10 @@ final class FilesModel {
                 }
                 for await part in group { if let part { parts.append(part) } }
             }
+            let missed = rest.filter { one in !parts.contains { $0.repository?.id == one.id } }.map(\.name)
             guard !Task.isCancelled,
-                let all = try? await ProjectNames.build(names.own, parts, among: repositories, recent: recent),
+                let all = try? await ProjectNames.build(
+                    names.own, parts, among: repositories, missed: missed, recent: recent),
                 !Task.isCancelled, self.names?.id == names.id
             else { return }
             self.names = all

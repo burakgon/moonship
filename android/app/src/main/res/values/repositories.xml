@@ -63,6 +63,8 @@
     <string name="repository_goes_with">Goes with %1$s</string>
     <!-- What a turn changed, where there is no room for the names of its repositories. -->
     <string name="repository_files" tools:ignore="PluralsCandidate">%1$d files in %2$d repositories</string>
+    <string name="repository_missed">The files of %1$s were not searched.</string>
+    <string name="repository_missed_all">The files of %1$s were not searched.</string>
     <!-- Going back to before a message: in which of them its files can go back, and what holds that up. -->
     <string name="repository_back_one">The files can go back too, in %1$s.</string>
     <string name="repository_back">The files can go back too, in %1$s.</string>

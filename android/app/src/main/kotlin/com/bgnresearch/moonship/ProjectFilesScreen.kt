@@ -281,6 +281,9 @@ private fun ProjectPicker(fleet: Fleet, page: ProjectFilesPage, expanded: Boolea
                         size = 17.dp)
                 }
             }
+            if (page.missed.isNotEmpty() && query.text.isNotEmpty() && !page.searching) item {
+                CopyText(said(RepositoryWords.notSearched(page.missed)), Modifier.testTag("project-missed").padding(14.dp))
+            }
             // Not where the files of the repositories in that folder are among them.
             if (listing?.git == false && page.among.isEmpty()) item { CopyText(t(R.string.doc_flat_note), Modifier.padding(14.dp)) }
         }

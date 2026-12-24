@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import com.bgnresearch.moonship.AppWords.Companion.says
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.Greeting
 import com.bgnresearch.moonship.bridge.LinkException
@@ -135,8 +136,15 @@ class RepositoryFilesTest {
     @Test fun theOthersStayWhereOneCannotBeListed() = runBlocking {
         val row = row("beside", 1)
         refused += row.repositories[1].folder
-        assertEquals(listOf("web"), row.files().map { it.name })
+        val left = row.files()
+        assertEquals(listOf("web"), left.map { it.name })
+        // What looks for a file says so.
+        assertEquals(listOf("server"), left.lack(row.present))
+        assertEquals("The files of server were not searched." to "server deposunun dosyalarında arama yapılmadı.", says(RepositoryWords.notSearched(left.lack(row.present))))
+        assertEquals("The files of web and server were not searched." to "web ve server depolarının dosyalarında arama yapılmadı.",
+            says(RepositoryWords.notSearched(listOf("web", "server"))))
         refused.clear()
+        assertEquals(emptyList<String>(), row.files().lack(row.present))
         // The computer names the folder in another way than the Terminal's own listing does.
         val web = "/home/dev/Moonship Workspaces/web-0000/fix/web"
         val over = "/work/web"

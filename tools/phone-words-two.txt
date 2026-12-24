@@ -24,3 +24,4 @@ Named after your task, from %s | in several repositories a list follows, with co
 The files can go back too, in %s. | one repository is "deposundaki", several are "depolarındaki"
 Take the Files Back Too also undoes what changed in %s since then, yours included, and in %s what this conversation changed. Files Git ignores stay as they are. | one beside it is "deposunda", several are "depolarında"
 Take the Files Back Too undoes what this conversation changed in %s. Files Git ignores stay as they are. | one repository is "deposunda", several are "depolarında"
+The files of %s were not searched. | one repository is "deposunun", several are "depolarının"

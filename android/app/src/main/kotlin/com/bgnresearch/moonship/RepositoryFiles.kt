@@ -67,6 +67,9 @@ internal class FilePart(val place: FilePlace, val name: String?, val catalog: Pr
     val near: List<String> get() = place.repository?.let { catalog.paths.map(it::path) } ?: catalog.paths
 }
 
+/** The names of those of [all] whose files could not be listed: nothing is found in them. */
+internal fun List<FilePart>.lack(all: List<ProjectRepository>): List<String> = all.map { it.name } - mapNotNull { it.name }.toSet()
+
 /** Of how many repositories the files are listed at the same time. */
 private const val AT_ONCE = 4
 

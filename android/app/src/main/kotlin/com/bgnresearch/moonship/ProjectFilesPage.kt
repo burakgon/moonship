@@ -86,6 +86,10 @@ internal class ProjectFilesPage(
 
     /** The names of those that are looked through together, as a row says them; none for the only one. */
     val among: List<String> get() = parts.mapNotNull { it.name }.let { all -> all.map { RepositoryWords.short(it, all) } }
+
+    /** The names of those whose files could not be listed, so that nothing is found in them. */
+    var missed by mutableStateOf(emptyList<String>())
+        private set
     var hits by mutableStateOf<ProjectHits?>(null)
         private set
     val query = TextFieldState()
@@ -182,12 +186,14 @@ internal class ProjectFilesPage(
         filterJob?.cancel()
         names = null
         parts = emptyList()
+        missed = emptyList()
         hits = null
         searching = false
         pending = null
         perform(DocumentJob.Catalog) { target, api ->
             // All come at once: what is found first may be in any of them.
-            val found = filesOfAll(home, api.catalog(), if (alone == null && tab == null) others else emptyList()) {
+            val all = if (alone == null && tab == null) others else emptyList()
+            val found = filesOfAll(home, api.catalog(), all) {
                 documents(FilePlace(it.folder, it), target).catalog()
             }
             guard(target)
@@ -195,6 +201,7 @@ internal class ProjectFilesPage(
             guard(target)
             sourceLink = target.link
             parts = found
+            missed = found.lack(all)
             names = index
             filter()
         }
