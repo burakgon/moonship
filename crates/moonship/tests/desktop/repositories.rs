@@ -2,7 +2,7 @@
 //! of them under its name, the one button that says which it takes, and the
 //! diff page that goes on from one to the next. With one repository nothing
 //! of it is there.
-use super::shipping::{git_in, note_on, panel_of, repository, shell_in};
+use super::shipping::{git_in, in_conflict, note_on, panel_of, repository, shell_in};
 use super::talking::{open, press};
 use super::*;
 use std::path::{Path, PathBuf};
@@ -172,6 +172,16 @@ impl Both {
     /// What waits for the test goes on.
     fn go_on(&self) {
         std::fs::write(self.host.0.join("go-on"), "").unwrap();
+    }
+
+    /// This one is chosen, and nothing of its merge is in conflict any more.
+    #[track_caller]
+    fn goes_on(&mut self, name: &str) {
+        until(|| {
+            let panel = panel_of(&mut self.app);
+            let chosen = panel.iter().any(|line| line.starts_with("repository ") && line.contains(&format!(" {name}, chosen,")));
+            chosen && panel.iter().any(|line| line.starts_with("continue Continue Merge") && !line.ends_with(" off"))
+        });
     }
 
     /// Where a file stands in the list, as in "1", or "0.1" for one of the
@@ -778,6 +788,61 @@ fn files_are_ticked_in_the_other_while_one_commits() {
     std::thread::sleep(std::time::Duration::from_millis(600));
     both.says("next Push Branch in web");
     assert_eq!(both.last(), ["Say two", "Start"]);
+}
+
+/// What is done in one chooses it, by a row's menu and by the yes to a
+/// question as by its tick: the button is for that one then.
+#[test]
+fn what_is_done_in_the_other_from_a_menu_chooses_it() {
+    let mut both = Both::with(changed);
+    both.app.click("ship-box 0");
+    both.says("next Commit 1 File in web");
+    let row = both.file("notes.txt");
+    assert!(row.starts_with("1."), "{row}");
+    for (item, next) in [("Stage", "Commit 1 File in server"), ("Unstage", "Commit in server off"), ("Discard Changes…", "Commit in server off"), ("Undo", "Commit in server off")] {
+        if item == "Undo" {
+            // Over the list no press counts just as the name is another.
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            both.app.click("ship undo");
+        } else {
+            both.app.menu_of(&format!("ship-file {row}"));
+            both.app.choose(item);
+        }
+        if item.ends_with('…') {
+            see(&mut both.app, "\nship question ");
+            both.app.click("ship confirm");
+            until(|| !both.server.join("notes.txt").exists());
+        }
+        both.says(&format!("next {next}"));
+        both.app.click("ship-repository 0");
+        both.says("next Commit 1 File in web");
+    }
+    until(|| both.server.join("notes.txt").exists());
+}
+
+/// Return goes on with the merge of the one that was settled just before,
+/// also where that was done from its row's menu, and asked about first.
+#[test]
+fn return_goes_on_with_the_merge_that_was_settled_last() {
+    let merging = |folder: &Path| folder.join(".git/MERGE_HEAD").exists();
+    for item in ["Take main", "Mark Resolved"] {
+        let mut both = Both::with(|host, web, server| [web, server].into_iter().for_each(|folder| in_conflict(host, folder)));
+        both.app.menu_of("ship-file 0");
+        both.app.choose("Take topic");
+        both.goes_on("web");
+        both.app.menu_of("ship-file 1.0");
+        both.app.choose(item);
+        if item == "Mark Resolved" {
+            see(&mut both.app, "\nship question ");
+            both.app.click("ship confirm");
+        }
+        both.goes_on("server");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        both.app.ask(&RETURN.replace(" 100000 ", " 0 "));
+        until(|| !merging(&both.server));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(merging(&both.web), "{item}");
+    }
 }
 
 #[test]

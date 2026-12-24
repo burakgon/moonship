@@ -1855,7 +1855,7 @@ fn a_diff_stays_with_its_workspace_and_never_shows_under_another() {
 }
 
 /// A merge of main into the branch that stopped at README.md.
-fn in_conflict(host: &Client, folder: &Path) {
+pub(super) fn in_conflict(host: &Client, folder: &Path) {
     std::fs::write(folder.join("README.md"), "topic\n").unwrap();
     git_in(folder, &host.0, &["commit", "-qam", "Topic"]);
     git_in(folder, &host.0, &["switch", "-q", "main"]);

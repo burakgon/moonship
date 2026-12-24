@@ -1044,7 +1044,9 @@ impl Shipping {
     }
 
     /// Another repository of the row, read before, is the chosen one from
-    /// now on.
+    /// now on. So is each that something is done in, by a press on it, a
+    /// row's menu or the yes to a question: the button and Return are for the
+    /// one a person was at last.
     pub(super) fn turn_to(&mut self, id: &str, now: Instant) {
         let Some(at) = self.at(id).filter(|at| *at > 0) else { return };
         self.works[0].clock.leave();
@@ -1088,11 +1090,6 @@ impl Shipping {
             Action::Settings => return Outcome::Settings,
             Action::OpenAll => return Outcome::Show { of: id, what: None, name: String::new() },
             Action::File(row) => return self.open_row(&id, row),
-            Action::Undo => {
-                if let Some(work) = self.work_of_mut(&id) {
-                    work.undo_discard(view);
-                }
-            }
             action => {
                 self.turn_to(&id, Instant::now());
                 if self.chosen() == Some(&id) {
@@ -1364,16 +1361,23 @@ impl Shipping {
         asking
     }
 
-    /// A step of the menu that was opened for the repository with this id:
-    /// that was named there, whichever is on the button by now.
+    /// A step of the menu that was opened for the repository with this id.
     pub fn take_of(&mut self, view: View, of: &str, step: Step) -> Outcome {
-        if self.several().is_some() {
-            self.turn_to(of, Instant::now());
-            let Some(work) = self.work().filter(|work| work.id == of) else { return Outcome::Stay };
-            self.drawn.replace(Some((work.connection.clone(), work.id.clone())));
-            self.named.replace(Some(Named { row: work.row.clone(), id: work.id.clone(), since: None }));
+        if self.names(of) { self.take(view, step) } else { Outcome::Stay }
+    }
+
+    /// The repository with this id was named where the press was, in a menu or
+    /// a question, whichever is on the button by now: it is chosen, and the
+    /// press is for that one. Whether it is there.
+    pub(super) fn names(&mut self, of: &str) -> bool {
+        if self.several().is_none() {
+            return true;
         }
-        self.take(view, step)
+        self.turn_to(of, Instant::now());
+        let Some(work) = self.work().filter(|work| work.id == of) else { return false };
+        self.drawn.replace(Some((work.connection.clone(), work.id.clone())));
+        self.named.replace(Some(Named { row: work.row.clone(), id: work.id.clone(), since: None }));
+        true
     }
 
     /// What the pointer rests on says in full.

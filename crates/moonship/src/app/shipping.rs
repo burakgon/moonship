@@ -2181,6 +2181,7 @@ impl Shipping {
     /// Asks before files are discarded: these, as the panel lists them, and
     /// the old name of a renamed one with it.
     pub fn discard(&mut self, view: View, of: &str, files: Vec<String>) -> Outcome {
+        self.turn_to(of, Instant::now());
         let Some(work) = self.work_of_mut(of).filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref().filter(|state| state.onward && state.paused.is_none()) else { return Outcome::Stay };
         let files: Vec<String> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).flat_map(state::Row::paths).map(str::to_owned).collect();
@@ -2294,8 +2295,10 @@ impl Shipping {
             return Outcome::Stay;
         }
         let question = asked_first(state, paused, &path, how);
-        // A row's menu lies over the window: what it settled was done here.
+        // A row's menu lies over the window: what it settled was done here,
+        // and Return goes on in the same one.
         self.pressed = true;
+        self.turn_to(of, Instant::now());
         let Some(work) = self.work_of_mut(of) else { return Outcome::Stay };
         let Some((title, line, accept)) = question else {
             work.run(view, Some(if undo { Doing::Unsettle } else { Doing::Settle }), move |connection, id| onward::resolve(connection, id, how, &path));
@@ -2343,11 +2346,12 @@ impl Shipping {
     /// The person said yes: the step is taken, if the workspace it was asked
     /// for is still the one in front. `checked` is the box of the question.
     pub fn answered(&mut self, view: View, asking: Asking, checked: bool) -> Outcome {
-        let chosen = self.chosen() == Some(&asking.id);
-        let Some(work) = self.work_of_mut(&asking.id).filter(|work| work.connection.same(&asking.connection)) else { return Outcome::Stay };
-        if work.offline() || work.doing().is_some() {
+        let can = |work: &&Work| work.connection.same(&asking.connection) && !work.offline() && work.doing().is_none();
+        if self.work_of(&asking.id).filter(can).is_none() {
             return Outcome::Stay;
         }
+        self.turn_to(&asking.id, Instant::now());
+        let Some(work) = self.work_of_mut(&asking.id) else { return Outcome::Stay };
         let key = asking.key;
         match asking.what {
             Asked::Discard(files) => work.run(view, Some(Doing::Discard), move |connection, id| onward::discard(connection, id, &key, &files)),
@@ -2363,12 +2367,12 @@ impl Shipping {
                 work.run(view, Some(doing), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path]));
                 self.pressed = true;
             }
-            // Of the one on the button, as it was asked there.
-            Asked::AllowCommit { .. } if !chosen => {}
             Asked::AllowCommit { hash, push, open } => {
                 work.allowing = Some(hash);
                 // With no message, the agent writes it first.
-                return self.commit(view, push, open);
+                if self.names(&asking.id) {
+                    return self.commit(view, push, open);
+                }
             }
             Asked::Allow { hash } => {
                 (work.notice, work.trouble, work.scroll) = (None, None, 0.);
@@ -2500,6 +2504,9 @@ impl Shipping {
 
     /// A choice of one of the panel's menus.
     pub fn pick(&mut self, view: View, of: &str, pick: Pick) -> Outcome {
+        if !matches!(pick, Pick::Show { .. } | Pick::Explain { .. }) {
+            self.turn_to(of, Instant::now());
+        }
         let pick = match (self.work_of_mut(of), pick) {
             (Some(work), Pick::Stage(paths)) => {
                 work.index(view, Indexing::Files("stage", paths));
