@@ -144,6 +144,15 @@ impl<'a> Sibling<'a> {
         Ok(())
     }
 
+    /// Puts it in the place of what has the name, in one step, though what
+    /// was there is gone then: where the file system does not swap.
+    pub fn over(&self, name: &str) -> io::Result<()> {
+        let name = component(name)?;
+        let dir = self.dir.as_raw_fd();
+        // SAFETY: as in `swap`.
+        check(unsafe { renameat(dir, self.name.as_ptr(), dir, name.as_ptr()) }).map(drop)
+    }
+
     pub fn matches(&self, file: &File) -> bool {
         let Ok(found) = open(self.dir, &self.name, 0).and_then(|f| f.metadata()) else {
             return false;

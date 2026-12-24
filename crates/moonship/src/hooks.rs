@@ -4,8 +4,11 @@
 //! person would, every other byte of the file as it was.
 
 use crate::json;
-use std::io::{self, Write};
+use crate::sys::document::{self, Sibling};
+use std::fs::File;
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Whether an agent runs a hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +117,90 @@ pub fn write(file: &Path, text: Option<String>, private: bool) -> Result<(), Str
         std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode)).map_err(failed)?;
     }
     std::fs::rename(&temporary, file).map_err(failed)
+}
+
+/// How long another program may take from the moment it opens a file until it
+/// has written into it.
+const WRITING: Duration = Duration::from_millis(50);
+
+/// The steps of `replace` between which another program may save the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// All is ready, and nothing was changed yet.
+    Ready,
+    /// The new file is there, and the one before is looked at once more.
+    There,
+}
+
+/// Puts `text` in the place of `file`, for those that `mode` says, while that
+/// reads as `before`, or makes it where that is none: whether it did. What
+/// another program saves at this very moment is not written over, whether it
+/// puts a file of its own there or writes into this one: the two files change
+/// places in one step, and back again where the one that came out is not
+/// `before`.
+pub fn replace(file: &Path, before: Option<&str>, text: &str, mode: u32) -> io::Result<bool> {
+    replace_while(file, before, text, mode, |new, name| new.swap(name), |_| ())
+}
+
+fn replace_while(file: &Path, before: Option<&str>, text: &str, mode: u32, swap: impl Fn(&mut Sibling, &str) -> io::Result<()>, mut at: impl FnMut(Step)) -> io::Result<bool> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let nowhere = || io::Error::from(io::ErrorKind::InvalidInput);
+    let name = file.file_name().and_then(|name| name.to_str()).ok_or_else(nowhere)?;
+    let folder = File::open(file.parent().ok_or_else(nowhere)?)?;
+    let reads = |mut file: &File, text: &str| {
+        let mut now = Vec::new();
+        file.rewind().and_then(|()| file.read_to_end(&mut now)).is_ok() && now == text.as_bytes()
+    };
+    // Gone with whatever goes wrong, and its owner's alone until it is whole.
+    let mut new = Sibling::new(&folder)?;
+    new.file().write_all(text.as_bytes())?;
+    new.file().set_permissions(std::fs::Permissions::from_mode(mode))?;
+    new.file().sync_all()?;
+    let Some(before) = before else {
+        at(Step::Ready);
+        return match new.publish(name) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            made => made.map(|()| true),
+        };
+    };
+    let old = match document::read(&folder, name) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        old => old?,
+    };
+    let is_there = |file: &File| document::read(&folder, name).and_then(|now| Ok((now.metadata()?, file.metadata()?))).is_ok_and(|(now, file)| (now.dev(), now.ino()) == (file.dev(), file.ino()));
+    if !reads(&old, before) {
+        return Ok(false);
+    }
+    at(Step::Ready);
+    if let Err(error) = swap(&mut new, name) {
+        // A file system that knows no such step, as one over a network: as
+        // near to it as can be.
+        const NONE: [i32; 3] = if cfg!(target_os = "macos") { [22, 45, 78] } else { [22, 38, 95] };
+        return match error.raw_os_error() {
+            Some(code) if NONE.contains(&code) => Ok(is_there(&old) && reads(&old, before) && new.over(name).map(|()| true)?),
+            _ if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            _ => Err(error),
+        };
+    }
+    let as_it_was = |new: &Sibling| new.matches(&old) && reads(&old, before);
+    if as_it_was(&new) {
+        // One that had it open may write into it still.
+        at(Step::There);
+        std::thread::sleep(WRITING);
+        if as_it_was(&new) {
+            return new.discard(&old).map(|()| true);
+        }
+    }
+    // What was saved meanwhile goes back to its place, where nothing newer
+    // came there since.
+    let is_ours = |new: &Sibling| reads(new.file(), text);
+    if is_there(new.file()) && is_ours(&new) {
+        swap(&mut new, name)?;
+        if !(new.matches(new.file()) && is_ours(&new)) {
+            swap(&mut new, name)?;
+        }
+    }
+    Ok(false)
 }
 
 /// `text` with `command` among its SessionStart hooks, or `None` if it is
@@ -258,4 +345,108 @@ fn group(at: &str, unit: &str, command: &str, matcher: Option<&str>) -> String {
     let command = json::quoted(command);
     let filter = matcher.map(|s| format!("{one}\"matcher\": {},\n", json::quoted(s))).unwrap_or_default();
     format!("{{\n{filter}{one}\"hooks\": [\n{two}{{\n{three}\"type\": \"command\",\n{three}\"command\": {command},\n{three}\"timeout\": 5\n{two}}}\n{one}]\n{at}}}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn folder() -> PathBuf {
+        let mut seed = [0; 8];
+        crate::sys::random(&mut seed).unwrap();
+        let folder = std::env::temp_dir().join(format!("moonship-hooks-{:016x}", u64::from_le_bytes(seed)));
+        std::fs::create_dir(&folder).unwrap();
+        folder
+    }
+
+    /// How another program saves a file: by one of its own in its place, or by
+    /// writing into it, opened as it does that or already before.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Saves {
+        Renamed,
+        InPlace,
+        HeldOpen,
+    }
+
+    #[test]
+    fn a_save_at_the_same_moment_is_never_written_over() {
+        let folder = folder();
+        let file = folder.join("list.json");
+        let now = || (std::fs::read_to_string(&file).ok(), std::fs::metadata(&file).map_or(0, |meta| meta.permissions().mode() & 0o777));
+        let put = |text: &str, mode: u32| {
+            let _ = std::fs::remove_file(&file);
+            std::fs::write(&file, text).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let alone = || assert_eq!(std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).filter(|name| name != "list.json").count(), 0);
+        // On a file system that swaps two files, and on one that does not.
+        type Swap = fn(&mut Sibling, &str) -> io::Result<()>;
+        let swaps: Swap = |new, name| new.swap(name);
+        let none: Swap = |_, _| Err(io::Error::from_raw_os_error(22));
+        for swap in [swaps, none] {
+            put("before", 0o644);
+            assert!(replace_while(&file, Some("before"), "after", 0o600, swap, |_| ()).unwrap());
+            assert_eq!(now(), (Some("after".into()), 0o600));
+            alone();
+            // It is not as it was looked at, or is not there any more.
+            assert!(!replace_while(&file, Some("before"), "later", 0o600, swap, |_| ()).unwrap());
+            assert_eq!(now().0.as_deref(), Some("after"));
+            std::fs::remove_file(&file).unwrap();
+            assert!(!replace_while(&file, Some("after"), "later", 0o600, swap, |_| ()).unwrap());
+            put("before", 0o644);
+            assert!(!replace_while(&file, Some("before"), "after", 0o600, swap, |_| std::fs::remove_file(&file).unwrap()).unwrap());
+            assert!(!file.exists());
+            alone();
+            for (saves, step) in [(Saves::Renamed, Step::Ready), (Saves::InPlace, Step::Ready), (Saves::HeldOpen, Step::Ready), (Saves::HeldOpen, Step::There), (Saves::Renamed, Step::There), (Saves::InPlace, Step::There)] {
+                put("before", 0o644);
+                let mut held = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+                let mut saved = false;
+                let save = |at: Step| {
+                    if at != step {
+                        return;
+                    }
+                    saved = true;
+                    match saves {
+                        Saves::Renamed => {
+                            let theirs = folder.join("theirs");
+                            std::fs::write(&theirs, "what they saved").unwrap();
+                            std::fs::rename(theirs, &file).unwrap();
+                        }
+                        Saves::InPlace => std::fs::write(&file, "what they saved").unwrap(),
+                        Saves::HeldOpen => held.write_all(b"what they saved").unwrap(),
+                    }
+                };
+                let did = replace_while(&file, Some("before"), "after", 0o600, swap, save).unwrap();
+                if !saved {
+                    // Without the swap there is no second look.
+                    assert!(did && step == Step::There, "{saves:?} {step:?}");
+                    continue;
+                }
+                // Saved over the new one, it is a save after it.
+                assert_eq!(did, step == Step::There && saves != Saves::HeldOpen, "{saves:?} {step:?}");
+                assert_eq!(now().0.as_deref(), Some("what they saved"), "{saves:?} {step:?}");
+                alone();
+            }
+        }
+        // One that another program is about to write into, emptied for that.
+        put("", 0o644);
+        let mut held = std::fs::OpenOptions::new().write(true).open(&file).unwrap();
+        let writes = |at: Step| {
+            if at == Step::There {
+                held.write_all(b"what they saved").unwrap();
+            }
+        };
+        assert!(!replace_while(&file, Some(""), "after", 0o600, swaps, writes).unwrap());
+        assert_eq!(now(), (Some("what they saved".into()), 0o644));
+        // And one that is not there yet.
+        std::fs::remove_file(&file).unwrap();
+        assert!(!replace_while(&file, None, "after", 0o600, swaps, |_| std::fs::write(&file, "theirs").unwrap()).unwrap());
+        assert_eq!(now().0.as_deref(), Some("theirs"));
+        std::fs::remove_file(&file).unwrap();
+        assert!(replace(&file, None, "after", 0o640).unwrap());
+        assert_eq!(now(), (Some("after".into()), 0o640));
+        alone();
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

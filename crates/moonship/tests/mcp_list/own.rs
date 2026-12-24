@@ -150,22 +150,59 @@ fn a_list_that_cannot_be_changed_stays_as_it_is_and_no_start_waits_for_it() {
     }
 }
 
-/// Somebody saves the file between Moonship's look at it and Codex's: that
-/// stays, whatever Codex would have made of it.
+/// Codex keeps more in that file than servers: the folder a person has just
+/// trusted, the model they chose. What another program saves there at the very
+/// moment Moonship has it changed is there afterwards, and so is the change.
 #[test]
 fn what_is_saved_at_that_very_moment_stays() {
+    const MORE: &str = "\n[projects.\"/work/new\"]\ntrust_level = \"trusted\"\n";
+    for (when, how) in [("before", "renamed"), ("before", "written"), ("after", "renamed"), ("after", "written"), ("after", "stale")] {
+        let (ms, file) = codex();
+        list(&ms, &[MEMORY]);
+        put(ms.dir.join("home/codex-meets"), &format!("{when} {how}\n{MORE}"));
+        ms.ok(&["mcp", "on", "memory", "codex", "--allow"]);
+        let memory = format!("\n{}", memory(&ms, 3));
+        let both = if (when, how) == ("after", "stale") || when == "before" { format!("{MINE}{MORE}{memory}") } else { format!("{MINE}{memory}{MORE}") };
+        assert_eq!(text(&file), both, "{when} {how}");
+        assert!(used(&ms, "memory", "codex").contains("\"written\":true"), "{when} {how}");
+    }
+    // Between Moonship's look at it and Codex's, by a comment alone.
     let (ms, file) = codex();
     list(&ms, &[MEMORY]);
-    for name in ["codex-late", "codex-loses"] {
-        std::fs::write(ms.dir.join("home").join(name), "").unwrap();
-    }
-    let said = fails(&ms, &["mcp", "on", "memory", "codex", "--allow"]);
-    assert_eq!(said, "moonship: memory is switched in your list. Codex: Its list could not be changed: it was changed at that very moment.\n");
-    assert_eq!(text(&file), format!("{MINE}# Saved meanwhile\n"));
-    // It is there with the next look at the list.
-    std::fs::remove_file(ms.dir.join("home/codex-loses")).unwrap();
+    let home = |name: &str| ms.dir.join("home").join(name);
+    std::fs::write(home("codex-late"), "").unwrap();
+    ms.ok(&["mcp", "on", "memory", "codex", "--allow"]);
+    let saved = format!("{MINE}# Saved meanwhile\n");
+    assert_eq!(text(&file), format!("{saved}\n{}", memory(&ms, 3)));
+    // A Codex that would lose a comment has its work taken back, and nothing
+    // of what was saved before it or after it.
+    ms.ok(&["mcp", "off", "memory", "codex"]);
+    assert_eq!(text(&file), saved);
+    std::fs::write(home("codex-loses"), "").unwrap();
+    let said = fails(&ms, &["mcp", "on", "memory", "codex"]);
+    assert_eq!(said, "moonship: memory is switched in your list. Codex: Its list could not be changed: Codex would have changed more of it than its servers, so it is as it was.\n");
+    assert_eq!(text(&file), saved);
+    std::fs::write(&file, format!("{saved}# Another\n")).unwrap();
+    put(home("codex-meets"), "after renamed\n# Theirs\n");
     ms.ok(&["mcp", "list"]);
-    assert_eq!(text(&file), format!("{MINE}# Saved meanwhile\n\n{}", memory(&ms, 3)));
+    assert!(text(&file).ends_with(&format!("{}# Theirs\n", memory(&ms, 3))), "{}", text(&file));
+}
+
+/// Where others save it each time Moonship tries, theirs stays. What to do is
+/// said, and that does it.
+#[test]
+fn a_list_that_others_keep_saving_is_theirs() {
+    const MORE: &str = "\n[[seen]]\nat = 1\n";
+    let (ms, file) = codex();
+    list(&ms, &[MEMORY]);
+    put(ms.dir.join("home/codex-meets"), &format!("always renamed\n{MORE}"));
+    let said = fails(&ms, &["mcp", "on", "memory", "codex", "--allow"]);
+    assert_eq!(said, "moonship: memory is switched in your list. Codex: Its list could not be changed: other programs kept saving it at the same time. Start Codex again to try once more.\n");
+    let saved = format!("{MINE}{}", MORE.repeat(3));
+    assert_eq!(text(&file), saved);
+    std::fs::remove_file(ms.dir.join("home/codex-meets")).unwrap();
+    assert_eq!(start(&ms, &["codex", "Fix it"]).words, ["Fix it"]);
+    assert_eq!(text(&file), format!("{saved}\n{}", memory(&ms, 3)));
 }
 
 /// Codex puts a project's entry and the person's of one name together, key by

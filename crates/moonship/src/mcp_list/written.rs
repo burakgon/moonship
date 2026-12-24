@@ -27,7 +27,6 @@ const LIMIT: Duration = Duration::from_secs(10);
 const MOST: usize = 16 << 20;
 /// Since when Codex has the headers of an address told by a command.
 const TELLS_HEADERS: &str = "0.148.0";
-const MOVED: &str = "it was changed at that very moment";
 
 /// The agents that read their servers from a list of their own alone.
 pub const OWN: [Agent; 2] = [Agent::Codex, Agent::Antigravity];
@@ -89,6 +88,21 @@ struct Around {
 struct Cannot {
     why: String,
     fixed: bool,
+}
+
+/// Why a list was not changed.
+#[derive(Debug, PartialEq)]
+enum Not {
+    /// Another program saved it since it was read: all of that is there, and
+    /// it is gone over again.
+    Moved,
+    Because(String),
+}
+
+impl From<&str> for Not {
+    fn from(why: &str) -> Not {
+        Not::Because(why.to_owned())
+    }
 }
 
 /// What tells whether an entry was changed: all it says in one order, without
@@ -351,21 +365,27 @@ impl Place {
     fn settle(&self, path: &Path, folder: Option<&Path>) {
         // After each change the list is gone over once more: what stands
         // there now is written down, and what changed meanwhile is done.
-        for last in [false, false, true] {
+        for left in (0..4).rev() {
             let Ok(list) = super::read_at(path) else { return };
             let (standing, around) = (self.read(), self.around(&list, path, folder));
             let Ok(plan) = super::update_at(path, |list| Ok(self.plan(list, &standing, &around))) else { return };
-            if plan.is_empty() || last {
+            if plan.is_empty() || left == 0 {
                 return;
             }
-            if let Err(why) = self.write(standing.ok().flatten().as_ref(), &plan, &around) {
-                let _ = super::update_at(path, |list| {
-                    self.refuse(list, plan.names(), &why, &plan.due);
-                    in_order(list);
-                    Ok(())
-                });
-                return;
-            }
+            let why = match self.write(standing.ok().flatten().as_ref(), &plan, &around) {
+                Ok(()) => continue,
+                Err(Not::Moved) if left > 1 => continue,
+                // The next start finds it as it was not when this was tried,
+                // and so tries again.
+                Err(Not::Moved) => format!("other programs kept saving it at the same time. Start {} again to try once more", self.agent.title()),
+                Err(Not::Because(why)) => why,
+            };
+            let _ = super::update_at(path, |list| {
+                self.refuse(list, plan.names(), &why, &plan.due);
+                in_order(list);
+                Ok(())
+            });
+            return;
         }
     }
 
@@ -465,35 +485,41 @@ impl Place {
 
     /// Changes the list, which reads as `standing`, as `plan` says: all of
     /// that and nothing beside it, or nothing at all, and why.
-    fn write(&self, standing: Option<&Standing>, plan: &Plan, around: &Around) -> Result<(), String> {
+    fn write(&self, standing: Option<&Standing>, plan: &Plan, around: &Around) -> Result<(), Not> {
         if around.ours.is_for_a_moment() {
             return Err("macOS runs Moonship from a copy until Moonship.app is in Applications".into());
         }
         // Codex puts another file in the place of one that nobody may write.
-        if standing.is_some() && std::fs::OpenOptions::new().append(true).open(self.file()).is_err() {
-            return Err("Moonship may not write to it".into());
+        if standing.is_some()
+            && let Err(error) = std::fs::OpenOptions::new().append(true).open(self.file())
+        {
+            return Err(if error.kind() == std::io::ErrorKind::NotFound { Not::Moved } else { "Moonship may not write to it".into() });
         }
         if self.agent == Agent::Codex { self.has_codex_write(standing, plan) } else { self.write_text(standing, plan) }
     }
 
-    fn write_text(&self, standing: Option<&Standing>, plan: &Plan) -> Result<(), String> {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    fn write_text(&self, standing: Option<&Standing>, plan: &Plan) -> Result<(), Not> {
+        use std::os::unix::fs::DirBuilderExt;
         let before = standing.map(|standing| standing.text.as_str());
         let new = before.is_none_or(|text| text.trim().is_empty());
-        let mut text = with_entries(if new { "{}" } else { before.unwrap_or_default() }, plan)?;
+        let mut text = with_entries(if new { "{}" } else { before.unwrap_or_default() }, plan).map_err(Not::Because)?;
         if new {
             text.push('\n');
         }
-        let failed = |_| "Moonship may not write to it".to_owned();
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.home).map_err(failed)?;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.home).map_err(|_| "Moonship may not write to it")?;
+        let keyed = plan.put.iter().any(|put| put.entry.get("headers").is_some());
+        self.replace(before, &text, standing.filter(|_| !keyed).map_or(0o600, |standing| standing.mode))
+    }
+
+    /// Puts `text` in the list's place, for those that `mode` says, where it
+    /// still reads as `before`.
+    fn replace(&self, before: Option<&str>, text: &str, mode: u32) -> Result<(), Not> {
         let file = hooks::kept(&self.file()).map_err(|_| "it is a link that leads nowhere")?;
-        if standing.is_some() && plan.put.iter().any(|put| put.entry.get("headers").is_some()) {
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).map_err(failed)?;
+        match hooks::replace(&file, before, text, mode) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Not::Moved),
+            Err(_) => Err("Moonship may not write to it".into()),
         }
-        if self.text().as_deref() != before {
-            return Err(MOVED.into());
-        }
-        hooks::write(&file, Some(text), true).map_err(|_| "Moonship may not write to it".into())
     }
 
     fn text(&self) -> Option<String> {
@@ -503,7 +529,7 @@ impl Place {
     /// Has Codex change its own list: the server that its conversations share,
     /// which reads it again then so that they have the change, or where none
     /// runs one for this alone. Neither starts a server that stands there.
-    fn has_codex_write(&self, standing: Option<&Standing>, plan: &Plan) -> Result<(), String> {
+    fn has_codex_write(&self, standing: Option<&Standing>, plan: &Plan) -> Result<(), Not> {
         let before = standing.map(|standing| standing.text.as_str());
         let (file, names) = (self.file(), plan.names());
         // Both would come out as something else than they are.
@@ -515,58 +541,69 @@ impl Place {
         }
         let until = Instant::now() + LIMIT;
         let runtime = crate::runtime::Runtime::locate();
-        let silent = |_| "Codex did not answer".to_owned();
-        runtime.ensure_private().map_err(|_| "Moonship has no folder to ask Codex from".to_owned())?;
+        let silent = |_| Not::from("Codex did not answer");
+        runtime.ensure_private().map_err(|_| "Moonship has no folder to ask Codex from")?;
         let mut command = self.asked();
         crate::codex::start::shared(&mut command, &std::env::current_dir().unwrap_or_default());
         let mut codex = Codex::open(command, &runtime.dir, MOST, until, LIMIT).map_err(silent)?;
+        // The version of what this file says, as Codex reads it: a profile
+        // that Codex starts with has a file of its own above this one.
+        let ours = |layer: &&J| layer.get("name").is_some_and(|name| name.str("type") == Some("user") && name.str("file").is_none_or(|of| crate::agents::same(Path::new(of), &file)));
+        let version = |read: &J| read.arr("layers").iter().find(ours).and_then(|layer| layer.str("version")).map(str::to_owned);
         let reads = |id: u64, codex: &mut Codex| codex.ask(id, "config/read", Some(J::obj().with("includeLayers", true)), until, LIMIT);
         let read = reads(2, &mut codex).map_err(silent)?.map_err(|_| "Codex itself cannot read it")?;
         let mut change = J::obj().with("edits", edits(plan)).with("filePath", file.to_string_lossy().into_owned());
         // It is written only while it is as it was read; the text is looked
-        // at after that, so that it is of no earlier state. A profile that
-        // Codex starts with has a file of its own above this one.
-        let ours = |layer: &&J| layer.get("name").is_some_and(|name| name.str("type") == Some("user") && name.str("file").is_none_or(|of| crate::agents::same(Path::new(of), &file)));
-        if let Some(version) = read.arr("layers").iter().find(ours).and_then(|layer| layer.str("version")) {
+        // at after that, so that it is of no earlier state.
+        if let Some(version) = version(&read) {
             change.set("expectedVersion", version);
         }
         if self.text().as_deref() != before {
-            return Err(MOVED.into());
+            return Err(Not::Moved);
         }
         let answer = codex.ask(3, "config/batchWrite", Some(change), until, LIMIT);
-        let reads_still = answer.is_ok() && reads(4, &mut codex).is_ok_and(|read| read.is_ok());
+        let answers = answer.is_ok();
+        let written = answer.ok().and_then(Result::ok);
+        let reads_now = written.as_ref().and_then(|_| reads(4, &mut codex).ok()?.ok());
         let after = self.text();
         if after.as_deref() == before {
-            return Err(if answer.is_ok() { "Codex did not take the change".into() } else { "Codex did not answer".into() });
+            return Err(if answers { "Codex did not take the change" } else { "Codex did not answer" }.into());
         }
-        let is_whole = |after: &str| {
-            let there = read::toml(after)?;
+        // Where it refused to, another program had saved it since.
+        let (Some(after), true) = (after, written.is_some() || !answers) else { return Err(Not::Moved) };
+        let made = read::toml(&after).is_some_and(|there| {
             let there = |name: &str| there.get("mcp_servers").and_then(|servers| servers.get(name));
-            let put = plan.put.iter().all(|put| there(&put.name).is_some_and(|entry| digest(entry) == digest(&put.entry)));
-            let taken = plan.take.iter().all(|name| there(name).is_none());
-            let mut beside = read::toml_beside(after, &names)?.into_iter();
-            // Each line that is not Moonship's is still there, in its order.
-            let kept = read::toml_beside(before.unwrap_or_default(), &names)?.into_iter().all(|line| beside.any(|other| other == line));
-            Some(reads_still && put && taken && kept)
+            plan.put.iter().all(|put| there(&put.name).is_some_and(|entry| digest(entry) == digest(&put.entry))) && plan.take.iter().all(|name| there(name).is_none())
+        });
+        let beside = |text: &str| read::toml_beside(text, &names).unwrap_or_default();
+        let (theirs, now) = (beside(before.unwrap_or_default()), beside(&after));
+        // Whether all of `these` lines are among `those`, in their order.
+        let among = |these: &[String], those: &[String]| {
+            let mut those = those.iter();
+            these.iter().all(|line| those.any(|other| other == line))
         };
-        if after.as_deref().and_then(is_whole) != Some(true) {
-            if self.text() == after {
-                use std::os::unix::fs::PermissionsExt;
-                let file = hooks::kept(&file).map_err(|_| "it is a link that leads nowhere")?;
-                hooks::write(&file, before.map(str::to_owned), true).map_err(|_| "Moonship may not write to it")?;
-                // Codex left it to its owner alone.
-                if let Some(standing) = standing {
-                    let _ = std::fs::set_permissions(&file, std::fs::Permissions::from_mode(standing.mode));
-                }
+        if made && among(&theirs, &now) && (reads_now.is_some() || !answers) {
+            // An error says no more than that one conversation began with the
+            // earlier list, as the one that finds a title does.
+            if matches!(codex, Codex::Shared(..)) {
+                let _ = codex.ask(5, "config/mcpServer/reload", Some(J::obj()), until, LIMIT);
             }
-            return Err(if answer.is_ok() { "Codex would have changed more of it than its servers, so it is as it was" } else { "Codex did not answer" }.into());
+            return Ok(());
         }
-        // An error says no more than that one conversation began with the
-        // earlier list, as the one that finds a title does.
-        if matches!(codex, Codex::Shared(..)) {
-            let _ = codex.ask(5, "config/mcpServer/reload", Some(J::obj()), until, LIMIT);
+        // Codex made something else of it. That is taken back where it is
+        // Codex's work alone: what another program saved right after it is
+        // told by a setting or a comment that was in neither.
+        let Some(written) = written else { return Err(Not::Moved) };
+        let comments = |lines: &[String]| lines.iter().filter(|line| line.starts_with('#')).cloned().collect::<Vec<_>>();
+        let same = written.str("version").is_some_and(|it| reads_now.as_ref().and_then(version).is_some_and(|now| now == it));
+        if !(same && among(&comments(&now), &comments(&theirs)) || made && among(&now, &theirs)) {
+            return Err(Not::Moved);
         }
-        Ok(())
+        self.replace(Some(&after), before.unwrap_or_default(), standing.map_or(0o600, |standing| standing.mode))?;
+        if before.is_none() && std::fs::metadata(&file).is_ok_and(|now| now.len() == 0) {
+            let _ = std::fs::remove_file(&file);
+        }
+        Err("Codex would have changed more of it than its servers, so it is as it was".into())
     }
 }
 
@@ -827,7 +864,7 @@ mod tests {
                 Some(text) => std::fs::write(place.file(), text).unwrap(),
                 None => std::fs::remove_file(place.file()).unwrap(),
             }
-            assert!(place.write(standing.as_ref().unwrap().as_ref(), &plan, &around).is_err());
+            assert_eq!(place.write(standing.as_ref().unwrap().as_ref(), &plan, &around), Err(Not::Moved));
             assert_eq!(std::fs::read_to_string(place.file()).ok().as_deref(), saved);
         }
         std::fs::remove_dir_all(folder).unwrap();

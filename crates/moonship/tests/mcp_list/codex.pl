@@ -4,7 +4,9 @@
 # them down, with its environment, and shows that it runs; asked for its last message in a file, it leaves one there.
 # Files in HOME make it another Codex: codex-version is the one
 # it says it is, codex-loses has it lose a comment as it writes, codex-ends has it end before it does, and codex-late has
-# somebody save the file, once, as it is about to read it.
+# somebody save the file, once, as it is about to read it. With codex-meets another program saves it, too: the first
+# line says when, `before` or `after` this one's change or `always` before it, and how, `renamed` for a file of its own in
+# the place, `written` for into this one, or `stale` for one that had read it before the change; the rest is what it adds.
 # codex.asked is what its server was asked, a line each, by its process.
 use strict;
 use warnings;
@@ -51,6 +53,16 @@ sub change {
     chmod 0600, "$file.new";
     rename "$file.new", $file or die;
 }
+sub meets {
+    my ($now, $was) = @_;
+    my ($when, $how, $more) = (read_all("$ENV{HOME}/codex-meets") // return) =~ /^(\S+) (\S+)\n(.*)/s;
+    return if $when ne $now && "$when $now" ne 'always before';
+    unlink "$ENV{HOME}/codex-meets" if $when ne 'always';
+    my $text = ($how eq 'stale' ? $was : read_all($file)) . $more;
+    my $to = $how eq 'written' ? $file : "$file.theirs";
+    open my $out, '>', $to or die; print $out $text; close $out;
+    rename $to, $file or die if $to ne $file;
+}
 open my $asked, '>>', "$ENV{HOME}/codex.asked" or die;
 $asked->autoflush;
 while (my $line = <STDIN>) {
@@ -65,9 +77,15 @@ while (my $line = <STDIN>) {
         (my $profile = $file) =~ s/config\.toml$/work.config.toml/;
         $result = { config => {}, origins => {}, layers => [{ name => { type => 'user', file => $profile, profile => 'work' }, version => 'sha256:1', config => {} }, { name => { type => 'user', file => $file }, version => version(), config => {} }, { name => { type => 'system', file => '/etc/codex/config.toml' }, version => 'sha256:0', config => {} }] };
     } elsif ($method eq 'config/batchWrite') {
+        my $was = read_all($file);
+        meets('before', $was);
         if ($params->{filePath} ne $file) { $error = 'Only writes to the user config are allowed' }
         elsif ($params->{expectedVersion} ne version()) { $error = 'Configuration was modified since last read. Fetch latest version and retry.' }
-        else { change($_) for @{ $params->{edits} }; $result = { status => 'ok', version => version(), filePath => $file, overriddenMetadata => undef } }
+        else {
+            change($_) for @{ $params->{edits} };
+            $result = { status => 'ok', version => version(), filePath => $file, overriddenMetadata => undef };
+            meets('after', $was);
+        }
     }
     print $json->encode({ id => $said->{id}, $error ? (error => { code => -32600, message => $error }) : (result => $result) }), "\n";
 }
