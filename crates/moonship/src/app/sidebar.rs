@@ -3,6 +3,7 @@
 //! one card; and the panel at the right.
 
 pub(super) mod documents;
+mod shape;
 pub(super) mod list;
 pub(super) mod panel;
 pub(super) mod tidy;

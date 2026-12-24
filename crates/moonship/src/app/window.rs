@@ -85,6 +85,7 @@ mod again;
 mod ended;
 mod own;
 mod parts;
+mod apart;
 
 pub(super) use parts::Part;
 use std::borrow::Cow;
@@ -410,7 +411,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     } else {
         // Where it was left, as Ghostty's and Rex's open; never in a test,
         // which must leave the user's defaults alone.
-        window.remember_frame("Moonship")?;
+        window.remember_frame(&apart::frame_name("local", &sidebar::Holds::Everything))?;
         window.show();
         #[cfg(target_os = "macos")]
         if !remote && notify::is_app_bundle(BUNDLE_ID)

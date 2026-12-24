@@ -246,7 +246,7 @@ impl Viewer {
 
     /// Opens a window of its own, for a project or a workspace of the
     /// computer in front here. Its number.
-    fn open_own(&mut self, holds: Holds) -> Result<u32, String> {
+    fn open_own(&mut self, view: View, holds: Holds) -> Result<u32, String> {
         if windows::with(self.connection.name(), &holds).is_some() {
             return Err("it has a window of its own".into());
         }
@@ -256,12 +256,21 @@ impl Viewer {
         let mut bar = Bar::new(told.clone()).holding(holds.clone());
         bar.away = connection.remote();
         bar.groups_changed(connection.name(), vec![group(&connection)]);
+        let size = self.bar.as_ref().map_or(APP_SIZE, |from| {
+            bar.begin_as(from);
+            from.opens_at(&holds)
+        });
         let mode = if self.control { Mode::Control } else { Mode::Normal };
-        let (window, _, waker, _) = open(mode, APP_SIZE, Role::Own, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
+        let (window, _, waker, _) = open(mode, size, Role::Own, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
         if desktop::browser::available() {
             window.view().browser("bind")?;
         }
         if !self.control {
+            // Where it was left, for what it holds: never in a test, which
+            // must leave the user's defaults alone.
+            if !window.remember_frame(&apart::frame_name(connection.name(), &holds))? {
+                window.stand_beside(view);
+            }
             window.show();
         }
         let line = connection.line(&waker);
@@ -317,7 +326,7 @@ impl Viewer {
             }
             ["open-window", kind @ ("project" | "workspace"), of] => {
                 let of = (*of).to_owned();
-                match self.open_own(if *kind == "project" { Holds::Project(of) } else { Holds::Workspace(of) }) {
+                match self.open_own(view, if *kind == "project" { Holds::Project(of) } else { Holds::Workspace(of) }) {
                     Ok(number) => reply_text(&number.to_string()),
                     Err(reason) => reply(Err(reason)),
                 }
