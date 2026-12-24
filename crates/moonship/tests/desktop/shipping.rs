@@ -321,6 +321,23 @@ fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
     ship.see(" D src/pane.rs −1 front\n");
 }
 
+/// A temp project in a folder of a repository has the repository's changes,
+/// named from its top, and so is the path of one of them.
+#[test]
+fn the_path_of_a_changed_file_is_right_from_a_temp_project_in_a_folder_of_its_repository() {
+    let mut ship = Ship::with(|_, folder| std::fs::write(folder.join("src/pane.rs"), "two\n").unwrap());
+    ship.host.ok(&["projects", "temp", ship.folder.join("src").to_str().unwrap()]);
+    let temp = |ship: &mut Ship, says: &str| ship.app.scene().lines().any(|line| line.starts_with("temp local.src ") && line.contains(says));
+    until(|| temp(&mut ship, ""));
+    ship.host.ok(&["focus", "2"]);
+    until(|| temp(&mut ship, " front "));
+    ship.see("\nship-file 0 ");
+    ship.app.menu_of("ship-file 0");
+    ship.app.choose("Copy Path");
+    let copied = ship.app.ask("pasteboard");
+    assert!(copied.contains("/Orbit/src/pane.rs"), "{copied}");
+}
+
 /// Each changed file opens in a tab of its own, one after the other, though
 /// the tree of the files is out of sight: the one opened before stays there.
 #[test]

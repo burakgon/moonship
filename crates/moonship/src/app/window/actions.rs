@@ -745,9 +745,10 @@ impl Viewer {
         }
     }
 
-    /// A file of the workspace in front, by its path in it, at a line.
+    /// A changed file of the workspace in front, by its name there, at a
+    /// line.
     pub(super) fn target_in_front(&self, path: &str, line: Option<u32>) -> Option<Target> {
-        let folder = self.bar.as_ref()?.workspace_in_front()?.folder.clone();
+        let folder = self.bar.as_ref()?.workspace_in_front()?.changes_from().to_owned();
         let full = Path::new(&folder).join(path).to_str()?.to_owned();
         Some(Target { path: full, line, folder: false, root: Some(folder) })
     }

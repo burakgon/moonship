@@ -564,10 +564,8 @@ impl Viewer {
         let bar = self.bar.as_ref()?;
         let ws = bar.workspace_in_front().filter(|ws| bar.workspace_id(id) == Some(ws.id.as_str()))?;
         let whole = if name.starts_with('~') { name.into() } else { Path::new(bar.works_in(id)?).join(name) };
-        // A temp project inside a repository has the repository's changes.
-        let from = if ws.temp && ws.git { &ws.root } else { &ws.folder };
         let whole = bar.abbreviate(whole.to_str()?);
-        let inside = Path::new(&whole).strip_prefix(bar.abbreviate(from)).ok()?;
+        let inside = Path::new(&whole).strip_prefix(bar.abbreviate(ws.changes_from())).ok()?;
         self.shipping.changed(inside.to_str()?).map(str::to_owned)
     }
 
@@ -588,7 +586,7 @@ impl Viewer {
     }
 
     pub(super) fn copy_changed_path(&mut self, view: View, path: &str) {
-        let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.folder.clone()) else { return };
+        let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.changes_from().to_owned()) else { return };
         if let Some(path) = Path::new(&folder).join(path).to_str() {
             self.copy_and_say(view, path);
         }

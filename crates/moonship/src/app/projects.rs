@@ -82,6 +82,12 @@ impl Workspace {
     pub fn linked(&self) -> bool {
         self.git && self.folder != self.root
     }
+
+    /// The folder its changes are named from: a temp project inside a
+    /// repository has the repository's.
+    pub fn changes_from(&self) -> &str {
+        if self.temp && self.git && std::path::Path::new(&self.folder).starts_with(&self.root) { &self.root } else { &self.folder }
+    }
 }
 
 pub fn text(value: &Value, key: &str) -> Option<String> {
