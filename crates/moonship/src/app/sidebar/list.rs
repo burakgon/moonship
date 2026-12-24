@@ -1857,7 +1857,11 @@ impl Bar {
                     if entry.start.is_some() {
                         return Some(Cow::Owned(format!("{} · {}", entry.name, entry.line)));
                     }
-                    entry.tip(matches!(place.kind, Kind::Project(..)))
+                    let row = entry.tip(matches!(place.kind, Kind::Project(..)));
+                    match self.pulls_told(&entry.workspace) {
+                        Some(pulls) => format!("{row}\n{pulls}"),
+                        None => row,
+                    }
                 }
                 Kind::Fold(..) => {
                     let (group, entry) = self.list.entry(place.kind)?;
@@ -2184,7 +2188,7 @@ impl Bar {
         };
         let mut end = r.x + r.width - p.px(buttons);
         if entry.own && beside.sum.is_none() {
-            end = crate::app::pull_marks::draw(self.pulls.get(&entry.workspace), r, end, theme, p);
+            end = crate::app::pull_marks::draw(self.pull_shown(&entry.workspace), r, end, theme, p);
         }
         if let Some(sum) = &beside.sum {
             if let Some((icon, ink)) = sum.state.icon(sum.inferred, self.spin, theme).filter(|_| !signed) {
@@ -2245,7 +2249,7 @@ impl Bar {
         // Its pull request's mark at the end of its first line, but where
         // its buttons take that end.
         let first = Rect { height: if says { p.px(26.) } else { r.height }, ..r };
-        let pull = self.pulls.get(&entry.workspace).filter(|_| !quick);
+        let pull = self.pull_shown(&entry.workspace).filter(|_| !quick);
         let end = crate::app::pull_marks::draw(pull, first, r.x + r.width - p.px(10.), theme, p);
         self.row_marks(&said, Rect { width: end + p.px(10.) - r.x, ..r }, theme, p);
     }
@@ -2969,6 +2973,40 @@ mod tests {
         // Under the pointer its buttons stand where the mark was.
         bar.pointer = middle(&bar, "workspace local.Flaky_test");
         assert_eq!(drawn(&bar), (false, 2));
+    }
+
+    /// With several repositories each has a pull request: the row shows the
+    /// one that wants a look, and its tip tells of all under its name.
+    #[test]
+    fn a_row_shows_the_pull_request_that_wants_a_look_and_its_tip_tells_those_of_every_repository() {
+        const WEB: &str = "00000000000000000000000000000003";
+        const SERVER: &str = "00000000000000000000000000000004";
+        let mut bar = listing(&[]);
+        bar.projects.workspaces = crate::app::projects::told::rows("beside");
+        bar.projects.index();
+        let marks = |web: &str, server: &str| {
+            let pull = |id: &str, number: u64, checks: &str| format!(r#"{{"workspace":"{id}","number":{number},"title":"Sign in once","url":"https://github.com/acme/x/pull/{number}","state":"open","checks":"{checks}"}}"#);
+            crate::app::pull_marks::parse(&format!(r#"{{"version":1,"pulls":[{},{}]}}"#, pull(WEB, 12, web), pull(SERVER, 8, server))).unwrap()
+        };
+        let theme = Theme::named("dark").unwrap();
+        let mut drawn = |web: &str, server: &str| {
+            bar.pulls = marks(web, server);
+            bar.pointer = None;
+            shown(&mut bar);
+            let mut marks = vec![];
+            bar.list_marks(&theme, &mut marks);
+            marks.iter().filter_map(|mark| if let Mark::Label { text, .. } = mark { text.starts_with('#').then(|| text.to_string()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn("passing", "failing"), ["#8"]);
+        assert_eq!(drawn("running", "passing"), ["#12"]);
+        // Of two that stand alike the project's own first.
+        assert_eq!(drawn("passing", "passing"), ["#12"]);
+        assert_eq!(drawn("passing", "failing"), ["#8"]);
+        bar.pointer = middle(&bar, "workspace local.ms/fix");
+        assert_eq!(bar.tip().and_then(|tip| tip.lines().last().map(str::to_owned)).as_deref(), Some("web #12 Checks passed · server #8 Checks failing"));
+        // The menus' Pull Request is that of the one chosen in Changes.
+        let ws = bar.projects.row_of(SERVER).unwrap();
+        assert_eq!([Some(WEB), Some(SERVER), None].map(|chosen| bar.pull_to_show(ws, chosen).1), [12, 8, 8]);
     }
 
     /// Sixty projects, each with a shell, in a window that shows fewer.

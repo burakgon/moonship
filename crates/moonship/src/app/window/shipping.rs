@@ -764,7 +764,7 @@ impl Viewer {
     /// The card that opens a pull request of the repository of this id.
     fn open_pull_request(&mut self, view: View, of: &str) {
         let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front) else { return };
-        let project_root = ws.root.clone();
+        let root = ws.repository(of).map_or_else(|| ws.root.clone(), |one| one.source.clone());
         let Some((connection, id, way, kept)) = self.shipping.request(of) else { return };
         self.unveil();
         self.set_aside();
@@ -774,8 +774,7 @@ impl Viewer {
             Some(at) => self.pull_requests.swap_remove(at),
             None => PullRequest::open(view, connection, id, way, kept),
         });
-        // The project's open pull requests, to stack this one on.
-        let root = project_root;
+        // Its open pull requests, to stack this one on.
         if let Some(card) = &mut self.pull_request {
             card.stacks = self.pulls.stacks_of(&root);
         }

@@ -49,7 +49,13 @@ pub fn at(url: &str) -> Option<(&str, u64)> {
     (named && number.bytes().all(|b| b.is_ascii_digit())).then_some((repository, number.parse().ok().filter(|n| *n > 0)?))
 }
 
-/// By workspace.
+/// What a pull request is called: "#8", and with the repository it is in
+/// before it, "server #8", where a project has several.
+pub fn called(of: Option<&str>, number: u64) -> String {
+    of.map_or_else(|| format!("#{number}"), |of| format!("{of} #{number}"))
+}
+
+/// By workspace, or by the repository of one.
 pub type Marks = HashMap<String, Mark>;
 
 /// A computer's answer to `pulls`.
@@ -102,6 +108,20 @@ impl Mark {
         .into()
     }
 
+    /// How soon it wants a look, the lowest first: the place it has among
+    /// others where one of them stands for all.
+    pub fn wants(&self) -> u8 {
+        match (self.state.as_str(), self.checks.as_str()) {
+            ("merged", _) => 5,
+            ("closed", _) => 6,
+            (_, "failing") => 0,
+            _ if self.conflict => 1,
+            (_, "waiting") => 2,
+            (_, "running") => 3,
+            _ => 4,
+        }
+    }
+
     /// The icon and ink of where it stands.
     pub fn look(&self, theme: &Theme) -> (Icon, Rgb) {
         match (self.state.as_str(), self.checks.as_str()) {
@@ -115,9 +135,10 @@ impl Mark {
         }
     }
 
-    /// What its alert says: the workspace's name and its number, and the
-    /// change. None for a change not worth one.
-    pub fn alert(&self, workspace: &str) -> Option<(String, String)> {
+    /// What its alert says: the workspace's name and what it is called, by
+    /// its repository `of` where there are several, and the change. None for
+    /// a change not worth one.
+    pub fn alert(&self, workspace: &str, of: Option<&str>) -> Option<(String, String)> {
         if !matches!(self.what.as_str(), "failing" | "review" | "conflict" | "merged") {
             return None;
         }
@@ -132,7 +153,7 @@ impl Mark {
         } else {
             self.news.clone()
         };
-        Some((format!("{workspace} · #{}", self.number), format!("{}\n{news}", self.title)))
+        Some((format!("{workspace} · {}", called(of, self.number)), format!("{}\n{news}", self.title)))
     }
 }
 
@@ -250,7 +271,8 @@ mod tests {
         let marks = parse(body).unwrap();
         let mark = &marks["w1"];
         assert_eq!((mark.number, mark.words().as_str(), mark.event, mark.watch), (128, "Checks failing", 3, true));
-        assert_eq!(mark.alert("Orbit"), Some(("Orbit · #128".into(), "Draw less\ntest failed.".into())));
+        assert_eq!(mark.alert("Orbit", None), Some(("Orbit · #128".into(), "Draw less\ntest failed.".into())));
+        assert_eq!(mark.alert("Fix login", Some("server")).unwrap().0, "Fix login · server #128");
         // One without a number or workspace is none; an address that is no
         // web page is dropped.
         assert_eq!((marks.len(), marks["w3"].url.as_str()), (2, ""));

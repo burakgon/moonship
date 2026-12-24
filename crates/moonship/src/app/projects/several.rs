@@ -69,6 +69,21 @@ impl Workspace {
         std::iter::once(self.folder.as_str()).chain(others)
     }
 
+    /// The ids its repositories go by, in its order, each with the name that
+    /// sets it apart where there are several: the row's own where that stands
+    /// for its one repository.
+    pub fn each(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let alone = self.repositories.is_empty().then_some((self.id.as_str(), None));
+        alone.into_iter().chain(self.repositories.iter().map(|one| (one.id.as_str(), self.several().then_some(one.name.as_str()))))
+    }
+
+    /// Each of its repositories by its id, its folder in the project and its
+    /// branch: of one alone the row's own.
+    pub fn branches(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        let alone = self.repositories.is_empty().then_some((self.id.as_str(), self.root.as_str(), self.branch.as_str()));
+        alone.into_iter().chain(self.repositories.iter().map(|one| (one.id.as_str(), one.source.as_str(), one.branch.as_str())))
+    }
+
     /// Whether an id is its own, or that of one of its repositories.
     pub fn holds(&self, id: &str) -> bool {
         self.id == id || self.repositories.iter().any(|repository| repository.id == id)

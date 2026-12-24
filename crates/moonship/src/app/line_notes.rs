@@ -448,6 +448,24 @@ pub fn place_of_workspace(computer: &str, root: &str, workspace: &str) -> Option
     Some(place)
 }
 
+/// Whose notes are kept at `place`: the folder of a repository, or the
+/// workspace a pull request is of.
+pub fn whose(place: &Path) -> String {
+    let [_, at] = place_of(place);
+    match at.strip_prefix(PULLS).and_then(|rest| rest.split('\0').next()) {
+        Some(workspace) => workspace.to_owned(),
+        None => at,
+    }
+}
+
+/// Where the notes on the diff of a pull request are kept: by its workspace
+/// and what is shown of it, as it has no folder here.
+pub fn place_of_pull(computer: &str, workspace: &str, title: &str) -> Option<PathBuf> {
+    place(computer, &format!("{PULLS}{workspace}\0{title}"))
+}
+
+const PULLS: &str = "pull request\0";
+
 /// Where the notes on the plans of chat `chat` on a computer are kept: in a
 /// store of its own, so that one of an older Moonship, which knows of no
 /// such notes, still reads every project's.

@@ -194,6 +194,10 @@ impl Viewer {
             Ok(text) => text,
             Err(reason) => return self.opening_failed(view, reason),
         };
+        let text = match &files {
+            Some(message) => self.about(&crate::app::line_notes::whose(&message.place), text),
+            None => text,
+        };
         let words = Words { text, notes: None, files };
         match to {
             NotesTo::Named => match self.notes_target(id) {
@@ -203,6 +207,16 @@ impl Viewer {
             NotesTo::Agent(agent) => self.hand(view, agent, words),
             NotesTo::New(agent) => self.hand_to_new(view, agent, words),
             NotesTo::Copy => self.copy_and_say(view, &words.text),
+        }
+    }
+
+    /// Words for an agent of the workspace in front, with the repository they
+    /// are about where that has several: `of` is its folder, or its id.
+    pub(super) fn about(&self, of: &str, words: String) -> String {
+        let ws = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.several());
+        match ws.and_then(|ws| ws.repositories.iter().find(|one| one.id == of || one.folder == of)) {
+            Some(one) => one.about(&words),
+            None => words,
         }
     }
 

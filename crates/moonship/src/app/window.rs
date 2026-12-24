@@ -1987,7 +1987,7 @@ impl Viewer {
                     None => Ok(text),
                 };
                 match text {
-                    Ok(text) => self.ask_agent(view, id, handing::Words { text, notes: None, files }),
+                    Ok(text) => self.ask_agent(view, id, handing::Words { text: self.about(&of, text), notes: None, files }),
                     Err(reason) => self.opening_failed(view, reason),
                 }
             }

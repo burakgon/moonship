@@ -103,6 +103,8 @@ enum Spot {
     Untold,
     /// The comments from outside the repository, on the Conversation tab.
     Outside,
+    /// The pull requests that go with it, in other repositories.
+    Beside,
     // 0.31, the tab of a pull request:
     /// "+ Label", and a label's × on the Conversation tab.
     AddLabel,
@@ -161,6 +163,20 @@ pub enum Outcome {
     Notes(crate::app::line_notes::head::Press),
     /// What a right press on its diff offers, of the file with this name.
     Offers(String, Vec<crate::app::changes::Offered>),
+    /// The page of one that goes with it, in another repository of the
+    /// workspace.
+    Beside(Beside),
+}
+
+/// The open pull request of another repository of the same workspace, from a
+/// branch of the same name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beside {
+    /// Its repository: the id, and what a person reads.
+    pub id: String,
+    pub name: String,
+    pub number: u64,
+    pub url: String,
 }
 
 enum Log {
@@ -234,8 +250,12 @@ enum Done {
 
 pub struct PullPage {
     pub connection: Connection,
-    /// The workspace.
+    /// The workspace, or of one with several repositories the one of them
+    /// the pull request is in.
     pub id: String,
+    /// That repository, and the open pull requests of the others.
+    pub repository: Option<super::projects::Repository>,
+    pub beside: Vec<Beside>,
     pub number: u64,
     url: String,
     page: Option<Page>,
@@ -520,6 +540,13 @@ fn ago(now: u64, then: u64) -> String {
     }
 }
 
+impl Beside {
+    /// "server #8", as its own page and its tab are called.
+    pub(super) fn called(&self) -> String {
+        super::pull_marks::called(Some(&super::shipping::short(&visible(&self.name))), self.number)
+    }
+}
+
 impl PullPage {
     pub fn open(view: View, connection: Connection, id: String, number: u64, url: String) -> Self {
         let mut page = Self::new(connection, id, number, url);
@@ -533,6 +560,8 @@ impl PullPage {
         Self {
             connection,
             id,
+            repository: None,
+            beside: Vec::new(),
             number,
             url,
             page: None,
@@ -1298,6 +1327,10 @@ impl PullPage {
             Spot::Conflicts => format!("Puts a request to bring {} in and resolve the conflicts before {agent}. You read it and send it.", page.base),
             Spot::Hand(_) => format!("Puts this thread before {agent}. You read it and send it."),
             Spot::Untold => format!("Puts what waits, with who wrote each comment, before {agent}. You read it and send it."),
+            Spot::Beside => match self.beside.as_slice() {
+                [one] => format!("Shows the pull request in {}", visible(&one.name)),
+                _ => "Shows one of them".into(),
+            },
             Spot::ThreadSite(_) => format!("Open this thread on {}", page.host),
             Spot::Place(_) => "Show these lines in Files".into(),
             Spot::LogSite(_) => format!("Open its whole log on {}", page.host),
@@ -1378,6 +1411,13 @@ impl PullPage {
             Spot::Outside => {
                 (self.tab, self.chosen, self.scroll, self.seek_outside) = (Tab::Conversation, true, 0., true);
                 self.show_outside(view);
+            }
+            Spot::Beside => {
+                return match (self.beside.as_slice(), scene.place(spot)) {
+                    ([one], _) => Outcome::Beside(one.clone()),
+                    (all, Some(under)) => Outcome::Menu(under, all.iter().enumerate().map(|(at, one)| Some((one.called(), false, format!("beside:{at}")))).collect()),
+                    _ => Outcome::Stay,
+                };
             }
             Spot::Answer => self.ask(view, vec!["review".into()]),
             Spot::Conflicts => self.ask(view, vec!["conflicts".into()]),
@@ -1577,6 +1617,9 @@ impl PullPage {
             return if word == "site" && !self.url.is_empty() { Outcome::Url(self.url.clone()) } else { Outcome::Stay };
         };
         view.request_frame();
+        if let Some(at) = word.strip_prefix("beside:") {
+            return at.parse::<usize>().ok().and_then(|at| self.beside.get(at)).map_or(Outcome::Stay, |one| Outcome::Beside(one.clone()));
+        }
         if let Some(outcome) = self.pick_tab(view, word) {
             return outcome;
         }
@@ -1747,7 +1790,7 @@ impl PullPage {
         let mut y = head.y + head.height;
         let mut notices = Vec::new();
         if self.page.is_some() {
-            for _ in self.untold_lines() {
+            for _ in self.notice_lines() {
                 notices.push(Rect { y, height: px(super::page::NOTICE), ..room });
                 y += px(super::page::NOTICE);
             }
@@ -1820,7 +1863,7 @@ impl PullPage {
                 let says = match (&self.unread, self.reading) {
                     (Some(reason), _) => reason.clone(),
                     (None, Some(at)) if at.elapsed() >= PATIENCE && self.number == 0 => "Looking for this branch's pull request on GitHub…".into(),
-                    (None, Some(at)) if at.elapsed() >= PATIENCE => format!("Reading #{} on GitHub…", self.number),
+                    (None, Some(at)) if at.elapsed() >= PATIENCE => format!("Reading {} on GitHub…", self.called()),
                     _ => String::new(),
                 };
                 // The window's one empty state, red only where GitHub could
@@ -1856,6 +1899,26 @@ impl PullPage {
     /// not told and why, with the button that hands it over; and how many
     /// comments came from outside the repository, with the one that shows
     /// them. Each is a line of its own, in plain words.
+    fn notice_lines(&self) -> Vec<(String, Spot)> {
+        let mut lines: Vec<(String, Spot)> = self.goes_with().map(|words| (words, Spot::Beside)).into_iter().collect();
+        lines.extend(self.untold_lines());
+        lines
+    }
+
+    /// What goes with it, in the words that end the text of one opened after
+    /// another: "Goes with acme/server#8."
+    fn goes_with(&self) -> Option<String> {
+        let named = |one: &Beside| format!("{}#{}", super::pull_marks::at(&one.url).map_or_else(|| visible(&one.name), |(repository, _)| repository.to_owned()), one.number);
+        (!self.beside.is_empty()).then(|| format!("Goes with {}.", super::page::names(&self.beside.iter().map(named).collect::<Vec<_>>())))
+    }
+
+    /// Its number as it is called: with the repository it is in before it,
+    /// where the workspace has several.
+    pub(super) fn called(&self) -> String {
+        let of = self.repository.as_ref().map(|of| super::shipping::short(&visible(&of.name)));
+        super::pull_marks::called(of.as_deref(), self.number)
+    }
+
     fn untold_lines(&self) -> Vec<(String, Spot)> {
         if !self.watch || self.page.is_none() {
             return Vec::new();
@@ -2465,8 +2528,8 @@ impl PullPage {
         match (self.number, self.page.as_ref().map(|page| page.title.as_str()).filter(|title| !title.is_empty())) {
             (0, Some(title)) => title.to_owned(),
             (0, None) => "Pull request".to_owned(),
-            (number, Some(title)) => format!("#{number} {title}"),
-            (number, None) => format!("#{number}"),
+            (_, Some(title)) => format!("{} {title}", self.called()),
+            (_, None) => self.called(),
         }
     }
 
@@ -2670,6 +2733,23 @@ mod tests {
             assert_eq!(closed(none), None, "{none}");
         }
         assert_eq!(closes(&Page { body: "Closes #41".into(), ..Page::default() }), None);
+    }
+
+    /// With several repositories it is called by the name of its own, and
+    /// says which pull requests of the others go with it.
+    #[test]
+    fn a_pull_request_of_several_repositories_says_its_own_and_what_goes_with_it() {
+        let mut page = PullPage::new(Connection::default(), "ws".into(), 12, String::new());
+        assert_eq!((page.tab_name().as_str(), page.notice_lines().len()), ("#12", 0));
+        page.repository = Some(crate::app::projects::Repository { name: "web".into(), ..Default::default() });
+        let beside = |name: &str, number: u64, url: &str| Beside { id: name.into(), name: name.into(), number, url: url.into() };
+        page.beside = vec![beside("server", 8, "https://github.com/acme/server/pull/8")];
+        let lines = |page: &PullPage| page.notice_lines().into_iter().map(|(words, _)| words).collect::<Vec<_>>();
+        assert_eq!((page.tab_name().as_str(), lines(&page)), ("web #12", vec!["Goes with acme/server#8.".to_owned()]));
+        assert_eq!(page.beside[0].called(), "server #8");
+        // One whose address is not known goes by its own name.
+        page.beside.push(beside("docs", 3, ""));
+        assert_eq!(lines(&page), ["Goes with acme/server#8 and docs#3."]);
     }
 
     /// A review's card put away keeps what is in it for the next open, also

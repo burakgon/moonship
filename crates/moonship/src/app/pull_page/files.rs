@@ -622,7 +622,7 @@ impl PullPage {
             }
             // Lines asked of an agent go to the workspace's, as the tab's
             // own asks do; its notes, sent, go to it with the notes.
-            Seen::Ask(text, false) => outcome = Outcome::Tell(text),
+            Seen::Ask(text, false) => outcome = Outcome::Tell(self.repository.as_ref().map_or_else(|| text.clone(), |of| of.about(&text))),
             Seen::Ask(_, true) => outcome = Outcome::Notes(crate::app::line_notes::head::Press::Send),
             Seen::Notes(press) => outcome = Outcome::Notes(press),
             Seen::Offers(name, offers) => outcome = Outcome::Offers(name, offers),

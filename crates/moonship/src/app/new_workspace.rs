@@ -41,6 +41,8 @@ pub(crate) use options::is_pull_base;
 mod page;
 mod place;
 pub use page::Room;
+mod several;
+pub(crate) use several::named_beside;
 use desktop::window::{self, Dropped, Event, Key, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::{
     cell::RefCell,

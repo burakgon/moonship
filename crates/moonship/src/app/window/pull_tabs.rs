@@ -17,9 +17,12 @@ const KEPT: &str = "pull-tabs";
 pub(super) struct PullTab {
     /// Its key among the documents' tabs.
     pub tab: u64,
-    /// The computer and the workspace it is of.
+    /// The computer and the workspace whose strip it stands in, and the
+    /// repository of that the pull request is in: the workspace again, where
+    /// it has one.
     pub computer: String,
     pub workspace: String,
+    pub of: String,
     pub number: u64,
     pub url: String,
     /// Its share of the main area where it stands beside the chat, in
@@ -43,9 +46,9 @@ fn change<R>(act: impl FnOnce(&mut Vec<PullTab>) -> R) -> R {
     TABS.with_borrow_mut(|(tabs, _)| act(tabs))
 }
 
-/// The key of the tab of a workspace.
-pub(super) fn tab_of(computer: &str, workspace: &str) -> Option<u64> {
-    TABS.with_borrow(|(tabs, _)| tabs.iter().find(|tab| tab.workspace == workspace && tab.computer == computer).map(|tab| tab.tab))
+/// The key of the tab of a workspace, or of one of its repositories.
+pub(super) fn tab_of(computer: &str, id: &str) -> Option<u64> {
+    TABS.with_borrow(|(tabs, _)| tabs.iter().find(|tab| tab.of == id && tab.computer == computer).map(|tab| tab.tab))
 }
 
 impl Viewer {
@@ -61,11 +64,13 @@ impl Viewer {
         Some(self.pull_pages.remove(at))
     }
 
-    /// Makes sure the workspace `id` has the tab of pull request `number`,
-    /// and that its workspace is the one in front: the tab joins its strip.
+    /// Makes sure the workspace `id`, or the repository `id` of one, has the
+    /// tab of pull request `number`, and that its workspace is the one in
+    /// front: the tab joins its strip.
     pub(super) fn open_pull_tab(&mut self, view: View, id: &str, number: u64, url: &str) {
         let computer = self.connection.name().to_owned();
-        change(|tabs| match tabs.iter_mut().find(|tab| tab.workspace == id && tab.computer == computer) {
+        let workspace = self.bar.as_ref().and_then(|bar| bar.projects.row_of(id)).map_or_else(|| id.to_owned(), |ws| ws.id.clone());
+        change(|tabs| match tabs.iter_mut().find(|tab| tab.of == id && tab.computer == computer) {
             Some(tab) => {
                 if number != 0 {
                     tab.number = number;
@@ -74,18 +79,18 @@ impl Viewer {
                     url.clone_into(&mut tab.url);
                 }
             }
-            None => tabs.push(PullTab { tab: crate::app::files::next_tab(), computer: computer.clone(), workspace: id.to_owned(), number, url: url.to_owned(), split: None }),
+            None => tabs.push(PullTab { tab: crate::app::files::next_tab(), computer: computer.clone(), workspace: workspace.clone(), of: id.to_owned(), number, url: url.to_owned(), split: None }),
         });
         self.keep_pull_tabs();
         self.close_middle(view);
         // Its workspace in front, as a press on its row brings it: at its
         // first Terminal, or on the page of new work with nothing open there.
-        let in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| ws.id == id);
+        let in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| ws.id == workspace);
         if !in_front {
             if let Some(first) = self.first_terminal(id) {
                 self.show_on(view, &computer, first);
-            } else if self.bar.as_ref().is_some_and(|bar| bar.projects.find(id).is_some()) {
-                self.workspace_page(view, id);
+            } else if self.bar.as_ref().is_some_and(|bar| bar.projects.find(&workspace).is_some()) {
+                self.workspace_page(view, &workspace);
             }
         }
     }
@@ -96,14 +101,14 @@ impl Viewer {
         // It has the keys from now, and no field of the panel.
         self.shipping.let_go();
         self.explorer.focused = false;
-        if self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection)) {
+        if self.pull_page.as_ref().is_some_and(|page| page.id == tab.of && page.connection.same(&self.connection)) {
             self.pull_focus = true;
             return;
         }
         self.park_editor();
-        let page = match self.take_parked_pull(&tab.workspace) {
+        let page = match self.take_parked_pull(&tab.of) {
             Some(page) => page,
-            None => PullPage::open(view, self.connection.clone(), tab.workspace.clone(), tab.number, tab.url.clone()),
+            None => PullPage::open(view, self.connection.clone(), tab.of.clone(), tab.number, tab.url.clone()),
         };
         self.pull_page = Some(page);
         self.pull_focus = true;
@@ -129,7 +134,7 @@ impl Viewer {
     /// written in it.
     pub(super) fn close_pull_tab(&mut self, view: View, key: u64) {
         let Some(tab) = change(|tabs| tabs.iter().position(|tab| tab.tab == key).map(|at| tabs.remove(at))) else { return };
-        if self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection)) {
+        if self.pull_page.as_ref().is_some_and(|page| page.id == tab.of && page.connection.same(&self.connection)) {
             self.park_pull();
             self.document_closed(key);
         }
@@ -160,9 +165,14 @@ impl Viewer {
             .into_iter()
             .filter(|tab| tab.workspace == workspace && tab.computer == self.connection.name())
             .map(|tab| {
-                let in_front = self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection));
-                let page = self.pull_page.iter().chain(&self.pull_pages).find(|page| page.id == tab.workspace && page.connection.same(&self.connection));
-                let name = page.map_or_else(|| if tab.number == 0 { "Pull request".to_owned() } else { format!("#{}", tab.number) }, PullPage::tab_name);
+                let in_front = self.pull_page.as_ref().is_some_and(|page| page.id == tab.of && page.connection.same(&self.connection));
+                let page = self.pull_page.iter().chain(&self.pull_pages).find(|page| page.id == tab.of && page.connection.same(&self.connection));
+                let called = || {
+                    let row = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&tab.workspace));
+                    let of = row.and_then(|ws| ws.name_of(&tab.of)).map(|of| crate::app::shipping::short(&crate::app::text_field::visible(of)));
+                    if tab.number == 0 { "Pull request".to_owned() } else { crate::app::pull_marks::called(of.as_deref(), tab.number) }
+                };
+                let name = page.map_or_else(called, PullPage::tab_name);
                 Document { key: tab.tab, review: false, pull: true, path: name, edited: false, active: in_front, split: tab.split }
             })
             .collect()
@@ -181,7 +191,10 @@ impl Viewer {
         let mut lines = String::new();
         for tab in tabs() {
             let split = tab.split.map_or_else(String::new, |share| share.to_string());
-            lines.push_str(&format!("{}\t{}\t{}\t{}\t{}\n", tab.computer, tab.workspace, tab.number, split, tab.url));
+            // The repository only where the workspace has several: a line of
+            // one is as every window knows it.
+            let of = if tab.of == tab.workspace { String::new() } else { format!("\t{}", tab.of) };
+            lines.push_str(&format!("{}\t{}\t{}\t{}\t{}{of}\n", tab.computer, tab.workspace, tab.number, split, tab.url));
         }
         let _ = crate::app::kept::put(&path, lines.as_bytes());
     }
@@ -195,14 +208,15 @@ impl Viewer {
         let Some(path) = crate::app::kept::path(KEPT, &["tabs"]) else { return };
         let Ok(Some(bytes)) = crate::app::kept::read(&path) else { return };
         for line in String::from_utf8_lossy(&bytes).lines() {
-            let mut parts = line.splitn(5, '\t');
+            let mut parts = line.splitn(6, '\t');
             let (Some(computer), Some(workspace), Some(number), Some(split), url) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+            let of = parts.next().filter(|of| !of.is_empty()).unwrap_or(workspace);
             let Ok(number) = number.parse::<u64>() else { continue };
-            if workspace.is_empty() || tab_of(computer, workspace).is_some() {
+            if workspace.is_empty() || tab_of(computer, of).is_some() {
                 continue;
             }
             let split = split.parse::<u16>().ok().filter(|share| (1..10000).contains(share));
-            let tab = PullTab { tab: crate::app::files::next_tab(), computer: computer.to_owned(), workspace: workspace.to_owned(), number, url: url.unwrap_or_default().to_owned(), split };
+            let tab = PullTab { tab: crate::app::files::next_tab(), computer: computer.to_owned(), workspace: workspace.to_owned(), of: of.to_owned(), number, url: url.unwrap_or_default().to_owned(), split };
             change(|tabs| tabs.push(tab));
         }
     }
@@ -214,7 +228,7 @@ impl Viewer {
         self.pull_pages.retain(|page| !page.connection.same(&self.connection) || bar.keeps(&page.id));
         let fewer = change(|tabs| {
             let before = tabs.len();
-            tabs.retain(|tab| tab.computer != computer || bar.keeps(&tab.workspace));
+            tabs.retain(|tab| tab.computer != computer || bar.keeps(&tab.of));
             tabs.len() < before
         });
         if fewer {

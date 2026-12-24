@@ -336,7 +336,7 @@ impl Changes {
         // its workspace and what it shows (all commits, or one), and come
         // back with it (0.31).
         if let Some(given) = &self.given {
-            return line_notes::place(self.connection.name(), &format!("pull request\0{}\0{}", self.home.workspace, given.title));
+            return line_notes::place_of_pull(self.connection.name(), &self.home.workspace, &given.title);
         }
         line_notes::place_of_workspace(self.connection.name(), &self.list.as_ref()?.root, &self.home.of)
     }

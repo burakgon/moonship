@@ -4,13 +4,15 @@ use super::handing::Words;
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::menus::Reach;
-use crate::app::pull_page::{Outcome as Pulled, PullPage};
+use crate::app::pull_page::{Beside, Outcome as Pulled, PullPage};
 
 impl Viewer {
-    /// Opens the page of pull request `number` of the workspace in front.
-    /// A computer of before 0.29 shows it on GitHub, as before.
+    /// Opens the page of pull request `number` of the workspace in front: of
+    /// several repositories the one Changes has chosen. A computer of before
+    /// 0.29 shows it on GitHub, as before.
     pub(super) fn open_pull_page(&mut self, view: View, number: u64, url: String) {
-        let Some(id) = self.bar.as_ref().and_then(|bar| bar.workspace_in_front()).map(|ws| ws.id.clone()) else { return };
+        let Some(ws) = self.bar.as_ref().and_then(|bar| bar.workspace_in_front()) else { return };
+        let id = self.shipping.chosen().filter(|id| ws.holds(id)).unwrap_or(&ws.id).to_owned();
         self.open_pull_page_of(view, id, number, url);
     }
 
@@ -18,10 +20,10 @@ impl Viewer {
     /// computer saw last, else of its branch: View → Pull Request.
     pub(super) fn open_pull_page_in_front(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
-        let Some(id) = bar.workspace_in_front().map(|ws| ws.id.clone()) else {
+        let Some(ws) = bar.workspace_in_front() else {
             return self.opening_failed(view, "Choose a workspace first: its branch's pull request shows.");
         };
-        let (number, url) = bar.pulls.get(&id).map_or((0, String::new()), |mark| (mark.number, mark.url.clone()));
+        let (id, number, url) = bar.pull_to_show(ws, self.shipping.chosen());
         if !bar.projects.pulls && url.is_empty() {
             let why = bar.projects.no_pulls();
             return self.opening_failed(view, &why);
@@ -36,16 +38,21 @@ impl Viewer {
         let Some((repository, number)) = crate::app::pull_marks::at(url) else { return false };
         let Some(bar) = &self.bar else { return false };
         // Of a fork, the branch's own is in the repository it came from.
-        let marked = bar.pulls.get(id).and_then(|mark| crate::app::pull_marks::at(&mark.url)).map(|(of, _)| of);
-        if ![marked, self.shipping.repo_of(&self.connection, id)].into_iter().flatten().any(|of| of.eq_ignore_ascii_case(repository)) {
-            return false;
-        }
-        self.open_pull_page_of(view, id.to_owned(), number, url.to_owned());
+        let is = |id: &str| {
+            let marked = bar.pulls.get(id).and_then(|mark| crate::app::pull_marks::at(&mark.url)).map(|(of, _)| of);
+            [marked, self.shipping.repo_of(&self.connection, id)].into_iter().flatten().any(|of| of.eq_ignore_ascii_case(repository))
+        };
+        let of = match bar.projects.row_of(id) {
+            Some(ws) => ws.each().map(|(id, _)| id).find(|id| is(id)),
+            None => Some(id).filter(|id| is(id)),
+        };
+        let Some(of) = of.map(str::to_owned) else { return false };
+        self.open_pull_page_of(view, of, number, url.to_owned());
         true
     }
 
-    /// Opens the page of pull request `number` of workspace `id`; 0 is the
-    /// one of its branch.
+    /// Opens the page of pull request `number` of workspace `id`, or of the
+    /// repository `id` of one; 0 is the one of its branch.
     pub(super) fn open_pull_page_of(&mut self, view: View, id: String, number: u64, url: String) {
         let computer = self.connection.name().to_owned();
         if let Some(there) = self.window_of(&computer, &id) {
@@ -107,10 +114,27 @@ impl Viewer {
 
     pub(super) fn first_terminal(&self, workspace: &str) -> Option<u32> {
         let bar = self.bar.as_ref()?;
-        bar.open_in(bar.projects.workspaces.iter().find(|ws| ws.id == workspace)?).next()
+        bar.open_in(bar.projects.row_of(workspace)?).next()
+    }
+
+    /// The repository of the page in front, where its workspace has several,
+    /// and the open pull requests that go with it: those of the others, from
+    /// a branch of the same name.
+    fn tell_page_what_goes_with_it(&mut self) {
+        let Some(page) = &mut self.pull_page else { return };
+        let bar = self.bar.as_ref().filter(|_| page.connection.same(&self.connection));
+        let Some((bar, ws)) = bar.and_then(|bar| Some((bar, bar.projects.row_of(&page.id).filter(|ws| ws.several())?))) else {
+            (page.repository, page.beside) = (None, Vec::new());
+            return;
+        };
+        page.repository = ws.repository(&page.id).cloned();
+        let branch = page.repository.as_ref().map(|of| of.branch.as_str()).unwrap_or_default();
+        let others = bar.pulls_of(ws).filter(|(id, _, mark)| *id != page.id && matches!(mark.state.as_str(), "open" | "draft") && ws.repository(id).is_some_and(|of| of.branch == branch));
+        page.beside = others.map(|(id, name, mark)| Beside { id: id.to_owned(), name: name.unwrap_or_default().to_owned(), number: mark.number, url: mark.url.clone() }).collect();
     }
 
     pub(super) fn tell_page_its_agent(&mut self) {
+        self.tell_page_what_goes_with_it();
         let agent = self.page_terminal().and_then(|first| {
             let agents = self.agents_beside(first);
             let bar = self.bar.as_ref()?;
@@ -365,6 +389,7 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Pulled::Notes(press) => self.pull_notes_press(view, &id, press),
+            Pulled::Beside(one) => self.open_pull_page_of(view, one.id, one.number, one.url),
             Pulled::Offers(name, offers) => self.pressed_menu(view, &name, offers, |offer| match offer {
                 crate::app::changes::Offer::Pressed(at) => Offer::Pull(format!("pressed:{at}")),
                 offer => Offer::Review(offer),

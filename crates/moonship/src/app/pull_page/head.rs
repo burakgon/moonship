@@ -362,7 +362,7 @@ impl PullPage {
         });
         // Where there is no pull request, the page says what it is.
         let name = self.page.as_ref().map_or_else(|| "Pull Request".to_owned(), |page| visible(&page.title));
-        let number = if self.number == 0 { String::new() } else { format!("#{}", self.number) };
+        let number = if self.number == 0 { String::new() } else { self.called() };
         // One that was merged shows its branch come in.
         let icon = if state == "merged" { Icon::Merged } else { Icon::PullRequest };
         let mut heading = Heading { tile: (icon, ink), name, number, tag, branch: None, bits: Vec::new(), main: None, plain: Vec::new(), question: None };
@@ -483,21 +483,33 @@ impl PullPage {
 
     /// A line for each notice, under the head; a line under the last.
     pub(super) fn draw_notices(&self, d: &mut Draw<'_>, rects: &[Rect]) {
-        for ((words, spot), r) in self.untold_lines().into_iter().zip(rects) {
+        for ((words, spot), r) in self.notice_lines().into_iter().zip(rects) {
             let label = match spot {
                 Spot::Untold if self.asking => "Asking…".to_owned(),
                 Spot::Untold => format!("Hand to {}", self.agent_title()),
+                Spot::Beside => match self.beside.as_slice() {
+                    [one] => format!("Open {}", one.called()),
+                    _ => "Open One…".to_owned(),
+                },
                 _ if self.outside == 1 => "Read It".to_owned(),
                 _ => "Read Them".to_owned(),
             };
-            let icon = if spot == Spot::Untold { Icon::Eye } else { Icon::Warn };
+            let icon = match spot {
+                Spot::Untold => Icon::Eye,
+                Spot::Beside => Icon::PullRequest,
+                _ => Icon::Warn,
+            };
             let buttons = [label.as_str()];
             let notice = Notice { tone: Tone::Plain, icon: Some(icon), words: &words, buttons: &buttons, boxed: false };
             let laid = page::notice_at(*r, &notice, d.scale);
-            let usable = spot == Spot::Outside || !self.asking;
+            let usable = spot != Spot::Untold || !self.asking;
             let lit = Lit { hover: (usable && self.hover == Some(spot)).then_some(Part::NoticeButton(0)), pressed: (self.held == Some(spot)).then_some(Part::NoticeButton(0)), keys: None };
             page::notice(&mut Paint { marks: &mut d.marks, scale: d.scale }, &laid, &notice, lit, d.theme, &mut page::quiet);
-            let name = if spot == Spot::Untold { "untold" } else { "outside" };
+            let name = match spot {
+                Spot::Untold => "untold",
+                Spot::Beside => "beside",
+                _ => "outside",
+            };
             let _ = writeln!(d.words, "pr {name} {r} {words}");
             if let Some(button) = laid.spots.rect(Part::NoticeButton(0)) {
                 if usable {

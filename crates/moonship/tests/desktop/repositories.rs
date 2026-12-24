@@ -80,6 +80,43 @@ impl Both {
     }
 }
 
+/// GitHub as each has it: a stand-in that answers by the repository it is
+/// asked about.
+const GH: &str = r#"#!/bin/sh
+case "$1 $2" in
+    "auth status") exit 0 ;;
+    "api --hostname") echo '{}'; exit 0 ;;
+esac
+input=$(cat)
+case "$input" in *'"name":"server"'*) of=server ;; *) of=web ;; esac
+case "$input" in
+    *viewerDefaultMergeMethod*) cat "$HOME/$of.page" ;;
+    *) cat "$HOME/$of.reply" ;;
+esac
+"#;
+
+/// A pull request for each from its branch `topic`, as they were last seen:
+/// web's checks passed, one of server's failed.
+fn at_github(host: &Client, web: &Path, server: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    install_in(host, "gh", GH);
+    let list = host.ok(&["projects", "list"]);
+    for (folder, name, number, title, checks) in [(web, "web", 12, "Sign in once", "passing"), (server, "server", 8, "Keep the login", "failing")] {
+        std::fs::write(folder.join("README.md"), "two\n").unwrap();
+        git_in(folder, &host.0, &["commit", "-qam", title]);
+        git_in(folder, &host.0, &["remote", "set-url", "origin", &format!("git@github.com:acme/{name}.git")]);
+        git_in(folder, &host.0, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+        for (what, told) in ["reply", "page"].into_iter().zip(pull_page::answers(&host.0, folder, &format!("acme/{name}"), number, title)) {
+            let told = if checks == "passing" { told.replace("FAILURE", "SUCCESS") } else { told };
+            std::fs::write(host.0.join(format!("{name}.{what}")), told).unwrap();
+        }
+        let at = list.find(&format!(r#"","name":"{name}","at":"#)).unwrap_or_else(|| panic!("no {name} in {list}"));
+        let note = host.0.join(format!("state/restore.projects.{}.pull", &list[at - 32..at]));
+        std::fs::write(&note, format!(r#"{{"version":1,"repo":"acme/{name}","branch":"topic","number":{number},"title":"{title}","url":"https://github.com/acme/{name}/pull/{number}","state":"open","checks":"{checks}","failed":[],"conflict":false,"review":"","open":0,"head":"abc","said":[],"seen":1,"watch":false,"told":[],"event":1,"what":"","news":"","streak":0}}"#)).unwrap();
+        std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
 /// The names on the tabs of files, from the left.
 fn labels(app: &mut App) -> Vec<String> {
     app.scene().lines().filter_map(|line| line.strip_prefix("file-label ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
@@ -412,4 +449,45 @@ fn a_turn_is_seen_in_each_repository_it_changed_and_goes_back_in_both() {
     until(|| app.scene().replace('⏎', " ").contains("The files were taken back too, in web and server."));
     let notes = |folder: &Path| std::fs::read_to_string(folder.join("notes.txt")).unwrap();
     assert_eq!((notes(&web).as_str(), notes(&server).as_str(), server.join("new.txt").exists()), ("as committed\n", "as committed\n", false));
+}
+
+/// Every pull request goes by the name of its repository: in Changes, in
+/// the list's tip, on its tab, on the page of them all; and the page of one
+/// leads to the one that goes with it.
+#[test]
+fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
+    let mut both = Both::with(at_github);
+    both.says("repository 0 web, chosen, No changes, #12 Checks passed");
+    both.says("repository 1 server, No changes, #8 Checks failing");
+    let (x, y) = both.app.center_of("workspace local.web");
+    both.app.ask(&format!("mouse move 0 {x} {y}"));
+    until(|| both.app.ask("tip").contains("web #12 Checks passed · server #8 Checks failing"));
+    // The panel's line is of the one chosen.
+    both.app.click("ship pull");
+    see(&mut both.app, "\npr beside ");
+    let tabs = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("pull-tab ")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    until(|| tabs(&mut both.app) == ["front web #12 Sign in once"]);
+    assert!(both.app.scene().contains(" Goes with acme/server#8.\n"), "{}", both.app.scene());
+    both.app.click("pr beside-button");
+    until(|| tabs(&mut both.app) == ["back web #12 Sign in once", "front server #8 Keep the login"]);
+    see(&mut both.app, " Goes with acme/web#12.\n");
+    // The page of them all has each under its repository, and leads to the
+    // tab that is there.
+    both.app.ask("command 121");
+    see(&mut both.app, "\npulls row #12 ");
+    see(&mut both.app, "\npulls row #8 ");
+    both.app.click("pulls row #12");
+    see(&mut both.app, "\npulls action Open ");
+    both.app.click("pulls action Open");
+    until(|| tabs(&mut both.app) == ["front web #12 Sign in once", "back server #8 Keep the login"]);
+    // Both come back with the window, each to its own page.
+    let Both { app, host, .. } = both;
+    drop(app);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    until(|| tabs(&mut app).iter().any(|tab| tab == "back server #8"));
+    let tab = app.scene().lines().find(|line| line.starts_with("pull-tab ") && line.ends_with(" server #8")).and_then(|line| line.split(' ').nth(1).map(str::to_owned)).unwrap();
+    app.click(&format!("pull-tab {tab}"));
+    until(|| tabs(&mut app).iter().any(|tab| tab == "front server #8 Keep the login"));
 }

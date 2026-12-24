@@ -936,8 +936,11 @@ impl Viewer {
         if notice.kind != Kind::Checks || crate::notifications::from_program(&notice.about) {
             return self.open_pull_at(view, &notice.workspace, &notice.link);
         }
-        if !self.bar.as_ref().is_some_and(|bar| bar.projects.find(&notice.workspace).is_some()) {
-            return false;
+        // One of several repositories is known by where its last one was.
+        match self.bar.as_ref().and_then(|bar| bar.projects.find(&notice.workspace)) {
+            Some(ws) if ws.several() => return self.open_pull_at(view, &notice.workspace, &notice.link),
+            Some(_) => {}
+            None => return false,
         }
         self.open_pull_page_of(view, notice.workspace.clone(), number, notice.link.clone());
         true

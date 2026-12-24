@@ -3,6 +3,7 @@
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::new_tab::start_word;
+use crate::app::projects::Workspace;
 use crate::app::pulls_page::{Begin, Outcome, Project, PullsPage, Row};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -26,22 +27,34 @@ impl Begun {
 }
 
 impl Viewer {
-    /// The projects on GitHub the list reads: one each, with the workspace
-    /// of its own folder whose page of a pull request opens.
+    /// The repositories on GitHub the list reads: one each, with the
+    /// workspace of its own folder whose page of a pull request opens. Of a
+    /// project with several each goes by its own name.
     fn pulls_projects(&self) -> Option<Vec<Project>> {
         let bar = self.bar.as_ref()?;
         if !bar.projects.ready || !bar.projects.pulls {
             return None;
         }
-        let mut projects: Vec<Project> = Vec::new();
-        for ws in bar.projects.saved().filter(|ws| ws.git && !crate::app::projects::Projects::stands_in(&ws.id)) {
-            match projects.iter_mut().find(|p| p.root == ws.root) {
-                Some(p) if ws.own && ws.folder == ws.root => p.workspace = ws.id.clone(),
-                Some(_) => {}
-                None => projects.push(Project { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone() }),
+        // The row of a project's own folder comes first, and the project that
+        // is the repository itself before another that has it too.
+        let rank = |ws: &Workspace, id: &str| match ws.own && ws.folder == ws.root {
+            true if ws.id == id || !ws.several() => 0,
+            true => 1,
+            false => 2,
+        };
+        let mut projects: Vec<(u8, Project)> = Vec::new();
+        for ws in bar.projects.saved().filter(|ws| ws.has_git() && !crate::app::projects::Projects::stands_in(&ws.id)) {
+            for (id, root, _) in ws.branches() {
+                let (rank, name) = (rank(ws, id), ws.name_of(id).unwrap_or(&ws.project));
+                let project = || Project { root: root.to_owned(), name: name.to_owned(), workspace: id.to_owned() };
+                match projects.iter_mut().find(|(_, had)| had.root == root) {
+                    Some(had) if rank < 2 && rank <= had.0 => *had = (rank, project()),
+                    Some(_) => {}
+                    None => projects.push((rank, project())),
+                }
             }
         }
-        Some(projects)
+        Some(projects.into_iter().map(|(_, project)| project).collect())
     }
 
     /// Reads the list now and then, and takes what came.
@@ -140,8 +153,8 @@ impl Viewer {
     /// else of its project's own folder. The list waits behind it.
     fn open_pull_of(&mut self, view: View, row: Row) {
         let Some(bar) = &self.bar else { return };
-        let on_branch = (!row.fork).then(|| bar.projects.saved().find(|ws| ws.root == row.root && ws.branch == row.branch)).flatten();
-        let id = on_branch.map(|ws| ws.id.clone()).or_else(|| self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == row.root)).map(|p| p.workspace));
+        let on_branch = bar.projects.saved().filter(|_| !row.fork).flat_map(Workspace::branches).find(|(_, root, branch)| *root == row.root && *branch == row.branch).map(|(id, ..)| id.to_owned());
+        let id = on_branch.or_else(|| self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == row.root)).map(|p| p.workspace));
         let Some(id) = id else { return };
         // The list leaves the middle: the pull request opens as a tab of
         // its workspace (0.31). In another window the two stand beside each
@@ -152,9 +165,11 @@ impl Viewer {
         self.open_pull_page_of(view, id, row.number, row.url);
     }
 
-    /// The workspaces on branches: (project folder, branch, name).
+    /// The workspaces on branches: (the repository's folder in the project,
+    /// branch, name).
     fn on_branches(bar: &crate::app::sidebar::Bar) -> Vec<(String, String, String)> {
-        bar.projects.workspaces.iter().filter(|ws| !ws.branch.is_empty()).map(|ws| (ws.root.clone(), ws.branch.clone(), ws.name.clone())).collect()
+        let of = |ws: &Workspace| ws.branches().filter(|(.., branch)| !branch.is_empty()).map(|(_, root, branch)| (root.to_owned(), branch.to_owned(), ws.name.clone())).collect::<Vec<_>>();
+        bar.projects.workspaces.iter().flat_map(of).collect()
     }
 
     pub(super) fn pulls_input(&mut self, view: View, event: &Event) -> bool {
@@ -293,7 +308,8 @@ impl Viewer {
             return (projects.agents.iter().map(|name| (name.clone(), title(name))).collect(), projects.agents.first().cloned().unwrap_or_default());
         };
         let shown = || profiles.iter().filter(|profile| !profile.hidden && projects.agents.iter().any(|name| name == profile.agent.name()));
-        let usual = projects.opens_on(projects.saved().find(|ws| ws.root == root));
+        let project = projects.saved().find(|ws| ws.root == root).or_else(|| projects.saved().find(|ws| ws.branches().any(|(_, of, _)| of == root)));
+        let usual = projects.opens_on(project);
         let chosen = shown().find(|profile| usual.as_ref().is_some_and(|id| *id == profile.id)).map(|profile| start_word(profile, false));
         (shown().map(|profile| (start_word(profile, false), profile.title.clone())).collect(), chosen.unwrap_or_default())
     }
@@ -324,6 +340,7 @@ impl Viewer {
         let row = &begin.row;
         let task = (begin.tell && !agent.is_empty()).then(|| format!("Look at pull request #{} of {}, \"{}\": {} into {}. {}", row.number, row.project, row.title, row.branch, row.base, row.url));
         let id = project.workspace.clone();
+        let several = self.bar.as_ref().and_then(|bar| bar.projects.row_of(&id)).filter(|ws| ws.several()).map(|ws| ws.id.clone());
         let _ = std::thread::Builder::new().name("pull-start".into()).spawn(move || {
             let made = (|| -> Result<u32, String> {
                 // The remote's branches as they are now: the pull
@@ -338,7 +355,19 @@ impl Viewer {
                     .and_then(|b| b.str("key"))
                     .ok_or_else(|| format!("{branch} is not among the project's branches on GitHub. Refresh, and try again."))?
                     .to_owned();
-                let mut args = vec!["create", id.as_str(), name.as_str(), "--latest", key.as_str()];
+                // Of several repositories this one starts there, and the
+                // others as in any new work of the project.
+                let with = match &several {
+                    None => None,
+                    Some(row) => crate::app::new_workspace::named_beside(&crate::app::projects::request(&connection, &["bases", row])?, &id),
+                };
+                let mut args = match &several {
+                    None => vec!["create", id.as_str(), name.as_str(), "--latest", key.as_str()],
+                    Some(row) => vec!["create", row.as_str(), name.as_str(), "--from", id.as_str(), key.as_str()],
+                };
+                if let Some(with) = &with {
+                    args.extend(["--repositories", with.as_str()]);
+                }
                 if !agent.is_empty() {
                     args.extend(["--agent", agent.as_str()]);
                 }

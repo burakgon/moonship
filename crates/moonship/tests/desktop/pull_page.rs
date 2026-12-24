@@ -52,32 +52,39 @@ pub(super) fn at_github(host: &Client) {
     std::fs::write(folder.join("draw.rs"), "one\n").unwrap();
     git(&folder, &host.0, &["add", "."]);
     git(&folder, &host.0, &["commit", "-qm", "Start"]);
-    let base = git(&folder, &host.0, &["rev-parse", "HEAD"]);
     git(&folder, &host.0, &["switch", "-q", "-c", "topic"]);
     std::fs::write(folder.join("draw.rs"), "two\n").unwrap();
     git(&folder, &host.0, &["commit", "-qam", "Draw less"]);
     git(&folder, &host.0, &["remote", "add", "origin", "git@github.com:team/Orbit.git"]);
-    git(&folder, &host.0, &["update-ref", "refs/remotes/origin/topic", "HEAD"]);
-    git(&folder, &host.0, &["update-ref", "refs/remotes/origin/main", &base]);
-    let head = git(&folder, &host.0, &["rev-parse", "HEAD"]);
+    git(&folder, &host.0, &["update-ref", "refs/remotes/origin/topic", "topic"]);
+    git(&folder, &host.0, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let [reply, page] = answers(&host.0, &folder, "team/Orbit", 128, "Draw less");
+    std::fs::write(host.0.join("reply"), reply).unwrap();
+    std::fs::write(host.0.join("page"), page).unwrap();
+}
+
+/// What GitHub says of `repository`, whose checkout is `folder`, with one
+/// open pull request from its branch `topic`, of which a check failed and a
+/// line was asked about: to who looks for one, and to its page.
+pub(super) fn answers(home: &Path, folder: &Path, repository: &str, number: u64, title: &str) -> [String; 2] {
+    let [base, head] = ["main", "topic"].map(|branch| git(folder, home, &["rev-parse", branch]));
     let row = format!(
-        r#"{{"number":128,"url":"https://github.com/team/Orbit/pull/128","title":"Draw less","isCrossRepository":false,"headRefName":"topic","headRefOid":"{head}","baseRefName":"main","state":"OPEN","isDraft":false,"commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"FAILURE"}}}}}}]}}}}"#
+        r#"{{"number":{number},"url":"https://github.com/{repository}/pull/{number}","title":"{title}","isCrossRepository":false,"headRefName":"topic","headRefOid":"{head}","baseRefName":"main","state":"OPEN","isDraft":false,"commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"FAILURE"}}}}}}]}}}}"#
     );
     let reply = format!(
-        r#"{{"data":{{"repository":{{"id":"R_1","nameWithOwner":"team/Orbit","viewerPermission":"WRITE","defaultBranchRef":{{"name":"main","target":{{"oid":"{base}"}}}},"base":{{"name":"main","target":{{"oid":"{base}"}}}},"head":{{"name":"topic","target":{{"oid":"{head}"}}}},"pullRequestTemplates":[],"pullRequests":{{"nodes":[{row}],"pageInfo":{{"hasNextPage":false}}}}}}}}}}"#
+        r#"{{"data":{{"repository":{{"id":"R_1","nameWithOwner":"{repository}","viewerPermission":"WRITE","defaultBranchRef":{{"name":"main","target":{{"oid":"{base}"}}}},"base":{{"name":"main","target":{{"oid":"{base}"}}}},"head":{{"name":"topic","target":{{"oid":"{head}"}}}},"pullRequestTemplates":[],"pullRequests":{{"nodes":[{row}],"pageInfo":{{"hasNextPage":false}}}}}}}}}}"#
     );
     let page = format!(
-        r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/Orbit","viewerPermission":"WRITE","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"autoMergeAllowed":false,"viewerDefaultMergeMethod":"SQUASH","assignableUsers":{{"nodes":[]}},
-        "pullRequest":{{"id":"PR_1","number":128,"title":"Draw less","url":"https://github.com/team/Orbit/pull/128","state":"OPEN","isDraft":false,"updatedAt":"2026-12-19T10:00:00Z","body":"","author":{{"login":"alex"}},
+        r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"{repository}","viewerPermission":"WRITE","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"autoMergeAllowed":false,"viewerDefaultMergeMethod":"SQUASH","assignableUsers":{{"nodes":[]}},
+        "pullRequest":{{"id":"PR_1","number":{number},"title":"{title}","url":"https://github.com/{repository}/pull/{number}","state":"OPEN","isDraft":false,"updatedAt":"2026-12-19T10:00:00Z","body":"","author":{{"login":"alex"}},
         "headRefName":"topic","headRefOid":"{head}","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","reviewDecision":"REVIEW_REQUIRED","additions":1,"deletions":1,"changedFiles":1,"autoMergeRequest":null,
         "reviewRequests":{{"nodes":[]}},"latestReviews":{{"nodes":[]}},
         "commits":{{"nodes":[{{"commit":{{"oid":"{head}","statusCheckRollup":{{"state":"FAILURE","contexts":{{"nodes":[
-          {{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T09:00:00Z","completedAt":"2026-12-19T09:01:00Z","detailsUrl":"https://github.com/team/Orbit/actions/runs/31/job/4711","isRequired":true,"checkSuite":{{"workflowRun":{{"databaseId":31,"workflow":{{"name":"CI"}}}}}}}}]}}}}}}}}]}},
-        "reviewThreads":{{"nodes":[{{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"draw.rs","line":1,"originalLine":1,"comments":{{"nodes":[{{"id":"C_1","author":{{"login":"sam"}},"body":"Why two?","createdAt":"2026-12-19T09:30:00Z","url":"https://github.com/team/Orbit/pull/128#discussion_r1"}}]}}}}]}},
+          {{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T09:00:00Z","completedAt":"2026-12-19T09:01:00Z","detailsUrl":"https://github.com/{repository}/actions/runs/31/job/4711","isRequired":true,"checkSuite":{{"workflowRun":{{"databaseId":31,"workflow":{{"name":"CI"}}}}}}}}]}}}}}}}}]}},
+        "reviewThreads":{{"nodes":[{{"id":"PRRT_1","isResolved":false,"isOutdated":false,"path":"draw.rs","line":1,"originalLine":1,"comments":{{"nodes":[{{"id":"C_1","author":{{"login":"sam"}},"body":"Why two?","createdAt":"2026-12-19T09:30:00Z","url":"https://github.com/{repository}/pull/{number}#discussion_r1"}}]}}}}]}},
         "comments":{{"nodes":[]}},"reviews":{{"nodes":[]}}}}}}}}}}"#
     );
-    std::fs::write(host.0.join("reply"), reply).unwrap();
-    std::fs::write(host.0.join("page"), page).unwrap();
+    [reply, page]
 }
 
 fn writes(host: &Client) -> String {

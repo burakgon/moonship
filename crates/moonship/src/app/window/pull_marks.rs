@@ -31,8 +31,9 @@ impl Viewer {
     /// window rings as the person's settings for pull requests say.
     fn pull_alert(&mut self, workspace: &str, mark: &crate::app::pull_marks::Mark) {
         let Some(bar) = &self.bar else { return };
-        let name = bar.projects.workspaces.iter().find(|ws| ws.id == workspace).map_or_else(|| "A workspace".to_owned(), |ws| ws.name.clone());
-        let Some((title, body)) = mark.alert(&name) else { return };
+        let row = bar.projects.row_of(workspace);
+        let name = row.map_or_else(|| "A workspace".to_owned(), |ws| ws.name.clone());
+        let Some((title, body)) = mark.alert(&name, row.and_then(|ws| ws.name_of(workspace))) else { return };
         self.pull_marks.told.push(format!("{title} | {}", body.replace('\n', " | ")));
         let excess = self.pull_marks.told.len().saturating_sub(8);
         self.pull_marks.told.drain(..excess);

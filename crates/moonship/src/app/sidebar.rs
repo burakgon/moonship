@@ -26,6 +26,7 @@ mod new_work;
 pub mod parts;
 pub use parts::Goes;
 mod page_marks;
+mod pulls;
 mod zoomed;
 mod frame;
 pub use frame::{Control, Frame};

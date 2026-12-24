@@ -1663,7 +1663,7 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         // A page is found as a tab of its workspace.
         let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
         // Its pull request finds it too, by "#128" and by its title.
-        let pull = bar.pulls.get(&ws.id).map(|mark| format!("#{} {}", mark.number, mark.title)).unwrap_or_default();
+        let pull = bar.pulls_of(ws).map(|(.., mark)| format!("#{} {}", mark.number, mark.title)).collect::<Vec<_>>().join(" ");
         // One whose agents all sleep is found by that also while it has the
         // sign of an answer not read.
         let asleep = row.agents().next().is_some() && row.agents().all(|id| bar.sleeps(id));
@@ -1719,8 +1719,8 @@ fn pulls_of(bar: &Bar) -> Vec<Entry> {
         .projects
         .workspaces
         .iter()
-        .filter_map(|ws| {
-            let mark = bar.pulls.get(&ws.id)?;
+        .flat_map(|ws| bar.pulls_of(ws).map(move |pull| (ws, pull)))
+        .map(|(ws, (id, of, mark))| {
             let state = match (mark.state.as_str(), mark.checks.as_str()) {
                 ("merged" | "closed", _) => super::sidebar::State::Quiet,
                 _ if mark.conflict => super::sidebar::State::Failed,
@@ -1728,18 +1728,19 @@ fn pulls_of(bar: &Bar) -> Vec<Entry> {
                 (_, "running" | "waiting") => super::sidebar::State::Working,
                 _ => super::sidebar::State::Quiet,
             };
-            Some(Entry {
-                goal: Goal::Pull(ws.id.clone(), mark.number, mark.url.clone()),
+            let number = super::pull_marks::called(of, mark.number);
+            Entry {
+                goal: Goal::Pull(id.to_owned(), mark.number, mark.url.clone()),
                 face: Face::Icon(Icon::PullRequest),
                 name: mark.title.clone(),
-                aside: format!("#{} · {}", mark.number, if ws.main() || ws.name == ws.branch { &ws.project } else { &ws.name }),
+                aside: format!("{number} · {}", if ws.main() || ws.name == ws.branch { &ws.project } else { &ws.name }),
                 end: mark.words(),
                 state,
                 inferred: false,
-                words: [fold(&mark.title), format!("#{}", mark.number), fold(&format!("{} {} {}", ws.name, ws.branch, mark.words()))],
+                words: [fold(&mark.title), format!("#{}", mark.number), fold(&format!("{} {} {} {}", ws.name, ws.branch, mark.words(), of.unwrap_or_default()))],
                 tab: true,
                 group: "",
-            })
+            }
         })
         .collect();
     found.sort_by_key(|entry| match &entry.goal {
@@ -1877,6 +1878,20 @@ pub(super) fn shortcut(key: &str, held: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With several repositories a pull request goes by the name of its own,
+    /// leads to that one's page, and finds its workspace too.
+    #[test]
+    fn the_pull_requests_of_a_workspace_are_found_by_their_repositories() {
+        let mut bar = Bar::new(Default::default());
+        bar.projects.workspaces = crate::app::projects::told::rows("beside");
+        let [web, server] = ["00000000000000000000000000000003", "00000000000000000000000000000004"];
+        let pull = |id: &str, number: u64, title: &str| format!(r#"{{"workspace":"{id}","number":{number},"title":"{title}","url":"https://github.com/acme/x/pull/{number}","state":"open","checks":"passing"}}"#);
+        bar.pulls = crate::app::pull_marks::parse(&format!(r#"{{"version":1,"pulls":[{},{}]}}"#, pull(web, 12, "Sign in once"), pull(server, 8, "Keep the login"))).unwrap();
+        let found: Vec<_> = pulls_of(&bar).into_iter().map(|entry| (entry.name, entry.aside, entry.goal)).collect();
+        let goal = |id: &str, number: u64| Goal::Pull(id.into(), number, format!("https://github.com/acme/x/pull/{number}"));
+        assert!(found == [("Sign in once".into(), "web #12 · web".into(), goal(web, 12)), ("Keep the login".into(), "server #8 · web".into(), goal(server, 8))], "{:?}", found.iter().map(|(name, aside, _)| (name, aside)).collect::<Vec<_>>());
+    }
 
     fn place(name: &str, project: &str, more: &str) -> Entry {
         Entry {
