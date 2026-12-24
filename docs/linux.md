@@ -161,6 +161,12 @@ python3 -I tools/test-linux-web-input.py "$client"
 MOONSHIP_TEST_BROWSER_WINDOWS=1 xvfb-run -a dbus-run-session -- python3 -I tools/test-chromium.py "$client"
 ```
 
+`tools/survives.sh` runs the tests behind [What you started survives](survives.md)
+alone and prints its table. For the restart and the power cut it starts a
+virtual machine, which takes qemu-system-x86, mke2fs, setpriv and a kernel
+under `/usr/lib/modules` that you may read; `/dev/kvm` makes it quick. Where
+none can be started it says so and leaves the two out.
+
 The X11 tests use Xvfb, xdotool and setxkbmap. The desktop test also needs xclip.
 The Wayland smoke test starts a private virtual KWin session. Install the Qt
 Wayland plugin for the version of Qt used by `kscreen-doctor` to test

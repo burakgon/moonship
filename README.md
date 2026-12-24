@@ -147,8 +147,11 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 | You quit the app, or it crashes | Every program keeps running, its screen and history intact |
 | Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
 | The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
-| The computer restarts | The layout and folders return, and supported agents take up their conversation |
+| The computer restarts, or its power goes out | The layout, folders and chats return with what you had written there and not sent, and supported agents take up their conversation |
+| Even the smallest process is killed | The window begins another. Your programs have ended; the rest returns as after a restart, and Moonship says so |
 | You log out of your Mac and in again | Every program keeps running, but in the login that has ended, where ssh and the keychain are gone. Moonship says so when you open it, and one press starts the terminals again in this one, as after a restart |
+
+Each of these is a test you can run yourself: [what survives, and what does not](docs/survives.md).
 
 While an agent works, the computer does not go to sleep by itself. When the agent waits for you, it may.
 

@@ -1,0 +1,35 @@
+# What you started survives
+
+What becomes of your programs, your chats and your words when something ends under them. Each place in the table is a test that anybody can run:
+
+```sh
+tools/survives.sh
+```
+
+It builds Moonship's tests, runs these alone, and prints this table with yes or no, the version and the day. It takes minutes, shows no window, needs no agent and no account, and leaves your own Moonship alone. A dash stands where no test shows anything.
+
+| What happens | Programs and their screens | Chats | Words not sent | A message that waits | Version | Day |
+|---|---|---|---|---|---|---|
+| You quit Moonship | Go on, their screens as they were | Go on | In the field again | Goes once the agent is free | after 0.37.0 | 2026-12-24 |
+| Its window is killed | Go on, their screens as they were | Go on; what was sent just then is there once | In the field again | Goes once the agent is free | after 0.37.0 | 2026-12-24 |
+| Moonship updates itself | Go on as the same processes; no output is lost or repeated | Go on, and take the new version once they are quiet | In the field again | Goes once the agent is free | after 0.37.0 | 2026-12-24 |
+| Its engine is killed | Go on; screens and history are rebuilt | Go on; nothing is sent twice | Stay in the field | Goes once the agent is free | after 0.37.0 | 2026-12-24 |
+| Its background program is killed | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | after 0.37.0 | 2026-12-24 |
+| The computer restarts | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | after 0.37.0 | 2026-12-24 |
+| The power goes out | End. Tabs, splits and folders come back as they were two seconds before; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | after 0.37.0 | 2026-12-24 |
+| The disk is full | Go on. The last tabs kept stay kept, and the present ones are once there is room | Go on; a message that cannot be kept is not sent, and says so | Stay in the field, which says so | – | after 0.37.0 | 2026-12-24 |
+| You log out of your Mac and in again | Go on in the login that ended. One press ends them there and brings the tabs back, as after a restart | Come back at that press | In the field again | Held, and goes at Resume | after 0.37.0 | 2026-12-24 |
+| The connection to another computer breaks | Go on there; a line on its way arrives once | Go on there; nothing said is lost or sent twice | In the field again, and said to be not sent | Waits there | after 0.37.0 | 2026-12-24 |
+
+*Words not sent* are those in the field of a chat. What you typed at an agent's own prompt in a Terminal belongs to that agent: it stays as long as the agent runs, and is gone where the programs end.
+
+An agent comes back in its conversation where it tells Moonship how: Claude Code, Codex, Pi, OpenCode and Antigravity do. Any other Terminal comes back as a shell in its folder. The tab of a temp project does not come back; its folder stays.
+
+## What is imitated
+
+- **Restarts**: a computer of the test's own, which qemu plays with the kernel and the files of the Linux computer it runs on, ends every program and starts again. No Mac was restarted. Where there is no such computer, the test ends every program and starts Moonship again, and the script says so.
+- **The power cut**: that computer is ended from outside two seconds after the last change. What it had handed to its disk by then counts as kept: whether a real disk holds what it took is not shown.
+- **The full disk**: a small disk of the test's own that is filled to the last byte, in memory on Linux, a disk image on a Mac.
+- **The log-out**: a test says which login a process is of, and nobody is logged out. By hand it was tried on a Mac with a Moonship that ran in another login than its window.
+- **The other computer**: a second Moonship on the same one, with a stand-in for ssh whose process is stopped or killed.
+- **The agents**: stand-ins that speak each agent's protocol. No account is used.
