@@ -13,6 +13,7 @@ use crate::chat::drive::alone::{Errand, Went, unmet};
 use crate::chat::drive::claude::{cut, transcript_of, uuid_of};
 use crate::chat::drive::open::{self, Open, Refusal};
 use crate::chat::drive::transcript::Ended;
+use crate::chat::holds::{self, Homes};
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -94,13 +95,13 @@ impl Going {
         }
     }
 
-    fn asks(&mut self, line: &Line, now: Instant) {
+    fn asks(&mut self, line: &Line, own: &[J], now: Instant) {
         let (what, keys) = match &self.to {
-            Some(session) => (J::obj().with("do", "show").with("id", session.as_str()), Command::resume(session)),
-            None => (J::obj().with("do", "show"), Command::clear()),
+            Some(session) => (J::obj().with("do", "show").with("id", session.as_str()), Command::resume(session, own)),
+            None => (J::obj().with("do", "show"), Command::clear(own)),
         };
-        let keys: Box<dyn Errand> = Box::new(keys);
-        self.goes = Way::new(line, what, Some(keys), now).map_or(Goes::Opens, Goes::Asks);
+        let keys = keys.map(|keys| Box::new(keys) as Box<dyn Errand>);
+        self.goes = Way::new(line, what, keys, now).map_or(Goes::Opens, Goes::Asks);
     }
 }
 
@@ -176,6 +177,13 @@ impl Follow {
         record.zip(file).ok_or_else(|| open::not_back(NAME))
     }
 
+    /// The commands and skills the person and the project have of their own,
+    /// for the Claude Code in this Terminal.
+    pub(super) fn own_commands(&self) -> Vec<J> {
+        let homes = Homes { claude: crate::claude::home_of(self.told.pid), ..Homes::here() };
+        holds::commands("claude", &self.told.folder, &homes)
+    }
+
     /// Has Claude Code show `what`: over with one `Event::Opened`.
     pub(super) fn show(&mut self, what: Open) -> Result<(), Refusal> {
         let now = Instant::now();
@@ -199,9 +207,9 @@ impl Follow {
             }
             Open::Again { session } => {
                 (going.what, going.to) = (What::Undo, Some(session));
-                going.asks(&self.line, now);
+                going.asks(&self.line, &self.own_commands(), now);
             }
-            Open::New => going.asks(&self.line, now),
+            Open::New => going.asks(&self.line, &self.own_commands(), now),
         }
         self.going = Some(going);
         Ok(())
@@ -227,7 +235,7 @@ impl Follow {
                         None => going.to = None,
                     }
                     going.copy = copy.map(|file| (file.clone(), std::fs::metadata(file).map_or(0, |meta| meta.len())));
-                    going.asks(&self.line, now);
+                    going.asks(&self.line, &self.own_commands(), now);
                 }
                 _ => return self.stays(going, not, false),
             },

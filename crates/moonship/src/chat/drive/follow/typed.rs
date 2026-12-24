@@ -13,6 +13,7 @@ use crate::chat::drive::alone::{Errand, Next, Stands};
 use crate::chat::drive::open;
 use crate::chat::drive::prompt::models::{self, LEVELS, List};
 use crate::chat::drive::prompt::{self, prompt};
+use crate::chat::js::J;
 use vt::Screen;
 
 /// How many looks at the screen, 20 ms apart, a key has to show there.
@@ -116,19 +117,26 @@ impl Line {
     }
 }
 
+/// The first of `names`, by which Claude Code has one and the same command,
+/// that none of the person's `own` commands and skills goes by: it runs
+/// theirs in place of the one it came with.
+pub(super) fn free(names: &[&'static str], own: &[J]) -> Option<&'static str> {
+    names.iter().copied().find(|name| own.iter().all(|one| one.str("name") != Some(name)))
+}
+
 /// A command whose sign comes from elsewhere: another conversation is open.
 #[derive(Debug)]
 pub(super) struct Command(Line);
 
 impl Command {
-    /// Opens the conversation `session`.
-    pub(super) fn resume(session: &str) -> Command {
-        Command(Line::new(format!("/resume {session}")))
+    /// Opens the conversation `session`: none where all it goes by is taken.
+    pub(super) fn resume(session: &str, own: &[J]) -> Option<Command> {
+        free(&["/resume", "/continue"], own).map(|name| Command(Line::new(format!("{name} {session}"))))
     }
 
     /// Begins a new one.
-    pub(super) fn clear() -> Command {
-        Command(Line::new("/clear".to_owned()))
+    pub(super) fn clear(own: &[J]) -> Option<Command> {
+        free(&["/clear", "/new", "/reset"], own).map(|name| Command(Line::new(name.to_owned())))
     }
 }
 
@@ -425,28 +433,43 @@ mod tests {
 
     #[test]
     fn a_command_goes_in_with_its_return_once_it_shows_and_words_that_stand_there_are_put_aside_first() {
-        let mut command = Command::resume("a-1");
+        let mut command = Command::resume("a-1", &[]).unwrap();
         assert_eq!(command.next(&there("", "  esc to interrupt")), Next::Later(open::works()));
         assert_eq!(command.next(&screen(&["  Select model"])), Next::Later(open::asks()));
         goes_in(&mut command, "/resume a-1");
         waits(&mut command, &quiet(), 200);
         // Words: Ctrl+S, and the command once they are gone.
-        let (mut command, words) = (Command::clear(), there("half a thought", "  ⏸ manual mode on"));
+        let (mut command, words) = (Command::clear(&[]).unwrap(), there("half a thought", "  ⏸ manual mode on"));
         assert_eq!(keys(command.next(&words)), "\x13");
         waits(&mut command, &words, 3);
         goes_in(&mut command, "/clear");
         // They stay: no command goes among them.
-        let mut command = Command::clear();
+        let mut command = Command::clear(&[]).unwrap();
         command.next(&words);
         waits(&mut command, &words, LOOKS - 1);
         assert_eq!(command.next(&words), Next::Never(open::unsent()));
         // Nor does a key, where they may be typed or Claude Code's own.
         let mut unsure = there("\x1b[34mhalf a thought", "  ⏸ manual mode on");
         unsure.feed(b"\x1b[23;3H");
-        assert_eq!(Command::clear().next(&unsure), Next::Never(open::unsent()));
+        assert_eq!(Command::clear(&[]).unwrap().next(&unsure), Next::Never(open::unsent()));
         // Others are put aside already: they would be lost.
         let two = screen(&["\x1b[2m◐ medium · /effort · draft stashed", RULE, "❯ half a thought", RULE]);
-        assert_eq!(Command::clear().next(&two), Next::Never(open::unsent()));
+        assert_eq!(Command::clear(&[]).unwrap().next(&two), Next::Never(open::unsent()));
+    }
+
+    #[test]
+    fn a_command_goes_by_another_name_where_a_person_has_one_of_the_first() {
+        let own = |names: &[&str]| names.iter().map(|name| J::obj().with("name", *name)).collect::<Vec<_>>();
+        let line = |command: Option<Command>| command.map(|mut command| keys(command.next(&quiet())).replace("\x1b[200~", "").replace("\x1b[201~", ""));
+        for (names, resume, clear) in [
+            (&["/resume-work", "/review"][..], Some("/resume a-1"), Some("/clear")),
+            (&["/resume", "/clear"], Some("/continue a-1"), Some("/new")),
+            (&["/new", "/clear", "/continue"], Some("/resume a-1"), Some("/reset")),
+            (&["/continue", "/resume", "/reset", "/new", "/clear"], None, None),
+        ] {
+            assert_eq!(line(Command::resume("a-1", &own(names))).as_deref(), resume, "{names:?}");
+            assert_eq!(line(Command::clear(&own(names))).as_deref(), clear, "{names:?}");
+        }
     }
 
     /// What a person typed right before shows only after the command went in:
@@ -460,7 +483,7 @@ mod tests {
             assert_eq!(command.next(&there(theirs, "  ⏸ manual mode on")), Next::Never(open::unsent()));
         }
         // Their letter alone shows first, and is how the command ends.
-        let mut command = Command::clear();
+        let mut command = Command::clear(&[]).unwrap();
         command.next(&quiet());
         assert_eq!(command.next(&there("r", "  ⏸ manual mode on")), Next::Wait);
         assert_eq!(keys(command.next(&there("r/clear", "  ⏸ manual mode on"))), "\x7f".repeat(6));
@@ -473,12 +496,12 @@ mod tests {
         }
         // Something else came up: Return would choose there.
         let list = screen(&["  Rewind", "  ❯ 1. Before the last message"]);
-        let mut command = Command::clear();
+        let mut command = Command::clear(&[]).unwrap();
         command.next(&quiet());
         waits(&mut command, &list, DRAWS - 1);
         assert_eq!(command.next(&list), Next::Never(open::asks()));
         // It shows nothing of it: as it was before.
-        let mut command = Command::clear();
+        let mut command = Command::clear(&[]).unwrap();
         command.next(&quiet());
         waits(&mut command, &quiet(), DRAWS - 1);
         assert_eq!(keys(command.next(&quiet())), "\r");

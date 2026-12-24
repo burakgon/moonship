@@ -168,6 +168,8 @@
 "Claude Code in a Terminal is stopped with Esc only." = "Terminal’deki Claude Code yalnızca Esc ile durdurulur.";
 "It goes on in its Terminal already." = "Zaten Terminal’inde sürüyor.";
 "There is unsent text in the Terminal's own prompt." = "Terminal’in kendi satırında gönderilmemiş yazı var.";
+"Your own command %@ runs in place of Claude Code's." = "Kendi %@ komutunuz Claude Code’unkinin yerine çalışıyor.";
+"Rename it, then try again." = "Adını değiştirip yeniden deneyin.";
 "There is an unsent answer in the Terminal." = "Terminal’de gönderilmemiş bir yanıt var.";
 "The Terminal shows something else now." = "Terminal şimdi başka bir şey gösteriyor.";
 "The Terminal asks something else now." = "Terminal şimdi başka bir şey soruyor.";

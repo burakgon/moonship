@@ -4,7 +4,7 @@
 //! ([`super::typed`]), one at a time, while it is quiet; Compact by Moonship's
 //! mod where that is there. What holds is read from what it writes down and
 //! from what stands beside its prompt: a person chooses there as well.
-use super::typed::{Choice, Compact, Pick, Round};
+use super::typed::{Choice, Compact, Pick, Round, free};
 use super::way::Way;
 use super::*;
 use crate::chat::drive::alone::{Errand, Went};
@@ -308,9 +308,9 @@ impl Follow {
                 if self.is_so(&change.what) {
                     return self.changed(change, Ok(J::obj()));
                 }
-                change.way = self.way(&change.what, now);
-                if change.way.is_none() {
-                    return self.not_changed(change);
+                match self.way(&change.what, now) {
+                    Ok(way) => change.way = Some(way),
+                    Err(why) => return self.changed(change, Err(why)),
                 }
             }
             return self.chosen.changes.push_front(change);
@@ -351,25 +351,31 @@ impl Follow {
         }
     }
 
-    /// How it goes in; none where it cannot.
-    fn way(&self, what: &What, now: Instant) -> Option<Way> {
+    /// How it goes in, or why it cannot.
+    fn way(&self, what: &What, now: Instant) -> Result<Way, Refusal> {
+        let not = |name| if free(&[name], &self.own_commands()).is_none() { Err(open::taken(name)) } else { Ok(()) };
         let keys: Box<dyn Errand> = match what {
             What::Model(value) => {
-                let name = self.chosen.row(value)?.str("displayName")?;
+                let name = self.chosen.row(value).and_then(|row| row.str("displayName")).ok_or_else(|| what.not())?;
+                not("/model")?;
                 Box::new(Choice::new(Pick::Model(name.to_owned())))
             }
-            What::Effort(level) => Box::new(Choice::new(Pick::Effort(level.clone()))),
+            What::Effort(level) => {
+                not("/model")?;
+                Box::new(Choice::new(Pick::Effort(level.clone())))
+            }
             What::Mode(mode) => Box::new(Round::new(mode)),
             What::Compact(words) => {
                 let mut asks = J::obj().with("do", "compact");
                 if !words.trim().is_empty() {
                     asks.set("words", words.trim());
                 }
-                let keys = Compact::new(words).map(|keys| Box::new(keys) as Box<dyn Errand>);
-                return Way::new(&self.line, asks, keys, now);
+                let taken = not("/compact");
+                let keys = Compact::new(words).filter(|_| taken.is_ok()).map(|keys| Box::new(keys) as Box<dyn Errand>);
+                return Way::new(&self.line, asks, keys, now).ok_or_else(|| taken.err().unwrap_or_else(|| what.not()));
             }
         };
-        Some(Way::typed(keys, now))
+        Ok(Way::typed(keys, now))
     }
 
     /// Claude Code took it: it holds before the next answer tells of it.

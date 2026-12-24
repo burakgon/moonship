@@ -300,6 +300,31 @@ fn a_conversation_is_compacted_in_the_terminal_with_what_to_keep() {
     assert_eq!(log(&ms).matches("compact ").count(), 1, "{}", log(&ms));
 }
 
+/// A command of the person's own has the name of the one that does it: Claude
+/// Code would run theirs, so nothing is typed and the chat says why.
+#[test]
+fn what_a_persons_own_command_stands_in_the_way_of_is_said_and_not_typed() {
+    let ms = agents();
+    let (id, mut client) = opened(&ms);
+    assert!(took(&choose(&mut client, "model", "default")), "{}", log(&ms));
+    std::fs::create_dir_all(ms.dir.join("home/.claude/commands")).unwrap();
+    for name in ["model", "compact"] {
+        std::fs::write(ms.dir.join(format!("home/.claude/commands/{name}.md")), "Draw a model of it.\n").unwrap();
+    }
+    let says = |line: &str, name: &str| line.contains(&format!(r#""error":"Your own command {name} runs in place of Claude Code's. Rename it, then try again.""#));
+    for (option, value) in [("model", "haiku"), ("effort", "xhigh")] {
+        let refused = choose(&mut client, option, value).join("\n");
+        assert!(says(&refused, "/model"), "{refused}");
+    }
+    let refused = client.ask(r#"{"do":"compact"}"#);
+    assert!(says(&refused, "/compact"), "{refused}");
+    assert!(!log(&ms).contains("own command"), "{}", log(&ms));
+    shows(&ms, &id, PROMPT);
+    // Renamed, it is chosen.
+    std::fs::rename(ms.dir.join("home/.claude/commands/model.md"), ms.dir.join("home/.claude/commands/draw-model.md")).unwrap();
+    assert!(took(&choose(&mut client, "effort", "xhigh")), "{}", log(&ms));
+}
+
 /// Where too little was said to sum up, its Terminal alone told so, and the
 /// chat took the press and said nothing.
 #[test]

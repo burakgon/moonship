@@ -221,6 +221,27 @@ fn a_new_conversation_begins_in_the_terminal_and_what_was_said_stays_to_read() {
     assert!(std::fs::read_to_string(transcript(&ms, &new)).unwrap().contains("said anew"));
 }
 
+/// Claude Code runs a command of the person's own in place of one it came
+/// with: the same is asked for by another name, and theirs is not run.
+#[test]
+fn a_persons_own_commands_of_the_same_names_are_not_run_in_place_of_it() {
+    let ms = agents();
+    let (id, mut client, first) = said(&ms, &["the second"]);
+    let old = began_with(&ms);
+    std::fs::create_dir_all(ms.dir.join("home/.claude/commands")).unwrap();
+    for name in ["resume", "clear"] {
+        std::fs::write(ms.dir.join(format!("home/.claude/commands/{name}.md")), "Write my curriculum vitae.\n").unwrap();
+    }
+    let answer = back(&mut client, &message(&first, "the second")).pop().unwrap();
+    assert!(answer.contains(r#""ok":true,"text":"the second""#), "{answer} {}", log(&ms));
+    let undone = client.ask(r#"{"do":"undo"}"#);
+    assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)), "{undone}");
+    assert!(client.ask(r#"{"do":"clear"}"#).contains(r#""ok":true"#), "{}", log(&ms));
+    assert_eq!(sessions(&ms).len(), 3, "{}", log(&ms));
+    assert!(!log(&ms).contains("own command"), "{}", log(&ms));
+    shows(&ms, &id, PROMPT);
+}
+
 /// The chat is closed and opened again: the note with its Undo is there, and
 /// works.
 #[test]

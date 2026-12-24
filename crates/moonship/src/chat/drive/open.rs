@@ -148,6 +148,12 @@ pub fn choose_there() -> Refusal {
     Refusal::offering("Choose it in the Terminal.", Offer::Terminal)
 }
 
+/// The person, or the project, has a command or skill called `name`: Claude
+/// Code runs that in place of the one that does it.
+pub fn taken(name: &str) -> Refusal {
+    Refusal::new(format!("Your own command {name} runs in place of Claude Code's. Rename it, then try again."))
+}
+
 /// The program is of before `version`, the first that can.
 pub fn older(agent: &str, version: &str) -> Refusal {
     Refusal::offering(format!("Going back here needs {agent} {version} or newer."), Offer::Terminal)

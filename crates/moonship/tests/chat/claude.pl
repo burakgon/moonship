@@ -721,6 +721,10 @@ unless (grep { $_ eq '-p' } @ARGV) {
         if ($line =~ s/^in (\d+) //) { my $then = time + $1; sleep 1 while time < $then }
         if ($line eq '/exit') { print "\e[r"; $unrecord->(); exit 0 }
         if ($line eq 'box') { $boxes->(); $say->('boxed'); next }
+        # A command of the person's own runs in place of the one it came with,
+        # which has other names, too.
+        if ($line =~ m{^/(\w+)} && -e "$home/commands/$1.md") { logged('own command', $line); $back->(); $draw->(); $say->("ran your own $line"); next }
+        $line =~ s{^/continue (?=\S+$)}{/resume }; $line = '/clear' if $line =~ m{^/(?:new|reset)$};
         # A new conversation, as /clear begins one: told the Terminal.
         # Told `slow`, the next /clear tells the Terminal only after the
         # message that follows it, as a slow hook of Claude Code's does.
