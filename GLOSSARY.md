@@ -17,7 +17,11 @@ A saved connection to Moonship on another computer. Each Bridge names a computer
 The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, a computer's heading, or Computers and Phones in Settings.
 
 **Project**
-A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
+A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own. A project can have several **Repositories**.
+
+**Repository** (of a project)
+One of the Git repositories a project has. The project's own is the one its folder is; the others were added by the user, or found in a folder without Git. Each goes by its folder's name, and has its own branch, changes, pull request and **Setup**; the variables and the actions are the project's. An agent started in the project has all of them.
+_Avoid_: repo, subproject, module, root; submodule (Git's own, which comes with the repository it is in)
 
 **Workspace**
 A task’s saved place on one computer: its name, the folder it starts in and its Terminals. It works in the project's own folder, or in a Git repository on a branch in a folder of its own. It can share the folder of another workspace. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.

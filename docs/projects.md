@@ -22,6 +22,46 @@ moonship --on studio projects add '~/work/orbit'
 
 Quote `~` for another computer, so that it is expanded there.
 
+## Several repositories in one project
+
+A project can be more than one Git repository: a website and its server, or an
+app and the engine it is built on. Every agent you start in it has all of them,
+and Changes, Files and pull requests show each by its name. A project of one
+repository looks and works as it always did.
+
+- **A folder that holds repositories.** Add the folder they stand in, such as
+  `~/acme` with `web` and `server` in it. Moonship finds them by itself while
+  there are eight or fewer, also one you clone into it later. With more it takes
+  none, and you choose which. Agents start in that folder, above them all.
+- **A repository beside yours.** **Add Repository…** in the project’s menu, or
+  on its page in **Settings › Projects** under **Repositories**, takes another
+  repository of the same computer into the project. Agents start where they
+  did, in the project’s own, and have the other one too.
+- **A repository inside yours.** A clone kept for reading is common there, so
+  it is only offered, under **Found in this folder**. Whether you add it or not,
+  it is no file of the outer one: **Stage All**, a commit and a discard of the
+  outer one leave it as it is.
+
+A repository can be in two projects, and be a project of its own beside them.
+The **×** on the page takes one out of the project again: nothing on the disk
+changes, and one that was found is not taken again by itself. A project holds up
+to 32. A submodule comes with the repository it is in, and of a worktree the
+repository itself is added.
+
+**Project Folder** has the agent work in all of them where they are. **New
+Branch** makes a branch in the project’s own repository alone, and is not
+offered where the project’s folder has no Git. The variables, the actions, the
+name and the mark are the project’s. The setup, the folders brought along, what
+new work starts from and the programs you allowed are each repository’s own.
+[Why it works this
+way](adr/0065-each-repository-of-a-project-has-an-id-of-its-own.md).
+
+```sh
+moonship projects repositories ~/acme
+moonship projects repositories ~/dev/web add ~/dev/server
+moonship projects repositories ~/dev/web remove ~/dev/server
+```
+
 ## Open a temp project
 
 For a shell in a folder you do not want in the list for good, choose
@@ -526,6 +566,7 @@ moonship projects about FOLDER
 moonship projects clone owner/name '~/Developer' [--by-owner] [--ssh|--https]
 moonship projects clones
 moonship projects repositories
+moonship projects repositories FOLDER [add PATH | remove PATH]
 moonship projects new "Weather Station" '~/Developer' --ignore node --github private
 moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
@@ -784,6 +825,21 @@ moonship projects remove FOLDER [--look | KEY]
   `clone-dismiss` forgets one that ended. The project is added once it is
   there. `repositories` lists yours on GitHub through `gh`, last pushed
   first.
+- `repositories FOLDER` says which Git repositories a project has:
+  `{"version":1,"root","repositories":[{"id","name","at","folder","source","branch","ticked"}],"found":["/…"]}`,
+  where `found` are others that stand in its folder. `add PATH`, and `remove`
+  with the folder or the `id` of one, change that and answer the same, with the
+  new one’s id in `added`; only a person does. `name` is the folder’s, and two
+  alike have the one before it, such as `acme/server`. `at` is the way to it
+  from where an agent starts. An `id` goes wherever a workspace’s goes:
+  [`ship`, `commit`, `push`, `pr`](shipping.md#several-repositories), `files`,
+  `bases` and the rest are then of that repository. The project’s own goes by
+  the id of its row.
+- `list` has the same as `repositories` on each row that has more than one, and
+  on one without Git that has any: the one agents start in first, and
+  `"missing":true` where its folder is gone. `"projectRepositories":true` says
+  that the computer keeps several. One with an earlier Moonship has one for each
+  project, and says so where it is asked for more.
 - `new` makes a folder with Git, a README, a `.gitignore` of a kind
   (`general`, `node`, `python`, `rust`, `go`, `swift` or `none`) and a
   first commit, adds it, and with `--github` makes its repository there
@@ -854,7 +910,11 @@ the workspaces that share a folder. `restore.projects.order` holds the order
 you gave the list and your groups, and is not there until you moved something;
 one that cannot be read is left as it is, and the list then stands as it was
 added. `restore.projects.ports` holds which folder has which ten ports, and the
-tens given back, by their first. `restore.setup` holds each project’s setup
+tens given back, by their first. `restore.projects.repositories` holds which
+[repositories](#several-repositories-in-one-project) a project has beside its
+own, each with its id, and is not there until one is added or found; an earlier
+Moonship leaves it alone, and one that cannot be read is left as it is: each
+project then goes on with one. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
 `restore.actions` holds each project’s own actions, the SHA-256 of each
 repository action you allowed to run at its moment, and the one run last.

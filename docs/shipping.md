@@ -62,6 +62,48 @@ push, and `why` says "Nothing to commit. This repository has no remote."
 repository's own Git settings run programs: the answer of `programs`
 below, with `allowed` true where a person allowed them as they are. A computer before 0.29 leaves all of these out.
 
+## Several repositories
+
+Where a project has [several
+repositories](projects.md#several-repositories-in-one-project), each has an id of
+its own, told by `projects list` under `repositories`. Every command of this page
+takes it in the place of the workspace’s and works in that repository alone. With
+the workspace’s own id a command works in the first one.
+
+```sh
+moonship projects ship WORKSPACE --repositories
+moonship projects commit REPOSITORY
+moonship projects push REPOSITORY
+moonship projects pr REPOSITORY
+```
+
+`--repositories` says what waits in each, without asking a server:
+
+| Field | What it says |
+|---|---|
+| `id`, `name`, `at`, `folder`, `branch` | Which one, and the branch it is on |
+| `files`, `staged`, `added`, `removed`, `complete` | What is not committed: how many files, how many of them are staged, and their lines. A file in conflict does not count as staged. `complete` is false where the lines could not all be counted |
+| `ahead`, `behind` | Commits to push, and those its remote copy has more |
+| `conflicts`, `paused` | Files in conflict, and the merge, rebase or other operation Git waits in |
+| `pull` | The `number`, `state`, `checks` and `url` of its pull request as this computer last saw it, or `null` |
+| `left` | Whether anything is still to be done there |
+| `problem` | Why it can’t be read, or what stands in the way |
+| `allow` | Its own settings run programs, which [wait for your yes](#a-repositorys-own-programs) |
+
+`found` lists repositories in the project’s folder that the project does not have.
+
+- **A repository inside another** is no file of the outer one: `stage-all`,
+  `commit` and `discard` of the outer one leave it as it is. `init` leaves it out
+  of the first commit and names it, and makes no repository of a folder that
+  has others right in it.
+- **Each has its own pull request.** Its text ends with “Goes with
+  acme/server#8.” where another repository of the workspace has one open from a
+  branch of the same name. Take the line out if you don’t want it. What the
+  computer [tells of a pull request](#follow-a-pull-request) begins with the
+  repository’s name: “server: Checks failed”.
+- **The work is done once every one is.** Until then `next` is `view` and not
+  `delete`, and `why` says which is still open.
+
 ## In the window: Changes, the review and notes
 
 The Changes panel lists every changed file once. A file's tick stages the
@@ -85,6 +127,13 @@ Where your home folder is itself a repository that does not ignore folders
 such as Documents, new files are not listed until you add them to Git in
 Terminal: to find them, Git would read everything you have. The panel says
 so, and `ship` at the end of `why`. A stash leaves those files where they are.
+
+With several repositories the list has a heading for each that has changes: its
+name, how many files, its pull request and its lines. The button names the one it
+takes, such as **Commit 3 Files in web**. A press on a heading, or on a tick
+under it, chooses another; looking at a diff does not. The last steps under the
+arrow are for all of them, such as **Commit 4 Files in web and server**. It stops
+at the first that refuses, and says so.
 
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and
