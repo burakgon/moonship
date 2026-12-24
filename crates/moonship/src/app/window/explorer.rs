@@ -817,7 +817,7 @@ impl Explorer {
             self.roots[at].error = None;
             if self.roots[at].missing {
                 let name = visible(&self.roots[at].name);
-                return self.manage.tell(format!("{name}: Its folder is not there."));
+                return self.manage.tell(format!("{name}: {}", crate::app::projects::GONE));
             }
         }
         if want {
@@ -1090,7 +1090,7 @@ impl Explorer {
         let row = self.rows.get(at)?;
         if let Some(root) = self.head(row) {
             let folder = visible(&root.source.at.folder);
-            return Some(if root.missing { format!("{folder}\nIts folder is not there.").into() } else { folder.into() });
+            return Some(if root.missing { format!("{folder}\n{}", crate::app::projects::GONE).into() } else { folder.into() });
         }
         let label = self.label(row);
         let cut = (Style::Entry.wide(label) * scale).ceil() as i32 > self.name_at(row, r, scale).width;

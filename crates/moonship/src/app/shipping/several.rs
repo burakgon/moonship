@@ -8,7 +8,7 @@ use super::clock::{Clock, Sight};
 use super::scene::{Rows, Scene};
 use super::state::{Checks, Operation, Standing, State, count, files_titled, flag};
 use super::*;
-use crate::app::projects::{Repository, array, read, text};
+use crate::app::projects::{GONE, Repository, array, read, text};
 use crate::app::pull_marks::Mark as PullMark;
 use crate::json::Value;
 
@@ -134,6 +134,11 @@ impl Brief {
         self.files > 0 || self.paused.is_some()
     }
 
+    /// Whether its folder is gone, as the light read has it.
+    fn gone(&self) -> bool {
+        self.problem == GONE
+    }
+
     /// Whether there is nothing to say of it but its name.
     fn plain(&self) -> bool {
         !self.changed() && self.ahead == 0 && self.pull.is_none() && self.problem.is_empty()
@@ -182,6 +187,9 @@ pub(super) struct One {
     asked: Option<Brief>,
     /// Which whole read its heading last learned from.
     looks: u64,
+    /// Whether its folder was found gone, or there, that the list of projects
+    /// has otherwise: that is read anew once for it.
+    doubted: Option<bool>,
     /// Whether it stands open by itself, and as the person left it; and
     /// whether it had changes when that was told last.
     opens: bool,
@@ -197,6 +205,12 @@ impl One {
 
     fn changed(&self) -> bool {
         self.brief.as_ref().is_some_and(Brief::changed)
+    }
+
+    /// Whether it is in the project's own folder there, which Settings has:
+    /// that of a workspace is no one's to choose there.
+    pub fn own(&self) -> bool {
+        self.of.source.is_empty() || self.of.source == self.of.folder
     }
 
     /// Whether the light read told something that is not in what was read of
@@ -356,6 +370,9 @@ pub(super) struct Several {
     lost: bool,
     /// How often the light read told something new.
     pub looks: u64,
+    /// The folder of one is gone, or there again, and the list of projects
+    /// does not have it so yet.
+    behind: bool,
 }
 
 impl Several {
@@ -382,6 +399,7 @@ impl Several {
             round: None,
             lost: false,
             looks: 0,
+            behind: false,
         }
     }
 
@@ -438,7 +456,10 @@ impl Several {
                 (self.found, self.unread) = (light.found, None);
                 for (id, brief) in light.briefs {
                     if let Some(one) = self.one_mut(&id) {
-                        one.brief = Some(brief);
+                        let doubted = Some(brief.gone()).filter(|gone| *gone != one.of.missing);
+                        let anew = doubted.is_some() && one.doubted != doubted;
+                        (one.doubted, one.brief) = (doubted, Some(brief));
+                        self.behind |= anew;
                     }
                 }
             }
@@ -463,6 +484,10 @@ impl Several {
     fn learn(&mut self, id: &str, looks: u64, state: &State) {
         let Some(one) = self.one_mut(id).filter(|one| one.looks != looks) else { return };
         one.looks = looks;
+        if !state.git {
+            // Its folder is gone: the light read says so.
+            return;
+        }
         let brief = Brief::of(state, one.brief.as_ref());
         (one.asked, one.brief) = (Some(brief.clone()), Some(brief));
         self.unfold(false);
@@ -664,11 +689,19 @@ impl Shipping {
     /// whole, and else what the light read told last.
     pub(super) fn briefs(&self, several: &Several) -> Vec<Option<Brief>> {
         let of = |(at, one): (usize, &One)| {
-            let seen = several.chosen == one.of.id || several.opened(at);
+            let seen = one.there() && (several.chosen == one.of.id || several.opened(at));
             let state = self.work_of(&one.of.id).filter(|_| seen).and_then(|work| work.state.as_ref()).filter(|state| state.git);
             state.map(|state| Brief::of(state, one.brief.as_ref())).or_else(|| one.brief.clone())
         };
         several.ones.iter().enumerate().map(of).collect()
+    }
+
+    /// Whether the folder of a repository was found gone, or there again, that
+    /// the list of projects has otherwise: said once, and that is read anew.
+    pub fn list_behind(&mut self) -> bool {
+        let mut behind = false;
+        self.several.iter_mut().for_each(|several| behind |= std::mem::take(&mut several.behind));
+        behind
     }
 
     /// What is not committed in each repository of the row in front, as the

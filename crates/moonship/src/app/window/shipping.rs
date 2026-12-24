@@ -132,6 +132,11 @@ impl Viewer {
         if self.shipping.tend(view, front, Instant::now()) {
             view.request_frame();
         }
+        if self.shipping.list_behind()
+            && let Some(bar) = &mut self.bar
+        {
+            bar.projects.refresh();
+        }
         self.shipping_came(view);
         // A question whose preview came is asked now, unless another is.
         if self.confirmation.is_none()

@@ -5,7 +5,7 @@
 //! its own stands under its name where a project has several.
 use super::super::{About, All, Asked, Control, Holds, Ink, Its, Listed, ProjectsPage, Section, Told, size, words};
 use super::{Act, CONTROL, FIELD, Form, Layout, Look, Outcome, Part, Spot, wide};
-use crate::app::{glyphs::Style, page, shipping::short, sidebar::Rect, text_field::visible};
+use crate::app::{glyphs::Style, page, projects::GONE, shipping::short, sidebar::Rect, text_field::visible};
 use desktop::window::Waker;
 
 /// The tabs of a project's page: the word the seam and its menu use, and
@@ -645,7 +645,6 @@ impl ProjectsPage {
 }
 
 const ADD_REPOSITORY: &str = "Add Repository…";
-const GONE: &str = "Its folder is not there.";
 
 fn folder_name(folder: &str) -> &str {
     folder.trim_end_matches('/').rsplit('/').next().unwrap_or(folder)

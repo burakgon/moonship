@@ -5,6 +5,10 @@
 use super::*;
 use crate::app::text_field::visible;
 
+/// What is said of a repository whose folder is not there any more, as its
+/// computer says it.
+pub const GONE: &str = "Its folder is not there.";
+
 /// More than a project can have (32 beside its own): what a row says beyond
 /// these is not read.
 const MOST: usize = 64;
@@ -25,7 +29,7 @@ pub struct Repository {
     /// Its folder in the project: the same, but in a piece of work.
     pub source: String,
     pub branch: String,
-    /// Its folder is not there any more.
+    /// Its folder is not there any more: [`GONE`].
     pub missing: bool,
 }
 

@@ -291,6 +291,35 @@ fn after_a_commit_the_next_with_changes_is_chosen_and_a_push_moves_nothing() {
     assert!(!both.host.0.join("server.git/refs/heads/topic").exists());
 }
 
+/// The folder of the chosen one goes while it is looked at: what was read of
+/// it goes too, and the rest of the window knows. As it comes back so does
+/// all of it, with the words written for it.
+#[test]
+fn a_repository_whose_folder_goes_while_it_is_chosen_is_shown_as_gone() {
+    let mut both = Both::with(changed);
+    both.app.click("ship-repository 1");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    both.write_message("Draw it once");
+    let away = both.host.0.join("server-away");
+    let stirs = |both: &mut Both| both.host.ok(&["write", "1", "/bin/sleep 0.2\r"]);
+    std::fs::rename(&both.server, &away).unwrap();
+    stirs(&mut both);
+    both.says("empty server: Its folder is not there.");
+    both.says("repository 1 server, chosen");
+    let panel = panel_of(&mut both.app);
+    let of_it = |line: &&String| ["branch ", "message ", "next ", "reason ", "group ", "commit "].iter().any(|what| line.starts_with(what));
+    assert_eq!(panel.iter().find(of_it), None, "{panel:#?}");
+    // Files has it as gone, and does not try to read it.
+    both.app.click("button files");
+    until(|| both.app.scene().lines().any(|line| line.starts_with("explorer-root ") && line.contains(" missing")));
+    assert!(closing::toasts(&mut both.app).is_empty(), "{}", both.app.scene());
+    both.app.click("button changes");
+    std::fs::rename(&away, &both.server).unwrap();
+    stirs(&mut both);
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("message ") && line.contains("Draw it once")));
+}
+
 /// What can be done with all of a repository comes up beside its name under
 /// a pointer that moves there. A press where none moved is on the name, and
 /// so is the next one at the same place.

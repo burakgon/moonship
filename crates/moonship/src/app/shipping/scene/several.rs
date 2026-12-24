@@ -4,7 +4,7 @@
 //! With one repository nothing of this is drawn.
 use super::super::several::{Brief, Key, One, Order, Several};
 use super::*;
-use crate::app::{look as looks, pull_marks};
+use crate::app::{look as looks, projects::GONE, pull_marks};
 use std::time::Instant;
 
 /// How many signs of a name a button shows.
@@ -252,8 +252,9 @@ impl Shipping {
     /// Draws what stands over the list, with the one at `at` as the chosen
     /// one: where it ends, and the caret.
     fn over(&self, d: &mut Draft<'_>, area: Rect, several: &Several, briefs: &[Option<Brief>], at: usize, step: u8) -> (i32, Option<Rect>) {
-        let id = &several.ones[at].of.id;
-        let read = self.work_of(id).and_then(|work| Some((work, work.state.as_ref().filter(|state| state.git)?)));
+        let one = &several.ones[at];
+        // What was read before its folder went is of no use any more.
+        let read = self.work_of(&one.of.id).filter(|_| one.there()).and_then(|work| Some((work, work.state.as_ref().filter(|state| state.git)?)));
         let (y, caret) = match read {
             Some((work, state)) => self.top(d, area, work, state, step),
             None => (self.unread(d, area, several, briefs, at), None),
@@ -267,18 +268,19 @@ impl Shipping {
         let one = &several.ones[at];
         let state = State { branch: briefs[at].as_ref().map_or_else(|| one.of.branch.clone(), |brief| brief.branch.clone()), ..State::blank(true) };
         let first = Rect { y: area.y + d.px(2.), height: d.px(36.), ..area };
-        let y = branch(d, first, &state);
+        let work = self.work_of(&one.of.id);
+        let why = briefs[at].as_ref().map(|brief| brief.problem.clone()).filter(|why| !why.is_empty()).or_else(|| one.of.missing.then(|| GONE.to_owned()));
+        let gone = why.is_some();
+        // Nothing is checked out in a folder that is gone.
+        let y = if gone && state.branch.is_empty() { first.y + first.height } else { branch(d, first, &state) };
         let spare = d.among.as_ref().map_or(0, |among| among.spare);
         let place = Rect { y, height: d.px(6. + FIELD + 40.) + spare, ..area };
-        let work = self.work_of(&one.of.id);
-        let why = briefs[at].as_ref().map(|brief| brief.problem.clone()).filter(|why| !why.is_empty()).or_else(|| one.of.missing.then(|| "Its folder is not there.".to_owned()));
-        let gone = why.is_some();
         let why = why.or_else(|| work.and_then(|work| work.unread.clone()));
         let late = || work.is_none_or(|work| work.late(Instant::now())).then(|| "Reading changes…".to_owned());
         let failed = d.away.is_none() && why.is_some();
         let words = d.away.clone().or_else(|| why.map(|why| d.reason(&why))).or_else(late).unwrap_or_default();
         let icon = if d.away.is_some() { Icon::Monitor } else if failed { Icon::Problem } else { Icon::Branch };
-        middle(d, place, icon, &words, failed, (gone && d.away.is_none()).then_some(("Settings…", Action::Settings)));
+        middle(d, place, icon, &words, failed, (gone && one.own() && d.away.is_none()).then_some(("Settings…", Action::Settings)));
         place.y + place.height
     }
 
@@ -340,7 +342,7 @@ impl Shipping {
         {
             return *high;
         }
-        let read = |at: &usize| self.work_of(&several.ones[*at].of.id).filter(|work| work.state.as_ref().is_some_and(|state| state.git));
+        let read = |at: &usize| self.work_of(&several.ones[*at].of.id).filter(|work| several.ones[*at].there() && work.state.as_ref().is_some_and(|state| state.git));
         let all = (0..several.ones.len()).filter(|at| read(at).is_some());
         // On the default branch the first changed file brings a line or two.
         let lines = |at: &usize| {
@@ -363,7 +365,7 @@ impl Shipping {
             rows.add(What::Head(at), head, 1);
             if several.opened(at) {
                 // Room for those not read yet, so that they come into it.
-                let state = self.work_of(&several.ones[at].of.id).and_then(|work| work.state.as_ref()).filter(|state| state.git);
+                let state = self.read_of(&several.ones[at].of.id);
                 rows.add(What::File(at), row, state.map_or_else(|| briefs[at].as_ref().map_or(0, |brief| brief.files), |state| state.files.len()));
             }
         }
@@ -372,7 +374,8 @@ impl Shipping {
         }
         order.quiet.iter().for_each(|&at| rows.add(What::Head(at), row, 1));
         rows.add(What::Quiet, row, usize::from(order.folded > 0));
-        let commits = work.commits_shown().len();
+        let there = several.place(&work.id).is_some_and(|at| several.ones[at].there());
+        let commits = if there { work.commits_shown().len() } else { 0 };
         if commits > 0 {
             rows.full += px(4.);
             rows.add(What::Commits, head, 1);
@@ -381,6 +384,12 @@ impl Shipping {
         }
         rows.full += px(8.);
         (rows, order)
+    }
+
+    /// What was read of one whole. Of one whose folder was gone then, and is
+    /// there again, that is nothing.
+    fn read_of(&self, id: &str) -> Option<&State> {
+        self.work_of(id)?.state.as_ref().filter(|state| state.git)
     }
 
     /// The row that shows this, by where it is now.
@@ -426,7 +435,7 @@ impl Shipping {
                 let one = &several.ones[at];
                 let chosen = one.of.id == several.chosen;
                 let its = self.work_of(&one.of.id);
-                let state = its.and_then(|work| work.state.as_ref()).filter(|state| state.git && state.paused.is_none() && !state.files.is_empty());
+                let state = self.read_of(&one.of.id).filter(|state| state.paused.is_none() && !state.files.is_empty());
                 let left_out = |state: &State| state.files.iter().any(|row| !row.staged || row.unstaged);
                 let stage = state.filter(|_| d.away.is_none()).map(|state| if left_out(state) { ("Stage All", Action::StageAll) } else { ("Unstage All", Action::UnstageAll) });
                 let at_it = several.at_it().filter(|(_, id)| *id == one.of.id).map(|(push, _)| if push { Doing::Push.says() } else { Doing::Commit.says() });
@@ -437,7 +446,7 @@ impl Shipping {
                 let one = &several.ones[at];
                 let chosen = one.of.id == several.chosen;
                 let Some(its) = self.work_of(&one.of.id) else { return };
-                let Some(state) = &its.state else {
+                let Some(state) = self.read_of(&one.of.id) else {
                     if let Some(reason) = its.unread.as_ref().filter(|_| nth == 0) {
                         let text = Rect { x: rect.x + d.px(LEFT), width: rect.width - d.px(LEFT + SIDE), ..rect };
                         let shown = ended(Style::Note, reason, f64::from(text.width) / d.p.scale);
@@ -540,9 +549,11 @@ fn heading(d: &mut Draft<'_>, row: Rect, head: &Head<'_>, step: u8) {
     let mut room = f64::from(right - left) / scale;
     let mut end = right;
     // Its folder is gone, or is no repository: that in the place of all else.
-    let problem = if head.one.of.missing { "Its folder is not there." } else { brief.problem.as_str() };
+    // Of the chosen one it stands over the list, with the way to Settings.
+    let over = head.chosen && !there;
+    let problem = if over { "" } else if head.one.of.missing { GONE } else { brief.problem.as_str() };
     let mut said = Vec::new();
-    if !there {
+    if !there && !over && head.one.own() {
         let width = d.wide(Style::Message, "Settings…") + d.px(10.);
         let link = Rect { x: right - width, y: text.y + (text.height - d.px(20.)) / 2, width, height: d.px(20.) };
         if d.over(Action::Settings) {
@@ -667,7 +678,7 @@ impl Head<'_> {
             words.push(files(brief.files));
         } else if !problem.is_empty() {
             words.push(problem.trim_end_matches('.').to_owned());
-        } else if self.brief.is_some() && !brief.changed() {
+        } else if self.brief.is_some() && !brief.changed() && self.one.there() {
             words.push("No changes".into());
         }
         words.extend(other.map(|branch| format!("on {branch}")));

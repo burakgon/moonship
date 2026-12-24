@@ -157,6 +157,37 @@ fn the_button_and_what_is_over_the_list_name_the_chosen_one() {
     assert_eq!(said(&words, "ship group"), "Commits since main in web 1 | Open Diff");
 }
 
+/// The light read and the list of projects are asked for apart from each
+/// other: where they do not say the same of a folder the list is read anew,
+/// once for each time that comes about.
+#[test]
+fn the_list_is_read_anew_once_for_a_folder_that_goes_or_comes_back() {
+    let (ones, light) = many(&[("web", 1), ("server", 1)]);
+    let mut panel = panel_of("row", ones, light, &[("branch", "\"main\"")]);
+    let hears = |panel: &mut Shipping, gone: bool| {
+        let mut light = many(&[("web", 1), ("server", 1)]).1;
+        if gone {
+            light.briefs[1].1 = Brief { problem: GONE.into(), ..Brief::default() };
+        }
+        panel.several[0].hear(Ok(light));
+        panel.list_behind()
+    };
+    let lists = |panel: &mut Shipping, missing: bool| {
+        let mut ones = many(&[("web", 1), ("server", 1)]).0;
+        ones[1].missing = missing;
+        panel.several[0].follow(ones)
+    };
+    assert!(!hears(&mut panel, false));
+    assert_eq!([hears(&mut panel, true), hears(&mut panel, true)], [true, false]);
+    // What is read of a folder without Git takes nothing back.
+    panel.several[0].learn(&format!("{:032x}", 1), 7, &State::blank(false));
+    assert!(!hears(&mut panel, true) && lists(&mut panel, true) && !hears(&mut panel, true));
+    // It is back before the list was asked again, and that says it is gone.
+    assert!(hears(&mut panel, false) && !hears(&mut panel, false));
+    assert!(lists(&mut panel, false) && !hears(&mut panel, false));
+    assert!(lists(&mut panel, true) && hears(&mut panel, false));
+}
+
 /// Whose own programs wait for a yes, and whose have it, is said by name:
 /// what would run is shown before anybody can say yes to it.
 #[test]
