@@ -254,6 +254,20 @@ import XCTest
         #expect(told.stands == [1])
     }
 
+    @Test func whatToDoSomethingAboutIsSaidOnceTheUndoHadItsTime() async throws {
+        let full = "There is no room to keep its screen. It stays awake."
+        let some = #"{"slept":[{"id":1,"freed":0}],"asks":[],"stays":[{"id":2,"why":"\#(full)"}]}"#
+        let (computer, fleet) = try await computer(["sleep": { _ in some }])
+        defer { computer.stop() }
+        let told = Told()
+        computer.host.sleeping.put([1, 2], alone: false, in: fleet, say: told.voice)
+        try await computer.until { told.undo != nil }
+        try await Task.sleep(for: NoticeLine.undone - .seconds(1))
+        #expect(told.said.count == 1)
+        try await computer.until { told.said.count == 2 }
+        #expect(told.said.last == ChatWords.local(full))
+    }
+
     @Test func thatOneSleepsIsNoLongerSaidOnceItWakes() async throws {
         let (computer, fleet) = try await computer(["sleep": { _ in Self.one }])
         defer { computer.stop() }

@@ -329,9 +329,10 @@ struct LosingQuestion: ViewModifier {
                     host: host, terminal: first, name: names[first] ?? "", lost: lost + more, say: say)
                 return
             }
-            tell(SleepNews(told, alone: alone, names: names), say)
+            let news = SleepNews(told, alone: alone, names: names)
+            tell(news, say)
             if let why = SleepNews.after(told, alone: alone) {
-                try? await Task.sleep(for: NoticeLine.shown)
+                try? await Task.sleep(for: news.undo.isEmpty ? NoticeLine.shown : NoticeLine.undone)
                 _ = say(why, false, nil)
             }
         }

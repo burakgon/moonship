@@ -60,8 +60,9 @@ struct ProjectEditor: View {
         .onChange(of: draft.comparing == nil) { theirs = false }
         .onChange(of: draft.notice) { _, notice in if notice != nil { copied = nil } }
         .task(id: draft.notice) {
-            guard draft.notice != nil else { return }
-            try? await Task.sleep(for: NoticeLine.shown)
+            guard let notice = draft.notice else { return }
+            let undo = notice == .loaded || notice == .discarded
+            try? await Task.sleep(for: undo ? NoticeLine.undone : NoticeLine.shown)
             if !Task.isCancelled { draft.notice = nil }
         }
         .task(id: copied) {
