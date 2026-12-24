@@ -113,8 +113,11 @@ internal class PasteConfirmationTest : ProjectClient() {
         loginDirect()
         val other = terminal("", "Other")
         val current = terminal("", "Build")
-        submit("printf '\\033[?2004lMode %s\\n' off")
-        waitFor("ordinary shell") { !session.screen!!.bracketedPaste && "Mode off" in session.screen!!.text }
+        // One program reads it all. A shell changes the line's mode with every line it runs, and what waits in a Mac's terminal meanwhile can
+        // come out of it garbled, whoever wrote it.
+        submit("stty raw -echo; printf '\\033[?2004lMode %s\\r\\n' off; " +
+            "x=\$(head -c ${long.length} | tr '\\r' '\\n' | uniq -c | tr -d ' \\n'); stty sane; printf 'GOT:%s\\n' \"\$x\"")
+        waitFor("a program that reads") { !session.screen!!.bracketedPaste && "Mode off" in session.screen!!.text }
         paste(long)
         ui.onNodeWithTag("confirm-action").assertIsDisplayed()
         ui.onNodeWithText(context.getString(R.string.paste_anyway)).assertIsDisplayed()
@@ -136,10 +139,13 @@ internal class PasteConfirmationTest : ProjectClient() {
         ui.onNodeWithTag("confirm-action").assertDoesNotExist()
         ui.runOnUiThread { assertFalse("noop" in session.screen!!.text) }
         capture("paste-reconnected")
-        // What was approved goes in whole, and each of its lines runs.
+        // What was approved goes in whole and in its order, up to the last line.
         paste(long)
         ui.pressOnceSettled("confirm-action")
-        waitFor("all of it ran up to the last line") { session.screen!!.text.trimEnd().endsWith("RAN-%s\\n' last") }
+        waitFor("all of the paste") {
+            val unwrapped = session.screen!!.text.lineSequence().joinToString("") { it.trimEnd() }
+            "GOT:2000echonoop1printf'RAN-%s\\n'last" in unwrapped
+        }
     }
 
     @Test fun linesFromTheKeyboardWaitInTheFieldWithoutARapidEnterSendingThem() {
