@@ -59,7 +59,9 @@ while (my $line = <STDIN>) {
     next if !defined $said->{id};
     exit 1 if $method eq 'config/batchWrite' && -e "$ENV{HOME}/codex-ends";
     if ($method eq 'config/read') {
-        $result = { config => {}, origins => {}, layers => [{ name => { type => 'user', file => $file }, version => version(), config => {} }, { name => { type => 'system', file => '/etc/codex/config.toml' }, version => 'sha256:0', config => {} }] };
+        # As where a profile has a file of its own beside the usual one.
+        (my $profile = $file) =~ s/config\.toml$/work.config.toml/;
+        $result = { config => {}, origins => {}, layers => [{ name => { type => 'user', file => $profile, profile => 'work' }, version => 'sha256:1', config => {} }, { name => { type => 'user', file => $file }, version => version(), config => {} }, { name => { type => 'system', file => '/etc/codex/config.toml' }, version => 'sha256:0', config => {} }] };
     } elsif ($method eq 'config/batchWrite') {
         if ($params->{filePath} ne $file) { $error = 'Only writes to the user config are allowed' }
         elsif ($params->{expectedVersion} ne version()) { $error = 'Configuration was modified since last read. Fetch latest version and retry.' }

@@ -524,8 +524,10 @@ impl Place {
         let read = reads(2, &mut codex).map_err(silent)?.map_err(|_| "Codex itself cannot read it")?;
         let mut change = J::obj().with("edits", edits(plan)).with("filePath", file.to_string_lossy().into_owned());
         // It is written only while it is as it was read; the text is looked
-        // at after that, so that it is of no earlier state.
-        if let Some(version) = read.arr("layers").iter().find(|layer| layer.get("name").is_some_and(|name| name.str("type") == Some("user"))).and_then(|layer| layer.str("version")) {
+        // at after that, so that it is of no earlier state. A profile that
+        // Codex starts with has a file of its own above this one.
+        let ours = |layer: &&J| layer.get("name").is_some_and(|name| name.str("type") == Some("user") && name.str("file").is_none_or(|of| crate::agents::same(Path::new(of), &file)));
+        if let Some(version) = read.arr("layers").iter().find(ours).and_then(|layer| layer.str("version")) {
             change.set("expectedVersion", version);
         }
         if self.text().as_deref() != before {
