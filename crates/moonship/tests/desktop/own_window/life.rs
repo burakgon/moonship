@@ -519,21 +519,25 @@ fn own_windows_have_in_front_what_they_had_after_the_computer_was_restarted() {
     host.ok(&["close", &gone]);
     let mut app = main_window(&host, &logs);
     let [orbit, comet] = ["Orbit", "Comet"].map(|folder| open(&mut app, &project(&host, folder)));
-    // The tab in front of each, and which of its Panes has the keys.
+    // The tab in front of each, and which of its Panes has the keys, by the
+    // tab's name: they come back in any order.
     let fronts = |app: &mut App| -> Vec<(String, Option<usize>)> {
         let front = |app: &mut App| {
             let (tab, scene) = (front(app), app.scene());
             let ids = |what: &str| scene.lines().filter_map(|line| line.strip_prefix(what)?.split(' ').next()).collect::<Vec<_>>();
             (tab, ids("pane ").iter().position(|id| ids("pane-keys ").contains(id)))
         };
-        numbers(app).into_iter().map(|window| within(app, window, front)).collect()
+        let mut all: Vec<_> = numbers(app).into_iter().map(|window| within(app, window, front)).collect();
+        all.sort();
+        all
     };
     for (window, terminal) in [(orbit, &right), (comet, &two)] {
         host.ok(&["focus", terminal]);
         within(&mut app, window, |app| see(app, &format!("\npane-keys {terminal} ")));
     }
     let had = fronts(&mut app);
-    assert_eq!((had[0].0.as_str(), had[1].1, had[2].0.as_str()), ("Logs", Some(1), "Two"), "{had:?}");
+    let told: Vec<_> = had.iter().map(|(tab, pane)| (tab.as_str(), *pane)).collect();
+    assert_eq!(told, [("Left · Right", Some(1)), ("Logs", Some(0)), ("Two", Some(0))]);
     // After a quit, and with the window as all else goes down.
     for quit in [true, false] {
         let numbered = keeper(&host).unwrap();
