@@ -145,8 +145,8 @@ class TerminalView @JvmOverloads constructor(
                 value.history == field?.history && pages.reading) pages.currentTop else null
             // Where it is read on at in the new one, what was found there stands in the same row.
             val found = if (restore != null) match else null
-            val handoff = awaitingScreen && inputEnabled && !previewOnly && value != null
-            discardState(keepInput = handoff)
+            val goesOn = (awaitingScreen || resizing) && inputEnabled && !previewOnly && value != null
+            discardState(keepInput = goesOn)
             // The same rows in another height: they stay where they stand until they have come to rest.
             if (value != null && value.columns == field?.columns && isOwn(value)) stand.answered(value.rows, painter.cellHeight)
             else stand.forget()
@@ -156,11 +156,22 @@ class TerminalView @JvmOverloads constructor(
             if (restore != null && !previewOnly) pages.seek(restore)
             match = found
             historyChanged()
-            if (!handoff) restartEditor()
+            if (!goesOn) restartEditor()
             if (value == null) lastSize = null
             tellOfTaps()
             access.contentChanged()
         }
+
+    private var resizing = false
+
+    /**
+     * The [screen] of the same program once it has another size: the host sends a whole one for each. What is being typed goes on into it. Were
+     * the keyboard connected anew, the letter that it hands over in that moment would be lost, and the word that it has not handed over yet.
+     */
+    fun resized(value: TerminalScreen) {
+        resizing = screen != null
+        try { screen = value } finally { resizing = false }
+    }
 
     var inputEnabled = false
         set(value) {

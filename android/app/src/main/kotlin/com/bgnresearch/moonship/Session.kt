@@ -514,6 +514,8 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     private fun publish(next: TerminalScreen) {
         val previous = screen
+        // A second one from the same reader is that of another size, and what is typed goes on.
+        val goesOn = ready
         attempts.ready(SystemClock.elapsedRealtime())
         if (recovering) host.restoredView(interruptedAt?.let { SystemClock.elapsedRealtime() - it })
         interruptedAt = null
@@ -524,7 +526,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         error = null
         val target = view
         if (target != null && target.screen === previous) {
-            target.screen = next
+            if (goesOn) target.resized(next) else target.screen = next
             if (acceptsInput) target.awaitingScreen = false else cancelInput()
         }
         previous?.close()

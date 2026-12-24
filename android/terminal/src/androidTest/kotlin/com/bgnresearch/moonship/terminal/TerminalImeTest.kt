@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship.terminal
 
 import android.os.Build
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -245,6 +246,40 @@ class TerminalImeTest {
                 assertFalse(view.sendKey(TerminalKey.DOWN))
                 assertEquals(listOf("başla"), host.writes)
                 assertFalse(ime.finishComposingText())
+            }
+        }
+    }
+
+    @Test fun whatIsTypedGoesOnAsTheProgramGetsAnotherSize() = onMain {
+        TerminalScreen(32, 12).use { tall ->
+            TerminalScreen(32, 6).use { low ->
+                val events = Events()
+                val view = terminalView(tall, events)
+                val ime = checkNotNull(view.onCreateInputConnection(EditorInfo()))
+                val time = SystemClock.uptimeMillis()
+                fun left(action: Int, repeat: Int = 0) = KeyEvent(time, time + repeat, action, KeyEvent.KEYCODE_DPAD_LEFT, repeat)
+                assertTrue(view.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, left(KeyEvent.ACTION_DOWN)))
+                assertTrue(ime.setComposingText("yaz", 1))
+                view.resized(low)
+                assertSame(low, view.screen)
+                assertTrue(view.hasComposingText)
+                assertTrue(ime.commitText("yazı", 1))
+                // A key that is held goes on, too.
+                assertTrue(view.onKeyDown(KeyEvent.KEYCODE_DPAD_LEFT, left(KeyEvent.ACTION_DOWN, 1)))
+                assertEquals(listOf("\u001b[D", "yazı", "\u001b[D"), events.writes)
+                // Of several words it still writes at the one that it had marked.
+                assertTrue(ime.setComposingText("bir iki üç", 1))
+                assertTrue(ime.setComposingRegion(5, 8))
+                view.resized(tall)
+                assertTrue(ime.setComposingText("dört", 1))
+                assertTrue(ime.finishComposingText())
+                assertEquals("bir dört üç", events.writes.last())
+                // Another program's screen still ends it.
+                assertTrue(ime.setComposingText("b", 1))
+                view.screen = low
+                assertFalse(view.hasComposingText)
+                assertFalse(ime.commitText("b", 1))
+                assertEquals(4, events.writes.size)
             }
         }
     }

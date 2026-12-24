@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship
 
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -150,6 +152,41 @@ internal class TerminalFindTest : ShellTour() {
         keys()
         gone("terminal-find-field")
         assertEquals("x", heard(owner))
+    }
+
+    @Test fun everyLetterArrivesWhileTheKeyboardComesAndGoes() {
+        val owner = ears()
+        var typed = ""
+        for (up in listOf(true, false, true, false, true, false)) {
+            main {
+                owner.keyboard = up
+                checkNotNull(owner.view).let { if (up) it.requestKeyboard() else it.hideKeyboard() }
+            }
+            // Quickly, until the program has its new size.
+            val until = SystemClock.uptimeMillis() + 900
+            while (SystemClock.uptimeMillis() < until) {
+                val letter = 'a' + typed.length % 26
+                instrumentation.sendStringSync("$letter")
+                typed += letter
+                Thread.sleep(12)
+            }
+        }
+        hears(owner, typed)
+    }
+
+    @Test fun aWordThatIsNotHandedOverYetStaysWhileTheKeyboardComes() {
+        val owner = ears()
+        val rows = ui.runOnUiThread { owner.screen!!.rows }
+        val editor = ui.runOnUiThread { checkNotNull(owner.view?.onCreateInputConnection(EditorInfo())) }
+        main {
+            assertTrue(editor.setComposingText("merhaba dun", 1))
+            assertTrue(editor.setComposingRegion(9, 12))
+            owner.keyboard = true
+            owner.view!!.requestKeyboard()
+        }
+        waitFor("the size that the keyboard leaves") { owner.ready && owner.screen!!.rows < rows }
+        main { assertTrue(editor.commitText("dunya", 1)) }
+        hears(owner, "merhabadunya")
     }
 
     @Test fun theTerminalKeepsItsSizeAndItsKeyboard() {
