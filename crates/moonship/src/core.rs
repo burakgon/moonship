@@ -383,7 +383,11 @@ impl Core {
             terminals.insert(held.id, rebuild(held));
         }
         keeper.set_nonblocking(true)?;
-        std::fs::write(runtime.pid_file(), std::process::id().to_string())?;
+        // On a full disk the Terminals still have their Core: only what looks
+        // for its number does not find it.
+        if let Err(e) = std::fs::write(runtime.pid_file(), std::process::id().to_string()) {
+            eprintln!("moonship: cannot write core.pid: {e}");
+        }
         let mut core = Core::new(runtime, listener, Peer::new(keeper), next_id)?;
         core.terminals = terminals;
         // An older Keeper keeps no layout: this Core keeps it to itself.
@@ -959,12 +963,13 @@ impl Core {
         }
         let saved = self.restore_path.as_deref().and_then(restore::read);
         let bytes = restore::encode(self.owner, &self.restorable());
-        if let Some(path) = &self.restore_path
-            && let Err(e) = restore::write(path, &bytes)
-        {
-            return Reply::Failed { reason: format!("the Terminals to restore cannot be taken: {e}") };
-        }
-        self.kept = Some(bytes);
+        // Taken first, so that none comes back twice. A disk that is full
+        // keeps nobody from their tabs: they are kept once it has room.
+        self.kept = Some(match self.restore_path.as_deref().map(|path| restore::write(path, &bytes)) {
+            Some(Err(e)) if crate::sys::is_full(&e) => Vec::new(),
+            Some(Err(e)) => return Reply::Failed { reason: format!("the Terminals to restore cannot be taken: {e}") },
+            _ => bytes,
+        });
         let Some((_, saved)) = saved else { return Reply::Restored { ids: Vec::new() } };
         let profiles = crate::profiles::read();
         let (mut opened, mut ids) = (BTreeMap::new(), Vec::new());

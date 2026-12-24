@@ -411,6 +411,12 @@ pub fn free_bytes(path: &Path) -> io::Result<u64> {
     Ok(size.saturating_mul(free))
 }
 
+/// Whether something was not written because the disk, or this user's part of
+/// it, is full.
+pub fn is_full(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
+}
+
 /// Whether something on this computer has TCP port `port`, at any address
 /// and of any account. The port is only bound here and let go again, never
 /// listened on: nothing can connect to it meanwhile, and no firewall asks

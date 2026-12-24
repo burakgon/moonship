@@ -266,7 +266,14 @@ impl Keeper {
             hung_up: Vec::new(),
             buffer: vec![0; OUTPUT_BUFFER].into_boxed_slice(),
         };
-        keeper.publish_identity()?;
+        // A full disk takes not even that. It is written once there is room
+        // (`serve`), and a window says what it waits for.
+        if let Err(e) = keeper.publish_identity() {
+            if !sys::is_full(&e) {
+                return Err(e);
+            }
+            eprintln!("moonship keeper: cannot publish keeper.pid: {e}");
+        }
         keeper.start_core();
         Ok(Some(keeper))
     }

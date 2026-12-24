@@ -22,6 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Less room than this on a disk takes no new file.
+const FULL: u64 = 64 << 10;
+
 #[derive(Clone, Default)]
 pub struct Connection(Arc<Inner>);
 
@@ -162,6 +165,10 @@ impl Connection {
             return None;
         }
         let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+        // One that began on a full disk could not write down which it is.
+        if crate::sys::free_bytes(&crate::runtime::Runtime::locate().dir).is_ok_and(|free| free < FULL) {
+            return Some(format!("The disk of {here} is full. Make room on it, and Moonship goes on by itself."));
+        }
         let mut text = format!("Moonship lost touch with its background program on {here}. Reconnecting…");
         if since.elapsed() > Duration::from_secs(10) {
             text.push_str(" If this stays, quit Moonship and open it again: your Terminals keep running.");

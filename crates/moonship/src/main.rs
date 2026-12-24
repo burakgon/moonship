@@ -2,6 +2,16 @@
 //! Keeper and the Core that keep them.
 #![deny(unsafe_code)]
 
+/// As the standard one, which panics where its line cannot be written: the
+/// log is on the disk, and a full one must end neither the Keeper, and every
+/// program with it, nor the Core.
+macro_rules! eprintln {
+    ($($said:tt)*) => {{
+        use std::io::Write as _;
+        let _ = std::writeln!(std::io::stderr(), $($said)*);
+    }};
+}
+
 mod again;
 mod agents;
 mod antigravity;
