@@ -758,7 +758,9 @@ impl Core {
         };
         let mut gone = false;
         if t.typed.front != front {
-            gone = t.typed.back;
+            // A chat gives the terminal to a form of its own, and lives. Where
+            // its shell has it again, what came back is over.
+            gone = t.typed.back && (shell.is_some() || sys::group_of(t.typed.front) != Some(t.pid));
             t.typed = Typed { front, back: matches!(shell, Some(Shell::Runs(_))), ..Typed::default() };
         }
         if front > 0 && t.typed.agent.is_none() && t.typed.looks < 10 {

@@ -538,3 +538,31 @@ fn an_agent_at_work_or_asking_in_a_terminal_is_never_cut_off_to_go_on_as_a_chat(
     assert_ne!(new, id);
     assert!(!ms.ok(&["layout"]).contains(&format!("tab {id}\n")));
 }
+
+/// The chat's own Terminal form runs in front of its program, which lives:
+/// after a restart of the computer it was taken for gone, and the row lost
+/// what the chat had told.
+#[test]
+fn a_chat_that_came_back_after_a_restart_keeps_its_status_in_its_terminal_form() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "before the restart");
+    quiet(&mut client);
+    let in_the_terminal = |id: &str, client: &mut Client| {
+        ms.ok(&["chat", "form", id, "terminal"]);
+        client.until(|l| l.contains(r#""form":"terminal""#));
+        ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+        // The Core looks at what is in front each second.
+        std::thread::sleep(Duration::from_millis(2500));
+        let line = crate::facts_line(&ms, id);
+        let told = line.split('\t').nth(4).unwrap().to_owned();
+        ms.ok(&["chat", "form", id, "chat"]);
+        client.until(|l| l.contains(r#""form":null"#) || l.contains(r#""form":"chat""#));
+        told
+    };
+    assert_eq!(in_the_terminal(&id, &mut client), "done");
+    drop(client);
+    ms.reboot();
+    let back = ms.ok(&["restore"]).lines().next().unwrap().to_owned();
+    let (mut client, _) = Client::hello(&ms, &back, r#"{"hello":1,"app":"test","last":40}"#);
+    assert_eq!(in_the_terminal(&back, &mut client), "done", "after the restart");
+}
