@@ -444,6 +444,48 @@ internal class WhatRanTest {
         assertTrue("${at(40)} in ${page()}", sees(40))
     }
 
+    /** Of one that was begun early in a long turn the phone may hold nothing. What it has printed so far is seen, then what more it prints, and all of it once it has
+     * ended, without a touch. */
+    @Test fun oneThatGoesOnIsSeenWhereThePhoneHoldsNothingOfIt() {
+        fun goes(until: Int) = run("s1", "make check", lines(1..until)).put("state", "doing")
+        open(turn("t", 1, GOING), answer("x", "t", 20))
+        main { wholes["s1"] = goes(10) }
+        tap("ran-row-run-s1 make check")
+        ui.waitUntil("it has come", 5_000) { at(10) != null }
+        assertTrue("${at(10)} in ${page()}", sees(10))
+        assertFalse("nothing more is waited for", there("ran-reads") || there("ran-again"))
+        main { tells(goes(20)) }
+        assertTrue("${at(20)} in ${page()}", sees(20))
+        // The phone is told the end of what it printed, and asks for the rest.
+        main {
+            wholes["s1"] = run("s1", "make check", lines(1..400))
+            tells(turn("t", 1, CHECKED), run("s1", "make check", lines(301..400)).put("cut", lines(1..300).length + 1))
+        }
+        ui.waitUntil("all of it has come", 5_000) { main { room.ran.whole } != null }
+        ui.waitForIdle()
+        ui.onNodeWithTag("ran-title").assertTextEquals("make check", "42 passed · 20\u00A0s")
+        assertTrue("${at(400)} in ${page()}", sees(400))
+        assertEquals(2, main { heard("item") }.size)
+        ui.onNodeWithTag("ran-output").performScrollToIndex(0)
+        assertTrue(sees(1))
+        assertFalse(there("ran-reads") || there("ran-again") || there("ran-cut"))
+    }
+
+    /** One that goes on and has printed nothing yet is not waited for, and that it printed nothing is said once it has ended. */
+    @Test fun oneThatHasPrintedNothingYetSaysSoOnceItHasEnded() {
+        open(turn("t", 1, GOING), answer("x", "t", 20))
+        main { wholes["s1"] = run("s1", "make check").put("state", "doing") }
+        tap("ran-row-run-s1 make check")
+        ui.waitUntil("it has come", 5_000) { main { room.items.any { it.id == "s1" } } }
+        ui.waitForIdle()
+        ui.onNodeWithTag("ran-title").assertTextEquals("make check", "running")
+        assertFalse(there("ran-reads") || there("ran-again") || there("ran-nothing"))
+        main { tells(turn("t", 1, CHECKED), run("s1", "make check")) }
+        seen("ran-nothing")
+        assertFalse(there("ran-reads") || there("ran-again"))
+        assertEquals(1, main { heard("item") }.size)
+    }
+
     // How it looks
 
     /** The button in each of its ways, the rows, and an output, in many looks: no word is cut but of a long command, which is whole once it is opened, and nothing falls
