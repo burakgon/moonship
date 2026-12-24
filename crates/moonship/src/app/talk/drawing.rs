@@ -17,18 +17,19 @@ use crate::app::{
     renderer::{self, Align, Mark},
     sidebar::Rect,
     theme::{Rgb, Theme},
+    windows::Each,
 };
 use crate::chat::js::J;
 use desktop::window::Waker;
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// The longest texts that are drawn, in bytes.
@@ -39,7 +40,7 @@ const LONGEST_FORMULA: usize = 8 << 10;
 const PATIENCE: Duration = Duration::from_secs(2);
 const HEAVIEST: u64 = 9 << 20;
 const REST: Duration = Duration::from_secs(60);
-/// How often the window is woken while more is on its way.
+/// How often the windows are woken while more is on its way.
 const OFTEN: Duration = Duration::from_millis(40);
 /// How much is kept of what was painted, past what is in sight; while there
 /// is as much, none is painted before it is seen. And past how much that
@@ -178,7 +179,7 @@ struct Painted {
     seen: Instant,
 }
 
-/// A diagram or a formula, wherever it stands in this window's chats.
+/// A diagram or a formula, wherever it stands in the windows' chats.
 #[derive(Debug)]
 pub struct One {
     id: u64,
@@ -239,6 +240,8 @@ impl One {
     /// Has it drawn, where it is not yet or was in other colors: for words
     /// so large, with so much room, both in points.
     fn ask(&self, waker: &Waker, t: &Theme, points: f64, room: f64, scale: f64) {
+        // Also where another window has asked for it already.
+        wakes(waker);
         let colors = Colors::of(t, self.quiet);
         let wanted = match &*self.state.borrow() {
             State::New => true,
@@ -250,7 +253,7 @@ impl One {
         }
         self.asked.set(Some(colors));
         desk(|desk| {
-            desk.start(waker);
+            desk.start();
             let key = desk.key();
             desk.tell(Job::Ask { id: self.id, what: self.what, text: self.text.clone(), colors, points, room, scale, key });
         });
@@ -384,10 +387,11 @@ enum News {
     File { id: u64, bytes: Option<Arc<Vec<u8>>> },
 }
 
-/// Every diagram and formula of this window's chats, and the thread that
-/// has them drawn.
+/// Every diagram and formula of the windows' chats, and the thread that has
+/// them drawn.
 #[derive(Default)]
 struct Desk {
+    wakers: Wakers,
     ids: HashMap<(What, bool, String), u64>,
     ones: HashMap<u64, Rc<One>>,
     last: u64,
@@ -401,6 +405,23 @@ struct Desk {
     files: Vec<(u64, Arc<Vec<u8>>)>,
     /// The bytes of all that is painted.
     held: Arc<AtomicUsize>,
+}
+
+/// The windows that are told as anything is drawn, until they go.
+type Wakers = Arc<Mutex<Vec<Weak<Waker>>>>;
+
+/// This window's waker, once there is a drawing in its chats.
+static WAKER: Each<OnceCell<Arc<Waker>>> = Each::new();
+
+/// Has this window told as anything is drawn.
+fn wakes(waker: &Waker) {
+    WAKER.with(|own| {
+        own.get_or_init(|| {
+            let waker = Arc::new(waker.clone());
+            desk(|desk| desk.wakers.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&waker)));
+            waker
+        });
+    });
 }
 
 thread_local! {
@@ -437,13 +458,13 @@ impl Desk {
     }
 
     /// Starts the thread, for the first that is to be drawn.
-    fn start(&mut self, waker: &Waker) {
+    fn start(&mut self) {
         if self.jobs.is_some() {
             return;
         }
         let ((jobs, asked), (tell, news)) = (mpsc::channel(), mpsc::channel());
-        let (waker, held) = (waker.clone(), self.held.clone());
-        if std::thread::Builder::new().name("moonship-draw".into()).spawn(move || work(&asked, &tell, &waker, &held)).is_ok() {
+        let (wakers, held) = (self.wakers.clone(), self.held.clone());
+        if std::thread::Builder::new().name("moonship-draw".into()).spawn(move || work(&asked, &tell, &wakers, &held)).is_ok() {
             (self.jobs, self.news) = (Some(jobs), Some(news));
         }
     }
@@ -1085,8 +1106,8 @@ fn made(said: &J, (points, room, scale): (f64, f64, f64), key: u64, held: &Arc<A
     Ok((Arc::new(list), width, pixels))
 }
 
-/// The thread's work, until the window goes.
-fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, waker: &Waker, held: &Arc<AtomicUsize>) {
+/// The thread's work, until the App goes.
+fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, wakers: &Wakers, held: &Arc<AtomicUsize>) {
     let (mut helper, mut letters) = (None, Letters::default());
     let (mut next, mut woke) = (None, Instant::now());
     loop {
@@ -1116,7 +1137,7 @@ fn work(jobs: &mpsc::Receiver<Job>, news: &mpsc::Sender<News>, waker: &Waker, he
         }
         next = jobs.try_recv().ok();
         if next.is_none() || woke.elapsed() >= OFTEN {
-            waker.wake();
+            wakers.lock().unwrap_or_else(PoisonError::into_inner).retain(|waker| waker.upgrade().inspect(|waker| waker.wake()).is_some());
             woke = Instant::now();
         }
     }
@@ -1162,6 +1183,7 @@ fn file(list: &List, ground: Rgb) -> Option<Vec<u8>> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::app::{theme::DARK, windows::{Own, enter}};
 
     /// What the helper said of a text, as if it had been asked: how large it
     /// drew it, or why not.
@@ -1258,6 +1280,23 @@ pub(super) mod tests {
         let new = |used: &&Used| matches!(&*used.one.state.borrow(), State::New);
         assert_eq!(again.drawings.ones.iter().filter(new).map(|used| used.one.text.as_str()).collect::<Vec<_>>(), ["gantt", "y"]);
         assert!(!beside(&again).contains(&"Try Again".to_owned()) && !left.drawings.stands(&HashSet::new()));
+    }
+
+    /// A drawing is one for all windows: each that has one in its chats is
+    /// told as it comes, whichever had it drawn, for as long as it is open.
+    #[test]
+    fn every_window_with_a_drawing_is_woken_for_it() {
+        said(What::Line, "y", Err(Why::Formula));
+        let laid = laid("and $y$", false, 600., &[]);
+        let told = || desk(|desk| desk.wakers.lock().unwrap().iter().filter(|waker| waker.upgrade().is_some()).count());
+        let (one, other) = (Own::default(), Own::default());
+        for (window, count) in [(&one, 1), (&other, 2), (&one, 2)] {
+            let _here = enter(window);
+            laid.drawings.ask(&Waker::default(), &DARK, 2.);
+            assert_eq!(told(), count);
+        }
+        drop(one);
+        assert_eq!(told(), 1);
     }
 
     #[test]
