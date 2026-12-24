@@ -695,7 +695,8 @@ asks nobody for it: `chat/ran.rs`. A client works nothing out: it says the words
                 "Tests passed before the last change" where it `was` passed, with no tests "Build passed before …"
     running     tests go on in the background: "Tests still running"
     then        they passed, and a command that writes files ran after them, with nothing here to tell whether it changed one:
-                "Tests passed, then cargo fmt ran". So it says of one in their own line, all of which ends at once
+                "Tests passed, then cargo fmt ran". So it says, where a file changed since their line began, of any after them
+                in that line that may have written it, as all of a line ends at once
     none        no test met the filter: "0 tests ran", never "passed"
     unfinished  stopped, killed, or past a time limit: "Tests did not finish"
     unknown     "Tests ran, result not known"
