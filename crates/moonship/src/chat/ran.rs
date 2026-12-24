@@ -420,6 +420,8 @@ fn judge(part: &Part, text: &str) -> Option<(How, Said, Option<i64>, Option<Why>
             let said = ends::said(part, text, true);
             match (said.how, part.check) {
                 (Some(Own::Empty), _) => (How::Empty, nothing, Some(0), None),
+                // It calls that well, too.
+                (Some(Own::Unseen), _) => (How::Unknown, nothing, None, None),
                 // What runs it may call it well all the same.
                 (Some(Own::Failed), Some((_, Tool::Any))) => (How::Failed, said, None, None),
                 (Some(Own::Passed), _) => (How::Passed, said, Some(0), None),
@@ -453,7 +455,7 @@ fn judge(part: &Part, text: &str) -> Option<(How, Said, Option<i64>, Option<Why>
                 Some(Own::Passed) => (How::Passed, said, None, None),
                 Some(Own::Failed) => (How::Failed, said, None, None),
                 Some(Own::Empty) => (How::Empty, nothing, None, None),
-                None => (How::Unknown, nothing, None, Some(why.clone())),
+                Some(Own::Unseen) | None => (How::Unknown, nothing, None, Some(why.clone())),
             }
         }
     })

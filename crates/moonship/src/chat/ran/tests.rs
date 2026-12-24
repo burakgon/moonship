@@ -255,10 +255,23 @@ fn whose_the_exit_status_of_a_line_is() {
         ("cargo test | tail", End::Cut, vec![End::Cut]),
         ("./gradlew assembleDebug testDebugUnitTest", End::With(1), vec![joined(), joined()]),
         ("[ -f x ] && cargo test", End::With(1), vec![joined()]),
+        // The shell may have left before it came to them.
+        ("[ -d web ] || exit 0; npm test", End::With(0), vec![joined()]),
+        ("[ -d web ] && exit 0; npm test", End::With(0), vec![joined()]),
+        ("[ -d web ] || exit 0; cd web && npm test", End::With(0), vec![joined()]),
+        ("[ -d web ] || exit; npm test", End::With(0), vec![joined()]),
+        ("command -v npm || return 0\nnpm test", End::With(0), vec![joined()]),
+        ("cargo build || exit 1; cargo test", End::With(1), vec![joined(), joined()]),
+        // Not with this status, not where that is a shell of its own, and
+        // where a `cd` failed that says so itself.
+        ("[ -d web ] || exit 0; npm test", End::With(1), vec![End::With(1)]),
+        ("[ -d web ] || exit 1; npm test", End::With(0), vec![End::With(0)]),
+        ("cargo build || exit 1; cargo test", End::With(101), vec![joined(), End::With(101)]),
+        ("([ -d web ] || exit 0); npm test", End::With(0), vec![End::With(0)]),
+        ("cd web || exit 1; npm test", End::With(1), vec![End::With(1)]),
     ];
-    for (line, end, says) in table {
-        assert_eq!(ended(line, end.clone()), says, "{line} with {end:?}");
-    }
+    let wrong: Vec<String> = table.iter().filter(|(line, end, says)| ended(line, end.clone()) != *says).map(|(line, end, says)| format!("{line:?} with {end:?}: {:?}, not {says:?}", ended(line, end.clone()))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -364,10 +377,18 @@ fn the_last_lines_of_each_tool_say_how_its_run_ended_and_how_many() {
         ("make test", "make: 'test' is up to date.\n", just(Empty)),
         ("make test", "make: Nothing to be done for 'test'.\n", just(Empty)),
         ("make test", "make[1]: Nothing to be done for 'all'.\n42 passed in 0.12s\n", count(Passed, 42, 0, 0)),
+        // Of those whose exit status says how it ended, that there was none.
+        ("rspec -e Nope", "Run options: include {:full_description=>/Nope/}\n\nAll examples were filtered out\n\nFinished in 0.0003 seconds\n0 examples, 0 failures\n", just(Empty)),
+        ("rspec", "Finished in 0.3 seconds\n42 examples, 0 failures\n", Said::default()),
+        ("ctest --test-dir build", "Test project /home/ada/orbit/build\nNo tests were found!!!\n", just(Empty)),
+        ("dotnet test --filter Nope", "No test matches the given testcase filter `Nope` in /home/ada/orbit/a.dll\n", just(Empty)),
+        ("dotnet test --filter Retry", "No test matches the given testcase filter `Retry` in /home/ada/orbit/a.dll\nPassed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12, Duration: 1 s - b.dll (net8.0)\n", Said::default()),
+        ("node --test", "\u{2139} tests 0\n\u{2139} suites 0\n\u{2139} pass 0\n\u{2139} fail 0\n", just(Empty)),
+        ("node --test", "TAP version 13\n1..0\n# tests 0\n# suites 0\n# pass 0\n# fail 0\n", just(Empty)),
+        ("vendor/bin/phpunit --filter Nope", "PHPUnit 11.0.0\n\nNo tests executed!\n", just(Empty)),
     ];
-    for (line, text, told) in table {
-        assert_eq!(says(line, text), told, "{line}: {text}");
-    }
+    let wrong: Vec<String> = table.iter().filter(|(line, text, told)| says(line, text) != *told).map(|(line, text, told)| format!("{line}: {text}\n  {:?}, not {told:?}", says(line, text))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
@@ -394,7 +415,7 @@ fn a_number_is_told_only_where_all_of_the_output_is_in_sight() {
 
 #[test]
 fn a_line_that_says_all_went_well_is_taken_only_where_nothing_out_of_sight_could_say_otherwise() {
-    use Own::{Failed, Passed};
+    use Own::{Failed, Passed, Unseen};
     let ok = "test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.3s\n";
     // The end of it is there: cargo tells of what failed after that.
     assert_eq!(says("cargo test 2>&1 | tail -3", ok), just(Passed));
@@ -402,8 +423,8 @@ fn a_line_that_says_all_went_well_is_taken_only_where_nothing_out_of_sight_could
     let none = ok.replace("42 passed", "0 passed");
     assert_eq!(says("cargo test 2>&1 | tail -3", &none), just(Passed));
     assert_eq!(says("cargo test -p engine 2>&1 | tail -3", &none), just(Passed));
-    assert_eq!(says("cargo test retry 2>&1 | tail -3", &none), Said::default());
-    assert_eq!(says("cargo test 2>&1 | tail -3", &none.replace("0 filtered", "42 filtered")), Said::default());
+    assert_eq!(says("cargo test retry 2>&1 | tail -3", &none), just(Unseen));
+    assert_eq!(says("cargo test 2>&1 | tail -3", &none.replace("0 filtered", "42 filtered")), just(Unseen));
     // Picked from the middle, one that fell over is not among them.
     assert_eq!(says("cargo test 2>&1 | grep 'test result'", ok), Said::default());
     assert_eq!(says("cargo test 2>&1 | grep -E '^error|test result'", ok), just(Passed));
@@ -656,6 +677,80 @@ fn a_narrower_run_makes_up_for_none_that_failed_whichever_option_widened_that() 
         (again("pdm run test", "pdm run test", "", ""), "passed tests"),
         (again("pdm run test", "pdm run test-unit", "", ""), "stale tests failed"),
         (again("composer test", "composer run test", "", ""), "passed tests"),
+    ]);
+}
+
+#[test]
+fn tests_of_which_none_is_seen_to_have_run_are_not_said_to_have_passed() {
+    let none = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 42 filtered out; finished in 0.00s\n";
+    let line = |what: &str, out: &str| Turn::new().ran(what, 0, out);
+    let part = |turn: Turn| turn.with(|turn| turn.steps[0].part = true);
+    hold(vec![
+        (line("set -o pipefail; cargo test retry 2>&1 | tail -3", none), "unknown tests"),
+        (line("set -o pipefail; cargo test 2>&1 | tail -3", &passes(42)), "passed tests"),
+        // Its agent kept a part of what it printed.
+        (part(line("cargo test retry", none)), "unknown tests"),
+        (part(line("cargo test retry", &passes(3))), "passed tests"),
+        (line("cargo test retry", none), "none tests"),
+        (line("set -o pipefail; go test -run Nope ./... | tail -3", "ok  \ta\t0.1s [no tests to run]\nok  \tb\t0.1s [no tests to run]\n"), "unknown tests"),
+        (line("set -o pipefail; go test ./... | tail -3", "ok  \ta\t0.1s\n?   \tb\t[no test files]\n"), "passed tests"),
+        (line("set -o pipefail; ./gradlew test | tail -5", "> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL in 1s\n"), "unknown tests"),
+        (line("set -o pipefail; swift test --filter Nope | tail -1", "\u{2714} Test run with 0 tests in 0 suites passed after 0.001 seconds.\n"), "unknown tests"),
+        // The tests of the other kind ran before it.
+        (line("set -o pipefail; swift test --skip-build | tail -1", "\u{2714} Test run with 0 tests in 0 suites passed after 0.001 seconds.\n"), "passed tests"),
+        (line("xcodebuild test -scheme Orbit -only-testing:OrbitTests/Nope | tail -5", "Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds\n\n** TEST SUCCEEDED **\n"), "passed tests"),
+        (line("set -o pipefail; make test | tail -3", none), "unknown tests"),
+        (line("rspec -e Nope", "0 examples, 0 failures\n"), "none tests"),
+        (line("ctest", "No tests were found!!!\n"), "none tests"),
+        (line("dotnet test --filter Nope", "No test matches the given testcase filter `Nope` in /home/ada/orbit/a.dll\n"), "none tests"),
+        (line("node --test", "\u{2139} tests 0\n\u{2139} pass 0\n"), "none tests"),
+        (line("vendor/bin/phpunit --filter Nope", "No tests executed!\n"), "none tests"),
+        // The shell may have left before it came to them.
+        (line("[ -d web ] || exit 0; npm test", ""), "unknown tests"),
+        (line("[ -d web ] || exit 0; npm test", "Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\n"), "passed tests 96"),
+        // Which of its tools ran some a script does not say.
+        (line("make test", "0 examples, 0 failures\n"), "unknown tests"),
+        (line("make test", "0 examples, 0 failures\n42 passed in 0.1s\n"), "passed tests"),
+        // Such a line of a run that did not go well does not make it well.
+        (Turn::new().ran("cargo test retry", 101, none), "none tests"),
+        (part(Turn::new().ran("cargo test retry", 101, none)), "failed tests"),
+    ]);
+}
+
+#[test]
+fn what_runs_behind_its_line_may_not_have_ended() {
+    let ok = "ok  \ta\t0.1s\n";
+    hold(vec![
+        (Turn::new().ran("go test ./... > log 2>&1 & sleep 60; tail log", 0, ok), "unknown tests"),
+        (Turn::new().ran("go test ./... > log 2>&1 & sleep 60; tail log", 0, "ok  \ta\t0.1s\nFAIL\tb\t0.2s\n"), "failed tests"),
+        (Turn::new().ran("make test > log 2>&1 & sleep 60; tail log", 0, "42 passed in 0.1s\n"), "unknown tests"),
+        // Its last line is there, and nothing began after it.
+        (Turn::new().ran("pytest > log 2>&1 & sleep 60; tail log", 0, "42 passed in 0.1s\n"), "passed tests"),
+        (Turn::new().ran("cargo test > log 2>&1 & sleep 60; tail log", 0, &passes(42)), "passed tests"),
+        // What comes after it in the line does not run behind.
+        (Turn::new().ran("sleep 90 & go test ./... | tail -3", 0, ok), "passed tests"),
+    ]);
+}
+
+#[test]
+fn of_a_script_whose_end_alone_is_in_sight_no_run_is_known_to_have_passed_unless_it_says_so_when_one_failed() {
+    let jest = "Tests:       96 passed, 96 total\nTest Suites: 5 passed, 5 total\n";
+    hold(vec![
+        (Turn::new().ran("./test.sh 2>&1 | tail -4", 0, jest), "unknown tests"),
+        (Turn::new().ran("./test.sh 2>&1 | tail -4", 0, "Tests:       1 failed, 95 passed, 96 total\nTest Suites: 1 failed, 4 passed, 5 total\n"), "failed tests"),
+        (Turn::new().ran("npm test --workspaces 2>&1 | tail -4", 0, jest), "unknown tests"),
+        (Turn::new().ran("npm test -w web -w api 2>&1 | tail -4", 0, jest), "unknown tests"),
+        (Turn::new().ran("npm test -w web -- --silent 2>&1 | tail -4", 0, jest), "passed tests"),
+        (Turn::new().ran("npm run -s test | tail -4", 0, jest), "unknown tests"),
+        (Turn::new().ran("make -k test | tail -4", 0, jest), "unknown tests"),
+        // These end with a word of what failed.
+        (Turn::new().ran("npm test 2>&1 | tail -4", 0, jest), "passed tests"),
+        (Turn::new().ran("make test 2>&1 | tail -4", 0, jest), "passed tests"),
+        (Turn::new().ran("just test 2>&1 | tail -4", 0, jest), "passed tests"),
+        (Turn::new().ran("npm test 2>&1 | tail -6", 0, &format!("{jest}npm error Test failed.\n")), "unknown tests"),
+        // Its exit status says it, or all of it is there.
+        (Turn::new().ran("set -o pipefail; ./test.sh 2>&1 | tail -4", 0, jest), "passed tests"),
+        (Turn::new().ran("./test.sh; echo $?", 0, &format!("{jest}0\n")), "passed tests 96"),
     ]);
 }
 

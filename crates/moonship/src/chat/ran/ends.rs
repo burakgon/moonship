@@ -55,6 +55,8 @@ pub enum Own {
     Failed,
     /// No test met what was asked for.
     Empty,
+    /// None ran of what is in sight, and that is not all.
+    Unseen,
 }
 
 /// What the last lines say; numbers only where nothing is out of sight.
@@ -68,6 +70,11 @@ pub struct Said {
 
 fn only(how: Own) -> Said {
     Said { how: Some(how), ..Said::default() }
+}
+
+/// None ran: of all there was, or of what is in sight of it.
+fn none(whole: bool) -> Said {
+    only(if whole { Own::Empty } else { Own::Unseen })
 }
 
 /// Numbers of a run, as its tool counts them.
@@ -171,6 +178,8 @@ pub fn said(part: &Part, text: &str, sure: bool) -> Said {
     }
     let lines = plain(text);
     let whole = sight == Sight::Whole;
+    // Held to some of a name, by one of these options.
+    let picked = |by: &[&str]| part.words.iter().any(|w| by.contains(&w.split([':', '=']).next().unwrap_or_default()));
     // Where it did not go well for another reason than its tests.
     if !sure && lines.iter().any(|line| line.contains("coverage") && (line.contains("not reached") || line.contains("not met") || line.contains("does not meet"))) {
         return Said::default();
@@ -188,8 +197,9 @@ pub fn said(part: &Part, text: &str, sure: bool) -> Said {
         Tool::Mocha => mocha(&lines, sight),
         Tool::Bun => bun(&lines, sight),
         Tool::Deno => deno(&lines, whole),
-        Tool::Swift => swift(&lines, sight),
-        Tool::Xcode => xcode(&lines, whole, kind == Kind::Tests),
+        // It runs two kinds of tests, and may have been ended between them.
+        Tool::Swift => swift(&lines, if part.limited && !sure { sight.min(Sight::End) } else { sight }, picked(&["--filter", "--skip"])),
+        Tool::Xcode => xcode(&lines, whole, kind == Kind::Tests, picked(&["-only-testing", "-skip-testing"])),
         // It has no line of its own for all of them: one that was ended
         // from outside is not told from one that went well.
         Tool::Go => Some(go(&lines, sight)).filter(|said| sure || !part.limited || said.how == Some(Own::Failed)).unwrap_or_default(),
@@ -206,6 +216,7 @@ pub fn said(part: &Part, text: &str, sure: bool) -> Said {
         },
         Tool::Eslint if lines.iter().any(|line| line.split_once("problem").filter(|(before, _)| before.starts_with('✖')).and_then(|(_, rest)| number(rest.split_once('(')?.1)).is_some_and(|(n, _)| n > 0)) => only(Own::Failed),
         Tool::Any if kind == Kind::Tests => any(&lines, part, sight, sure),
+        Tool::Other if kind == Kind::Tests => silent(&lines, whole),
         Tool::Tsc | Tool::Eslint | Tool::Any | Tool::Other => Said::default(),
     }
 }
@@ -282,7 +293,7 @@ fn cargo_test(lines: &[String], part: &Part, sight: Sight, sure: bool) -> Said {
     if count.passed == 0 && !whole {
         // The last program had none. Others may have had some, unless a
         // name was asked for that no test has.
-        return if sieved || named(&part.words) { Said::default() } else { only(Own::Passed) };
+        return only(if sieved || named(&part.words) { Own::Unseen } else { Own::Passed });
     }
     count.said(whole)
 }
@@ -569,12 +580,21 @@ fn together(first: &[Count], second: &[Count], whole: bool) -> Said {
     sum.said(whole && first.len() <= 1 && second.len() <= 1)
 }
 
-fn swift(lines: &[String], sight: Sight) -> Said {
+/// Whether none ran by any of these numbers, where there are some.
+fn all_none(first: &[Count], second: &[Count]) -> bool {
+    first.len() + second.len() > 0 && first.iter().chain(second).all(|count| count.passed == 0)
+}
+
+/// `picked` where some were asked for by a name, which none may have.
+fn swift(lines: &[String], sight: Sight, picked: bool) -> Said {
     let (first, second) = apple(lines);
     if first.iter().chain(&second).any(|count| count.vague) {
         return only(Own::Failed);
     }
     let whole = sight == Sight::Whole;
+    if picked && !whole && all_none(&first, &second) {
+        return none(false);
+    }
     // The one that ran first may have failed out of sight.
     if first.is_empty() && second.is_empty() || !whole && (first.is_empty() || second.is_empty() || sight < Sight::End) {
         return if lines.iter().any(|line| line.starts_with("error:")) { only(Own::Failed) } else { Said::default() };
@@ -584,16 +604,15 @@ fn swift(lines: &[String], sight: Sight) -> Said {
 
 /// Its own line at the end, `** TEST SUCCEEDED **`, and how many by the
 /// lines of the tests.
-fn xcode(lines: &[String], whole: bool, tests: bool) -> Said {
+fn xcode(lines: &[String], whole: bool, tests: bool, picked: bool) -> Said {
     let own = lines.iter().rev().find(|line| line.starts_with("** ") && (line.ends_with(" SUCCEEDED **") || line.ends_with(" FAILED **")));
     match own {
         None => Said::default(),
         Some(line) if line.ends_with(" FAILED **") => only(Own::Failed),
         Some(line) if tests && line.contains("TEST") && !line.contains("TEST BUILD") => {
             let (first, second) = apple(lines);
-            let empty = whole && !(first.is_empty() && second.is_empty()) && first.iter().chain(&second).all(|count| count.passed == 0);
             match whole && first.len() + second.len() > 0 && first.len() <= 1 && second.len() <= 1 {
-                _ if empty => only(Own::Empty),
+                _ if (whole || picked) && all_none(&first, &second) => none(whole),
                 true => together(&first, &second, true),
                 false => only(Own::Passed),
             }
@@ -609,15 +628,12 @@ fn go(lines: &[String], sight: Sight) -> Said {
     if lines.iter().any(|line| line == "FAIL" || line.starts_with("FAIL\t") || line.starts_with("--- FAIL: ")) {
         return only(Own::Failed);
     }
-    let ran = |line: &&String| line.starts_with("ok ") && line.contains('\t');
     let empty = |line: &String| line.contains("[no tests to run]") || line.contains("[no test files]");
-    if sight < Sight::End {
-        return Said::default();
-    }
-    if lines.iter().filter(ran).any(|line| !empty(line)) {
-        only(Own::Passed)
-    } else if sight == Sight::Whole && lines.iter().any(empty) {
-        only(Own::Empty)
+    if lines.iter().any(|line| line.starts_with("ok ") && line.contains('\t') && !empty(line)) {
+        // Of the others some may have failed out of sight.
+        if sight < Sight::End { Said::default() } else { only(Own::Passed) }
+    } else if lines.iter().any(empty) {
+        none(sight == Sight::Whole)
     } else {
         Said::default()
     }
@@ -639,7 +655,16 @@ fn gradle(lines: &[String], tool: Tool, words: &[String], whole: bool) -> Said {
     }
     let mut ran = lines.iter().filter(|line| task(line).is_some_and(|name| tests(&name))).peekable();
     let asks = words.iter().skip(1).any(|w| tests(w.rsplit(':').next().unwrap_or(w)));
-    if whole && asks && ran.peek().is_some() && ran.all(|line| line.ends_with(" NO-SOURCE")) { only(Own::Empty) } else { only(Own::Passed) }
+    if asks && ran.peek().is_some() && ran.all(|line| line.ends_with(" NO-SOURCE")) { none(whole) } else { only(Own::Passed) }
+}
+
+/// Those whose exit status says how they ended call it well, too, where no
+/// test ran, and have a line for that: RSpec, CTest, .NET, Node and PHPUnit.
+fn silent(lines: &[String], whole: bool) -> Said {
+    // .NET says it of each project.
+    let ran = lines.iter().any(|line| line.starts_with("Passed!  - ") || line == "Test Run Successful.");
+    let says = |line: &String| matches!(line.as_str(), "0 examples, 0 failures" | "No tests were found!!!" | "\u{2139} tests 0" | "# tests 0" | "No tests executed!") || line.starts_with("No test matches the given testcase filter");
+    if !ran && lines.iter().any(says) { none(whole) } else { Said::default() }
 }
 
 /// Whether what a command printed that is no test itself tells of tests all
@@ -648,6 +673,17 @@ pub fn of_tests(text: &str) -> bool {
     let part = super::line::own("", Kind::Tests, super::line::End::With(0), "", "");
     let lines = plain(text);
     any(&lines, &part, Sight::Whole, true).how.or(go(&lines, Sight::Whole).how).is_some()
+}
+
+/// Whether these words run a recipe, or a script of a package. Such a one goes
+/// no further once one of its tools failed, and most say so at their end; a
+/// script of a shell's goes on without a word, and so does what runs the
+/// scripts of several packages.
+fn stops(words: &[String]) -> bool {
+    const GOES_ON: [&str; 11] = ["-s", "--silent", "--workspaces", "-ws", "workspaces", "-k", "--keep-going", "--no-bail", "-r", "--recursive", "--parallel"];
+    let own: Vec<&str> = words.iter().map(String::as_str).take_while(|w| *w != "--").collect();
+    let packages = own.iter().filter(|w| **w == "-w" || w.starts_with("--workspace")).count();
+    matches!(own.first().and_then(|w| w.rsplit('/').next()), Some("npm" | "pnpm" | "yarn" | "bun" | "make" | "gmake" | "just")) && packages < 2 && !own.iter().any(|w| GOES_ON.contains(w))
 }
 
 /// A script of the project's: whichever tools it runs say how those went.
@@ -671,17 +707,26 @@ fn any(lines: &[String], part: &Part, sight: Sight, sure: bool) -> Said {
         mocha(lines, sight),
         bun(lines, sight),
         deno(lines, whole),
-        swift(lines, sight),
-        xcode(lines, whole, true),
+        swift(lines, sight, false),
+        xcode(lines, whole, true, false),
+        silent(lines, false),
     ];
     let told: Vec<Said> = all.into_iter().filter(|said| said.how.is_some()).collect();
     let is = |how: Own| told.iter().any(|one| one.how == Some(how));
-    match told.as_slice() {
+    let said = match told.as_slice() {
         [] => Said::default(),
         _ if is(Own::Failed) && told.len() > 1 => only(Own::Failed),
         _ if given_up && !is(Own::Failed) => Said::default(),
         [one] => *one,
         _ if is(Own::Passed) => only(Own::Passed),
-        _ => only(Own::Empty),
+        _ => none(is(Own::Empty)),
+    };
+    match said.how {
+        Some(Own::Failed) => said,
+        // Another of its tools may have run some.
+        Some(Own::Empty) if !whole => none(false),
+        // One before the last may have failed, and one may be still to come.
+        Some(Own::Passed) if !sure && (part.limited || !whole && !stops(&part.words)) => Said::default(),
+        _ => said,
     }
 }

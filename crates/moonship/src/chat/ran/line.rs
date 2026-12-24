@@ -89,8 +89,8 @@ pub struct Part {
     pub beside: bool,
     /// What it printed about errors is not in sight.
     pub quiet: bool,
-    /// It had a time limit of its own (`timeout 600`), and may have been
-    /// ended by it.
+    /// It may not have come to its end: it had a time limit of its own
+    /// (`timeout 600`), or ran behind the line (`&`).
     pub limited: bool,
     /// What it is called if it writes files, `cargo fmt`, and whether all of
     /// these are surely outside the chat's folder.
@@ -1260,28 +1260,58 @@ impl Walk<'_> {
         if wild.next().is_some() { None } else { first }
     }
 
+    /// Whether the shell may have ended at `node` with what the line ended
+    /// with: what stands after it never ran then.
+    fn leaves(&self, node: &Node, end: &End) -> bool {
+        match node {
+            Node::One(one) => match one.words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                ["exit" | "return", n, ..] => match (n.parse::<i64>(), end) {
+                    (Ok(n), End::With(end)) => n == *end,
+                    (Ok(n), End::Failed) => n != 0,
+                    _ => true,
+                },
+                ["exit" | "return"] => true,
+                // Another program takes its place.
+                ["exec", rest @ ..] => rest.iter().any(|w| !w.starts_with('-')),
+                _ => false,
+            },
+            Node::And(all) | Node::Then(all) => all.iter().any(|node| self.leaves(node, end)),
+            // `cd web || exit 1`: a `cd` that failed says so itself.
+            Node::Or(both) => self.leaves(&both.0, end) || !(end.bad() && self.tame(&both.0)) && self.leaves(&both.1, end),
+            Node::Pipe(_) | Node::Within(_) | Node::Behind(_) => false,
+        }
+    }
+
+    /// Walks what runs in a shell of its own: where that goes, and what it
+    /// sets, ends with it.
+    fn shell(&mut self, node: &Node, end: End, sight: Sight, limited: bool) -> Option<()> {
+        let was = (self.here.clone(), self.ends, self.pipes, self.set.clone(), self.limited);
+        self.limited = limited;
+        self.walk(node, end, sight, None)?;
+        (self.here, self.ends, self.pipes, self.set, self.limited) = was;
+        Some(())
+    }
+
     fn walk(&mut self, node: &Node, end: End, sight: Sight, whole: Option<(usize, usize)>) -> Option<()> {
         let hidden = || End::Hidden(Why::Joined);
         match node {
             Node::One(one) => self.one(one, end, sight, whole),
-            Node::Within(node) => {
-                let (here, ends, pipes, set) = (self.here.clone(), self.ends, self.pipes, self.set.clone());
-                self.walk(node, end, sight, None)?;
-                (self.here, self.ends, self.pipes, self.set) = (here, ends, pipes, set);
-                Some(())
-            }
-            Node::Behind(node) => self.walk(node, hidden(), sight, None),
+            Node::Within(node) => self.shell(node, end, sight, self.limited),
+            Node::Behind(node) => self.shell(node, hidden(), sight, true),
             Node::And(all) => {
                 let culprit = self.culprit(all);
                 self.chains += 1;
                 let chain = self.chains;
+                let mut left = false;
                 for (n, node) in all.iter().enumerate() {
                     let its = match &end {
+                        End::With(_) | End::Failed if left => hidden(),
                         End::With(0) | End::Hidden(_) => end.clone(),
                         _ if culprit == Some(n) => end.clone(),
                         End::Cut if culprit.is_none() && n + 1 == all.len() => End::Cut,
                         _ => hidden(),
                     };
+                    left |= self.leaves(node, &end);
                     let from = self.parts.len();
                     self.walk(node, its, sight, None)?;
                     let alone = matches!(node, Node::One(_)) && self.parts.len() == from + 1;
@@ -1310,9 +1340,11 @@ impl Walk<'_> {
             }
             Node::Then(all) => {
                 let culprit = self.culprit(all);
+                let mut left = false;
                 for (n, node) in all.iter().enumerate() {
                     let last = n + 1 == all.len();
                     let its = match &end {
+                        End::With(_) | End::Failed if left => hidden(),
                         End::Cut if culprit == Some(n) || culprit.is_none() && last => End::Cut,
                         End::Cut => hidden(),
                         // It ended at the first that failed.
@@ -1324,6 +1356,7 @@ impl Walk<'_> {
                         End::Hidden(Why::Untold) => end.clone(),
                         _ => hidden(),
                     };
+                    left |= self.leaves(node, &end);
                     self.walk(node, its, sight, None)?;
                 }
                 Some(())
