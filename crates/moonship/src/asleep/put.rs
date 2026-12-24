@@ -324,25 +324,32 @@ impl Looked {
     /// is seen to have left running, or else what serves others on a port, and
     /// what else runs in its shell.
     fn runs(&self, all: &Processes, its: &[Pid], left: &[Pid], served: Option<&Served>) -> Option<Lost> {
+        // Each command is in a shell with a session of its own right below it,
+        // which its MCP servers are not. One that is done at once is none.
+        let shells = |told: usize| {
+            let own = |pid: &Pid| all.parent(*pid) == Some(self.pid) && all.is_shell(*pid) && all.0.get(pid).is_some_and(|(_, session)| session == pid);
+            let mut shells: Vec<Pid> = its.iter().copied().filter(own).collect();
+            if shells.len() > told {
+                std::thread::sleep(PASSING);
+                shells.retain(|pid| all.still(*pid));
+            }
+            shells
+        };
         let (mut names, mut count) = match (self.agent, served) {
             (Agent::Claude, _) => {
                 let told = self.told.num("runs").map_or(0, |runs| runs as usize);
-                // Each is in a shell with a session of its own, which its MCP
-                // servers are not.
-                let own = |pid: &Pid| all.parent(*pid) == Some(self.pid) && all.is_shell(*pid) && all.0.get(pid).is_some_and(|(_, session)| session == pid);
-                let mut shells: Vec<Pid> = its.iter().copied().filter(own).collect();
-                if shells.len() > told {
-                    std::thread::sleep(PASSING);
-                    shells.retain(|pid| all.still(*pid));
-                }
+                let shells = shells(told);
                 (shells.iter().filter_map(|pid| all.runs_in(*pid)).collect(), told.max(shells.len()))
             }
             (_, Some(Served { commands, .. })) => (commands.iter().filter_map(|(command, pid)| pid.and_then(|pid| all.runs_in(pid)).or_else(|| named(command))).collect(), commands.len()),
             (Agent::Codex, None) => (left.iter().filter_map(|pid| all.runs_in(*pid)).collect(), left.len()),
             _ => {
-                let below: Vec<Pid> = its.iter().copied().filter(|pid| self.serves(all, *pid)).collect();
-                let names = distinct(below.iter().filter_map(|pid| all.name(*pid)).collect());
-                let count = names.len();
+                // Pi tells nobody of a command that a person runs in it.
+                let shells = shells(0);
+                let below = its.iter().copied().filter(|pid| self.serves(all, *pid) && !all.above(*pid).iter().any(|above| shells.contains(above)));
+                let mut names = distinct(below.filter_map(|pid| all.name(pid)).collect());
+                let count = names.len() + shells.len();
+                names.extend(shells.iter().filter_map(|pid| all.runs_in(*pid)));
                 (names, count)
             }
         };

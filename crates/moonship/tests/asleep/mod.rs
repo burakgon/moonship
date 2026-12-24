@@ -1469,6 +1469,29 @@ fn a_codex_a_pi_and_an_opencode_wake_in_their_own_conversations() {
     }
 }
 
+/// A Pi rests by its Status while a command runs that a person gave it by `!`.
+#[test]
+fn a_command_a_person_runs_in_a_pi_is_named_and_ends_with_it() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/pi"), include_bytes!("../chat/pi-tui.pl"));
+    let id = ms.open(&["pi"]);
+    until("Pi", || { let screen = ms.ok(&["read", &id]); wanted(screen.contains("pi stand-in"), || screen) });
+    let says = |words: &str| {
+        ms.ok(&["write", &id, words]);
+        until("the words", || { let screen = ms.ok(&["read", &id]); wanted(screen.contains(words), || screen) });
+        ms.ok(&["write", &id, "\r"]);
+    };
+    says("hello");
+    until("its answer", || { let screen = ms.ok(&["read", &id]); wanted(screen.contains("You said: hello"), || screen) });
+    says("!sleep 600");
+    let asked = format!("Terminal {id} stays awake, because something would be lost:\n  sleep is still running, and ends.\nWith --anyway it is put to sleep all the same.\n");
+    until("its command named", || { let said = ms.run(&["sleep", &id]).stdout; let said = String::from_utf8_lossy(&said).into_owned(); wanted(said == asked, || said) });
+    let runs = || !Command::new("pgrep").args(["-f", "^/bin/bash -c sleep 600; :"]).output().unwrap().stdout.is_empty();
+    assert!(runs());
+    ms.ok(&["sleep", &id, "--anyway"]);
+    until("its end", || wanted(!runs(), || "it runs on".into()));
+}
+
 /// The stand-in of Codex's own program, with the server in the background that
 /// every Codex shares.
 fn shared_codex() -> Moonship {

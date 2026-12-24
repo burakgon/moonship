@@ -397,7 +397,7 @@ sub anew {
 sub entered {
     my ($text) = @_;
     # As Pi's prompt: all of a trimmed text that begins with ! is one
-    # command (interactive-mode.js). Told where it ran, not run.
+    # command (interactive-mode.js). Told where it ran, not run, but for a sleep.
     (my $trimmed = $text) =~ s/^\s+|\s+$//g;
     noted('pi-typed', $trimmed =~ s/\n/\\n/gr);
     if ($trimmed =~ m{^/(new|compact|model|thinking|name|reload|tree|stop)(?: +(.*))?$}s) {
@@ -436,6 +436,8 @@ sub entered {
         (my $command = $1) =~ s/^\s+|\s+$//g;
         if ($command ne '') {
             noted('pi-ran', $command);
+            # As the real one: in a shell with a session of its own, which its input is not for; it says nothing of it.
+            if ($command =~ /^sleep /) { require POSIX; my $pid = fork // die; if (!$pid) { POSIX::setsid(); open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>&', \*STDOUT; exec '/bin/bash', '-c', "$command; :" } }
             return draw();
         }
     }
