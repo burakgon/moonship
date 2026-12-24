@@ -16,7 +16,8 @@ fn set(claude: &Claude, modes: &[&str]) {
 /// Wakes it, and tells whether its foot says `mode` then.
 #[track_caller]
 fn wakes_in(mut claude: Claude, times: usize, mode: &str) {
-    claude.falls_asleep();
+    // What it drew last may come between the look and the end of it.
+    until("its sleep", || { let (slept, said) = claude.sleep(&[]); wanted(slept, || said) });
     claude.wakes(times);
     claude.does("box", "boxed");
     // Its foot is drawn after its answer.
