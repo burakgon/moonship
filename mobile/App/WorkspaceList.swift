@@ -450,6 +450,13 @@ struct WorkspaceList: View {
                 try? await Task.sleep(for: .seconds(300))
             }
         }
+        // The page of a pull request beside it knows better.
+        .onChange(of: fleet.computers.map(\.projects.pullNews)) {
+            guard seen else { return }
+            for host in fleet.computers where host.canInteract && host.readsPulls {
+                Task { await marking.readPulls(host) }
+            }
+        }
         // Each SSH computer's sessions: when the list comes into sight, when
         // another multiplexer is chosen, when another session comes to the
         // front, and when asked again.

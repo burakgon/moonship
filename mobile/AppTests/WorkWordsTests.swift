@@ -104,6 +104,37 @@ import Testing
         return book
     }
 
+    /// Its page read that a pull request is merged: Changes asks GitHub at
+    /// once, and the list hears of it; and only then.
+    @Test func whatThePageOfARequestSawIsAskedForAgain() async throws {
+        let known: [String: Any] = [
+            "number": 7, "title": "Draw less", "url": "https://github.com/team/shop/pull/7", "state": "open",
+            "checks": "passing",
+        ]
+        let ship: [String: Any] = [
+            "version": 1, "workspace": "w", "branch": "topic", "head": "", "base": "main", "remote": "origin",
+            "target": "topic", "repo": "team/shop", "next": "view", "step": "view", "files": 0, "refresh": true,
+            "pr": known,
+        ]
+        let (whole, open) = (Told.text(ship), #""state":"open""#)
+        var state = open
+        let there = try await self.open(
+            Kept(), ["ship": { _ in whole }, "pull-page": { _ in page().replacing(open, with: state) }])
+        defer { there.stop() }
+        let book = changes(there)
+        book.refresh()
+        await book.settled()
+        #expect(book.ship?.pr?.state == .open)
+        let request = await pull(there)
+        #expect(request.page?.state == "open" && there.asked("ship").allSatisfy { $0.count == 2 })
+        #expect(there.host.projects.pullNews == 0)
+        state = #""state":"merged""#
+        request.refresh()
+        await request.settled()
+        try await there.until { there.asked("ship").contains { $0.last == "--refresh" } }
+        #expect(there.host.projects.pullNews == 1)
+    }
+
     private func note(_ text: String, on path: String = "a.rs") throws -> ReviewComment {
         var note = try FileDiff([(staged: false, patch: try patch())]).note(2, through: 2, on: path, of: nil)
         note.text = text

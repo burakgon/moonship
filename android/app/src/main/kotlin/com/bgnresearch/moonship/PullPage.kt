@@ -14,8 +14,14 @@ import org.json.JSONObject
  * `pull-ask` what goes to the agent, `pull-do` reruns, resolves a thread and merges, `pull-watch` opens or closes the eye. [of]: whose it is, the
  * workspace's own or that of one of its repositories, by its id. [link]: where it is on GitHub, as far as whatever led here knew. */
 internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val number: Long? = null, val of: String = ws.id, private val link: String = "") : TaskPanel() {
-    var pull by mutableStateOf<JSONObject?>(null)
-        private set
+    private var shows by mutableStateOf<JSONObject?>(null)
+    /** As GitHub told it last. What it says of how it stands is said in Changes and in the list too. */
+    var pull: JSONObject?
+        get() = shows
+        private set(told) {
+            shows = told
+            told?.whole("number")?.let { host.ships.saw(of, it, told.text("state")) }
+        }
     var read by mutableStateOf(false)
         private set
     var untold by mutableStateOf("")

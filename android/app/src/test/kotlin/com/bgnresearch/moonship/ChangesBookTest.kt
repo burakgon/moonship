@@ -351,6 +351,19 @@ class ChangesBookTest {
         assertEquals(listOf(listOf("switch", "w", KEY, "main", "carry")), asked("switch"))
     }
 
+    /** Its page read that a pull request is merged: Changes asks GitHub at once, and only then. */
+    @Test fun whatThePageOfARequestSawIsAskedForAgain() = withChanges(
+        "ship" to { told(""""refresh":true,"pr":{"number":7,"title":"Draw less","url":"https://github.com/team/shop/pull/7","state":"open","checks":"passing"}""") },
+    ) {
+        read()
+        assertEquals("open", book.ship?.pr?.state)
+        book.saw(7, "open")
+        book.saw(8, "merged")
+        assertTrue(asked("ship").all { it.size == 2 })
+        book.saw(7, "merged")
+        until { listOf("ship", "w", "--refresh") in asked("ship") }
+    }
+
     @Test fun aBranchThatWasNotMadeKeepsItsName() = withChanges(
         "ship" to { told() }, "branches" to { branches("main") }, "switch" to { "Git could not make the branch." },
     ) {

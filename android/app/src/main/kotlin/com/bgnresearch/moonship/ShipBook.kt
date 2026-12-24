@@ -149,6 +149,12 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
         }
     }
 
+    /** The page of a pull request of [workspace] read that it is [state] by now. Changes and the list look again where they say otherwise. */
+    fun saw(workspace: String, number: Long, state: String) {
+        books[workspace]?.saw(number, state)
+        if (host.board.pull(workspace)?.let { it.number == number && it.state != state } == true) host.board.readPulls(force = true)
+    }
+
     private fun store(workspace: String, status: ShipStatus) {
         answers[workspace] = status
         books[workspace]?.told()

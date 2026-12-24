@@ -886,6 +886,11 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         if (writing == Writing.Commit && !message.written || writing == Writing.Amend && !amended.written) writing = null
     }
 
+    /** The page of its pull request read that this is [state] by now, as merged. Where that is not known here GitHub is asked at once: by itself it seldom is. */
+    fun saw(number: Long, state: String) {
+        if (ship?.pr?.let { it.number.toLong() == number && it.state != state } == true) refresh(github = true)
+    }
+
     /** Reads what is there, and with [github] what GitHub says of the branch. */
     fun refresh(github: Boolean = false) {
         desk.look(id, github, again = true)

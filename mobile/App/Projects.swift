@@ -44,6 +44,9 @@ final class Projects {
     private(set) var saving = false
     /// What comes next for each workspace, as last read in this connection.
     private(set) var ships = [Data: ShipStatus]()
+    /// How often a page read of its pull request what the list may not know
+    /// yet: it looks at them seldom by itself.
+    var pullNews = 0
     @ObservationIgnored private var shipping = [Data: Task<Void, Never>]()
     /// The looks at the computer alone that are under way.
     @ObservationIgnored private var looks = [Data: Task<ShipStatus?, Never>]()

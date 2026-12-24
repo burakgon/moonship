@@ -371,6 +371,12 @@ final class PullBook {
         self.page = page
         none = page == nil
         failure = nil
+        // It was merged on GitHub meanwhile, say.
+        if let page, let known = host?.projects.ships[key]?.pr, known.number == page.number,
+            known.state.rawValue != page.state
+        {
+            passOn()
+        }
     }
 
     /// Reads what the request changes, once for each commit its branch is at.
@@ -447,10 +453,12 @@ final class PullBook {
         }
     }
 
-    /// The branch's row in Changes shows it as it is now.
+    /// The branch's row in Changes shows it as it is now, and so does the
+    /// list.
     private func passOn() {
         guard let host, let item else { return }
         host.projects.ship(item, on: host, refresh: true)
+        host.projects.pullNews += 1
     }
 
     /// Merges it as it was when that was asked, at the commit `head`: where
