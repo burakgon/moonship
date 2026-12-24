@@ -48,10 +48,14 @@ impl Place {
     pub fn holds(&self, folder: &Path) -> bool {
         folder.starts_with(&self.folder) && !folder.ancestors().take_while(|at| *at != self.folder).any(|at| at.join(".git").symlink_metadata().is_ok())
     }
+}
 
-    /// `why`, said of the folder it is about, with its name.
-    pub fn why(&self, why: &str) -> String {
-        why.strip_prefix("This folder").map_or_else(|| why.to_owned(), |rest| format!("{}{rest}", self.name))
+/// `why`, as it is said behind the name of a repository: what is said of
+/// "This folder" is said of it.
+pub fn of_it(why: &str) -> String {
+    match why.strip_prefix("This folder") {
+        Some(rest) => rest.strip_prefix("'s").map_or_else(|| format!("it{rest}"), |rest| format!("its{rest}")),
+        None => why.to_owned(),
     }
 }
 

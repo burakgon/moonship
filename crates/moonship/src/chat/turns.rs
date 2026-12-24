@@ -611,11 +611,13 @@ impl Keeper {
     /// it is not there.
     fn say_why(&self, of: &mut [Of], failed: &[(usize, String)]) {
         for (n, of) in of.iter_mut().enumerate() {
-            let Some(place) = &of.place else { continue };
+            if of.place.is_none() {
+                continue;
+            }
             let one = &self.all[of.one];
             let failed = failed.iter().find(|(at, _)| *at == n).map(|(_, why)| why.as_str());
             if let Some(why) = failed.or(one.off.as_deref()).or(one.repo.is_none().then_some(NO_GIT)) {
-                of.told.set("why", place.why(&sentence(why)));
+                of.told.set("why", several::of_it(&sentence(why)));
             }
         }
     }
@@ -737,7 +739,7 @@ pub(super) fn in_all<G: Send>(
 /// one that cannot.
 pub(super) fn refused(way: &Way, why: String) -> String {
     match &way.place {
-        Some(place) => format!("{} could not be {}: {} Nothing was changed.", place.name, if way.from.is_some() { "put back" } else { "taken back" }, place.why(&sentence(&why))),
+        Some(place) => format!("{} could not be {}: {} Nothing was changed.", place.name, if way.from.is_some() { "put back" } else { "taken back" }, several::of_it(&sentence(&why))),
         None => why,
     }
 }

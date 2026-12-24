@@ -8,7 +8,7 @@
 use super::*;
 use crate::chat::checkpoint::{Restored, Taken};
 use crate::chat::drive::open::{self, Refusal};
-use crate::chat::several::{self, Backs, Place, named};
+use crate::chat::several::{self, Backs, Place, named, of_it};
 use crate::chat::turns::{Way, sentence};
 use crate::chat::went::Trees;
 
@@ -402,7 +402,7 @@ impl Talk {
         if self.ids.contains_key(&id) {
             return;
         }
-        let why = place.map_or_else(|| sentence(why), |place| place.why(&sentence(why)));
+        let why = place.map_or_else(|| sentence(why), |_| of_it(&sentence(why)));
         let text = match (place, end) {
             (None, true) => format!("The end of this turn could not be recorded, so its changes cannot be shown, nor a fork from it take its files: {why}"),
             (None, false) => format!("This turn could not be recorded, so it cannot be taken back: {why}"),
@@ -426,7 +426,7 @@ impl Talk {
             return;
         }
         let text = match place {
-            Some(place) => format!("Turns here cannot be taken back with their files in {}. {}", place.name, place.why(why)),
+            Some(place) => format!("Turns here cannot be taken back with their files in {}: {}", place.name, of_it(&sentence(why))),
             None => format!("Turns here cannot be taken back with their files. {why}"),
         };
         self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));

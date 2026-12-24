@@ -265,7 +265,7 @@ fn what_could_not_be_kept_in_one_of_several_repositories_is_said_of_that_one() {
     let text = |id: &str| talk.item(id).unwrap_or_else(|| panic!("no {id}")).str("text").unwrap().to_owned();
     assert_eq!(text("unrecorded-t3-b2"), "This turn could not be recorded in server, so its files there cannot be taken back: Git could not keep the files.");
     assert_eq!(text("unkept-t3-b2"), format!("New files of this turn in server were not kept: {}. Taking its files back leaves new files there as they are.", super::NEW_LEFT));
-    assert_eq!(text("checkpoints-off-b2"), "Turns here cannot be taken back with their files in server. server is in a partial clone, whose files Git may fetch from the network to read them.");
+    assert_eq!(text("checkpoints-off-b2"), "Turns here cannot be taken back with their files in server: it is in a partial clone, whose files Git may fetch from the network to read them.");
     assert_eq!(text("unrecorded-t3"), "This turn could not be recorded in web, so its files there cannot be taken back: its files were not yet kept when it began.");
     let _ = std::fs::remove_dir_all(&dir);
 }
