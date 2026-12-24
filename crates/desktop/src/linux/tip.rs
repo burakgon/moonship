@@ -1,6 +1,7 @@
 //! The tip of what the pointer is on, kept for Moonship to draw in its own
 //! look rather than the system's: the words, since when they are held, and
-//! whether a press put them away. The window's thread alone uses it.
+//! whether a press put them away. Each window has its own: as the pointer
+//! goes from one to another, the one it left may hear of that last.
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -13,36 +14,39 @@ struct Held {
     put_away: bool,
 }
 
-thread_local! {
-    static TIP: RefCell<Option<Held>> = const { RefCell::new(None) };
-}
+/// The tip of one window.
+#[derive(Default)]
+pub struct Tip(RefCell<Option<Held>>);
 
-/// Keeps the words of the tip now: when the window is to be woken for
-/// them, if they changed: once they may show, or at once as they go.
-pub fn hold(text: Option<&str>) -> Option<Duration> {
-    TIP.with_borrow_mut(|tip| match text {
-        Some(text) if tip.as_ref().is_some_and(|held| held.text == text) => None,
-        Some(text) => {
-            *tip = Some(Held { text: text.to_owned(), since: Instant::now(), put_away: false });
-            Some(AFTER)
+impl Tip {
+    /// Keeps the words of the tip now: when the window is to be woken for
+    /// them, if they changed: once they may show, or at once as they go.
+    pub fn hold(&self, text: Option<&str>) -> Option<Duration> {
+        let mut tip = self.0.borrow_mut();
+        match text {
+            Some(text) if tip.as_ref().is_some_and(|held| held.text == text) => None,
+            Some(text) => {
+                *tip = Some(Held { text: text.to_owned(), since: Instant::now(), put_away: false });
+                Some(AFTER)
+            }
+            None => tip.take().map(|_| Duration::ZERO),
         }
-        None => tip.take().map(|_| Duration::ZERO),
-    })
-}
+    }
 
-/// The tip held long enough to be shown, unless a press put it away.
-pub fn held() -> Option<String> {
-    TIP.with_borrow(|tip| tip.as_ref().filter(|held| !held.put_away && held.since.elapsed() >= AFTER).map(|held| held.text.clone()))
-}
+    /// The tip held long enough to be shown, unless a press put it away.
+    pub fn held(&self) -> Option<String> {
+        self.0.borrow().as_ref().filter(|held| !held.put_away && held.since.elapsed() >= AFTER).map(|held| held.text.clone())
+    }
 
-/// Puts the tip away until the pointer is on something else: whether one
-/// showed.
-pub fn put_away() -> bool {
-    TIP.with_borrow_mut(|tip| match tip {
-        Some(held) if !held.put_away => {
-            held.put_away = true;
-            true
+    /// Puts the tip away until the pointer is on something else: whether
+    /// one showed.
+    pub fn put_away(&self) -> bool {
+        match &mut *self.0.borrow_mut() {
+            Some(held) if !held.put_away => {
+                held.put_away = true;
+                true
+            }
+            _ => false,
         }
-        _ => false,
-    })
+    }
 }

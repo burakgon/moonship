@@ -188,7 +188,7 @@ pub(super) fn focus(active: bool) {
 }
 
 pub(super) fn cursor(rect: [usize; 4]) {
-    let scale = VIEW.size().2;
+    let scale = here().size().2;
     let rect = rect.map(|v| (v as f64 / scale) as i32);
     let im = state().im.get();
     if !im.is_null() {
@@ -308,6 +308,7 @@ unsafe fn force(settings: Ptr, dark: bool) {
     }
 }
 
+/// The settings are GTK's own, one for all windows: every window is told.
 extern "C" fn system_theme_changed(settings: Ptr, _: Ptr, _: Ptr) {
     // Chromium shares these settings, and puts in what the desktop prefers
     // as its first page opens: a Theme here goes before that.
@@ -315,12 +316,12 @@ extern "C" fn system_theme_changed(settings: Ptr, _: Ptr, _: Ptr) {
         // SAFETY: the settings this signal is of.
         return unsafe { force(settings, dark) };
     }
-    if current().is_none() {
+    if windows().is_empty() {
         return;
     }
     let now = unsafe { system_dark(settings) };
     if SYSTEM_DARK.replace(Some(now)) != Some(now) {
-        emit(Event::Appearance);
+        looks_changed();
     }
 }
 
@@ -378,7 +379,7 @@ pub(super) fn appearance(dark: Option<bool>) {
                 gtk_settings_reset_property(settings, property.as_ptr());
                 let now = system_dark(settings);
                 if SYSTEM_DARK.replace(Some(now)) != Some(now) {
-                    emit(Event::Appearance);
+                    looks_changed();
                 }
             }
             None => {}
@@ -768,7 +769,8 @@ fn option_is_alt_now(held: usize, alt_consumed: bool) -> bool {
     option_is_alt(s.option.get(), layout.as_deref(), held, alt_consumed)
 }
 
-extern "C" fn press(controller: Ptr, key: u32, hardware: u32, mask: u32, _: Ptr) -> i32 {
+extern "C" fn press(controller: Ptr, key: u32, hardware: u32, mask: u32, window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 0 };
     if is_ignored_modifier_keyval(key) {
         return 0;
     }
@@ -830,7 +832,8 @@ extern "C" fn press(controller: Ptr, key: u32, hardware: u32, mask: u32, _: Ptr)
     1
 }
 
-extern "C" fn release(controller: Ptr, key: u32, hardware: u32, mask: u32, _: Ptr) {
+extern "C" fn release(controller: Ptr, key: u32, hardware: u32, mask: u32, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     if is_ignored_modifier_keyval(key) {
         return;
     }
@@ -847,7 +850,8 @@ extern "C" fn release(controller: Ptr, key: u32, hardware: u32, mask: u32, _: Pt
     }
 }
 
-extern "C" fn commit(_: Ptr, s: *const c_char, _: Ptr) {
+extern "C" fn commit(_: Ptr, s: *const c_char, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let active = state();
     let committed = unsafe { text(s) };
     if !active.marked.borrow().is_empty() {
@@ -869,40 +873,39 @@ extern "C" fn commit(_: Ptr, s: *const c_char, _: Ptr) {
     }
 }
 
-extern "C" fn preedit_start(_: Ptr, _: Ptr) {
-    if let Some(s) = current() {
-        s.composed.set(true);
-    }
+extern "C" fn preedit_start(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    state().composed.set(true);
 }
 
-extern "C" fn preedit(im: Ptr, _: Ptr) {
+extern "C" fn preedit(im: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let mut s = ptr::null_mut();
     let mut index = 0;
     unsafe {
         gtk_im_context_get_preedit_string(im, &mut s, ptr::null_mut(), &mut index);
         let value = text(s);
         g_free(s.cast());
-        if let Some(active) = current() {
-            active.composed.set(true);
-            active.marked.borrow_mut().clone_from(&value);
-            emit(Event::Marked {
-                text: value,
-                selected: index.max(0) as usize,
-            });
-        }
+        let active = state();
+        active.composed.set(true);
+        active.marked.borrow_mut().clone_from(&value);
+        emit(Event::Marked {
+            text: value,
+            selected: index.max(0) as usize,
+        });
     }
 }
 
-extern "C" fn preedit_end(_: Ptr, _: Ptr) {
-    if let Some(s) = current() {
-        s.composed.set(true);
-        if !s.marked.borrow().is_empty() {
-            s.marked.borrow_mut().clear();
-            emit(Event::Marked {
-                text: String::new(),
-                selected: 0,
-            });
-        }
+extern "C" fn preedit_end(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    let s = state();
+    s.composed.set(true);
+    if !s.marked.borrow().is_empty() {
+        s.marked.borrow_mut().clear();
+        emit(Event::Marked {
+            text: String::new(),
+            selected: 0,
+        });
     }
 }
 
@@ -1272,7 +1275,7 @@ impl Buttons {
 
 fn mouse(controller: Ptr, kind: MouseKind, button: usize, count: i32, x: f64, y: f64) {
     let s = state();
-    let scale = VIEW.size().2;
+    let scale = here().size().2;
     let (x, y) = (x * scale, y * scale);
     s.pointer.set((x, y));
     let raw_state = unsafe { gtk_event_controller_get_current_event_state(controller) };
@@ -1292,7 +1295,7 @@ fn mouse(controller: Ptr, kind: MouseKind, button: usize, count: i32, x: f64, y:
     s.dragging
         .set(unsafe { gtk_event_controller_get_current_event(controller) });
     s.drag_clicks.set(count.max(0) as usize);
-    let _ = VIEW.mouse(kind, button, x, y, held, count.max(0) as usize);
+    let _ = here().mouse(kind, button, x, y, held, count.max(0) as usize);
     s.dragging.set(ptr::null_mut());
     s.drag_clicks.set(0);
     // The compositor took the press to move the window and ends the move
@@ -1302,7 +1305,7 @@ fn mouse(controller: Ptr, kind: MouseKind, button: usize, count: i32, x: f64, y:
     if s.moving.replace(false) {
         s.pressed.set(Buttons::default());
         unsafe { gtk_event_controller_reset(controller) };
-        let _ = VIEW.mouse(MouseKind::Up, button, x, y, held, 1);
+        let _ = here().mouse(MouseKind::Up, button, x, y, held, 1);
     }
 }
 
@@ -1382,7 +1385,7 @@ pub(super) fn begin_move() -> bool {
     unsafe {
         if gdk_event_get_position(event, &mut sx, &mut sy) == 0 {
             let (x, y) = s.pointer.get();
-            let scale = VIEW.size().2;
+            let scale = here().size().2;
             (sx, sy) = (x / scale, y / scale);
         }
         s.moving.set(true);
@@ -1403,7 +1406,8 @@ fn button_of(gesture: Ptr) -> usize {
     Buttons::number(unsafe { gtk_gesture_single_get_current_button(gesture) })
 }
 
-extern "C" fn down(g: Ptr, count: i32, x: f64, y: f64, _: Ptr) {
+extern "C" fn down(g: Ptr, count: i32, x: f64, y: f64, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let s = state();
     mouse(g, MouseKind::Down, button_of(g), count, x, y);
     s.told.set(true);
@@ -1415,12 +1419,14 @@ extern "C" fn down(g: Ptr, count: i32, x: f64, y: f64, _: Ptr) {
         }
     }
 }
-extern "C" fn up(g: Ptr, count: i32, x: f64, y: f64, _: Ptr) {
+extern "C" fn up(g: Ptr, count: i32, x: f64, y: f64, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let s = state();
     mouse(g, MouseKind::Up, button_of(g), count, x, y);
     s.told.set(true);
 }
-extern "C" fn motion(g: Ptr, x: f64, y: f64, _: Ptr) {
+extern "C" fn motion(g: Ptr, x: f64, y: f64, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let held = state().pressed.get().first();
     let kind = if held.is_some() { MouseKind::Dragged } else { MouseKind::Moved };
     mouse(g, kind, held.unwrap_or(0), 0, x, y);
@@ -1436,9 +1442,10 @@ fn untold(held: Buttons, told: bool, kind: MouseKind, button: usize) -> bool {
 /// another has it give up both: it tells neither that press nor either
 /// button let go of, and what was dragged stayed on the pointer until the
 /// next press. GTK asks this one after the gesture, of every event.
-extern "C" fn unheard(g: Ptr, event: Ptr, _: Ptr) -> i32 {
+extern "C" fn unheard(g: Ptr, event: Ptr, window: Ptr) -> i32 {
     // What the gesture told of may have closed the window.
-    let Some(s) = current() else { return 0 };
+    let Some(_here) = Here::of(window) else { return 0 };
+    let s = state();
     let told = s.told.replace(false);
     let kind = match unsafe { gdk_event_get_event_type(event) } {
         GDK_BUTTON_PRESS => MouseKind::Down,
@@ -1447,15 +1454,17 @@ extern "C" fn unheard(g: Ptr, event: Ptr, _: Ptr) -> i32 {
     };
     let button = Buttons::number(unsafe { gdk_button_event_get_button(event) });
     if untold(s.pressed.get(), told, kind, button) {
-        let ((x, y), scale) = (s.pointer.get(), VIEW.size().2);
+        let ((x, y), scale) = (s.pointer.get(), here().size().2);
         mouse(g, kind, button, 1, x / scale, y / scale);
     }
     0
 }
-extern "C" fn leave(_: Ptr, _: Ptr) {
+extern "C" fn leave(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     emit(Event::Left);
 }
-extern "C" fn scroll(g: Ptr, dx: f64, dy: f64, _: Ptr) -> i32 {
+extern "C" fn scroll(g: Ptr, dx: f64, dy: f64, window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 0 };
     let s = state();
     let (x, y) = s.pointer.get();
     let raw_state = unsafe { gtk_event_controller_get_current_event_state(g) };
@@ -1473,7 +1482,8 @@ extern "C" fn scroll(g: Ptr, dx: f64, dy: f64, _: Ptr) -> i32 {
     }));
     1
 }
-extern "C" fn dropped(_: Ptr, value: *const Value, x: f64, y: f64, _: Ptr) -> i32 {
+extern "C" fn dropped(_: Ptr, value: *const Value, x: f64, y: f64, window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 0 };
     let mut items = Vec::new();
     // SAFETY: GTK owns the GValue and list through this callback.
     unsafe {
@@ -1497,7 +1507,7 @@ extern "C" fn dropped(_: Ptr, value: *const Value, x: f64, y: f64, _: Ptr) -> i3
     if items.is_empty() {
         return 0;
     }
-    let scale = VIEW.size().2;
+    let scale = here().size().2;
     emit(Event::Drop {
         items,
         x: x * scale,

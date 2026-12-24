@@ -168,6 +168,10 @@ under `/usr/lib/modules` that you may read; `/dev/kvm` makes it quick. Where
 none can be started it says so and leaves the two out.
 
 The X11 tests use Xvfb, xdotool and setxkbmap. The desktop test also needs xclip.
+`cargo test -p desktop --test windows` has two windows in one process. Those of
+its tests that show them, press keys or write on the clipboard run only where
+nobody is at work, on an X server without a window manager as Xvfb is, or with
+`--include-ignored`.
 The Wayland smoke test starts a private virtual KWin session. Install the Qt
 Wayland plugin for the version of Qt used by `kscreen-doctor` to test
 fractional scaling. Use a disposable display for the extension windows.

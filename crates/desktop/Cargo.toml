@@ -11,5 +11,10 @@ repository.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 macos = { path = "../macos" }
 
+# A window is the main thread's: it runs its tests there itself.
+[[test]]
+name = "windows"
+harness = false
+
 [lints]
 workspace = true

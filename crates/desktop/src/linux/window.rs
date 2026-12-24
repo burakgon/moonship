@@ -1,7 +1,10 @@
-//! One GTK window. Only the main thread touches its state. A worker can
-//! queue a wake, including after the window closed, without holding any
-//! GTK object or a pointer to the window.
+//! The App's GTK windows. Only the main thread touches their state. What
+//! GTK calls back carries the number of the window it was asked for, and
+//! one that comes after that window closed does nothing. A worker can queue
+//! a wake, also after the window closed, without holding any GTK object or
+//! a pointer to the window.
 use super::graphics::{Buffer, Device, Frame, PixelFormat, Texture};
+use super::tip::Tip;
 use super::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -107,16 +110,26 @@ pub trait Handler {
 #[derive(Debug, Clone, Copy)]
 pub struct App(Ptr);
 #[derive(Debug)]
-pub struct Window;
-#[derive(Debug, Clone, Copy)]
-pub struct View(std::marker::PhantomData<Rc<()>>);
-const VIEW: View = View(std::marker::PhantomData);
+pub struct Window(View);
+/// A window by its number, which it gets as it opens and none gets again.
+/// Once it is closed, what is asked of it does nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View(u32, std::marker::PhantomData<Rc<()>>);
 
+/// Wakes the window of the number, whichever thread it is on.
 #[derive(Debug, Clone, Default)]
-pub struct Waker(Arc<AtomicBool>);
+pub struct Waker(u32, Arc<AtomicBool>);
 
 thread_local! {
-    static ACTIVE: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
+    /// The open windows by their numbers, in the order they opened.
+    static OPEN: RefCell<Vec<(u32, Rc<State>)>> = const { RefCell::new(Vec::new()) };
+    /// The window at hand: the one that hears an event, or was asked for
+    /// something. None is 0.
+    static HERE: Cell<u32> = const { Cell::new(0) };
+    /// The number given last.
+    static GIVEN: Cell<u32> = const { Cell::new(0) };
+    /// The main loop has begun.
+    static RUNNING: Cell<bool> = const { Cell::new(false) };
     static DARK: Cell<Option<bool>> = const { Cell::new(None) };
     /// The look the window's Theme fixes, over the application's.
     static WINDOW_DARK: Cell<Option<bool>> = const { Cell::new(None) };
@@ -168,12 +181,14 @@ struct State {
     dock: Cell<&'static [MenuItem]>,
     checked: RefCell<HashSet<isize>>,
     titles: RefCell<HashMap<isize, String>>,
+    tip: Tip,
     pointer: Cell<(f64, f64)>,
     pressed: Cell<input::Buttons>,
     /// The press, or the button let go of, that GTK hands round now is told.
     told: Cell<bool>,
     down: RefCell<HashSet<u16>>,
-    saved_frame: Cell<bool>,
+    /// What its size is remembered under, if it is.
+    saved_frame: RefCell<Option<String>>,
     visible: Cell<bool>,
     dragging: Cell<Ptr>,
     drag_clicks: Cell<usize>,
@@ -181,11 +196,60 @@ struct State {
     moving: Cell<bool>,
 }
 
+/// Has a window at hand for as long as this is held, and after it the one
+/// that was before. All that comes from GTK or from the App begins with it:
+/// one window can be told something in the middle of another's event.
+struct Here(u32);
+
+impl Here {
+    fn enter(window: u32) -> Self {
+        Self(HERE.replace(window))
+    }
+    /// The window a signal or a source of GTK's was asked for, unless it is
+    /// closed by now.
+    fn of(data: Ptr) -> Option<Self> {
+        Self::find(|window, _| window as usize == data as usize)
+    }
+    /// The first window that is meant.
+    fn find(meant: impl Fn(u32, &State) -> bool) -> Option<Self> {
+        let found = OPEN.with_borrow(|open| open.iter().find(|(window, s)| meant(*window, s)).map(|(window, _)| *window));
+        found.map(Self::enter)
+    }
+    /// The window opened first of those open: it has what the App has once.
+    fn first() -> Option<Self> {
+        Self::find(|_, _| true)
+    }
+    /// The window at hand, for GTK to hand back to [`Here::of`].
+    fn data() -> Ptr {
+        HERE.get() as usize as Ptr
+    }
+}
+
+impl Drop for Here {
+    fn drop(&mut self) {
+        HERE.set(self.0);
+    }
+}
+
+fn here() -> View {
+    View(HERE.get(), std::marker::PhantomData)
+}
 fn current() -> Option<Rc<State>> {
-    ACTIVE.with(|active| active.borrow().clone())
+    let here = HERE.get();
+    OPEN.with_borrow(|open| open.iter().find(|(window, _)| *window == here).map(|(_, s)| s.clone()))
 }
 fn state() -> Rc<State> {
     current().expect("Moonship window is open")
+}
+/// Every window that is open now, in the order they opened.
+fn windows() -> Vec<View> {
+    OPEN.with_borrow(|open| open.iter().map(|(window, _)| View(*window, std::marker::PhantomData)).collect())
+}
+/// Tells every window that things look different now.
+fn looks_changed() {
+    for view in windows() {
+        view.at(|_| emit(Event::Appearance));
+    }
 }
 
 fn emit(event: Event) {
@@ -208,13 +272,17 @@ fn emit(event: Event) {
         let Some(event) = s.queue.borrow_mut().pop_front() else {
             break;
         };
-        handler.event(VIEW, event);
+        handler.event(here(), event);
+        // The event may have closed the window: what waits is no one's.
+        if current().is_none() {
+            break;
+        }
     }
 }
 
-extern "C" fn wake(_: Ptr) -> i32 {
-    if let Some(s) = current() {
-        s.wake.0.store(false, Ordering::Release);
+extern "C" fn wake(window: Ptr) -> i32 {
+    if let Some(_here) = Here::of(window) {
+        state().wake.1.store(false, Ordering::Release);
         emit(Event::Wake);
     }
     0
@@ -222,9 +290,9 @@ extern "C" fn wake(_: Ptr) -> i32 {
 
 impl Waker {
     pub fn wake(&self) {
-        if !self.0.swap(true, Ordering::AcqRel) {
+        if !self.1.swap(true, Ordering::AcqRel) {
             unsafe {
-                g_idle_add_full(0, wake, ptr::null_mut(), ptr::null_mut());
+                g_idle_add_full(0, wake, self.0 as usize as Ptr, ptr::null_mut());
             }
         }
     }
@@ -233,53 +301,53 @@ impl Waker {
             g_timeout_add(
                 delay.as_millis().clamp(1, u32::MAX as u128) as u32,
                 wake,
-                ptr::null_mut(),
+                self.0 as usize as Ptr,
             );
         }
     }
 }
 
+/// Has a signal of the window at hand call back with that window.
 unsafe fn connect(object: Ptr, signal: &CStr, callback: *const ()) {
     // SAFETY: each callback below matches its signal's C declaration.
     unsafe {
-        g_signal_connect_data(object, signal.as_ptr(), callback, ptr::null_mut(), ptr::null_mut(), 0);
+        g_signal_connect_data(object, signal.as_ptr(), callback, Here::data(), ptr::null_mut(), 0);
     }
 }
 
-extern "C" fn close(_: Ptr, _: Ptr) -> i32 {
+extern "C" fn close(_: Ptr, window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 1 };
     emit(Event::Close);
     1
 }
-extern "C" fn active(win: Ptr, _: Ptr, _: Ptr) {
+extern "C" fn active(win: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let focused = unsafe { gtk_window_is_active(win) } != 0;
     input::focus(focused);
     emit(Event::Focus(focused));
 }
-extern "C" fn fullscreen(win: Ptr, _: Ptr, _: Ptr) {
+extern "C" fn fullscreen(win: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     let full = unsafe { gtk_window_is_fullscreen(win) } != 0;
-    if let Some(s) = current() {
-        s.fullscreen.set(full);
-        menus::sync_fullscreen();
-    }
+    state().fullscreen.set(full);
+    menus::sync_fullscreen();
     emit(Event::FullScreen(full));
 }
 /// The strip draws maximize or restore as the window is.
-extern "C" fn maximized(_: Ptr, _: Ptr, _: Ptr) {
-    if current().is_some() {
-        let (width, height, scale) = VIEW.size();
-        emit(Event::Resized { width, height, scale });
-        VIEW.request_frame();
-    }
+extern "C" fn maximized(_: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    here().tell_size();
+    here().request_frame();
 }
-extern "C" fn mapped(area: Ptr, _: Ptr) {
-    if let Some(s) = current() {
-        let shown = unsafe { gtk_widget_get_mapped(area) } != 0;
-        s.visible.set(shown);
-        s.frame.set(false);
-        emit(Event::Visible(shown));
-        if shown {
-            VIEW.request_frame();
-        }
+extern "C" fn mapped(area: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    let s = state();
+    let shown = unsafe { gtk_widget_get_mapped(area) } != 0;
+    s.visible.set(shown);
+    s.frame.set(false);
+    emit(Event::Visible(shown));
+    if shown {
+        here().request_frame();
     }
 }
 // GtkGLArea can allocate an integer-scaled framebuffer for a fractional
@@ -294,17 +362,20 @@ fn fit_surface() {
         if !surface.is_null() && w > 0 && h > 0 {
             let scale = gdk_surface_get_scale(surface);
             let pixels = |n: i32| (f64::from(n) * scale).round() as usize;
-            VIEW.resize(pixels(w), pixels(h), scale);
+            here().resize(pixels(w), pixels(h), scale);
         }
     }
 }
-extern "C" fn resize(_: Ptr, _: i32, _: i32, _: Ptr) {
+extern "C" fn resize(_: Ptr, _: i32, _: i32, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     fit_surface();
 }
-extern "C" fn scale_changed(_: Ptr, _: Ptr, _: Ptr) {
+extern "C" fn scale_changed(_: Ptr, _: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     fit_surface();
 }
-extern "C" fn realized(native: Ptr, _: Ptr) {
+extern "C" fn realized(native: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
     // Moving between two fractional scales need not change the GL size.
     // SAFETY: the newly realized GtkWindow owns this GdkSurface.
     unsafe {
@@ -314,26 +385,26 @@ extern "C" fn realized(native: Ptr, _: Ptr) {
         }
     }
 }
-extern "C" fn frame(_: Ptr) -> i32 {
-    if let Some(s) = current()
-        && s.frame.replace(false)
-    {
+extern "C" fn frame(window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 0 };
+    if state().frame.replace(false) {
         emit(Event::Frame);
     }
     0
 }
-extern "C" fn tick(_: Ptr, _: Ptr, _: Ptr) -> i32 {
-    frame(ptr::null_mut())
+extern "C" fn tick(_: Ptr, _: Ptr, window: Ptr) -> i32 {
+    frame(window)
 }
-extern "C" fn render(_: Ptr, _: Ptr, _: Ptr) -> i32 {
-    if let Some(s) = current()
-        && let Some(t) = s.texture.borrow().as_ref()
-    {
+extern "C" fn render(_: Ptr, _: Ptr, window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 1 };
+    if let Some(t) = state().texture.borrow().as_ref() {
         t.present();
     }
     1
 }
-pub(super) extern "C" fn browser_event(_: Ptr, id: u32, action: u32) {
+/// The pages lie over the window whose overlay the host was given.
+pub(super) extern "C" fn browser_event(overlay: Ptr, id: u32, action: u32) {
+    let Some(_here) = Here::find(|_, s| s.overlay == overlay) else { return };
     emit(Event::Browser { id, action });
 }
 
@@ -356,12 +427,14 @@ impl App {
         }
     }
     pub fn run(&self) {
-        let (width, height, scale) = VIEW.size();
-        emit(Event::Resized { width, height, scale });
+        RUNNING.set(true);
+        for view in windows() {
+            view.tell_size();
+        }
         unsafe {
             g_main_loop_run(self.0);
-            if let Some(s) = current() {
-                super::browser::quit(s.overlay);
+            if let Some(_here) = Here::first() {
+                super::browser::quit(state().overlay);
             }
             g_main_loop_unref(self.0);
         }
@@ -369,8 +442,8 @@ impl App {
     pub fn terminate(&self) {
         // The first browser tab can enter Chromium's GLib loop inside
         // ours. Ask it to return before leaving the outer GTK loop.
-        if let Some(s) = current() {
-            let _ = super::browser::call(s.overlay, "stop-loop");
+        if let Some(_here) = Here::first() {
+            let _ = super::browser::call(state().overlay, "stop-loop");
         }
         unsafe {
             g_main_loop_quit(self.0);
@@ -383,15 +456,18 @@ impl App {
     }
     pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
         DARK.set(dark);
-        if current().is_some() {
+        if !windows().is_empty() {
             input::appearance(WINDOW_DARK.get().or(dark));
-            emit(Event::Appearance);
+            looks_changed();
         }
         Ok(())
     }
+    /// The badge is told in the title of the first window.
     pub fn set_badge(&self, label: Option<&str>) -> Result<(), String> {
-        state().badge.replace(label.unwrap_or_default().into());
-        update_title();
+        if let Some(_here) = Here::first() {
+            state().badge.replace(label.unwrap_or_default().into());
+            update_title();
+        }
         Ok(())
     }
 }
@@ -405,12 +481,12 @@ impl Window {
         _: bool,
         handler: Box<dyn Handler>,
     ) -> Result<Self, String> {
-        if current().is_some() {
-            return Err("another window is already open".into());
-        }
         let null = ptr::null_mut();
+        GIVEN.set(GIVEN.get() + 1);
+        let view = View(GIVEN.get(), std::marker::PhantomData);
+        let _here = Here::enter(view.0);
         // SAFETY: GTK owns each child through its parent. Window::drop
-        // destroys the parent after the main loop returns.
+        // destroys the parent.
         unsafe {
             let native = gtk_window_new();
             // No title bar of GTK's: Moonship's strip is the window's top, as
@@ -455,7 +531,7 @@ impl Window {
                 device: device.clone(),
                 title: RefCell::new(title.into()),
                 queue: RefCell::default(),
-                wake: Waker::default(),
+                wake: Waker(view.0, Arc::default()),
                 texture: RefCell::default(),
                 frame: Cell::new(false),
                 option: Cell::default(),
@@ -476,18 +552,19 @@ impl Window {
                 dock: Cell::new(&[]),
                 checked: RefCell::default(),
                 titles: RefCell::default(),
+                tip: Tip::default(),
                 pointer: Cell::default(),
                 pressed: Cell::default(),
                 told: Cell::new(false),
                 down: RefCell::default(),
                 badge: RefCell::default(),
-                saved_frame: Cell::default(),
+                saved_frame: RefCell::default(),
                 visible: Cell::default(),
                 dragging: Cell::new(null),
                 drag_clicks: Cell::new(0),
                 moving: Cell::new(false),
             });
-            ACTIVE.with(|active| active.replace(Some(s.clone())));
+            OPEN.with_borrow_mut(|open| open.push((view.0, s.clone())));
             connect(native, c"close-request", close as *const ());
             connect(native, c"realize", realized as *const ());
             connect(native, c"notify::is-active", active as *const ());
@@ -499,48 +576,82 @@ impl Window {
             connect(area, c"render", render as *const ());
             input::install(&s);
         }
-        Ok(Self)
+        // The one before the main loop is told its size as that begins.
+        if RUNNING.get() {
+            view.tell_size();
+        }
+        Ok(Self(view))
     }
     pub fn view(&self) -> View {
-        VIEW
+        self.0
     }
     pub fn show(&self) {
-        unsafe {
-            gtk_window_present(state().native);
-            gtk_widget_grab_focus(state().area);
-        }
+        self.0.at(|s| unsafe { gtk_window_present(s.native) });
+        self.0.at(|s| unsafe { gtk_widget_grab_focus(s.area) });
     }
     pub fn set_appearance(&self, dark: Option<bool>) -> Result<(), String> {
-        VIEW.set_window_appearance(dark)
+        self.0.set_window_appearance(dark)
     }
-    pub fn remember_frame(&self, _: &str) -> Result<(), String> {
-        if let (Some(w), Some(h)) = (remembered_number("Width"), remembered_number("Height")) {
-            VIEW.set_size(w.clamp(320., 16384.), h.clamp(200., 16384.));
+    /// Opens the window as large as the one of this name was left, and
+    /// keeps its size under the name as it closes. The App's own window is
+    /// `Moonship`; any other name is letters and digits.
+    pub fn remember_frame(&self, name: &str) -> Result<(), String> {
+        let [width, height] = frame_keys(name);
+        if let (Some(w), Some(h)) = (remembered_number(&width), remembered_number(&height)) {
+            self.0.set_size(w.clamp(320., 16384.), h.clamp(200., 16384.));
         }
-        state().saved_frame.set(true);
+        self.0.at(|s| s.saved_frame.replace(Some(name.into())));
         Ok(())
     }
 }
 
+/// What the width and the height of the window of a name are kept under:
+/// those of the App's own as they were before there could be another.
+fn frame_keys(name: &str) -> [String; 2] {
+    let name = if name == "Moonship" { "" } else { name };
+    ["Width", "Height"].map(|side| format!("{name}{side}"))
+}
+
 impl Drop for Window {
+    /// Closes the window. Its handler is told of nothing any longer, not of
+    /// this either. In the middle of its own event GTK goes on with the
+    /// window after that, or its input method does: it goes once they are
+    /// through, and at once where nothing of it is at work.
     fn drop(&mut self) {
-        let Some(s) = current() else { return };
-        if s.saved_frame.get() && unsafe { gtk_window_is_fullscreen(s.native) } == 0 {
+        let Some((_here, s)) = self.0.enter() else { return };
+        if let Some(name) = s.saved_frame.borrow().as_deref()
+            && unsafe { gtk_window_is_fullscreen(s.native) } == 0
+        {
             let (w, h, scale) = s.size.get();
-            remember_number("Width", Some(w as f64 / scale));
-            remember_number("Height", Some(h as f64 / scale));
+            let [width, height] = frame_keys(name);
+            remember_number(&width, Some(w as f64 / scale));
+            remember_number(&height, Some(h as f64 / scale));
         }
-        unsafe {
-            input::uninstall(&s);
-            menus::uninstall(&s);
-            gtk_window_destroy(s.native);
+        OPEN.with_borrow_mut(|open| open.retain(|(window, _)| *window != self.0.0));
+        let at_work = s.handler.try_borrow_mut().is_err();
+        let s = Rc::into_raw(s).cast_mut().cast();
+        if at_work {
+            unsafe { g_idle_add_full(-100, destroy, s, ptr::null_mut()) };
+        } else {
+            destroy(s);
         }
-        ACTIVE.with(|active| active.take());
     }
 }
 
+/// Takes down what GTK has of a window that closed, and its handler.
+extern "C" fn destroy(s: Ptr) -> i32 {
+    // SAFETY: the window's state as it was handed over, for this one call.
+    unsafe {
+        let s = Rc::from_raw(s.cast::<State>());
+        input::uninstall(&s);
+        menus::uninstall(&s);
+        gtk_window_destroy(s.native);
+    }
+    0
+}
+
 #[derive(Debug)]
-pub struct Drawable(Rc<Texture>);
+pub struct Drawable(Rc<Texture>, View);
 impl Drawable {
     pub fn texture(&self) -> &Texture {
         &self.0
@@ -549,12 +660,13 @@ impl Drawable {
         Ok((self.0.copy(), self.0.width, self.0.height))
     }
     pub fn present(&self, _: &Frame) {
-        let s = state();
-        if s.visible.get() {
-            unsafe {
-                gtk_gl_area_queue_render(s.area);
+        self.1.at(|s| {
+            if s.visible.get() {
+                unsafe {
+                    gtk_gl_area_queue_render(s.area);
+                }
             }
-        }
+        });
     }
 }
 
@@ -572,106 +684,129 @@ fn update_title() {
     }
 }
 
+/// What is answered for a window that is closed by now.
+fn closed<T>() -> Result<T, String> {
+    Err("the window is closed".into())
+}
+
 impl View {
+    /// This window at hand, and its state, unless it is closed by now.
+    fn enter(self) -> Option<(Here, Rc<State>)> {
+        let here = Here::enter(self.0);
+        Some((here, current()?))
+    }
+    /// Does something at this window, unless it is closed by now.
+    fn at<T>(self, act: impl FnOnce(&State) -> T) -> Option<T> {
+        let (_here, s) = self.enter()?;
+        Some(act(&s))
+    }
     pub fn browser(self, action: &str) -> Result<String, String> {
-        super::browser::call(state().overlay, action)
+        self.at(|s| super::browser::call(s.overlay, action)).unwrap_or_else(closed)
     }
     pub fn request_frame(self) {
-        let s = state();
+        let Some((_here, s)) = self.enter() else { return };
         if s.frame.replace(true) {
             return;
         }
         unsafe {
             if s.visible.get() {
-                gtk_widget_add_tick_callback(s.area, tick, ptr::null_mut(), ptr::null_mut());
+                gtk_widget_add_tick_callback(s.area, tick, Here::data(), ptr::null_mut());
             } else if HIDDEN.get() {
-                g_idle_add_full(100, frame, ptr::null_mut(), ptr::null_mut());
+                g_idle_add_full(100, frame, Here::data(), ptr::null_mut());
             } else {
                 s.frame.set(false);
             }
         }
     }
     pub fn next_drawable(self) -> Option<Drawable> {
-        let s = state();
+        let (_here, s) = self.enter()?;
         let (w, h, _) = s.size.get();
         let mut texture = s.texture.borrow_mut();
         if texture.as_ref().is_none_or(|t| (t.width, t.height) != (w, h)) {
             *texture = Some(Rc::new(s.device.texture(PixelFormat::Bgra8, w, h, true).ok()?));
         }
-        texture.clone().map(Drawable)
+        texture.clone().map(|texture| Drawable(texture, self))
     }
     pub fn waker(self) -> Waker {
-        state().wake.clone()
+        self.at(|s| s.wake.clone()).unwrap_or_default()
     }
     pub fn size(self) -> (usize, usize, f64) {
-        state().size.get()
+        self.at(|s| s.size.get()).unwrap_or((0, 0, 1.))
+    }
+    fn tell_size(self) {
+        let (width, height, scale) = self.size();
+        self.at(|_| emit(Event::Resized { width, height, scale }));
     }
     fn resize(self, width: usize, height: usize, scale: f64) {
         let next = (width, height, scale);
-        if state().size.replace(next) != next {
-            emit(Event::Resized { width, height, scale });
+        if self.at(|s| s.size.replace(next)).is_some_and(|size| size != next) {
+            self.tell_size();
         }
     }
     pub fn set_size(self, w: f64, h: f64) {
-        unsafe {
-            gtk_window_set_default_size(state().native, w as i32, h as i32);
-        }
+        self.at(|s| unsafe { gtk_window_set_default_size(s.native, w as i32, h as i32) });
         let scale = self.size().2;
         self.resize((w * scale) as usize, (h * scale) as usize, scale);
     }
     pub fn set_text_cursor(self, x: usize, y: usize, w: usize, h: usize) {
         let rect = [x, y, w, h];
-        if state().cursor.replace(rect) != rect {
-            input::cursor(rect);
-        }
+        self.at(|s| {
+            if s.cursor.replace(rect) != rect {
+                input::cursor(rect);
+            }
+        });
     }
     pub fn text_cursor(self) -> [usize; 4] {
-        state().cursor.get()
+        self.at(|s| s.cursor.get()).unwrap_or_default()
     }
     pub fn set_window_title(self, title: &str) {
-        state().title.replace(title.into());
-        update_title();
+        self.at(|s| {
+            s.title.replace(title.into());
+            update_title();
+        });
     }
     pub fn window_title(self) -> String {
-        state().title.borrow().clone()
+        self.at(|s| s.title.borrow().clone()).unwrap_or_default()
     }
     /// The tip of what the pointer is on. Moonship draws its own tips, in
     /// its look: the view keeps the words and wakes the window when they
     /// have been held long enough to be shown.
     pub fn tool_tip(self, tip: Option<&str>) {
-        if let Some(after) = super::tip::hold(tip) {
-            self.waker().wake_after(after);
-        }
+        self.at(|s| {
+            if let Some(after) = s.tip.hold(tip) {
+                s.wake.wake_after(after);
+            }
+        });
     }
-
     /// The tip of what the pointer is on in this window, held long enough to
     /// be shown, unless a press put it away: Moonship draws it.
     pub fn held_tip(&self) -> Option<String> {
-        super::tip::held()
+        self.at(|s| s.tip.held())?
     }
 
     /// Puts the tip away until the pointer is on something else, as a
     /// press does: whether one showed.
     pub fn put_tip_away(self) -> bool {
-        super::tip::put_away()
+        self.at(|s| s.tip.put_away()).unwrap_or_default()
     }
     pub fn on_screen(self) -> bool {
-        state().visible.get()
+        self.at(|s| s.visible.get()).unwrap_or_default()
     }
     /// The header bar and the menus take the Theme's side, light or dark, or
-    /// the application's when it fixes one, or else the desktop's own.
+    /// the application's when it fixes one, or else the desktop's own. GTK
+    /// has one look for all its windows.
     pub fn set_window_appearance(self, dark: Option<bool>) -> Result<(), String> {
-        WINDOW_DARK.set(dark);
-        input::appearance(dark.or(DARK.get()));
+        self.at(|_| {
+            WINDOW_DARK.set(dark);
+            input::appearance(dark.or(DARK.get()));
+        });
         Ok(())
     }
     pub fn bring_forward(self) {
-        unsafe {
-            gtk_window_present(state().native);
-        }
+        self.at(|s| unsafe { gtk_window_present(s.native) });
     }
     pub fn move_window(self) -> bool {
-        input::begin_move()
+        self.at(|_| input::begin_move()).unwrap_or_default()
     }
     /// The window's buttons as the desktop asks for them, GTK's
     /// `gtk-decoration-layout`: those before the colon at the window's
@@ -680,51 +815,50 @@ impl View {
         input::decoration_layout()
     }
     pub fn maximized(self) -> bool {
-        unsafe { gtk_window_is_maximized(state().native) != 0 }
+        self.at(|s| unsafe { gtk_window_is_maximized(s.native) != 0 }).unwrap_or_default()
     }
     pub fn minimize(self) {
-        unsafe { gtk_window_minimize(state().native) }
+        self.at(|s| unsafe { gtk_window_minimize(s.native) });
     }
     pub fn toggle_maximize(self) {
-        let native = state().native;
-        unsafe {
-            if gtk_window_is_maximized(native) != 0 {
-                gtk_window_unmaximize(native);
+        self.at(|s| unsafe {
+            if gtk_window_is_maximized(s.native) != 0 {
+                gtk_window_unmaximize(s.native);
             } else {
-                gtk_window_maximize(native);
+                gtk_window_maximize(s.native);
             }
-        }
+        });
     }
     /// Closes the window as its close button does: the App hears Close
     /// and decides.
     pub fn close_window(self) {
-        unsafe { gtk_window_close(state().native) }
+        self.at(|s| unsafe { gtk_window_close(s.native) });
     }
     /// Where the primary menu's button is, in pixels of the window: the
     /// menu opens under it, by a press there and by F10.
     pub fn place_main_menu(self, x: usize, y: usize, width: usize, height: usize) {
         let scale = self.size().2.max(1.);
         let at = [x, y, width, height].map(|n| (n as f64 / scale).round() as i32);
-        state().menu_at.set(at);
+        self.at(|s| s.menu_at.set(at));
     }
     pub fn open_main_menu(self) {
-        menus::open_main_menu();
+        self.at(|_| menus::open_main_menu());
     }
     /// What a right or middle press on the strip's empty room does, as the
     /// desktop says for a title bar: whether it did something.
     pub fn title_bar_press(self, button: usize) -> bool {
-        input::title_bar_press(button)
+        self.at(|_| input::title_bar_press(button)).unwrap_or_default()
     }
     pub fn set_option(self, o: OptionKey) {
-        state().option.set(o);
+        self.at(|s| s.option.set(o));
     }
     pub fn option(self) -> OptionKey {
-        state().option.get()
+        self.at(|s| s.option.get()).unwrap_or_default()
     }
     /// Has the window take every key pressed before the menus do, or no
     /// longer: so that a key a command has can be recorded for another.
     pub fn take_every_key(self, all: bool) {
-        state().every_key.set(all);
+        self.at(|s| s.every_key.set(all));
     }
     pub fn surfaces(self) -> usize {
         2
@@ -741,59 +875,61 @@ impl View {
     pub fn press_moves_window(self) -> bool {
         false
     }
+    fn full_screen(self, full: bool) {
+        self.at(|s| {
+            s.fullscreen.set(full);
+            menus::sync_fullscreen();
+            emit(Event::FullScreen(full));
+        });
+    }
     pub fn enter_full_screen(self) {
         if HIDDEN.get() {
-            state().fullscreen.set(true);
-            menus::sync_fullscreen();
-            emit(Event::FullScreen(true));
+            self.full_screen(true);
         } else {
-            unsafe {
-                gtk_window_fullscreen(state().native);
-            }
+            self.at(|s| unsafe { gtk_window_fullscreen(s.native) });
         }
     }
     pub fn exit_full_screen(self) {
         if HIDDEN.get() {
-            state().fullscreen.set(false);
-            menus::sync_fullscreen();
-            emit(Event::FullScreen(false));
+            self.full_screen(false);
         } else {
-            unsafe {
-                gtk_window_unfullscreen(state().native);
-            }
+            self.at(|s| unsafe { gtk_window_unfullscreen(s.native) });
         }
     }
     pub fn fail_full_screen(self) {
-        state().fullscreen.set(false);
-        menus::sync_fullscreen();
-        emit(Event::FullScreen(false));
+        self.full_screen(false);
     }
-    pub fn compose(self, s: &str, selected: usize) -> Result<(), String> {
-        state().marked.borrow_mut().clone_from(&s.to_owned());
-        emit(Event::Marked {
-            text: s.into(),
-            selected,
-        });
-        Ok(())
+    pub fn compose(self, text: &str, selected: usize) -> Result<(), String> {
+        self.at(|s| {
+            s.marked.replace(text.into());
+            emit(Event::Marked { text: text.into(), selected });
+        })
+        .map_or_else(closed, Ok)
     }
-    pub fn commit(self, s: &str) -> Result<(), String> {
-        let active = state();
-        if !active.marked.borrow().is_empty() {
-            active.marked.borrow_mut().clear();
-            emit(Event::Marked {
-                text: String::new(),
-                selected: 0,
-            });
+    pub fn commit(self, text: &str) -> Result<(), String> {
+        self.at(|s| {
+            if !s.marked.borrow().is_empty() {
+                s.marked.borrow_mut().clear();
+                emit(Event::Marked {
+                    text: String::new(),
+                    selected: 0,
+                });
+            }
+            emit(Event::Text(text.into()));
+        })
+        .map_or_else(closed, Ok)
+    }
+    /// Whether the window has a clipboard of its own, as a test's has.
+    fn own_clipboard(self) -> Result<(), String> {
+        if self.pasteboard_text().is_none() {
+            return Err("no pasteboard of its own".into());
         }
-        emit(Event::Text(s.into()));
         Ok(())
     }
     pub fn paste(self, s: &str) -> Result<(), String> {
-        if state().clipboard.borrow().is_none() {
-            return Err("no pasteboard of its own".into());
-        }
+        self.own_clipboard()?;
         self.set_pasteboard_text(s)?;
-        emit(Event::Paste(s.into()));
+        self.at(|_| emit(Event::Paste(s.into())));
         Ok(())
     }
     /// A PNG picture pasted from a pasteboard of its own that holds no
@@ -806,38 +942,35 @@ impl View {
         Err("files come as text here".into())
     }
     pub fn paste_picture(self, png: &[u8]) -> Result<(), String> {
-        if state().clipboard.borrow().is_none() {
-            return Err("no pasteboard of its own".into());
-        }
+        self.own_clipboard()?;
         let path = picture_path().ok_or("no folder for pictures")?;
         std::fs::write(&path, png).map_err(|e| e.to_string())?;
-        emit(Event::Picture(path.display().to_string()));
+        self.at(|_| emit(Event::Picture(path.display().to_string())));
         Ok(())
     }
     pub fn copy(self) {
-        emit(Event::Copy);
+        self.at(|_| emit(Event::Copy));
     }
     pub fn pretend_drop(self, items: Vec<Dropped>, x: f64, y: f64) {
-        emit(Event::Drop { items, x, y });
+        self.at(|_| emit(Event::Drop { items, x, y }));
     }
     pub fn focus(self, on: bool) {
-        emit(Event::Focus(on));
+        self.at(|_| emit(Event::Focus(on)));
     }
     pub fn visible(self, on: bool) {
-        emit(Event::Visible(on));
+        self.at(|_| emit(Event::Visible(on)));
     }
     pub fn leave(self) {
-        emit(Event::Left);
+        self.at(|_| emit(Event::Left));
     }
     pub fn pretend_layout(self, layout: &str) {
-        *state().layout.borrow_mut() = Some(layout.into());
+        self.at(|s| s.layout.replace(Some(layout.into())));
     }
     pub fn key(self, key: &Key) -> Result<(), String> {
-        input::send(key.clone());
-        Ok(())
+        self.at(|_| input::send(key.clone())).map_or_else(closed, Ok)
     }
     pub fn key_equivalent(self, key: &Key) -> Result<bool, String> {
-        Ok(input::equivalent(key))
+        self.at(|_| input::equivalent(key)).map_or_else(closed, Ok)
     }
     pub fn mouse(
         self,
@@ -848,69 +981,74 @@ impl View {
         modifiers: usize,
         clicks: usize,
     ) -> Result<(), String> {
-        emit(Event::Mouse(Mouse {
-            kind,
-            button,
-            x,
-            y,
-            modifiers,
-            clicks,
-        }));
-        Ok(())
+        self.at(|_| {
+            emit(Event::Mouse(Mouse {
+                kind,
+                button,
+                x,
+                y,
+                modifiers,
+                clicks,
+            }));
+        })
+        .map_or_else(closed, Ok)
     }
     pub fn scroll(self, dx: i32, dy: i32, precise: bool, x: f64, y: f64) -> Result<(), String> {
-        emit(Event::Scroll(Scroll {
-            dx: dx as f64,
-            dy: dy as f64,
-            precise,
-            x,
-            y,
-            modifiers: 0,
-        }));
-        Ok(())
+        self.at(|_| {
+            emit(Event::Scroll(Scroll {
+                dx: dx as f64,
+                dy: dy as f64,
+                precise,
+                x,
+                y,
+                modifiers: 0,
+            }));
+        })
+        .map_or_else(closed, Ok)
     }
     pub fn use_private_pasteboard(self, _: &str) -> Result<(), String> {
-        state().clipboard.replace(Some(String::new()));
+        self.at(|s| s.clipboard.replace(Some(String::new())));
         Ok(())
     }
     pub fn release_private_pasteboard(self) {
-        state().clipboard.take();
+        self.at(|s| s.clipboard.take());
     }
     pub fn pasteboard_text(self) -> Option<String> {
-        state().clipboard.borrow().clone()
+        self.at(|s| s.clipboard.borrow().clone())?
     }
     pub fn set_pasteboard_text(self, s: &str) -> Result<(), String> {
-        let active = state();
-        if let Some(private) = active.clipboard.borrow_mut().as_mut() {
-            *private = s.into();
-        } else {
-            unsafe {
-                gdk_clipboard_set_text(gtk_widget_get_clipboard(active.area), name(s).as_ptr());
+        self.at(|active| {
+            if let Some(private) = active.clipboard.borrow_mut().as_mut() {
+                *private = s.into();
+            } else {
+                unsafe {
+                    gdk_clipboard_set_text(gtk_widget_get_clipboard(active.area), name(s).as_ptr());
+                }
             }
-        }
-        Ok(())
+        })
+        .map_or_else(closed, Ok)
     }
     /// A delayed clipboard provider must never deliver text, or the
     /// keystrokes behind it, to a different terminal or computer.
     pub fn cancel_paste(self) {
-        let s = state();
-        s.pasting.set(0);
-        s.after_paste.borrow_mut().clear();
+        self.at(|s| {
+            s.pasting.set(0);
+            s.after_paste.borrow_mut().clear();
+        });
     }
     pub fn pending_paste(self) -> Option<usize> {
-        let ticket = state().pasting.get();
-        (ticket != 0).then_some(ticket)
+        self.at(|s| s.pasting.get()).filter(|ticket| *ticket != 0)
     }
     /// Only the first claim starts the launch's input deadline.
     pub fn claim_opening_paste(self) -> bool {
-        !state().opening_paste.replace(true)
+        self.at(|s| !s.opening_paste.replace(true)).unwrap_or_default()
     }
     pub fn read_paste(self) {
+        let Some((_here, s)) = self.enter() else { return };
         if let Some(content) = self.pasteboard_text() {
             emit(Event::Paste(content));
             return;
         }
-        let s = state();
         if s.pasting.get() == 0 {
             use std::sync::atomic::{AtomicUsize, Ordering};
             static NEXT: AtomicUsize = AtomicUsize::new(1);
@@ -937,7 +1075,9 @@ impl View {
 
 extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     let value = unsafe { gdk_clipboard_read_text_finish(clipboard, result, ptr::null_mut()) };
-    if let Some(s) = current().filter(|s| s.pasting.get() == ticket as usize) {
+    // Each ticket is one window's: the window that asked is found by it.
+    if let Some(_here) = Here::find(|_, s| s.pasting.get() == ticket as usize) {
+        let s = state();
         s.pasting.set(0);
         let opening = s.opening_paste.get();
         let content = (!value.is_null()).then(|| unsafe { text(value) });
@@ -948,7 +1088,7 @@ extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
             emit(Event::Paste(text));
         } else if !opening {
             // No text: a picture, if there is one.
-            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, ptr::null_mut()) };
+            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, Here::data()) };
         }
         for event in s.after_paste.take() {
             emit(event);
@@ -964,12 +1104,13 @@ extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
     }
 }
 
-extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, _: Ptr) {
+extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, window: Ptr) {
     let texture = unsafe { gdk_clipboard_read_texture_finish(clipboard, result, ptr::null_mut()) };
     if texture.is_null() {
         return;
     }
-    let path = picture_path();
+    let here = Here::of(window);
+    let path = here.as_ref().and_then(|_| picture_path());
     let saved = path.as_ref().is_some_and(|path| unsafe { gdk_texture_save_to_png(texture, name(&path.display().to_string()).as_ptr()) != 0 });
     unsafe { g_object_unref(texture) };
     if let (true, Some(path)) = (saved, path) {
@@ -977,7 +1118,9 @@ extern "C" fn pasted_picture(clipboard: Ptr, result: Ptr, _: Ptr) {
     }
 }
 
+/// The pointer's shape over the window at hand.
 pub fn set_pointer(pointer: Pointer) {
+    let Some(s) = current() else { return };
     let cursor = match pointer {
         Pointer::Arrow => c"default",
         Pointer::Text => c"text",
@@ -986,7 +1129,7 @@ pub fn set_pointer(pointer: Pointer) {
         Pointer::Link => c"pointer",
     };
     unsafe {
-        gtk_widget_set_cursor_from_name(state().area, cursor.as_ptr());
+        gtk_widget_set_cursor_from_name(s.area, cursor.as_ptr());
     }
 }
 
@@ -1049,7 +1192,9 @@ pub fn secure_keyboard(on: bool) -> Result<(), String> {
 pub fn bundle() -> Option<String> {
     std::env::current_exe().ok().map(|p| p.display().to_string())
 }
+/// Folders and files given to the App from outside it go to its first window.
 pub fn open_with_app(paths: &[&str]) -> Result<(), String> {
+    let _here = Here::first();
     for path in paths {
         emit(Event::Open((*path).into()));
     }

@@ -203,7 +203,7 @@ pub(super) fn execute_action(action: &[u8]) -> bool {
     let s = state();
     match action {
         b"copy:" => emit(Event::Copy),
-        b"paste:" => VIEW.read_paste(),
+        b"paste:" => here().read_paste(),
         b"toggleFullScreen:" => {
             let full = if HIDDEN.get() {
                 s.fullscreen.get()
@@ -211,9 +211,9 @@ pub(super) fn execute_action(action: &[u8]) -> bool {
                 unsafe { gtk_window_is_fullscreen(s.native) != 0 }
             };
             if full {
-                VIEW.exit_full_screen();
+                here().exit_full_screen();
             } else {
-                VIEW.enter_full_screen();
+                here().enter_full_screen();
             }
         }
         b"performMiniaturize:" => unsafe { gtk_window_minimize(s.native) },
@@ -224,7 +224,7 @@ pub(super) fn execute_action(action: &[u8]) -> bool {
                 gtk_window_maximize(s.native);
             }
         },
-        b"arrangeInFront:" => VIEW.bring_forward(),
+        b"arrangeInFront:" => here().bring_forward(),
         b"orderFrontStandardAboutPanel:" => about(&s),
         _ => return false,
     }
@@ -576,14 +576,28 @@ fn menu_visible(s: &State) -> bool {
     unsafe { !main.is_null() && gtk_widget_get_visible(main) != 0 }
 }
 
+/// What a menu's action carries: the window at hand, whose menu it is, and
+/// below it the number of the command or of the action.
+fn chosen(number: isize) -> Ptr {
+    debug_assert!(i32::try_from(number).is_ok(), "{number} has no room beside its window");
+    ((HERE.get() as usize) << 32 | number as u32 as usize) as Ptr
+}
+
+/// The window whose menu was used, unless it is closed by now, and the
+/// number of what was chosen in it.
+fn choice(chosen: Ptr) -> Option<(Here, isize)> {
+    let here = Here::of((chosen as usize >> 32) as Ptr)?;
+    Some((here, chosen as usize as u32 as i32 as isize))
+}
+
 /// Adds an item to a section of a menu, and its action to the group once.
 unsafe fn append(section: Ptr, group: Ptr, added: &mut HashSet<String>, scope: &str, entry: &Entry) {
     // SAFETY: the caller owns the section and the group. Signal user_data
-    // carries an integer command tag or a small static action ID.
+    // carries numbers only.
     unsafe {
         let (action_name, callback, data) = match entry.target {
-            Target::Command(tag) => (command_action_name(tag), menu_command_activated as *const (), tag as Ptr),
-            Target::Action(id) => (action_name(id).to_owned(), menu_action_activated as *const (), id as Ptr),
+            Target::Command(tag) => (command_action_name(tag), menu_command_activated as *const (), chosen(tag)),
+            Target::Action(id) => (action_name(id).to_owned(), menu_action_activated as *const (), chosen(id as isize)),
         };
         if added.insert(action_name.clone()) {
             let cname = name(&action_name);
@@ -699,6 +713,21 @@ pub(super) fn sync_fullscreen() {
     }
 }
 
+/// Closes what menus the other windows have open: there is one at a time,
+/// as a press that opens it closes the one before, and on Wayland none opens
+/// while another window has one.
+fn close_others() {
+    for view in windows().into_iter().filter(|view| *view != here()) {
+        view.at(|s| {
+            for menu in [&s.popover, &s.main_popover].map(Cell::get) {
+                if !menu.is_null() {
+                    unsafe { gtk_popover_popdown(menu) };
+                }
+            }
+        });
+    }
+}
+
 pub(super) fn open_main_menu() {
     let Some(s) = current() else { return };
     let pop = s.main_popover.get();
@@ -709,6 +738,7 @@ pub(super) fn open_main_menu() {
         if gtk_widget_get_visible(pop) != 0 {
             gtk_popover_popdown(pop);
         } else {
+            close_others();
             gtk_popover_set_pointing_to(pop, &s.menu_at.get());
             gtk_popover_popup(pop);
         }
@@ -736,38 +766,41 @@ pub(super) unsafe fn uninstall(s: &State) {
     }
 }
 
-extern "C" fn main_popover_closed(_: Ptr, _: Ptr) {
-    if let Some(s) = current() {
-        if s.menu_dirty.get() {
-            rebuild_gtk_menu(&s);
-        }
-        // GTK restores the popover's anchor after emitting closed. Move
-        // focus on the next main-loop iteration so F10/Escape always
-        // gives the keyboard back to the terminal.
-        unsafe { g_idle_add_full(200, restore_focus, ptr::null_mut(), ptr::null_mut()); }
+extern "C" fn main_popover_closed(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    let s = state();
+    if s.menu_dirty.get() {
+        rebuild_gtk_menu(&s);
     }
+    // GTK restores the popover's anchor after emitting closed. Move
+    // focus on the next main-loop iteration so F10/Escape always
+    // gives the keyboard back to the terminal.
+    unsafe { g_idle_add_full(200, restore_focus, window, ptr::null_mut()); }
 }
 
-extern "C" fn restore_focus(_: Ptr) -> i32 {
-    if let Some(s) = current() && !menu_visible(&s) {
+extern "C" fn restore_focus(window: Ptr) -> i32 {
+    let Some(_here) = Here::of(window) else { return 0 };
+    let s = state();
+    if !menu_visible(&s) {
         unsafe { gtk_widget_grab_focus(s.area); }
     }
     0
 }
 
-extern "C" fn context_popover_closed(_: Ptr, _: Ptr) {
-    if let Some(s) = current() {
-        unsafe {
-            gtk_widget_grab_focus(s.area);
-        }
+extern "C" fn context_popover_closed(_: Ptr, window: Ptr) {
+    let Some(_here) = Here::of(window) else { return };
+    unsafe {
+        gtk_widget_grab_focus(state().area);
     }
 }
 
-extern "C" fn menu_command_activated(_: Ptr, _: Ptr, tag: Ptr) {
-    emit(Event::Command(tag as isize));
+extern "C" fn menu_command_activated(_: Ptr, _: Ptr, chosen: Ptr) {
+    let Some((_here, tag)) = choice(chosen) else { return };
+    emit(Event::Command(tag));
 }
 
-extern "C" fn menu_action_activated(_: Ptr, _: Ptr, id: Ptr) {
+extern "C" fn menu_action_activated(_: Ptr, _: Ptr, chosen: Ptr) {
+    let Some((_here, id)) = choice(chosen) else { return };
     if let Some(bytes) = action_bytes(id as usize) {
         execute_action(bytes);
     }
@@ -777,7 +810,7 @@ impl View {
     /// Local Chromium tabs and the updater belong to the desktop installation.
     /// Rebuild when the user moves between computers, even if the menu is open.
     pub fn set_desktop_commands(self, local: bool, updater: bool) {
-        let s = state();
+        let Some((_here, s)) = self.enter() else { return };
         let browser = local && super::browser::available();
         let browser_changed = s.browser_commands.replace(browser) != browser;
         if s.update_command.replace(updater) != updater || browser_changed {
@@ -785,7 +818,7 @@ impl View {
         }
     }
     pub fn set_menus(self, menus: &[Menu]) -> Result<(), String> {
-        let s = state();
+        let Some((_here, s)) = self.enter() else { return closed() };
         s.menus.borrow_mut().clear();
         s.titles.borrow_mut().clear();
         s.checked.borrow_mut().clear();
@@ -802,8 +835,9 @@ impl View {
     }
     pub fn menus(self) -> Result<String, String> {
         use std::fmt::Write;
+        let Some((_here, s)) = self.enter() else { return closed() };
         let mut text = String::new();
-        for &(group, items) in state().menus.borrow().iter() {
+        for &(group, items) in s.menus.borrow().iter() {
             let _ = writeln!(text, "menu {group}");
             for item in items {
                 let (title, action, key, held, tag, visibility) = match *item {
@@ -846,11 +880,10 @@ impl View {
         Ok(text)
     }
     pub fn serve(self, dock: &'static [MenuItem], _: bool) -> Result<(), String> {
-        state().dock.set(dock);
-        Ok(())
+        self.at(|s| s.dock.set(dock)).map_or_else(closed, Ok)
     }
     pub fn retitle(self, tag: isize, title: &str) -> Result<(), String> {
-        let s = state();
+        let Some((_here, s)) = self.enter() else { return closed() };
         if !has_command_tag(&s, tag) {
             return Err("no such menu item".into());
         }
@@ -861,10 +894,10 @@ impl View {
         Ok(())
     }
     pub fn menu_title(self, tag: isize) -> Option<String> {
-        state().titles.borrow().get(&tag).cloned()
+        self.at(|s| s.titles.borrow().get(&tag).cloned())?
     }
     pub fn check(self, tag: isize, on: bool) -> Result<(), String> {
-        let s = state();
+        let Some((_here, s)) = self.enter() else { return closed() };
         if !has_command_tag(&s, tag) {
             return Err("no such menu item".into());
         }
@@ -884,14 +917,14 @@ impl View {
         Ok(())
     }
     pub fn checked(self, tag: isize) -> bool {
-        state().checked.borrow().contains(&tag)
+        self.at(|s| s.checked.borrow().contains(&tag)).unwrap_or_default()
     }
     pub fn pop_up_menu(self, items: Vec<MenuItem>) {
-        let (x, y) = state().pointer.get();
+        let (x, y) = self.at(|s| s.pointer.get()).unwrap_or_default();
         self.pop_up_menu_at(items, x, y);
     }
     pub fn pop_up_menu_at(self, items: Vec<MenuItem>, x: f64, y: f64) {
-        let s = state();
+        let Some((_here, s)) = self.enter() else { return };
         let scale = self.size().2;
         let mut sections: Vec<(Option<String>, Vec<Entry>)> = vec![(None, Vec::new())];
         for item in items {
@@ -969,6 +1002,7 @@ impl View {
             connect(popup, c"closed", context_popover_closed as *const ());
             gtk_widget_set_parent(popup, s.overlay);
             s.popover.set(popup);
+            close_others();
             gtk_popover_set_pointing_to(popup, &[(x / scale) as i32, (y / scale) as i32, 1, 1]);
             gtk_popover_popup(popup);
         }
@@ -976,7 +1010,7 @@ impl View {
 }
 
 /// Where the folder chosen in the desktop's own dialog is told.
-extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
+extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, window: Ptr) {
     // SAFETY: GTK calls this once with the dialog and the result of the
     // request it was passed to. The file and its path are owned here.
     let path = unsafe {
@@ -993,11 +1027,12 @@ extern "C" fn folder_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
             })
         }
     };
+    let Some(_here) = Here::of(window) else { return };
     emit(Event::Folder(path));
 }
 
 /// Where the files chosen in the desktop's own dialog are told.
-extern "C" fn files_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
+extern "C" fn files_chosen(dialog: Ptr, result: Ptr, window: Ptr) {
     let mut paths = Vec::new();
     // SAFETY: GTK calls this once with the dialog and the result of the
     // request it was passed to. The list, its files and their paths are
@@ -1020,6 +1055,7 @@ extern "C" fn files_chosen(dialog: Ptr, result: Ptr, _: Ptr) {
             g_object_unref(list);
         }
     }
+    let Some(_here) = Here::of(window) else { return };
     emit(Event::Files(paths));
 }
 
@@ -1027,12 +1063,13 @@ impl View {
     /// Asks for files of this computer in the desktop's own dialog, any
     /// number of them. [`Event::Files`] tells the answer.
     pub fn choose_files(self, says: &str, choose: &str) -> Result<(), String> {
+        let Some((_here, s)) = self.enter() else { return closed() };
         // SAFETY: the dialog lives as long as its request, which holds it.
         unsafe {
             let dialog = gtk_file_dialog_new();
             gtk_file_dialog_set_title(dialog, name(says).as_ptr());
             gtk_file_dialog_set_accept_label(dialog, name(choose).as_ptr());
-            gtk_file_dialog_open_multiple(dialog, state().native, ptr::null_mut(), files_chosen as *const (), ptr::null_mut());
+            gtk_file_dialog_open_multiple(dialog, s.native, ptr::null_mut(), files_chosen as *const (), Here::data());
             g_object_unref(dialog);
         }
         Ok(())
@@ -1041,22 +1078,26 @@ impl View {
     /// Asks for a folder of this computer in the desktop's own dialog.
     /// [`Event::Folder`] tells the answer.
     pub fn choose_folder(self, says: &str, choose: &str) -> Result<(), String> {
+        let Some((_here, s)) = self.enter() else { return closed() };
         // SAFETY: the dialog lives as long as its request, which holds it.
         unsafe {
             let dialog = gtk_file_dialog_new();
             gtk_file_dialog_set_title(dialog, name(says).as_ptr());
             gtk_file_dialog_set_accept_label(dialog, name(choose).as_ptr());
-            gtk_file_dialog_select_folder(dialog, state().native, ptr::null_mut(), folder_chosen as *const (), ptr::null_mut());
+            gtk_file_dialog_select_folder(dialog, s.native, ptr::null_mut(), folder_chosen as *const (), Here::data());
             g_object_unref(dialog);
         }
         Ok(())
     }
 }
 
+/// What the App offers from outside its windows: the first one has it.
+fn dock() -> &'static [MenuItem] {
+    windows().first().and_then(|view| view.at(|s| s.dock.get())).unwrap_or_default()
+}
+
 pub fn dock_titles() -> Vec<String> {
-    state()
-        .dock
-        .get()
+    dock()
         .iter()
         .filter_map(|item| match item {
             MenuItem::Command(title, ..) => Some((*title).to_string()),
@@ -1066,7 +1107,8 @@ pub fn dock_titles() -> Vec<String> {
 }
 
 pub fn choose_in_dock(title: &str) -> Result<(), String> {
-    for item in state().dock.get() {
+    let _here = Here::first();
+    for item in dock() {
         if let MenuItem::Command(label, tag, ..) = item
             && *label == title
         {
