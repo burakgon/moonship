@@ -17,6 +17,9 @@ mod asleep;
 pub use asleep::Slept;
 mod closing;
 pub use closing::Stood;
+#[cfg_attr(not(test), expect(dead_code, reason = "each window is the main one until another can be opened"))]
+mod holds;
+pub use holds::Holds;
 mod new_work;
 mod page_marks;
 mod zoomed;
@@ -490,6 +493,10 @@ struct Widths(HashMap<Style, HashMap<String, i32>>);
 /// Terminal keys go to, and where everything is drawn.
 pub struct Bar {
     list: list::List,
+    /// What this window holds, and what those hold that are open for a
+    /// project or a workspace of the computer, this one among them.
+    holds: Holds,
+    windows: Vec<Holds>,
     /// What a computer said about the last one it made.
     pub word: Option<String>,
     /// Workspaces asked for on this computer that are not made yet, and
@@ -637,6 +644,8 @@ impl Bar {
     pub fn new(told: Shared) -> Bar {
         Bar {
             list: list::List::default(),
+            holds: Holds::default(),
+            windows: Vec::new(),
             word: None,
             starting: Vec::new(),
             landed: Vec::new(),
@@ -1357,6 +1366,7 @@ impl Bar {
         self.closing.retain(|id| told.sidebar.contains(id));
         let now = self.closing.leave_out(&told.sidebar, self.focus);
         let before = self.focus();
+        let (next, handed_on) = (self.next_here(&now), self.handed_on(&now));
         // A listing may know already that the Terminal in front closed: its
         // workspace is the one it was in.
         let was = |id| self.in_front.as_ref().filter(|(of, _)| *of == id).and_then(|(_, ws)| self.projects.find(ws)).map(|ws| ws.id.as_str());
@@ -1395,19 +1405,25 @@ impl Bar {
         // A vanished choice must not swallow the return to its opener.
         if self.focus.is_some_and(|id| !self.sidebar.contains(id)) {
             self.asked.retain(|&id| self.sidebar.contains(id));
-            self.focus = self.sidebar.focus;
+            self.focus = next;
         }
         let mut moved = false;
-        if self.sidebar.focus != self.told_focus {
+        // The Core has one front for all windows. While nothing tells which
+        // of them the one in it is in, it is no news yet.
+        let place = self.sidebar.focus.map_or(Some(false), |id| self.has_here(id));
+        if self.sidebar.focus != self.told_focus && place.is_some() {
             self.told_focus = self.sidebar.focus;
             if let Some(id) = self.told_focus {
                 match self.asked.iter().position(|&asked| asked == id) {
                     Some(at) => {
                         self.asked.drain(..=at);
-                        if self.asked.is_empty() {
+                        if self.asked.is_empty() && place == Some(true) {
                             self.focus = Some(id);
                         }
                     }
+                    // What comes in front of another window leaves this one
+                    // as it is.
+                    None if place == Some(false) || handed_on => {}
                     None => {
                         self.focus = Some(id);
                         moved = true;
@@ -1445,17 +1461,18 @@ impl Bar {
         Some((update, snapshot))
     }
 
-    /// The Terminal keys go to: the one last looked at, else the first.
+    /// The Terminal keys go to: of those in this window the one last looked
+    /// at, else the first. One whose workspace nothing tells yet stays in
+    /// front where it was looked at; else it is the main window's.
     pub fn focus(&self) -> Option<u32> {
-        self.focus.filter(|&id| self.sidebar.contains(id)).or_else(|| {
-            let mut row = self.sidebar.rows.first()?;
-            loop {
-                match row {
-                    Node::Terminal(id) => return Some(*id),
-                    Node::Row(parts) | Node::Column(parts) => row = &parts.first()?.0,
-                }
+        let first = |mut row: &Node| loop {
+            match row {
+                Node::Terminal(id) => return Some(*id),
+                Node::Row(parts) | Node::Column(parts) => row = &parts.first()?.0,
             }
-        })
+        };
+        let looked_at = self.focus.filter(|&id| self.sidebar.contains(id) && self.has_here(id) != Some(false));
+        looked_at.or_else(|| self.sidebar.rows.iter().filter_map(first).find(|&id| self.has_here(id).unwrap_or(self.holds == Holds::Everything)))
     }
 
     /// The Helpers Terminal `id` opened, that are still open.
@@ -1810,6 +1827,10 @@ impl Bar {
     /// Looks at a Terminal: the Main area shows its row, at once, and the
     /// Core is to be asked to look at it too.
     pub fn look_at(&mut self, key: u32) {
+        // What another window has is looked at there.
+        if self.has_here(key) == Some(false) {
+            return;
+        }
         if let Some(old) = self.selection()
             && !self.same_workspace(old, key)
             && let Some(ws) = self.workspace_id(old).map(str::to_owned)
@@ -2105,20 +2126,30 @@ impl Bar {
 
     /// The project a new workspace is offered for first: the one in front,
     /// or else the one used last. A separate task starts where the project
-    /// does, not from the work that happens to be open.
+    /// does, not from the work that happens to be open. The main window
+    /// offers none that has a window; any other one that of what it holds.
     pub fn creation_source(&self) -> Option<&super::projects::Workspace> {
         let projects = &self.projects;
         if !projects.ready {
             return None;
         }
-        let here = self.focus().and_then(|id| projects.workspace(self.sidebar.helpers.root(id)));
+        let of = |id: Option<&str>| projects.workspaces.iter().find(|ws| Some(ws.id.as_str()) == id);
+        let here = match &self.holds {
+            Holds::Everything => self.focus().and_then(|id| projects.workspace(self.sidebar.helpers.root(id))),
+            Holds::Project(root) => return projects.main(root),
+            Holds::Workspace(id) => of(Some(id)),
+        };
         // With a temp project in front: the saved project its folder is
         // in, and where it is in none, as with nothing in front.
         let here = match here {
-            Some(temp) if temp.temp => temp.keep_in.as_ref().and_then(|id| projects.saved().find(|ws| ws.id == *id)),
+            Some(temp) if temp.temp => of(temp.keep_in.as_deref()).filter(|ws| !ws.temp),
             here => here,
         };
-        let ws = here.or_else(|| projects.latest()).or_else(|| projects.saved().next())?;
+        let offered = |ws: &&super::projects::Workspace| *self.window_of_project(&ws.root) == Holds::Everything;
+        let ws = match self.holds {
+            Holds::Everything => here.filter(offered).or_else(|| projects.latest(|ws| offered(&ws))).or_else(|| projects.saved().find(offered))?,
+            _ => here?,
+        };
         projects.main(&ws.root)
     }
 
@@ -2154,6 +2185,9 @@ impl Bar {
             // The row in front is brought into view among others than there
             // were. Where one only moved, the list stays as it is scrolled.
             self.list.reveal |= std::mem::take(&mut self.projects.others);
+            if self.look_again() {
+                view.waker().wake();
+            }
             self.lay_out(self.size, self.scale);
             view.request_frame();
         }

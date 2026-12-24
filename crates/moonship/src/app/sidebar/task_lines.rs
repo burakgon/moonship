@@ -57,8 +57,12 @@ impl Bar {
     }
 
     /// Tells the tasks of the computer in front: whether that changes the
-    /// list.
-    pub fn tell_tasks(&mut self, tasks: Vec<TaskLine>) -> bool {
+    /// list. They are of projects: in the window of a workspace none has a
+    /// row, and a workspace that one made has its own.
+    pub fn tell_tasks(&mut self, mut tasks: Vec<TaskLine>) -> bool {
+        if matches!(self.holds, Holds::Workspace(_)) {
+            tasks.clear();
+        }
         if self.tasks == tasks {
             return false;
         }

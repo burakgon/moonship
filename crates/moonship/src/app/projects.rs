@@ -620,7 +620,7 @@ impl Projects {
 
     /// The workspace a folder is in: the innermost, and of those that share
     /// a folder the one it belongs to.
-    fn holding(&self, folder: &str) -> Option<&Workspace> {
+    pub(super) fn holding(&self, folder: &str) -> Option<&Workspace> {
         let holds = |ws: &&Workspace| !ws.folder.is_empty() && std::path::Path::new(folder).starts_with(&ws.folder);
         self.workspaces.iter().rev().filter(holds).max_by_key(|ws| (ws.folder.len(), ws.own))
     }
@@ -663,9 +663,9 @@ impl Projects {
     }
 
     /// Where the user worked last, of the Terminals still open in what is
-    /// saved.
-    pub fn latest(&self) -> Option<&Workspace> {
-        let listed = self.last_used.iter().filter(|(id, _)| self.workspace(**id).is_some_and(|ws| !ws.temp));
+    /// saved and `offered`.
+    pub fn latest(&self, offered: impl Fn(&Workspace) -> bool) -> Option<&Workspace> {
+        let listed = self.last_used.iter().filter(|(id, _)| self.workspace(**id).is_some_and(|ws| !ws.temp && offered(ws)));
         let (&id, _) = listed.max_by_key(|&(id, &used)| (used, *id))?;
         self.workspace(id)
     }
@@ -1070,7 +1070,7 @@ mod tests {
         assert_eq!(projects.most_recent(&[3, 4]), Some(4));
         // A listing that knows nothing of them comes, then one that does.
         list(&mut projects, &[("orbit", &[1, 2])]);
-        assert_eq!(projects.latest().map(|ws| ws.id.as_str()), Some("orbit"));
+        assert_eq!(projects.latest(|_| true).map(|ws| ws.id.as_str()), Some("orbit"));
         list(&mut projects, &[("orbit", &[1, 2, 3, 4])]);
         assert_eq!(projects.most_recent(&[3, 4]), Some(4));
         // Closed, it is forgotten.
@@ -1118,7 +1118,7 @@ mod tests {
         assert_eq!(projects.workspace(2).map(|ws| ws.id.as_str()), Some("t1"));
         projects.remember(1);
         projects.remember(2);
-        assert_eq!(projects.latest().map(|ws| ws.id.as_str()), Some("a"));
+        assert_eq!(projects.latest(|_| true).map(|ws| ws.id.as_str()), Some("a"));
     }
 
     #[test]

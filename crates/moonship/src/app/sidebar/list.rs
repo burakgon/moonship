@@ -1235,16 +1235,26 @@ impl Bar {
         }
     }
 
-    /// What the window tells of this computer to the others' lists.
+    /// What the window tells of this computer to the others' lists. The
+    /// list of a window that holds less than all has the rows of that, under
+    /// no group's heading, and also where their project is archived.
     pub fn group(&self, name: &str, status: &str, detail: &str) -> Group {
+        let all = self.holds == Holds::Everything;
+        let mut rows = self.entries();
+        if !all {
+            rows.retain(|entry| self.holds.lists(entry));
+            for entry in &mut rows {
+                (entry.grouped, entry.archived) = (None, false);
+            }
+        }
         Group {
             name: name.to_owned(),
             status: status.to_owned(),
             detail: detail.to_owned(),
-            rows: self.entries(),
-            bare: self.projects.ready && !self.projects.saved().any(|ws| ws.git),
+            rows,
+            bare: all && self.projects.ready && !self.projects.saved().any(|ws| ws.git),
             temps: self.projects.ready && self.projects.temps,
-            bands: self.projects.groups.clone(),
+            bands: if all { self.projects.groups.clone() } else { Vec::new() },
             arranges: self.projects.arranges,
         }
     }

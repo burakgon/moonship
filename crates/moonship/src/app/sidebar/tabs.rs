@@ -73,7 +73,7 @@ impl Bar {
         let front = self.selection().filter(|_| self.new_work.is_none());
         let root = front.map(|front| if self.browsers.page(front).is_some() { front } else { self.sidebar.helpers.root(front) });
         let workspace = match &self.new_work {
-            Some(page) => page.of.as_deref(),
+            Some(page) => page.of.as_deref().filter(|of| self.here(of)),
             None => root.and_then(|root| self.workspace_id(root)),
         };
         for (_, ids) in self.groups() {
