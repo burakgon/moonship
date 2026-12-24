@@ -136,7 +136,8 @@ internal class TerminalFindTest : ShellTour() {
         gone("terminal-find-field")
         waitFor("the program has the keys") { owner.view?.isFocused == true }
         assertEquals("", heard(owner))
-        type(owner, "x")
+        // By the keys of the device: the keyboard's own connection stays, on which it hands on those it does not use.
+        instrumentation.sendStringSync("x")
         hears(owner, "x")
         // The keys that open it put it away as well.
         val meta = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
