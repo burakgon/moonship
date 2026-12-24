@@ -7651,13 +7651,24 @@ final class Flows: XCTestCase {
         leavePages()
     }
 
-    /// Changes of a work in several repositories, from its row in the list.
-    private func startSeveral(_ work: String) throws {
+    /// A row of the projects with several repositories, in the list.
+    private func rowOfSeveral(_ name: String) throws -> XCUIElement {
         try needs(["MS_TEST_REPOSITORIES": "1", "MS_TEST_PROJECTS": "1"])
         try start(list: true)
-        let row = app.buttons["workspace-row-" + work].firstMatch
+        return listed(name)
+    }
+
+    /// A row of the list, which may be further down.
+    private func listed(_ name: String) -> XCUIElement {
+        let row = app.buttons["workspace-row-" + name].firstMatch
         if !row.waitForExistence(timeout: 10) { for _ in 0..<5 where !row.exists { turnList(up: true) } }
-        row.tap()
+        XCTAssertTrue(row.exists, app.debugDescription)
+        return row
+    }
+
+    /// Changes of a work in several repositories, from its row in the list.
+    private func startSeveral(_ work: String) throws {
+        try rowOfSeveral(work).tap()
         XCTAssertTrue(openChanges(), app.debugDescription)
         XCTAssertTrue(element("changes-repository-server").waitForExistence(timeout: 20), app.debugDescription)
     }
@@ -7719,6 +7730,81 @@ final class Flows: XCTestCase {
         button("commit-cancel").tap()
         next("Commit 2 Files in web…")
         leavePages()
+    }
+
+    /// New work in a project with several repositories: each that is ticked
+    /// gets the branch, one of them from another starting point, and the
+    /// rest is left alone.
+    func testNewWorkGetsItsBranchWhereThatWasTicked() throws {
+        try rowOfSeveral("web").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+        let branch = workspacePlace("branch")
+        XCTAssertTrue(holds(branch, "in web and server"), app.debugDescription)
+        capture("New work in several repositories", fold: false)
+        onANewBranch()
+        branch.tap()
+        // The project's own takes part always, the others as the last time.
+        let (web, server) = (button("start-repository-web"), button("start-repository-server"))
+        let docs = button("start-repository-docs")
+        XCTAssertTrue(web.isSelected && !web.isEnabled && server.isSelected, app.debugDescription)
+        XCTAssertFalse(docs.isSelected, app.debugDescription)
+        docs.tap()
+        XCTAssertTrue(docs.isSelected, app.debugDescription)
+        docs.tap()
+        XCTAssertFalse(docs.isSelected, app.debugDescription)
+        button("start-from-server").tap()
+        let next = button("branch-next")
+        capture("The branches of one of several", fold: false)
+        next.tap()
+        XCTAssertTrue(holds(button("start-from-server"), "from next"), app.debugDescription)
+        capture("Repositories", fold: false)
+        button("Close").tap()
+        XCTAssertTrue(holds(branch, "next in server"), app.debugDescription)
+        startWork("Turn the pages", in: field, picture: "New work from two branches")
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(
+            computer("[ -e ../server/src/next.py ] && [ ! -e ../docs ] && echo found=two", shows: "found=two"))
+    }
+
+    /// One more repository joins a piece of work from its row's menu, which
+    /// offers what it does not have; and says so at the list's foot.
+    func testOneMoreRepositoryJoinsAPieceOfWork() throws {
+        let row = try rowOfSeveral("Show the plan")
+        row.press(forDuration: 1.2)
+        menuButton("Add Repository").tap()
+        XCTAssertFalse(app.buttons["row-add-web"].exists || app.buttons["row-add-server"].exists, app.debugDescription)
+        capture("What a piece of work can still get", fold: false)
+        menuButton("docs").tap()
+        XCTAssertTrue(holds(element("list-said"), "docs was added.", timeout: 60), app.debugDescription)
+        capture("A repository was added", fold: false)
+        // Nothing is left to add.
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(menuButton("New Tab").exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["Add Repository"].exists, app.debugDescription)
+        dismissMenu()
+        row.tap()
+        XCTAssertTrue(computer("[ -e ../docs/guide/sign-in.md ] && echo found=joined", shows: "found=joined"))
+    }
+
+    /// What goes with a piece of work in several repositories is said by
+    /// their names before it is deleted, and what stayed after.
+    func testWhatEachRepositoryLosesIsSaidBeforeItGoes() throws {
+        let row = try rowOfSeveral("Keep the login")
+        row.press(forDuration: 1.2)
+        menuButton("Delete…").tap()
+        let confirm = questionButton("confirm-delete-workspace", "Delete Workspace")
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("Their folders go. web’s branch ").exists, app.debugDescription)
+        XCTAssertTrue(said(" goes too; server’s stays: 1 commit is nowhere else.").exists, app.debugDescription)
+        XCTAssertTrue(
+            said("3 uncommitted files of web and 2 of server are kept in Git’s stash.").exists, app.debugDescription)
+        capture("Before a work in several repositories goes", fold: false)
+        confirm.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(said("Kept on the computer").waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(said("server: ").exists, app.debugDescription)
+        capture("What stayed of it", fold: false)
     }
 
     /// The system ends an app that is not in front. What was written in
