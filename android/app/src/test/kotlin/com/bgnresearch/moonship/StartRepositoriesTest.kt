@@ -70,6 +70,9 @@ class StartRepositoriesTest {
         val same = StartNow(there(folder), draft(folder.workspaces[0], StartPlace.Folder), read("bases in a folder", folder.workspaces[0]))
         assertEquals(listOf("From main, in api and web", "From main, in 2 repositories", "From main"), ways(same))
         assertEquals(listOf("main’den, api ve web depolarında", "main’den, 2 depoda", "main’den"), ways(same, turkish))
+        // A default branch whose newest commit is on the remote is the same one, and goes by its name.
+        val remote = read("bases in a folder", folder.workspaces[0]) { it.getJSONArray("repositories").getJSONObject(1).getJSONObject("from").put("name", "origin/main") }
+        assertEquals(ways(same), ways(StartNow(there(folder), draft(folder.workspaces[0], StartPlace.Folder), remote)))
         // One alone, and more than are named.
         val alone = StartNow(there(), draft(place = StartPlace.Folder, ticks = StartTicks(setOf(web.id))), read())
         assertEquals(listOf("From main, in web alone", "From main"), ways(alone))

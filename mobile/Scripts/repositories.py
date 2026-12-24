@@ -4,9 +4,11 @@ their pictures show.
 
   web    with server and docs beside it, and three works in web and server: "Keep the login" has files to commit in both
          and a commit to push in server, "Show the plan" files in web and a commit to push in server, "Sign in once" a
-         pull request of each, the checks of server's failed. In the project's own folders server has a change.
+         pull request of each, the checks of server's failed. In the project's own folders server has a change, and a
+         branch "next" to start from.
   acme   a folder without Git that holds eight of them: a merge waits in api, one has a long name, one a commit to push.
-  app    with engine inside it, and old-site, whose folder is gone.
+         Beside them lie a note, and a recording too large to go along with new work.
+  app    with engine inside it, old-site, whose folder is gone, and ideas, where nothing is committed yet.
   store  with stock beside it, whose hook refuses every commit.
 
 With `chats` two works of web more, a chat with the stand-in of Claude Code in each: "Ask for the password" and "Trust
@@ -116,6 +118,10 @@ web = made(code / "web", {
 server = made(code / "server", {
     "README.md": "# server\n", "src/routes/login.py": "def login():\n    return token()\n",
     "src/db.py": "def rows():\n    return []\n"})
+git(server, "switch", "-q", "-c", "next")
+write(server, {"src/next.py": "def next():\n    pass\n"})
+commit(server, "Begin the next one")
+git(server, "switch", "-q", "main")
 docs = made(code / "docs", {"README.md": "# docs\n", "guide/sign-in.md": "# Sign in\n"})
 projects("add", web)
 for other in (server, docs):
@@ -240,7 +246,8 @@ acme = code / "acme"
 for name in ("admin", "api", "billing", "customer-notifications-service", "infra", "mail", "search", "site"):
     made(acme / name, {"README.md": f"# {name}\n", "src/limits.rs": "pub const MOST: usize = 40;\n",
                        "src/routes.rs": "pub fn routes() {}\n"})
-write(acme, {"notes.md": "What is where.\n"})
+write(acme, {"notes.md": "What is where.\n", "recording.mov": ""})
+os.truncate(acme / "recording.mov", 201 << 20)
 api = acme / "api"
 git(api, "switch", "-q", "-c", "limits")
 write(api, {"src/limits.rs": "pub const MOST: usize = 100;\n", "src/routes.rs": "pub fn routes() { limits(); }\n"})
@@ -259,8 +266,11 @@ shell(row(acme))
 app = made(code / "app", {"README.md": "# app\n", "src/main.rs": "fn main() {}\n", ".gitignore": "engine/\n"})
 engine = made(app / "engine", {"src/lib.rs": "pub fn draw() {}\n"})
 gone = made(code / "old-site", {"index.html": "<p>\n"})
+ideas = code / "ideas"
+ideas.mkdir()
+git(ideas, "init", "-q", "-b", "main")
 projects("add", app)
-for other in (engine, gone):
+for other in (engine, gone, ideas):
     projects("repositories", app, "add", other)
 write(engine, {"src/lib.rs": "pub fn draw() {\n    todo!()\n}\n"})
 git(engine, "add", ".")

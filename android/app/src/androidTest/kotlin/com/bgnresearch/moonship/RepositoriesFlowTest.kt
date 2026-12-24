@@ -2,19 +2,23 @@ package com.bgnresearch.moonship
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Changes of a project with several repositories, against real ones: what the button names is committed and pushed, and nothing of the others. Run with
- * `several=yes`; each case has a computer of its own. */
+/** A project with several repositories, against real ones: what the button names is committed and pushed, and nothing of the others; new work gets its branch where that
+ * was ticked, and what goes with it is said by its name. Run with `several=yes`; each case has a computer of its own. */
 internal class RepositoriesFlowTest : Tour() {
     private fun wait(tag: String) = ui.waitUntil(12_000) { exists(tag) }
     private fun gone(tag: String) = ui.waitUntil(12_000) { !exists(tag) }
@@ -130,6 +134,112 @@ internal class RepositoriesFlowTest : Tour() {
         wait("commit-field")
         assertEquals("Half a sentence", words("commit-field"))
         assertTrue(ui.runOnUiThread { several.look("web").files == 3 && several.look("server").files == 2 })
+    }
+
+    private fun work(name: String): WorkspaceInfo? = ui.runOnUiThread<WorkspaceInfo?> { host.projects.listing.workspaces.firstOrNull { it.name == name } }
+    /** All that is said under [tag]. */
+    private fun allOf(tag: String) = ui.onAllNodes(hasAnyAncestor(hasTestTag(tag)) or hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes()
+        .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString("\n")
+
+    /** What the list offers for the work [name]. */
+    private fun menuOf(name: String): WorkspaceInfo {
+        val ws = checkNotNull(work(name))
+        main { fleet.home() }
+        node("workspace-list").performScrollToNode(hasTestTag("workspace-" + ws.id))
+        hold("workspace-" + ws.id)
+        wait("row-delete")
+        return ws
+    }
+
+    /** Runs [line] in the Terminal in front, which says [told] once it is so. */
+    private fun holds(line: String, told: String) {
+        val split = told.take(2) + "''" + told.drop(2)
+        main { session.write("$line && echo $split\r".toByteArray()) }
+        waitFor(told, 20_000) { session.screen?.text?.contains(told) == true }
+    }
+
+    @Test fun newWorkGetsItsBranchWhereThatWasTicked() {
+        begin(workspaces = 5)
+        val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == "web" } }
+        main { fleet.openProject(host, project) }
+        waitFor("where it can start", 30_000) { (fleet.panel as? NewWork)?.branches?.let { it.root == project.root && it.naming != null } == true }
+        val draft = ui.runOnUiThread { fleet.newWork!!.draft }
+        fun sheet() = repeat(2) {
+            wait("new-workspace-branch")
+            scroll("new-workspace-branch")
+            tap("new-workspace-branch")
+        }
+        sheet()
+        // The project's own takes part always, the others as they did the last time.
+        wait("start-repositories")
+        node("start-repository-web").assertIsOn().assertIsNotEnabled()
+        node("start-repository-server").assertIsOn()
+        node("start-repository-docs").assertIsOff()
+        tap("start-repository-docs")
+        node("start-repository-docs").assertIsOn()
+        tap("start-repository-docs")
+        node("start-repository-docs").assertIsOff()
+        // One of them starts elsewhere.
+        tap("start-from-server")
+        wait("branch-next")
+        tap("branch-next")
+        wait("start-repositories")
+        back()
+        gone("start-repositories")
+        main { draft.choose("") }
+        node("new-workspace-task").performTextInput("Turn the pages")
+        hide()
+        tap("start-workspace")
+        waitFor("the new work", 60_000) { host.projects.listing.workspaces.any { it.name == "Turn the pages" && it.terminals.isNotEmpty() } }
+        val branch = checkNotNull(work("Turn the pages")).branch
+        assertEquals(listOf("web" to branch, "server" to branch), work("Turn the pages")!!.repositories.map { it.name to it.branch })
+        waitFor("its Terminal", 40_000) { fleet.panel == null && host.projects.active?.name == "Turn the pages" && host.selectedSession?.view?.inputEnabled == true }
+        holds("[ -e ../server/src/next.py ] && [ ! -e ../docs ]", "STARTED")
+    }
+
+    @Test fun oneMoreRepositoryJoinsAPieceOfWork() {
+        begin(workspaces = 5)
+        val before = menuOf("Show the plan")
+        assertEquals(listOf("web", "server"), before.repositories.map { it.name })
+        tap("row-add-repository")
+        wait("row-add-docs")
+        assertFalse(exists("row-add-web") || exists("row-add-server"))
+        tap("row-add-docs")
+        wait("list-foot")
+        waitFor("that it was added", 60_000) { context.getString(R.string.repository_was_added, "docs") in allOf("list-foot") }
+        waitFor("it in the list", 20_000) { host.projects.listing.workspaces.first { it.id == before.id }.repositories.size == 3 }
+        assertEquals("docs" to before.branch, work("Show the plan")!!.repositories.last().let { it.name to it.branch })
+        // Nothing is left to add.
+        menuOf("Show the plan")
+        assertFalse(exists("row-add-repository"))
+        back()
+        open("Show the plan")
+        holds("[ -e ../docs/guide/sign-in.md ]", "JOINED")
+    }
+
+    @Test fun whatEachRepositoryLosesIsSaidBeforeItGoes() {
+        begin(workspaces = 5)
+        val ws = menuOf("Keep the login")
+        val source = ws.repositories.map { checkNotNull(ui.runOnUiThread<String?> { host.projects.listing.primary(ws.root)?.repositories?.first { one -> one.name == it.name }?.folder }) }
+        tap("row-delete")
+        waitFor("what goes with it", 30_000) { (fleet.panel as? DeleteWorkspace)?.preview != null }
+        wait("delete-question")
+        val told = allOf("delete-question")
+        val seen = ui.runOnUiThread { checkNotNull((fleet.panel as DeleteWorkspace).preview) }
+        assertEquals(listOf("web" to 3, "server" to 2), seen.repositories.map { it.name to it.uncommitted })
+        assertEquals(listOf(0, 1), seen.repositories.map { it.commits })
+        val words = LossWords { id, values ->
+            if (context.resources.getResourceTypeName(id) == "plurals") context.resources.getQuantityString(id, values[0] as Int, *values) else context.getString(id, *values)
+        }
+        assertTrue(told, words.goes(seen) in told && checkNotNull(words.stash(seen)) in told)
+        Thread.sleep(500)
+        tap("delete-confirm")
+        waitFor("it gone", 60_000) { host.projects.listing.workspaces.none { it.id == ws.id } }
+        wait("list-foot")
+        // What stayed is named by its repository.
+        waitFor("what was kept", 20_000) { allOf("list-foot").let { "web: " in it && "server: " in it && ws.branch in it } }
+        open("Show the plan")
+        holds("[ -z \"$(git -C '${source[0]}' branch --list ${ws.branch})\" ] && [ -n \"$(git -C '${source[1]}' branch --list ${ws.branch})\" ]", "KEPT")
     }
 
     private fun String.within(name: String): String {

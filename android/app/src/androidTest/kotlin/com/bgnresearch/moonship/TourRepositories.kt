@@ -6,9 +6,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import org.junit.Test
 
-/** A project with several repositories as the phone shows it: Changes and what it asks, the files, the pull requests, the list. Run with `several=yes`. */
+/** A project with several repositories as the phone shows it: Changes and what it asks, the files, the pull requests, the list, new work in it and what goes with one.
+ * Run with `several=yes`. */
 internal class TourRepositories : SceneTour() {
     /** Changes of the workspace [name], a page or the column beside it, once all its repositories were looked at. */
     private fun changesOf(name: String): Repositories {
@@ -184,6 +186,101 @@ internal class TourRepositories : SceneTour() {
         }
     }
 
+    /** New work with a branch in several, one more that joins, and what goes with a piece of work. */
+    @Test fun work() {
+        begin(workspaces = 5)
+        fun page(name: String): StartDraft {
+            val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == name } }
+            main { fleet.openProject(host, project) }
+            waitFor("where it can start", 30_000) { (fleet.panel as? NewWork)?.branches?.let { it.root == project.root && it.naming != null } == true }
+            wait("new-workspace-task")
+            return ui.runOnUiThread { fleet.newWork!!.draft }
+        }
+        fun press(tag: String) {
+            wait(tag)
+            scroll(tag)
+            tap(tag)
+            settle(4)
+        }
+        fun menuOf(name: String) {
+            main { fleet.home() }
+            see("workspace-" + workspace(name), "workspace-list")
+            hold("workspace-" + workspace(name))
+            wait("row-delete")
+            settle(14)
+        }
+        part("page") {
+            val draft = page("web")
+            shot("repos-work", 700)
+            press("new-workspace-branch")
+            shot("repos-work-branch", 500)
+            press("new-workspace-branch")
+            wait("start-repositories")
+            shot("repos-work-ticks", 600)
+            press("start-from-server")
+            wait("branch-next")
+            shot("repos-work-branches", 600)
+            press("branch-next")
+            wait("start-repositories")
+            shot("repos-work-ticks-next", 600)
+            back()
+            gone("start-repositories")
+            node("new-workspace-task").performTextReplacement("Turn the pages")
+            hide()
+            shot("repos-work-named", 600)
+            write("new-workspace-task")
+            shot("repos-work-keyboard", 500)
+            hide()
+            main { fleet.back(); fleet.app.starts.end(draft) }
+        }
+        for ((name, shown) in listOf("acme" to "folder", "app" to "lacks")) part(shown) {
+            val draft = page(name)
+            shot("repos-work-$shown", 700)
+            press("new-workspace-branch")
+            shot("repos-work-$shown-branch", 500)
+            press("new-workspace-branch")
+            wait("start-repositories")
+            shot("repos-work-$shown-ticks", 600)
+            back()
+            main { fleet.app.starts.end(draft) }
+        }
+        part("from here") {
+            menuOf("Show the plan")
+            shot("repos-work-menu", 500)
+            tap("row-from-here")
+            waitFor("where it can start", 30_000) { (fleet.panel as? NewWork)?.branches?.naming != null }
+            shot("repos-work-here", 700)
+            press("new-workspace-branch")
+            wait("start-repositories")
+            shot("repos-work-here-ticks", 600)
+            back()
+        }
+        part("join") {
+            menuOf("Show the plan")
+            tap("row-add-repository")
+            wait("row-add-docs")
+            settle(14)
+            shot("repos-join-menu", 500)
+            tap("row-add-docs")
+            wait("list-foot")
+            waitFor("that it was added", 60_000) {
+                ui.onAllNodesWithText(context.getString(R.string.repository_was_added, "docs"), substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            shot("repos-joined", 500)
+        }
+        part("deletion") {
+            menuOf("Keep the login")
+            tap("row-delete")
+            waitFor("what goes with it", 30_000) { (fleet.panel as? DeleteWorkspace)?.preview != null }
+            wait("delete-question")
+            shot("repos-delete", 700)
+            tap("delete-confirm")
+            waitFor("it gone", 60_000) { host.projects.listing.workspaces.none { it.name == "Keep the login" } }
+            wait("list-foot")
+            shot("repos-deleted", 700)
+        }
+    }
+
     /** What an agent did in two of them, and its question for trust. Run with `several=yes claude=chat` and the stand-ins that know of several. */
     @Test fun chats() {
         begin(workspaces = 7)
@@ -197,7 +294,11 @@ internal class TourRepositories : SceneTour() {
             val room = chat("Ask for the password")
             waitFor("the question", 60_000) { room.asking != null }
             settle(14)
-            tap("allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id })
+            // The first press on a card that is longer than the window shows its end.
+            val allow = "allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id }
+            tap(allow)
+            settle(14)
+            if (ui.runOnUiThread<Boolean> { room.asking != null } && exists(allow)) tap(allow)
             waitFor("both are trusted", 30_000) { room.asking == null }
             wait("chat-field")
             node("chat-field").performTextReplacement("writes notes.txt asks, src/app/password.tsx form, ../server/notes.txt asks, ../server/src/password.py check")

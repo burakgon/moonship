@@ -59,8 +59,8 @@ internal class StartSeveral private constructor(private val told: StartBranches,
         private val base get() = if (chosen == HEAD) here else usual
         /** It starts from a commit no branch is at. */
         val commit get() = (chosen ?: usual?.name) == HEAD
-        /** What it starts from, as a person knows it: a branch by its name, a commit by the start of its number. */
-        val from: String get() = if (commit) base?.short.orEmpty().take(7) else chosen ?: usual?.name.orEmpty()
+        /** What it starts from, as a person knows it: a branch by its name, the default one by its own wherever its newest commit is, and a commit by the start of its number. */
+        val from: String get() = if (commit) base?.short.orEmpty().take(7) else chosen ?: usual?.name?.removePrefix("origin/").orEmpty()
         fun starts(base: BranchBase) = base.name == (chosen ?: usual?.name)
     }
 
