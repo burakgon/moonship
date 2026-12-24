@@ -782,6 +782,13 @@ impl Transcript {
                     self.events.push(Event::Gone(vec![id.to_owned()]));
                 }
             }
+            // Up in the Terminal takes all that waits back into its prompt:
+            // what is sent from there is another message.
+            Some("popAll") => {
+                let back: Vec<String> = std::mem::take(&mut self.queued).iter().filter_map(|queued| queued.item.str("id")).map(str::to_owned).collect();
+                self.ours.retain(|ours| !back.iter().any(|id| ours.item.str("id") == Some(id)));
+                self.events.push(Event::Gone(back));
+            }
             // Taken into the turn that runs.
             Some("remove") => {
                 if let Some(at) = self.queued.iter().position(|queued| queued.words == words) {
@@ -1262,6 +1269,25 @@ mod tests {
             assert_eq!(item("i4"), format!(r#"{{"id":"i4","kind":"user","text":"Sent as it worked","key":"k-i4","state":"sent","turn":"t-{}"}}"#, id(1)));
             assert_eq!(items.iter().filter(|item| item.str("text") == Some("Typed as it worked")).count(), 1);
         }
+    }
+
+    /// Up in the Terminal takes what waits back into the prompt, a client's
+    /// too: it is not said until it is sent from there, and once then.
+    #[test]
+    fn what_waited_and_was_taken_back_into_the_prompt_is_gone() {
+        let queue = |operation: &str, words: &str, n: u32| format!(r#"{{"type":"queue-operation","operation":"{operation}","timestamp":"2026-12-17T10:26:{n:02}.000Z","content":"{words}"}}"#);
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.expect("From the chat", Vec::new(), J::obj().with("id", "i1").with("kind", "user").with("text", "From the chat"));
+        let mut ended = Ended::default();
+        let mut read = |lines: &[String]| {
+            lines.iter().for_each(|line| reader.line(line.as_bytes()));
+            ended.take(reader.take());
+            let said = |item: &J| Some(item.str("text")?.to_owned());
+            std::mem::take(&mut ended).items().iter().filter(|item| item.str("kind") == Some("user")).filter_map(said).collect::<Vec<_>>()
+        };
+        assert_eq!(read(&[says(1, None, "Look at it"), queue("enqueue", "One", 1), queue("enqueue", "From the chat", 2), queue("popAll", "One\\nFrom the chat", 3)]), ["Look at it"]);
+        let sent = record(2, Some(1), r#""promptSource":"queued","type":"user","message":{"role":"user","content":"From the chat"}"#);
+        assert_eq!(read(&[queue("enqueue", "From the chat", 4), queue("dequeue", "", 5), sent]), ["From the chat"]);
     }
 
     #[test]
