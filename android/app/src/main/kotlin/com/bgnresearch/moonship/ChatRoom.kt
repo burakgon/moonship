@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import android.os.Build
 import android.provider.Settings
 import androidx.annotation.StringRes
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -403,6 +404,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
 
     /** The messages that wait, in their order. */
     val waiting: List<ChatItem> get() = state?.queue.orEmpty().mapNotNull { id -> items.firstOrNull { it.id == id && it.kind == "user" } }
+    /** The agent sleeps, or is on its way back from there: what waits goes once it is awake. */
+    val sleeps by derivedStateOf { items.any { it.kind == "note" && it.id == ASLEEP } }
 
     fun now(id: String) = request { line.now(id) }
     fun move(id: String, place: Int) = request { line.move(id, place) }
@@ -579,11 +582,14 @@ internal fun takebackNote(item: ChatItem) = item.kind == "note" && (item.id.star
 /** Where the conversation was compacted. */
 internal fun compacted(item: ChatItem) = item.kind == "note" && item.json.optString("of") == "compact"
 
+/** The note at the end of a conversation whose agent sleeps. */
+private const val ASLEEP = "asleep"
+
 /** How the agent of the conversation sleeps, by the note that says so at its end: the sign its row has in the list. */
 internal fun sleepOf(item: ChatItem): Status? = when {
-    item.kind != "note" || item.id != "asleep" -> null
+    item.kind != "note" || item.id != ASLEEP -> null
     item.json.optString("tone") == "bad" -> Status.Failed
-    item.json.optString("of") == "asleep" -> Status.Asleep
+    item.json.optString("of") == ASLEEP -> Status.Asleep
     item.json.optString("of") == "waking" -> Status.Waking
     else -> null
 }
