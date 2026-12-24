@@ -135,6 +135,15 @@ modu, modeli ve ajanın neler yapabileceğini değiştirir. Bağlantı yokken
 yazdığınız telefonda bekler ve bir kez gönderilir. Bilgisayar, masaüstü
 penceresi ve telefon aynı konuşmayı gösterir; ilk verilen yanıt geçerlidir.
 
+Biten bir yanıtın altında turun değiştirdiği dosyalar ve turda neyin
+çalıştığı yazar: **42 test geçti**, **43 testten 1’i başarısız** ya da
+**Testler son değişiklikten önce geçti**. Dokununca **Neler Çalıştı** açılır:
+her test, derleme ve denetim nasıl bittiği ve ne kadar sürdüğüyle, öbür
+komutlar, resimler ve kayıtlar, bir de izin verdikleriniz. Birine dokununca
+bütün çıktısı, öbür komutlara dokununca turdaki yerleri açılır. Bunlar ajanın
+söylediklerinden değil, çalıştırdıklarından okunur. Moonship’i eski olan bir
+bilgisayar bunları bildirmez.
+
 Ajan planına başlayıp başlamayacağını sorduğunda planın bir satırına dokunun
 ve ajanın bununla ilgili ne bilmesi gerektiğini yazın; açılan sayfada başka
 bir satıra dokununca aradakiler de seçilir. Notlar bu telefonda, satırlarının

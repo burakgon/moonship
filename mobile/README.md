@@ -125,6 +125,14 @@ the mode, the model and what it may do. What you write without a connection
 waits on the phone and is sent once. The computer, the desktop window and the
 phone show the same conversation, and the first answer counts.
 
+Under a finished answer stand the files its turn changed and what ran in it:
+**42 tests passed**, **1 of 43 tests failed** or **Tests passed before the
+last change**. A tap opens **What Ran**: each run of tests, build and check
+with how it ended and how long it took, the other commands, the pictures and
+recordings, and what you allowed. Tap a run for all it printed, and the other
+commands to see them in their turn. This is read from what the agent ran, not
+from what it says. A computer with an older Moonship tells nothing of it.
+
 When an agent asks whether to start on its plan, tap a line of the plan and
 write what it should know about that; a tap on another line in the sheet
 takes those between along. The notes wait under their lines on this phone,
