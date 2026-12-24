@@ -78,8 +78,23 @@ onay, hata verdiyse kırmızı bir işaret. Bir ajanın açtığı Yardımcı on
 altında durur. Arama alanı çalışma alanlarını, sekmeleri, açık dosyaları,
 konuşmaları ve bilgisayarları bulur. Satırı sağa kaydırınca **Bitti**, sola
 kaydırınca **Ertele** ve **Arşivle** çıkar. Uzun basınca bunların yanında
-En Üste Sabitle, Yeniden Adlandır…, Yeni Sekme, Buradan Yeni Çalışma Alanı…
-ve Sil…, projenin kendi satırında ise Moonship’ten Kaldır… da gelir.
+En Üste Sabitle, Yeniden Adlandır…, Uykuya Al, Yeni Sekme, Buradan Yeni
+Çalışma Alanı… ve Sil…, projenin kendi satırında ise Moonship’ten Kaldır… da
+gelir.
+
+İşi biten bir ajan, sekmesi açık durdukça belleği tutar. Satırına uzun basınca
+ya da oturumunun **…** menüsünde çıkan **Uykuya Al** programını bitirir;
+sekmesi, soluk duran son ekranı ve konuşması kalır. Satırında bir ay, yanında
+“Uykuda” ile son sözü durur. Bakmak ya da dokunmak onu uyandırmaz.
+**Uyandır**, terminalinde Return ya da sohbetine yazdığınız bir mesaj onu aynı
+konuşmada, kaldığı yerden geri getirir. Moonship yalnızca bir şey kaybolacaksa
+önce sorar: yazıp göndermediğiniz sözler, çalışır durumda bıraktığı bir komut
+ya da bir döngü. Bir çalışma alanının menüsündeki Uykuya Al oradaki ajanları,
+bilgisayarın menüsündeki **Boştaki Ajanları Uykuya Al** ise boştaki bütün
+ajanları birlikte uykuya alır; bir şeyi kaybolacak olan uyanık kalır.
+Uyuyan bir ajan, bilgisayar yeniden başlasa da uyumayı sürdürür. **Ertele**
+başka bir şeydir: satır bir süre için kalkar, ajan ise çalışmayı sürdürür.
+**Şimdi Geri Getir** o satırı geri getirir.
 
 ## Ajanı yanıtlama
 

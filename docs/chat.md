@@ -100,6 +100,20 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
+- An agent **asleep** (ADR-00XX) has ended its program and keeps its Terminal and its conversation: it stays among
+  `talks`, and its chat goes on. A follower that was there rests with all it told; one that starts meanwhile shows the
+  conversation as it was kept, whole, or says "Its conversation shows again once it is awake." where it could not be.
+  At the end stands one note, always with the id `asleep`, changed in its place, whose `of` says how the agent stands:
+  `asleep`, "Asleep. Your next message wakes it.", with the action `wake`; `waking`, "Waking Claude Code…"; `asleep` with
+  the tone `bad`, "Claude Code did not wake: Its folder is no longer there.", with `wake` and `terminal`; and `asks`,
+  "Claude Code asks something in the Terminal.", with `terminal`, where it wants an answer before its prompt. It is
+  `gone` once the agent is awake. `{"key","do":"act","id":"asleep","action":"wake"}` wakes it, and so does any message:
+  that waits in the conversation, goes once the agent stands at its prompt in the same conversation, and is `failed`,
+  with its words and `why`, where it does not wake. Meanwhile the phase is `quiet`, every option is `locked`, and `can` has no
+  more than `images`, `queue` and `steer`. A client that reads or connects wakes nobody.
+  The computer is asked with two words of the Projects request, `sleep 7,9`, which answers who sleeps, with the bytes that
+  are free again, whom it would cost something and who stays awake and why, and `wake 7,9`; how an agent stands with sleep
+  is told with the rest of its Terminal.
 - Which Terminals hold a **Helper** whose conversation can be shown as a chat (ADR-0053): the last list of the `Sidebar`,
   after the plans that are used up and the flag that the computer is kept awake, and only where there is any: a u32
   count, then for each a u32 Terminal id and the name it is told by, as a string; then that flag once more, so that it
@@ -612,6 +626,7 @@ has no `turn`; a message sent into a running turn has it.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
+            `"of":"asleep|waking|asks"`, id `asleep`: how an agent stands that was put to sleep (above).
             `"of":"again"` (0.29), id `again-ITEM`: Codex left the answer it was giving for a message read into
             its turn and gave it anew; the words it left (ITEM the first of them) are `gone`, as they are not in
             its conversation: "Codex began its answer again after the message you sent."

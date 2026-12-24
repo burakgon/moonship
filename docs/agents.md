@@ -13,6 +13,7 @@ Every agent has a row in the list, under its project: its maker's mark, what its
 | A green check | It is done, and you haven’t looked yet |
 | A red mark | It stopped with an error |
 | The same marks in grey | The program rang or sent a notification. It doesn’t say what it does |
+| A moon | You put it to sleep: its program has ended, and its conversation is there when you [wake it](#put-to-sleep) |
 
 Press **⌘J** on Mac or **Ctrl+Shift+J** on Linux to go to the next agent that waits. When one starts to wait and you are not looking at it, Moonship plays a short sound, sends a notification and puts a number on the Dock icon. Settings › Notifications says what rings.
 
@@ -163,9 +164,36 @@ Two notifications come of it: “Personal can work again” when a limit renews,
 
 The bar asks only while the window is in front, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away: **Settings** and the computer in front stand at the foot of the list either way.
 
-### Awake while they work
+### Put to Sleep
 
-While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. An agent that waits for your answer lets it sleep: the question is there when it wakes. Closing the lid still sends the computer to sleep.
+An agent that has nothing to do holds its memory for as long as its tab is open, often several hundred megabytes. **Put to Sleep** ends its program and keeps the rest: the tab with its name, its place and its split, its last screen, in grey, and its conversation. **Return** in its terminal, **Wake**, or a message from its chat brings it back where it was, in about a second. Nothing else wakes it: not a look, a click, another key, a notification or a scheduled task.
+
+| To | Do this |
+|---|---|
+| Put one to sleep | **Put to Sleep** in the menu of its row, its tab or its text, or in the File menu |
+| Put several to sleep | The same in the menu of a workspace, or in **…** once you chose rows |
+| Put every quiet one to sleep but the one in front | **Put Quiet Agents to Sleep** in the File menu, or in the menu of a computer |
+| Wake one | Return in its terminal, **Wake** in the bar there, in its menu or in its chat, or a message to it, also from your phone or with `moonship chat send 7 "Go on"` |
+| Wake those you just put to sleep | **Undo**, beside the words that say how much memory is free again |
+| Do it from a shell | `moonship sleep 7 9`, `moonship sleep --quiet`, `moonship wake 7` |
+
+A moon marks an agent that sleeps, in the list, on its tab and in its terminal, and its row keeps what it said last. An answer you have not looked at keeps its green check until you do. You can scroll its last screen, search it and copy from it, and read its whole conversation as a chat. **asleep** in Search finds it, and leads there without waking it; **Resume a Conversation…** goes there and wakes it. Give both commands of the File menu a key in Keyboard Shortcuts… if you like.
+
+**Which can.** Claude Code, Codex, Pi and Antigravity, in a terminal, while they are quiet and once something was said to them. While one works, asks you something, is stopped with Ctrl-Z, goes on by itself when its plan renews or has a Helper at work, the menu says so in place of doing it. OpenCode cannot, as of its version 2.6.7: it does not tell Moonship how to open its conversation again. A shell is never put to sleep. A chat of its own has no **Put to Sleep**, for it rests by itself: after ten quiet minutes it lets its agent’s program go, and your next message starts it again.
+
+**What is asked first.** Moonship asks only where something would be lost, and names it: what you typed at the agent’s prompt and did not send, a command or a server it left running, a loop, or words it was started with that Moonship cannot give it again. Where nothing would be lost, one press does it. Several at once are never asked about: those that would lose something stay awake, and Moonship says how many.
+
+**What comes back.** The same conversation, in the same folder and through the same profile, with the model, the effort and the mode it had and the words it was started with. Its first message is not sent again. It runs in the newest version that is installed by then. Its MCP servers begin anew. Tasks it was given for set times go on, but for the times it slept through; a `/loop` that sets its own pace does not, so type it again. Variables you had set by hand in its shell are gone, as after a restart, but for the one that names the agent’s own folder, such as `CLAUDE_CONFIG_DIR`. Waking sends nothing to the model. Your next message costs what it would have cost an agent that was open all the while.
+
+**Where it does not wake**, its row and the bar in its terminal say why, such as “Its folder is no longer there.” It sleeps on with its conversation, and Return or **Try Again** tries once more. A message you sent it stays in its chat, with **Send Again**.
+
+It sleeps on through an update, a crash and a restart of the computer. For that, the text of its terminal and its conversation are kept on that computer’s disk, for your account alone, until it is awake again or its tab is closed. The text of no other terminal is kept there.
+
+**Snooze** is something else: it puts a row away until a time, and the agent goes on. A row is brought back, an agent is woken.
+
+### The computer stays awake while they work
+
+While an agent works, in a terminal or as a chat, and for a minute after, the computer that runs it does not go to sleep by itself. An agent that waits for your answer lets it sleep: the question is there when it wakes. So does one that you put to sleep. Closing the lid still sends the computer to sleep.
 
 The cup is always in the bar, lit with **Kept awake** while it holds, struck through on Never. A press opens **Keep This Mac Awake** (Keep This Computer Awake on Linux, or the other computer’s name): **While Agents Work**, **Always**, which also holds while a window or a phone is open on that computer, or **Never**, and **Let the screen sleep**, off to keep the screen on too. Settings › General has the same, and the settings file `awake = agents`, `always` or `off`, and `awake-screen = sleep` or `on`. Each computer follows its own setting; one with an older Moonship asks to be updated to choose it here.
 

@@ -157,6 +157,8 @@ Each of these is a test you can run yourself: [what survives, and what does not]
 
 While an agent works, the computer does not go to sleep by itself. When the agent waits for you, it may.
 
+An agent with nothing to do still holds its memory, often hundreds of megabytes. **Put to Sleep** ends its program and keeps its tab, its last screen and its conversation: Return, or your next message, brings it back where it was. It sleeps on through an update and a restart. [How agents sleep](docs/agents.md#put-to-sleep).
+
 ## Agents that work together
 
 Every terminal has `moonship` on its path. With the skill from **Install Moonship’s Skill and Hook…**, an agent can ask another one for a review, hand it a test to write, run your server in a tab beside its own and look at the page in the browser. You see each of them at work and can answer in its tab.

@@ -382,6 +382,7 @@ those words.
 - **→**, or a right click, offers both: **Resume as a Chat** and **Resume in a
   Terminal**, as far as the agent can.
 - One open in a tab says **Open**, and leads to that tab: nothing starts twice.
+  An agent that [sleeps](agents.md#put-to-sleep) there wakes.
 - One that runs outside Moonship, in another terminal or app, says
   **Running**. It is resumed once it has ended there.
 
@@ -835,6 +836,10 @@ how it goes on the command line; another computer and the App are told
 it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
+`asleep` holds what an agent you put to sleep comes back by: the last
+screen of its Terminal with its history, its conversation and how that is
+opened again, readable by you alone. They go once it is awake or its tab
+is closed. The text of no other Terminal is written to the disk.
 
 A temp project is in none of these files. `list` tells of the open ones under
 `temps`, beside `workspaces` and never in it, each with `"temp":true`, with

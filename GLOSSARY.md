@@ -67,7 +67,7 @@ One quiet line along the window's bottom edge, on the window's own ground, about
 _Avoid_: status bar, footer
 
 **Kept awake**:
-A computer whose Core holds off idle sleep while any Agent there works, in a Terminal or as a chat, and a minute after the last one stopped; the display still sleeps. A setting turns it off.
+A computer whose Core holds off idle sleep while any Agent there works, in a Terminal or as a chat, and a minute after the last one stopped; the display still sleeps. A setting turns it off. Said of a computer alone: of an Agent, awake only means that it is not **Asleep**.
 _Avoid_: caffeinated, no sleep
 
 **Search**:
@@ -402,8 +402,16 @@ A row the user, or a rule they chose, has finished with. It waits folded at its 
 _Avoid_: resolved, closed, archived
 
 **Snoozed**:
-A row put away until a time. It comes back then, or when its Agent asks or fails.
-_Avoid_: hidden, later
+A row put away until a time. It comes back then, or when its Agent asks or fails, or by Bring Back Now. Its Agent goes on meanwhile: one that is **Asleep** does not, and it is what one wakes.
+_Avoid_: hidden, later, asleep, wake (for the row)
+
+**Asleep**:
+An Agent in a Terminal whose program was ended by Put to Sleep to free its memory, while its Terminal, its last screen and its conversation stay. A moon marks it, and nothing else in Moonship. It stays asleep through an update, a crash and a restart, until it is woken (ADR-00XX). Not a **Status**: it keeps the one it had. A **Chat** of its own is never asleep: it lets its Agent go by itself after ten quiet minutes, and says nothing of it. Not to be mixed up with a computer that sleeps, or is **Kept awake**.
+_Avoid_: hibernated, suspended, paused, stopped, resting, snoozed
+
+**Wake**:
+To start an Agent that is **Asleep** again, in the same conversation, folder and **Profile**: with Return in its Terminal, with Wake, or by a message to it. A look, a click, another key, a **Notification** and a **Scheduled task** wake nobody.
+_Avoid_: resume (that is what a **Restore** does), reopen, unsnooze
 
 **Archived**:
 A **Workspace** taken out of the list and kept whole on the Archived Workspaces page until it is restored or deleted. One whose Agent asks something comes back by itself. Not **Forget**, which keeps nothing of it in the list.
