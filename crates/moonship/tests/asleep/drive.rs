@@ -39,11 +39,20 @@ int chdir(const char *path) {
 }
 "#;
 
+#[test]
+fn a_project_on_a_drive_that_went_away_stops_no_other_terminal() {
+    stops_no_other_terminal(false);
+}
+
+#[test]
+fn nor_does_one_that_has_another_repository_elsewhere() {
+    stops_no_other_terminal(true);
+}
+
 /// An agent rests in a project on that drive as it goes away. Its row changes,
 /// it is put to sleep, and it is called: who works in another Terminal does not
 /// notice, and it sleeps or wakes once the drive is there again.
-#[test]
-fn a_project_on_a_drive_that_went_away_stops_no_other_terminal() {
+fn stops_no_other_terminal(several: bool) {
     let ms = person();
     let at = ms.dir.join("drive");
     std::fs::create_dir_all(&at).unwrap();
@@ -61,6 +70,10 @@ fn a_project_on_a_drive_that_went_away_stops_no_other_terminal() {
     let mut claude = Claude::opened(&ms, &mut there(&["open", "--", "claude"]));
     let core = ms.core_pid().trim().to_owned();
     assert!(String::from_utf8_lossy(&std::fs::read(format!("/proc/{core}/environ")).unwrap()).contains("DRIVE_AWAY="), "the Core does not have it");
+    if several {
+        let [_, server] = [at.clone(), ms.dir.join("server")].map(|at| crate::chat::repository(&at));
+        crate::chat::project(&ms, &at, &[&server]);
+    }
     let other = ms.open(&["cat"]);
     // A window's or a phone's list, which reads all it is told.
     let mut list = Wire::follows(&ms);

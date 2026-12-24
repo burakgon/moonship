@@ -93,7 +93,7 @@ fn git_in(at: &std::path::Path, args: &[&str]) -> String {
 }
 
 /// A repository in `at` with a commit, and its whole path.
-fn repository(at: &std::path::Path) -> PathBuf {
+pub(crate) fn repository(at: &std::path::Path) -> PathBuf {
     std::fs::create_dir_all(at).unwrap();
     git_in(at, &["init", "-q", "-b", "main"]);
     git_in(at, &["commit", "-q", "--allow-empty", "-m", "Start"]);
@@ -104,7 +104,7 @@ fn repository(at: &std::path::Path) -> PathBuf {
 /// person adds them; told again, those it does not have yet. The lab keeps
 /// its files elsewhere than a person's Moonship does, and tells no Terminal
 /// where: a chat finds them through a link at the usual place.
-fn project(ms: &Moonship, root: &std::path::Path, others: &[&std::path::Path]) {
+pub(crate) fn project(ms: &Moonship, root: &std::path::Path, others: &[&std::path::Path]) {
     let root = root.to_str().unwrap();
     ms.ok(&["projects", "add", root]);
     for other in others {

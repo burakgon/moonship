@@ -2799,7 +2799,7 @@ impl Core {
     /// `profile` add and the Terminal's own `token`.
     fn environment(&self, id: u32, cwd: &str, workspace: Option<&str>, env: &[String], token: Option<&str>, profile: Option<&crate::profiles::Start>) -> Vec<(String, String)> {
         let mut env = program_env(&self.runtime, &self.exe, id, env, token);
-        let project = workspace.and_then(|of| self.projects.project_for(of, cwd));
+        let project = workspace.filter(|_| crate::projects::settings::has_variables()).and_then(|of| self.projects.project_for(of, cwd));
         crate::projects::variables::give(&mut env, project.as_deref().unwrap_or(cwd), profile.map_or(&[], |start| &start.env));
         // The mods a Claude Code started there loads: whoever's they are,
         // Moonship's stands beside them.

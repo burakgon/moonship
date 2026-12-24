@@ -176,6 +176,10 @@ impl Project {
 }
 
 impl Store {
+    fn has_variables(&self) -> bool {
+        self.projects.values().any(|project| !project.variables.is_empty())
+    }
+
     /// What the file says; an unreadable file is none, and is never
     /// written over by a read.
     pub fn parse(text: &str) -> Store {
@@ -729,10 +733,16 @@ pub fn variables_for(folder: &str) -> Vec<(String, String)> {
         return Vec::new();
     }
     let store = load();
-    if store.projects.values().all(|p| p.variables.is_empty()) {
+    if !store.has_variables() {
         return Vec::new();
     }
     root_of(folder, &store).and_then(|root| store.projects.get(&root).map(|p| p.variables.clone())).unwrap_or_default()
+}
+
+/// Whether a project has variables at all. Where none has, no folder is looked
+/// at for them: one on a drive that does not answer holds up whoever looks.
+pub fn has_variables() -> bool {
+    load().has_variables()
 }
 
 /// Whether some project's variables give `name` that `value`: what stands in
