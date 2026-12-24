@@ -631,11 +631,14 @@ final class Flows: XCTestCase {
         notes.tap()
         XCTAssertTrue(app.navigationBars["Yenilikler"].waitForExistence(timeout: 4))
         capture("Installed large TR", fold: false, fullDisplay: true)
+        // It stands under all that is new, and that is many screens of this type.
         let link = element("github-release-notes")
-        for _ in 0..<6 where !link.exists || !link.isHittable {
-            presentedContent().swipeUp(velocity: .slow)
-        }
-        XCTAssertTrue(link.isHittable)
+        for _ in 0..<40 where !link.exists || !link.isHittable { presentedContent().swipeUp() }
+        XCTAssertTrue(link.isHittable, app.debugDescription)
+        // At the page's end the whole of it is in sight, over the edge of the screen.
+        presentedContent().swipeUp()
+        XCTAssertTrue(link.isHittable, app.debugDescription)
+        XCTAssertLessThan(link.frame.maxY, app.windows.firstMatch.frame.maxY, app.debugDescription)
         XCTAssertTrue(link.label.contains("GitHub’da Aç"), link.label)
         XCTAssertGreaterThanOrEqual(link.frame.height, 44)
         // Leave external navigation up to the reader.
