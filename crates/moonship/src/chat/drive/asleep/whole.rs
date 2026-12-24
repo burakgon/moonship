@@ -13,7 +13,7 @@ use std::path::Path;
 const MOST: usize = 64 << 20;
 /// The note that says so, by this id; and the one of a follower that read
 /// no more, which sends to a Terminal that shows nothing of it now.
-const LEFT_OUT: &str = "asleep-left-out";
+pub const LEFT_OUT: &str = "asleep-left-out";
 const EARLIER: &str = "note-earlier";
 
 /// What stands of a conversation after all its follower told.
@@ -96,11 +96,16 @@ fn lines(head: &J, items: Vec<J>, most: usize) -> String {
         lines.push(line);
     }
     if cut {
-        lines.push(J::obj().with("id", LEFT_OUT).with("kind", "note").with("tone", "plain").with("text", "What was said before this is left out while it sleeps.").text());
+        lines.push(left_out("What was said before this is left out while it sleeps.").text());
     }
     lines.push(head.text());
     lines.reverse();
     lines.join("\n") + "\n"
+}
+
+/// The note over a conversation whose first items are left out.
+pub fn left_out(words: &str) -> J {
+    J::obj().with("id", LEFT_OUT).with("kind", "note").with("tone", "plain").with("text", words)
 }
 
 /// The conversation kept at `path`: how its chat stood, and its items. None

@@ -316,6 +316,9 @@ impl Asleep {
         self.state = std::mem::take(&mut whole.state);
         let (items, kept) = (whole.items(), std::mem::take(&mut self.kept));
         let last = items.iter().rposition(|item| kept.contains_key(named(item)));
+        if kept.contains_key(whole::LEFT_OUT) {
+            self.events.push(Event::Set(whole::left_out("What was said before this is in the Terminal.")));
+        }
         for (n, item) in items.into_iter().enumerate() {
             let same = match kept.get(named(&item)) {
                 Some(was) => *was == mark(&item),
@@ -1234,7 +1237,8 @@ mod tests {
     #[test]
     fn what_was_kept_is_shown_and_what_is_new_alone_follows_as_the_agent_wakes() {
         let path = std::env::temp_dir().join(format!("ms-asleep-{}.json", crate::chat::journal::new_id().unwrap()));
-        let kept = [item("b", "two"), item("c", "three")];
+        // Its follower had read no more of it than this either.
+        let kept = [item("note-earlier", "In the Terminal."), item("b", "two"), item("c", "three")];
         whole::keep(&path, kept.iter().cloned().map(Event::Set).chain([Event::State(state())]).collect()).unwrap();
         let slept = |path: &Path| Told { kind: path.display().to_string(), ..told(0, TALK_ASLEEP, "") };
         let first = vec![Event::Session(SESSION.into()), Event::Set(item("a", "one")), Event::Set(item("b", "two")), Event::Set(item("c", "Three")), Event::Set(item("d", "four")), Event::State(state().with("back", J::Null))];
@@ -1251,7 +1255,7 @@ mod tests {
         chat.driver.tick(chat.now + Duration::from_secs(2));
         let events = chat.driver.events();
         let set: Vec<&str> = events.iter().filter_map(|event| if let Event::Set(item) = event { item.str("text") } else { None }).collect();
-        assert_eq!(set, ["Three", "four"], "{events:?}");
+        assert_eq!(set, ["What was said before this is in the Terminal.", "Three", "four"], "{events:?}");
         assert!(events.contains(&Event::Gone(vec![NOTE.into(), UNKEPT.into()])) && !events.iter().any(|event| matches!(event, Event::Session(_))));
 
         // One that could not be kept says so, over the note.
