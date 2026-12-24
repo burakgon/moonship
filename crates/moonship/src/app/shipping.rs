@@ -265,6 +265,11 @@ struct Work {
     job: Option<Job>,
     form: Option<Form>,
     draft: Option<Editor>,
+    /// The message of a commit in several repositories, as it took the field
+    /// of this one, and what was typed there for this one alone: that is
+    /// there again once the other has gone.
+    given: Option<String>,
+    own: Vec<Editor>,
     plan: Option<Plan>,
     /// What was written for a pull request that is not open yet.
     request: Option<Draft>,
@@ -373,6 +378,8 @@ impl Work {
             job: None,
             form: None,
             draft: None,
+            given: None,
+            own: Vec::new(),
             plan: None,
             request: None,
             scroll: 0.,
@@ -598,7 +605,7 @@ impl Work {
         // The message is always open where there is something to commit
         // (0.31), but not while Git waits in the middle of something.
         if !state.files.is_empty() && state.paused.is_none() && self.form.is_none() && !self.older {
-            self.form = Some(Form::open(self.draft.take()));
+            self.form = Some(Form::open(self.next_words()));
             // Its preview proposes a first commit's words: asked at the
             // next look, with the window at hand.
             self.preview_due = true;
@@ -1098,19 +1105,48 @@ impl Work {
         true
     }
 
-    /// Words for the next commit, where there are none of its own.
+    /// The message of a commit in several takes the field. What was typed
+    /// there for this one alone waits until that has gone, also where the
+    /// message is empty and the agent writes one.
     fn give_words(&mut self, words: &str) {
-        match &mut self.form {
-            _ if words.is_empty() => {}
-            Some(form) if !form.amend => {
-                if form.words().is_none() {
-                    form.text = Editor::commit(words.to_owned());
-                    form.edited();
-                }
-            }
-            // They wait under an amend, or for the field to come.
-            _ => _ = self.draft.get_or_insert_with(|| Editor::commit(words.to_owned())),
+        let given = (!words.is_empty()).then(|| Editor::commit(words.to_owned()));
+        let before = match &mut self.form {
+            // What Moonship proposes there is nobody's.
+            Some(form) if !form.amend && given.is_none() && form.words().is_none() => None,
+            Some(form) if !form.amend => form.put(given),
+            // It waits under an amend, or for the field to come.
+            _ => std::mem::replace(&mut self.draft, given),
+        };
+        // One that was given before is not of this one alone either.
+        let last = self.given.replace(words.to_owned());
+        self.own.extend(before.filter(|text| last.as_deref() != Some(text.field.value.trim())));
+    }
+
+    /// The message of a commit in several has gone, or is in the field of
+    /// another. What was written here since stays.
+    fn clear_of(&mut self, words: &str) {
+        let text = self.form.as_ref().filter(|form| !form.amend).map(|form| &form.text).or(self.draft.as_ref());
+        if text.is_some_and(|text| text.field.value.trim() == words) {
+            self.own_again();
         }
+    }
+
+    /// What was typed for this one alone takes the field again.
+    fn own_again(&mut self) {
+        self.given = None;
+        let own = self.own.pop();
+        match &mut self.form {
+            Some(form) if !form.amend => _ = form.put(own),
+            _ => self.draft = own,
+        }
+    }
+
+    /// What the field opens with. It stays empty for the agent that writes.
+    fn next_words(&mut self) -> Option<Editor> {
+        if self.draft.is_none() && !self.commit_written {
+            self.own_again();
+        }
+        self.draft.take()
     }
 
     /// What a discard kept comes back.
@@ -1850,10 +1886,18 @@ impl Shipping {
                 // A commit pressed with the message left empty goes now:
                 // `tend` takes it, with the window at hand.
                 work.commit_go = goes && !message.trim().is_empty();
+                if let Some(given) = work.given.as_mut().filter(|given| given.is_empty()) {
+                    *given = message.trim().to_owned();
+                }
                 form.text = Editor::commit(message);
                 form.edited();
             }
-            Err(reason) => form.problem = Some(reason),
+            Err(reason) => {
+                form.problem = Some(reason);
+                if form.words().is_none() && work.given.is_some() {
+                    work.own_again();
+                }
+            }
         }
     }
 
@@ -2449,7 +2493,7 @@ impl Shipping {
     /// several repositories goes on by itself.
     fn due(&self) -> Option<usize> {
         self.works.iter().position(|work| {
-            let round = |several: &Several| several.is(&work.connection, &work.row) && several.at_it().is_some_and(|(_, id)| id == work.id);
+            let round = |several: &Several| several.is(&work.connection, &work.row) && several.writes(&work.id);
             work.commit_go && (work.doing().is_none() || work.offline()) && !self.several.iter().any(round)
         })
     }

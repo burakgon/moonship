@@ -566,7 +566,7 @@ fn what_was_typed_for_one_is_its_own() {
 /// A step for several that is at the first of these.
 fn round(push: bool, left: &[(&str, &str)], turn: Turn) -> Round {
     let left = left.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
-    Round { push, left, went: Vec::new(), passed: Vec::new(), message: String::new(), writer: None, turn }
+    Round { push, left, went: Vec::new(), passed: Vec::new(), message: String::new(), writer: None, from: None, turn }
 }
 
 /// What one says at its end is where it went, which it passed by and why, and
@@ -576,7 +576,7 @@ fn a_step_for_several_says_at_its_end_what_was_done_and_what_was_not() {
     let says = |push: bool, went: &[&str], passed: &[(&str, &str)], left: &[(&str, &str)], why: Option<&str>, lost: bool| {
         let mut round = round(push, left, Turn::Runs);
         round.went = went.iter().map(|name| (*name).to_owned()).collect();
-        round.passed = passed.iter().map(|(name, why)| ((*name).to_owned(), (*why).to_owned())).collect();
+        round.passed = passed.iter().map(|(name, why)| ((String::new(), (*name).to_owned()), (*why).to_owned())).collect();
         round.says(why, lost)
     };
     let (server, docs) = (("2", "server"), ("3", "docs"));
@@ -618,26 +618,155 @@ fn a_step_for_several_goes_by_the_end_of_its_own_step() {
     }
 }
 
-/// The words for all go where there are none of its own, and wait under an
-/// amend, whose own are of the last commit.
+/// The words in the field, and those that wait under them, the last on top.
+fn words_of(work: &Work) -> (String, Vec<&str>) {
+    let field = work.form.as_ref().map(|form| form.text.field.value.clone()).unwrap_or_default();
+    (field, work.own.iter().map(|own| own.field.value.as_str()).collect())
+}
+
+fn typed(work: &mut Work, words: &str) {
+    let form = work.form.as_mut().unwrap();
+    form.text = Editor::commit(words.into());
+    form.edited();
+}
+
+/// The message of a commit in several takes the field of each, whatever was
+/// typed there for that one alone. This is there again once the other went,
+/// and one given before is not: a message that was corrected is so in all.
 #[test]
-fn the_words_for_all_are_given_to_each_that_has_none_of_its_own() {
+fn a_message_for_several_goes_over_what_was_typed_for_one_alone() {
     let files = three();
-    let given = |own: &str, amends: bool| {
+    let open = |own: &str| {
         let mut work = whole("row", WEB, &web(&files));
-        let mut form = if amends { Form::amending("0123456789".into()) } else { Form::open(None) };
+        work.form = Some(Form::open(None));
         if !own.is_empty() {
-            form.text = Editor::commit(own.into());
-            form.edited();
+            typed(&mut work, own);
         }
-        work.form = Some(form);
-        work.give_words("");
-        work.give_words("In both");
-        [work.form.map(|form| form.text), work.draft].map(|text| text.map(|text| text.field.value).unwrap_or_default())
+        work
     };
-    assert_eq!(given("", false), ["In both", ""]);
-    assert_eq!(given("Of its own", false), ["Of its own", ""]);
-    assert_eq!(given("Of the last one", true), ["Of the last one", "In both"]);
+    let goes = |work: &mut Work| {
+        let (tx, answer) = mpsc::channel();
+        work.job = Some(Job { what: Some(Doing::Commit), answer, round: true });
+        tx.send(Done::Made(work.state.clone().map(Box::new))).unwrap_or_else(|_| panic!("nobody listens"));
+        assert!(work.poll(Instant::now()));
+    };
+    for own in ["Of its own", ""] {
+        let under = Vec::from_iter(Some(own).filter(|own| !own.is_empty()));
+        let mut work = open(own);
+        work.give_words("In both");
+        assert_eq!(words_of(&work), ("In both".into(), under.clone()));
+        // A tick meanwhile closes the field and opens it anew.
+        work.put_away();
+        work.settle();
+        assert_eq!(words_of(&work), ("In both".into(), under.clone()));
+        work.give_words("In both #12");
+        assert_eq!(words_of(&work), ("In both #12".into(), under));
+        goes(&mut work);
+        assert_eq!(words_of(&work), (own.into(), vec![]));
+    }
+    // One corrected here is this one's, and goes with its commit.
+    let mut work = open("Of its own");
+    work.give_words("In both");
+    typed(&mut work, "In this one");
+    work.give_words("In both again");
+    assert_eq!(words_of(&work), ("In both again".into(), vec!["Of its own", "In this one"]));
+    goes(&mut work);
+    assert_eq!(words_of(&work), ("In this one".into(), vec!["Of its own"]));
+    goes(&mut work);
+    assert_eq!(words_of(&work), ("Of its own".into(), vec![]));
+    // An amend keeps the field: it waits under that.
+    let mut work = open("Of its own");
+    work.draft = work.form.take().and_then(Form::draft);
+    work.form = Some(Form::amending("0123456789".into()));
+    typed(&mut work, "Of the last one");
+    work.give_words("In both");
+    assert_eq!(words_of(&work), ("Of the last one".into(), vec!["Of its own"]));
+    work.form = None;
+    work.settle();
+    assert_eq!(words_of(&work), ("In both".into(), vec!["Of its own"]));
+}
+
+/// With none in sight the agent writes for each, also over words of its own.
+/// Those are there again where it did not, and after what it wrote has gone.
+#[test]
+fn an_agent_writes_for_several_beside_what_was_typed_for_one_alone() {
+    let files = three();
+    let (ones, light) = many(&[("web", 3), ("server", 1)]);
+    let mut panel = panel_of("row", ones, light, &web(&files));
+    let (connection, id) = (panel.works[0].connection.clone(), panel.works[0].id.clone());
+    for wrote in [true, false] {
+        panel.works[0].form = Some(Form::open(None));
+        typed(&mut panel.works[0], "Of its own");
+        panel.works[0].give_words("");
+        panel.works[0].commit_written = true;
+        // The field stays empty for it, also as it is opened anew.
+        panel.works[0].put_away();
+        panel.works[0].settle();
+        assert_eq!(words_of(&panel.works[0]), (String::new(), vec!["Of its own"]));
+        panel.written(&connection, &id, if wrote { Ok("Draw twice\n".into()) } else { Err("Stopped. Nothing was written.".into()) });
+        let work = &mut panel.works[0];
+        assert_eq!(std::mem::take(&mut work.commit_go), wrote);
+        if wrote {
+            assert_eq!(words_of(work), ("Draw twice\n".into(), vec!["Of its own"]));
+            // It is of the step for several as well.
+            work.give_words("In both");
+            work.own_again();
+        }
+        assert_eq!(words_of(work), ("Of its own".into(), vec![]));
+    }
+}
+
+/// At the end the message is where it can go on, in sight, and in no other
+/// field: that of the one that stopped it, or of the next to commit in.
+#[test]
+fn a_message_for_several_that_did_not_go_is_in_one_field() {
+    let files = three();
+    let ids = [0, 1, 2].map(|at| format!("{at:032x}"));
+    let [web_id, server_id, docs_id] = &ids;
+    // What was typed in which, what the step came to, and what is there then.
+    let fields = |from: &str, went: &[&str], passed: &[&str], left: &[&str], turn: Turn, holds: Option<&str>| {
+        let (ones, light) = many(&[("web", 3), ("server", 1), ("docs", 1)]);
+        let mut panel = panel_of("row", ones, light, &web(&files));
+        for id in [server_id, docs_id] {
+            read_whole(&mut panel, id, &web(&files));
+        }
+        let begun = matches!(turn, Turn::Writes | Turn::Runs);
+        let left: Vec<(&str, &str)> = left.iter().map(|id| (*id, "")).collect();
+        let mut round = round(false, &left, turn);
+        round.message = "In all".into();
+        round.from = Some(from.to_owned()).filter(|from| !went.contains(&from.as_str()));
+        round.went = went.iter().map(|_| String::new()).collect();
+        round.passed = passed.iter().map(|id| (((*id).to_owned(), String::new()), String::new())).collect();
+        for work in &mut panel.works {
+            work.form = Some(Form::open(None));
+            typed(work, "Its own");
+            if work.id == from {
+                typed(work, "In all");
+            } else if begun && holds == Some(&work.id) {
+                work.give_words("In all");
+            }
+            if went.contains(&work.id.as_str()) {
+                work.form = Some(Form::open(None));
+            }
+        }
+        round.leaves(panel.works.iter_mut(), holds);
+        ids.each_ref().map(|id| words_of(panel.work_of(id).unwrap()).0)
+    };
+    let (web, server, docs) = (web_id.as_str(), server_id.as_str(), docs_id.as_str());
+    // Typed in the first, which went or refused it.
+    assert_eq!(fields(web, &[web], &[], &[server], Turn::Runs, Some(server)), ["", "In all", "Its own"]);
+    assert_eq!(fields(web, &[], &[], &[web, server], Turn::Runs, Some(web)), ["In all", "Its own", "Its own"]);
+    // Typed in the second, and the first refused it or could not begin.
+    for turn in [Turn::Runs, Turn::Begins] {
+        assert_eq!(fields(server, &[], &[], &[web, server], turn, Some(web)), ["In all", "", "Its own"]);
+    }
+    // One that is passed by has it where it is the next to commit in.
+    assert_eq!(fields(web, &[web], &[server], &[], Turn::Begins, Some(server)), ["", "In all", "Its own"]);
+    assert_eq!(fields(web, &[web], &[server], &[], Turn::Begins, None), ["", "Its own", "Its own"]);
+    assert_eq!(fields(web, &[server], &[web], &[], Turn::Begins, None), ["In all", "", "Its own"]);
+    // Typed in one the step was not for: it went from there too.
+    assert_eq!(fields(docs, &[web, server], &[], &[], Turn::Begins, None), ["", "", ""]);
+    assert_eq!(fields(docs, &[], &[web, server], &[], Turn::Begins, None), ["Its own", "Its own", "In all"]);
 }
 
 /// A commit that waited for its words goes once they are there, in whichever

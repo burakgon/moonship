@@ -133,9 +133,9 @@ name, how many files, its pull request and its lines. The button names the one i
 takes, such as **Commit 3 Files in web**. A press on a heading, or on a tick
 under it, chooses another; looking at a diff does not. The last steps under the
 arrow are for all of them, such as **Commit 4 Files in web and server**. The
-message goes to each that has no words of its own yet; left empty, the agent
-writes one for each. It goes on while you are in another workspace, stops at the
-first that refuses, and says which went.
+message in sight goes to each, and what you wrote for one alone is there again
+after; left empty, the agent writes one for each. It goes on while you are in
+another workspace, stops at the first that refuses, and says which went.
 
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and

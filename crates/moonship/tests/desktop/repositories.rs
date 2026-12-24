@@ -111,6 +111,19 @@ impl Both {
         both
     }
 
+    /// Words for the other alone, with one more file there to commit after,
+    /// and back in the first.
+    #[track_caller]
+    fn typed_in_server(&mut self, words: &str) {
+        self.app.click("ship-repository 1");
+        self.says("next Commit 2 Files in server");
+        std::fs::write(self.server.join("later.txt"), "of the next one\n").unwrap();
+        self.says("repository 1 server, chosen, 3 files, 3 added, 1 removed | open");
+        self.write_message(words);
+        self.app.click("ship-repository 0");
+        self.says("next Commit 1 File in web");
+    }
+
     /// The same with an agent that writes their messages, and beside them
     /// another project with a Terminal of its own.
     fn with_an_agent() -> Self {
@@ -517,6 +530,49 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     std::fs::remove_file(both.server.join(".git/hooks/pre-commit")).unwrap();
     both.press("Commit 2 Files in server");
     until(|| both.last()[1] == "Two of a kind");
+}
+
+/// The message in sight goes to each of them, whatever was typed for one
+/// alone before: that is in its field again after.
+#[test]
+fn a_commit_in_both_takes_the_message_in_sight() {
+    let mut both = Both::with_all_staged(|_, _, _| {});
+    both.typed_in_server("wip, ask Ada");
+    both.write_message("Add the login");
+    both.choose("Commit 3 Files in web and server");
+    both.says("said Committed in web and server.");
+    assert_eq!(both.last(), ["Add the login", "Add the login"]);
+    // The next with something to commit is chosen.
+    both.says("next Commit in server off");
+    assert!(both.message().contains("wip, ask Ada"), "{}", both.message());
+}
+
+/// One that is refused stays in the field in sight and is in no other. As it
+/// is corrected there, each gets it as it is then.
+#[test]
+fn a_message_for_both_that_was_refused_is_corrected_once() {
+    let mut both = Both::with_all_staged(|host, _, _| {
+        install_in(host, "web/.git/hooks/commit-msg", "#!/bin/sh\nread -r line < \"$1\"\ncase \"$line\" in *'#12'*) ;; *) echo 'It names no issue.' >&2; exit 1 ;; esac\n");
+    });
+    both.allow("web");
+    both.typed_in_server("wip, ask Ada");
+    both.write_message("Add the login");
+    both.choose("Commit 3 Files in web and server");
+    both.says("said web and server were not committed.");
+    assert_eq!(both.last(), ["Start", "Start"]);
+    both.app.click("ship-repository 1");
+    both.says("next Commit 2 Files in server");
+    assert!(both.message().contains("wip, ask Ada"), "{}", both.message());
+    both.app.click("ship-repository 0");
+    both.says("next Commit 1 File in web");
+    assert!(both.message().contains("Add the login"), "{}", both.message());
+    both.write_message(" #12 ");
+    both.choose("Commit 3 Files in web and server");
+    both.says("said Committed in web and server.");
+    let [web, server] = both.last();
+    assert!(web == server && web.contains("#12"), "{web:?} {server:?}");
+    both.says("next Commit in server off");
+    assert!(both.message().contains("wip, ask Ada"), "{}", both.message());
 }
 
 /// Left empty, the message of each is written by the agent, for what changed

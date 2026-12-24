@@ -1167,6 +1167,18 @@ fn the_words_kept_for_the_next_window_are_the_next_commits() {
     form.edited();
     left.keep_words();
     assert_eq!(next().as_deref(), Some("Draw less\n\nHalf a word"));
+    // One of a commit in several has what was typed for this one alone under
+    // it, which waits as well.
+    left.give_words("In both");
+    left.keep_words();
+    let mut then = here().with_kept_words();
+    let own = |work: &Work| work.own.iter().map(|own| own.field.value.clone()).collect::<Vec<_>>();
+    assert_eq!((next().as_deref(), own(&then)), (Some("In both"), vec!["Draw less\n\nHalf a word".into()]));
+    then.give_words("In both #12");
+    assert_eq!(own(&then), own(&left));
+    left.clear_of("In both");
+    left.keep_words();
+    assert_eq!((next().as_deref(), own(&here().with_kept_words())), (Some("Draw less\n\nHalf a word"), vec![]));
     let kept_at = kept::path(WORDS, &["local", ID]).unwrap();
     let large = kept::MOST + 1;
     std::fs::File::create(&kept_at).unwrap().set_len(large).unwrap();

@@ -315,11 +315,13 @@ struct Round {
     /// The names of those that went.
     went: Vec<String>,
     /// Those it passed by, and why.
-    passed: Vec<(String, String)>,
-    /// The message of each that has no words of its own, and who writes one
+    passed: Vec<((String, String), String)>,
+    /// The message that was in sight, for each of them, and who writes one
     /// where that is empty.
     message: String,
     writer: Option<Writer>,
+    /// In whose field that was typed, until the commit there took it.
+    from: Option<String>,
     turn: Turn,
 }
 
@@ -369,8 +371,10 @@ impl Round {
         if let Some(away) = work.away() {
             return Next::Stops(Some(away));
         }
-        // What was pressed there before is done first.
-        if work.doing().is_some() || work.looking(Look::Here) {
+        // What was pressed there before is done first, also a commit that
+        // waits for its own words.
+        let waits = self.turn != Turn::Writes && (work.commit_written || work.commit_go);
+        if work.doing().is_some() || work.looking(Look::Here) || waits {
             return Next::Waits(false);
         }
         match self.turn {
@@ -400,12 +404,8 @@ impl Round {
             None if self.push => (state.ahead == 0).then(|| "nothing is left to push there".to_owned()),
             None => (state.staged() == 0).then(|| "nothing is staged there any more".to_owned()),
         };
-        let (changed, waits) = (!state.files.is_empty(), state.programs.is_some());
+        let waits = state.programs.is_some();
         if let Some(why) = why {
-            // Where nothing changed there is nothing for the words either.
-            if changed {
-                work.give_words(&self.message);
-            }
             return Next::Passes(why);
         }
         if self.push {
@@ -422,7 +422,9 @@ impl Round {
             let who = if self.left.len() == 1 { "it" } else { name };
             return Next::Stops(Some(format!("{who} waits for your Allow")));
         }
-        work.give_words(&self.message);
+        if self.from.as_ref() != Some(&work.id) {
+            work.give_words(&self.message);
+        }
         if work.commit(view, false, false) {
             self.turn = Turn::Writes;
             return Next::Waits(true);
@@ -442,6 +444,34 @@ impl Round {
         }
     }
 
+    /// Whether it passed this one by.
+    fn passes(&self, id: &str) -> bool {
+        self.passed.iter().any(|((of, _), _)| of == id)
+    }
+
+    /// The message that did not go to all is in one field at the end, the one
+    /// in sight: that of `holds`, which stopped it, or which was passed by and
+    /// is the next to commit in. It is not that one's own, and no other has
+    /// it, so that it is corrected in one place.
+    fn leaves<'a>(&self, works: impl Iterator<Item = &'a mut Work>, holds: Option<&str>) {
+        if self.message.is_empty() {
+            return;
+        }
+        let from = self.from.as_deref();
+        // With its commit begun it is there already, as it was corrected.
+        let begun = matches!(self.turn, Turn::Writes | Turn::Runs);
+        let gone = |from: &str| holds.map_or_else(|| !self.went.is_empty() && !self.passes(from), |id| id != from);
+        for work in works {
+            if from == Some(work.id.as_str()) {
+                if gone(&work.id) {
+                    work.clear_of(&self.message);
+                }
+            } else if holds == Some(work.id.as_str()) && !begun {
+                work.give_words(&self.message);
+            }
+        }
+    }
+
     /// What is said at its end: where it went, and where it did not.
     fn says(&self, why: Option<&str>, lost: bool) -> String {
         let did = if self.push { "pushed" } else { "committed" };
@@ -451,7 +481,7 @@ impl Round {
         };
         let left: Vec<String> = self.left.iter().skip(usize::from(lost)).map(|(_, name)| name.clone()).collect();
         let went = (!self.went.is_empty()).then(|| done(self.push, &together(&self.went, "repositories")));
-        let passed = self.passed.iter().map(|(name, why)| not(std::slice::from_ref(name), Some(why)));
+        let passed = self.passed.iter().map(|((_, name), why)| not(std::slice::from_ref(name), Some(why)));
         went.into_iter().chain(passed).chain((!left.is_empty()).then(|| not(&left, why))).collect::<Vec<_>>().join(" ")
     }
 }
@@ -775,6 +805,12 @@ impl Several {
     pub(super) fn at_it(&self) -> Option<(bool, &str)> {
         let round = self.round.as_ref()?;
         Some((round.push, &round.left.front()?.0))
+    }
+
+    /// Whether the agent writes for one in a step for several, which goes on
+    /// with those words by itself.
+    pub(super) fn writes(&self, id: &str) -> bool {
+        self.round.as_ref().is_some_and(|round| round.turn == Turn::Writes && round.left.front().is_some_and(|(of, _)| of == id))
     }
 }
 
@@ -1115,21 +1151,22 @@ impl Shipping {
     }
 
     /// Begins a step in several repositories. The message in sight goes to
-    /// each that has no words of its own, and `writer` writes one where that
-    /// is empty. An amend that is open in one of them comes first: it is
-    /// chosen, and nothing is committed anywhere.
+    /// each of them, whatever was typed for one alone, and `writer` writes one
+    /// for each where that is empty. An amend that is open in one of them or
+    /// in sight comes first: it is chosen, and nothing is committed anywhere.
     pub fn begin_all(&mut self, view: View, all: All, writer: Option<Writer>) {
         view.request_frame();
         let Some(several) = self.several().filter(|several| several.round.is_none() && !several.lost) else { return };
         let left: VecDeque<(String, String)> = all.ids.iter().map(|id| (id.clone(), several.name(id))).collect();
-        let amended = all.ids.iter().find(|id| !all.push && self.work_of(id).is_some_and(Work::amends));
+        let from = several.chosen.clone();
+        let amended = std::iter::once(&from).chain(&all.ids).find(|id| !all.push && self.work_of(id).is_some_and(Work::amends)).cloned();
         self.forget_said();
         if let Some(id) = amended {
-            self.turn_to(id, Instant::now());
+            self.turn_to(&id, Instant::now());
             self.keys = self.work_mut().is_some_and(Work::waits_for_amend);
             return;
         }
-        let form = self.work().and_then(|work| work.form.as_ref()).filter(|form| !form.amend && !all.push);
+        let form = self.work().and_then(|work| work.form.as_ref()).filter(|_| !all.push);
         let message = form.map(|form| form.text.field.value.trim().to_owned()).unwrap_or_default();
         for id in &all.ids {
             if let Some(work) = self.work_of_mut(id) {
@@ -1137,7 +1174,7 @@ impl Shipping {
             }
         }
         if let Some(several) = self.several_mut() {
-            several.round = Some(Round { push: all.push, left, went: Vec::new(), passed: Vec::new(), message, writer, turn: Turn::Begins });
+            several.round = Some(Round { push: all.push, left, went: Vec::new(), passed: Vec::new(), message, writer, from: Some(from), turn: Turn::Begins });
         }
         view.waker().wake();
     }
@@ -1189,8 +1226,11 @@ impl Shipping {
                     several.round = Some(round);
                     return front && shows;
                 }
-                Next::Went => round.went.push(name),
-                Next::Passes(why) => round.passed.push((name, why)),
+                Next::Went => {
+                    round.from.take_if(|from| *from == id);
+                    round.went.push(name);
+                }
+                Next::Passes(why) => round.passed.push(((id, name), why)),
                 Next::Stops(why) => break Some((id, why)),
                 Next::Lost => {
                     lost = true;
@@ -1200,12 +1240,6 @@ impl Shipping {
             round.left.pop_front();
             round.turn = Turn::Begins;
         };
-        // The words for all are in the field of each that did not take them.
-        for (id, _) in &round.left {
-            if let Some(work) = self.works.iter_mut().find(|work| work.id == *id && several.is(&work.connection, &work.row)) {
-                work.give_words(&round.message);
-            }
-        }
         let said = round.says(stopped.as_ref().and_then(|(_, why)| why.as_deref()), lost);
         // What the last of them left is known here already.
         several.learn_from(&self.works);
@@ -1214,7 +1248,10 @@ impl Shipping {
             let bare = chosen.state.as_ref().is_some_and(|state| state.files.is_empty());
             several.after(&chosen.id).filter(|_| bare && !round.push)
         });
-        match (stopped, next.flatten()) {
+        let next = next.flatten();
+        let holds = stopped.as_ref().map(|(id, _)| id).or(next.as_ref().filter(|id| round.passes(id)));
+        round.leaves(self.works.iter_mut().filter(|work| several.is(&work.connection, &work.row)), holds.map(String::as_str));
+        match (stopped, next) {
             // The one that refused is chosen, with what it said and its
             // message as it was.
             (Some((id, _)), _) if front => self.turn_to(&id, now),

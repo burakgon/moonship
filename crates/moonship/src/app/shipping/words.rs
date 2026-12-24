@@ -18,6 +18,10 @@ impl Work {
         let bytes = self.words_kept().and_then(|file| kept::get(&file)).unwrap_or_default();
         if let Some(words) = std::str::from_utf8(&bytes).ok().and_then(J::parse) {
             self.draft = words.str("message").map(|message| Editor::commit(message.to_owned()));
+            if words.get("own").is_some() {
+                self.given = words.str("message").map(|message| message.trim().to_owned());
+                self.own = words.arr("own").iter().filter_map(J::as_str).map(|own| Editor::commit(own.to_owned())).collect();
+            }
             self.request = words.get("request").and_then(Draft::of);
         }
         self
@@ -31,6 +35,11 @@ impl Work {
         let mut words = J::obj();
         if let Some(message) = message {
             words.set("message", message);
+        }
+        // That message is of a commit in several repositories, and under it is
+        // what was typed for this one alone.
+        if !self.own.is_empty() || message.is_some() && self.given.is_some() {
+            words.set("own", self.own.iter().map(|own| own.field.value.as_str().into()).collect::<Vec<J>>());
         }
         if let Some(request) = &self.request {
             words.set("request", request.json());

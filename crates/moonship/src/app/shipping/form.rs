@@ -40,6 +40,15 @@ impl Form {
         Self { amend: true, of, ..Self::open(None) }
     }
 
+    /// Other words take the field, or none. What was written there, if
+    /// anything was.
+    pub fn put(&mut self, words: Option<Editor>) -> Option<Editor> {
+        let typed = self.words().is_some();
+        self.written = words.is_some();
+        let before = std::mem::replace(&mut self.text, words.unwrap_or_else(|| Editor::commit(String::new())));
+        typed.then_some(before)
+    }
+
     /// The proposal is selected, so that typing takes its place.
     pub fn take(&mut self, preview: Preview) {
         if !self.written && self.text.field.value.is_empty() && self.text.field.composing.is_empty() && !preview.message.is_empty() {
