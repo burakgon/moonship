@@ -40,10 +40,14 @@ done
 /// A computer with Codex, the stand-in, and one Terminal of a shell.
 fn computer() -> Client {
     let host = Client::new();
-    install_in(&host, "codex", CODEX);
-    std::fs::create_dir_all(host.0.join("conversations")).unwrap();
+    furnish(&host);
     github_fixture(&host);
     host
+}
+
+fn furnish(host: &Client) {
+    install_in(host, "codex", CODEX);
+    std::fs::create_dir_all(host.0.join("conversations")).unwrap();
 }
 
 /// An agent in a tab of its own in a folder, that said something and waits
@@ -523,6 +527,45 @@ fn one_that_would_lose_something_is_asked_about_first() {
     see(&mut app, "\nsleep card ");
     app.click("sleep confirm");
     bar_says(&mut app, &server, "asleep | Asleep | Press Return to wake it");
+}
+
+/// On another computer one sleeps and wakes as here, by its row or in front.
+/// While that computer is away its own line stands there, over the same grey
+/// and with no bar, and Return wakes nobody.
+#[test]
+fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away() {
+    let pair = Pair::new();
+    furnish(&pair.there);
+    let login = agent(&pair.there, "Orbit", "Fix the login", "Fixed the login test.", "");
+    pair.there.ok(&["focus", "1"]);
+    let mut app = super::computers::both(&pair);
+    let name = format!("studio.{login}");
+    let state = |app: &mut App| agent_row(app, &name).map(|row| row.split(' ').next().unwrap().to_owned());
+    until(|| state(&mut app).as_deref() == Some("quiet"));
+    assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Put to Sleep"));
+    app.choose("Put to Sleep");
+    until(|| toasts(&mut app) == ["“Fix the login” is asleep. About 640 MB is free again. | Undo"]);
+    agent_reads(&mut app, &name, "asleep back now Fix the login | Asleep · Fixed the login test.");
+    see(&mut app, "active-computer local ");
+    assert_eq!(app.menu_of(&format!("agent {name}")).last().map(String::as_str), Some("Wake"));
+    app.choose("Wake");
+    until(|| state(&mut app).as_deref() == Some("quiet"));
+    app.menu_of("computer studio");
+    app.choose("Put Quiet Agents to Sleep");
+    until(|| state(&mut app).as_deref() == Some("asleep"));
+    app.click(&format!("agent {name}"));
+    see(&mut app, "active-computer studio ");
+    bar_says(&mut app, &login, "asleep | Asleep | Press Return to wake it");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    until(|| app.scene().contains("\nlink "));
+    assert!(app.scene().contains(&format!("\npane {login} ")) && !app.scene().contains("\nsleeping-"), "{}", app.scene());
+    send_key(&mut app, RETURN, 0);
+    app.still();
+    assert!(app.scene().contains("\nlink ") && toasts(&mut app).iter().all(|toast| toast.starts_with("“")), "{}", app.scene());
+    pair.run(&["bridge", "connect", "studio"]);
+    bar_says(&mut app, &login, "asleep | Asleep | Press Return to wake it");
+    send_key(&mut app, RETURN, 0);
+    until(|| state(&mut app).as_deref() == Some("quiet") && !app.scene().contains("\nsleeping-"));
 }
 
 /// Asked to go on with a conversation that sleeps, its tab comes in front and

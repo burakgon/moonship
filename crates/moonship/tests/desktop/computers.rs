@@ -4,7 +4,7 @@ use super::*;
 
 /// Two workspaces on each computer, and a window on this one. Both use the
 /// same names and the same Terminal numbers.
-fn both(pair: &Pair) -> App {
+pub(super) fn both(pair: &Pair) -> App {
     for host in [&pair.here, &pair.there] {
         terminal_in(host, "Orbit", "Orbit shell");
         terminal_in(host, "Atlas", "Atlas shell");

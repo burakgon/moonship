@@ -451,10 +451,11 @@ impl Viewer {
     }
 
     /// Wakes the agent of a Terminal of the computer in front, whose screen
-    /// shows again if its history was, where it sleeps.
+    /// shows again if its history was, where it sleeps and that computer
+    /// answers.
     pub(super) fn wake_here(&mut self, view: View, id: u32) {
         let asleep = self.bar.as_ref().and_then(|bar| bar.sleep(id)).is_some_and(|(sleep, _)| matches!(sleep, asleep::ASLEEP | asleep::NOT_WOKEN));
-        if !asleep {
+        if !asleep || self.connection.stale() {
             return;
         }
         if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
