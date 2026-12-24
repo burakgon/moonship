@@ -2164,8 +2164,9 @@ impl AgentPicker {
     }
 
     /// Scrolls the middle, where it scrolls, so that what the keys are on
-    /// is in sight whole: the row highlighted, the value they are on in the
-    /// column they move in, or the door.
+    /// is in sight whole, clear of the fade at an edge the list goes on
+    /// past: the row highlighted, the value they are on in the column they
+    /// move in, or the door.
     fn reveal(&self, size: (usize, usize), scale: f64) {
         let layout = self.lay_out(size, scale);
         let Some(band) = layout.band else { return };
@@ -2180,10 +2181,12 @@ impl AgentPicker {
             (_, Column::Effort) => on(&layout.efforts),
         };
         let Some(r) = target else { return };
-        let by = if r.y < band.y {
-            r.y - band.y
-        } else if r.y + r.height > band.y + band.height {
-            (r.y + r.height - band.y - band.height).min(r.y - band.y)
+        let clear = Self::fade(band, scale).min((band.height - r.height).max(0) / 2);
+        let (top, end) = (band.y + clear, band.y + band.height - clear);
+        let by = if r.y < top {
+            r.y - top
+        } else if r.y + r.height > end {
+            (r.y + r.height - end).min(r.y - top)
         } else {
             0
         };
@@ -2468,6 +2471,11 @@ impl AgentPicker {
         caret
     }
 
+    /// How high the fade is at an edge a list in `area` goes on past.
+    fn fade(area: Rect, scale: f64) -> i32 {
+        ((MORE * scale).round() as i32).min(area.height / 3)
+    }
+
     /// The edges the list goes on past: the top once it is scrolled, the
     /// bottom while more is under it; what typing found as well.
     fn more(&self, layout: &Layout, scale: f64) -> Vec<(&'static str, Rect)> {
@@ -2479,7 +2487,7 @@ impl AgentPicker {
         } else {
             return vec![];
         };
-        let high = ((MORE * scale).round() as i32).min(area.height / 3);
+        let high = Self::fade(area, scale);
         let mut edges = Vec::new();
         if above {
             edges.push(("above", Rect { height: high, ..area }));
@@ -3576,14 +3584,22 @@ mod tests {
         picker.held_now(told("m1", 3));
         assert_eq!(shown(&picker), None);
         assert!(matches!(press(&mut picker, &[RETURN]), Outcome::Close));
-        // What is shown is in sight, also in a list too long for its place.
-        let (mut picker, _) = over_a_chat("m1", 40);
-        let size = (1280, 560);
-        press(&mut picker, &[DOWN; 30]);
-        picker.reveal(size, 1.);
-        let layout = picker.lay_out(size, 1.);
-        let (band, row) = (layout.band.expect("it scrolls"), layout.models[31].1);
-        assert!(row.y >= band.y && row.y + row.height <= band.y + band.height, "{row} in {band}");
+        // What is shown is in sight, also in a list too long for its place,
+        // and clear of the fade at the edges the list goes on past.
+        for size in [(1280, 560), (1280, 300)] {
+            let (mut picker, _) = over_a_chat("m1", 40);
+            for (code, values) in [(DOWN, (2..40).collect::<Vec<_>>()), (UP, (0..39).rev().collect())] {
+                for at in values {
+                    press(&mut picker, &[code]);
+                    picker.reveal(size, 1.);
+                    let layout = picker.lay_out(size, 1.);
+                    let (band, row) = (layout.band.expect("it scrolls"), layout.models[at].1);
+                    assert!(row.y >= band.y && row.y + row.height <= band.y + band.height, "{at}: {row} in {band}");
+                    let faded: Vec<_> = picker.more(&layout, 1.).into_iter().filter(|(_, r)| row.y < r.y + r.height && r.y < row.y + row.height).collect();
+                    assert!(faded.is_empty(), "{at} at {row} in {band} of {size:?}: {faded:?}");
+                }
+            }
+        }
     }
 
     // Codex offline or newly installed tells its chat no models: the chip
