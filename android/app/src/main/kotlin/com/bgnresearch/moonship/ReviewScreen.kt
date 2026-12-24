@@ -31,12 +31,19 @@ import com.bgnresearch.moonship.kit.Plane
 import com.bgnresearch.moonship.kit.tagged
 
 @Composable
-internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
+internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) = Review(fleet, page, listOf(page), page, { page.back(fleet) }) { part, file -> part.preview(file) }
+
+/** What one turn changed in several repositories. */
+@Composable
+internal fun TurnScreen(fleet: Fleet, page: TurnPage) = Review(fleet, page.shown, page.parts, page, { page.back(fleet) }, page::preview)
+
+/** [page] is the one of [all] whose file is in sight: each is about one repository, and all of them lie in [panel]. */
+@Composable
+private fun Review(fleet: Fleet, page: ReviewPage, all: List<ReviewPage>, panel: Panel, back: () -> Unit, open: (ReviewPage, Change) -> Unit) {
     val host = page.host
-    val back = { page.back(fleet) }
     BackHandler(page.inside, back)
     // What was read over another connection can be acted on no more: it is read again.
-    LaunchedEffect(page, host.connectionId, host.interactive) { if (host.interactive && (!page.anchor.valid || page.repo == null)) page.refresh() }
+    LaunchedEffect(panel, host.connectionId, host.interactive) { if (host.interactive) for (one in all) if (!one.anchor.valid || one.repo == null) one.refresh() }
     val viewed = page.detail
     val edit = page.comment
     when {
@@ -52,7 +59,7 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
         }
         else -> TwoPanes(
             showDetail = viewed != null,
-            master = { ChangeList(fleet, page) },
+            master = { ChangeList(fleet, page, all, back, open) },
             detail = { expanded ->
                 if (viewed != null) PatchScreen(fleet, page, viewed, expanded, back)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -69,11 +76,11 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
 
 /** What stands where a file's changes are not there yet, could not be read, or are not there any more. */
 @Composable
-private fun ReviewPlace(fleet: Fleet, page: ReviewPage, modifier: Modifier = Modifier) {
+private fun ReviewPlace(fleet: Fleet, page: ReviewPage, modifier: Modifier = Modifier, again: () -> Unit = page::refresh) {
     val host = page.host
     val connect = connecting(fleet)
     PlaceState(PlaceState.of(host.interactive, host.connecting, able = true, read = page.repo != null, failed = page.problem != null, empty = true),
-        visibleText(host.profile.name), modifier, "review-place", { connect(host) }, page::refresh, failed = page.status?.let { t(it) }.orEmpty(),
+        visibleText(host.profile.name), modifier, "review-place", { connect(host) }, again, failed = page.status?.let { t(it) }.orEmpty(),
         empty = PlaceWords(t(page.same), icon = G.FileText))
 }
 
@@ -110,39 +117,50 @@ internal fun NotesTool(page: ReviewPage) {
     }
 }
 
-/** The files of a commit of the branch, or of one turn of a chat. */
+/** The files of a commit of the branch, or of one turn of a chat: of several repositories those of each under its name. */
 @Composable
-private fun ChangeList(fleet: Fleet, page: ReviewPage) {
-    val files = page.repo?.changes.orEmpty()
+private fun ChangeList(fleet: Fleet, page: ReviewPage, all: List<ReviewPage>, back: () -> Unit, open: (ReviewPage, Change) -> Unit) {
+    val several = all.size > 1
     Column(Modifier.fillMaxSize()) {
-        Top(visibleText(page.name), listOfNotNull(page.within, page.about).joinToString(" · ").ifEmpty { null }, { Tool(G.ArrowLeft, t(R.string.back)) { page.back(fleet) } }) {
+        Top(visibleText(page.name), listOfNotNull(page.within.takeIf { !several }, page.about).joinToString(" · ").ifEmpty { null },
+            { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
             NotesTool(page)
         }
-        if (files.isEmpty()) return@Column ReviewPlace(fleet, page, Modifier.weight(1f))
-        if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        ErrorNote(page.status?.let { t(it) }) { page.refresh() }
+        if (if (several) all.none { it.repo != null } else page.repo?.changes.isNullOrEmpty())
+            return@Column ReviewPlace(fleet, all.firstOrNull { it.problem != null } ?: page, Modifier.weight(1f)) { all.forEach(ReviewPage::refresh) }
+        if (all.any { it.busy }) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (!several) ErrorNote(page.status?.let { t(it) }) { page.refresh() }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(vertical = 10.dp)) {
-            items(files, key = { it.key }) { change ->
-                ChangeRow(page, change)
-                Rule(17.dp)
+            for (part in all) {
+                val of = part.repository?.takeIf { several }
+                val files = part.repo?.changes.orEmpty()
+                if (of != null) item("in ${of.id}") {
+                    Section(visibleText(of.name), Modifier.padding(horizontal = 11.dp).testTag("change-in-${of.name}"))
+                    ErrorNote(part.status?.let { t(it) }) { part.refresh() }
+                    if (part.repo != null && files.isEmpty()) CopyText(t(part.same), Modifier.padding(horizontal = 17.dp, vertical = 8.dp))
+                }
+                items(files, key = { listOfNotNull(of?.id, it.key).joinToString(":") }) { change ->
+                    ChangeRow(part, change, part === page && page.detail?.file == change, of?.name) { open(part, change) }
+                    Rule(17.dp)
+                }
             }
         }
     }
 }
 
+/** [within]: the repository it is of, where there are several here. */
 @Composable
-private fun ChangeRow(page: ReviewPage, file: Change) {
+private fun ChangeRow(page: ReviewPage, file: Change, selected: Boolean, within: String?, open: () -> Unit) {
     val notes = page.matches(file).size
     val tone = when (file.status) {
         'D', 'U' -> ink.danger
         'A', '?' -> ink.good
         else -> ink.tint
     }
-    val selected = page.detail?.file == file
     Detail(
         visibleText(file.filename), modifier = Modifier
             .background(if (selected) ink.tint.copy(alpha = 0.09f) else ink.base)
-            .testTag("change-${file.staged}-${file.path}"),
+            .testTag("change-${file.staged}-" + listOfNotNull(within, file.path).joinToString(":")),
         subtitle = if (file.from != null) visibleText("${file.from} → ${file.path}")
             else visibleText(file.path).takeIf { it != file.filename },
         enabled = page.ready,
@@ -159,7 +177,8 @@ private fun ChangeRow(page: ReviewPage, file: Change) {
                 Glyph(G.ChevronRight, size = 16.dp, tint = ink.quiet)
             }
         },
-    ) { page.preview(file) }
+        onClick = open,
+    )
 }
 
 @Composable

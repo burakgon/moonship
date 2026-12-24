@@ -65,12 +65,13 @@ internal fun goesBackTo(item: ChatItem, items: List<ChatItem>, chat: ChatState, 
 /** Whether another conversation with the agent begins at this note: a new one that was asked for here, or the one its own program in the Terminal went to. */
 private val ChatItem.begins get() = kind == "note" && (text.startsWith("A new conversation begins here: ") || text == "A new conversation began in the Terminal.")
 
-/** Why the files stay as they are: in [words] of the app, with what the computer [told] of it, or in the computer's alone. */
-internal data class Stays(@param:StringRes val words: Int?, val told: String = "")
+/** Why the files stay as they are: in [words] of the app, with what the computer [told] of it or the [name] of a repository, or in the computer's alone. */
+internal data class Stays(@param:StringRes val words: Int?, val told: String = "", val name: String = "")
 
 @Composable
 private fun Stays.said(): String = when {
     words == null -> saidSentences(told)
+    name.isNotEmpty() -> t(words, visibleText(name))
     told.isEmpty() -> t(words)
     else -> t(words, said(told))
 }
@@ -78,9 +79,19 @@ private fun Stays.said(): String = when {
 /** Why the files cannot be taken back with the conversation to before [item]; none where they can. The chat's program looks again itself, and at more
  * than at the chats that were opened here. */
 internal fun ChatRoom.filesStay(item: ChatItem, others: Collection<ChatRoom> = host.openChats): Stays? {
-    val folder = hello?.folder.orEmpty()
-    if (others.any { it !== this && it.ready && it.state?.working == true && overlap(it.hello?.folder.orEmpty(), folder) }) return Stays(R.string.rewind_another_works)
-    return unkept(items, items.firstOrNull { it.kind == "turn" && it.at > item.at }, hello?.git)
+    return filesStay(items, item, hello?.folder.orEmpty(), hello?.git) { folder ->
+        others.any { it !== this && it.ready && it.state?.working == true && overlap(it.hello?.folder.orEmpty(), folder) }
+    }
+}
+
+/** The same of a conversation of [items] in [folder], by what else [works] in a folder now. */
+internal fun filesStay(items: List<ChatItem>, item: ChatItem, folder: String, git: Boolean?, works: (folder: String) -> Boolean): Stays? {
+    val all = items.filesBack(item, folder)
+    val back = all.filter { it.stays == null }
+    // Of several repositories one that goes back is what another may be at work in; those that stay hold nothing up.
+    if (all.size > 1) back.firstOrNull { works(it.folder.ifEmpty { folder }) }?.let { return Stays(R.string.repository_back_later, name = it.name) }
+    else if (works(folder)) return Stays(R.string.rewind_another_works)
+    return if (back.isEmpty()) unkept(items, items.firstOrNull { it.kind == "turn" && it.at > item.at }, git) else null
 }
 
 /** Why no checkpoint of before [turn] was kept, none where one was: as the turn itself says, or the note under it, or the conversation's; or that its
@@ -129,21 +140,22 @@ internal class ChatBack(private val line: ChatLine, private val scope: Coroutine
     /** It did not, and why. */
     private val refused: (String) -> Unit) {
     /** The chat gives the same answer to the same [key]. */
-    private class Asked(val message: String, val files: Boolean, val key: String)
+    private class Asked(val message: String, val files: Boolean, val all: Boolean, val key: String)
 
     /** What was asked, until it is answered. */
     private var asked: Asked? = null
     private var asking: Job? = null
     val waits: Boolean get() = asked != null
 
-    fun go(message: String, files: Boolean) {
-        if (asked == null && line.ready) ask(Asked(message, files, UUID.randomUUID().toString()))
+    /** [all]: the files of every repository, or of none. */
+    fun go(message: String, files: Boolean, all: Boolean = false) {
+        if (asked == null && line.ready) ask(Asked(message, files, all, UUID.randomUUID().toString()))
     }
 
     private fun ask(one: Asked, again: Boolean = false) {
         asked = one
         asking = scope.launch {
-            val answer = try { line.rewind(one.message, one.files, one.key) }
+            val answer = try { line.rewind(one.message, one.files, one.key, one.all) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (refusal: ChatRefusal) {
                     if (!again) refused(refusal.words)
@@ -184,6 +196,7 @@ internal fun RewindQuestion(room: ChatRoom) {
     val item = room.rewinding ?: return
     // Settled as the question comes: an answer that came or went later would move the others under the finger.
     val stay = remember(item.id) { room.filesStay(item) }
+    val where = remember(item.id) { if (stay == null) whereFilesGoBack(room.items.filesBack(item, room.hello?.folder.orEmpty())) else null }
     val ready = room.ready
     val answers = buildList {
         add(Answer(t(R.string.rewind_keep), "rewind-keep", danger = false, enabled = ready) { room.rewind(item, files = false) })
@@ -192,7 +205,7 @@ internal fun RewindQuestion(room: ChatRoom) {
     val there = room.goesBackThere
     AskBeside(t(R.string.rewind_title), answers, { room.rewinding = null }, tag = "rewind",
         lines = listOf(t(if (there) R.string.there_rewind_line else R.string.rewind_line, messageName(item)),
-            stay?.said() ?: t(if (there) R.string.there_rewind_files_line else R.string.rewind_files_line)))
+            stay?.said() ?: listOfNotNull(where?.let { said(it) }, t(if (there) R.string.there_rewind_files_line else R.string.rewind_files_line)).joinToString(" ")))
 }
 
 /** What a press on a message of the person's own offers: Copy, Edit from Here where it can be gone back to, and Repeat

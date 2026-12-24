@@ -34,8 +34,8 @@ class ChatBackTest {
             program.connect(line)
             delay(SOON)
         }
-        suspend fun go(message: String, files: Boolean = false) {
-            back.go(message, files)
+        suspend fun go(message: String, files: Boolean = false, all: Boolean = false) {
+            back.go(message, files, all)
             delay(SOON)
         }
         suspend fun lose() {
@@ -67,6 +67,28 @@ class ChatBackTest {
         go("a")
         assertEquals(listOf("Words of b", "Words of a"), came)
         assertFalse(program.did("rewind").last().has("files"))
+    }
+
+    /** In every repository or in none, also where it is asked for again over the next line; the conversation alone asks for no files. */
+    @Test fun theFilesGoBackInAllOrInNone() = played {
+        connect()
+        program.refuses["rewind"] = Examples.words("neither")
+        go("c", files = true, all = true)
+        assertEquals(listOf(Examples.words("neither")), refused)
+        assertEquals(listOf("a", "b", "c"), left)
+        program.refuses.clear()
+        // The line is lost before it was heard, and the chat says that it is at it.
+        program.slow = true
+        go("c", files = true, all = true)
+        lose()
+        program.slow = false
+        program.going("back")
+        connect()
+        assertEquals(listOf("Words of c"), came)
+        go("b", files = true)
+        go("a", all = true)
+        // The refused one, the one that was asked for again, and the two that were for one repository.
+        assertEquals(listOf(true, true, false, false), program.did("rewind").map { it.has("all") })
     }
 
     @Test fun aRefusalIsSaidAndTakesNothing() = played {

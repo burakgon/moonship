@@ -189,12 +189,15 @@ internal class ReviewPage(
                 notesVisible = false
                 problem = null
             }
-            detail != null && focus == null -> if (!busy) {
-                detail = null
-                problem = null
-            }
+            detail != null && focus == null -> if (!busy) leave()
             else -> fleet.back()
         }
+    }
+
+    /** From the changes of a file to the list of them. */
+    fun leave() {
+        detail = null
+        problem = null
     }
 
     fun matches(file: Change): List<ReviewComment> {

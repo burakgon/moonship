@@ -59,4 +59,10 @@
     <string name="repository_says">%1$s: %2$s</string>
     <!-- On the page of a pull request: "Goes with server #8". -->
     <string name="repository_goes_with">%1$s ile birlikte</string>
+    <!-- What a turn changed, where there is no room for the names of its repositories. -->
+    <string name="repository_files">%2$d depoda %1$d dosya</string>
+    <!-- Going back to before a message: in which of them its files can go back, and what holds that up. -->
+    <string name="repository_back_one">%1$s deposundaki dosyalar da geri alınabilir.</string>
+    <string name="repository_back">%1$s depolarındaki dosyalar da geri alınabilir.</string>
+    <string name="repository_back_later">Şu an %1$s deposunda başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.</string>
 </resources>

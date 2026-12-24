@@ -33,6 +33,19 @@ internal fun ChangesDot() {
 internal fun List<ProjectRepository>.around(holds: (folder: String) -> Boolean): ProjectRepository? =
     filter { holds(it.folder) }.maxByOrNull { it.folder.length }
 
+/** The one that a file is in which a step of a chat names, with its path there: from the folder [from] its agent began in, whole, or under the computer's home.
+ * None where it is in none of them. */
+internal fun List<ProjectRepository>.holding(path: String, from: String): Pair<ProjectRepository, String>? {
+    val home = path.startsWith("~/")
+    val whole = if (home || path.startsWith('/')) path else from.trimEnd('/') + "/" + path
+    fun inside(folder: String): String? {
+        val start = (if (home) abbreviate(folder) else folder).trimEnd('/') + "/"
+        return if (whole.startsWith(start)) whole.removePrefix(start).ifEmpty { null } else null
+    }
+    val one = around { inside(it) != null } ?: return null
+    return inside(one.folder)?.let { one to it }
+}
+
 /** This one where the Terminal [at] is elsewhere: then its files are asked for by its id. In its own folder they are the Terminal's files as ever, and one
  * that is being written there is found again. */
 internal fun ProjectRepository.beyond(at: Session): ProjectRepository? = takeIf { it.folder != at.facts.folder }

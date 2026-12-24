@@ -30,6 +30,7 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         is BranchesPage -> BranchesScreen(fleet, page)
         is HookPage -> HookScreen(fleet, page)
         is ReviewPage -> ReviewScreen(fleet, page)
+        is TurnPage -> TurnScreen(fleet, page)
         is CommitPage -> CommitScreen(fleet, page)
         is BrowserPage -> BrowserScreen(fleet, page)
         is LivePage -> LiveScreens(fleet, page)
@@ -101,6 +102,7 @@ internal val Panel.computer: Computer? get() = when (this) {
     is BranchesPage -> host
     is HookPage -> host
     is ReviewPage -> host
+    is TurnPage -> host
     is CommitPage -> host
     is BrowserPage -> host
     is LivePage -> host

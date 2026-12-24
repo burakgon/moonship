@@ -654,6 +654,17 @@ internal object RepositoryWords {
 
     fun asksToPush(names: List<String>): Say = Say.of(R.string.repository_push_ask, together(names))
 
+    /** Where a turn changed files, for the button under an answer: "6 files in web and server". Not [named], how many repositories there are. */
+    fun files(change: ChatTurnChange, named: Boolean = true): Say {
+        val files = Say.some(R.plurals.chat_files, change.files)
+        val names = change.within
+        return when {
+            names.isEmpty() || names.size == 1 && !named -> files
+            named && names.size < 3 -> files.within(together(names))
+            else -> Say.of(R.string.repository_files, change.files, names.size)
+        }
+    }
+
     /** What a step did in some: "Committed in web and server." */
     fun done(pushed: Boolean, names: List<String>): Say = Say.of(if (pushed) R.string.repository_pushed else R.string.repository_committed, together(names))
 

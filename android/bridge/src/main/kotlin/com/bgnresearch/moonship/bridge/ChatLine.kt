@@ -338,9 +338,11 @@ class ChatLine(
             if (quotes.isNotEmpty()) put("quotes", JSONArray(quotes))
             if (files.isNotEmpty()) put("files", JSONArray(files))
         })
-    /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more. */
-    suspend fun rewind(id: String, files: Boolean, key: String? = null) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
+    /** Back to before a message that began a turn (0.29): its words and files come back, for the field; asked again with the same [key], once more.
+     * [all]: the files go back in every repository that the turns after it tell of, or in none. */
+    suspend fun rewind(id: String, files: Boolean, key: String? = null, all: Boolean = false) = ask(JSONObject().put("do", "rewind").put("id", id).apply {
         if (files) put("files", true)
+        if (files && all) put("all", true)
         if (key != null) put("key", key)
     })
     suspend fun undo() = ask(JSONObject().put("do", "undo"))

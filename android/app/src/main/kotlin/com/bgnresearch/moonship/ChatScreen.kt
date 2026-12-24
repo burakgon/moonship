@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -177,11 +178,11 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             file != null -> {
                 // A file opens beside the chat, at its line, in the one of the project's repositories it is of.
                 val from = room.hello?.folder?.ifEmpty { null } ?: session.facts.folder
-                val around = session.repositories.around { file.inside(it, from) != null }?.takeIf { it.folder != session.workspaceFolder }
+                val around = session.repositories.around { file.inside(it, from) != null }
                 val path = file.inside(around?.folder ?: session.workspaceFolder, from)
                 when {
                     path == null -> host.notice = R.string.chat_file_elsewhere
-                    session.canFindFiles -> session.openFileTab(path, line = file.line, repository = around)
+                    session.canFindFiles -> session.openFileTab(path, line = file.line, repository = around?.takeIf { it.folder != session.workspaceFolder })
                     else -> state.fleet.open(ReviewPage(session, focus = path, repository = around))
                 }
             }
@@ -411,18 +412,18 @@ private fun readCached(text: String, open: Boolean): List<MdBlock> =
  * them, and where something is wrong with it, it has a line of its own over them. Nothing in it is cut, however large the words are. */
 @Composable
 private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, row: ChatRow.Foot) = OneRow {
-    val files = row.turn.json.optInt("files")
+    val change = row.turn.changed
     val ran = ranOf(row.turn)
     val alone = ran?.line?.alone == true
     val tint = if (row.newest) ink.muted else ink.quiet
     val sign = ANSWER_SIGN.grown()
     Layout(listOf({
-        if (files > 0) {
-            val words = pluralStringResource(R.plurals.chat_files, files, files)
+        if (change.files > 0) {
+            val words = said(RepositoryWords.files(change))
             // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
-            FilesButton(row.turn, words, arrow = ran == null) {
-                val turn = room.turnOf(row.turn, words)
-                if (turn != null) state.fleet.open(ReviewPage(session, turn = turn)) else state.openChanges()
+            FilesButton(row.turn, change, words, arrow = ran == null) {
+                val page = room.pageOf(row.turn, words, session)
+                if (page != null) state.fleet.open(page) else state.openChanges()
             }
         }
     }, {
@@ -475,18 +476,22 @@ private fun AnswerFoot(room: ChatRoom, session: Session, state: WorkspaceState, 
 internal fun Modifier.footPlane(press: MutableInteractionSource): Modifier =
     heightIn(min = 36.dp).clip(RoundedCornerShape(12.dp)).background(Plane.raised).indication(press, LocalIndication.current).padding(horizontal = 12.dp, vertical = 6.dp)
 
-/** How many [files] a turn changed, and by how many lines: it opens these changes. Its [arrow] goes first where there is no room for all of it, and has none where
- * something else stands beside it. */
+/** How many files a turn changed, and by how many lines: it opens these changes. Its [arrow] goes first where there is no room for all of it, and has none where
+ * something else stands beside it; of several repositories then their names, in whose stead it says how many there are, or nothing of them. [files] says
+ * all of it. */
 @Composable
-private fun FilesButton(turn: ChatItem, files: String, arrow: Boolean, open: () -> Unit) {
-    val add = turn.json.optInt("add")
-    val del = turn.json.optInt("del")
+private fun FilesButton(turn: ChatItem, change: ChatTurnChange, files: String, arrow: Boolean, open: () -> Unit) {
+    val (add, del) = change.added to change.removed
+    val shorter = if (change.within.isEmpty()) emptyList() else
+        listOf(said(RepositoryWords.files(change, named = false)), pluralStringResource(R.plurals.chat_files, change.files, change.files)).filter { it != files }.distinct()
     val press = remember { MutableInteractionSource() }
     val words = Type.row.merge(FIGURES)
     Box(Modifier.heightIn(min = Measure.target).clickable(press, null, onClickLabel = t(R.string.about_review), role = Role.Button, onClick = open).testTag("files-${turn.id}"),
         contentAlignment = Alignment.Center) {
         Layout(listOf({
             Text(files, color = ink.text, style = words)
+            // Whichever of these is in sight, all of it is read aloud.
+            for (one in shorter) Text(one, Modifier.clearAndSetSemantics {}, color = ink.text, style = words)
         }, {
             if (add > 0) Text("+$add", color = ink.good, style = words, maxLines = 1, softWrap = false)
             if (del > 0) Text("−$del", color = ink.danger, style = words, maxLines = 1, softWrap = false)
@@ -496,8 +501,8 @@ private fun FilesButton(turn: ChatItem, files: String, arrow: Boolean, open: () 
             val gap = 6.dp.roundToPx()
             val counts = lines.map { it.measure(Constraints()) }
             val way = arrows.firstOrNull()?.measure(Constraints())
-            val name = names.first()
             val counted = counts.sumOf { gap + it.width }
+            val name = names.firstOrNull { !constraints.hasBoundedWidth || it.maxIntrinsicWidth(Constraints.Infinity) + counted <= constraints.maxWidth } ?: names.last()
             val arrowed = way?.takeIf { !constraints.hasBoundedWidth || name.maxIntrinsicWidth(Constraints.Infinity) + counted + gap + it.width <= constraints.maxWidth }
             val rest = counted + if (arrowed == null) 0 else gap + arrowed.width
             val first = name.measure(if (constraints.hasBoundedWidth) Constraints(maxWidth = (constraints.maxWidth - rest).coerceAtLeast(0)) else Constraints())

@@ -50,14 +50,19 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     var items by mutableStateOf<List<ChatItem>>(emptyList())
         private set
 
-    /** Turn [turn] as Changes opens on it (0.29): its checkpoints' trees as it began (its base where one is told) and as it
-     * ended, and which turn of the chat it is, from one; none where its checkpoints did not keep both ends. */
-    fun turnOf(turn: ChatItem, files: String): ChatTurn? {
-        val checkpoint = turn.json.optJSONObject("checkpoint") ?: return null
-        val began = (checkpoint.opt("base") as? String) ?: (checkpoint.opt("before") as? String) ?: return null
-        val ended = checkpoint.opt("after") as? String ?: return null
-        val number = items.count { it.kind == "turn" && it.at <= turn.at }
-        return ChatTurn(began, ended, number.coerceAtLeast(1), files)
+    /** What [turn] changed as a page of its own shows it (0.29): by its checkpoints' trees as it began and as it ended, and which turn of the chat it is, from
+     * one; of several repositories the files of each. None where its checkpoints did not keep both ends. */
+    fun pageOf(turn: ChatItem, files: String, session: Session): Panel? {
+        val number = items.count { it.kind == "turn" && it.at <= turn.at }.coerceAtLeast(1)
+        fun of(part: ChatTurnPart): ChatTurn? = if (part.began == null || part.ended == null) null else ChatTurn(part.began, part.ended, number, files)
+        val change = turn.changed
+        if (change.within.isEmpty()) return of(turn.parts.first())?.let { ReviewPage(session, turn = it) }
+        val turns = turnParts(turn, session.repositories).orEmpty().mapNotNull { (one, part) -> of(part)?.let { one to it } }
+        return when (turns.size) {
+            0 -> null
+            1 -> turns.single().let { (one, turn) -> ReviewPage(session, turn = turn, repository = one) }
+            else -> TurnPage(session, turns)
+        }
     }
     var state by mutableStateOf<ChatState?>(null)
         private set
@@ -466,7 +471,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** Back to before [item]: what came since goes, its words come into the field; the files too where [files]. */
     fun rewind(item: ChatItem, files: Boolean) {
         problem = null
-        back.go(item.id, files)
+        // In every repository or in none: the question named them.
+        back.go(item.id, files, all = items.filesBack(item, hello?.folder.orEmpty()).size > 1)
     }
 
     /** The file that the agent in the Terminal gets before it can go back there, while that is asked about. */
@@ -722,7 +728,7 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                         if (open || messages) emptyList() else members[item.id].orEmpty().filter { it.kind == "step" }.flatMap(ChatPicture::of),
                         if (whole) own.count { it.kind == "step" } else 0))
                     val last = own.lastOrNull { it.kind == "text" && it.text.isNotBlank() }
-                    val tells = item.json.optInt("files") > 0 || ChatRan.told(item)
+                    val tells = item.changed.files > 0 || ChatRan.told(item)
                     if (open) {
                         val from = rows.size
                         work(own, running = false)
