@@ -116,7 +116,7 @@ fn an_earlier_answer_is_forked_while_the_terminal_works_and_goes_on_with_its_mod
     if !lines.contains("Running sleep 30") {
         lines += &client.until(|l| l.contains("Running sleep 30")).join("\n");
     }
-    assert!(lines.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","stop","move","draft","fork-check","status","memory","agents","rules"]"#), "{lines}");
+    assert!(lines.contains(r#""can":["images","queue","steer","fork","side","back","clear","compact","stop","move","draft","fork-check","status","memory","servers","agents","rules"]"#), "{lines}");
     let chat = field(&lines, "chat").unwrap();
     let open = client.ask(r#"{"do":"fork-check","at":"toolu_run"}"#);
     assert!(open.contains(r#""error":"That answer is not whole yet: wait for the turn to end.""#), "{open}");

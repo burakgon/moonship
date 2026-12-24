@@ -913,6 +913,10 @@ impl Driver for Follow {
         true
     }
 
+    fn given(&self) -> crate::chat::holds::servers::Given {
+        crate::chat::holds::servers::Given { pid: Some(self.told.pid), ..Default::default() }
+    }
+
     fn conversation(&self) -> Option<String> {
         Some(self.told.session.clone()).filter(|s| !s.is_empty())
     }

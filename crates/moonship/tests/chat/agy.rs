@@ -52,7 +52,7 @@ fn an_antigravity_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_
     assert!(first.contains(r#""agent":"antigravity","name":"Antigravity","folder":"/"#), "{first}");
     assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","compact","move","draft","status","room","agents"]"#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","compact","move","draft","status","room","servers","agents"]"#), "{first}");
     let first = if first.contains("Gemini") { first } else { client.until(|l| l.contains("Gemini")).pop().unwrap() };
     assert!(first.contains(r#""shown":"Gemini 4 Neon (Low)","locked":true"#) && first.contains(r#""context":{"used":1234,"of":512000}"#), "{first}");
     // What is said there comes as it is said, word by word.

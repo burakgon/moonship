@@ -129,8 +129,10 @@ fn place(word: &str) -> &'static str {
 fn when(server: &J) -> &'static str {
     match (server.str("from"), server.str("until")) {
         (Some("start"), _) => "Once it is started again",
+        (Some("chat"), _) => "In a new chat",
         (Some(_), _) => "From your next message",
         (_, Some("start")) => "Until it is started again",
+        (_, Some("chat")) => "For as long as this chat goes on",
         (_, Some(_)) => "Until your next message",
         _ => "",
     }

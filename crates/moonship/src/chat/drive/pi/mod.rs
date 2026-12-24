@@ -1214,6 +1214,10 @@ impl Driver for Pi {
         self.process.is_some() && self.servers_changed()
     }
 
+    fn given(&self) -> crate::chat::holds::servers::Given {
+        crate::chat::holds::servers::Given { now: self.process.as_ref().map(|_| self.servers.given().clone()), ..Default::default() }
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.process.as_ref().map(Process::fds).unwrap_or_default()
     }

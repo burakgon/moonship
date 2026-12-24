@@ -41,6 +41,11 @@ impl Servers {
         &self.given
     }
 
+    /// What it has of them, in its own form; null for none.
+    pub fn given(&self) -> &J {
+        &self.given
+    }
+
     pub fn has_any(&self) -> bool {
         self.given != J::Null
     }

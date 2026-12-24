@@ -10,6 +10,7 @@
 
 use super::{Claude, Event};
 use crate::chat::drive::servers::{Servers, WAIT};
+use crate::chat::holds::servers::{Given, REFUSED};
 use crate::chat::js::J;
 use crate::mcp_list::given;
 use std::path::Path;
@@ -26,6 +27,10 @@ pub(super) struct Told {
     again: bool,
     /// That it does not take them was said in this chat.
     refused: bool,
+    /// Whether it took none the last time, and those it did not take then,
+    /// each with why.
+    takes_none: bool,
+    not_taken: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -107,7 +112,9 @@ impl Claude {
             return false;
         }
         self.told.asked = None;
-        if response.str("subtype") == Some("error") && !std::mem::replace(&mut self.told.refused, true) {
+        self.told.takes_none = response.str("subtype") == Some("error");
+        self.told.not_taken = not_taken(response.get("response").unwrap_or(&J::Null));
+        if self.told.takes_none && !std::mem::replace(&mut self.told.refused, true) {
             let why = response.str("error").unwrap_or_default();
             // One that does not know the request names it.
             let words = if why.contains("mcp_set_servers") { "Update Claude Code to give it your MCP servers.".to_owned() } else { format!("Claude Code did not take your MCP servers. It says: {why}") };
@@ -115,6 +122,13 @@ impl Claude {
         }
         self.let_go();
         true
+    }
+
+    /// What its program has of them now.
+    pub(super) fn has_servers(&self) -> Given {
+        let none = if self.told.takes_none { REFUSED } else { "" };
+        let now = self.process.as_ref().map(|_| if self.told.takes_none { J::Null } else { self.told.servers.given().clone() });
+        Given { now, none, refused: self.told.not_taken.clone(), ..Given::default() }
     }
 
     pub(super) fn servers_wake(&self) -> Option<Instant> {
@@ -182,4 +196,13 @@ impl Claude {
         self.events.extend(items.into_iter().map(Event::NotSent));
         self.end(how);
     }
+}
+
+/// Those that `answer` names as not taken, though the others were: a rule of
+/// an organization is against them. One that has no connection is taken, and
+/// says so itself.
+fn not_taken(answer: &J) -> Vec<(String, String)> {
+    let errors = answer.get("errors").map(J::members).unwrap_or_default();
+    let ruled = |why: &str| why.to_lowercase().contains("polic");
+    errors.iter().filter(|(_, why)| why.as_str().is_some_and(ruled)).map(|(name, _)| (name.clone(), "Your organization does not allow Claude Code this server.".to_owned())).collect()
 }

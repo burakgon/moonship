@@ -968,6 +968,10 @@ impl Driver for Acp {
         self.begins_with_others()
     }
 
+    fn given(&self) -> crate::chat::holds::servers::Given {
+        self.has_servers()
+    }
+
     fn fds(&self) -> Vec<std::os::fd::RawFd> {
         self.process.as_ref().map(Process::fds).unwrap_or_default()
     }

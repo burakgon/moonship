@@ -15,6 +15,7 @@ use super::{Acp, Event};
 use crate::agents::Agent;
 use crate::chat::drive::process::leaving;
 use crate::chat::drive::servers::{Servers, WAIT};
+use crate::chat::holds::servers::{Given, HELD, REFUSED};
 use crate::chat::js::J;
 use crate::mcp_list::given;
 use std::path::{Path, PathBuf};
@@ -23,8 +24,11 @@ use std::time::{Duration, Instant, SystemTime};
 #[derive(Debug, Default)]
 pub(super) struct Told {
     servers: Servers,
-    /// The agent takes addresses as well as commands.
+    /// The agent takes addresses as well as commands, once it said so.
     addresses: bool,
+    said: bool,
+    /// It would open no conversation with them, and told the chat why.
+    refused: bool,
     /// Its conversation was asked for with them, and it has not answered.
     opening: bool,
     /// Until when a message waits for that.
@@ -62,12 +66,14 @@ impl Acp {
     /// do what `capabilities` say.
     pub(super) fn servers_for(&mut self, capabilities: &J) -> J {
         self.told.addresses = capabilities.get("mcpCapabilities").is_some_and(|can| can.flag("http"));
+        self.told.said = true;
         let without = std::mem::take(&mut self.told.without);
         let none = J::Arr(Vec::new());
         if without || !self.servers_changed() || !self.told.servers.may_come() {
             return none;
         }
         let given = self.told.servers.give().clone();
+        self.told.refused = false;
         if self.who == Agent::Antigravity {
             return none;
         }
@@ -102,6 +108,7 @@ impl Acp {
     pub(super) fn refuses_servers(&mut self, why: &str) {
         self.told.servers.in_vain();
         self.told.servers.in_vain();
+        self.told.refused = true;
         self.note("warn", &format!("{} did not take your MCP servers. It says: {why}", self.title()));
     }
 
@@ -128,6 +135,16 @@ impl Acp {
         let new = |folder: &PathBuf| std::fs::metadata(folder).and_then(|folder| folder.modified()).is_ok_and(|at| began.is_none_or(|began| at >= began));
         self.told.tools.retain(|folders| !folders.iter().any(new));
         !self.told.tools.is_empty()
+    }
+
+    /// What its process has of them now.
+    pub(super) fn has_servers(&self) -> Given {
+        let none = match self.told.servers.may_come() {
+            true => "",
+            false if self.told.refused => REFUSED,
+            false => HELD,
+        };
+        Given { now: self.process.as_ref().map(|_| self.told.servers.given().clone()), commands: self.told.said && !self.told.addresses, keeps: self.told.said && self.resume.is_none(), none, ..Given::default() }
     }
 
     pub(super) fn servers_wake(&self) -> Option<Instant> {

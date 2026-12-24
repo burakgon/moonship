@@ -1693,6 +1693,10 @@ impl Driver for Claude {
         self.panel_asks(key, what, request)
     }
 
+    fn given(&self) -> crate::chat::holds::servers::Given {
+        self.has_servers()
+    }
+
     fn commands(&mut self) -> J {
         J::Arr(
             self.commands

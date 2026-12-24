@@ -1,7 +1,8 @@
 //! What a chat's panel of MCP servers is told, by the program that has the
 //! chat, of the list on its computer: with an agent that tells how its
 //! servers stand, and with one that does not.
-use super::claude::claude_chat;
+use super::claude::{claude_chat, quiet, send};
+use super::servers::{chat, list};
 use super::*;
 
 const LOOK: &str = r#"{"do":"look","at":"mcp"}"#;
@@ -59,4 +60,82 @@ fn what_an_agent_has_and_what_the_list_has_for_it_are_told_apart() {
     // Turned off for Claude Code, and one that would hold its messages up.
     assert!(!soon.contains("notion") && soon.contains(r#"{"name":"slow","where":"dynamic","list":true,"why":"No answer within a minute."}"#), "{soon}");
     tells_no_more_than_names(&told);
+}
+
+const GITHUB: &str = r#"{"name":"github","command":["npx","server-github"],"revision":1}"#;
+const SEARCH: &str = r#"{"name":"search","command":["search-mcp"],"revision":1}"#;
+const DOCS: &str = r#"{"name":"docs","url":"https://docs.example/mcp","revision":1}"#;
+
+/// The servers of the list as the panel shows them, each with when the chat
+/// has it, and what is said beside them.
+fn rows(client: &mut Client) -> Vec<String> {
+    let told = client.ask(LOOK);
+    let when = |row: &str, what: &str| field(row, what).map(|when| format!(" {what} {when}")).unwrap_or_default();
+    let mut rows: Vec<String> = told.split(r#"{"name":""#).skip(1).filter(|row| row.contains(r#""list":true"#)).map(|row| format!("{}{}{}", row.split('"').next().unwrap(), when(row, "from"), when(row, "until"))).collect();
+    rows.extend(told.contains(r#""commands":true"#).then(|| "commands alone".to_owned()));
+    rows.extend(field(&told, "none"));
+    rows
+}
+
+/// What a chat has of the list is what its program was given: what changed
+/// there since says when it is here, until it is.
+#[test]
+fn a_change_of_the_list_says_when_the_chat_has_it() {
+    let (pi, acp) = (include_str!("pi.pl"), include_str!("acp.pl"));
+    for (agent, stand_in) in [("pi", pi), ("gemini", acp)] {
+        let ms = agents();
+        list(&ms, &[GITHUB]);
+        let mut client = chat(&ms, agent, agent, stand_in);
+        send(&mut client, "first");
+        quiet(&mut client);
+        assert_eq!(rows(&mut client), ["github"], "{agent}");
+        list(&ms, &[&GITHUB.replace(r#""revision":1"#, r#""revision":2"#), SEARCH]);
+        assert_eq!(rows(&mut client), ["github from message", "search from message"], "{agent}");
+        list(&ms, &[SEARCH]);
+        assert_eq!(rows(&mut client), ["github until message", "search from message"], "{agent}");
+        send(&mut client, "second");
+        quiet(&mut client);
+        assert_eq!(rows(&mut client), ["search"], "{agent}");
+    }
+    // An agent that takes no address, and takes no conversation up again.
+    let ms = agents();
+    std::fs::create_dir_all(ms.dir.join("home")).unwrap();
+    std::fs::write(ms.dir.join("home/begins-anew"), "").unwrap();
+    list(&ms, &[GITHUB, DOCS]);
+    let mut client = chat(&ms, "gemini", "gemini", acp);
+    send(&mut client, "first");
+    quiet(&mut client);
+    assert_eq!(rows(&mut client), ["github", "commands alone"]);
+    list(&ms, &[SEARCH]);
+    assert_eq!(rows(&mut client), ["github until chat", "search from chat"]);
+}
+
+/// An agent that would not have them says so, in the chat and here.
+#[test]
+fn an_agent_that_did_not_take_the_list_has_none_of_it() {
+    let ms = agents();
+    list(&ms, &[GITHUB]);
+    std::fs::write(ms.dir.join("home/servers"), "refuse mcpServers: not allowed here\n").unwrap();
+    for (agent, stand_in) in [("gemini", include_str!("acp.pl")), ("claude", super::claude::STAND_IN)] {
+        let mut client = chat(&ms, agent, agent, stand_in);
+        send(&mut client, "first");
+        assert!(quiet(&mut client).contains("did not take your MCP servers"), "{agent}");
+        assert_eq!(rows(&mut client), ["It did not take them, and says why in this chat"], "{agent}");
+    }
+}
+
+/// A Claude Code in its Terminal has what it was started with.
+#[test]
+fn an_agent_in_its_terminal_has_a_change_once_it_is_started_again() {
+    let ms = agents();
+    list(&ms, &[GITHUB]);
+    std::fs::write(ms.dir.join("folder/.mcp.json"), r#"{"mcpServers":{"Ours":{"command":"theirs"}}}"#).unwrap();
+    let id = super::follow::claude_terminal(&ms);
+    let (mut client, _) = Client::reach(&ms, &id);
+    assert_eq!(rows(&mut client), ["github"]);
+    list(&ms, &[&GITHUB.replace(r#""revision":1"#, r#""revision":2"#), SEARCH]);
+    assert_eq!(rows(&mut client), ["github from start", "search from start"]);
+    list(&ms, &[]);
+    assert_eq!(rows(&mut client), ["github until start"]);
+    assert!(client.ask(LOOK).contains(r#"{"name":"Ours","where":"project"}"#));
 }

@@ -11,18 +11,35 @@ use crate::agents::{Agent, OFFERED};
 use crate::chat::js::J;
 use crate::mcp_list::asked::{self, Here};
 use crate::mcp_list::told::{How, Server, Signs, Told, Used};
-use crate::mcp_list::{Answered, client};
+use crate::mcp_list::{Answered, SILENT, given, own};
+use crate::sys;
+use std::path::Path;
 
 /// What the program of a chat's agent has of the person's list now, as its
 /// driver gave it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Given {
-    /// The servers it runs with, by name and revision. None while that is not
-    /// known, as where it does not run: it is given the list as it starts.
-    pub now: Option<Vec<(String, u32)>>,
+    /// The servers it runs with, in its own form of them, null for none. None
+    /// while that is not known, as where it does not run: it is given the
+    /// list as it starts.
+    pub now: Option<J>,
+    /// The process in a Terminal that was given them as it started.
+    pub pid: Option<sys::Pid>,
     /// It takes only servers that are a command.
     pub commands: bool,
+    /// It has the same ones for as long as its conversation goes on: it can
+    /// take none up again.
+    pub keeps: bool,
+    /// Why it goes on with none of them, in a sentence; empty for most.
+    pub none: &'static str,
+    /// Those of them that it does not take, each with why.
+    pub refused: Vec<(String, String)>,
 }
+
+/// It took none of them, which stands in the chat with its own words.
+pub const REFUSED: &str = "It did not take them, and says why in this chat";
+/// It answered nothing while it waited for them, twice.
+pub const HELD: &str = "One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on";
 
 /// Why an agent with a list of its own has none of the person's: the page asks
 /// first, and nobody was there yet.
@@ -32,11 +49,20 @@ const UNASKED: &str = "It reads servers only from a list of its own, and MCP Ser
 #[derive(Clone, Debug)]
 pub struct Of {
     agent: Agent,
-    /// The profile it runs with, by its id.
-    profile: String,
+    folder: String,
     /// It goes on in the agent's own program in a Terminal.
     follows: bool,
     given: Given,
+}
+
+/// What the agent's program has of servers, each by its name.
+#[derive(Clone, Debug, Default)]
+struct Has {
+    /// Of the list, and whether each is as it is there now. None while that
+    /// is not known.
+    listed: Option<Vec<(String, bool)>>,
+    /// Of its own, each with where it stands.
+    own: Vec<(String, &'static str)>,
 }
 
 impl Of {
@@ -44,15 +70,88 @@ impl Of {
     /// Moonship does not know.
     pub fn new(head: &J, follows: bool, given: Given) -> Option<Of> {
         let agent = head.str("agent").and_then(|name| OFFERED.into_iter().find(|agent| agent.chat_name() == name))?;
-        let profile = Some(crate::profiles::told(agent).profile).filter(|id| !id.is_empty()).unwrap_or_else(|| agent.name().to_owned());
-        Some(Of { agent, profile, follows, given })
+        Some(Of { agent, folder: head.str("folder").unwrap_or_default().to_owned(), follows, given })
     }
 
     /// `answer` with what the list of this computer adds to it: the agent's
     /// own of its servers, or none from one that tells a chat no state.
     pub fn with_the_list(&self, answer: Option<J>) -> J {
+        // A chat that is played from a file says all of it itself.
+        if let Some(whole) = answer.as_ref().filter(|answer| answer.get("soon").is_some()) {
+            return whole.clone();
+        }
         let told = crate::mcp_list::path().map(|path| asked::tell(&path, &Here::look())).unwrap_or_default();
-        shown(answer, self, &told)
+        let has = Has { listed: self.listed(), own: if answer.is_none() { self.own() } else { vec![] } };
+        shown(answer, self, &has, &told)
+    }
+
+    /// The servers of the list that its program has.
+    fn listed(&self) -> Option<Vec<(String, bool)>> {
+        let has = match self.given.pid {
+            Some(pid) => at_its_start(self.agent, &sys::arguments(pid))?,
+            None => named(self.given.now.as_ref()?),
+        };
+        let folder = Path::new(&self.folder);
+        let now = named(&match self.agent {
+            Agent::Claude => given::to_claudes_chat(folder),
+            Agent::Pi => given::to_pis_chat(folder),
+            agent => given::to_an_acp_chat(agent, folder, !self.given.commands),
+        });
+        let as_now = |name: &str, entry: &J| now.iter().find(|(known, _)| known == name).is_none_or(|(_, now)| now == entry);
+        Some(has.iter().map(|(name, entry)| (name.clone(), as_now(name, entry))).collect())
+    }
+
+    /// The servers the agent has itself: its person's, and those of the
+    /// project it works in.
+    fn own(&self) -> Vec<(String, &'static str)> {
+        let command = crate::profiles::program(self.agent).map(|program| crate::agents::command(&program));
+        let environment = command.as_ref().map(given::environment);
+        let variables = |name: &str| match (self.given.pid, &environment) {
+            // As its process in the Terminal has it.
+            (Some(pid), _) => sys::variable(pid, name),
+            (None, environment) => environment.as_ref()?(name),
+        };
+        let names = |folder: Option<&Path>| own::had(self.agent, folder, &variables).into_iter().filter(|theirs| !theirs.is_moonships()).map(|theirs| theirs.name).collect::<Vec<_>>();
+        let person = names(None);
+        let project = names(Some(Path::new(&self.folder))).into_iter().filter(|name| !person.contains(name)).collect::<Vec<_>>();
+        person.into_iter().map(|name| (name, "user")).chain(project.into_iter().map(|name| (name, "project"))).collect()
+    }
+}
+
+/// The servers in `given`, the form an agent takes them in, by their names.
+fn named(given: &J) -> Vec<(String, J)> {
+    match given {
+        J::Obj(servers) => servers.clone(),
+        J::Arr(all) => match all.get(1).and_then(J::as_str) {
+            // Pi's stand in the script it loads.
+            Some(file) => {
+                let script = std::fs::read_to_string(file).unwrap_or_default();
+                let servers = script.split_once("Object.entries(").and_then(|(_, rest)| J::parse(rest.split_once(")) {")?.0));
+                servers.as_ref().map(J::members).unwrap_or_default().to_vec()
+            }
+            None => all.iter().filter_map(|server| Some((server.str("name")?.to_owned(), server.clone()))).collect(),
+        },
+        _ => vec![],
+    }
+}
+
+/// The servers of the list that an agent in a Terminal was given by `words`,
+/// its arguments: they name the file that has them. None of an agent that has
+/// them by another way.
+fn at_its_start(agent: Agent, words: &[String]) -> Option<Vec<(String, J)>> {
+    let is_ours = |file: &str, name: &str| Path::new(file).file_name().is_some_and(|file| file.to_string_lossy().starts_with(name));
+    match agent {
+        Agent::Claude => {
+            let file = words.iter().filter_map(|word| word.strip_prefix("--mcp-config=")).find(|file| is_ours(file, "moonship-mcp-"));
+            let servers = file.and_then(|file| J::parse(&std::fs::read_to_string(file).ok()?)?.get("mcpServers").cloned()).unwrap_or_default();
+            // Moonship's own server may stand among them.
+            Some(named(&servers).into_iter().filter(|(_, server)| server.arr("args").get(1).is_none_or(|word| word.as_str() == Some("run"))).collect())
+        }
+        Agent::Pi => {
+            let file = words.windows(2).find(|pair| pair[0] == "--extension" && is_ours(&pair[1], "moonship-pi-mcp-"));
+            Some(file.map(|pair| named(&J::Arr(pair.iter().map(J::from).collect()))).unwrap_or_default())
+        }
+        _ => None,
     }
 }
 
@@ -78,12 +177,12 @@ impl Listed<'_> {
     /// sentence; empty where it is given. One that answers nobody would hold
     /// up a chat's first message, so no `chat` is given it.
     fn why(&self, chat: bool) -> &str {
-        let hangs = chat && self.server.answered == Some(Answered::Failed) && self.server.why == client::LATE;
-        if self.used.why.is_empty() && hangs { client::LATE } else { &self.used.why }
+        let hangs = chat && self.server.answered == Some(Answered::Failed) && self.server.why == SILENT;
+        if self.used.why.is_empty() && hangs { SILENT } else { &self.used.why }
     }
 }
 
-fn shown(answer: Option<J>, of: &Of, told: &Told) -> J {
+fn shown(answer: Option<J>, of: &Of, has: &Has, told: &Told) -> J {
     let agent = told.agent(of.agent.name());
     let own = agent.is_some_and(|agent| agent.how == How::Own);
     let listed: Vec<Listed> = told.servers.iter().filter_map(|server| Some(Listed { server, used: server.used.iter().find(|used| used.agent == of.agent.name())? })).collect();
@@ -91,13 +190,20 @@ fn shown(answer: Option<J>, of: &Of, told: &Told) -> J {
     let none = match agent {
         Some(agent) if !agent.why.is_empty() => &agent.why,
         Some(agent) if own && agent.own.is_none() && listed.iter().any(|of_list| of_list.used.theirs.is_empty()) => UNASKED,
+        _ if listed.iter().any(|of_list| of_list.used.on && of_list.used.theirs.is_empty()) => of.given.none,
         _ => "",
     };
-    let has = |name: &str| of.given.now.as_ref()?.iter().find(|(known, _)| known == name).map(|(_, revision)| *revision);
+    // Whether its program has the server of that name, and then whether that
+    // is as the list has it.
+    let has_it = |name: &str| has.listed.as_ref()?.iter().find(|(known, _)| known == name).map(|(_, as_now)| *as_now);
     // Switched on for it, and no other in its place.
     let wanted = |of_list: &Listed| of_list.used.on && of_list.used.theirs.is_empty() && none.is_empty() && (!own || of_list.used.written || !of_list.used.why.is_empty());
     let taken = |of_list: &Listed| !(of.given.commands && of_list.server.address);
-    let when = if of.follows { "start" } else { "message" };
+    let when = match of.follows {
+        true => "start",
+        false if of.given.keeps => "chat",
+        false => "message",
+    };
     // One that reads a list of its own, or runs in its Terminal, waits for a
     // server by itself.
     let chat = !own && !of.follows;
@@ -117,13 +223,13 @@ fn shown(answer: Option<J>, of: &Of, told: &Told) -> J {
             let ours = listed.iter().find(|of_list| of_list.server.name == name);
             // Its own of that name is none of the list's.
             let as_given = server.str("where").is_none_or(|place| place == "dynamic") && ours.is_some_and(|of_list| of_list.used.theirs.is_empty() && (!own || of_list.used.written));
-            if has(&name).is_none() && !as_given {
+            if has_it(&name).is_none() && !as_given {
                 continue;
             }
             server.set("list", true);
             match ours.filter(|of_list| wanted(of_list)) {
                 None => server.set("until", when),
-                Some(of_list) if has(&name).is_some_and(|revision| revision != of_list.server.revision) => server.set("from", when),
+                Some(_) if has_it(&name) == Some(false) => server.set("from", when),
                 Some(_) => {}
             }
         }
@@ -131,28 +237,31 @@ fn shown(answer: Option<J>, of: &Of, told: &Told) -> J {
         let soon: Vec<J> = listed
             .iter()
             .filter(|of_list| wanted(of_list) && taken(of_list) && !servers.iter().any(|server| server.str("name") == Some(&of_list.server.name)))
-            .map(|of_list| if of_list.why(chat).is_empty() { row(of_list).with("from", when) } else { row(of_list) })
+            .map(|of_list| match of.given.refused.iter().find(|(name, _)| *name == of_list.server.name) {
+                Some((_, why)) => row(of_list).with("why", why),
+                None if of_list.why(chat).is_empty() => row(of_list).with("from", when),
+                None => row(of_list),
+            })
             .collect();
         shown = answer;
         shown.set("servers", J::Arr(servers));
         shown.set("soon", J::Arr(soon));
     } else {
         let mut servers: Vec<J> = Vec::new();
-        for of_list in &listed {
+        for of_list in listed.iter().filter(|of_list| of_list.used.theirs.is_empty()) {
             let name = of_list.server.name.as_str();
-            if !of_list.used.theirs.is_empty() {
-                servers.push(J::obj().with("name", &of_list.used.theirs).with("where", "user"));
-            } else if wanted(of_list) && taken(of_list) {
-                let known = of.given.now.is_none() || !of_list.why(chat).is_empty() || has(name) == Some(of_list.server.revision);
+            if wanted(of_list) && taken(of_list) {
+                let known = has.listed.is_none() || !of_list.why(chat).is_empty() || has_it(name) == Some(true);
                 servers.push(if known { row(of_list) } else { row(of_list).with("from", when) });
-            } else if has(name).is_some() {
+            } else if has_it(name).is_some() {
                 servers.push(leaves(name));
             }
         }
-        let gone = of.given.now.iter().flatten().filter(|(name, _)| !listed.iter().any(|of_list| of_list.server.name == *name));
+        let gone = has.listed.iter().flatten().filter(|(name, _)| !listed.iter().any(|of_list| of_list.server.name == *name));
         servers.extend(gone.map(|(name, _)| leaves(name)));
-        let theirs = told.found.iter().filter(|found| found.of.iter().any(|(id, _)| *id == of.profile || id == of.agent.name()));
-        servers.extend(theirs.map(|found| J::obj().with("name", &found.name).with("where", "user")));
+        // What Moonship wrote into its own list is the list's, not its own.
+        let written = |name: &str| listed.iter().any(|of_list| of_list.used.written && own::same_name(&of_list.server.name, name));
+        servers.extend(has.own.iter().filter(|(name, _)| !written(name)).map(|(name, place)| J::obj().with("name", name).with("where", *place)));
         servers.sort_by_cached_key(|server| server.str("name").unwrap_or_default().to_lowercase());
         shown.set("servers", J::Arr(servers));
         // Where its state can be seen: what is typed in its Terminal, or

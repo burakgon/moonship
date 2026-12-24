@@ -8,7 +8,7 @@ const LINEAR: &str = r#"{"name":"linear","url":"https://mcp.linear.app/mcp","hea
 
 /// The list has `servers` from now on, in a file put in the place of the one
 /// before, as Moonship writes it.
-fn list(ms: &Moonship, servers: &[&str]) {
+pub(super) fn list(ms: &Moonship, servers: &[&str]) {
     use std::os::unix::fs::PermissionsExt;
     let file = ms.dir.join("config/mcp-servers");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -19,7 +19,7 @@ fn list(ms: &Moonship, servers: &[&str]) {
 }
 
 /// A chat with `agent`, whose program is `stand_in`.
-fn chat(ms: &Moonship, agent: &str, program: &str, stand_in: &str) -> Client {
+pub(super) fn chat(ms: &Moonship, agent: &str, program: &str, stand_in: &str) -> Client {
     write_program(&ms.dir.join("bin").join(program), stand_in.as_bytes());
     let kept = ms.dir.join("home/.local/state/moonship");
     std::fs::create_dir_all(&kept).unwrap();
