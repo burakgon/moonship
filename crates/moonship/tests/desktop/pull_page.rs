@@ -1302,9 +1302,18 @@ fn one_commits_changes_show_no_comments_and_all_of_them_come_back_in_place() {
     app.ask("context-choose Show Changes");
     see(&mut app, "\nchange-line 1 ");
     assert!(!app.scene().contains("\npr-files "), "{}", app.scene());
-    // What is written on its lines is a note of the person's own. Where the
-    // head over them has no room for the list, its "…" has it.
+    // What is written on its lines is a note of the person's own, which the
+    // list of them leads back to.
     shipping::note_on(&mut app, "row 4", "Why so far up?");
+    let [x, y, ..] = rect_of(&app.scene(), "change-line 3 ");
+    until(|| {
+        app.ask(&format!("wheel {} {} -10", x + 40, y + 10));
+        !app.scene().contains("\nchange-note ")
+    });
+    let row = app.menu_from("notes-head list").remove(0);
+    app.choose(&row);
+    until(|| app.scene().contains("\nchange-note ") && app.scene().contains("\npr page "));
+    // Where the head over them has no room for that list, its "…" has it.
     app.ask("resize 460 560");
     until(|| app.scene().contains("\nchange more ") && !app.scene().contains("\nnotes-head list "));
     assert!(app.menu_from("change more").iter().any(|row| row.starts_with("draw.rs:")));

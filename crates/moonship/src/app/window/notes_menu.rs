@@ -219,14 +219,17 @@ impl Viewer {
     }
 
     /// Goes to a note: a file's opened at its lines, a resolved one shown
-    /// whole; a diff's in the diff, its file unfolded. Each in the repository
-    /// it is kept for.
+    /// whole; a diff's in the diff, its file unfolded, or in the pull request
+    /// it is of. Each in the repository it is kept for.
     fn go_to_note(&mut self, view: View, place: &std::path::Path, id: u64) {
         let Some(note) = line_notes::look(place, |book| book.notes.iter().find(|n| n.id == id).cloned()) else { return };
         let (start, _) = note.span();
         let of = self.notes_with(place).into_iter().find(|store| store.place == place).and_then(|store| store.of);
         let path = note.path().to_owned();
         if let line_notes::At::Diff(at) = &note.at {
+            if let Some(page) = self.pull_page.as_mut().filter(|page| page.files_notes_store().as_deref() == Some(place)) {
+                return page.go_to_note(view, &note);
+            }
             let page = self.changes.as_ref().filter(|changes| of.as_ref().is_none_or(|of| changes.home.of == *of));
             if !page.is_some_and(|changes| changes.shows(&note)) {
                 match (self.noted_on(of.as_deref(), at), page.is_some()) {

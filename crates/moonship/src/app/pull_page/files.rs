@@ -539,6 +539,13 @@ impl PullPage {
         self.files.as_ref()?.page.notes_store()
     }
 
+    /// Goes to the lines of a note on what the Files tab shows.
+    pub fn go_to_note(&mut self, view: View, note: &crate::app::line_notes::Note) {
+        if let Some(files) = &mut self.files {
+            files.page.go_to(view, note.path(), Some(note.span().0));
+        }
+    }
+
     /// What the diff's head says of its notes, as the window reads them in
     /// the store: their list, and Send while some wait.
     pub fn tell_files_notes(&mut self, shown: crate::app::line_notes::head::Shown) {
