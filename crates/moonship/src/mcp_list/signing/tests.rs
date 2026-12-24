@@ -54,7 +54,7 @@ impl Lab {
             profiles: profiles.iter().map(|id| ((*id).to_owned(), String::new())).collect(),
             ..told::Agent::default()
         };
-        Here { agents: vec![agent(Agent::Claude, &["claude", "claude@work"]), agent(Agent::Codex, &["codex"]), agent(Agent::Pi, &["pi"])] }
+        Here { agents: vec![agent(Agent::Claude, &["claude", "claude@work"]), agent(Agent::Codex, &["codex"]), agent(Agent::Pi, &["pi"])], ..Here::default() }
     }
 
     fn try_ask(&self, words: &[&str]) -> Result<String, String> {

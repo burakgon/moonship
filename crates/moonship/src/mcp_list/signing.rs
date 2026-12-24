@@ -133,7 +133,7 @@ type Open = Arc<dyn Fn(&Server, &str, bool) -> Result<Option<Box<dyn Asked>>, St
 /// Answers the words of a sign-in to a server of the list in the file at
 /// `path`. Blocks: the first answer up to 45 seconds, `signed NAME` twice that.
 pub fn asked_in(path: &Path, words: &[&str]) -> Result<String, String> {
-    asked_with(path, words, &Here::look(), &(Arc::new(open) as Open), WITHIN)
+    asked_with(path, words, &Here::look(path), &(Arc::new(open) as Open), WITHIN)
 }
 
 fn asked_with(path: &Path, words: &[&str], here: &Here, open: &Open, within: Within) -> Result<String, String> {
