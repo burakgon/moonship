@@ -172,7 +172,8 @@ impl Looked {
     fn sleep(self, core: &mut UnixStream, knowing: &[&str]) -> Result<Came, String> {
         let began = Instant::now();
         let all = Processes::now();
-        let its = all.of_terminal(self.top, self.pid);
+        let left = self.left(&all);
+        let its = all.of_terminal(self.top, self.pid, &left);
         let There { typed, busy, mut works } = crate::screen_of(&self.terminal.to_string()).map(|screen| chat::field_there(&screen, self.agent)).unwrap_or_default();
         let (tells, seen) = (self.told.flag("tells"), works.rights);
         if busy && !tells {
@@ -199,7 +200,7 @@ impl Looked {
             Some(true) => lost.push(Lost::Typed),
             None => lost.push(Lost::Unseen),
         }
-        lost.extend(self.runs(&all, &its, served.as_ref()));
+        lost.extend(self.runs(&all, &its, &left, served.as_ref()));
         lost.extend(goes_on.then_some(Lost::Loop));
         lost.extend((!words.lost.is_empty()).then_some(Lost::Words(words.lost)));
         lost.extend((!seen && matches!(self.agent, Agent::Claude | Agent::Antigravity)).then_some(Lost::Mode));
@@ -286,10 +287,26 @@ impl Looked {
         Some(Served { server, commands })
     }
 
-    /// The programs that end with it and were not only for it: what it says
-    /// it left running, or else what serves others on a port, and what else
-    /// runs in its shell.
-    fn runs(&self, all: &Processes, its: &[Pid], served: Option<&Served>) -> Option<Lost> {
+    /// The commands a Codex left running that runs them by itself: each in a
+    /// session of its own, and not spoken with as a server for its tools is.
+    fn left(&self, all: &Processes) -> Vec<Pid> {
+        if self.agent != Agent::Codex || codex::shares(self.pid) {
+            return Vec::new();
+        }
+        let session = |pid: Pid| all.0.get(&pid).map(|(_, session)| *session);
+        let own = |pid: &Pid| session(*pid) == Some(*pid) && all.parent(*pid).and_then(session) == session(self.pid);
+        let mut left: Vec<Pid> = all.under(self.pid).into_iter().filter(|pid| own(pid) && sys::streams(*pid)[0] != Stream::Program && !for_others(&sys::arguments(*pid))).collect();
+        if !left.is_empty() {
+            std::thread::sleep(PASSING);
+            left.retain(|pid| all.still(*pid));
+        }
+        left
+    }
+
+    /// The programs that end with it and were not only for it: what it says or
+    /// is seen to have left running, or else what serves others on a port, and
+    /// what else runs in its shell.
+    fn runs(&self, all: &Processes, its: &[Pid], left: &[Pid], served: Option<&Served>) -> Option<Lost> {
         let (mut names, mut count) = match (self.agent, served) {
             (Agent::Claude, _) => {
                 let told = self.told.num("runs").map_or(0, |runs| runs as usize);
@@ -304,6 +321,7 @@ impl Looked {
                 (shells.iter().filter_map(|pid| all.runs_in(*pid)).collect(), told.max(shells.len()))
             }
             (_, Some(Served { commands, .. })) => (commands.iter().filter_map(|(command, pid)| pid.and_then(|pid| all.runs_in(pid)).or_else(|| named(command))).collect(), commands.len()),
+            (Agent::Codex, None) => (left.iter().filter_map(|pid| all.runs_in(*pid)).collect(), left.len()),
             _ => {
                 let below: Vec<Pid> = its.iter().copied().filter(|pid| self.serves(all, *pid)).collect();
                 let names = distinct(below.iter().filter_map(|pid| all.name(*pid)).collect());
@@ -407,7 +425,7 @@ impl Processes {
     fn runs_in(&self, pid: Pid) -> Option<String> {
         let mut at = pid;
         for _ in 0..16 {
-            if !self.is_shell(at) {
+            if !self.is_shell(at) && !self.shuts_in(at) {
                 return self.name(at);
             }
             at = *self.children(at).first()?;
@@ -415,11 +433,19 @@ impl Processes {
         None
     }
 
+    /// Whether process `pid` only keeps what it runs from the rest of the
+    /// computer, as Codex and Claude Code have it on Linux.
+    fn shuts_in(&self, pid: Pid) -> bool {
+        let codexs = || sys::arguments(pid).first().is_some_and(|first| first.rsplit('/').next() == Some("codex-linux-sandbox"));
+        self.0.get(&pid).is_some_and(|(process, _)| process.name == "bwrap" || codexs())
+    }
+
     /// All that ends with the Terminal that began with `top`, its `agent`
-    /// first: the session of that, and what those started in sessions of their
-    /// own.
-    fn of_terminal(&self, top: Pid, agent: Pid) -> Vec<Pid> {
-        let mut its: Vec<Pid> = std::iter::once(agent).chain(self.0.iter().filter(|(pid, (_, session))| *session == top && **pid != agent).map(|(pid, _)| *pid)).collect();
+    /// first: the session of that, what the agent `left` running, and what
+    /// those started in sessions of their own.
+    fn of_terminal(&self, top: Pid, agent: Pid, left: &[Pid]) -> Vec<Pid> {
+        let session = self.0.iter().filter(|(pid, (_, session))| *session == top && **pid != agent).map(|(pid, _)| *pid);
+        let mut its: Vec<Pid> = std::iter::once(agent).chain(session).chain(left.iter().copied()).collect();
         let mut at = 0;
         while let Some(&next) = its.get(at) {
             at += 1;
@@ -536,7 +562,7 @@ mod tests {
     /// The agent first, which waking waits for.
     #[test]
     fn all_that_ends_with_it_is_counted_also_in_a_session_of_its_own() {
-        let its = persons().of_terminal(far(10), far(20));
+        let its = persons().of_terminal(far(10), far(20), &[]);
         let mut wanted = vec![20, 10, 21, 30, 31, 40, 41, 60, 61, 62, 63];
         // A Mac tells nobody how the one speaks with the other.
         wanted.extend(cfg!(target_os = "macos").then_some(70));
@@ -545,6 +571,9 @@ mod tests {
         its.sort_unstable();
         wanted.sort_unstable();
         assert_eq!(its, wanted);
+        // What a Codex left running is, wherever that is, and once.
+        let its = persons().of_terminal(far(10), far(20), &[far(70)]);
+        assert_eq!(its.iter().filter(|pid| **pid == far(70)).count(), 1);
     }
 
     #[test]

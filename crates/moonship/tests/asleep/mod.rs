@@ -1459,6 +1459,39 @@ fn a_command_a_codex_left_at_its_shared_server_is_named_and_ends_with_it() {
     assert_eq!(state(&ms, &id)[0], "asleep");
 }
 
+/// What a Codex that runs by itself left running, a build or a server that has
+/// the place of its shell, is named before it ends. A server of its own for its
+/// tools, which it speaks with, is not.
+#[test]
+fn a_command_a_codex_by_itself_left_running_is_named_and_ends_with_it() {
+    let ms = Moonship::with_agents();
+    let codex = format!(
+        r#"#!/bin/sh
+osc7577 $$ "$(date +%s)" "argv=$(b64 codex),$(b64 resume),$(b64 {CONVERSATION}),$(b64 --no-daemon)"
+printf '\033]7501;state=working:app=codex\033\\'
+begins() {{ perl -MPOSIX -e 'setsid; exec @ARGV' /bin/bash -c "$1" >/dev/null 2>&1 & echo $! >> "$HOME/left"; }}
+begins 'sleep 7171; :' < /dev/null
+begins 'exec perl -e "sleep 7272"' < /dev/null
+mkfifo "$HOME/pipe"
+sleep 7373 > "$HOME/pipe" &
+begins 'sleep 7474; :' < "$HOME/pipe"
+printf '\033]7501;state=done:app=codex\033\\'
+printf 'It goes on in the background.\r\n\r\n\342\200\272 \033[2mAsk Codex to do anything\033[22m\r\n\r\n  a model \302\267 ~/orbit\033[2A\r\033[2C'
+exec sleep 600
+"#
+    );
+    write_program(&ms.dir.join("bin/codex"), codex.as_bytes());
+    let id = ms.open(&["codex", "--no-daemon"]);
+    let left = || std::fs::read_to_string(ms.dir.join("home/left")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    until("what it left", || wanted(left().len() == 3 && ms.ok(&["read", &id]).contains("Ask Codex"), || format!("{:?}\n{}", left(), ms.ok(&["read", &id]))));
+    let asked = format!("Terminal {id} stays awake, because something would be lost:\n  sleep and perl are still running, and end.\nWith --anyway it is put to sleep all the same.\n");
+    until("its commands named", || { let said = ms.run(&["sleep", &id]).stdout; wanted(said == asked.as_bytes(), || String::from_utf8_lossy(&said).into_owned()) });
+    assert!(left().iter().all(|pid| still_running(pid)));
+    ms.ok(&["sleep", &id, "--anyway"]);
+    assert_eq!(state(&ms, &id)[0], "asleep");
+    until("their end", || wanted(!left().iter().any(|pid| still_running(pid)), || format!("{:?}", left())));
+}
+
 /// A Codex that was started with options does not tell how it is resumed: it
 /// is known by its title. One that woke is known by what it was woken with,
 /// also where another conversation has the same name.
