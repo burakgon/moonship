@@ -1,5 +1,41 @@
 # Moonship release notes
 
+## 0.39.0 · 2026-12-24
+
+- Under a finished answer stands what really ran in its turn, beside the files it changed: “418 tests passed”, “1 of 43 tests failed”, “Tests passed before the last change”, “No tests ran”. Moonship reads it from what ran, not from what the agent says. You had to open its steps one by one to know.
+
+### What Ran
+
+- A press on it opens What Ran: each run of tests, build and check with how it ended and how long it took, the other commands, pictures and recordings, what you allowed, and whether the turn ran with Auto or Full Access. Press a run to see what it printed.
+- It goes by the commands and by what the tests printed, also where the agent shows only the end of that, as with pytest | tail -3. Where neither tells how they ended, it says “Tests ran, result not known”. Tests that passed before the agent changed the code once more are not told as passed, and a run that failed counts until the same tests have passed after it.
+- It knows the last words of Cargo, Go, Swift, Xcode, Gradle, Maven, .NET, pytest, Django, Vitest, Jest, Playwright, Mocha, Node, Bun, Deno, RSpec, Rails, PHPUnit, Laravel, ExUnit and CTest, and takes any other tests by how their command ended.
+- It stands in chats, for turns that end from now on, and in conversations in a terminal up to ten seconds after the answer. moonship chat read says it as well. Where an agent does not tell what its sub-agents ran, What Ran says so.
+- A picture an agent takes with Moonship’s browser from its shell shows in the chat, at the step that took it. Pi’s commands say their exit code, and commands of agents such as OpenCode how long they took.
+
+### On the iPhone and on Android
+
+- Under a finished answer stands what ran in its turn, as in the window. Where something is wrong with it, or how it ended is not known, it has a line of its own over the files: “1 of 43 tests failed”, “Tests passed before the last change”.
+- A tap opens What Ran. Tap a run there for all it printed, from its end on, and the other commands to see them in their turn. The conversation stays where you were reading, and what ran is there without a connection too. It stays open while you open, fold or turn the phone.
+- On Android the line of a command that ran tests no longer says by itself how they ended: What Ran does, as the computer read it, and so also whether files have changed since.
+- With a computer of an earlier Moonship nothing of this is shown, and never “No tests ran”.
+- Text you scroll in a terminal no longer slides back by itself where the program answers late, as on a busy computer or over a weak network. The apps of 0.38.0 have this already.
+
+### Smaller things
+
+- A notice at the window’s foot, such as the one with Undo after a tab was closed, stands over the field of a chat. It lay on Send in a narrow window. The bar of an action that failed no longer covers Settings under the list there.
+- A chat asks whether you trust a repository that lies inside a folder or a repository you said yes to, as Claude Code itself does. Your yes for the folder around it let an agent start there, with the settings and hooks that came along.
+- A message you sent stays sent. Where you paused for a moment before Return, its words could come back into the field of the chat, and what you typed next was joined to them.
+- A chat that began with a workspace’s setup can do all that others can: go back to a message, open what the agent’s panels show, run a command of yours with !. It refused them until Moonship was opened again, and closing its tab left Codex at work, seen by nobody.
+- Show Terminal in a chat with Codex waits for the workspace’s setup to end, and says so. Codex began there in a folder that was half made.
+- Copy, Reply and Edit from Here stay within reach beside a long message of yours, as signs where their words have no room. In a narrow chat they were drawn over the list or cut off, and could not be pressed.
+- Commit with an empty message says “Write a commit message first.” where no agent can write one. The button did nothing.
+- Undo works at once after a conversation in a terminal went back to an earlier message. On a busy computer it said “It works now: stop it first.” for a moment, where nothing worked.
+- The chat beside a Pi in its terminal says that it works until its turn has ended. For a moment it said quiet, and Fork under the answer was refused.
+- An agent that came back after a restart of the computer has its name and its sign at once, and its tab asks before it closes while the agent works. It had no sign until its next message, and its tab closed without a word.
+- Linux: Moonship stays whole where the computer loses its power right after an update, and so does one that was just put on another computer. It could be left as an empty program that nothing connected to; such a computer is offered “Install and Connect” again.
+- Linux: a web page in Moonship is told every key by its right name, so fields that take only digits or only letters work.
+- In the list the time and the sign of a workspace stand on one line with those of the agents above and below it.
+
 ## 0.38.0 · 2026-12-24
 
 - The chat of an agent you started in a terminal goes back to before any message of yours with Edit from Here, and Undo brings it all back: Claude Code, Codex and Pi. The agent’s own program stays open there, and the conversation it was stays whole. You had to know each program’s own command, or to have started it as a chat.
