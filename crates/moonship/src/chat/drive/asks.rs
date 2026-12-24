@@ -32,6 +32,9 @@ pub struct Question {
     pub many: bool,
     /// The number the cursor is on; none on the row that goes on.
     pub cursor: Option<usize>,
+    /// Its choices are drawn as what is said about them, as while Claude Code
+    /// has not the keys: where a name ends is told by how the screen broke it.
+    pub gray: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -43,17 +46,27 @@ pub struct Choice {
 }
 
 impl Asks {
-    /// The same ask, whatever was ticked or typed in it since and however
-    /// the Terminal's width wraps it. Of a plan only its answers are: how
-    /// much of it is in sight is the screen's matter.
+    /// The same ask, whatever was ticked or typed in it since, however the
+    /// Terminal's width wraps it, and whether it has the keys or not. Of a
+    /// plan only its answers are: how much of it is in sight is the screen's
+    /// matter.
     pub fn same(&self, other: &Asks) -> bool {
         let plain = |words: &str| words.split_whitespace().collect::<String>();
+        let choices = |one: &Question, two: &Question| {
+            // Without the keys only the two together are certain.
+            let whole = one.gray || two.gray;
+            let told = |q: &Question| {
+                let told = |c: &Choice| plain(&c.name) + &plain(if whole { &c.about } else { "" });
+                q.choices.iter().map(|c| told(c).replace('\u{fffd}', "")).collect::<Vec<_>>()
+            };
+            told(one) == told(two)
+        };
         match (self, other) {
             (Asks::Question(one), Asks::Question(two)) => {
-                let told = |q: &Question| (q.heads.clone(), q.at, plain(&q.title), q.choices.iter().map(|c| plain(&c.name)).collect::<Vec<_>>());
-                told(one) == told(two)
+                let told = |q: &Question| (q.heads.clone(), q.at, plain(&q.title));
+                told(one) == told(two) && choices(one, two)
             }
-            (Asks::Plan(one, _), Asks::Plan(two, _)) => one.choices.iter().map(|c| &c.name).eq(two.choices.iter().map(|c| &c.name)),
+            (Asks::Plan(one, _), Asks::Plan(two, _)) => choices(one, two),
             (Asks::Review(one), Asks::Review(two)) => plain(&one.concat()) == plain(&two.concat()),
             _ => false,
         }
@@ -350,11 +363,16 @@ fn read(screen: &Screen, found: &[Numbered], keys: usize) -> Option<Question> {
             question.cursor = Some(row.number);
         }
         let (on, words) = if many { (ticked(row)?, row.words + 4) } else { (false, row.words) };
-        let (mut name, mut about) = (Vec::new(), Vec::new());
+        let (mut name, mut about): (Vec<String>, Vec<String>) = Default::default();
         // Words of one's own may have empty lines: they go on to the last
         // row that stands under them.
         let under = |at: &usize| cells(screen, *at).first().is_some_and(|(column, _)| *column >= words);
         let last = (row.at..until).rev().find(under).filter(|_| k + 1 == found.len()).unwrap_or(row.at);
+        // Without the keys Claude Code draws a name as what is said about it.
+        // It begins beside the number all the same, and goes on for as long
+        // as the screen broke it. The last row is no name: what it says itself
+        // is quiet in any case, and what is typed there never is.
+        let mut gray = false;
         for at in (row.at..until).take_while(|&at| at <= last || !empty(at)) {
             let shown: Vec<(usize, &Cell)> = cells(screen, at).into_iter().filter(|(column, _)| at > row.at || *column >= words).collect();
             if at > row.at && shown.first().is_some_and(|(column, _)| *column < words) {
@@ -362,8 +380,12 @@ fn read(screen: &Screen, found: &[Numbered], keys: usize) -> Option<Question> {
             }
             let quiet = |c: &Cell| c.style.attrs.contains(Attrs::DIM) || (c.style.fg == row.color && row.color != Color::DEFAULT);
             let said = " ".repeat(words) + &prompt::row(screen, at, words).0;
-            if !(shown.is_empty() && at > row.at) && shown.iter().all(|(_, c)| quiet(c)) { about.push(said) } else { name.push(said) }
+            let quiet = !(shown.is_empty() && at > row.at) && shown.iter().all(|(_, c)| quiet(c));
+            gray |= quiet && at == row.at && k + 1 < found.len();
+            let goes_on = || about.is_empty() && name.last().is_none_or(|above| broke(above, &said, cols.saturating_sub(2)));
+            if if gray { goes_on() } else { !quiet } { name.push(said) } else { about.push(said) }
         }
+        question.gray |= gray;
         // A line end in what is said about one is drawn as a sign for what
         // cannot be.
         question.choices.push(Choice { name: lines(&name, cols), about: lines(&about, cols).replace('\u{fffd}', "\n"), on });
@@ -538,6 +560,104 @@ mod tests {
             _ => unreachable!(),
         };
         assert!(!may_be(&long, &other) && !may_be(&part, &other));
+    }
+
+    #[test]
+    fn a_question_and_a_plan_are_read_and_are_the_same_also_while_claude_code_has_not_the_keys() {
+        // As 2.1.358 draws them: the names in blue and in white with the keys,
+        // in the gray of what stands under them without.
+        const BLUE: &str = "\x1b[38;2;177;185;249m";
+        let inks = |keys: bool| if keys { (BLUE, "\x1b[39m") } else { (GRAY, GRAY) };
+        let retries = |keys: bool, second: &str| {
+            let (on, name) = inks(keys);
+            let rows = [
+                format!("  \x1b[1mAsk\x1b[0m {GRAY}· \x1b[39mRetries"),
+                String::new(),
+                "  \x1b[2m│\x1b[0m Which way should the retries of the".into(),
+                "  \x1b[2m│\x1b[0m uploads take when the other side does".into(),
+                "  \x1b[2m│\x1b[0m not answer?".into(),
+                format!("  {BLUE}❯ {GRAY}1. {on}Wait twice as long each time, up to"),
+                format!("       {on}a minute, and then give up with a"),
+                format!("       {on}line in the log"),
+                format!("       {GRAY}Kind to the other side, and it ends"),
+                format!("       {GRAY}some day."),
+                format!("    {GRAY}2. {name}{second}"),
+                format!("       {GRAY}Quick, but it may never end where"),
+                format!("       {GRAY}the other side is gone."),
+                format!("    {GRAY}3. {name}Ask each time"),
+                format!("    {GRAY}4. Type something else"),
+                String::new(),
+                format!("  {GRAY}enter to select · esc to cancel"),
+            ];
+            question(&screen(44, &rows.iter().map(String::as_str).collect::<Vec<_>>()))
+        };
+        let (with, without) = (retries(true, "Try again at once"), retries(false, "Try again at once"));
+        let names = [
+            ("Wait twice as long each time, up to a minute, and then give up with a line in the log", "Kind to the other side, and it ends some day.", false),
+            ("Try again at once", "Quick, but it may never end where the other side is gone.", false),
+            ("Ask each time", "", false),
+        ];
+        assert_eq!((named(&with), with.gray, with.own.name.as_str()), (names.to_vec(), false, ""));
+        assert_eq!((named(&without), without.gray, without.own.name.as_str()), (names.to_vec(), true, ""));
+        let same = |one: &Question, two: &Question| Asks::Question(one.clone()).same(&Asks::Question(two.clone())) && Asks::Question(two.clone()).same(&Asks::Question(one.clone()));
+        assert!(same(&with, &without));
+        // Where nothing tells that a name ends, it has what is said about it
+        // with it, and is the same choice still. Another name is another ask.
+        let full = "Try again at once, then give it up";
+        let (with, without) = (retries(true, full), retries(false, full));
+        assert_eq!((with.choices[1].name.as_str(), without.choices[1].name.starts_with(full), without.choices.len()), (full, true, 3));
+        assert!(same(&with, &without) && !same(&with, &retries(false, "Try again at once")));
+
+        // With boxes, in the theme of the Terminal's own colors.
+        let checks = |keys: bool, on: &str| {
+            let (blue, plain, own) = if keys { ("\x1b[0;94m", "\x1b[0m", "\x1b[0;37m") } else { ("\x1b[2;37m", "\x1b[2;37m", "\x1b[2;37m") };
+            let next = if keys { "\x1b[1m" } else { "\x1b[2;37m" };
+            let rows = [
+                "  \x1b[1mAsk \x1b[0;2;37m· \x1b[0mChecks".to_owned(),
+                String::new(),
+                "  Which checks should run before a commit?".into(),
+                format!("  \x1b[94m❯ \x1b[0;2;37m1. {plain}[{on}] {blue}Unit tests"),
+                "           \x1b[37mAbout 4 seconds.".into(),
+                format!("    \x1b[2;37m2. {plain}[ ] Clippy"),
+                "           \x1b[37mAbout 9 seconds.".into(),
+                format!("    \x1b[2;37m3. \x1b[0m[ ] {own}Type something else"),
+                format!("       {next}Submit"),
+                String::new(),
+                "  \x1b[2;37m↑/↓ to navigate · space to toggle · esc to cancel".into(),
+            ];
+            question(&screen(80, &rows.iter().map(String::as_str).collect::<Vec<_>>()))
+        };
+        let (with, without) = (checks(true, " "), checks(false, "✔"));
+        assert_eq!(named(&with), [("Unit tests", "About 4 seconds.", false), ("Clippy", "About 9 seconds.", false)]);
+        assert_eq!(named(&without), [("Unit tests", "About 4 seconds.", true), ("Clippy", "About 9 seconds.", false)]);
+        assert!(same(&with, &without) && without.own == Choice { about: "Type something else".into(), ..Choice::default() });
+
+        // A plan, also with words in the row for what to change: those are
+        // never quiet.
+        let plan = |keys: bool, own: &str| {
+            let (on, name) = inks(keys);
+            let rows = [
+                "   Would you like to proceed?".to_owned(),
+                String::new(),
+                format!("   {BLUE}❯ {GRAY}1. {on}Yes, and use auto mode"),
+                format!("     {GRAY}2. {name}Yes, manually approve edits"),
+                format!("     {GRAY}3. {own}"),
+                format!("        {GRAY}shift+tab to approve with this feedback"),
+                String::new(),
+                format!("   {GRAY}ctrl+g to edit in nano · esc to cancel"),
+            ];
+            match asks(&screen(80, &rows.iter().map(String::as_str).collect::<Vec<_>>())) {
+                Some(Asks::Plan(question, _)) => question,
+                other => panic!("no plan: {other:?}"),
+            }
+        };
+        let (with, without) = (plan(true, "Tell Claude what to change"), plan(false, "Tell Claude what to change"));
+        assert_eq!(named(&without), [("Yes, and use auto mode", "", false), ("Yes, manually approve edits", "", false)]);
+        assert_eq!((named(&with), without.own.name.as_str()), (named(&without), ""));
+        assert!(Asks::Plan(with, Vec::new()).same(&Asks::Plan(without.clone(), Vec::new())));
+        let words = plan(false, "\x1b[39mwith less noise");
+        assert_eq!(words.own.name, "with less noise");
+        assert!(Asks::Plan(words, Vec::new()).same(&Asks::Plan(without, Vec::new())));
     }
 
     #[test]
