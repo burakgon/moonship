@@ -77,6 +77,7 @@ impl Viewer {
         page.used = self.settings.usage_used;
         page.ask(&view.waker(), false);
         self.agents_card = Some(page);
+        self.read_mcp_for_agents(view);
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -207,7 +208,14 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agents_card(view),
-            Outcome::Refresh => card.ask(&view.waker(), true),
+            Outcome::Refresh => {
+                card.ask(&view.waker(), true);
+                self.read_mcp_for_agents(view);
+            }
+            Outcome::Servers => {
+                let computer = card.section().map(|section| section.computer.clone());
+                self.open_mcp_page(view, computer.as_deref(), crate::app::mcp_page::Show::List);
+            }
             Outcome::Shows(used) => self.show_limits(view, used),
             Outcome::Row => {
                 let Some(computer) = card.section().map(|section| section.computer.clone()) else { return };
@@ -326,16 +334,23 @@ impl Viewer {
             }
             section.updating = now;
         }
+        for section in &mut card.sections {
+            section.servers = self.mcp_page.given(&section.computer);
+        }
         for at in ended {
             card.ask_versions(at, &view.waker());
             view.request_frame();
         }
         // The page opened before the window had read a computer's list.
+        let came = !late.is_empty();
         for (computer, profiles, versions) in late {
             card.read_late(&computer, profiles, versions, &view.waker());
             view.request_frame();
         }
         card.look(&view.waker());
+        if came {
+            self.read_mcp_for_agents(view);
+        }
     }
 
     /// Updates the agents of `ids` of a tab in a Terminal on its computer,

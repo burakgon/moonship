@@ -43,6 +43,12 @@ impl Viewer {
         self.mcp_page.inside = place;
     }
 
+    /// The lists of the computers that answer, for the Agents page to say
+    /// which servers each agent is given.
+    pub(super) fn read_mcp_for_agents(&mut self, view: View) {
+        self.mcp_page.read_for(self.mcp_computers(), &view.waker());
+    }
+
     /// The computers of the page: the one in front first, then this one, then
     /// the others whose lists are there.
     fn mcp_computers(&self) -> Vec<(String, String, Connection)> {

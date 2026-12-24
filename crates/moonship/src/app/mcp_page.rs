@@ -534,6 +534,15 @@ pub enum Show {
     Add,
 }
 
+/// What an agent of a computer has of its list, for that agent's page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Given {
+    /// These servers, by name.
+    Servers(Vec<String>),
+    /// None can be given to it, and why.
+    No(String),
+}
+
 /// The page. It stays as Settings goes from it, with what is written in it
 /// and what is on its way: a value of it can be a key, so it is in no file.
 #[derive(Default)]
@@ -602,6 +611,33 @@ impl McpPage {
         for computer in &mut self.computers {
             computer.look(waker);
         }
+    }
+
+    /// Reads the lists of these computers where another page says what their
+    /// agents are given: this one need not be shown for that.
+    pub fn read_for(&mut self, computers: Vec<(String, String, Connection)>, waker: &Waker) {
+        for (name, title, connection) in computers {
+            if let Some(known) = self.computers.iter_mut().chain(&mut self.elsewhere).find(|known| known.name == name) {
+                known.connection = connection;
+                known.look(waker);
+                continue;
+            }
+            let mut computer = Computer::new(name, title, connection);
+            computer.look(waker);
+            self.elsewhere.push(computer);
+        }
+    }
+
+    /// What each agent of a computer is given of its list, by the agent:
+    /// nothing before that computer told it, or where it keeps none.
+    pub fn given(&self, computer: &str) -> Vec<(String, Given)> {
+        let known = self.computers.iter().chain(&self.elsewhere).find(|known| known.name == computer);
+        let Some((computer, told)) = known.and_then(|known| Some((known, known.told.as_ref().filter(|told| told.problem.is_empty())?))) else { return Vec::new() };
+        let of = |agent: &told::Agent| match agent.why.is_empty() {
+            true => Given::Servers(told.servers.iter().filter(|server| server.used.iter().any(|used| used.agent == agent.id && computer.has(&server.name, used))).map(|server| server.name.clone()).collect()),
+            false => Given::No(agent.why.clone()),
+        };
+        told.agents.iter().map(|agent| (agent.id.clone(), of(agent))).collect()
     }
 
     /// Settings shows another section, or goes: what is typed is kept as

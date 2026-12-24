@@ -7,6 +7,7 @@
 use super::{
     agent_picker,
     connection::Connection,
+    mcp_page::Given,
     new_tab::{self, Profile},
     projects::{array, number, text},
     text_field::TextField,
@@ -52,6 +53,9 @@ pub struct Section {
     pub setup: bool,
     /// It keeps what carries a profile on: since 0.29.
     pub carries: bool,
+    /// What each of its agents is given of its list of MCP servers, by the
+    /// agent: nothing before it told that, or where it keeps none.
+    pub servers: Vec<(String, Given)>,
     /// The window had not read the computer's list when the page opened:
     /// the page takes its profiles from it once it has, and asks then. One
     /// read without them is of before 0.25, and is asked nothing.
@@ -66,7 +70,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, servers: vec![], unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.

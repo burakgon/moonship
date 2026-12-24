@@ -905,6 +905,29 @@ fn from_a_chat_to_the_page_and_back() {
     reads(&mut app, "mcp-paste ", " | \"npx -y half-a-line\"");
 }
 
+/// The page of an agent says which servers of the list it is given, and its
+/// Edit… opens that list, where a switch changes what is said there.
+#[test]
+fn an_agents_page_says_its_servers_and_opens_the_list() {
+    let host = Client::new();
+    let server = |name: &str, off: &str| format!(r#"{{"name": "{name}", "command": ["{name}-mcp"], "variables": {{}}, "hidden": [], "off": [{off}], "revision": 1}}"#);
+    private(&host.0.join("config/mcp-servers"), &format!(r#"{{"mcp": 1, "servers": [{}, {}]}}"#, server("github", ""), server("notes", r#""pi""#)));
+    let mut app = with_agents(&host);
+    app.ask("settings agents");
+    see(&mut app, "\nagents-says local.claude | github and notes\n");
+    app.click("agents-account local.pi");
+    see(&mut app, "\nagents-says local.pi | github\n");
+    app.click("button agents-servers local.pi");
+    see(&mut app, "\nmcp-sheet ");
+    press(&mut app, "row-github");
+    press(&mut app, "use-pi");
+    reads(&mut app, "mcp-switch pi ", " off");
+    until(|| squeezed(&host).matches(r#""off":["pi"]"#).count() == 2);
+    app.ask("settings agents");
+    app.click("agents-account local.pi");
+    see(&mut app, "\nagents-says local.pi | None\n");
+}
+
 /// Without the mouse: down the list, round what can be pressed, a switch
 /// with Space, a field with Return, and out with Esc.
 #[test]
@@ -1032,7 +1055,18 @@ fn pictures_of_the_mcp_servers_page() {
     answers.say("list.studio", "");
     app.ask(&format!("mcp-answers {}", answers.0.display()));
     app.ask("settings agents");
+    see(&mut app, "\nbutton agents-servers local.claude ");
     pictures.take(&mut app, "neighbour-agents");
+    pictures.take_with(&mut app, "neighbour-agents-row", |app| {
+        for _ in 0..40 {
+            let ([x, y, wide, high], [_, top, _, sheet]) = (place(&line(app, "button agents-servers ")), place(&line(app, "agents page ")));
+            if y + 3 * high < top + sheet {
+                return;
+            }
+            app.ask(&format!("wheel {} {} -1", x + wide / 2, top + sheet * 2 / 3));
+        }
+        panic!("the row never comes into sight: {}", app.scene());
+    });
     app.ask("settings projects");
     see(&mut app, "\nprojects-");
     pictures.take(&mut app, "neighbour-projects");

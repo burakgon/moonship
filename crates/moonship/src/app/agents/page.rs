@@ -18,7 +18,7 @@ use super::super::{
     theme::{Rgb, Theme, scale as the_scale},
 };
 use super::environment::{self, DOTS, Half, Kept};
-use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
+use super::{Act, Agents, Given, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -78,6 +78,8 @@ pub enum Spot {
     /// The Program row's Change…, and Duplicate… at the foot.
     ChangeProgram,
     Duplicate(String),
+    /// The Edit… of the MCP servers its agent is given.
+    Servers,
     /// Of the row of a variable, by its place: its eye, its ×, and the two
     /// answers to the question the × of a key asks.
     Eye(usize),
@@ -136,6 +138,7 @@ impl Spot {
             Spot::AddCancel => "form-cancel",
             Spot::ChangeProgram => "change-program",
             Spot::Duplicate(_) => "duplicate",
+            Spot::Servers => "servers",
             Spot::Eye(_) => "eye",
             Spot::Unset(_) => "unset",
             Spot::KeyRemove(_) => "key-remove",
@@ -183,6 +186,8 @@ pub enum Outcome {
     Shows(bool),
     /// The menu of the row chosen, where the pointer is.
     Row,
+    /// The computer's list of MCP servers.
+    Servers,
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -423,6 +428,15 @@ impl Layout {
     fn button_wide(&self, words: &str) -> i32 {
         wide(Style::Entry, words, self.scale()) + self.px(22.)
     }
+}
+
+/// The servers an agent is given, as its row has room for them: the first
+/// two and how many more, the first and how many more, or how many.
+fn servers_in(names: &[String], fits: impl Fn(&str) -> bool) -> String {
+    let some = page::names(names);
+    let first = names.first().filter(|_| names.len() > 1).map(|first| format!("{first} and {} more", names.len() - 1));
+    let many = if names.len() == 1 { "1 server".to_owned() } else { format!("{} servers", names.len()) };
+    std::iter::once(some).chain(first).find(|words| fits(words)).unwrap_or(many)
 }
 
 /// `words` in lines of `room`, at most `most`: broken after a sentence
@@ -1075,7 +1089,7 @@ impl Agents {
         let label_w = if quarter >= 140. {
             px(140.)
         } else {
-            let widest = ["Name", "Sign-in", "Program", "Model and effort", "Arguments", "Environment", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
+            let widest = ["Name", "Sign-in", "Program", "Model and effort", "Arguments", "MCP servers", "Environment", "Agent"].iter().map(|label| wide(Style::Quiet, label, scale)).max().unwrap_or(0);
             (widest + px(4.)).max(px(quarter.max(80.))).min(px((quarter * 4. / 3.).max(80.)))
         };
         let over = r.width - label_w - px(12.) < px(VALUE_LEAST);
@@ -1670,6 +1684,25 @@ impl Agents {
         if let Some(why) = self.refusal(Control::Arguments).or(self.refusal(Control::Remove)) {
             line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
         }
+        // Which servers of its computer's list its agent is given, and the
+        // way to that list, which every agent there shares.
+        if let Some((_, given)) = section.servers.iter().find(|(agent, _)| agent == profile.agent.name()) {
+            let row = set(&mut parts, &mut y, "MCP servers");
+            let w = button_w("Edit…");
+            let room = (row.width - w - px(10.)).max(0);
+            let fits = |words: &str| wide(Style::Quiet, words, scale) <= room;
+            let (words, ink, under) = match given {
+                Given::No(why) if fits(why) => (why.clone(), Ink::Secondary, None),
+                Given::No(why) => ("None".to_owned(), Ink::Secondary, Some(why.clone())),
+                Given::Servers(names) if names.is_empty() => ("None".to_owned(), Ink::Secondary, None),
+                Given::Servers(names) => (servers_in(names, fits), Ink::Label, None),
+            };
+            parts.push((Part::Words(words, ink, Style::Quiet), Rect { width: room, ..row }));
+            parts.push((Part::Button(Spot::Servers, "Edit…".to_owned(), Look::Plain), Rect { x: row.x + row.width - w, ..centred(row, w, CONTROL) }));
+            if let Some(why) = under {
+                line(&mut parts, &mut y, value_x, why, Ink::Tertiary);
+            }
+        }
         // Its variables, a row each with its name and its value. Where its
         // computer cannot change one alone, their names.
         if section.setup || !profile.environment.is_empty() {
@@ -2005,6 +2038,7 @@ impl Agents {
             Spot::AddCancel => self.cancel_add(),
             Spot::ChangeProgram => self.change_program(),
             Spot::Duplicate(id) => self.duplicate(&id),
+            Spot::Servers => return Outcome::Servers,
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.press_unset(at, waker),
             // Only the row the question stands under.
@@ -3366,6 +3400,44 @@ mod tests {
                     let (_, r) = layout.top.iter().find(|(part, _)| matches!(part, Part::Name(..))).unwrap();
                     assert!(r.width >= wide(Style::Dialog, "Claude Code", scale) + px_of(7., scale) + wide(Style::Task, "Work", scale), "{said}: {r:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_servers_its_agent_is_given_are_said_whole_in_every_window() {
+        let many: Vec<String> = ["a-browser-with-a-long-name", "github", "linear", "postgres"].map(str::to_owned).to_vec();
+        let why = "Your organization manages its servers";
+        for (width, height) in [(1600., 1000.), (1360., 850.), (1000., 700.), (640., 800.), (480., 800.), (360., 800.)] {
+            for scale in [1., 1.25, 2.] {
+                let size = ((width * scale) as usize, (height * scale) as usize);
+                let mut page = lab();
+                page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Profiles, size, scale));
+                page.choose(Pick::Profile("claude@work".into()));
+                // Nothing is said of it where its computer keeps no such list.
+                assert!(page.lay_out(size, scale).rect(&page, &Spot::Servers).is_none());
+                page.sections[0].servers = vec![("claude".into(), Given::Servers(many.clone())), ("codex".into(), Given::Servers(vec![])), ("pi".into(), Given::No(why.into()))];
+                let mut said = |id: &str| -> Vec<String> {
+                    page.choose(Pick::Profile(id.into()));
+                    let layout = page.lay_out(size, scale);
+                    let button = layout.rect(&page, &Spot::Servers).expect("its Edit…");
+                    let at = layout.parts.iter().position(|(part, _)| matches!(part, Part::Label(label) if label == "MCP servers")).expect("its label");
+                    let row = layout.parts[at + 1..].iter().take_while(|(part, _)| !matches!(part, Part::Label(_) | Part::Caption(_)));
+                    row.filter_map(|(part, r)| match part {
+                        Part::Words(words, _, style) => {
+                            assert!(wide(*style, words, scale) <= r.width && apart(r, &button) && button.x + button.width <= layout.detail.x + layout.detail.width, "{width}@{scale}: {words} in {r:?} beside {button:?}");
+                            Some(words.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+                };
+                let names = said("claude@work");
+                let ways = ["a-browser-with-a-long-name, github and 2 more", "a-browser-with-a-long-name and 3 more", "4 servers"];
+                assert!(names.len() == 1 && ways.contains(&names[0].as_str()), "{width}@{scale}: {names:?}");
+                assert!(width < 1300. || names[0] == ways[0], "{width}@{scale}: {names:?}");
+                assert_eq!(said("codex"), ["None"]);
+                assert_eq!(said("pi").join(" ").trim_start_matches("None "), why, "{width}@{scale}");
             }
         }
     }
