@@ -184,6 +184,14 @@ fn a_change_touches_what_it_names_and_a_paste_goes_in_whole_or_not_at_all() {
 }
 
 #[test]
+fn what_is_pasted_goes_in_whole_or_not_at_all() {
+    let two = |entry: &str| asked::pasted(&format!(r#"{{"mcpServers":{{"one":{{"command":"one"}},"two":{entry}}}}}"#), None).map(|servers| servers.len());
+    assert_eq!(two(r#"{"command":"two","env":{"KEY":"value"}}"#), Ok(2));
+    assert_eq!(two(r#"{"command":"two","cwd":"/work"}"#), Err("Moonship cannot keep all of it: it starts in a folder of its own.".into()));
+    assert_eq!(two(r#"{"command":"two","env":{"KEY":""}}"#), Err("KEY of two has no value yet: give it one.".into()));
+}
+
+#[test]
 fn no_value_no_argument_and_no_path_is_told_with_the_list() {
     let kept = Kept::new("told");
     let list = r#"{"mcp":1,"servers":[

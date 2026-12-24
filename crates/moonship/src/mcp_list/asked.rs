@@ -362,9 +362,10 @@ pub fn pasted(text: &str, name: Option<&str>) -> Result<Vec<Server>, String> {
     }
     pasted
         .into_iter()
-        .map(|pasted| match pasted.missing.first() {
-            Some(name) => Err(format!("{name} of {} has no value yet: give it one.", pasted.server.name)),
-            None => pasted.server.check().map(|()| pasted.server),
+        .map(|pasted| match (pasted.objection(), pasted.missing.first()) {
+            (Some(why), _) => Err(why),
+            (None, Some(name)) => Err(format!("{name} of {} has no value yet: give it one.", pasted.server.name)),
+            (None, None) => pasted.server.check().map(|()| pasted.server),
         })
         .collect()
 }
