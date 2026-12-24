@@ -4,7 +4,8 @@
 //! not ask. So a chat asks first, unless the agent's own record or
 //! Moonship's says yes. An agent's own record is never read laxer than the
 //! agent reads it: for Claude Code a yes for a folder covers the folders in
-//! it, a yes for a repository covers all of it and its worktrees, and the
+//! it, a yes for a repository covers all of it and its worktrees, neither
+//! covers another repository in it (2.1.357 asks again there), and the
 //! home folder's yes is its own only (its trust "is never recorded",
 //! 2.1.349); for Antigravity only the folder it names. A yes given here is
 //! for the repository that the card names, with its worktrees, whichever
@@ -51,6 +52,14 @@ fn covers(record: &Path, folder: &Path, home: Option<&Path>) -> bool {
     }
     let below_home = home.is_some_and(|home| record.starts_with(home) && record != home);
     below_home && folder.starts_with(record)
+}
+
+/// Whether a yes for `record` is one for `folder` too, which lies in
+/// `repository`: the repository with all its worktrees, and else what it
+/// covers down to where another repository begins.
+fn holds(record: &Path, folder: &Path, repository: Option<&Path>, home: Option<&Path>) -> bool {
+    let another = || folder.ancestors().take_while(|dir| *dir != record).any(|dir| dir.join(".git").symlink_metadata().is_ok());
+    repository == Some(record) || covers(record, folder, home) && !another()
 }
 
 /// The repository `folder` lies in, by its main folder: of a linked
@@ -340,10 +349,7 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let (home, repository) = (home(), repository(&folder));
     // The home folder's own trust is never recorded by Claude Code: a
     // record of it counts for nothing but itself.
-    let whole = |record: &PathBuf| {
-        let record = real(record);
-        covers(&record, &folder, home.as_deref()) || repository.as_deref().is_some_and(|repo| record == repo)
-    };
+    let whole = |record: &PathBuf| holds(&real(record), &folder, repository.as_deref(), home.as_deref());
     ours().iter().any(whole)
         || match agent {
             Agent::Claude => claudes(config).iter().any(whole),
@@ -498,6 +504,29 @@ mod tests {
         // What Codex could not read either.
         assert!(read("[projects.\"/w/a\\q\"]\ntrust_level = \"trusted\"\n[projects.\"/w/b\"\ntrust_level = \"trusted\"\n[projects.\"/w/c\\u00\"]\ntrust_level = \"trusted\"\n").is_empty());
         assert!(codexs(Some(&base.join("none.toml"))).is_empty() && codexs(None).is_empty());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// One downloaded into a folder that has a yes brings settings and hooks
+    /// of its own, which can run commands.
+    #[test]
+    fn a_yes_ends_where_another_repository_begins() {
+        let base = empty("another");
+        let (around, orbit) = (base.join("work"), base.join("work/orbit"));
+        begun(&orbit);
+        begun(&orbit.join("vendor/lantern"));
+        git(&orbit, &["worktree", "add", "-q", "--detach", orbit.join("trees/idle").to_str().unwrap()]);
+        for folder in ["src", "trees/idle/src", "vendor/lantern/src"] {
+            std::fs::create_dir_all(orbit.join(folder)).unwrap();
+        }
+        std::fs::create_dir_all(around.join("notes/old")).unwrap();
+        let yes = |record: &Path, folder: &Path| holds(record, folder, repository(folder).as_deref(), Some(&base));
+        assert!(yes(&around, &around) && yes(&around, &around.join("notes/old")));
+        assert!(["", "src", "trees/idle/src"].iter().all(|folder| yes(&orbit, &orbit.join(folder)) && !yes(&around, &orbit.join(folder))));
+        let inner = orbit.join("vendor/lantern");
+        assert!([&inner, &inner.join("src")].iter().all(|folder| yes(&inner, folder) && !yes(&orbit, folder) && !yes(&around, folder)));
+        // Said for one folder of a repository, it is for what is in that.
+        assert!(yes(&orbit.join("trees"), &orbit.join("trees")) && yes(&orbit.join("trees/idle"), &orbit.join("trees/idle/src")));
         std::fs::remove_dir_all(&base).unwrap();
     }
 

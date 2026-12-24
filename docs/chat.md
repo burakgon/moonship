@@ -280,8 +280,9 @@ Antigravity's answers, whose history has the person's words alone. No conversati
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
-above it below the home folder, or its repository (a yes for a repository covers its worktrees; the home folder's
-covers only itself); Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside a Git
+above it below the home folder, or its repository (a yes for a repository covers its worktrees; none covers another
+repository in its folder, as one downloaded there brings settings of its own; the home folder's covers only itself);
+Antigravity's `trustedWorkspaces` for the folder itself; Codex's, which asks only inside a Git
 repository (a `.git` in the folder or one above it), `[projects."FOLDER"] trust_level = "trusted"` in
 `$CODEX_HOME/config.toml` (or `~/.codex/config.toml`) for the folder itself or its repository's main folder, read as
 strictly as Codex reads it (a record it cannot read trusts nothing); and Moonship's own record,
