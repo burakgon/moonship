@@ -800,10 +800,9 @@ fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
 }
 
 /// Where the agent asks something as it wakes, the notes of a review do not
-/// go into that question: they wait for the answer and stand in its field
-/// then.
-#[test]
-fn words_that_wake_an_agent_wait_while_it_asks_something_first() {
+/// go into that question: it is answered in its Terminal, by the first keys
+/// too, and they stand in its field then.
+fn asks_first(asks: &str) {
     let host = computer();
     std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
     let id = claude(&host);
@@ -813,21 +812,43 @@ fn words_that_wake_an_agent_wait_while_it_asks_something_first() {
     host.ok(&["focus", "1"]);
     see(&mut app, "\npane-keys 1 ");
     super::handing::note(&mut app, "Why this line?");
-    std::fs::write(host.0.join("asks"), "").unwrap();
+    std::fs::write(host.0.join("first-asks"), asks).unwrap();
     app.click("notes-head send");
-    until_written(&host, &id, "Do you trust the files in this folder?");
-    until(|| !app.scene().contains("\nsleeping-"));
+    until_written(&host, &id, asks);
     // The box of before is no longer there to be taken for one that waits.
     assert!(!rows_of(&host, &id).contains("?forshortcuts"), "{}", rows_of(&host, &id));
-    // Longer than its box has to stand.
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    assert!(!rows_of(&host, &id).contains("Whythisline?"), "{}", rows_of(&host, &id));
-    host.ok(&["write", &id, "\r"]);
-    until_written(&host, &id, "Why this line?");
-    assert!(host.0.join("asked").exists() && std::fs::read_to_string(host.0.join("asked")).unwrap() == "\n");
+    until(|| { let scene = app.scene(); scene.contains("\nopening written ") || scene.contains("\nopening asks ") });
+    app.ask("key down 13 0 32 32 32");
+    app.ask("key up 13 0 32 32 32");
+    see(&mut app, "Answer the agent first. What you sent goes in then.");
+    // Another window in front takes nothing of it away.
+    app.ask("focus out");
+    app.ask("focus in");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(!host.0.join("asked").exists() && !rows_of(&host, &id).contains("Pastedtext"), "{}", rows_of(&host, &id));
+    // What was typed there leaves it the question it is.
+    let scene = app.scene();
+    assert!(scene.contains("\nopening asks "), "{scene}");
+    app.ask("key down 24 0 0d 0d 0d");
+    app.ask("key up 24 0 0d 0d 0d");
+    until_written(&host, &id, "Pasted text #1");
+    assert_eq!(std::fs::read_to_string(host.0.join("asked")).unwrap(), "2\n");
+    // It stands there, and the answer is nowhere in it.
+    assert!(rows_of(&host, &id).contains("❯[Pastedtext#1+7lines]─"), "{}", rows_of(&host, &id));
     app.ask("review-changes");
     see(&mut app, "\nchange-note 0 ");
-    assert!(!app.scene().contains("\nnotes-head send "), "{}", app.scene());
+    let scene = app.scene();
+    assert!(!scene.contains("\nnotes-head send ") && !scene.contains("\nopening "), "{scene}");
+}
+
+#[test]
+fn what_an_agent_asks_as_it_wakes_is_answered_before_the_words_that_woke_it() {
+    asks_first("Resume full session as-is");
+}
+
+#[test]
+fn what_an_agent_tells_that_it_asks_is_answered_before_the_words_that_woke_it() {
+    asks_first("Do you trust the files in this folder?");
 }
 
 /// A conversation as the computer tells it of an agent that sleeps in its
@@ -885,13 +906,13 @@ fn the_chat_of_a_sleeper_says_so_in_its_last_line() {
 
 /// Claude Code, the chats' stand-in, in a tab of its own, its box drawn,
 /// which answered once there. Opened again it says nothing as long as `waits`
-/// is there, and asks first where `asks` is.
+/// is there, and asks first what `first-asks` says.
 pub(super) fn claude(host: &Client) -> String {
     const AGAIN: &str = r#"
 if (grep { $_ eq '--resume' } @ARGV) {
     select undef, undef, undef, 0.05 while -e "$ENV{HOME}/waits";
-    if (-e "$ENV{HOME}/asks") {
-        print "\e[?2004hDo you trust the files in this folder?\n";
+    if (open my $asks, '<', "$ENV{HOME}/first-asks") {
+        print "\e[?2004h", <$asks>, "\n";
         my $answer = <STDIN>;
         open my $kept, '>', "$ENV{HOME}/asked" or die;
         print $kept $answer;

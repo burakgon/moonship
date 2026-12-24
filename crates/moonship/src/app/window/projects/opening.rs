@@ -23,6 +23,21 @@ const START_INPUT_WAIT: Duration = Duration::from_secs(20);
 const WAKE_WAIT: Duration = Duration::from_secs(120);
 /// How long its field stands before they go in.
 const FIELD_STAYS: Duration = Duration::from_millis(400);
+/// How long what it writes in the place of its field stands still before that
+/// is taken for a question: one that only draws itself has not asked yet.
+const ASKS_AFTER: Duration = Duration::from_secs(1);
+
+/// What an agent woken for words shows in the place of its field.
+struct Asked {
+    text: String,
+    /// From when on that is a question.
+    from: Instant,
+    /// How much waited for its field by then: what was typed since is the
+    /// answer.
+    held: usize,
+    /// It stands in the lower half of its Terminal.
+    low: bool,
+}
 /// From when on it is worth telling that something is being opened.
 pub(in super::super) const SHOW_AFTER: Duration = Duration::from_millis(300);
 /// How high the notice of it is with one line, in points.
@@ -84,6 +99,11 @@ pub(in super::super) struct Opening {
     /// first, as how to go on with a long conversation, reads a paste as
     /// well, and would take them for its answer.
     field_since: Option<Instant>,
+    /// What it asks in the place of its field: the person answers that there
+    /// while the words wait on. And the rows it showed as it slept, which
+    /// ask nothing.
+    question: Option<Asked>,
+    slept: Vec<String>,
     /// It updates agents: what its name says after "Update ", for the
     /// window to follow it by its number to its end.
     update: Option<String>,
@@ -117,6 +137,25 @@ impl Opening {
         self.held.is_empty() && self.words.is_empty()
     }
 
+    /// Whether something was typed for it, beside the words it is given.
+    fn typed(&self) -> bool {
+        self.held.len() > self.words.len()
+    }
+
+    /// Whether the agent woken for its words asks the person something
+    /// before it takes them.
+    fn asks(&self) -> bool {
+        self.question.as_ref().is_some_and(|asked| asked.from <= Instant::now())
+    }
+
+    /// What was typed since it asks, which is the answer.
+    fn answer(&mut self) -> Vec<Input> {
+        match &self.question {
+            Some(asked) if self.asks() => self.held.split_off(asked.held.min(self.held.len())),
+            _ => Vec::new(),
+        }
+    }
+
     // A login shell can attach before its editor disables kernel echo.
     // Release type-ahead when it draws a prompt, enables bracketed paste,
     // or enters its alternate screen. Bound the wait for a silent shell.
@@ -127,22 +166,39 @@ impl Opening {
             let known = facts.and_then(|facts| crate::agents::Agent::offered(facts.agent()));
             let agent = facts.is_some_and(|facts| !facts.status.is_empty() || self.running && known.is_some());
             let live = lock(&pane.live);
-            if !agent || !live.screen.modes().bracketed_paste {
-                self.field_since = None;
-                return true;
+            let reads = agent && live.screen.modes().bracketed_paste;
+            if !self.wakes {
+                return !reads;
             }
+            let says = facts.is_some_and(|facts| facts.attention_status() == "blocked");
+            let now = Instant::now();
             // It draws its field anew while it opens the conversation: the
             // field has to stay a moment.
-            let Some(known) = known.filter(|_| self.wakes) else { return false };
-            if !crate::chat::field_stands(&live.screen, known) {
-                self.field_since = None;
-                return true;
+            if reads && !says && known.is_none_or(|known| crate::chat::field_stands(&live.screen, known)) {
+                self.question = None;
+                let since = *self.field_since.get_or_insert_with(|| {
+                    view.waker().wake_after(FIELD_STAYS + Duration::from_millis(1));
+                    now
+                });
+                return since.elapsed() < FIELD_STAYS;
             }
-            let since = *self.field_since.get_or_insert_with(|| {
-                view.waker().wake_after(FIELD_STAYS + Duration::from_millis(1));
-                Instant::now()
-            });
-            return since.elapsed() < FIELD_STAYS;
+            self.field_since = None;
+            let rows = live.screen.rows();
+            let new = rows.iter().any(|row| !row.trim().is_empty() && !self.slept.contains(row));
+            let text = rows.join("\n");
+            let same = self.question.as_ref().is_some_and(|asked| asked.text == text);
+            if !new && !says {
+                self.question = None;
+            } else if !self.asks() && (says || !same) {
+                // One that says itself that it asks does so already. What
+                // the answer changes there leaves it the question it is.
+                let from = if says { now } else { now + ASKS_AFTER };
+                let low = live.screen.cursor().row as usize * 2 >= rows.len();
+                let held = self.question.take().filter(|_| same).map_or(self.held.len(), |asked| asked.held);
+                self.question = Some(Asked { text, from, held, low });
+                view.waker().wake_after(ASKS_AFTER + Duration::from_millis(1));
+            }
+            return true;
         }
         // Keep an empty queue until the prompt too. A keystroke can land
         // just after the initial blank screen has attached.
@@ -279,6 +335,8 @@ impl Viewer {
             running: false,
             wakes: false,
             field_since: None,
+            question: None,
+            slept: Vec::new(),
             update: None,
             chat: false,
             into: None,
@@ -393,14 +451,12 @@ impl Viewer {
     }
 
     /// Whether words still wait for the agent of Terminal `id` to wake; and
-    /// why they cannot be given to it, where it did not, or asks something
-    /// first.
+    /// why they cannot be given to it, where it did not.
     fn wakes_for(&self, id: u32) -> Result<bool, String> {
         let Some(bar) = &self.bar else { return Ok(false) };
         match bar.sleep(id) {
             Some((asleep::NOT_WOKEN, why)) => Err(why.to_owned()),
             Some((asleep::ASLEEP | asleep::WAKING, _)) => Ok(true),
-            _ if bar.terminal_facts(id).is_some_and(|facts| facts.attention_status() == "blocked") => Err(handing::ANSWER_FIRST.to_owned()),
             // Its Pane is told a moment after the list, and takes nothing
             // before.
             _ => Ok(self.panes.iter().any(|pane| pane.id == id && pane.asleep)),
@@ -578,6 +634,10 @@ impl Viewer {
             // any focus changes that are already in flight.
             return false;
         }
+        // What the agent asks that was woken for words is answered in its
+        // Terminal as ever, while they wait on.
+        let answers = self.answers_question(event);
+        let press = press && !answers;
         let (escape, command) = (is_escape(event), leaves_opening(event));
         if escape || command || press || matches!(event, Event::Close) {
             let clicked_notice = matches!(event, Event::Mouse(m) if self.opening_area(&self.opening_says().0).0.contains(m.x, m.y));
@@ -625,10 +685,13 @@ impl Viewer {
             view.request_frame();
             return self.given.hold(event);
         }
+        if answers {
+            return false;
+        }
         let Some(job) = &mut self.project_actions.opening else {
             return false;
         };
-        if matches!(event, Event::Focus(false) | Event::Visible(false)) && !job.held.is_empty() {
+        if matches!(event, Event::Focus(false) | Event::Visible(false)) && job.typed() {
             self.opening_failed(view, "Window left · input discarded");
             return false;
         }
@@ -659,6 +722,20 @@ impl Viewer {
             job.held.push(input);
         }
         true
+    }
+
+    /// Whether `event` goes to what the agent asks that was woken for the
+    /// words on their way: what is typed there, and a press on its text.
+    fn answers_question(&self, event: &Event) -> bool {
+        let Some(job) = self.project_actions.opening.as_ref().filter(|job| job.asks()) else { return false };
+        let Some(pane) = self.panes.get(self.focused).filter(|pane| matches!(job.launch, Launch::Opened(id) if pane.id == id)) else { return false };
+        match event {
+            Event::Mouse(m) => {
+                let text = Rect { x: pane.at.0 as i32, y: pane.at.1 as i32, width: pane.room.0 as i32, height: pane.room.1 as i32 };
+                text.contains(m.x, m.y) && !self.opening_area(&self.opening_says().0).0.contains(m.x, m.y)
+            }
+            event => matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Drop { .. }),
+        }
     }
 
     /// Words for the Agent that is on its way to the front.
@@ -877,6 +954,13 @@ impl Viewer {
                 match self.wakes_for(target) {
                     Ok(false) => {}
                     Ok(true) => {
+                        // As long as its old field stands, nothing of what
+                        // it shows was written since it woke.
+                        let screen = &lock(&self.panes[self.focused].live).screen;
+                        let agent = self.bar.as_ref().and_then(|bar| bar.terminal_facts(target)).and_then(|facts| crate::agents::Agent::offered(facts.agent()));
+                        if agent.is_some_and(|agent| crate::chat::field_begins(screen, agent).is_some()) {
+                            job.slept = screen.rows();
+                        }
                         self.project_actions.opening = Some(job);
                         return;
                     }
@@ -884,6 +968,9 @@ impl Viewer {
                 }
             }
             if job.awaiting_prompt(view, &self.panes[self.focused], self.bar.as_ref()) {
+                for input in job.answer() {
+                    self.panes[self.focused].queue(input);
+                }
                 self.project_actions.opening = Some(job);
                 return;
             }
@@ -928,14 +1015,21 @@ impl Viewer {
             let there = host == self.connection.name() && !self.connection.stale();
             return (if there { "Reading the projects…".into() } else { format!("Connecting to {host}…") }, false);
         };
+        if job.asks() {
+            return (format!("Answer {} first. What you sent goes in then.", job.label), false);
+        }
         let verb = if job.start.is_some() { "Starting" } else { "Opening" };
         let says = if job.held.is_empty() { format!("{verb} {}…", job.label) } else { format!("What you typed goes to {}", job.label) };
         (says, false)
     }
 
-    /// A label near the foot of what is in front, and its lines.
+    /// A label near the foot of what is in front, and its lines; at its head
+    /// where an agent asks at the foot, whose answers it would hide.
     fn opening_area(&self, says: &str) -> (Rect, Vec<String>) {
-        self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32, HIGH)
+        let (area, lines) = self.said_at_foot(says, (self.glyphs.scale * 84.).round() as i32, HIGH);
+        let low = self.project_actions.opening.as_ref().is_some_and(|job| job.asks() && job.question.as_ref().is_some_and(|asked| asked.low));
+        let y = if low { self.main_workspace().y + (self.glyphs.scale * 16.).round() as i32 } else { area.y };
+        (Rect { y, ..area }, lines)
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
@@ -948,6 +1042,8 @@ impl Viewer {
         let state = match &self.project_actions.opening {
             _ if self.project_actions.failure.is_some() => "failed",
             _ if let Some((_, held)) = self.given.says() => if held { "holding" } else { "waiting" },
+            Some(job) if job.asks() => "asks",
+            Some(job) if job.question.is_some() => "written",
             Some(job) if job.held.is_empty() => "waiting",
             Some(_) => "holding",
             None => "connecting",
@@ -992,6 +1088,8 @@ impl Viewer {
         let area = Rect { height: p.px(HIGH), ..area };
         let (icon, ink) = if wrong {
             (Icon::Problem, chrome.status[4])
+        } else if self.project_actions.opening.as_ref().is_some_and(Opening::asks) {
+            (Icon::Question, chrome.status[2])
         } else {
             (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent())
         };

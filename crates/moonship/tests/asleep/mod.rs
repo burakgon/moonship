@@ -538,8 +538,8 @@ fn an_attach_goes_on_over_an_agent_asleep_and_says_that_it_took_no_words() {
     claude.woke(2, before);
     ms.wait_for_screen(&viewer, |rows| rows[0] != first);
     ms.ok(&["write", &viewer, "said after all\r"]);
-    until("the answer", || wanted(claude.screen().contains("said after all"), || claude.screen()));
-    assert_eq!(std::fs::read_to_string(ms.dir.join("home/said")).unwrap(), "the first words\nsaid after all\n");
+    let said = || std::fs::read_to_string(ms.dir.join("home/said")).unwrap();
+    until("the answer", || wanted(said() == "the first words\nsaid after all\n", || format!("{:?}\n{}", said(), claude.screen())));
 }
 
 #[test]
