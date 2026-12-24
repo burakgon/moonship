@@ -641,6 +641,10 @@ fn no_tests_ran_is_not_said_where_a_hook_may_have_run_them() {
     std::fs::create_dir_all(t.1.join("orbit/.codex")).unwrap();
     std::fs::write(t.1.join("orbit/.codex/hooks.json"), format!(r#"{{"hooks":{{{}}}}}"#, one("Stop", "npm test"))).unwrap();
     says(&mut t, "Codex's", "ls", false);
+    std::fs::remove_file(t.1.join("orbit/.codex/hooks.json")).unwrap();
+    says(&mut t, "none any more", "ls", true);
+    std::fs::write(t.1.join("orbit/.codex/config.toml"), "[[hooks.PostToolUse]]\n[[hooks.PostToolUse.hooks]]\ntype = \"command\"\ncommand = \"npm test\"\n").unwrap();
+    says(&mut t, "Codex's, in its config.toml", "ls", false);
     // Another agent reads none of them.
     let mut t = project("hooks-other", "pi");
     set(&t, "settings.json", &one("Stop", "npm test"));

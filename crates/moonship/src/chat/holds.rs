@@ -486,23 +486,49 @@ fn claude_settings(folder: &Path, homes: &Homes) -> Vec<(PathBuf, &'static str, 
 }
 
 /// What the hooks of the person's or the project's run as the agent works in
-/// `folder` or stops: the command of each, none of one that is no command or
-/// cannot be read. Moonship's own are left out, and those that run around a
-/// conversation or ask a model for a word alone.
+/// `folder` or stops, those of a plugin that is on among them: the command of
+/// each, none of one that is no command or cannot be read. Moonship's own are
+/// left out, and those that run around a conversation or ask a model for a
+/// word alone.
 pub fn hooks(agent: &str, folder: &Path, homes: &Homes) -> Vec<Option<String>> {
-    let files: Vec<PathBuf> = match agent {
-        "claude" => claude_settings(folder, homes).into_iter().map(|(path, ..)| path).collect(),
-        // It holds them as Claude Code's settings do.
-        "codex" => homes.codex.iter().map(|home| home.join("hooks.json")).chain([folder.join(".codex/hooks.json")]).collect(),
-        _ => Vec::new(),
-    };
+    let parsed = |path: PathBuf| read(&path).map(|text| J::parse(&text));
+    // What holds hooks as Claude Code's settings do; none where one cannot be
+    // read.
+    let mut files: Vec<Option<J>> = Vec::new();
+    match agent {
+        "claude" => {
+            files.extend(claude_settings(folder, homes).into_iter().filter_map(|(path, ..)| parsed(path)));
+            let on = |name: &str| files.iter().flatten().find_map(|settings| settings.get("enabledPlugins")?.get(name)).is_some_and(|on| *on != J::Bool(false));
+            let list = homes.claude.as_ref().and_then(|own| parsed(own.join("plugins/installed_plugins.json"))).flatten();
+            let installed = list.as_ref().and_then(|list| list.get("plugins")).map(J::members).unwrap_or_default();
+            let brought: Vec<Option<J>> = installed.iter().filter(|(name, _)| on(name)).flat_map(|(_, places)| places.as_arr()).filter_map(|place| place.str("installPath")).flat_map(|dir| plugin_hooks(Path::new(dir))).collect();
+            files.extend(brought);
+        }
+        // Its hooks.json holds them as Claude Code's settings do.
+        "codex" => {
+            for dir in homes.codex.iter().cloned().chain([folder.join(".codex")]) {
+                files.extend(parsed(dir.join("hooks.json")));
+                let Some(config) = read(&dir.join("config.toml")) else { continue };
+                files.extend(toml_hooks(&config));
+                let called = |dir: &Path| dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                for market in dirs(&dir.join("plugins/cache")) {
+                    for plugin in dirs(&market) {
+                        let table = format!("plugins.\"{}@{}\"", called(&plugin), called(&market));
+                        let off = crate::projects::setup::toml_value(&config, &[&table, "enabled"]).is_some_and(|on| on.starts_with("false"));
+                        files.extend(dirs(&plugin).iter().filter(|_| !off).flat_map(|version| plugin_hooks(version)));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
     let mut all = Vec::new();
-    for text in files.iter().filter_map(|path| read(path)) {
-        let Some(settings) = J::parse(&text) else {
+    for held in files {
+        let Some(held) = held else {
             all.push(None);
             continue;
         };
-        let events = settings.get("hooks").map(J::members).unwrap_or_default();
+        let events = held.get("hooks").map(J::members).unwrap_or_default();
         let meanwhile = events.iter().filter(|(event, _)| !matches!(event.as_str(), "SessionStart" | "SessionEnd" | "Notification"));
         for hook in meanwhile.flat_map(|(_, groups)| groups.as_arr()).flat_map(|group| group.arr("hooks")) {
             match (hook.str("type"), hook.str("command")) {
@@ -511,6 +537,62 @@ pub fn hooks(agent: &str, folder: &Path, homes: &Homes) -> Vec<Option<String>> {
                 (_, command) => all.push(command.map(str::to_owned)),
             }
         }
+    }
+    all
+}
+
+/// The folders in `dir`.
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).map(|all| all.flatten().map(|one| one.path()).filter(|path| path.is_dir()).take(FILES).collect()).unwrap_or_default()
+}
+
+/// The files of hooks that the plugin in `dir` brings: `hooks/hooks.json`,
+/// and what its manifest names, by a file or in itself.
+fn plugin_hooks(dir: &Path) -> Vec<Option<J>> {
+    let parsed = |path: PathBuf| read(&path).map(|text| J::parse(&text));
+    let mut all: Vec<Option<J>> = parsed(dir.join("hooks/hooks.json")).into_iter().collect();
+    for manifest in [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json"].iter().filter_map(|name| parsed(dir.join(name)).flatten()) {
+        let Some(named) = manifest.get("hooks") else { continue };
+        for one in if named.as_arr().is_empty() { std::slice::from_ref(named) } else { named.as_arr() } {
+            all.extend(match one.as_str() {
+                Some(file) => parsed(dir.join(file)),
+                None if one.get("hooks").is_some() => Some(Some(one.clone())),
+                None => Some(Some(J::obj().with("hooks", one.clone()))),
+            });
+        }
+    }
+    all
+}
+
+/// The hooks a `config.toml` of Codex's holds, each in the shape of a
+/// `hooks.json` with it alone: `[[hooks.EVENT.hooks]]` with its `command`.
+/// One that is written in another way cannot be read.
+fn toml_hooks(text: &str) -> Vec<Option<J>> {
+    let (mut all, mut table, mut rest) = (Vec::new(), String::new(), text);
+    while !rest.is_empty() {
+        let (line, next) = rest.split_once('\n').unwrap_or((rest, ""));
+        let line = line.trim();
+        if line.starts_with('[') {
+            table = line.trim_start_matches('[').split(']').next().unwrap_or_default().split_whitespace().collect();
+            if let Some(event) = table.strip_prefix("hooks.").and_then(|table| table.strip_suffix(".hooks")).filter(|_| line.starts_with("[[")) {
+                let mut hook = J::obj();
+                for key in ["type", "command"] {
+                    if let Some(said) = crate::projects::setup::toml(next, &["", key]) {
+                        hook.set(key, said);
+                    }
+                }
+                all.push(Some(J::obj().with("hooks", J::obj().with(event, J::Arr(vec![J::obj().with("hooks", J::Arr(vec![hook]))])))));
+            }
+        } else if let Some((name, _)) = line.split_once('=').filter(|_| !line.starts_with('#')) {
+            let whole = if table.is_empty() { name.trim().to_owned() } else { format!("{table}.{}", name.trim()) };
+            let mut path = whole.split('.');
+            let inside = path.next() == Some("hooks") && !matches!(path.next(), Some("state" | "SessionStart" | "SessionEnd"));
+            // A group's own words are no hook.
+            if inside && !whole.ends_with(".matcher") && !table.ends_with(".hooks") {
+                all.push(None);
+            }
+        }
+        rest = next;
     }
     all
 }
@@ -1077,6 +1159,50 @@ mod tests {
         let why = forget("claude", &project.display().to_string(), &homes, &settings.display().to_string(), "allow", "Read").unwrap_err();
         assert!(why.contains("more than once"), "{why}");
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), twice);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_hooks_of_a_plugin_that_is_on_and_those_in_codexs_own_settings_are_known_too() {
+        let base = lab("hooks");
+        let (project, own) = (base.join("project"), base.join("own"));
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let homes = Homes { claude: Some(own.clone()), codex: Some(own.clone()), managed: base.join("none") };
+        let hooks = |agent: &str| hooks(agent, &project, &homes).into_iter().map(|command| command.unwrap_or("?".into())).collect::<Vec<_>>();
+        let one = |event: &str, command: &str| format!(r#"{{"{event}":[{{"hooks":[{{"type":"command","command":"{command}"}}]}}]}}"#);
+        // As Claude Code 2.1.357 installs one: on in the settings, its folder
+        // in a list of its own.
+        let plugin = base.join("cache/market/tester/1.0.0");
+        write(plugin.join(".claude-plugin/plugin.json"), r#"{"name":"tester","version":"1.0.0"}"#);
+        write(plugin.join("hooks/hooks.json"), &format!(r#"{{"hooks":{}}}"#, one("PostToolUse", "cargo test -q")));
+        write(own.join("plugins/installed_plugins.json"), &format!(r#"{{"version":2,"plugins":{{"tester@market":[{{"scope":"user","installPath":{}}}]}}}}"#, J::from(plugin.display().to_string()).text()));
+        assert!(hooks("claude").is_empty());
+        write(own.join("settings.json"), r#"{"enabledPlugins":{"tester@market":true}}"#);
+        assert_eq!(hooks("claude"), ["cargo test -q"]);
+        // What its manifest names, in itself and by a file.
+        write(plugin.join(".claude-plugin/plugin.json"), &format!(r#"{{"name":"tester","hooks":["./more.json",{}]}}"#, one("Stop", "npm test")));
+        write(plugin.join("more.json"), &format!(r#"{{"hooks":{}}}"#, one("SessionStart", "echo hello")));
+        assert_eq!(hooks("claude"), ["cargo test -q", "npm test"]);
+        // Off in this project.
+        write(project.join(".claude/settings.json"), r#"{"enabledPlugins":{"tester@market":false}}"#);
+        assert!(hooks("claude").is_empty());
+        // Codex 0.180.0 reads config.toml as well, the person's and the
+        // project's.
+        write(own.join("config.toml"), "model = \"gpt-6.2-sol\"\n\n[[hooks.PostToolUse]]\nmatcher = \"Edit\"\n[[hooks.PostToolUse.hooks]]\ntype = \"command\"\ncommand = 'cargo test -q'\ntimeout = 60\n\n[[hooks.SessionStart]]\n[[hooks.SessionStart.hooks]]\ntype = \"command\"\ncommand = \"echo hello\"\n\n[hooks.state.\"a:stop:0:0\"]\ntrusted_hash = \"sha256:1\"\n");
+        assert_eq!(hooks("codex"), ["cargo test -q"]);
+        for unread in ["[[hooks.Stop]]\nhooks = [{ type = \"command\", command = \"cargo test\" }]\n", "[hooks]\nStop = [{ hooks = [{ type = \"command\", command = \"cargo test\" }] }]\n", "hooks.Stop = [{ hooks = [{ type = \"command\", command = \"cargo test\" }] }]\n"] {
+            write(project.join(".codex/config.toml"), unread);
+            assert_eq!(hooks("codex"), ["cargo test -q", "?"], "{unread}");
+        }
+        write(project.join(".codex/config.toml"), "# hooks = none\n[mcp_servers.a]\ncommand = \"npx\"\n");
+        write(own.join("plugins/cache/market/tester/local/hooks/hooks.json"), &format!(r#"{{"hooks":{}}}"#, one("Stop", "make test")));
+        write(own.join("config.toml"), "[plugins.\"tester@market\"]\nenabled = true\n");
+        assert_eq!(hooks("codex"), ["make test"]);
+        write(own.join("config.toml"), "[plugins.\"tester@market\"]\nenabled = false\n");
+        assert!(hooks("codex").is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

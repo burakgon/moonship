@@ -725,9 +725,9 @@ here-document, one of more than 16 KB or 200 commands), a tool whose name does n
 person's own that may have run tests, a command whose output tells of tests though it is none, as that of a commit whose
 hook ran them, and what a sub-agent ran where its agent does not tell the steps: Codex, Antigravity, and Claude Code in a
 Terminal. Of these last `unseen` is there, and a client says so at the end. Out of sight is what a hook runs, too, by those
-there are as the record is made: one in the settings of Claude Code or in Codex's `hooks.json` that may run tests while a
-turn goes on or as it ends, and any of the repository's that Git runs as it commits, merges or pushes, where the turn did
-that.
+there are as the record is made: one in the settings of Claude Code, in Codex's `hooks.json` or `config.toml`, or in a
+plugin that is on in either, that may run tests while a turn goes on or as it ends, and any of the repository's that Git
+runs as it commits, merges or pushes, where the turn did that.
 
 It comes with `files`, `add` and `del`, in one `set`, and again when what went on in the background ended, for a turn of
 more than 200 steps once a second at most. In a Terminal it waits for the files, at most ten seconds. A turn that ended in
