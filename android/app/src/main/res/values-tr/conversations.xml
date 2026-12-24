@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="resume_search">Konuşma ara</string>
     <string name="resume_other">Diğer projeler</string>
     <string name="resume_found">Konuşmalar</string>
@@ -15,4 +15,17 @@
     <string name="ago_days">%1$d gün</string>
     <string name="ago_weeks">%1$d hf</string>
     <string name="ago_years">%1$d yıl</string>
+    <!-- What was said in the conversations of "Resume a Conversation". -->
+    <string name="said_title">Konuşmalarda söylenenler</string>
+    <string name="said_you">Siz</string>
+    <string name="said_looking">Aranıyor…</string>
+    <string name="said_read">%1$d / %2$d konuşma okundu…</string>
+    <string name="said_nothing">Hiçbir şey bulunamadı</string>
+    <string name="said_searched">Arananlar: %1$s ve son 30 günde burada yaptığınız sohbetler.</string>
+    <string name="said_not_in_terminals">%1$s ile bir Terminal’de konuşulanlar aranmaz.</string>
+    <string name="said_needs">%1$s konuşmaları için %3$s üzerinde %2$s gerekli.</string>
+    <string name="said_not_all">Hepsi aranmadı</string>
+    <string name="said_ended">%3$s üzerinde %1$d / %2$d konuşma arandı.</string>
+    <string name="said_fewer" tools:ignore="Typos">Pi ve OpenCode’da da aramak için %1$s üzerindeki Moonship’i güncelleyin.</string>
+    <string name="said_older">Konuşmalarında söylenenleri bulmak için %1$s üzerindeki Moonship’i güncelleyin.</string>
 </resources>

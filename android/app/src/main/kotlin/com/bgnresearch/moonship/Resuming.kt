@@ -46,7 +46,7 @@ internal class Shelf(val here: List<Conversation>, val other: List<Conversation>
 /** Those that have every word typed in their title, agent, project or folder, found as the app finds words. */
 internal fun shelf(rows: List<Conversation>, belongs: Belongs, typed: String): Shelf {
     val search = ClientSearch(typed)
-    val found = rows.filter { search.score(it.title, "${it.program.label} ${belongs.project(it.folder)} ${it.folder}") != null }
+    val found = rows.filter { search.score(it.title, "${it.label} ${belongs.project(it.folder)} ${it.folder}") != null }
     val (here, other) = found.partition { belongs.here(it.folder) }
     return Shelf(here, other)
 }
@@ -101,8 +101,8 @@ internal fun Conversation.press(shown: (Int) -> Boolean, chat: Boolean? = null):
 }
 
 /** What a long press offers: as a chat (true), in a Terminal (false). A press goes on with it as a chat where it can be one, so only
- * the Terminal is left to be asked for; one that goes on in a Terminal anyway, is open or runs elsewhere offers nothing. */
-internal val Conversation.offers: List<Boolean> get() = if (chat && terminal == null && !elsewhere) listOf(false) else emptyList()
+ * the Terminal is left to be asked for; one that goes on in a Terminal anyway, is only a chat, is open or runs elsewhere offers nothing. */
+internal val Conversation.offers: List<Boolean> get() = if (chat && !journal && terminal == null && !elsewhere) listOf(false) else emptyList()
 
 /** What is said in the engine's words when a running one is pressed (`conversations::RUNNING`). */
 internal const val RUNNING = "This conversation is running outside Moonship. Resume it once it has ended there."
@@ -240,6 +240,8 @@ internal class ConversationBook(private val host: Computer) {
  * here and not in what draws it: they live through a turn, a fold and the app's lock. */
 internal class ResumeSheet(val host: Computer, val front: WorkspaceInfo?) : Panel, Overlay, Closeable {
     val query = TextFieldState()
+    /** What was said that has the words typed, as far as the computer looked. */
+    val said = SaidSearch()
     val list = LazyListState()
     /** The words whose rows the list showed last, and which of those was the first. */
     var found: Pair<String, String?>? = null

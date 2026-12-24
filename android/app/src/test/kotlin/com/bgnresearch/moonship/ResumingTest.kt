@@ -120,6 +120,20 @@ class ResumingTest {
         assertEquals("elsewhere", emptyList<Boolean>(), told[2].offers)
     }
 
+    /** One known from what Moonship keeps of its chat has no session of its agent to open in a Terminal. */
+    @Test fun aChatKnownFromWhatWasKeptOfItIsOfferedNoTerminalAndIsFoundByItsAgentsName() {
+        val gemini = talk("Draw the moon", "gemini", "/w/orbit", minute)
+        assertEquals(listOf(false), gemini.offers)
+        val kept = gemini.copy(journal = true)
+        assertEquals(emptyList<Boolean>(), kept.offers)
+        assertEquals(Press.Resume(true), kept.press({ false }))
+        val rows = listOf(kept, talk("Draw the sun", "pi", "/w/orbit", minute), talk("Draw a star", "opencode", "/w/orbit", minute))
+        fun found(typed: String) = titles(shelf(rows, Belongs.of(listing, orbit), typed).here)
+        assertEquals(listOf("Draw the moon"), found("gemini cli"))
+        assertEquals(listOf("Draw the sun"), found("draw pi"))
+        assertEquals(titles(rows), found("draw"))
+    }
+
     @Test fun aRefusalIsTheComputersSentenceAndALostAnswerAsksToLookFirst() {
         assertEquals(ResumeNote.Said("Its folder is gone: /w/gone"), LinkException(Failure.Remote, "Its folder is gone: /w/gone").refusal())
         assertEquals(ResumeNote.Said("� hidden"), LinkException(Failure.Remote, "\u202e hidden").refusal())

@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.ListMark
+import com.bgnresearch.moonship.bridge.SaidMessage
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.MenuPopup
@@ -508,11 +509,31 @@ private fun AwayLine(page: ListPage, host: Computer, row: AwayRow) {
  * used. On its project's own page, where no [project] is named, it has one line. A press goes on with it, and does what is to be done [first]. */
 @Composable
 internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, project: String?, first: () -> Unit = {}, refused: (ResumeNote) -> Unit) {
+    val title = visibleText(talk.title)
+    val about = listOfNotNull(talk.label, project?.let(::visibleText)).joinToString(" · ")
+    TalkFrame(page, host, talk, "resume-row-${talk.id}", title, about, two = project != null, first, refused) { laid -> RowName(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) }
+}
+
+/** A message in which words were found, the [at]th of its conversation: its line with the words underlined, and under it whose it is and in which conversation,
+ * with which a press goes on. */
+@Composable
+internal fun SaidLine(page: ListPage, host: Computer, talk: Conversation, said: SaidMessage, at: Int, refused: (ResumeNote) -> Unit) {
+    val line = visibleText(said.line)
+    // The dot stays with the agent where large words need two lines.
+    val about = (if (said.you) t(R.string.said_you) else talk.label) + "\u00a0· " + visibleText(talk.title)
+    TalkFrame(page, host, talk, "said-row-${talk.id}-$at", line, about, two = true, refused = refused, room = 6.dp) { laid ->
+        Underlined(remember(said) { said.copy(line = line).shown() }, if (talk.elsewhere) ink.muted else ink.text, laid)
+    }
+}
+
+/** A row that goes on with [talk]: its agent's mark, its [name] over what it is [about] where it has [two] lines, and at its end how it stands or since when.
+ * [room] is over and under the words of one whose name may take several lines. */
+@Composable
+private fun TalkFrame(page: ListPage, host: Computer, talk: Conversation, tag: String, told: String, about: String, two: Boolean, first: () -> Unit = {},
+    refused: (ResumeNote) -> Unit, room: Dp = 0.dp, name: @Composable (laid: (TextLayoutResult) -> Unit) -> Unit) {
     val book = host.conversations
     val opening = book.opening
     val mine = opening != null && opening.agent == talk.agent && opening.id == talk.id
-    val title = visibleText(talk.title)
-    val about = listOfNotNull(talk.program.label, project?.let(::visibleText)).joinToString(" · ")
     val (since, spoken) = when {
         talk.terminal != null -> t(R.string.resume_open) to t(R.string.resume_open_said)
         talk.elsewhere -> t(R.string.resume_running) to t(R.string.resume_running_said)
@@ -524,19 +545,42 @@ internal fun TalkLine(page: ListPage, host: Computer, talk: Conversation, projec
         book.press(page.fleet, talk, chat, refused)
     }
     val age = @Composable { if (!mine) Text(since, color = if (talk.terminal != null) Brand.word else ink.quiet, style = ListType.age, maxLines = 1, softWrap = false) }
-    RowFrame(page, "talk/" + host.id + "/" + talk.agent + "/" + talk.id, "resume-row-${talk.id}", listOf(title, about, spoken).joinToString(", "),
-        high = if (project == null) ListSize.low else ListSize.tall, press = if (opening != null) null else ({ go() }),
+    RowFrame(page, "talk/" + host.id + "/" + talk.agent + "/" + tag, tag, listOf(told, about, spoken).joinToString(", "),
+        high = if (two) ListSize.tall else ListSize.low, press = if (opening != null) null else ({ go() }),
         menu = if (opening != null || ways.isEmpty()) null else ({
             group {
                 for (chat in ways) item(t(if (chat) R.string.home_resume_chat else R.string.home_resume_terminal), if (chat) G.MessagesSquare else G.SquareTerminal,
                     if (chat) "resume-as-chat" else "resume-in-terminal") { go(chat) }
             }
-        }), mark = { MakerMark(talk.program, ListSize.mark, ink.muted) }) {
-        RowWords(ListType.name, { laid -> RowName(title, 0, if (talk.elsewhere) ink.muted else ink.text, laid) },
-            end = { if (mine) TurningRing(Modifier.tagged("resume-opening"), size = 20.dp.grown(), tint = ink.muted) else if (project == null) age() },
-            line = { if (project != null) Text(about, color = ink.muted, style = ListType.line, maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis) },
-            age = { if (project != null) age() })
+        }), mark = { AgentMark(talk.agent, ListSize.mark, ink.muted) }) {
+        Box(Modifier.padding(vertical = room)) {
+            RowWords(ListType.name, name,
+                end = { if (mine) TurningRing(Modifier.tagged("resume-opening"), size = 20.dp.grown(), tint = ink.muted) else if (!two) age() },
+                line = { if (two) Text(about, color = ink.muted, style = ListType.line, maxLines = if (largeText) 2 else 1, overflow = TextOverflow.Ellipsis) },
+                age = { if (two) age() })
+        }
     }
+}
+
+/** A line of up to two rows, or four of large words, with a line in the brand's blue under the words looked for. */
+@Composable
+private fun Underlined(said: SaidMessage, color: Color, laid: (TextLayoutResult) -> Unit) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val blue = Brand.blue
+    Text(said.line, Modifier.drawBehind {
+        val text = layout?.takeIf { it.layoutInput.text.text == said.line } ?: return@drawBehind
+        for (spot in said.spots) for (row in text.getLineForOffset(spot.first)..text.getLineForOffset(spot.last)) {
+            val from = maxOf(spot.first, text.getLineStart(row))
+            val to = minOf(spot.last, text.getLineEnd(row, visibleEnd = true) - 1)
+            if (to < from) continue
+            val ends = listOf(text.getBoundingBox(from), text.getBoundingBox(to))
+            val y = text.getLineBaseline(row) + 3.dp.toPx()
+            drawLine(blue, Offset(ends.minOf { it.left }, y), Offset(ends.maxOf { it.right }, y), 1.5.dp.toPx())
+        }
+    }, color = color, style = ListType.name, maxLines = if (largeText) 4 else 2, overflow = TextOverflow.Ellipsis, onTextLayout = {
+        layout = it
+        laid(it)
+    })
 }
 
 /** An archived row that is looked at brings its own way back, in words. */

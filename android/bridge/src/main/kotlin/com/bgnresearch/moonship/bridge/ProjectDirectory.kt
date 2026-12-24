@@ -241,6 +241,13 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
     /** The conversations the computer's agents keep, newest first. Only read. */
     suspend fun conversations(): List<Conversation> = call("conversations") { conversations() }
 
+    /** Those in which [words] were said, by the person or the agent, from the [from]th conversation on: the computer reads for a few seconds at most and says
+     * how far it came. One of before that refuses it as unknown ([unknownThere]). Only read. */
+    suspend fun said(words: String, from: Int = 0): SaidAnswer {
+        val further = if (from > 0) arrayOf("--from", from.toString()) else emptyArray()
+        return call("conversations", "--with", words, *further) { saidAnswer() }
+    }
+
     /** Goes on with [conversation] in its own folder, as a chat or in a Terminal, or answers the Terminal that has it.
      * One write, never repeated: after a lost answer the list tells whether it went on. */
     suspend fun resume(conversation: Conversation, chat: Boolean): Resumed {

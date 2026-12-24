@@ -420,7 +420,7 @@ private fun TalkRow(form: TaskForm, free: Boolean) {
     val host = form.host
     val name = t(R.string.task_conversation)
     val some = talksOf(host).isNotEmpty()
-    val agent = AgentProgram.entries.firstOrNull { it.chatName == chosen.agent }?.label.orEmpty()
+    val agent = AgentProgram.called(chosen.agent)
     val value = when {
         chosen.conversation.isNotEmpty() -> listOf(visibleText(chosen.title).ifEmpty { t(R.string.task_untitled) }, agent).filter { it.isNotEmpty() }.joinToString(" · ")
         some -> t(R.string.task_choose_conversation)
@@ -510,7 +510,7 @@ internal fun TalkCard(form: TaskForm) {
         for (talk in talks) row(talk.agent + "/" + talk.id) {
             val on = talk.agent == chosen.agent && talk.id == chosen.conversation
             val (unit, count) = ago(now, talk.used)
-            val about = listOf(talk.program.label, visibleText(names[talk.folder] ?: talk.folder.trimEnd('/').substringAfterLast('/')), t(unit.words, count))
+            val about = listOf(talk.label, visibleText(names[talk.folder] ?: talk.folder.trimEnd('/').substringAfterLast('/')), t(unit.words, count))
             Row(Modifier.fillMaxWidth().clickable(role = Role.Button) {
                 form.goOn(talk)
                 form.inside = null

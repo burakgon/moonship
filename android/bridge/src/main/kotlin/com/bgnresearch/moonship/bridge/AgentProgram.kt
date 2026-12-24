@@ -27,11 +27,17 @@ enum class AgentProgram(val command: String, val label: String) {
 
     companion object {
         fun named(command: String) = entries.firstOrNull { it.command == command }
+        /** The agent that a computer calls [chat] among its chats, where it is one of these. */
+        fun chatting(chat: String) = entries.firstOrNull { it.chatName == chat }
+        /** What people call the agent of that name: also one that is a chat there alone. */
+        fun called(chat: String) = chatting(chat)?.label ?: CHATS[chat] ?: chat
         /** The agent in a tab: by what it tells of itself, as Claude Code does with a longer name, or else by what the tab was opened to run. */
         fun told(app: String, program: String): AgentProgram? {
             val name = if (app == "claude-code") "claude" else app
             return entries.firstOrNull { it.command == name || it.chatName == name } ?: named(program.substringAfterLast('/'))
         }
+        /** Those that are a chat alone, by a computer's names for them. */
+        internal val CHATS = mapOf("gemini" to "Gemini CLI", "qwen" to "Qwen Code", "auggie" to "Auggie", "kimi" to "Kimi", "cline" to "Cline", "droid" to "Droid")
         private val OPEN_CODE = Regex("ses_[0-9a-f]{12}[a-zA-Z0-9]{14}")
         private val UUID = Regex("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
     }

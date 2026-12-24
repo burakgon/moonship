@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Conversation
+import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.kit.DialogAnswer
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
@@ -33,9 +35,10 @@ import com.bgnresearch.moonship.kit.SectionTitle
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.WholeSheet
 import com.bgnresearch.moonship.kit.fades
+import kotlinx.coroutines.flow.collectLatest
 
-/** "Resume a Conversation": those of the project in front under its name, then the others, found by any words. A press goes on with one,
- * never twice. */
+/** "Resume a Conversation": those of the project in front under its name, then the others, found by any words; and under those the ones in which
+ * what is typed was said. A press goes on with one, never twice. */
 @Composable
 internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
     // Which computer, where there is more than one.
@@ -63,15 +66,23 @@ private fun Talks(fleet: Fleet, sheet: ResumeSheet) {
     val typed = sheet.query.text.toString().trim()
     val belongs = remember(listing, sheet.front) { Belongs.of(listing, sheet.front) }
     val shelf = remember(rows, belongs, typed) { rows?.let { shelf(it, belongs, typed) } }
+    val said = sheet.said.about(typed)
     // Asked again whenever the computer can be and has told nothing on this connection: after it was away too.
     LaunchedEffect(book) { snapshotFlow { book.untold }.collect { if (it) book.read() } }
+    // And for what was said, whenever it can be asked for what is typed.
+    LaunchedEffect(sheet) {
+        snapshotFlow { if (book.able && book.rows != null) SaidSearch.Question(sheet.query.text.toString().trim(), host.connectionId) else null }.collectLatest { question ->
+            if (question != null) sheet.said.look(question) { words, from -> ProjectDirectory(host::answerTo).said(words, from) }
+        }
+    }
     // What it told on this connection stands also while that is looked at anew, as after the app was out of sight.
     val place = PlaceState.of(host.interactive || rows != null, host.connecting, listing.conversations.takeIf { host.projects.read }, read = rows != null,
-        failed = book.unread != null, empty = shelf?.empty != false)
+        failed = book.unread != null, empty = shelf?.empty != false && said.found.isEmpty())
     if (place == PlaceState.Full && shelf != null) {
-        Rows(fleet, sheet, shelf, belongs, typed)
+        Rows(fleet, sheet, shelf, said, belongs, typed)
         return
     }
+    if (place == PlaceState.Empty && !rows.isNullOrEmpty() && said.question?.asks == true) return NothingSaid(said, visibleText(host.profile.name))
     val connect = connecting(fleet)
     PlaceState(place, visibleText(host.profile.name), tag = when (place) {
         PlaceState.Reading -> "resume-reading"
@@ -79,17 +90,17 @@ private fun Talks(fleet: Fleet, sheet: ResumeSheet) {
         PlaceState.Failed -> "resume-unread"
         else -> "resume-none"
     }, connect = { connect(host) }, retry = { book.read() }, failed = book.unread?.words().orEmpty(),
-        empty = if (typed.isEmpty()) PlaceWords(t(R.string.resume_none), icon = G.RotateCcwClock) else PlaceWords(t(R.string.home_no_results, typed), icon = G.Search))
+        empty = if (typed.isEmpty() || rows.isNullOrEmpty()) PlaceWords(t(R.string.resume_none), icon = G.RotateCcwClock) else PlaceWords(t(R.string.home_no_results, typed), icon = G.Search))
 }
 
 @Composable
-private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, belongs: Belongs, typed: String) {
+private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, said: SaidSearch, belongs: Belongs, typed: String) {
     val list = sheet.list
     val keyboard = LocalSoftwareKeyboardController.current
     // Who scrolls looks at the rows.
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) keyboard?.hide() } }
     // Other words begin at the first they find; and at its top the list stays there, whatever comes in before the row that was the first.
-    val found = typed to (shelf.here.firstOrNull() ?: shelf.other.firstOrNull())?.id
+    val found = typed to (shelf.here.firstOrNull() ?: shelf.other.firstOrNull() ?: said.found.firstOrNull()?.conversation)?.id
     SideEffect {
         val before = sheet.found
         if (before != found && (before?.first != typed || !list.canScrollBackward)) list.requestScrollToItem(0)
@@ -97,6 +108,7 @@ private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, belongs: Belong
     }
     val page = ListPage(fleet, beside = false, minutes(), remember { OpenRow() }, searching = true, at = { "" }, connect = {})
     val other = t(R.string.resume_other)
+    val heard = t(R.string.said_title)
     LazyColumn(Modifier.fillMaxSize().fades(16.dp, vertical = true, { if (list.canScrollBackward) 0f else 1f }, { if (list.canScrollForward) 0f else 1f })
         .testTag("resume-rows"), list, contentPadding = PaddingValues(bottom = Measure.margin)) {
         fun LazyListScope.talks(rows: List<Conversation>) = items(rows, key = { it.agent + "/" + it.id }) { talk ->
@@ -107,6 +119,11 @@ private fun Rows(fleet: Fleet, sheet: ResumeSheet, shelf: Shelf, belongs: Belong
         talks(shelf.here)
         if (front != null && shelf.other.isNotEmpty()) item("other") { SectionTitle(other, tag = "resume-other") }
         talks(shelf.other)
+        if (said.found.isNotEmpty()) item("said") { SectionTitle(heard, tag = "resume-said") }
+        for (one in said.found) itemsIndexed(one.lines, key = { at, _ -> "said/" + one.conversation.agent + "/" + one.conversation.id + "/" + at }) { at, line ->
+            SaidLine(page, sheet.host, one.conversation, line, at) { sheet.refused(fleet, it) }
+        }
+        item("foot") { SaidFoot(said, visibleText(sheet.host.profile.name)) }
     }
 }
 

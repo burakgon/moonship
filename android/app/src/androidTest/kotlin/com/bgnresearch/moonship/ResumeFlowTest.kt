@@ -1,11 +1,15 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.bgnresearch.moonship.bridge.Conversation
 import org.junit.Assert.assertEquals
@@ -47,7 +51,8 @@ internal class ResumeFlowTest : Tour() {
 
     /** The conversations in sight, from the top. */
     private fun seen() = ui.runOnUiThread {
-        (fleet.panel as? ResumeSheet)?.list?.layoutInfo?.visibleItemsInfo.orEmpty().map { it.key.toString() }.filter { "/" in it }.map { it.substringAfter("/") }
+        (fleet.panel as? ResumeSheet)?.list?.layoutInfo?.visibleItemsInfo.orEmpty().map { it.key.toString() }.filter { "/" in it && !it.startsWith("said/") }
+            .map { it.substringAfter("/") }
     }
     private fun to(id: String) {
         node("resume-rows").performScrollToNode(hasTestTag("resume-row-$id"))
@@ -143,6 +148,44 @@ internal class ResumeFlowTest : Tour() {
         assertTrue(ui.runOnUiThread { fleet.panel is ResumeSheet })
         assertEquals(then, tabs(here))
         assertNull(ui.runOnUiThread { here.notice })
+    }
+
+    /** Words that are in no title find the conversation they were said in, under a heading of its own, and a press goes on with it. Where nothing is found it is
+     * said whose were searched. */
+    @Test fun aConversationIsFoundByWhatWasSaidInIt() {
+        val here = told()
+        val flaky = sheet(here).called("Flaky bridge test on Linux")
+        fun type(words: String) = node("resume-query").run {
+            performTextClearance()
+            performTextInput(words)
+        }
+        fun says(tag: String) = node(tag).fetchSemanticsNode().config.let { of ->
+            of.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() ?: of.getOrNull(SemanticsProperties.Text).orEmpty().joinToString(" ")
+        }
+        type("fix the")
+        wait("said-row-$flaky-0")
+        assertTrue(exists("resume-said"))
+        assertFalse("its title has none of them", exists("resume-row-$flaky"))
+        assertTrue(says("said-row-$flaky-0"), says("said-row-$flaky-0").startsWith("Fix the flaky bridge test, ${ui.activity.getString(R.string.said_you)}\u00a0· Flaky bridge test on Linux, "))
+        shot("talks-said")
+        type("thundering herd")
+        wait("said-nothing")
+        ui.waitUntil(5_000) { ui.onAllNodes(hasText("Claude Code, Codex, Pi, OpenCode", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(ui.onAllNodes(hasText(ui.activity.getString(R.string.said_nothing))).fetchSemanticsNodes().isNotEmpty())
+        assertFalse(exists("resume-rows"))
+        shot("talks-nothing-said")
+        // What was found stands while the sheet is out of sight, and a fold does not look again.
+        type("fix the")
+        wait("said-row-$flaky-0")
+        unfold(951, 669)
+        wait("said-row-$flaky-0")
+        shot("talks-said-unfolded")
+        folded()
+        wait("said-row-$flaky-0")
+        tap("said-row-$flaky-0")
+        waitFor("the conversation in front", 60_000) {
+            fleet.panel == null && here.selected?.let(here::chat)?.items?.any { it.kind == "user" && it.text == "Fix the flaky bridge test" } == true
+        }
     }
 
     @Test fun oneThatIsOnItsWayAsTheAppIsLockedIsInFrontAfterwards() {

@@ -31,6 +31,19 @@ class ConversationsTest {
         assertEquals(emptyList<Conversation>(), read(told()))
     }
 
+    /** Those the agents list themselves, and those known from what is kept of a chat there. */
+    @Test fun everyAgentAComputerTellsOfHasItsNameAlsoOneThatIsAChatAlone() {
+        val told = listOf("claude", "codex", "antigravity", "pi", "opencode", "gemini", "qwen", "auggie", "kimi", "cline", "droid")
+        val rows = read(told(*told.map { agent ->
+            """{"agent":"$agent","id":"$agent","title":"T","folder":"/w","used":4${if (agent == "gemini") ",\"chat\":true,\"journal\":true" else ""}}"""
+        }.toTypedArray()))
+        assertEquals(told, rows.map { it.agent })
+        assertEquals(listOf("Claude Code", "Codex", "Antigravity", "Pi", "OpenCode", "Gemini CLI", "Qwen Code", "Auggie", "Kimi", "Cline", "Droid"), rows.map { it.label })
+        assertEquals(listOf(AgentProgram.Claude, AgentProgram.Codex, AgentProgram.Antigravity, AgentProgram.Pi, AgentProgram.OpenCode, null, null, null, null, null, null),
+            rows.map { it.program })
+        assertEquals(listOf("gemini"), rows.filter { it.journal }.map { it.id })
+    }
+
     @Test fun aRowThatIsNotWholeIsLeftOutAndTheOthersStay() {
         val cut = listOf(
             """{"agent":"codex","id":"b","title":"","folder":"/w","used":4}""",
@@ -41,7 +54,7 @@ class ConversationsTest {
             """{"agent":"codex","id":"h","title":"A fraction","folder":"/w","used":4.5}""",
             """{"agent":"codex","id":7,"title":"A number for an id","folder":"/w","used":4}""",
             """{"agent":"codex","id":"","title":"No id","folder":"/w","used":4}""",
-            """{"agent":"pi","id":"i","title":"An agent this phone does not know","folder":"/w","used":4}""",
+            """{"agent":"other","id":"i","title":"An agent this phone does not know","folder":"/w","used":4}""",
             """{"id":"j","title":"No agent","folder":"/w","used":4}""",
             "7", "null",
             // The same one twice: it is one row.
@@ -85,6 +98,9 @@ class ConversationsTest {
         assertFalse(reading.blocksRecovery)
         // Another computer reads its agents' files first (`projects/mod.rs`: 75 s there).
         assertEquals(80_000L, reading.timeout)
+        // So is a search of what was said in them.
+        ProjectDirectory { request -> asked = request; framed("""{"version":1,"conversations":[]}""") }.said("flaky")
+        assertEquals(false to 80_000L, checkNotNull(asked).let { it.blocksRecovery to it.timeout })
         val resuming = Request.projects(arrayOf("resume", "claude", "x"))
         assertTrue(resuming.blocksRecovery)
         assertEquals(80_000L, resuming.timeout)

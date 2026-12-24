@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="resume_search">Search conversations</string>
     <string name="resume_other">Other projects</string>
     <string name="resume_found">Conversations</string>
@@ -15,4 +15,17 @@
     <string name="ago_days">%1$dd</string>
     <string name="ago_weeks">%1$dw</string>
     <string name="ago_years">%1$dy</string>
+    <!-- What was said in the conversations of "Resume a Conversation". -->
+    <string name="said_title">Said in conversations</string>
+    <string name="said_you">You</string>
+    <string name="said_looking">Looking…</string>
+    <string name="said_read" tools:ignore="PluralsCandidate">Read %1$d of %2$d conversations…</string>
+    <string name="said_nothing">Nothing found</string>
+    <string name="said_searched">Searched: %1$s, and the chats you had here in the last 30 days.</string>
+    <string name="said_not_in_terminals">What was said to %1$s in a Terminal is not searched.</string>
+    <string name="said_needs">%1$s’s conversations need %2$s on %3$s.</string>
+    <string name="said_not_all">Not all searched</string>
+    <string name="said_ended" tools:ignore="PluralsCandidate">Searched %1$d of %2$d conversations on %3$s.</string>
+    <string name="said_fewer">Update Moonship on %1$s to search Pi and OpenCode there too.</string>
+    <string name="said_older">Update Moonship on %1$s to find what was said in its conversations.</string>
 </resources>

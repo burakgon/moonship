@@ -92,5 +92,17 @@ internal fun MakerMark(maker: AgentProgram?, size: Dp, tint: Color) {
     else Icon(painterResource(drawable), null, Modifier.size(size), tint = tint)
 }
 
+/** The mark of the agent that a computer calls [agent] among its chats: of one the app has none of its first letter. */
+@Composable
+internal fun AgentMark(agent: String, size: Dp, tint: Color) {
+    val maker = AgentProgram.chatting(agent)
+    if (maker != null) return MakerMark(maker, size, tint)
+    // As the marks beside it, it keeps its size at any size of text.
+    val letter = (size.value * 0.8f / LocalDensity.current.fontScale).sp
+    Box(Modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+        Text(AgentProgram.called(agent).take(1), color = tint, maxLines = 1, fontSize = letter, lineHeight = letter, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 /** The colour a project has in the list of its computer. */
 internal fun Computer.hueOf(root: String): Int = hues(projects.listing.workspaces)[root] ?: 0
