@@ -531,6 +531,16 @@ impl Driver for Asleep {
         self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.asks(key, what, request))
     }
 
+    /// One that sleeps has no MCP servers, and is given them as the list is
+    /// when it wakes.
+    fn given(&self) -> crate::chat::holds::servers::Given {
+        self.inner().map(|inner| inner.given()).unwrap_or_default()
+    }
+
+    fn outdated(&mut self) -> bool {
+        self.inner_mut().is_some_and(|inner| inner.outdated())
+    }
+
     /// Whether another conversation can be shown there: also of one that
     /// sleeps, which says why not.
     fn opens(&self) -> bool {
@@ -663,6 +673,12 @@ mod tests {
         }
         fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
             Ok(())
+        }
+        fn given(&self) -> crate::chat::holds::servers::Given {
+            crate::chat::holds::servers::Given { pid: Some(41), ..Default::default() }
+        }
+        fn outdated(&mut self) -> bool {
+            true
         }
     }
 
@@ -817,7 +833,10 @@ mod tests {
     #[test]
     fn a_message_to_one_that_fell_asleep_wakes_it_and_goes_once_it_stands_at_its_prompt() {
         let mut chat = Chat::awake(vec![Event::Set(item("a", "Done.")), Event::State(state())]);
+        // Which MCP servers its program has is looked for there.
+        assert_eq!((chat.driver.given().pid, chat.driver.outdated()), (Some(41), true));
         chat.sleeps();
+        assert_eq!((chat.driver.given().pid, chat.driver.outdated()), (None, false));
         assert_eq!(chat.note(), note("asleep", "Asleep. Your next message wakes it.", &["Wake"]));
         // The page is as it was, and what only the agent does is off.
         assert_eq!(chat.part("a", "text").as_deref(), Some("Done."));
