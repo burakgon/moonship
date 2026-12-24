@@ -225,8 +225,6 @@ struct Register {
     /// The one with the keys: none while another program has them.
     keys: Option<View>,
     reach: Reach,
-    /// Whether a person is offered them.
-    offered: bool,
     /// Those that were open when Moonship was closed and are not yet again,
     /// and whether one could not open: then it waits for the next start.
     returning: Vec<(Stands, bool)>,
@@ -549,17 +547,6 @@ pub fn held(asks: View, computer: &str) -> Open {
         }
         open
     })
-}
-
-/// Has a person be offered windows of their own, in the menus and in Search.
-pub fn offer() {
-    REGISTER.with_borrow_mut(|register| register.offered = true);
-    wake_all();
-}
-
-/// Whether they are. No setting and no key turns it on.
-pub fn offered() -> bool {
-    REGISTER.with_borrow(|register| register.offered)
 }
 
 /// Whether there is another window than the main one.

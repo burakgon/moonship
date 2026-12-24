@@ -364,6 +364,45 @@ window and phone shows the same. Only a person changes them; a program in a
 terminal, an agent too, can read them. [Why it works this
 way](adr/0057-the-lists-order-and-its-groups-are-kept-by-the-computer-that-has-the-projects.md).
 
+## Open it in a window of its own
+
+Two screens show two projects, or a workspace beside the rest. **Open in New
+Window** is in the menu of a workspace and of a project’s heading, in the File
+menu (on Linux under **Workspace** in the main menu) and in **⌘P**. A window for
+a project has all its workspaces, also those you start later, with a list of
+them; one for a workspace has that alone, as large as it was. The command has no
+key until you give it one in **Keyboard Shortcuts…**.
+
+All that is open there comes along as it is: tabs and splits, a file with changes
+you have not saved, the words in the field of a chat, a page of the browser.
+Nothing starts anew and nothing stops, and an agent that sleeps sleeps on. A
+workspace is in one window at a time:
+
+- Its row stays where it was in the list and says **In its own window**. A press
+  on it brings that window forward, and so does whatever leads there: **⌘J**,
+  **⌘P**, the bell, a notification.
+- What an agent opens there shows in that window. No window comes forward by
+  itself.
+- **Open in Main Window** takes it back. So does closing its window, with its
+  button or with **Close Window** (**⇧⌘W** on a Mac): that asks nothing and ends
+  nothing.
+- A workspace you delete, or a project you remove, takes its window along. One
+  that is done, snoozed or archived keeps it.
+
+The first window is the **main window**. It has the whole list, Settings, your
+computers and the bar at the bottom, and it rings and notifies for all of them.
+Close it while others are open, and **Main Window** in the Window menu (on Linux
+under **Go**), or on a Mac the icon in the Dock, brings it back as it was.
+Closing the last window quits Moonship. Quitting closes them all and asks once,
+for all of them together. At the next start, and after an update, each is there
+again with what it had in front: on a Mac where it stood, on Linux where the
+desktop puts it.
+
+A project of [another computer](bridges.md) can have a window of its own too, and
+so you see two computers at once. If that computer goes away, the window stays
+with what it showed, says so, and goes on once it is back. [Why it works this
+way](adr/0064-a-workspace-is-in-one-window-and-one-of-the-windows-is-the-main-one.md).
+
 ## Resume a conversation
 
 **Resume a Conversation…** in the **+** beside the tabs, in the File menu

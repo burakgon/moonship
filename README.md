@@ -99,7 +99,9 @@ Every agent has a row in the list, under its project and the computer it is on: 
 
 Agents tell Moonship what they do themselves. One question is read from the screen: whether you trust a new folder, which an agent asks before it can tell anything.
 
-Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the head of the list keeps every notification of the computer, the same in every window. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
+Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the head of the list keeps every notification of the computer, the same wherever you look from. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
+
+For a second screen, **Open in New Window** in the menu of a project or a workspace gives it a window of its own. Its tabs, its files with what you haven’t saved and its pages go along as they are. Its row stays in the list and leads there, and closing that window brings everything back. [More about windows of their own](docs/projects.md#open-it-in-a-window-of-its-own).
 
 ## Review it and ship it
 

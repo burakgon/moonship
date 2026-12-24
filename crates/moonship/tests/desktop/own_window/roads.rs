@@ -165,7 +165,6 @@ fn search_finds_what_every_computer_has_in_every_window() {
     let mut app = main_window(host, &beside);
     until(|| app.row("studio.Lantern").is_some());
     // One of its own is offered for those, too.
-    app.ask("windows on");
     let menu = app.menu_of("workspace studio.Lantern");
     assert!(menu.contains(&"Open in New Window".to_owned()), "{menu:?}");
     send_key(&mut app, ESCAPE, 0);

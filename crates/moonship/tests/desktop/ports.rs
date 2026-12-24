@@ -229,7 +229,6 @@ fn a_port_a_terminal_in_another_window_has_is_shown_there() {
     until(|| std::net::TcpStream::connect(("127.0.0.1", made[0].port)).is_ok());
     let beside = shell_in(&host, Path::new(&told(&host, "Status").0));
     let mut app = window(&host, "1400 900");
-    app.ask("windows on");
     let own = open(&mut app, &named(&host, "Status"));
     show(&host, &mut app, own, &beside);
     to(&host, &mut app, &made[0]);

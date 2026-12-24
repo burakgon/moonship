@@ -61,7 +61,6 @@ fn pictures_of_windows_of_their_own() {
     terminal_in(&pair.there, "Lantern", "Far shell");
     let nova = terminal_in(host, "Nova", "Notes");
     let mut app = main_window(host, &nova);
-    app.ask("windows on");
     app.ask("command 344");
     until(|| app.scene().contains("\ntemp local.Nova "));
     let list = host.ok(&["projects", "list"]);

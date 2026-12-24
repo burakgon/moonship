@@ -57,6 +57,9 @@ Each computer has a heading in the list. A green dot means it is connected.
   Moonship never dials an address by itself just because you opened the list.
 - Choose the heading to fold its workspaces away. An agent that waits there
   still counts, and **⌘J** still finds it.
+- **Open in New Window** in the menu of a project or a workspace gives it [a
+  window of its own](projects.md#open-it-in-a-window-of-its-own), to see it beside
+  the work on another computer.
 - Right-click the heading to open a folder, disconnect, or change the address
   in **Computer Settings…**. Disconnecting closes nothing: the programs go on
   over there.
@@ -184,10 +187,10 @@ files here, until the date it shows; **Revoke** takes that back at once.
 ## One terminal, two windows
 
 A terminal has one size, that of the window you work in. Click, type or scroll
-in another window or on your phone, and it takes that one’s size. The others
-show the whole screen, scaled to fit. Moving the pointer over a window changes
-nothing. When the window that gave the size goes away, the last one used takes
-over.
+in another computer’s window or on your phone, and it takes that one’s size.
+The others show the whole screen, scaled to fit. Moving the pointer over a
+window changes nothing. When the window that gave the size goes away, the last
+one used takes over.
 
 ## From the command line
 

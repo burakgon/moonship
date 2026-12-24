@@ -62,8 +62,16 @@ _Avoid_: canvas, viewport, stage
 Changes or Files of the workspace in front, beside the Main area.
 _Avoid_: inspector, drawer
 
+**Main window**:
+The window with the whole list, Settings, the computers and the bar at the bottom. There is one. What is done once in the program is its to do, such as calling the user, also while it is closed and others are open (ADR-0064).
+_Avoid_: first window, parent window
+
+**Window of its own**:
+A window for one **Project**, with a list of all its workspaces, or for one workspace, as large as it was. What is in it is in no other window, and its row in the main window's list leads to it. Closing it asks nothing and ends nothing: the **Main window** has all of it again.
+_Avoid_: second window, detached window, pop-out
+
 **Bar at the bottom**:
-One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers, the bell of **Notifications** and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; those buttons then stand at the Sidebar's foot.
+One quiet line along the **Main window**'s bottom edge, on the window's own ground, about the whole computer in front: Computers, the bell of **Notifications** and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; those buttons then stand at the Sidebar's foot.
 _Avoid_: status bar, footer
 
 **Kept awake**:
@@ -505,7 +513,7 @@ The moment in which one command of Moonship's goes into an Agent's prompt alone:
 _Avoid_: lock (for the whole), pause
 
 **App**:
-The desktop window. It is one client of the Core: closing, updating or restarting it leaves every Terminal untouched.
+Moonship on the desktop, with all its windows. Each window is one client of the Core: closing, updating or restarting them leaves every Terminal untouched.
 _Avoid_: GUI, frontend
 
 **Person** and **Program**:

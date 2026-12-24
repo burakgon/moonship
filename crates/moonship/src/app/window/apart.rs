@@ -38,7 +38,7 @@ impl Viewer {
     fn ways(&self, computer: &str, holds: &Holds) -> Ways {
         let here = computer == self.connection.name();
         let bar = if here { self.bar.as_ref().filter(|_| !self.connection.stale()) } else { self.fleet.ready_bars().find(|(name, _)| *name == computer).map(|(_, bar)| bar) };
-        let Some(bar) = bar.filter(|_| windows::offered()) else { return Ways::default() };
+        let Some(bar) = bar else { return Ways::default() };
         let there = match holds {
             Holds::Everything => return Ways::default(),
             Holds::Workspace(id) => bar.window_of(id),
@@ -131,7 +131,7 @@ impl Viewer {
     /// menu bar nor Search has them.
     pub(super) fn windows_unfit(&self) -> Vec<Command> {
         let ways = self.in_front_apart().map(|holds| self.ways(self.connection.name(), &holds)).unwrap_or_default();
-        let several = windows::offered() && windows::several();
+        let several = windows::several();
         let fit = |command: &Command| match command {
             Command::OpenInNewWindow => ways.own,
             Command::OpenInMainWindow => ways.main,

@@ -74,7 +74,6 @@ fn a_workspace_opened_in_a_new_window_leaves_the_main_one_and_its_row_says_so() 
     let (mut app, asks) = orbit_and_atlas(&host);
     host.ok(&["focus", &asks]);
     see(&mut app, &format!("\npane {asks} "));
-    app.ask("windows on");
     let (before, count) = (places(&mut app), |app: &mut App| numbers(app).len());
     // Where the menu says where it opens, over the files.
     let menu = app.menu_of("workspace local.Search");
@@ -130,7 +129,6 @@ fn a_question_shows_in_the_row_of_a_workspace_in_its_own_window() {
 fn a_project_opened_in_a_new_window_has_its_own_list_there_and_its_heading_says_so() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let before = places(&mut app);
     let menu = app.menu_of("workspace local.Orbit");
     let at = menu.iter().position(|item| item == OPEN).unwrap_or_else(|| panic!("{menu:?}"));
@@ -162,7 +160,6 @@ fn a_project_opened_in_a_new_window_has_its_own_list_there_and_its_heading_says_
 fn the_menus_say_what_the_window_with_the_keys_can_do() {
     let host = Client::new();
     let (mut app, asks) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let has = |app: &mut App, window: u32, rows: &[&str]| {
         keys_to(app, Some(window));
         within(app, window, |app| until(|| offered(app) == rows));
@@ -199,14 +196,6 @@ fn the_menus_say_what_the_window_with_the_keys_can_do() {
 fn nothing_more_is_in_the_menus_while_there_is_one_window() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    // None of the four before they are offered at all.
-    until(|| offered(&mut app).is_empty());
-    let menu = app.menu_of("workspace local.Search");
-    for hidden in [OPEN, BACK, CLOSE, MAIN] {
-        assert!(!menu.iter().any(|item| item == hidden), "{hidden} in {menu:?}");
-    }
-    send_key(&mut app, ESCAPE, 0);
-    app.ask("windows on");
     until(|| offered(&mut app) == [OPEN]);
     // What the other three would do cannot be asked for by their keys
     // either, nor by a menu that was open before.
@@ -227,7 +216,6 @@ fn nothing_more_is_in_the_menus_while_there_is_one_window() {
 fn where_nothing_is_open_a_window_of_its_own_offers_a_tab_and_its_end() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let (draw, _) = workspace(&host, "Draw");
     let shuts = |app: &mut App| {
         host.ok(&["close", &app.row("local.Draw").unwrap().terminal]);
@@ -272,7 +260,6 @@ fn where_nothing_is_open_a_window_of_its_own_offers_a_tab_and_its_end() {
 fn where_nothing_is_open_a_projects_window_is_on_its_page_and_a_tab_goes_to_its_folder() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let notes = app.row("local.Atlas").unwrap().terminal;
     let own = open(&mut app, &project(&host, "Atlas"));
     host.ok(&["close", &notes]);

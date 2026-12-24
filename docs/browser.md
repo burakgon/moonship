@@ -57,7 +57,9 @@ Drag a page by the line over it back into the strip to give it a tab again.
 One page stands beside a Terminal at a time: another one that goes there
 takes its place, and the earlier page becomes the tab right after.
 
-A page belongs to the workspace you opened it in. It stays until you close
+A page belongs to the workspace you opened it in, and goes with it into [a
+window of its own](projects.md#open-it-in-a-window-of-its-own) and back as it is:
+what you typed in it stays, and nothing loads again. It stays until you close
 it, even when the Terminal that opened it closes. When a workspace has only
 pages left, they are its tabs; closing the last one leaves the workspace as
 closing its last Terminal does. Pages end when Moonship quits and are not

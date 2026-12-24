@@ -20,7 +20,6 @@ fn starts(host: &Client) -> App {
     let mut app = App::notified(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, "\nprojects-ready");
-    app.ask("windows on");
     app
 }
 
@@ -104,7 +103,6 @@ fn a_window_of_its_own_comes_forward_with_what_was_in_front_and_any_window_opens
     let host = Client::new();
     let (mut app, asks) = orbit_and_atlas(&host);
     let beside = app.row("local.Atlas").unwrap().terminal;
-    app.ask("windows on");
     keys_to(&mut app, Some(1));
     app.click("workspace local.Orbit");
     until(|| app.scene().contains("\nnew-lead page "));
@@ -144,7 +142,6 @@ fn where_no_window_can_open_all_is_where_it_was_and_the_corner_says_why() {
     let host = Client::new();
     let there = terminal_in(&host, "Orbit", "Shell");
     let mut app = main_window(&host, &there);
-    app.ask("windows on");
     keys_to(&mut app, Some(1));
     let holds = host.0.join("holds");
     std::fs::write(&holds, "").unwrap();
@@ -179,7 +176,6 @@ fn what_is_typed_while_a_window_opens_is_written_in_it() {
     let mut app = main_window(&host, &beside);
     app.back_to("local.Orbit");
     see(&mut app, &format!("\npane {there} "));
-    app.ask("windows on");
     keys_to(&mut app, Some(1));
     let holds = host.0.join("holds");
     std::fs::write(&holds, "").unwrap();
@@ -208,7 +204,6 @@ fn the_main_window_closed_comes_back_and_the_last_one_closed_quits() {
     let beside = agent(&host, "Atlas", ASKS);
     let mut app = main_window(&host, &beside);
     app.ask("notify-auth granted");
-    app.ask("windows on");
     let own = open(&mut app, &project(&host, "Orbit"));
     keys_to(&mut app, Some(1));
     let away = |app: &mut App| windows(app)[0].starts_with("window 1 local everything away ");
@@ -248,7 +243,6 @@ fn the_main_window_closed_comes_back_and_the_last_one_closed_quits() {
 fn the_key_that_closes_a_tab_never_quits() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let notes = app.row("local.Atlas").unwrap().terminal;
     let own = open(&mut app, &project(&host, "Atlas"));
     keys_to(&mut app, Some(1));
@@ -277,7 +271,6 @@ fn quitting_asks_once_for_all_windows() {
         std::fs::write(host.0.join(folder).join("notes.txt"), "Original\n").unwrap();
     }
     let mut app = main_window(&host, &nova);
-    app.ask("windows on");
     let [orbit, nova] = ["Orbit", "Nova"].map(|folder| {
         let own = open(&mut app, &project(&host, folder));
         within(&mut app, own, |app| write_in_a_file(app, &format!("New-in-{folder}")));
@@ -342,7 +335,6 @@ fn a_quit_asked_for_in_an_own_window_names_a_server_half_written_in_the_main_one
     const LOST: &str = "An MCP server you did not add is lost.";
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let own = open(&mut app, &format!("workspace {}", workspace(&host, "Search").0));
     keys_to(&mut app, Some(1));
     app.ask("settings mcp-servers");
@@ -383,7 +375,6 @@ fn a_quit_asked_for_outside_the_windows_is_asked_about_in_the_one_in_sight() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
     std::fs::write(host.0.join("Orbit/notes.txt"), "Original\n").unwrap();
-    app.ask("windows on");
     let own = open(&mut app, &project(&host, "Orbit"));
     within(&mut app, own, |app| write_in_a_file(app, "New"));
     for away in [false, true] {
@@ -417,7 +408,6 @@ fn a_quit_asked_for_outside_the_windows_is_asked_about_in_the_one_in_sight() {
 fn own_windows_come_back_after_a_quit_and_an_update() {
     let host = Client::new();
     let (mut app, asks) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let (search, _) = workspace(&host, "Search");
     let shell = app.row("local.Search").unwrap().terminal;
     let orbit = open(&mut app, &project(&host, "Orbit"));
@@ -461,6 +451,45 @@ fn own_windows_come_back_after_a_quit_and_an_update() {
     until(|| kept(&host).is_empty());
 }
 
+/// An agent asleep sleeps on as its project goes to a window of its own, as
+/// that is there again at the next start and as it closes. A key wakes it in
+/// the window it is in.
+#[test]
+fn an_agent_sleeps_on_as_its_project_goes_from_window_to_window() {
+    use super::super::sleeping::{RETURN, agent, bar_says, computer, put};
+    const ASLEEP: &str = "asleep | Asleep | Press Return to wake it";
+    let host = computer();
+    let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    keys_to(&mut app, Some(1));
+    put(&mut app, &host, &login);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    within(&mut app, own, |app| bar_says(app, &login, ASLEEP));
+    until(|| agent_row(&mut app, &format!("local.{login}")).is_some_and(|row| row.starts_with("asleep ")));
+    ends(app, 1, QUIT);
+    let mut app = starts(&host);
+    assert!(stand(&mut app, 2)[1].ends_with(&format!(" shows {login}")), "{:?}", windows(&mut app));
+    let own = numbers(&mut app)[1];
+    within(&mut app, own, |app| {
+        bar_says(app, &login, ASLEEP);
+        app.ask(CLOSE);
+    });
+    until(|| numbers(&mut app).len() == 1);
+    app.click(&format!("agent local.{login}"));
+    bar_says(&mut app, &login, ASLEEP);
+    let woken = || std::fs::read_to_string(host.0.join("started")).unwrap().matches("codex resume ").count();
+    assert_eq!(woken(), 0);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| {
+        bar_says(app, &login, ASLEEP);
+        send_key(app, RETURN, 0);
+        until(|| !app.scene().contains(&format!("\nsleeping-bar {login} ")));
+    });
+    until(|| woken() == 1);
+}
+
 /// A second App beside the first leaves the windows to that: it opens none
 /// of them once more, and what is open in it changes nothing for the next
 /// start.
@@ -468,7 +497,6 @@ fn own_windows_come_back_after_a_quit_and_an_update() {
 fn a_second_app_opens_none_of_the_windows_that_the_first_has() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     open(&mut app, &project(&host, "Orbit"));
     until(|| kept(&host).lines().count() == 2);
     let before = kept(&host);
@@ -489,7 +517,6 @@ fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
     let notes = app.row("local.Atlas").unwrap().terminal;
-    app.ask("windows on");
     let deletes = |name: &str| {
         let (id, _) = workspace(&host, name);
         let plan = host.ok(&["projects", "delete", &id]);
@@ -535,7 +562,6 @@ fn a_window_whose_workspace_is_gone_closes_and_the_main_one_says_so() {
 fn a_window_stays_as_what_it_is_for_leaves_the_list() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let mut open_now = vec![1];
     for (name, item) in [("Search", "Archive"), ("Draw", "Mark as Done")] {
         let (id, _) = workspace(&host, name);
@@ -560,7 +586,6 @@ fn a_window_stays_as_what_it_is_for_leaves_the_list() {
 fn what_a_window_has_opens_in_the_main_one_again() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let (search, folder) = workspace(&host, "Search");
     std::fs::write(std::path::Path::new(&folder).join("notes.txt"), "Original\n").unwrap();
     let own = open(&mut app, &format!("workspace {search}"));
@@ -665,7 +690,6 @@ fn what_was_written_in_a_window_that_closes_while_its_computer_is_away_is_not_lo
 fn windows_that_closed_leave_nothing_running() {
     let host = Client::new();
     let (mut app, _) = orbit_and_atlas(&host);
-    app.ask("windows on");
     let (search, _) = workspace(&host, "Search");
     let round = |app: &mut App| {
         let own = open(app, &format!("workspace {search}"));

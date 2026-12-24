@@ -582,7 +582,6 @@ fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
         project(&host);
         second_look(&host);
         let mut app = window(&host, "quiet");
-        app.ask("windows on");
         let holds = if agent_apart { named(&host, "Second look") } else { format!("workspace {}", listed(&host, "Orbit", "id")) };
         let own = open(&mut app, &holds);
         let (written, agent) = if agent_apart { (1, own) } else { (own, 1) };

@@ -84,9 +84,10 @@ system's title bar is gone, and the main menu (**F10**, also in full screen),
 **Minimize**, **Maximize or restore** and **Close the window** stand in it,
 in the order the desktop gives them. A drag on its empty room moves the
 window, a double press maximizes or restores it, and a right press opens the
-system's window menu. **Settings** and the computer in front stand at the
-foot of the list. The [workspace guide](projects.md) covers starting,
-reviewing and shipping work.
+system's window menu. A project or a workspace can have [a window of its
+own](projects.md#open-it-in-a-window-of-its-own); where it opens, the desktop
+decides. **Settings** and the computer in front stand at the foot of the list.
+The [workspace guide](projects.md) covers starting, reviewing and shipping work.
 
 On Wayland, moving a window between displays updates the terminal grid
 and text at the scale reported by the compositor. Fractional scales such

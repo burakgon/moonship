@@ -162,7 +162,7 @@ The card names the computer in its head, with a menu of your other computers, an
 
 Two notifications come of it: “Personal can work again” when a limit renews, and a banked reset about to end, “Use it or it is gone.” **Settings › Notifications** has them under **Plans**: for which limits, how long before a reset ends, and for each **In App**, **Banner**, **Sound** and **Dock** (**Count** on Linux). The first renewal after an update comes with a banner and a sound.
 
-The bar asks only while the window is in front, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away: **Settings** and the computer in front stand at the foot of the list either way.
+The bar stands in the [main window](projects.md#open-it-in-a-window-of-its-own) alone. It asks only while you are in Moonship and have it in sight, and nothing that the picker and the Agents page do not ask as well. **Bar at the bottom** in Settings, or `bar = off`, takes it away: **Settings** and the computer in front stand at the foot of the list either way.
 
 ### Put to Sleep
 
