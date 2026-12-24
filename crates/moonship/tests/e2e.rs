@@ -77,12 +77,16 @@ impl Moonship {
     fn with_agents() -> Self {
         let mut ms = Self::new();
         ms.agents = true;
+        ms.stand_ins();
+        ms
+    }
+
+    fn stand_ins(&self) {
         for (path, script) in STAND_INS {
-            let path = ms.dir.join(path);
+            let path = self.dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             write_program(&path, script.as_bytes());
         }
-        ms
     }
 
     /// The stand-in keeps the computer awake for the Core started from now
@@ -4647,6 +4651,13 @@ impl Moonship {
     /// Keeper, the Core and every program in a Terminal. Then empties what
     /// a boot empties.
     fn reboot(&self) {
+        self.end_programs();
+        std::fs::remove_dir_all(self.dir.join("run")).unwrap();
+    }
+
+    /// Ends the Keeper and all it started, as the system does with every
+    /// program where the computer goes down.
+    fn end_programs(&self) {
         let keeper = std::fs::read_to_string(self.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
         let children = Command::new("pgrep").args(["-P", &keeper]).output().unwrap();
         let children = String::from_utf8(children.stdout).unwrap();
@@ -4658,7 +4669,6 @@ impl Moonship {
             assert!(Instant::now() < deadline, "still running after a reboot: {all:?}");
             std::thread::sleep(Duration::from_millis(10));
         }
-        std::fs::remove_dir_all(self.dir.join("run")).unwrap();
     }
 
     fn crash_core(&self) {

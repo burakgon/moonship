@@ -1,0 +1,607 @@
+//! What a person started survives: the tests behind `docs/survives.md` that
+//! stand in no other file. `tools/survives.sh` runs them with the others, and
+//! `tools/test-restart.py` those that need a computer of their own.
+use super::claude::{log, send, STAND_IN};
+use super::*;
+
+/// Said to the chat while Claude Code works, for when it is done.
+const WAITS: &str = "then run the tests";
+/// Typed in the chat's field, and not sent.
+const FIELD: &str = "half a thought";
+
+/// Asks until there is an answer, as long as a busy computer may take, and
+/// says how long it waited for what where none came.
+#[track_caller]
+fn wait<T>(what: &str, mut ask: impl FnMut() -> Result<T, String>) -> T {
+    let began = Instant::now();
+    loop {
+        match ask() {
+            Ok(found) => return found,
+            Err(seen) => assert!(began.elapsed() < Duration::from_secs(120), "waited {:.1?} for {what}: {seen}", began.elapsed()),
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wanted(there: bool, seen: impl FnOnce() -> String) -> Result<(), String> {
+    if there { Ok(()) } else { Err(seen()) }
+}
+
+/// Waits until the window shows what is `wanted`, and gives what it shows.
+#[track_caller]
+fn shows(app: &mut AppWindow, what: &str, wanted: impl Fn(&str) -> bool) -> String {
+    wait(what, || {
+        let scene = app.ask("describe").replace("\\n", "\n");
+        if wanted(&scene) { Ok(scene) } else { Err(scene) }
+    })
+}
+
+/// What the field of the chat in front holds.
+fn field_of(scene: &str) -> Option<&str> {
+    scene.lines().find(|line| line.starts_with("talk-composer "))?.splitn(7, ' ').nth(6)
+}
+
+fn waits_there(scene: &str) -> bool {
+    scene.lines().any(|line| line.starts_with("talk-waiting ") && line.ends_with(WAITS))
+}
+
+/// A Moonship whose Claude Code is the stand-in that talks as a chat, and
+/// whose person was asked about the hook and the mod before.
+fn person() -> Moonship {
+    asked(agents())
+}
+
+fn asked(ms: Moonship) -> Moonship {
+    std::fs::create_dir_all(ms.dir.join("bin")).unwrap();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("state")).unwrap();
+    for card in ["claude-hook", "claude-mod-asked"] {
+        std::fs::write(ms.dir.join("state").join(card), "declined\n").unwrap();
+    }
+    ms
+}
+
+fn pid_of(ms: &Moonship, process: &str) -> String {
+    std::fs::read_to_string(ms.dir.join(format!("run/{process}.pid"))).unwrap().trim().to_owned()
+}
+
+fn kill(pid: &str) {
+    assert!(Command::new("kill").args(["-9", pid]).status().unwrap().success());
+}
+
+/// One that keeps all it writes in `dir`, but for its own program.
+fn lives_in(dir: PathBuf) -> Moonship {
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_moonship"), dir.join("moonship")).unwrap();
+    let ms = Moonship { dir, agents: true, shell: None };
+    ms.stand_ins();
+    trust_in_records(&ms, &ms.dir.join("folder"));
+    asked(ms)
+}
+
+/// What a person has begun: a program in a Terminal of a folder, a chat in
+/// which Claude Code works, a message there that waits until it is done, and
+/// words in the chat's field that were not sent.
+struct Begun {
+    ms: Moonship,
+    app: Option<AppWindow>,
+    /// How often Claude Code was started for the chat as the window opened.
+    agents: usize,
+    /// The process of the program in the Terminal.
+    program: String,
+    chat: String,
+}
+
+impl Begun {
+    fn new() -> Begun {
+        Begun::at(person())
+    }
+
+    fn at(ms: Moonship) -> Begun {
+        std::fs::create_dir_all(ms.dir.join("folder/server")).unwrap();
+        let shell = ms.command(&["open", "sh", "-c", "echo $$ > ~/program; echo it listens; while read line; do echo heard $line; done"]).current_dir(ms.dir.join("folder/server")).output().unwrap();
+        assert!(shell.status.success(), "{shell:?}");
+        let program = wait("the program", || std::fs::read_to_string(ms.dir.join("home/program")).ok().filter(|pid| pid.ends_with('\n')).ok_or_else(String::new)).trim().to_owned();
+        let exe = ms.dir.join("moonship");
+        let chat = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+        let (mut client, _) = Client::hello(&ms, &chat, r#"{"hello":1,"app":"test","last":40}"#);
+        send(&mut client, "wait for me");
+        client.until(|l| l.contains(r#""text":"Working""#));
+        let waits = client.ask(&format!(r#"{{"do":"send","text":"{WAITS}","when":"after"}}"#));
+        assert!(waits.contains(r#""ok":true"#), "{waits}");
+        drop(client);
+        ms.ok(&["focus", &chat]);
+        let mut begun = Begun { ms, app: None, agents: 0, program, chat };
+        begun.opens();
+        let app = begun.app.as_mut().unwrap();
+        app.ask("focus in");
+        shows(app, "the message that waits", waits_there);
+        assert_eq!(app.ask(&format!("commit {FIELD}")), "ok");
+        begun.stands();
+        begun
+    }
+
+    fn opens(&mut self) {
+        self.agents = self.started();
+        let mut app = AppWindow::open_app(&self.ms);
+        app.ask("resize 1280 800");
+        self.app = Some(app);
+    }
+
+    /// Whether the words typed in the field and the message that waits are
+    /// there as they were, and nothing was sent.
+    #[track_caller]
+    fn stands(&mut self) {
+        shows(self.app.as_mut().unwrap(), "the words not sent and the message that waits", |scene| field_of(scene) == Some(FIELD) && waits_there(scene));
+        assert_eq!(self.went(), 0, "{}", log(&self.ms));
+    }
+
+    /// How often Claude Code was started for the chat: the window asks it
+    /// for its plan too.
+    fn started(&self) -> usize {
+        log(&self.ms).lines().filter(|line| line.starts_with("argv ") && line.contains(" --replay-user-messages ")).count()
+    }
+
+    /// How often the agent was given the message that waited.
+    fn went(&self) -> usize {
+        log(&self.ms).lines().filter(|line| *line == format!("turn {WAITS}")).count()
+    }
+
+    /// The program is the process it was, with what it said, and hears more.
+    #[track_caller]
+    fn program_goes_on(&self) {
+        assert!(still_running(&self.program));
+        self.ms.ok(&["write", "1", "me\r"]);
+        wait("the program's answer", || {
+            let screen = self.ms.ok(&["read", "1"]);
+            wanted(screen.contains("it listens") && screen.contains("heard me"), || screen)
+        });
+    }
+
+    /// Once the agent is done the message goes by itself, once, and the
+    /// words in the field stay.
+    #[track_caller]
+    fn goes_once_the_agent_is_free(&mut self) {
+        assert_eq!(log(&self.ms).lines().filter(|line| *line == "turn wait for me").count(), 1);
+        let (mut client, _) = Client::hello(&self.ms, &self.chat, r#"{"hello":1,"app":"test","last":40}"#);
+        send(&mut client, "that will do");
+        self.has_gone();
+    }
+
+    #[track_caller]
+    fn has_gone(&mut self) {
+        wait("the message to go", || wanted(self.went() > 0, || log(&self.ms)));
+        let answer = format!("You said: {WAITS}");
+        shows(self.app.as_mut().unwrap(), "its answer", |scene| scene.contains(&answer) && !waits_there(scene) && field_of(scene) == Some(FIELD));
+        assert_eq!(self.went(), 1, "{}", log(&self.ms));
+    }
+
+    /// The programs ended: the tabs are back, the one in its folder, and the
+    /// chat with all that was said. Its turn was cut, nothing began by
+    /// itself, and what waited goes at a press of Resume, once.
+    #[track_caller]
+    fn came_back_after_an_end(&mut self) {
+        self.stands();
+        assert!(!still_running(&self.program));
+        let layout = self.ms.ok(&["layout"]);
+        let tabs: Vec<&str> = layout.lines().filter_map(|line| line.strip_prefix("tab ")).collect();
+        assert_eq!(tabs.len(), 2, "{layout}");
+        let there = self.ms.dir.join("folder/server").canonicalize().unwrap();
+        self.ms.ok(&["write", tabs[0], "pwd\r"]);
+        wait("a shell in the folder", || {
+            let screen: String = self.ms.ok(&["read", tabs[0]]).lines().collect();
+            wanted(screen.contains(there.to_str().unwrap()), || screen)
+        });
+        self.chat = tabs[1].to_owned();
+        let (mut client, first) = Client::hello(&self.ms, &self.chat, r#"{"hello":1,"app":"test","last":40}"#);
+        let first = first.join("\n");
+        assert!(first.contains("wait for me") && first.contains(r#""end":"unknown""#) && first.contains(r#""held":"Moonship was restarted.""#), "{first}");
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!((self.went(), self.started()), (0, self.agents), "something began by itself: {}", log(&self.ms));
+        let went = client.ask(r#"{"do":"go"}"#);
+        assert!(went.contains(r#""ok":true"#), "{went}");
+        self.has_gone();
+    }
+}
+
+#[test]
+fn a_quit_leaves_the_programs_the_words_not_sent_and_the_message_that_waits() {
+    let mut begun = Begun::new();
+    let mut app = begun.app.take().unwrap();
+    app.ask("quit");
+    app.child.wait().unwrap();
+    begun.program_goes_on();
+    begun.opens();
+    begun.stands();
+    begun.goes_once_the_agent_is_free();
+}
+
+#[test]
+fn a_kill_of_the_window_leaves_the_programs_the_words_not_sent_and_the_message_that_waits() {
+    let mut begun = Begun::new();
+    let mut app = begun.app.take().unwrap();
+    kill(&app.child.id().to_string());
+    app.child.wait().unwrap();
+    begun.program_goes_on();
+    begun.opens();
+    begun.stands();
+    begun.goes_once_the_agent_is_free();
+}
+
+#[test]
+fn an_update_leaves_the_programs_the_words_not_sent_and_the_message_that_waits() {
+    let mut begun = Begun::new();
+    begun.ms.install_update();
+    begun.ms.ok(&["handoff"]);
+    begun.program_goes_on();
+    // The window opens itself anew.
+    drop(begun.app.take());
+    begun.opens();
+    begun.stands();
+    begun.goes_once_the_agent_is_free();
+}
+
+#[test]
+fn a_kill_of_the_engine_leaves_the_programs_the_words_not_sent_and_the_message_that_waits() {
+    let mut begun = Begun::new();
+    begun.ms.crash_core();
+    begun.stands();
+    begun.program_goes_on();
+    drop(begun.app.take());
+    begun.opens();
+    begun.stands();
+    begun.goes_once_the_agent_is_free();
+}
+
+#[test]
+fn a_kill_of_the_keeper_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_that_waits() {
+    let mut begun = Begun::new();
+    kill(&pid_of(&begun.ms, "keeper"));
+    shows(begun.app.as_mut().unwrap(), "the card that says what happened", |scene| scene.contains("\nended card "));
+    begun.app.as_mut().unwrap().ask("click-on ended ok");
+    begun.came_back_after_an_end();
+}
+
+#[test]
+fn a_restart_brings_back_the_tabs_the_chat_the_words_not_sent_and_the_message_that_waits() {
+    let mut begun = Begun::new();
+    drop(begun.app.take());
+    begun.ms.reboot();
+    begun.opens();
+    begun.came_back_after_an_end();
+}
+
+/// Codex, Pi and OpenCode as far as a restart goes: each tells by itself how
+/// its conversation goes on (OSC 7577), in its own words, and goes on with
+/// the one it is given.
+const TELLS: &str = r#"#!/bin/sh
+name=${0##*/}
+case $name in
+    codex) set -- "$name" "$1" "${2:-0195f3a2-c4d6-7e8f-9a0b-1c2d3e4f5a6b}" resume "$(b64 --no-daemon)" ;;
+    pi) set -- "$name" "$1" "${2:-0195f3a2-c4d6-7e8f-9a0b-6b5a4f3e2d1c}" --session ;;
+    opencode) set -- "$name" "$1" "${2:-ses_0195f3a2c4d6XyZ0aBcDeFgHiJ}" --session ;;
+esac
+[ "$2" = "$4" ] && echo "goes on with $3" || echo "begins $3"
+echo "$name $2 $3 in ${PWD##*/}" >> "$HOME/told"
+osc7577 $$ "$(date +%s)" "argv=$(b64 "$name"),$(b64 "$4"),$(b64 "$3")${5:+,$5}"
+echo told
+read line
+"#;
+
+#[test]
+fn a_codex_a_pi_and_an_opencode_go_on_with_their_conversations_after_each_restart_by_their_own_word() {
+    let ms = Moonship::with_agents();
+    let agents = [("codex", "resume", "0195f3a2-c4d6-7e8f-9a0b-1c2d3e4f5a6b"), ("pi", "--session", "0195f3a2-c4d6-7e8f-9a0b-6b5a4f3e2d1c"), ("opencode", "--session", SESSION)];
+    let told = |ms: &Moonship| {
+        let mut told: Vec<String> = std::fs::read_to_string(ms.dir.join("home/told")).unwrap_or_default().lines().map(str::to_owned).collect();
+        told.sort();
+        told
+    };
+    let mut all = Vec::new();
+    for (name, _, id) in agents {
+        write_program(&ms.dir.join("bin").join(name), TELLS.as_bytes());
+        let folder = ms.dir.join(format!("home/of-{name}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        // Typed at a prompt, as a person starts it.
+        let shell = ms.command(&["open", "sh", "-i"]).current_dir(&folder).output().unwrap();
+        let shell = String::from_utf8(shell.stdout).unwrap().trim().to_owned();
+        ms.ok(&["write", &shell, &format!("{name}\r")]);
+        all.push(format!("{name}  {id} in of-{name}"));
+    }
+    let said = |ms: &Moonship, all: &mut Vec<String>| {
+        all.sort();
+        wait("each agent's word", || wanted(told(ms) == *all, || told(ms).join("\n")));
+        // What the Core heard is kept a moment later.
+        std::thread::sleep(Duration::from_millis(2500));
+    };
+    said(&ms, &mut all);
+    for _ in 0..2 {
+        ms.reboot();
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 3);
+        all.extend(agents.map(|(name, how, id)| format!("{name} {how} {id} in of-{name}")));
+        said(&ms, &mut all);
+    }
+}
+
+/// The layout kept for after a restart, and its copy that is sure to be on
+/// the disk.
+fn layouts(ms: &Moonship) -> [Option<Vec<u8>>; 2] {
+    ["restore", "restore.flushed"].map(|name| std::fs::read(ms.dir.join("state").join(name)).ok())
+}
+
+#[test]
+fn the_layout_is_flushed_a_moment_after_it_changed_and_only_then() {
+    use std::os::unix::fs::MetadataExt;
+    let ms = Moonship::new();
+    let flushed = |before: &Option<Vec<u8>>| {
+        wait("the layout on the disk", || {
+            let [kept, sure] = layouts(&ms);
+            if kept.is_some() && kept == sure && sure != *before { Ok(sure) } else { Err(format!("{kept:?} {sure:?}")) }
+        })
+    };
+    ms.open(&["cat"]);
+    let one = flushed(&None);
+    // Many changes at once are flushed together, the last of them too.
+    for _ in 0..5 {
+        ms.open(&["cat"]);
+    }
+    let six = flushed(&one);
+    let written = || std::fs::metadata(ms.dir.join("state/restore.flushed")).unwrap().ino();
+    std::thread::sleep(Duration::from_millis(1500));
+    let (quiet, before) = (written(), flushed(&None));
+    assert!(before.unwrap().len() > six.unwrap().len().min(one.unwrap().len()));
+    // What a program says changes no layout, and nothing is flushed for it.
+    ms.ok(&["write", "1", "words\r"]);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(written(), quiet);
+}
+
+/// On some file systems a power cut in the middle of a change leaves an empty
+/// file under its name.
+#[test]
+fn a_layout_that_a_power_cut_left_empty_comes_back_as_it_was_flushed_last() {
+    let ms = Moonship::new();
+    two_tabs(&ms);
+    ms.reboot();
+    let kept = ms.dir.join("state/restore");
+    // A file of its own: the flushed one has this name too.
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::write(&kept, "").unwrap();
+    shows(&mut AppWindow::open_app(&ms), "the tabs", has_two_tabs);
+}
+
+/// A small disk of the test's own, that can be filled.
+struct Disk(PathBuf);
+
+impl Disk {
+    /// A folder for one test alone: to remove one takes the disk away from
+    /// whoever has theirs there, in mounts of their own too.
+    fn place() -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        std::env::temp_dir().join(format!("ms-disk-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
+    }
+
+    /// Runs the test called `name` with one: in mounts of its own on Linux,
+    /// where every person may have those, as a disk image on a Mac.
+    fn with(name: &str, test: impl FnOnce(&Disk)) {
+        #[cfg(target_os = "linux")]
+        {
+            const AT: &str = "MOONSHIP_TEST_SMALL_DISK";
+            if let Some(at) = std::env::var_os(AT) {
+                return test(&Disk(at.into()));
+            }
+            // Mounting takes root, of the namespace alone. The test itself
+            // runs as the person: Moonship brings no agent back for root.
+            const MOUNTS: &str = r#"at=$1 user=$2 group=$3; shift 3
+mount -t tmpfs -o size=6m,mode=755 small "$at" && mkdir -p "$at/linux/run" && mount -t tmpfs -o size=6m,mode=700 memory "$at/linux/run" || exit 77
+exec unshare --user --map-user="$user" --map-group="$group" "$@""#;
+            let at = Disk::place();
+            std::fs::create_dir_all(&at).unwrap();
+            let id = |of: &str| String::from_utf8(Command::new("id").arg(of).output().unwrap().stdout).unwrap().trim().to_owned();
+            let run = |program: &std::ffi::OsStr, args: &[&str]| {
+                Command::new("unshare").args(["--user", "--map-root-user", "--mount", "sh", "-c", MOUNTS, "sh"]).arg(&at).args([id("-u"), id("-g")]).arg(program).args(args).env(AT, &at).output()
+            };
+            if !run("true".as_ref(), &[]).is_ok_and(|out| out.status.success()) {
+                let _ = std::fs::remove_dir(&at);
+                // tools/survives.sh says it under its table.
+                return eprintln!("NOT RUN: this computer gives a person no mounts of their own (unshare --user --mount)");
+            }
+            let out = run(std::env::current_exe().unwrap().as_os_str(), &["--exact", name, "--nocapture"]).unwrap();
+            let _ = std::fs::remove_dir(&at);
+            assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = name;
+            let at = Disk::place();
+            let image = at.with_extension("dmg");
+            let hdiutil = |args: &[&str], at: &[&std::path::Path]| assert!(Command::new("hdiutil").args(args).args(at).status().unwrap().success());
+            hdiutil(&["create", "-size", "6m", "-fs", "HFS+", "-volname", "small", "-quiet"], &[&image]);
+            hdiutil(&["attach", "-nobrowse", "-quiet", "-mountpoint"], &[&at, &image]);
+            let disk = Disk(at);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&disk)));
+            let _ = Command::new("hdiutil").args(["detach", "-quiet", "-force"]).arg(&disk.0).status();
+            let _ = (std::fs::remove_file(&image), std::fs::remove_dir(&disk.0));
+            result.unwrap();
+        }
+    }
+
+    /// Takes all the room there is, to the last byte.
+    fn fill(&self) {
+        let mut filler = std::fs::File::options().create(true).append(true).open(self.0.join("filler")).unwrap();
+        for size in [1 << 16, 1 << 12, 64, 1] {
+            while filler.write_all(&vec![b'x'; size]).is_ok() {}
+        }
+    }
+
+    fn make_room(&self) {
+        std::fs::remove_file(self.0.join("filler")).unwrap();
+    }
+
+    /// A Moonship in `folder` of this disk.
+    fn person(&self, folder: &str) -> Moonship {
+        lives_in(self.0.join(folder))
+    }
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "makes and mounts a disk image: tools/survives.sh runs it")]
+fn a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word() {
+    Disk::with("chat::survives::a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word", |disk| {
+        let ms = disk.person("ms");
+        let shell = ms.open(&["sh", "-c", "echo it listens; while read line; do echo heard $line; done"]);
+        let hears = |word: &str| {
+            ms.ok(&["write", &shell, &format!("{word}\r")]);
+            wait("the program's answer", || {
+                let screen = ms.ok(&["read", &shell]);
+                wanted(screen.contains(&format!("heard {word}")), || screen)
+            });
+        };
+        hears("one");
+        let chat = ms.open(&["chat:claude"]);
+        let (mut client, _) = Client::hello(&ms, &chat, r#"{"hello":1,"app":"test","last":40}"#);
+        send(&mut client, "before it was full");
+        client.until(|l| l.contains(r#""phase":"quiet""#));
+        ms.ok(&["focus", &chat]);
+        let mut app = AppWindow::open_app(&ms);
+        app.ask("resize 1280 800");
+        app.ask("focus in");
+        shows(&mut app, "the chat", |scene| scene.contains("You said: before it was full"));
+        app.ask("commit kept");
+        shows(&mut app, "the words in the field", |scene| field_of(scene) == Some("kept"));
+        std::thread::sleep(Duration::from_secs(3));
+        let [kept, sure] = layouts(&ms);
+        assert!(kept.is_some() && kept == sure);
+
+        disk.fill();
+        // What changes now cannot be kept: what was kept stays, whole.
+        let more = ms.open(&["sh", "-c", "echo opened; read line"]);
+        app.ask("commit  and more");
+        let scene = shows(&mut app, "what became of the words", |scene| scene.contains("could not be kept on this computer"));
+        assert_eq!(field_of(&scene), Some("kept and more"));
+        // A long one: a short one may still fit in the journal's last block.
+        let told = client.ask_lines(&format!(r#"{{"do":"send","text":"while it is full {}","when":"now"}}"#, "and full ".repeat(1200))).join("\n");
+        assert!(told.contains(r#""state":"failed","why":"Could not keep it on disk.""#), "{told}");
+        assert!(!log(&ms).contains("turn while it is full"));
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(layouts(&ms), [kept.clone(), sure]);
+        assert!(!ms.dir.join("state/restore.partial").exists());
+        // The programs go on, and so they do where the engine is killed, also
+        // again and again: the Keeper writes that down, where nothing can be.
+        hears("two");
+        for _ in 0..3 {
+            ms.crash_core();
+        }
+        hears("three");
+        let screen = ms.ok(&["read", &shell]);
+        assert!(["it listens", "heard one", "heard two"].iter().all(|line| screen.contains(line)), "{screen}");
+        assert!(ms.ok(&["layout"]).contains(&format!("tab {more}\n")), "{}", ms.ok(&["layout"]));
+
+        // With room again the layout is kept as it is now, by itself, and so
+        // is what is said from then on.
+        disk.make_room();
+        wait("the layout of now on the disk", || {
+            let [now, sure] = layouts(&ms);
+            wanted(now != kept && now == sure, || format!("{now:?} {sure:?}"))
+        });
+        shows(&mut app, "the words in the field", |scene| field_of(scene) == Some("kept and more"));
+        app.ask("commit !");
+        shows(&mut app, "the words in the field", |scene| field_of(scene) == Some("kept and more!"));
+        std::thread::sleep(Duration::from_secs(1));
+        drop((app, client));
+        ms.reboot();
+        assert_eq!(ms.ok(&["restore"]).lines().count(), 3);
+        let mut app = AppWindow::open_app(&ms);
+        app.ask("resize 1280 800");
+        shows(&mut app, "the chat with the words in its field", |scene| scene.contains("before it was full") && field_of(scene) == Some("kept and more!"));
+    });
+}
+
+/// Many a person restarts a computer whose disk is full. Linux keeps the
+/// files of a login in memory: the tabs come back though none can be kept.
+#[cfg(target_os = "linux")]
+#[test]
+fn after_a_restart_with_a_full_disk_the_tabs_come_back() {
+    Disk::with("chat::survives::after_a_restart_with_a_full_disk_the_tabs_come_back", |disk| {
+        let ms = disk.person("linux");
+        two_tabs(&ms);
+        ms.end_programs();
+        for entry in std::fs::read_dir(ms.dir.join("run")).unwrap().flatten() {
+            let _ = std::fs::remove_file(entry.path()).or_else(|_| std::fs::remove_dir_all(entry.path()));
+        }
+        disk.fill();
+        let kept = layouts(&ms);
+        let mut app = AppWindow::open_app(&ms);
+        shows(&mut app, "the tabs", has_two_tabs);
+        assert_eq!(layouts(&ms), kept);
+        disk.make_room();
+        // Kept anew, by the Keeper that has them now.
+        wait("the layout of now on the disk", || {
+            let [now, sure] = layouts(&ms);
+            wanted(now != kept[0] && now == sure, || format!("{now:?} {sure:?}"))
+        });
+    });
+}
+
+/// A Mac keeps them on the same disk: the window opens and says what it waits
+/// for, and the tabs come back once there is room.
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "makes and mounts a disk image: tools/survives.sh runs it")]
+fn after_a_restart_with_a_full_disk_that_has_the_files_of_the_login_too_the_window_says_so_and_goes_on_with_room() {
+    Disk::with("chat::survives::after_a_restart_with_a_full_disk_that_has_the_files_of_the_login_too_the_window_says_so_and_goes_on_with_room", |disk| {
+        let ms = disk.person("ms");
+        two_tabs(&ms);
+        ms.reboot();
+        disk.fill();
+        let mut app = AppWindow::open_app(&ms);
+        let scene = shows(&mut app, "why nothing is there", |scene| scene.contains("\nkeeper unverified The disk of this "));
+        assert!(!scene.contains("keep running"), "{scene}");
+        disk.make_room();
+        shows(&mut app, "the tabs", |scene| has_two_tabs(scene) && !scene.contains("\nkeeper unverified "));
+    });
+}
+
+/// Two tabs, on the disk for after a restart.
+fn two_tabs(ms: &Moonship) {
+    for _ in 0..2 {
+        ms.open(&["cat"]);
+    }
+    std::thread::sleep(Duration::from_secs(2));
+}
+
+fn has_two_tabs(scene: &str) -> bool {
+    scene.lines().filter(|line| line.starts_with("tab ")).count() == 2
+}
+
+/// The folder of the Moonship that is there before and after.
+const PLACE: &str = "MOONSHIP_TEST_RESTART";
+
+/// What stands before a restart that is none of the test's own: all that a
+/// person began, changed for the last time two seconds before the word. The
+/// computer goes down under it.
+#[test]
+#[ignore = "runs in the computer of its own that tools/test-restart.py starts"]
+fn before_the_computer_restarts() {
+    let ms = lives_in(std::env::var_os(PLACE).unwrap().into());
+    // The shell and the agents of a person are on the disk for long: only
+    // what is begun from here on is Moonship's to flush.
+    drop(ms.command(&[]));
+    assert!(Command::new("sync").status().unwrap().success());
+    let begun = std::mem::ManuallyDrop::new(Begun::at(ms));
+    begun.ms.ok(&["rename", "1", "Server"]);
+    std::thread::sleep(Duration::from_secs(2));
+    println!("READY");
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+#[test]
+#[ignore = "runs in the computer of its own that tools/test-restart.py starts"]
+fn after_the_computer_restarted() {
+    let ms = Moonship { dir: std::env::var_os(PLACE).unwrap().into(), agents: true, shell: None };
+    let mut begun = Begun { ms, app: None, agents: 0, program: String::new(), chat: String::new() };
+    begun.opens();
+    shows(begun.app.as_mut().unwrap(), "the tab by its name", |scene| scene.lines().any(|line| line.starts_with("workspace local.server ") && line.ends_with("| Server")));
+    begun.came_back_after_an_end();
+}

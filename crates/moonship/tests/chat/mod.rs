@@ -30,6 +30,7 @@ mod pictures;
 mod review;
 mod second;
 mod setup;
+mod survives;
 mod tasks;
 mod telling;
 mod trust;

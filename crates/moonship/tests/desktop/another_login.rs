@@ -1,6 +1,7 @@
 //! A Moonship that goes on in a login of the Mac which has ended: the window
 //! says so as it starts, and begins it anew at one press (ADR-0052). A test
 //! says of which login a process is by a variable, on Linux too.
+use super::talking::press;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -314,6 +315,67 @@ fn what_is_said_to_come_back_is_there_again_and_what_is_said_not_to_is_not() {
     assert!(!rows_of(&home.client, &shell).contains("alldone"));
     until(|| app.scene().contains("Fix login") && app.scene().contains("Rebase"));
     assert!(!app.scene().contains("\nfile-tab ") && !offers(&mut app), "{}", app.scene());
+}
+
+/// A chat of Moonship's own, at work in the login that has ended: what was
+/// said there, what waits and what was typed and not sent are none of the
+/// login's.
+#[test]
+fn a_chat_comes_back_with_the_words_in_its_field_and_the_message_that_waits() {
+    let home = Home::new();
+    let host = &home.client;
+    install_in(host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    // Asked about its hook and its mod before: no card takes a press.
+    std::fs::create_dir_all(host.0.join("state")).unwrap();
+    for card in ["claude-hook", "claude-mod-asked"] {
+        std::fs::write(host.0.join("state").join(card), "declined\n").unwrap();
+    }
+    std::fs::create_dir(host.0.join("Orbit")).unwrap();
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    let chat = home.command(BEFORE, &["open", "--tab", "--", home.program.to_str().unwrap(), "chat", "--agent", "claude"]).current_dir(&orbit).output().unwrap();
+    let chat = String::from_utf8(chat.stdout).unwrap().trim().to_owned();
+    home.ok(BEFORE, &["focus", &chat]);
+    let open = || {
+        let mut app = home.window();
+        app.ask("resize 1280 800");
+        app
+    };
+    let there = |app: &mut App| {
+        see(app, "\ntalk-dock queued-");
+        until(|| super::talking::written(&app.scene()).as_deref() == Some("half a thought"));
+        let scene = app.scene();
+        assert!(scene.contains("wait for me") && scene.contains("then run the tests"), "{scene}");
+    };
+    let sent = |words: &str| std::fs::read_to_string(host.0.join("claude.log")).unwrap().lines().filter(|line| *line == format!("turn {words}")).count();
+    let mut app = open();
+    see(&mut app, "\nagain card ");
+    app.click("again later");
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit wait for me");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| sent("wait for me") == 1);
+    app.ask("commit then run the tests");
+    press(&mut app, 0x24, super::talking::COMMAND, ["\r"; 3]);
+    see(&mut app, "\ntalk-dock queued-");
+    app.ask("commit half a thought");
+    there(&mut app);
+    app.click("button notice");
+    see(&mut app, "\nagain card ");
+    app.click("again again");
+    let words = given(&mut app);
+    let window = app.child.id();
+    drop(app);
+    assert!(home.helper(window, &words).wait().unwrap().success());
+    let mut app = open();
+    there(&mut app);
+    // It is held, and goes at a press.
+    see(&mut app, "\ntalk-dock go ");
+    assert_eq!((sent("wait for me"), sent("then run the tests")), (1, 0));
+    app.click("talk-dock go");
+    until(|| sent("then run the tests") == 1);
+    see(&mut app, "You said: then run the tests");
 }
 
 /// Codex and Pi in a Terminal, as far as this window can tell, each with
