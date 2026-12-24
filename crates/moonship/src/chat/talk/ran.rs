@@ -33,6 +33,12 @@ pub(super) struct Together {
 /// How many of the last items are looked at for a run of tests, once.
 const LOOKED: usize = 2_000;
 
+/// After the record of a turn of more steps than these none there is already
+/// is made again for so long: a sub-agent that works on past its turn ends
+/// step after step in it.
+const MANY: usize = 200;
+const RESTS: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Default)]
 pub struct Notes {
     /// The conversation goes on in its Terminal: what it tells is read from
@@ -54,6 +60,8 @@ pub struct Notes {
     /// still to be looked at.
     due: HashSet<String>,
     waits: HashSet<String>,
+    /// When one of many steps was made last.
+    made: Option<Instant>,
     /// Turns that came in ended, from the agent's own record.
     came: HashSet<String>,
     /// The look at the files after each turn.
@@ -281,13 +289,19 @@ impl Talk {
             return;
         }
         let late = self.looks_there();
-        let waits = |turn: &String| self.ran.waits.contains(turn) || [last, late.as_deref()].contains(&Some(turn.as_str())) || !self.ids.contains_key(turn);
-        let (later, now): (HashSet<String>, HashSet<String>) = std::mem::take(&mut self.ran.due).into_iter().partition(waits);
+        let due = std::mem::take(&mut self.ran.due);
+        let rests = self.ran.made.is_some_and(|at| at.elapsed() < RESTS);
+        let again = |turn: &str| self.item(turn).is_some_and(|item| item.get(RAN).is_some());
+        let waits = |turn: &String| self.ran.waits.contains(turn) || [last, late.as_deref()].contains(&Some(turn.as_str())) || !self.ids.contains_key(turn) || rests && again(turn);
+        let (later, now): (HashSet<String>, HashSet<String>) = due.into_iter().partition(waits);
         self.ran.due = later;
         if now.is_empty() || self.helper {
             return;
         }
         let together = self.together(now.iter().map(String::as_str));
+        if together.parts.values().any(|parts| parts.len() > MANY) {
+            self.ran.made = Some(Instant::now());
+        }
         // As they follow each other: the agent's shell goes on from one to
         // the next.
         let mut now: Vec<String> = now.into_iter().collect();

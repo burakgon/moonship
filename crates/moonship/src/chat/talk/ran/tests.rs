@@ -668,3 +668,31 @@ fn a_run_that_goes_on_past_its_turn_is_held_to_the_commands_of_meanwhile() {
     assert_eq!(line("meanwhile-fmt", "cargo fmt", "ls"), "then tests cargo fmt");
     assert_eq!(line("meanwhile-none", "git status", "git checkout other"), "passed tests 42");
 }
+
+#[test]
+fn the_record_of_a_long_turn_is_made_again_once_a_second_at_most() {
+    let mut t = lab("long", "claude");
+    t.turn("t1");
+    t.tell(r#"{"id":"s0","kind":"step","verb":"agent","what":"Look","state":"doing","background":true,"began":2000}"#);
+    let ran = |id: &str, more: &str| format!(r#"{{"id":"{id}","kind":"step","verb":"run","what":"cat src/a.rs","in":"s0","state":"done","exit":0{more}}}"#);
+    for n in 0..300 {
+        t.tell(&ran(&format!("a{n}"), ""));
+    }
+    t.ends(None);
+    assert_eq!(t.told("t1"), "commands 300");
+    // Its sub-agent goes on, step after step.
+    let more = |t: &mut Lab, n: u32| t.tell(&ran(&format!("b{n}"), r#","turn":"t1""#));
+    for n in 0..5 {
+        more(&mut t, n);
+        t.records(None);
+    }
+    assert_eq!((t.told("t1"), t.ran_owed()), ("commands 300".into(), true));
+    // The next turn has its own at once.
+    t.turn("t2");
+    t.ran("s1", "cargo test", 0, OK);
+    t.ends(None);
+    assert_eq!((t.told("t2"), t.told("t1")), ("passed tests 42".into(), "commands 300".into()));
+    t.ran.made = None;
+    t.records(None);
+    assert_eq!((t.told("t1"), t.ran_owed()), ("commands 305".into(), false));
+}
