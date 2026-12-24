@@ -898,6 +898,9 @@ internal class ReelWheel(private val claude: Boolean) {
     /** How long ago the last notches left, for older rows (1) or newer ones (-1). */
     fun since(way: Int, now: Double) = now - if (way > 0) askedOlder else askedNewer
 
+    /** How long ago the program last went on for notches. */
+    fun stood(now: Double) = now - heeded
+
     /** How far the notch goes that follows so many closely. */
     private fun furthest(notch: Int, stride: Double) = if (gain == Gain.EVEN) stride else floor(min(6.0, 1 + notch * 0.3) * stride)
 
@@ -994,8 +997,9 @@ internal class ReelWheel(private val claude: Boolean) {
         moved = now
         gone = if (rows < 0) -1 else 1
         ended = 0
-        // An answer can take its time, and the program go further for the last notches than was thought. But not so long after them.
-        if (if (rows > 0) askedOlder == Double.NEGATIVE_INFINITY else !known && now - askedNewer >= maxOf(0.8, patience * 2)) {
+        // An answer can take its time, and the program go further for the last notches than was thought. But not so long after them, once
+        // none is left that it could still answer.
+        if (if (rows > 0) askedOlder == Double.NEGATIVE_INFINITY else !known && !asks(-1) && now - askedNewer >= maxOf(0.8, patience * 2)) {
             sent.removeAll { it.isLate }
             return false
         }
@@ -1097,11 +1101,13 @@ internal class ReelWheel(private val claude: Boolean) {
      * Notches that were not answered in time are not waited for any more. After so [many] such, if any, the program goes no further that way.
      *
      * Where rows beyond those that it shows were [seen] it has not ended: it takes longer than ever, and more notches would only have it go
-     * too far.
+     * too far. Text that stands where it ends already, so that none count, has more time for that.
      */
     fun expire(now: Double, many: Int?, seen: (way: Int) -> Boolean = { false }) {
+        val long = if (many == null) 1.5 else 0.8
         // The program goes all of a way in one go. Where it stands for a while, what is left of it was reckoned wrong.
-        if (rest != 0.0 && now - heeded > if (isSlow) maxOf(0.5, pause * 6) else maxOf(0.1, pause * 4)) {
+        val still = if (isSlow) maxOf(0.5, pause * 6) else maxOf(0.1, pause * 4)
+        if (rest != 0.0 && now - heeded > if (many == null && seen(if (rest < 0) -1 else 1)) maxOf(still, long) else still) {
             rest = 0.0
             odd++
         }
@@ -1110,7 +1116,7 @@ internal class ReelWheel(private val claude: Boolean) {
             val first = sent.firstOrNull { !it.isLate } ?: break
             val way = if (first.rows < 0) -1 else 1
             val goesOn = seen(way)
-            val time = if (goesOn) maxOf(patience, 0.8) else patience
+            val time = if (goesOn) maxOf(patience, long) else patience
             if (now - first.since <= time) break
             first.isLate = true
             if (now - moved <= time || many == null) continue

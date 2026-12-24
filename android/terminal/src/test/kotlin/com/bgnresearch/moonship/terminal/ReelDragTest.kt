@@ -378,6 +378,84 @@ class ReelDragTest {
         check()
     }
 
+    private val up = Finger("up", 100.0, 0.16, flings = true)
+    private val down = Finger("down", -100.0, 0.16, flings = true)
+
+    /**
+     * Up and down again over a program that goes a row for each notch, and then [last] over the rows that are known by now: the text stands
+     * where that ends long before the program, which is as [busy] as that from there on. How many rows up the program is in the end.
+     */
+    private fun known(vararg last: Finger, busy: Pager.() -> Unit): Pair<Seen, Int> {
+        val pager = Pager(document(900, 5), 33, stride = 1, says = true)
+        pager.wheel(500, 0.0)
+        pager.draw()
+        val home = pager.top
+        val all = ReelTrial(0.012, listOf(up, down) + last, 5, claude = false, from = 2, limit = 60.0, lenient = true,
+            begins = { if (it == 2) pager.busy() }) { pager }.run()
+        return all to home - pager.top
+    }
+
+    /** On a busy computer the program comes there seconds later. As long as it still comes the text does not go back to it. */
+    @Test fun theTextWaitsForASlowProgramThatStillComes() {
+        val (_, far) = known(up) {}
+        for ((rows, pause, least) in listOf(Triple(8, 0.8, 4.0), Triple(6, 0.8, 5.0), Triple(4, 0.6, 9.0))) {
+            val name = "$rows rows every $pause s"
+            val (all, gone) = known(up) { slows(pause, rows) }
+            note(name, all)
+            stands(name, all)
+            assertTrue("$name: ${all.over} s", all.over > least)
+            assertEquals(name, far, gone)
+        }
+        check()
+    }
+
+    /** A flick on from there, while the program is still on its way, gives it all of the time again. */
+    @Test fun anotherFlickGivesASlowProgramTheTimeAgain() {
+        val (_, far) = known(up, up) {}
+        for (soon in listOf(1.0, 3.0)) {
+            val name = "after $soon s"
+            val (all, gone) = known(up, up.copy(soon = soon)) { slows(0.8, 6) }
+            note(name, all)
+            stands(name, all)
+            assertTrue("$name: ${all.over} s", all.over > 6)
+            assertEquals(name, far, gone)
+        }
+        check()
+    }
+
+    /** One that stops on its way is not waited for, and after twelve seconds none is: the text goes to where the program stands. */
+    @Test fun theTextGoesToASlowProgramThatDoesNotCome() {
+        for (left in listOf(0, 6, 12, 24)) {
+            val (all, gone) = known(up) { slows(0.3, 3, left) }
+            note("stops after $left rows", all)
+            assertTrue("stops after $left rows: ${all.over} s", all.over < 6)
+            assertEquals(left, gone)
+        }
+        val (all, gone) = known(up) { slows(0.8, 2) }
+        note("comes for too long", all)
+        check()
+        assertTrue("${all.over} s", all.over in 12.0..15.0)
+        assertTrue("$gone rows", gone in 24..41)
+    }
+
+    /** That the text ends is found out as soon as ever, at its first row and at its last. */
+    @Test fun theEndOfTheTextIsNotWaitedFor() {
+        for (rows in listOf(5, 20)) for (way in listOf(1, -1)) for (pause in listOf(0.0, 0.3)) {
+            val pager = Pager(document(900, 5), 33, stride = 1, says = true)
+            pager.wheel(if (way > 0) 867 - rows else rows, 0.0)
+            pager.draw()
+            val home = pager.top
+            val there = if (way > 0) up else down
+            val name = "$rows rows from its ${if (way > 0) "first" else "last"}, a frame takes $pause s"
+            val all = ReelTrial(0.012, listOf(there, if (way > 0) down else up, there), 5, claude = false, from = 2, lenient = true,
+                begins = { if (it == 2) pager.slows(pause, 99) }) { pager }.run()
+            note(name, all)
+            assertTrue("$name: ${all.over} s", all.over < 1)
+            assertEquals(name, rows * way, home - pager.top)
+        }
+        check()
+    }
+
     /**
      * A slow program tells only with its next frame that it has left the end of its text. Until then nothing says that it is there: the text
      * stays where the finger pulled it.

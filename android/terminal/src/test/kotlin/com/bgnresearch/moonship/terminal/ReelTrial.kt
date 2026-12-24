@@ -35,6 +35,8 @@ internal class ReelTrial(
     private val lenient: Boolean = false,
     /** Is told every frame, every packet and every grid. */
     private val log: ((String) -> Unit)? = null,
+    /** Is told which finger comes down. */
+    private val begins: (Int) -> Unit = {},
     make: (Long) -> Program,
 ) {
     /** The same numbers every time. */
@@ -199,17 +201,31 @@ internal class ReelTrial(
         override val many = text.size
         override var top = text.size - view
             private set
-        private var drawn = top
+        private var goal = top
         private var next = 0.0
-        override fun wheel(notches: Int, at: Double) {
-            top = (top - notches * stride).coerceIn(0, text.size - view)
-            if (next < at) next = at + 0.006
+        private var pause = 0.0
+        private var most = Int.MAX_VALUE
+        private var left = Int.MAX_VALUE
+
+        /** On a busy computer: from here on a frame takes [pause] seconds and brings so many [rows] at most. It stops for good after [left]. */
+        fun slows(pause: Double, rows: Int, left: Int = Int.MAX_VALUE) {
+            this.pause = pause
+            most = rows
+            this.left = left
         }
-        override val due get() = if (top != drawn) next else Double.POSITIVE_INFINITY
+        override fun wheel(notches: Int, at: Double) {
+            val rests = due == Double.POSITIVE_INFINITY
+            goal = (goal - notches * stride).coerceIn(0, text.size - view)
+            if (rests && pause > 0) next = at + pause else if (next < at) next = at + 0.006
+        }
+        override val due get() = if (goal != top && left > 0) next else Double.POSITIVE_INFINITY
         override fun draw(): List<Line>? {
-            if (top == drawn) return null
-            drawn = top
-            next += 0.003
+            if (goal == top) return null
+            val can = min(most, left)
+            val rows = (goal - top).coerceIn(-can, can)
+            top += rows
+            left -= abs(rows)
+            next += maxOf(0.003, pause)
             return grid()
         }
         override fun grid() = rows(text, top, view) { 0 } + FOOT
@@ -478,6 +494,7 @@ internal class ReelTrial(
         var released = false
         var lifted: Double? = null
         var place: Double? = null
+        begins(index)
         var first = Sight(drag, screen.size).judge().first
         var step = 0.0
         var moved: Double? = null
@@ -495,6 +512,7 @@ internal class ReelTrial(
                 drag.hold(now)
                 drag.resume(touched, now)
                 number++
+                begins(number)
                 finger = next
                 start = now
                 travelled = 0.0
@@ -528,7 +546,7 @@ internal class ReelTrial(
                 val reach = drag.text.reach
                 val row = (at - maxOf(0.0, reach.first - drag.place) + maxOf(0.0, drag.place - reach.last)).coerceIn(all)
                 // Where it was behind the finger it goes to where that had it, whichever way that went last.
-                val most = farthest ?: row.also { aim = ((first ?: at) - travelled).coerceIn(all).takeIf { (it - row) * last > 0 } }
+                val most = farthest ?: row.also { aim = ((first ?: at) - travelled).coerceIn(all).takeIf { (it - (place ?: at)) * last > 1 } }
                 if ((most - row) * last >= 0) farthest = row
                 else seen.slid = maxOf(seen.slid, min((row - most) * last, aim?.let { (row - it) * last } ?: Double.POSITIVE_INFINITY))
             }

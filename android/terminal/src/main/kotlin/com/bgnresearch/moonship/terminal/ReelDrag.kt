@@ -377,7 +377,9 @@ internal class ReelDrag<Ink>(
         } else {
             // Where the program stood before it went on by itself.
             val short = (motion.goal - (text.place - ownMoves)) * if (ownMoves < 0) 1 else -1
-            val tooLate = now - (released ?: now) > 4
+            // It is not given up as long as the program still comes: with rows that are known already the text is there long before it.
+            val since = now - (released ?: now)
+            val tooLate = since > 4 && (since > 12 || wheel.stood(now) > maxOf(1.5, wheel.patience * 2))
             if (tooLate && goesOn == true) stays = false
             // As long as its words can still come, nothing tells that it is at its end.
             val below = goesOn.takeIf { it == true || atBottom(now) }

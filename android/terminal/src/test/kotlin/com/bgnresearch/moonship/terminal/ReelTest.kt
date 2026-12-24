@@ -538,6 +538,26 @@ class ReelTest {
         assertFalse(wheel.went(-1, now = 3.0, known = false))
         // Claude Code shows that it has more: then nothing else can move it.
         assertTrue(wheel.went(-1, now = 3.0, known = true))
+        // On a busy computer an answer can take seconds: it is one as long as notches that way wait for theirs.
+        val slow = ReelWheel(claude = false)
+        assertTrue(slow.notches(-3.0, 30.0, now = 1.0, exactly = true) < 0)
+        slow.expire(now = 1.3, many = null)
+        assertTrue(slow.went(-1, now = 2.9, known = false))
+    }
+
+    /** Sent again too soon, notches have a slow program go too far. Text that stands where it ends gives them more time than one that goes. */
+    @Test fun textThatStandsGivesItsNotchesTime() {
+        fun sent() = answered(after = 0.05).also { assertEquals(3, it.notches(3.0, 30.0, now = 1.2, exactly = true)) }
+        val stands = sent()
+        stands.expire(now = 2.6, many = null) { true }
+        assertEquals(3.0, stands.ahead, 0.0)
+        stands.expire(now = 2.8, many = null) { true }
+        assertEquals(0.0, stands.ahead, 0.0)
+        val goes = sent()
+        goes.expire(now = 1.9, many = 2) { true }
+        assertEquals(3.0, goes.ahead, 0.0)
+        goes.expire(now = 2.1, many = 2) { true }
+        assertEquals(0.0, goes.ahead, 0.0)
     }
 
     @Test fun lessThanItWentBeforeCanBeTheEndOfItsText() {
