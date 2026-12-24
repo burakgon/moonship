@@ -55,7 +55,9 @@ import org.json.JSONObject
 
 @Composable
 internal fun PullScreen(fleet: Fleet, page: PullPage) {
-    LaunchedEffect(page) { page.load() }
+    // One that is opened while its computer is reached is read once that is there.
+    val comes = page.host.connecting && page.pull == null
+    LaunchedEffect(page, comes) { if (!comes) page.load() }
     val pull = page.pull
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().testTag("pull-page")) {
@@ -64,7 +66,7 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
             Tool(G.RefreshCw, t(R.string.pull_refresh), Modifier.testTag("pull-refresh")) { page.load() }
             if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { context.openOut(pull.text("url")) }
         }
-        if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (page.busy || comes) LinearProgressIndicator(Modifier.fillMaxWidth())
         // 0.31: GitHub answers through the computer, and slowly at times: after four seconds the page says it still reads.
         if (slow(page.busy)) Text(t(R.string.pull_still_reading), Modifier.padding(horizontal = 18.dp, vertical = 6.dp).testTag("pull-still-reading"),
             color = ink.muted, fontSize = 14.sp)

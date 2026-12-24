@@ -614,11 +614,7 @@ private const val PUT = .7f
 
 internal fun faded(row: Row, gone: Boolean) = if (gone) AWAY else if (row.put != null || row.archived) PUT else 1f
 
-/** Whether a row leads where it does now. On a computer that is away it does too, while that is reached; what its way back asks for first is asked here. */
-private fun ListPage.leads(host: Computer): Boolean {
-    if (!host.interactive) connect(host)
-    return host.interactive || host.connecting
-}
+private fun ListPage.leads(host: Computer) = host.leads(connect)
 
 private fun ListPage.show(host: Computer, terminal: Int) {
     if (!leads(host)) return

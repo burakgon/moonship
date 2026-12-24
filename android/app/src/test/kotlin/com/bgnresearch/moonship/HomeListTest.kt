@@ -293,6 +293,16 @@ class HomeListTest {
         assertNull(ProjectListing(listOf(orbit.copy(id = ""))).same(orbit.copy(id = "")))
     }
 
+    @Test fun whatIsOfAComputerThatIsAwayOpensWhileThatIsReached() {
+        var reached = 0
+        assertTrue(leads(there = true, { reached++ }) { error("it is there") })
+        assertEquals(0, reached)
+        assertTrue(leads(there = false, { reached++ }) { reached == 1 })
+        // Where its way back asks for something first, nothing opens behind that.
+        assertFalse(leads(there = false, { reached++ }) { false })
+        assertEquals(2, reached)
+    }
+
     @Test fun aComputerThatIsAwaySaysWhatBringsItBack() {
         assertEquals(WayBack.Connect, wayBack(null, needsLogin = false))
         assertEquals(WayBack.Connect, wayBack(Failure.Offline, needsLogin = false))

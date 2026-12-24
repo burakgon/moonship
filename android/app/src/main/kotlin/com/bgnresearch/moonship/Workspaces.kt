@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,6 +73,7 @@ import com.bgnresearch.moonship.kit.toEnd
 import java.util.Calendar
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** The list of what goes on: every project of the computers shown, the agents in it, how each of them goes and since when. It is the app's first page, and
@@ -386,6 +388,18 @@ internal fun waysBack(fleet: Fleet): (Computer) -> Unit {
         }
     }
 }
+
+/** Whether a press on something of this computer opens it. Of one that is away it opens too, while that is reached [by] its way back; what that asks for
+ * first is asked where the press was, and nothing opens. */
+internal fun Computer.leads(by: (Computer) -> Unit) = leads(interactive, { by(this) }) { interactive || connecting }
+
+internal fun leads(there: Boolean, reach: () -> Unit, comes: () -> Boolean): Boolean {
+    if (!there) reach()
+    return there || comes()
+}
+
+/** Until this computer is there, or is reached for no more. */
+internal suspend fun Computer.arrives() { snapshotFlow { interactive || !connecting }.first { it } }
 
 /** The way back of the one computer a page is of, at the foot of what is still known of it. */
 @Composable

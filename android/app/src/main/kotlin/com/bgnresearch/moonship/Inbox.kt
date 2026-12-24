@@ -282,9 +282,14 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
     private val back: (Computer) -> Unit, private val usage: (Computer) -> Unit) {
     fun open(host: Computer, row: InboxRow) {
         val goes = row.goes
-        // A page of the web is there while the computer is not.
-        if (!host.interactive && goes !is InboxRow.Goes.Page) return back(host)
+        // A page of the web is there while the computer is not. All else opens while that is reached, as from the list.
+        if (goes !is InboxRow.Goes.Page && !host.leads(back)) return
         if (host.board.able) host.board.noticeBook.mark(row.unread, read = true)
+        else if (host.connecting) host.scope.launch {
+            // It is read already, and the computer is told so once it is there.
+            host.arrives()
+            if (host.board.able) host.board.noticeBook.mark(row.unread, read = true)
+        }
         when (goes) {
             is InboxRow.Goes.Tab -> fleet.show(host, goes.terminal)
             is InboxRow.Goes.Workspace -> host.workspace(goes.id)?.let { host.projects.activate(fleet, it) } ?: say(R.string.inbox_gone)
@@ -293,7 +298,10 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
             is InboxRow.Goes.Task -> if (goes.id != null) fleet.openRow(TaskPage(host, goes.id)) else find(host, goes.name)
             InboxRow.Goes.Usage -> {
                 usage(host)
-                if (host.agentProfiles != null) scope.launch { host.readPlans() }
+                if (host.agentProfiles != null) scope.launch {
+                    host.arrives()
+                    host.readPlans()
+                }
             }
             InboxRow.Goes.Gone -> say(R.string.inbox_gone)
             InboxRow.Goes.Nowhere -> Unit
@@ -305,6 +313,7 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
         val book = host.schedule
         val spot = fleet.spot
         scope.launch {
+            host.arrives()
             val told = book.fetch()
             // Left meanwhile: nothing is taken from under the person.
             if (fleet.spot != spot) return@launch

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.ListBook
 import com.bgnresearch.moonship.bridge.Notice
 import kotlinx.coroutines.Dispatchers
@@ -151,7 +152,7 @@ internal class InboxFlowTest : SceneTour() {
         waitFor("its workspace") { fleet.selected === host && host.projects.active?.id == orbit }
     }
 
-    @Test fun rowsOfAComputerThatIsAwayStayAndReachForIt() {
+    @Test fun rowsOfAComputerThatIsAwayStayAndLeadThereWhileItIsReached() {
         scene()
         val over = row("Review of render.rs")
         val asks = row("Release 0.24 notes and the screenshots for them")
@@ -163,11 +164,15 @@ internal class InboxFlowTest : SceneTour() {
         assertTrue(exists(over) && exists(asks))
         assertEquals(all, unread())
         tap(over)
+        waitFor("its Terminal") { fleet.selected === host && "inbox-row-tab-${host.selected}" == over }
         waitFor("there again", 30_000) { host.interactive }
+        // It is read on the computer too, and the one that asks is as new as it was.
+        main { fleet.home() }
+        tap(HomeTab.Inbox.tag)
+        wait("inbox-list")
         gone("connect-" + ui.runOnUiThread { host.id })
-        // Nothing opened by itself.
-        assertNull(ui.runOnUiThread { fleet.selected })
-        assertTrue(fresh(over))
+        ui.waitUntil(10_000) { !fresh(over) }
+        assertTrue(fresh(asks))
     }
 
     @Test fun oneComputerAloneOrAllOfThem() {
@@ -208,6 +213,24 @@ internal class InboxFlowTest : SceneTour() {
         waitFor("its page") { fleet.below?.subject == listOf("pull", host, atlas, 128L) }
         if (exists("wide")) node(row).assertIsSelected() else back()
         wait("inbox-list")
+        waitFor("read") { host.board.noticeBook.news?.items?.first { it.subject is InboxNews.Subject.Pull }?.unread?.isEmpty() == true }
+    }
+
+    /** The page is there at once, and is read as its computer comes; so is what was told of it. Run with `sample`. */
+    @Test fun aPullRequestOfAComputerThatIsAwayIsReadAsThatComes() {
+        begin()
+        waitFor("what was told", 30_000) { host.board.noticeBook.news?.items?.any { it.subject is InboxNews.Subject.Pull } == true }
+        tap(HomeTab.Inbox.tag)
+        wait("inbox-list")
+        ui.waitForIdle()
+        val row = tag("inbox-row-pull-")
+        main { host.disconnect() }
+        waitFor("offline") { !host.interactive }
+        tap(row)
+        waitFor("its page") { fleet.below is PullPage }
+        // Its computer says it, and not this phone that it has no connection.
+        val own = Failure.entries.map { words(it.message()) }
+        waitFor("what its computer says of it", 40_000) { (fleet.below as? PullPage)?.let { it.read && it.words !in own } == true }
         waitFor("read") { host.board.noticeBook.news?.items?.first { it.subject is InboxNews.Subject.Pull }?.unread?.isEmpty() == true }
     }
 
