@@ -128,7 +128,7 @@ fn place(word: &str) -> &'static str {
 /// from the chat; empty where the chat has it so.
 fn when(server: &J) -> &'static str {
     match (server.str("from"), server.str("until")) {
-        (Some("start"), _) => "Once it is started again",
+        (Some("start"), _) => "Once Moonship starts it again",
         (Some("chat"), _) => "In a new chat",
         (Some(_), _) => "From your next message",
         (_, Some("start")) => "Until it is started again",
@@ -357,7 +357,7 @@ mod tests {
                 "github | Your list | 2 tools [Edit…]",
                 "get_issue",
                 "get_file",
-                "postgres | Once it is started again | Your list",
+                "postgres | Once Moonship starts it again | Your list",
                 "wiki | Yours",
                 "Pi tells its state in its own /mcp, in its Terminal.",
                 " [Add a Server…]",

@@ -1051,7 +1051,8 @@ conversation…", and a panel asked for meanwhile waits for it.
                                                                      of the computer's list, "Your list" (its `where` stays
                                                                      "dynamic"); `from` "message|start|chat": it is there,
                                                                      or is as the list has it now, from the next message,
-                                                                     once the agent's program is started again, or in a new
+                                                                     once Moonship starts the agent's program again (typed
+                                                                     in a shell, it has its own servers only), or in a new
                                                                      chat; `until`, the same three: it is off or out of the
                                                                      list, and goes then. And beside `servers`: `soon`:
                                                                      those of the list the chat has not yet, with "mcp",
