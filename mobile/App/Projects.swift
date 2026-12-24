@@ -298,6 +298,15 @@ final class Projects {
         return made
     }
 
+    /// The pull request that a row's one way there leads to, and of which
+    /// repository, where it has several.
+    func request(of row: ProjectWorkspace, on host: Computer) -> (number: Int, repository: Data?)? {
+        guard let several = repositories(of: row.id.key, on: host) else {
+            return ships[row.id.key]?.pr.map { ($0.number, nil) }
+        }
+        return several.pull.map { ($0.number, Data($0.workspace.utf8)) }
+    }
+
     /// Those that one belongs to, where a page showed them.
     func repositories(holding key: Data) -> Repositories? {
         guard !several.isEmpty, let item = row(holding: key)?.workspace, item.repos.count > 1 else { return nil }

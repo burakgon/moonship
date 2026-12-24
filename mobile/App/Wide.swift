@@ -74,20 +74,30 @@ struct WidePanel: View {
     let host: Computer
     let terminal: Terminal
 
-    private var ship: ShipStatus? {
-        host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key] }
+    /// How many files are changed, in all repositories where there are several.
+    private var files: Int {
+        guard let item = host.projects.row(for: terminal.id)?.workspace else { return 0 }
+        return host.projects.repositories(of: item.id.key, on: host)?.files ?? host.projects.ships[item.id.key]?.files
+            ?? 0
+    }
+
+    private var request: (number: Int, repository: Data?)? {
+        guard host.readsPulls else { return nil }
+        return host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.request(of: $0, on: host) }
     }
 
     var body: some View {
         @Bindable var host = host
+        let files = files
+        let request = request
+        let shown = shown(request != nil)
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {
-                    let files = ship?.files ?? 0
-                    segment(files > 0 ? "Changes \(files)" : "Changes", .changes)
-                    if let pull = ship?.pr, host.readsPulls { segment("Pull Request #\(String(pull.number))", .pull) }
-                    if terminal.showsChatView { segment("About", .about) }
-                    segment("Files", .files)
+                    segment(files > 0 ? "Changes \(files)" : "Changes", .changes, shown)
+                    if let request { segment("Pull Request #\(String(request.number))", .pull, shown) }
+                    if terminal.showsChatView { segment("About", .about, shown) }
+                    segment("Files", .files, shown)
                 }
                 .padding(.horizontal, 2)
             }
@@ -95,7 +105,9 @@ struct WidePanel: View {
             .scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true)
             switch shown {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
-            case .pull: ColumnStack { PullRequestPage(host: host, terminal: terminal) }.id(terminal.id)
+            case .pull:
+                ColumnStack { PullRequestPage(host: host, terminal: terminal, repository: request?.repository) }
+                    .id([AnyHashable(terminal.id), AnyHashable(request?.repository)])
             case .about:
                 let asked = host.aboutAsked
                 ColumnStack(open: asked.over(terminal.id).map { [WorkRoute($0, terminal, on: host)] } ?? []) {
@@ -109,15 +121,15 @@ struct WidePanel: View {
     }
 
     /// What it shows: the tool chosen, where this workspace has it.
-    private var shown: InspectorTool {
+    private func shown(_ requested: Bool) -> InspectorTool {
         switch host.inspectorTool {
-        case .pull where ship?.pr == nil || !host.readsPulls: .changes
+        case .pull where !requested: .changes
         case .about where !terminal.showsChatView: .changes
         default: host.inspectorTool
         }
     }
 
-    private func segment(_ title: LocalizedStringKey, _ tool: InspectorTool) -> some View {
+    private func segment(_ title: LocalizedStringKey, _ tool: InspectorTool, _ shown: InspectorTool) -> some View {
         let on = shown == tool
         return Button {
             // Chosen here it is About itself, not what was asked for last.

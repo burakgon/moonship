@@ -89,29 +89,32 @@ struct PullsPage: View {
     /// Its page stands on a Terminal of its workspace. Where none is open
     /// there it is read on GitHub.
     @ViewBuilder private func row(_ note: PullNote, on host: Computer) -> some View {
-        let row = host.projects.row(of: note.workspace)
+        // Of one repository of several it is called with its name.
+        let key = Data(note.workspace.utf8)
+        let row = host.projects.row(holding: key)
+        let repository = host.projects.called(key)
         let project = row.map { ReviewSource.visible(host.projects.projectName($0)) } ?? ""
         let name = row?.workspace.map { host.projects.workspaceName($0) } ?? "#\(note.number)"
         Group {
             if let row, let terminal = host.projects.preferred(in: row), host.terminals[terminal] != nil {
-                NavigationLink(value: WorkRoute(.pull, terminal, on: host)) {
-                    PullLine(note: note, name: name, project: project, opens: "chevron.right")
+                NavigationLink(value: WorkRoute(.pull, terminal, on: host, in: repository.map { _ in key })) {
+                    PullLine(note: note, repository: repository, name: name, project: project, opens: "chevron.right")
                 }
                 .navigationLinkIndicatorVisibility(.hidden)
             } else if let page = note.page {
                 Button {
                     openURL(page)
                 } label: {
-                    PullLine(note: note, name: name, project: project, opens: "arrow.up.right")
+                    PullLine(note: note, repository: repository, name: name, project: project, opens: "arrow.up.right")
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens it on GitHub")
             } else {
-                PullLine(note: note, name: name, project: project, opens: nil)
+                PullLine(note: note, repository: repository, name: name, project: project, opens: nil)
             }
         }
         .opacity(host.online ? 1 : 0.6)
-        .accessibilityIdentifier("pull-row-\(note.number)")
+        .accessibilityIdentifier("pull-row-" + (repository.map { $0 + " #" } ?? "") + "\(note.number)")
         .listRowInsets(EdgeInsets(top: 9, leading: Measure.margin, bottom: 9, trailing: Measure.margin))
         .listRowSeparator(.hidden)
     }
@@ -145,6 +148,7 @@ struct PullsPage: View {
 /// it its number, its project and what holds it.
 private struct PullLine: View {
     let note: PullNote
+    let repository: String?
     /// The workspace's, where the computer does not tell the request's own.
     let name: String
     let project: String
@@ -154,7 +158,10 @@ private struct PullLine: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     private var facts: String {
-        ["#\(note.number)", project, note.state == "draft" ? String(localized: "draft") : ""]
+        [
+            (repository.map { $0 + " " } ?? "") + "#\(note.number)", project,
+            note.state == "draft" ? String(localized: "draft") : "",
+        ]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 

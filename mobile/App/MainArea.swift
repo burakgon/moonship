@@ -199,7 +199,7 @@ struct MainArea: View {
             guard let item = host.projects.row(for: host.selected)?.workspace else { return }
             try? await Task.sleep(for: .milliseconds(400))
             // While the person looks at it, GitHub is asked too (contract).
-            if !Task.isCancelled { host.projects.ship(item, on: host, refresh: true) }
+            if !Task.isCancelled { host.projects.look(at: item, on: host) }
         }
     }
 
@@ -355,15 +355,15 @@ struct SessionMenu: View, Equatable {
 
     var body: some View {
         let item = host.projects.row(for: terminal.id)?.workspace
-        let pull = item.flatMap { host.projects.ships[$0.id.key]?.pr }
+        let pull = item.flatMap { host.projects.request(of: $0, on: host) }
         ControlGroup {
             Button("Changes", systemImage: "plusminus") { fleet.open(.changes, of: terminal.id, on: host) }
                 .accessibilityIdentifier("workspace-changes")
             Button("Files", systemImage: "folder") { fleet.openFiles(of: terminal.id, on: host) }
                 .accessibilityIdentifier("workspace-files")
-            if pull != nil, host.readsPulls {
+            if let pull, host.readsPulls {
                 Button("Pull Request", systemImage: "arrow.triangle.pull") {
-                    fleet.open(.pull, of: terminal.id, on: host)
+                    fleet.open(.pull, of: terminal.id, on: host, in: pull.repository)
                 }
                     .accessibilityIdentifier("workspace-pull")
             }

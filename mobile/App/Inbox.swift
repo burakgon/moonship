@@ -80,6 +80,15 @@ extension ListNotice {
 
     /// The second it came, by its computer's clock.
     var second: Double { at > 1e11 ? at / 1000 : at }
+
+    /// What it says of a pull request, and of which repository, whose name
+    /// stands before it where the workspace has several ("server: Merged").
+    var pullNews: (repository: String?, said: String) {
+        guard kind == .checks, !byProgram, let colon = title.range(of: ": ", options: .backwards) else {
+            return (nil, title)
+        }
+        return (String(title[..<colon.lowerBound]), String(title[colon.upperBound...]))
+    }
 }
 
 /// What a scheduled task's notification says, in its parts.
@@ -307,7 +316,8 @@ struct InboxRow: Identifiable, Equatable {
         case tab(TerminalID)
         /// The workspace of a tab that was closed since.
         case workspace(String)
-        case pull(workspace: String, page: URL?)
+        /// Which repository's, where the workspace has several.
+        case pull(workspace: String, repository: Data? = nil, page: URL?)
         case page(URL)
         /// A scheduled task; its id where its computer's tasks were read.
         case task(id: String?, name: String)
@@ -384,6 +394,8 @@ struct InboxComputer {
     var apart = Set<String>()
     /// Each project's name, by its folder.
     var projects: [String: String] = [:]
+    /// The repositories of each workspace that has several, by their names.
+    var repositories: [String: [String: ProjectID]] = [:]
     /// How each workspace's pull request stood.
     var pulls: [String: PullNote] = [:]
     /// Its scheduled tasks, and when they were read.
@@ -459,7 +471,13 @@ struct InboxComputer {
     /// What was said, under a name: the notification's words, else what it
     /// is titled.
     private func said(_ notice: ListNotice) -> String {
-        notice.body.isEmpty ? words.local(notice.title) : words.sentences(notice.body)
+        notice.body.isEmpty ? title(notice) : words.sentences(notice.body)
+    }
+
+    /// What it is titled, after the name of the repository it is of.
+    private func title(_ notice: ListNotice) -> String {
+        let (repository, said) = notice.pullNews
+        return [repository.map(ReviewSource.visible), words.local(said)].compactMap(\.self).joined(separator: ": ")
     }
 
     /// A tab whose agent waits for nobody now, or that was closed.
@@ -495,30 +513,37 @@ struct InboxComputer {
     private func pull(_ link: String, _ item: InboxNews.Item) -> InboxRow {
         let notice = item.newest
         let number = URL(string: link).flatMap { Int($0.lastPathComponent) }
-        let note = pulls[notice.workspace].flatMap { $0.number == number ? $0 : nil }
-        let merged = notice.title == "Merged"
+        let (repository, news) = notice.pullNews
+        // Of several repositories each has a note of its own.
+        let one = repository.flatMap { repositories[notice.workspace]?[$0] }
+        let key = repository == nil ? notice.workspace : one?.word
+        let note = key.flatMap { pulls[$0] }.flatMap { $0.number == number ? $0 : nil }
+        let merged = news == "Merged"
         let waits = !merged && note?.waits == true
-        let asks = notice.title == "A review came" || notice.title.hasPrefix("Comments came")
+        let asks = news == "A review came" || news.hasPrefix("Comments came")
         // Why its agent was not told stands beside what came. A reason that
         // begins with it says it alone.
         let untold = ", and the agent was not told"
-        let why = notice.title.hasSuffix(untold) && !notice.body.isEmpty
+        let why = news.hasSuffix(untold) && !notice.body.isEmpty
         let says = notice.body.hasPrefix("The agent was not told")
-        let came = says ? String(notice.title.dropLast(untold.count)) : notice.title
+        let came = says ? String(news.dropLast(untold.count)) : news
+        let told = notice.body.isEmpty ? words.local(news) : said(notice)
         let workspace = workspaces[notice.workspace]
-        let title = ReviewSource.visible(note?.title ?? "")
-        let called = title.isEmpty ? workspace?.name ?? notice.about : title
-        let name = [number.map { "#\($0)" } ?? "", called].filter { !$0.isEmpty }
+        let titled = ReviewSource.visible(note?.title ?? "")
+        let called = titled.isEmpty ? workspace?.name ?? notice.about : titled
+        let name = [repository.map(ReviewSource.visible), number.map { "#\($0)" }, called]
+            .compactMap(\.self).filter { !$0.isEmpty }
         let project = workspace?.project ?? ""
         return row(
             item, "\(id)-pull-\(link)", .symbol("arrow.triangle.pull"),
-            name.isEmpty ? words.local(notice.title) : name.joined(separator: " "),
+            name.isEmpty ? title(notice) : name.joined(separator: " "),
             // The project's own folder is called as the project is: that once.
             place: project == called ? "" : project,
-            line: why ? "\(words.local(came)) · \(said(notice))" : said(notice),
+            line: why ? "\(words.local(came)) · \(told)" : told,
             merged ? .done : asks ? .question : .failed, past: !merged && !waits, waits: waits,
             workspace == nil
-                ? notice.page.map(InboxRow.Goes.page) ?? .gone : .pull(workspace: notice.workspace, page: notice.page))
+                ? notice.page.map(InboxRow.Goes.page) ?? .gone
+                : .pull(workspace: notice.workspace, repository: one?.key, page: notice.page))
     }
 
     /// A task's news that left no tab. One an agent made, or that switched
@@ -588,7 +613,7 @@ struct InboxComputer {
         // A banked reset in its last day is gone unless the person uses it.
         let waits = notice.kind == .resets && !item.unread.isEmpty
         return row(
-            item, "\(id)-\(notice.number)", mark, words.local(notice.title),
+            item, "\(id)-\(notice.number)", mark, title(notice),
             place: workspaces[notice.workspace]?.project ?? "", line: line.joined(separator: " · "), sign,
             past: sign == .limit && !waits, waits: waits, goes)
     }
@@ -637,8 +662,13 @@ extension Computer {
             }
         }
         var workspaces = [String: (project: String, name: String)]()
+        var repositories = [String: [String: ProjectID]]()
         for row in projects.rows {
             guard let item = row.workspace else { continue }
+            if item.repos.count > 1 {
+                let named = item.repos.map { ($0.name, $0.id) }
+                repositories[item.id.word] = Dictionary(named, uniquingKeysWith: { first, _ in first })
+            }
             workspaces[item.id.word] = (
                 ReviewSource.visible(projects.projectName(row)), ReviewSource.visible(item.name)
             )
@@ -649,8 +679,8 @@ extension Computer {
         if let book, case .ready(let read) = book.state { tasks = (read.tasks, book.now) }
         return InboxComputer(
             id: id, news: inbox.news ?? InboxNews(), agents: agents, tabs: Set(terminals.keys), unseen: layout.unseen,
-            plans: layout.list?.plans ?? [:], workspaces: workspaces, apart: apart, projects: names, pulls: inbox.pulls,
-            tasks: tasks, mutes: { self.mutes($0) }, now: clockNow
+            plans: layout.list?.plans ?? [:], workspaces: workspaces, apart: apart, projects: names,
+            repositories: repositories, pulls: inbox.pulls, tasks: tasks, mutes: { self.mutes($0) }, now: clockNow
         ).rows()
     }
 }
@@ -840,9 +870,9 @@ struct InboxPage: View {
             guard let workspace = host.projects.row(of: word) else { return say(Self.gone) }
             fleet.open(workspace, on: host)
             if !host.online { fleet.reconnect(host) }
-        case .pull(let word, let page):
+        case .pull(let word, let repository, let page):
             if let workspace = host.projects.row(of: word), let tab = host.projects.preferred(in: workspace) {
-                fleet.open(.pull, of: tab, on: host)
+                fleet.open(.pull, of: tab, on: host, in: repository)
                 if !host.online { fleet.reconnect(host) }
             } else if let page {
                 openURL(page)

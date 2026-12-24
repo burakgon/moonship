@@ -152,6 +152,13 @@ final class ListMarking {
         return { [weak self] in if self?.said?.id == now.id { self?.said = nil } }
     }
 
+    /// The pull request a row has a mark for: of several repositories that
+    /// of the one that needs a look first.
+    func pull(of row: ProjectWorkspace, on computer: UUID) -> PullNote? {
+        guard let notes = pulls[computer] else { return nil }
+        return PullNote.first(of: Projects.ids(of: row).compactMap { notes[$0.word] })
+    }
+
     func act(_ host: Computer, _ words: [String], done: String, undo: [String]?) {
         act(done: done, { await host.list(words) }, undo: undo.map { words in { await host.list(words) } })
     }

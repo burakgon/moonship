@@ -1381,6 +1381,8 @@ struct WorkspaceList: View {
         let until = row.away == .snoozed ? until(host, mark) : nil
         let line = until ?? (says ? entry.line : "")
         let age = until == nil && says ? entry.ago : nil
+        let request = entry.row.workspace.flatMap { marking.pull(of: $0, on: host.id) }
+        let name = [entry.name, one?.maker ?? "", request.map(PullMark.spoken) ?? ""].filter { !$0.isEmpty }
         return Button {
             if let start = entry.start { fleet.open(start) } else { go(on: host) { fleet.open(entry, on: host) } }
         } label: {
@@ -1388,18 +1390,13 @@ struct WorkspaceList: View {
                 mark: ListMark(program: one?.mark, branch: one == nil, size: size.mark), name: entry.name, shared: 0,
                 apart: one != nil && entry.apart, line: line, age: age, state: state,
                 ink: lineInk(state, failed: entry.start?.failure != nil, stopped: says && one?.stopped == true),
-                deep: row.deep, online: host.online, snoozed: row.away == .snoozed,
-                pull: entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }
+                deep: row.deep, online: host.online, snoozed: row.away == .snoozed, pull: request
             )
             .face(inFront(row, of: page, on: host), grip)
             .contentShape(.rect).opacity(host.online ? 1 : 0.6)
         }
         .buttonStyle(.plain).padding(.horizontal, size.outside)
-        .accessibilityLabel(Text(verbatim: [
-            entry.name, one?.maker ?? "",
-            entry.row.workspace.flatMap { marking.pulls[host.id]?[$0.id.word] }.map(PullMark.spoken) ?? "",
-        ]
-        .filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: name.joined(separator: ", ")))
         .accessibilityValue(told(state, line, age))
         .accessibilityIdentifier("workspace-row-" + entry.name)
         .accessibilityActions { menu(entry, of: page, host, grouped: false) }
