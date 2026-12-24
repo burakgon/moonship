@@ -188,6 +188,16 @@ impl Connection {
         if self.identity_notice().is_some() { String::new() } else { "Cannot reach this computer.".into() }
     }
 
+    /// The Keeper that its Terminals have their numbers from. Under another
+    /// one each has another number.
+    pub fn numbered_by(&self) -> String {
+        match (self.host(), self.0.keeper.get()) {
+            (Some(host), _) => host.epoch().to_owned(),
+            (None, Some(keeper)) => format!("{} {}", keeper.pid, keeper.started),
+            (None, None) => String::new(),
+        }
+    }
+
     /// Whether this computer's Keeper that this way leads to has ended, and
     /// every program in its Terminals with it.
     pub fn ended(&self) -> bool {

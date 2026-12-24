@@ -27,6 +27,18 @@ pub(super) fn kill_keeper(host: &Client) -> String {
     pid
 }
 
+/// Ends the Keeper and all it began, as the computer does as it goes down,
+/// and empties what a start of it empties.
+#[track_caller]
+pub(super) fn goes_down(host: &Client) {
+    let keeper = keeper(host).expect("a Keeper runs");
+    let its = Command::new("pgrep").args(["-P", &keeper]).output().unwrap();
+    let all: Vec<String> = String::from_utf8(its.stdout).unwrap().split_whitespace().map(str::to_owned).chain([keeper]).collect();
+    let _ = Command::new("kill").arg("-TERM").args(&all).status();
+    until(|| !all.iter().any(|pid| runs(pid)));
+    std::fs::remove_dir_all(host.0.join("r")).unwrap();
+}
+
 /// Looks at the window until `done` of what it shows, as long as a busy
 /// computer may take, and gives everything it showed on the way.
 #[track_caller]

@@ -8,7 +8,7 @@ mod returning;
 use super::*;
 use crate::app::looked::called;
 use crate::app::sidebar::{Action, Group, Holds};
-use crate::app::windows::{AtStake, Front, Word};
+use crate::app::windows::{AtStake, Front, InFront, Word};
 use crate::notifications::Read;
 use std::collections::HashSet;
 
@@ -42,7 +42,8 @@ impl Viewer {
         let panes = if self.awaits(view) { &[] } else { self.bar.as_ref().map_or(&[][..], Bar::panes) };
         windows::shows(view, self.control.then_some(self.visible), self.connection.name(), panes.iter().map(|pane| pane.id));
         if let Some(bar) = &self.bar {
-            windows::stands(view, bar.name_held(bar.window_holds()).as_deref(), bar.shape(), bar.focus());
+            let front = bar.focus().map(|terminal| InFront { terminal, keeper: self.connection.numbered_by(), place: bar.front_place() });
+            windows::stands(view, bar.name_held(bar.window_holds()).as_deref(), bar.shape(), front);
         }
         windows::at_stake(view, self.at_stake());
     }
@@ -211,7 +212,7 @@ impl Viewer {
     fn show_own(&mut self, view: View) {
         let before = windows::had_in_front(view);
         let Some(bar) = &self.bar else { return };
-        if let Some(id) = before.filter(|&id| bar.has_terminal(id) && bar.window_with(id) == Some(bar.window_holds())) {
+        if let Some(id) = before.and_then(|had| bar.had_in_front(&had, &self.connection.numbered_by())) {
             return self.look_at(view, id);
         }
         let looked = self.trail.recent(|_| true).map(|spot| spot.terminal).or_else(|| bar.focus());

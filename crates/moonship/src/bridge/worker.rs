@@ -404,6 +404,10 @@ impl Destination {
         }
         Ok(None)
     }
+    /// Which device it is, and which Keeper runs there.
+    pub fn epoch(&self) -> &str {
+        &self.epoch
+    }
     pub fn stream(&self) -> io::Result<UnixStream> {
         UnixStream::connect(self.paths.socket(&self.epoch))
     }

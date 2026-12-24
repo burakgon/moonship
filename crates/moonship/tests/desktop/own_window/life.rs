@@ -4,6 +4,8 @@
 use super::super::along::{open_file, text};
 use super::super::closing::toasts;
 use super::super::computers::both;
+use super::super::going_over::front;
+use super::super::keeper_ended::{goes_down, keeper};
 use super::super::shipping::{git_in, repository};
 use super::roads::{Press, in_front};
 use super::seen::{orbit_and_atlas, workspace};
@@ -501,6 +503,53 @@ fn own_windows_come_back_after_a_quit_and_an_update() {
     let [_, own] = numbers(&mut app)[..] else { panic!() };
     within(&mut app, own, |app| app.ask(CLOSE));
     until(|| kept(&host).is_empty());
+}
+
+/// After the computer was restarted every Terminal is a new one, and has a
+/// number that another one had: each window has in front what stands where
+/// its own stood, of a split the same side.
+#[test]
+fn own_windows_have_in_front_what_they_had_after_the_computer_was_restarted() {
+    let host = Client::new();
+    let gone = terminal_in(&host, "Orbit", "Gone");
+    let [_, left, right] = ["Shell", "Left", "Right"].map(|name| terminal_in(&host, "Orbit", name));
+    host.ok(&["join", &right, &left, "right"]);
+    let [_, logs] = ["Notes", "Logs"].map(|name| terminal_in(&host, "Atlas", name));
+    let [_, two, _] = ["One", "Two", "Three"].map(|name| terminal_in(&host, "Comet", name));
+    host.ok(&["close", &gone]);
+    let mut app = main_window(&host, &logs);
+    let [orbit, comet] = ["Orbit", "Comet"].map(|folder| open(&mut app, &project(&host, folder)));
+    // The tab in front of each, and which of its Panes has the keys.
+    let fronts = |app: &mut App| -> Vec<(String, Option<usize>)> {
+        let front = |app: &mut App| {
+            let (tab, scene) = (front(app), app.scene());
+            let ids = |what: &str| scene.lines().filter_map(|line| line.strip_prefix(what)?.split(' ').next()).collect::<Vec<_>>();
+            (tab, ids("pane ").iter().position(|id| ids("pane-keys ").contains(id)))
+        };
+        numbers(app).into_iter().map(|window| within(app, window, front)).collect()
+    };
+    for (window, terminal) in [(orbit, &right), (comet, &two)] {
+        host.ok(&["focus", terminal]);
+        within(&mut app, window, |app| see(app, &format!("\npane-keys {terminal} ")));
+    }
+    let had = fronts(&mut app);
+    assert_eq!((had[0].0.as_str(), had[1].1, had[2].0.as_str()), ("Logs", Some(1), "Two"), "{had:?}");
+    // After a quit, and with the window as all else goes down.
+    for quit in [true, false] {
+        let numbered = keeper(&host).unwrap();
+        until(|| kept(&host).matches(&format!("\"{numbered} ")).count() == 3);
+        if quit {
+            ends(app, 1, QUIT);
+        } else {
+            app.child.kill().unwrap();
+            app.child.wait().unwrap();
+            drop(app);
+        }
+        goes_down(&host);
+        app = starts(&host);
+        stand(&mut app, 3);
+        until(|| fronts(&mut app) == had);
+    }
 }
 
 /// An agent asleep sleeps on as its project goes to a window of its own, as

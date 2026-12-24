@@ -1,6 +1,6 @@
 //! How the windows stand, kept on the disk: at the next start each of a
 //! project or of a workspace is there again as it was.
-use crate::app::sidebar::{Holds, Shape};
+use crate::app::sidebar::{Holds, Shape, parts::TabPlace};
 use crate::json::{self, Kind};
 
 /// How one of them stands.
@@ -12,8 +12,18 @@ pub struct Stands {
     /// What that is called in the list: to say what is gone by then.
     pub name: String,
     pub shape: Shape,
-    /// The Terminal in front in it.
-    pub front: Option<u32>,
+    pub front: Option<InFront>,
+}
+
+/// What a window has in front, as the next start finds it again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InFront {
+    /// The Terminal by its number, and the Keeper that gave it that.
+    pub terminal: u32,
+    pub keeper: String,
+    /// Where it stands: under another Keeper, as after the computer was
+    /// restarted, the number is another one's.
+    pub place: Option<TabPlace>,
 }
 
 impl Stands {
@@ -28,7 +38,9 @@ impl Stands {
             Holds::Workspace(id) => ("workspace", id.as_str()),
         };
         let Shape { hidden, width, panel, panel_width } = self.shape;
-        let words: [&str; 9] = [
+        let (keeper, place) = self.front.as_ref().map_or(("", None), |front| (&front.keeper, front.place.as_ref()));
+        let number = |at: Option<usize>| at.map(|at| at.to_string()).unwrap_or_default();
+        let words: [&str; 13] = [
             &self.computer,
             kind,
             of,
@@ -36,16 +48,21 @@ impl Stands {
             &width.to_string(),
             panel.map_or("by width", |open| if open { "panel" } else { "away" }),
             &panel_width.to_string(),
-            &self.front.map(|id| id.to_string()).unwrap_or_default(),
+            &number(self.front.as_ref().map(|front| front.terminal as usize)),
             &self.name,
+            keeper,
+            place.map_or("", |(workspace, ..)| workspace),
+            &number(place.map(|(_, tab, _)| *tab)),
+            &number(place.map(|(.., pane)| *pane)),
         ];
         format!("[{}]\n", words.map(json::quoted).join(","))
     }
 
+    /// What a later version adds at the end is left unread.
     fn of_line(line: &str) -> Option<Stands> {
         let Kind::Array(words) = json::parse(line)?.kind else { return None };
         let words: Vec<&str> = words.iter().map(|word| word.as_str()).collect::<Option<_>>()?;
-        let [computer, kind, of, list, width, panel, panel_width, front, name] = words[..] else { return None };
+        let [computer, kind, of, list, width, panel, panel_width, front, name, keeper, workspace, tab, pane, ..] = words[..] else { return None };
         let holds = match kind {
             "everything" => Holds::Everything,
             "project" => Holds::Project(of.to_owned()),
@@ -59,7 +76,9 @@ impl Stands {
             _ => None,
         };
         let shape = Shape { hidden: list == "away", width: points(width)?, panel, panel_width: points(panel_width)? };
-        Some(Stands { computer: computer.to_owned(), holds, name: name.to_owned(), shape, front: front.parse().ok() })
+        let place = || Some((workspace.to_owned(), tab.parse().ok()?, pane.parse().ok()?));
+        let front = front.parse().ok().map(|terminal| InFront { terminal, keeper: keeper.to_owned(), place: place() });
+        Some(Stands { computer: computer.to_owned(), holds, name: name.to_owned(), shape, front })
     }
 }
 
@@ -87,15 +106,18 @@ mod tests {
 
     #[test]
     fn what_is_kept_of_the_windows_is_read_again_as_it_was() {
-        let main = Stands { front: Some(12), ..stands("local", Holds::Everything, "") };
+        let front = |terminal, place| Some(InFront { terminal, keeper: "7 1766600000000001".into(), place });
+        let main = Stands { front: front(12, Some(("w-2".into(), 3, 1))), ..stands("local", Holds::Everything, "") };
         // A folder and a name can have anything in them.
         let odd = stands("local", Holds::Project("/code/a\tb\n“c” \"d\"\\".into()), "a\tb\n“c”");
-        let far = Stands { shape: Shape { hidden: false, width: 300., panel: Some(false), panel_width: 280. }, front: Some(4_000_000_000), ..stands("studio", Holds::Workspace("w-1".into()), "Fix login") };
+        let far = Stands { shape: Shape { hidden: false, width: 300., panel: Some(false), panel_width: 280. }, front: front(4_000_000_000, None), ..stands("studio", Holds::Workspace("w-1".into()), "Fix login") };
         let open = Stands { shape: Shape { panel: Some(true), ..far.shape }, ..odd.clone() };
         let all = [main.clone(), odd, far, open];
         let text = text(&all);
         assert_eq!(text.lines().count(), all.len());
         assert_eq!(read(&text), all);
+        // A later version can have more to say of each.
+        assert_eq!(read(&text.replace("]\n", ",\"more\"]\n")), all);
         // Nothing is kept of the main window alone, as for who has no other.
         assert_eq!(super::text(&[main]), "");
         assert_eq!(read(""), []);

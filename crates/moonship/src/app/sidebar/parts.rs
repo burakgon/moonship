@@ -4,6 +4,7 @@
 //! window hears on its own.
 use super::*;
 use crate::app::browser_pane;
+use crate::app::windows::InFront;
 
 /// What goes to another window, as the list of the one it leaves has it.
 #[derive(Debug, Clone, Default)]
@@ -191,6 +192,14 @@ impl Bar {
         let tab = tabs.iter().position(|ids| ids.contains(&front))?;
         let pane = tabs[tab].iter().position(|&id| id == front)?;
         Some((workspace, tab, pane))
+    }
+
+    /// The Terminal a window had in front as this says, where that is in
+    /// this one: by its number while the Keeper it has that from runs, else
+    /// by where it stood.
+    pub fn had_in_front(&self, had: &InFront, keeper: &str) -> Option<u32> {
+        let id = if had.keeper == keeper { Some(had.terminal) } else { had.place.as_ref().and_then(|place| self.terminal_at(place)) };
+        id.filter(|&id| self.has_terminal(id) && self.window_with(id) == Some(&self.holds))
     }
 
     /// What stands there is in front, as after another Keeper brought the

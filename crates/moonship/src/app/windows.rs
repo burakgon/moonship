@@ -9,7 +9,7 @@
 //! Each tells here what one sees in it, and hears here what another has to
 //! tell it.
 mod stands;
-pub use stands::Stands;
+pub use stands::{InFront, Stands};
 
 use super::connection::{Connection, Line};
 use super::question::Tone;
@@ -230,7 +230,7 @@ struct Register {
     /// and whether one could not open: then it waits for the next start.
     returning: Vec<(Stands, bool)>,
     /// What the main one had in front then, until it is so again.
-    had_in_front: Option<u32>,
+    had_in_front: Option<InFront>,
     kept: OnDisk,
     /// In a test, which words wait for as long as a file is there: what
     /// comes from another window, or that it is asked for.
@@ -641,7 +641,7 @@ pub fn show_main(tested: bool) {
 }
 
 /// How a window stands now, called by what it holds.
-pub fn stands(view: View, name: Option<&str>, shape: Shape, front: Option<u32>) {
+pub fn stands(view: View, name: Option<&str>, shape: Shape, front: Option<InFront>) {
     let news = REGISTER.with_borrow_mut(|register| {
         let several = register.open.len() > 1;
         let Some(known) = register.known(view).filter(|known| !known.awaits) else { return false };
@@ -666,9 +666,9 @@ pub fn called(view: View) -> Option<String> {
     })
 }
 
-/// The Terminal a window had in front as Moonship was closed. It is asked
-/// for once, as the window's list is there.
-pub fn had_in_front(view: View) -> Option<u32> {
+/// What a window had in front as Moonship was closed. It is asked for once,
+/// as the window's list is there.
+pub fn had_in_front(view: View) -> Option<InFront> {
     REGISTER.with_borrow_mut(|register| {
         let main = register.open.iter().any(|known| known.view == view && known.window.is_none());
         if main { register.had_in_front.take() } else { register.known(view)?.stands.as_mut()?.front.take() }
@@ -962,7 +962,7 @@ pub fn front_beside(view: View, computer: &str) -> Option<Front> {
 
 /// What each window has in front of a computer, as it said last.
 pub fn fronts(computer: &str) -> Vec<u32> {
-    REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.computer == computer).filter_map(|known| known.stands.as_ref()?.front).collect())
+    REGISTER.with_borrow(|register| register.open.iter().filter(|known| known.computer == computer).filter_map(|known| Some(known.stands.as_ref()?.front.as_ref()?.terminal)).collect())
 }
 
 /// Whether a window has the keys.

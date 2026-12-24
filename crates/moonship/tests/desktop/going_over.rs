@@ -17,7 +17,7 @@ const ENDED: &str = "Moonship’s background program ended. Bringing your tabs b
 const CARD: &str = "\nended card ";
 
 /// The words of the tab in front.
-fn front(app: &mut App) -> String {
+pub(super) fn front(app: &mut App) -> String {
     let (_, front) = tabs(app);
     let scene = app.scene();
     let tab = scene.lines().find(|line| line.starts_with(&format!("tab {front} ")));

@@ -40,8 +40,8 @@ impl Viewer {
     /// Terminal in front for all windows, which can be another one's.
     fn look_where_one_was(&mut self, view: View) {
         let Some(bar) = self.list_there(self.connection.name()) else { return };
-        let Some(id) = windows::had_in_front(view) else { return };
-        if bar.focus() != Some(id) && bar.has_terminal(id) && bar.window_with(id) == Some(bar.window_holds()) {
+        let had = windows::had_in_front(view).and_then(|had| bar.had_in_front(&had, &self.connection.numbered_by()));
+        if let Some(id) = had.filter(|&id| bar.focus() != Some(id)) {
             self.look_at(view, id);
         }
     }
