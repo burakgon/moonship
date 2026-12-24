@@ -324,6 +324,8 @@ struct Work {
     /// A commit was made: with a later read than this one it shows whether
     /// it left anything to commit.
     leaves_none: Option<u64>,
+    /// Whether that commit was pushed too.
+    pushed: bool,
 }
 
 impl Work {
@@ -394,6 +396,7 @@ impl Work {
             onto: None,
             went: false,
             leaves_none: None,
+            pushed: false,
         }
     }
 
@@ -931,6 +934,7 @@ impl Work {
     fn committed(&mut self, push: Done, state: Option<Box<State>>, what: Option<Doing>) {
         let (opens, told) = (std::mem::take(&mut self.open_after), state.is_some());
         self.made(state, None, what);
+        self.pushed = false;
         match push {
             // Its pull request opens once the push has gone.
             Done::Plan(plan) => (self.plan, self.open_after) = (Some(plan), opens),
@@ -1044,7 +1048,7 @@ impl Work {
         let key = if amend { form.preview.as_ref().map(|preview| preview.key.clone()) } else { None };
         let push_too = push_too || form.push;
         let doing = if amend { Doing::Amend } else { Doing::Commit };
-        self.open_after = open_after;
+        (self.open_after, self.pushed) = (open_after, push_too);
         // A repository's own hooks run at a commit: allowed at the press,
         // they are allowed first, in the same step.
         let allow = self.allowing.take();

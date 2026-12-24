@@ -291,6 +291,23 @@ fn after_a_commit_the_next_with_changes_is_chosen_and_a_push_moves_nothing() {
     assert!(!both.host.0.join("server.git/refs/heads/topic").exists());
 }
 
+/// Commit and Push goes on to the next as a commit alone does, and says what
+/// happened last.
+#[test]
+fn a_commit_that_is_pushed_too_says_that_and_the_next_with_changes_is_chosen() {
+    let mut both = Both::with(changed);
+    both.app.click("ship-box 0");
+    both.write_message("Say two");
+    both.says("next Commit 1 File in web");
+    assert!(both.app.menu_from("ship more").iter().any(|row| row == "Commit and Push"));
+    both.app.choose("Commit and Push");
+    both.says("said Pushed web.");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    both.says("repository 0 web, No changes");
+    let head = git_in(&both.web, &both.host.0, &["rev-parse", "HEAD"]);
+    assert_eq!(std::fs::read_to_string(both.host.0.join("web.git/refs/heads/topic")).unwrap().trim(), head);
+}
+
 /// The last commit leaves nothing changed in either: both stand in the list,
 /// in the project's order, though the pointer lies on the button still.
 #[test]

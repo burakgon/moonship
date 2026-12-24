@@ -334,6 +334,12 @@ pub fn together(names: &[String], many: &str) -> String {
     }
 }
 
+/// What is said once a step went in these: a push is what happened last, also
+/// where it went with its commit.
+fn done(pushed: bool, names: &str) -> String {
+    if pushed { format!("Pushed {names}.") } else { format!("Committed in {names}.") }
+}
+
 /// What the height of the part over the list was measured for, and that.
 type Room = ((String, [i32; 3], u64), i32);
 
@@ -1109,8 +1115,7 @@ impl Shipping {
                 }
             }
         };
-        let done = if round.push { "Pushed" } else { "Committed in" };
-        let said = (!round.went.is_empty()).then(|| format!("{done} {}.", together(&round.went, "repositories")));
+        let said = (!round.went.is_empty()).then(|| done(round.push, &together(&round.went, "repositories")));
         let several = &mut self.several[at];
         // What the last of them left is known here already.
         several.learn_from(&self.works);
@@ -1140,11 +1145,11 @@ impl Shipping {
     fn move_on(&mut self, now: Instant) -> bool {
         // A commit that went while its person was in another one takes them
         // from nothing there, nor when they come back.
-        let elsewhere = self.of_row().skip(1).filter_map(|work| work.leaves_none.take().map(|_| work.id.clone())).last();
+        let elsewhere = self.of_row().skip(1).filter_map(|work| work.leaves_none.take().map(|_| (work.id.clone(), work.pushed))).last();
         if let Some(several) = self.several_mut()
-            && let Some(id) = elsewhere
+            && let Some((id, pushed)) = elsewhere
         {
-            several.said = Some(format!("Committed in {}.", several.name(&id)));
+            several.said = Some(done(pushed, &several.name(&id)));
             return true;
         }
         let Some(work) = self.work_mut() else { return false };
@@ -1156,11 +1161,11 @@ impl Shipping {
         if left || work.plan.is_some() || work.trouble.is_some() || work.open_after || work.opening {
             return false;
         }
-        let id = work.id.clone();
+        let (id, pushed) = (work.id.clone(), work.pushed);
         let Some((next, name)) = self.several().and_then(|several| Some((several.after(&id)?, several.name(&id)))) else { return false };
         self.show_next(&next, now);
         if let Some(several) = self.several_mut() {
-            several.said = Some(format!("Committed in {name}."));
+            several.said = Some(done(pushed, &name));
         }
         true
     }
