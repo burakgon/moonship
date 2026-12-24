@@ -6330,8 +6330,14 @@ final class Flows: XCTestCase {
         let field = element("chat-field")
         field.tap()
         XCTAssertTrue(keys.waitForExistence(timeout: 5), app.debugDescription)
-        let seen = [lead, step, third].first { $0.isHittable && $0.frame.maxY < field.frame.minY }
-        try XCTUnwrap(seen, app.debugDescription).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
+        // On the first row of one that stands in sight, beside the way back to
+        // the end: on an open Duo the card is over the next.
+        let sight = element("chat-feed").frame.insetBy(dx: 0, dy: 14)
+        let seen = [lead, step, third].first {
+            $0.exists && sight.contains(CGPoint(x: $0.frame.midX, y: $0.frame.minY + 10))
+        }
+        try XCTUnwrap(seen, app.debugDescription).coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 10)).tap()
         XCTAssertTrue(keys.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(words.exists, app.debugDescription)
         capture("Two notes wait", fold: false)
