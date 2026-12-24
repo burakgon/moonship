@@ -55,10 +55,12 @@ impl Group {
     }
 }
 
-/// A row of the list: a heading, or one of the items.
+/// A row of the list: a heading, or one of the items. Under the repositories
+/// what comes is of one of them, the item that a heading names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Line {
     Head(&'static str),
+    Of(usize),
     Item(usize),
 }
 
@@ -83,6 +85,7 @@ impl Open {
             Some(Err(_)) => &[],
             None => &self.items,
         };
+        let of = self.items.iter().position(|item| item.group == Group::Repositories && item.held);
         let mut lines = Vec::new();
         let mut heading = None;
         let mut commits = 0;
@@ -101,18 +104,26 @@ impl Open {
                 continue;
             }
             let head = match (&self.bases, item.group) {
-                (Some(_), _) => Some(if matches!(item.shown, Some(Shown::Compare(..))) && item.end == "commit" { "Commits" } else { "Branches" }),
-                (None, group) => group.heading(),
+                (Some(_), _) => Some(Line::Head(if matches!(item.shown, Some(Shown::Compare(..))) && item.end == "commit" { "Commits" } else { "Branches" })),
+                (None, Group::Top) => of.map(Line::Of),
+                (None, group) => group.heading().map(Line::Head),
             };
             if head != heading {
-                if let Some(head) = head {
-                    lines.push(Line::Head(head));
-                }
+                lines.extend(head);
                 heading = head;
             }
             lines.push(Line::Item(at));
         }
         lines
+    }
+
+    /// What a heading says.
+    fn heading(&self, line: Line) -> Option<Cow<'static, str>> {
+        match line {
+            Line::Head(words) => Some(words.into()),
+            Line::Of(at) => Some(format!("Changes in {}", crate::app::shipping::short(&self.items[at].title)).into()),
+            Line::Item(_) => None,
+        }
     }
 
     fn item(&self, at: usize) -> Option<&SourceItem> {
@@ -143,7 +154,7 @@ impl Changes {
 
     pub(super) fn picker_draw(&self, open: &Open, g: &Geometry, theme: &Theme, scene: &mut super::scene::Scene) -> Option<Rect> {
         let lines = open.lines();
-        let heads: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| matches!(line, Line::Head(_))).map(|(at, _)| at).collect();
+        let heads: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| !matches!(line, Line::Item(_))).map(|(at, _)| at).collect();
         let layout = open.picker.lay_out(Self::size_of(g), g.scale, (lines.len(), lines.len()), None).with_heads(heads);
         let hint = if open.bases.is_some() { "Branch or commit" } else { "Find a commit, turn or branch" };
         let note = match &open.bases {
@@ -151,8 +162,9 @@ impl Changes {
             _ if open.reading.is_some() => "Reading the branches…",
             _ => "Nothing has that in its name",
         };
+        let plain = |name: Cow<'static, str>, end: Cow<'static, str>| Item { face: Face::None, name, aside: Cow::Borrowed(""), end, ink: None, state: None };
+        let head = |at: usize| lines.get(at).map(|line| plain(open.heading(*line).unwrap_or_default(), Cow::Borrowed("")));
         let item = |at: usize| match lines.get(at) {
-            Some(Line::Head(words)) => Item { face: Face::None, name: Cow::Borrowed(words), aside: Cow::Borrowed(""), end: Cow::Borrowed(""), ink: None, state: None },
             Some(Line::Item(i)) => {
                 let item = open.item(*i);
                 let icon = match item.map(|item| &item.shown) {
@@ -176,17 +188,16 @@ impl Changes {
                     state,
                 }
             }
-            None => Item { face: Face::None, name: Cow::Borrowed(""), aside: Cow::Borrowed(""), end: Cow::Borrowed(""), ink: None, state: None },
+            _ => head(at).unwrap_or_else(|| plain(Cow::Borrowed(""), Cow::Borrowed(""))),
         };
         let caret = open.picker.draw(&layout, theme, hint, note, None, item, &mut scene.marks);
         if let Some(words) = &mut scene.words {
             let describe = open.picker.describe(&layout, |at| match lines.get(at) {
-                Some(Line::Head(words)) => Item { face: Face::None, name: Cow::Borrowed(words), aside: Cow::Borrowed(""), end: Cow::Borrowed(""), ink: None, state: None },
                 Some(Line::Item(i)) => {
                     let item = open.item(*i);
-                    Item { face: Face::None, name: Cow::Owned(item.map(|item| item.title.clone()).unwrap_or_default()), aside: Cow::Borrowed(""), end: Cow::Owned(item.map(|item| format!("{}{}", item.end, if item.held { " | held" } else { "" })).unwrap_or_default()), ink: None, state: None }
+                    plain(item.map(|item| item.title.clone()).unwrap_or_default().into(), item.map(|item| format!("{}{}", item.end, if item.held { " | held" } else { "" })).unwrap_or_default().into())
                 }
-                None => Item { face: Face::None, name: Cow::Borrowed(""), aside: Cow::Borrowed(""), end: Cow::Borrowed(""), ink: None, state: None },
+                _ => head(at).unwrap_or_else(|| plain(Cow::Borrowed(""), Cow::Borrowed(""))),
             });
             words.push_str(&describe);
             if layout.card.height > 0 && lines.is_empty() {
@@ -213,7 +224,7 @@ impl Changes {
             return Outcome::Stay;
         }
         let lines = open.lines();
-        let heads: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| matches!(line, Line::Head(_))).map(|(at, _)| at).collect();
+        let heads: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| !matches!(line, Line::Item(_))).map(|(at, _)| at).collect();
         let layout = open.picker.lay_out(size, g.scale, (lines.len(), lines.len()), None).with_heads(heads);
         let pick = open.picker.input(view, event, &layout);
         view.request_frame();

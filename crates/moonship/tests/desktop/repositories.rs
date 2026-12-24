@@ -179,7 +179,7 @@ fn a_press_on_a_row_never_moves_the_button() {
     both.says("file 0 M README.md +1 −1 front");
     // The menu of what the page is of begins with the repositories.
     both.app.click("change source");
-    until(|| both.app.picks().starts_with(&["[Repositories]", "web | 1 file | held", "server | 2 files"].map(str::to_owned)));
+    until(|| both.app.picks().starts_with(&["[Repositories]", "web | 1 file | held", "server | 2 files", "[Changes in web]", "*Uncommitted | 1 file | held"].map(str::to_owned)));
     both.app.pick("server");
     until(|| both.app.scene().lines().any(|line| line.starts_with("changes ") && line.ends_with(" server · Uncommitted")));
     both.says("next Commit in web off");
@@ -519,7 +519,8 @@ fn a_turn_is_seen_in_each_repository_it_changed_and_goes_back_in_both() {
     page(&mut app, "server · Turn 1", "+made");
     see(&mut app, " Next: web, 1 file\n");
     app.click("change source");
-    until(|| app.picks().starts_with(&["[Repositories]", "web | 1 file", "server | 2 files | held"].map(str::to_owned)));
+    let rows = ["web | 1 file", "server | 2 files | held", "[Changes in server]"].map(str::to_owned);
+    until(|| app.picks().windows(rows.len()).any(|some| some == rows));
     app.ask("key down 35 0 1b 1b 1b");
     // Back in the chat: before the message, with the files of both.
     app.click(&format!("tab {}", String::from_utf8(chat.stdout).unwrap().trim()));
