@@ -88,6 +88,9 @@ struct StartPage: View {
             draft.awaitsFolder = false
             if draft.typing { draft.askKeyboard() }
         }
+        // No keyboard under a sheet, also where the menu that opened it gives
+        // the field its keyboard back a moment later.
+        .onChange(of: typing && covered) { _, under in if under { typing = false } }
         // Where there is no project yet, its folder comes first.
         .task(id: draft.asked) { if draft.typing, !covered, !now.known || now.source != nil { typing = true } }
         .modifier(StartReads(now: now, slow: $slow))

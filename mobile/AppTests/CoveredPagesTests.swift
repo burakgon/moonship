@@ -75,6 +75,31 @@ final class CoveredPagesTests: XCTestCase {
         XCTAssertNil(fleet.panel)
     }
 
+    /// The field of new work lets the keyboard go under a sheet, also where
+    /// the menu that opened it gives the keyboard back late, and has it again
+    /// once the sheet is gone.
+    func testTheFieldOfNewWorkHasNoKeyboardUnderASheet() async throws {
+        let stage = try await Stage()
+        defer { stage.close() }
+        let (fleet, words) = (stage.fleet, "Mend the lock")
+        fleet.startWorkspace()
+        fleet.startDraft.words = words
+        try await stage.until("There is no field") { stage.area(words) != nil }
+        let field = try XCTUnwrap(stage.area(words))
+        XCTAssertTrue(field.becomeFirstResponder())
+        try await stage.until("The page does not know that it has the keyboard") { fleet.startDraft.typing }
+        try await Task.sleep(for: .milliseconds(300))
+        fleet.openFolder(on: stage.host)
+        try await stage.sheet()
+        _ = field.becomeFirstResponder()
+        try await stage.until("It has the keyboard under the sheet") { !field.isFirstResponder }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(field.isFirstResponder)
+        fleet.close(.addProject(stage.host.id))
+        try await stage.until("It does not have it again") { stage.over == nil && field.isFirstResponder }
+        XCTAssertEqual(field.text, words)
+    }
+
     /// The pages over a pull request read it again, as its own does, once an
     /// agent's turn has ended: it may have pushed.
     func testThePagesOverAPullRequestReadItAgainAfterATurn() async throws {
