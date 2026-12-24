@@ -79,6 +79,7 @@ mod temp;
 mod unfit;
 mod page_split;
 mod project_flags;
+mod repositories;
 mod row_menu;
 mod arranging;
 mod again;
@@ -635,6 +636,7 @@ fn open(
         changes: None,
         shipping: Default::default(),
         starting: Default::default(),
+        repositories: Default::default(),
         given: Default::default(),
         dropping: Default::default(),
         stopping: None,
@@ -1368,6 +1370,8 @@ pub(super) struct Viewer {
     changes: Option<Changes>,
     shipping: super::shipping::Shipping,
     starting: starting::Starting,
+    /// What was asked about the Git repositories of a project.
+    repositories: repositories::Repositories,
     given: given::Given,
     dropping: dropping::Dropping,
     /// An agent told to stop so that its conversation goes on as a chat.
@@ -2271,6 +2275,7 @@ impl Viewer {
                 self.tend_starts(view);
                 self.tend_given(view);
                 self.tend_project_flags(view);
+                self.tend_repositories(view);
                 self.tend_arranging(view);
                 self.tend_drops(view);
                 self.tend_requests(view);
@@ -3288,7 +3293,7 @@ impl Viewer {
     /// whatever was in front, as with a command that goes to a Terminal.
     fn clear_front(&mut self, view: View) {
         self.put_away_cards(view);
-        self.starting.put_folders_away();
+        self.put_folders_away();
         self.finding = None;
         self.agent_picker = None;
         self.agents_card = None;
@@ -4391,7 +4396,9 @@ impl Viewer {
         self.draw_fall(&mut over);
         self.draw_sent_notes(&mut over);
         self.draw_link(&mut over);
-        self.draw_starting(view, &mut over);
+        if self.screen.is_none() {
+            self.draw_starting(view, &mut over);
+        }
         self.draw_request(view, &mut over);
         self.draw_switcher(view, &mut over);
         if let Some(finder) = &self.finding {
@@ -4420,6 +4427,9 @@ impl Viewer {
         self.draw_mcp_page(view, &mut over);
         // A card opened from Settings, over Settings and its pages.
         self.draw_over_settings(view, &mut over);
+        if self.screen.is_some() {
+            self.draw_starting(view, &mut over);
+        }
         self.draw_usage(&mut over);
         self.draw_awake(&mut over);
         self.draw_tidy(view, &mut over);

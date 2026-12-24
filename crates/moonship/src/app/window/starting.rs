@@ -148,12 +148,18 @@ impl Starting {
         self.folders.is_some()
     }
 
-    /// Puts them away with none chosen. The system's own panel is no part of
-    /// the window: what is chosen there still comes.
-    pub(super) fn put_folders_away(&mut self) {
-        if self.folders.take().is_some() {
-            self.wanted = None;
-        }
+    /// Shows the folders of a computer for something else than a project.
+    pub(super) fn choose_in(&mut self, folders: Folders) {
+        (self.folders, self.wanted) = (Some(folders), None);
+    }
+
+    pub(super) fn chooser(&mut self) -> Option<&mut Folders> {
+        self.folders.as_mut()
+    }
+
+    /// What was chosen there is what was wanted.
+    pub(super) fn chosen(&mut self) {
+        self.folders = None;
     }
 
     pub(super) fn card(&self) -> Option<&NewWorkspace> {
@@ -462,6 +468,7 @@ impl Viewer {
     }
 
     pub(super) fn want_folder(&mut self, view: View) {
+        self.no_repository();
         self.starting.wanted = Some(self.connection.clone());
         if self.connection.remote() || self.control {
             self.starting.folders = Some(Folders::open(view, self.connection.clone()));
@@ -471,7 +478,19 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Puts the folders of a computer away with none chosen. The system's own
+    /// panel is no part of the window: what is chosen there still comes.
+    pub(super) fn put_folders_away(&mut self) {
+        if self.starting.folders.take().is_some() {
+            self.starting.wanted = None;
+            self.no_repository();
+        }
+    }
+
     pub(super) fn folder_chosen(&mut self, view: View, path: Option<String>) {
+        if self.repository_chosen(view, path.as_deref()) {
+            return;
+        }
         let Some(connection) = self.starting.wanted.take() else { return };
         // Nothing chosen: whatever asked for it is still there.
         let Some(path) = path else { return };
@@ -605,8 +624,9 @@ impl Viewer {
             return false;
         }
         // Settings or Search, over the page, has what is pressed and typed,
-        // and the commands that are its own; any other puts it away.
-        if self.screen.is_some() || self.finding.is_some() {
+        // and the commands that are its own; any other puts it away. The
+        // folders of a computer, asked for there, stand over it.
+        if (self.screen.is_some() || self.finding.is_some()) && !self.starting.choosing() {
             let answers = if self.finding.is_some() { super::finding::answers } else { super::setting_card::answers };
             let its = match event {
                 Event::Command(number) => Command::numbered(*number).is_none_or(answers),
@@ -703,7 +723,7 @@ impl Viewer {
             self.copy_told(view, event);
             match outcome {
                 folders::Outcome::Stay => {}
-                folders::Outcome::Close => self.starting.put_folders_away(),
+                folders::Outcome::Close => self.put_folders_away(),
                 folders::Outcome::Chosen(path) => self.folder_chosen(view, Some(path)),
             }
             return true;

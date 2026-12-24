@@ -176,6 +176,12 @@ pub(super) enum Offer {
     ProjectPage(String),
     CleanUp(String),
     AddProjectOn(String),
+    /// One more Git repository for a project: its computer and folder, and
+    /// the repository's, or none to choose it first.
+    AddRepository(String, String, Option<String>),
+    /// One of its project's for a piece of work, by the work's row, the
+    /// repository's id and its name.
+    JoinRepository(String, String, String),
     /// The branch new work of a project starts from, chosen on the
     /// Projects page of a computer there.
     ProjectStart(usize, String, String),
@@ -1272,6 +1278,8 @@ impl Viewer {
             Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.add_project_on(view, computer),
+            Offer::AddRepository(computer, root, folder) => self.add_repository(view, &computer, &root, folder),
+            Offer::JoinRepository(row, id, name) => self.join_repository(view, row, id, name),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
             Offer::ProjectDefault(section, root, key, value) => self.project_default(view, section, &root, key, &value),
             Offer::ProjectMore(word) => self.project_more(view, word),

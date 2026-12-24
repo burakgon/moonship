@@ -491,3 +491,94 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
     app.click(&format!("pull-tab {tab}"));
     until(|| tabs(&mut app).iter().any(|tab| tab == "front server #8 Keep the login"));
 }
+
+/// Where the worktrees of a piece of work stand, by the name its branch has.
+fn work_of(host: &Client, label: &str) -> PathBuf {
+    let place = host.0.join("Moonship Workspaces");
+    let projects = std::fs::read_dir(&place).unwrap_or_else(|why| panic!("{}: {why}", place.display()));
+    let mut works = projects.flatten().map(|project| project.path().join(label)).filter(|work| work.is_dir());
+    works.next().unwrap_or_else(|| panic!("no {label} in {}", place.display()))
+}
+
+/// Whether the open menu has the submenu "Add Repository".
+fn adds_a_repository(app: &mut App) -> bool {
+    app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" sub Add Repository"))
+}
+
+/// A project gets a repository from its own menu: one of the projects of
+/// that computer by a press on its name, or one whose folder is chosen. What
+/// is no repository is said where the folder was chosen, and Undo takes one
+/// out again.
+#[test]
+fn a_repository_goes_into_a_project_from_its_menu_and_out_again_with_undo() {
+    let host = Client::new();
+    let [web, server, _] = ["web", "server", "docs"].map(|name| repository(&host, name));
+    for folder in [&web, &server] {
+        shell_in(&host, folder);
+        host.ok(&["projects", "add", folder.to_str().unwrap()]);
+    }
+    std::fs::create_dir_all(host.0.join("notes")).unwrap();
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    let has = |names: &[&str]| {
+        let told = host.ok(&["projects", "repositories", web.to_str().unwrap()]);
+        let told: Vec<&str> = told.split(r#""name":""#).skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
+        told == names
+    };
+    see(&mut app, "\nworkspace local.web ");
+    until(|| app.menu_of("workspace local.web").iter().any(|item| item == "server"));
+    app.choose("server");
+    until(|| has(&["web", "server"]));
+    until(|| closing::toasts(&mut app) == ["server was added. | Undo"]);
+    // It is offered no more, and the project it is of itself stays.
+    until(|| !app.menu_of("workspace local.web").iter().any(|item| item == "server"));
+    app.ask(starting::ESCAPE);
+    assert!(app.row("local.server").is_some());
+    closing::press_offer(&mut app);
+    until(|| has(&["web"]));
+    // Any other by its folder, which stays to be chosen where it was wrong.
+    until(|| app.menu_of("workspace local.web").iter().any(|item| item == "Choose Folder…"));
+    app.choose("Choose Folder…");
+    see(&mut app, "\nfolders local ");
+    let folders = |app: &mut App, says: &str| app.scene().lines().any(|line| line.starts_with("folders local ") && line.ends_with(says));
+    app.pick("notes");
+    until(|| folders(&mut app, "/notes"));
+    app.click("button pick-done");
+    until(|| folders(&mut app, " There is no Git repository in this folder."));
+    // ← goes up from it.
+    send_key(&mut app, 0x7b, 0);
+    app.pick("docs");
+    until(|| has(&["web", "docs"]) && !app.scene().contains("\nfolders "));
+    // The system's own panel is gone as it answers: there it is said below.
+    until(|| app.menu_of("workspace local.web").iter().any(|item| item == "Choose Folder…"));
+    app.choose("Choose Folder…");
+    app.ask(&format!("agents-folder {}", host.0.join("notes").display()));
+    until(|| app.scene().lines().any(|line| line.starts_with("opening failed ") && line.ends_with(" There is no Git repository in this folder.")));
+    assert!(has(&["web", "docs"]) && !app.scene().contains("\nfolders "));
+}
+
+/// A piece of work gets one more repository of its project from its own
+/// menu, on the branch it has; the menu offers those it lacks, and nothing
+/// where it has them all.
+#[test]
+fn a_piece_of_work_gets_another_repository_of_its_project() {
+    let mut both = Both::with(|host, _, _| {
+        let list = host.ok(&["projects", "list"]);
+        let web = first_workspace(&list);
+        host.ok(&["projects", "create", web, "Fix login", "--repositories", web]);
+    });
+    let work = work_of(&both.host, "fix-login");
+    let app = &mut both.app;
+    see(app, "\nworkspace local.Fix_login ");
+    until(|| app.menu_of("workspace local.Fix_login").iter().any(|item| item == "server"));
+    assert!(adds_a_repository(app), "{}", app.scene());
+    app.choose("server");
+    until(|| closing::toasts(app) == ["server was added."]);
+    assert_eq!(git_in(&work.join("server"), &both.host.0, &["branch", "--show-current"]), "ms/fix-login");
+    until(|| app.menu_of("workspace local.Fix_login").iter().all(|item| item != "server"));
+    assert!(!adds_a_repository(app), "{}", app.scene());
+    app.ask(starting::ESCAPE);
+    // Changes shows it with the other at once.
+    app.click("workspace local.Fix_login");
+    until(|| panel_of(app).iter().any(|line| line.starts_with("repository 1 server")));
+}

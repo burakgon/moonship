@@ -136,6 +136,19 @@ impl Bar {
         self.projects.workspace(id).or_else(|| self.projects.workspace(self.sidebar.helpers.root(id)))
     }
 
+    /// The agents, each once, that run in a Terminal of a workspace and not
+    /// as a chat: what one starts with is what it keeps until it ends.
+    pub fn agents_in_terminals(&self, ws: &Workspace) -> Vec<crate::agents::Agent> {
+        let runs = |id: &&u32| self.chat_of(**id).is_none() && self.agent(**id).is_some_and(|facts| facts.exited.is_none());
+        let mut agents: Vec<_> = Vec::new();
+        for agent in ws.terminals.iter().filter(runs).filter_map(|&id| self.agent_in(id)) {
+            if !agents.contains(&agent) {
+                agents.push(agent);
+            }
+        }
+        agents
+    }
+
     /// Whether a workspace, or a repository of one, is still there, as far as
     /// its computer has told.
     pub fn keeps(&self, id: &str) -> bool {

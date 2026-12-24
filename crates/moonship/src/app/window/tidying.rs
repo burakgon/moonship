@@ -109,6 +109,9 @@ pub(super) enum Back {
     Group(String, ProjectGroup),
     /// The project with this folder that was archived there is shown again.
     Project(String, String),
+    /// A repository that was put into a project there leaves it, or one that
+    /// was taken out goes in again.
+    Repository(String, super::repositories::What),
 }
 
 /// The first command a toast's Undo of rows gives: one a toast.
@@ -774,6 +777,7 @@ impl Viewer {
                 Back::Rows(asks) => self.tidying.sending.push(tidy::send(asks, view.waker())),
                 Back::Group(computer, group) => self.group_again(view, &computer, &group),
                 Back::Project(computer, root) => self.project_flag(view, &computer, &root, "archived", false),
+                Back::Repository(computer, what) => self.repository_back(view, &computer, what),
             }
             view.request_frame();
             return true;

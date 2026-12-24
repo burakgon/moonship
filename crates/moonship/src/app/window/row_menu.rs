@@ -35,6 +35,7 @@ impl Viewer {
         if ready {
             menu.add("New Work…", Offer::List(Action::Add { computer: computer.clone(), project: root.clone() }));
         }
+        self.add_repository_item(&mut menu, computer, root);
         menu.rule();
         self.standing_items(&mut menu, projects, computer, root);
         menu.rule();
@@ -79,6 +80,7 @@ impl Viewer {
         if bar.projects.ready {
             menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));
         }
+        self.add_repository_item(&mut menu, computer, &ws.root);
         menu.rule();
         self.standing_items(&mut menu, Some(&bar.projects), computer, &ws.root);
         menu.rule();
@@ -127,6 +129,7 @@ impl Viewer {
         menu.add("New Tab", Offer::Shell(ws.id.clone()));
         if bar.projects.ready {
             menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));
+            self.join_repository_item(&mut menu, ws);
             if bar.projects.tasks {
                 menu.add("Rename…", Offer::RenameWorkspace(ws.id.clone()));
             }

@@ -246,14 +246,15 @@ impl Viewer {
             toasts.remove(oldest);
         }
         toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false, undo: false, meanwhile: None });
+
         view.waker().wake_after(TOAST_FOR);
         view.request_frame();
     }
 
     /// Says what goes on until it is over: `meanwhile_over` with the number
     /// told back puts it away, for what came of it to be said.
-    pub(super) fn toast_meanwhile(&mut self, view: View, icon: Icon, words: String) -> u32 {
-        self.toast(view, Some(icon), words, None);
+    pub(super) fn toast_meanwhile(&mut self, view: View, icon: Option<Icon>, words: String) -> u32 {
+        self.toast(view, icon, words, None);
         self.floating.meanwhile = self.floating.meanwhile.wrapping_add(1);
         if let Some(shown) = self.floating.toasts.last_mut() {
             shown.meanwhile = Some(self.floating.meanwhile);

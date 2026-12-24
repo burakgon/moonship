@@ -43,6 +43,9 @@ pub(in crate::app) struct Part {
     waiting: Vec<projects::Opening>,
     /// What goes to sleep or wakes yet, of a window that closes.
     sleeping: sleeping::Part,
+    /// The repositories that are being added and taken out, of one that
+    /// closes.
+    repositories: repositories::Part,
     desk: actions::Part,
     starting: starting::Along,
     leaving: Vec<upkeep::Leaving>,
@@ -142,6 +145,7 @@ impl Viewer {
             left_pages: if goes.all() { std::mem::take(&mut self.left_pages) } else { Vec::new() },
             computer_draft: self.computer_draft.take_if(|_| goes.all()),
             sleeping: self.sleeping.part(&goes),
+            repositories: self.repositories.part(&goes),
             opening,
             waiting,
             starting,
@@ -237,6 +241,7 @@ impl Viewer {
             opening,
             waiting,
             sleeping,
+            repositories,
             desk,
             starting,
             leaving,
@@ -329,6 +334,7 @@ impl Viewer {
         }
         self.join_waiting(view, waiting);
         self.sleeping.join(sleeping);
+        self.repositories.join(repositories);
         if unpasted {
             self.tell_failure(view, "Window changed · nothing pasted");
         }

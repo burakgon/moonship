@@ -578,7 +578,7 @@ impl Viewer {
                 let many: usize = asked.parts.iter().map(|(_, ids)| ids.len()).sum();
                 let (route, first) = (asked.parts[0].0.clone(), asked.parts[0].1[0]);
                 let words = if many == 1 { format!("Putting “{}” to sleep…", self.sleeper_name(&route, first)) } else { format!("Putting {many} agents to sleep…") };
-                let said = self.toast_meanwhile(view, Icon::Moon, words);
+                let said = self.toast_meanwhile(view, Some(Icon::Moon), words);
                 self.sleeping.asked[at].said = Some(said);
             }
             at += 1;

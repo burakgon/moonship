@@ -25,6 +25,8 @@ pub struct Folders {
     /// What was typed when it was asked for.
     asked: String,
     problem: Option<String>,
+    /// What is looked for: a project, or a repository for one.
+    sought: &'static str,
 }
 
 pub enum Outcome {
@@ -33,13 +35,24 @@ pub enum Outcome {
     Chosen(String),
 }
 
-const CHOOSE: &str = "Open This Folder";
-
 impl Folders {
     pub fn open(view: View, connection: Connection) -> Self {
-        let mut this = Self { connection, list: Picker::default(), listing: None, steps: vec![], pending: None, asked: String::new(), problem: None };
+        Self::of(view, connection, "project")
+    }
+
+    /// The same for a Git repository that goes into a project.
+    pub fn of_repositories(view: View, connection: Connection) -> Self {
+        Self::of(view, connection, "repository")
+    }
+
+    fn of(view: View, connection: Connection, sought: &'static str) -> Self {
+        let mut this = Self { connection, list: Picker::default(), listing: None, steps: vec![], pending: None, asked: String::new(), problem: None, sought };
         this.go(view, vec![]);
         this
+    }
+
+    fn choose(&self) -> &'static str {
+        if self.sought == "project" { "Open This Folder" } else { "Add This Folder" }
     }
 
     fn go(&mut self, view: View, steps: Vec<String>) {
@@ -107,7 +120,7 @@ impl Folders {
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let found: Vec<_> = self.found().into_iter().cloned().collect();
-        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(CHOOSE));
+        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(self.choose()));
         // Left and Right go up and into a folder while nothing is typed.
         let into = matches!(event, Event::Key(key) if key.code == 0x7c && !key.composing
             && key.kind == Some(desktop::window::KeyKind::Down)) && self.list.text.value.is_empty();
@@ -159,21 +172,21 @@ impl Folders {
     fn hint(&self) -> String {
         let place = self.steps.last().map_or("the home folder", String::as_str);
         match self.connection.name() {
-            "local" => format!("Find a project in {place}"),
-            name => format!("Find a project on {name}, in {place}"),
+            "local" => format!("Find a {} in {place}", self.sought),
+            name => format!("Find a {} on {name}, in {place}", self.sought),
         }
     }
 
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
         super::picker::behind(size, theme, marks);
         let found = self.found();
-        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(CHOOSE));
-        self.list.draw(&layout, theme, &self.hint(), &self.note(), Some(CHOOSE), |at| item(found[at]), marks)
+        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(self.choose()));
+        self.list.draw(&layout, theme, &self.hint(), &self.note(), Some(self.choose()), |at| item(found[at]), marks)
     }
 
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let found = self.found();
-        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(CHOOSE));
+        let layout = self.list.lay_out(size, scale, (found.len(), usize::MAX), Some(self.choose()));
         format!("folders {} 0 0 0 0 {}\n{}", self.connection.name(), self.note(), self.list.describe(&layout, |at| item(found[at])))
     }
 }
