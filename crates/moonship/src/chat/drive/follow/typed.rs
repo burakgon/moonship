@@ -19,6 +19,8 @@ use vt::Screen;
 const LOOKS: u32 = 25;
 /// How many a line has, on a busy computer.
 const DRAWS: u32 = 50;
+/// From how many letters on the end of a line is taken for it.
+const LONG: usize = 24;
 /// How many the list has to come up.
 const OPENS: u32 = 60;
 /// The most keys that go to a row or a level: a list longer than that is
@@ -90,13 +92,15 @@ impl Line {
         })
     }
 
-    /// Return, once the line shows. A long one may show its end alone.
+    /// Return, once the line shows. A long one may show its end alone, or a
+    /// mark in its place; a few letters like its end are a person's.
     fn shown(&mut self, screen: &Screen) -> Next {
         let plain = |text: &str| text.split_whitespace().collect::<String>();
         let there = prompt(screen).map(|prompt| plain(&prompt.draft));
         let line = plain(&self.line);
+        let its = |there: &str| there == line || there.len() >= LONG && line.ends_with(there) || there.starts_with("[Pastedtext#");
         match there {
-            Some(there) if !there.is_empty() && line.ends_with(&there) => {}
+            Some(there) if its(&there) => {}
             // Behind words, or a `!`, that came before it.
             Some(there) if there.ends_with(&line) => {
                 self.at = At::Out;
@@ -450,10 +454,18 @@ mod tests {
             assert_eq!(keys(command.next(&there(&format!("{theirs}{line}"), "  ⏸ manual mode on"))), "\x7f".repeat(line.len()));
             assert_eq!(command.next(&there(theirs, "  ⏸ manual mode on")), Next::Never(open::unsent()));
         }
-        // A long line shows its end alone where the screen is small.
-        let mut compact = Compact::new("the plan and the names").unwrap();
-        compact.next(&quiet());
-        assert_eq!(keys(compact.next(&there("and the names", "  ⏸ manual mode on"))), "\r");
+        // Their letter alone shows first, and is how the command ends.
+        let mut command = Command::clear();
+        command.next(&quiet());
+        assert_eq!(command.next(&there("r", "  ⏸ manual mode on")), Next::Wait);
+        assert_eq!(keys(command.next(&there("r/clear", "  ⏸ manual mode on"))), "\x7f".repeat(6));
+        // A long line shows its end alone where the screen is small, or a
+        // mark in its place.
+        for shows in ["what we decided on, and the names", "[Pasted text #1]"] {
+            let mut compact = Compact::new("keep the plan, what we decided on, and the names").unwrap();
+            compact.next(&quiet());
+            assert_eq!(keys(compact.next(&there(shows, "  ⏸ manual mode on"))), "\r", "{shows}");
+        }
         // Something else came up: Return would choose there.
         let list = screen(&["  Rewind", "  ❯ 1. Before the last message"]);
         let mut command = Command::clear();
