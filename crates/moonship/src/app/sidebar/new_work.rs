@@ -63,6 +63,13 @@ impl Bar {
         }
     }
 
+    /// Whether a workspace itself is in front, and none of its Terminals:
+    /// where new work is written for its folder, and in a window of its own
+    /// with no Terminal open.
+    fn bare(&self) -> bool {
+        self.new_work.is_some() || self.focus().is_none() && self.held_workspace().is_some()
+    }
+
     /// The Terminal the workspace in front is looked at from: the one keys
     /// go to; beside the page new work is written on, the project's used
     /// last, where one of it is open.
@@ -77,7 +84,7 @@ impl Bar {
     /// keys go to; beside the page new work is written on in its project's
     /// own, through a Terminal that stands there, if one does.
     pub fn files_in_front(&self) -> Option<Stand> {
-        if self.new_work.is_none() {
+        if !self.bare() {
             return self.focus().map(|id| self.stands_at(id)).filter(|at| !at.folder.is_empty());
         }
         let ws = self.workspace_in_front()?;
@@ -107,9 +114,9 @@ impl Bar {
     /// The branch of the workspace in front, as far as its computer has
     /// told.
     pub fn branch_in_front(&self) -> Option<&str> {
-        match &self.new_work {
-            Some(_) => self.workspace_in_front().filter(|_| self.projects.ready).map(|ws| ws.branch.as_str()),
-            None => self.projects.branch(self.focus()?),
+        match self.bare() {
+            true => self.workspace_in_front().filter(|_| self.projects.ready).map(|ws| ws.branch.as_str()),
+            false => self.projects.branch(self.focus()?),
         }
     }
 
@@ -117,9 +124,9 @@ impl Bar {
     /// in the strip: beside a Terminal those of the folder it works in, and
     /// beside the page new work is written on those of its project.
     pub fn has_file(&self, id: u32, folder: &str) -> bool {
-        match &self.new_work {
-            Some(_) => self.workspace_in_front().is_some_and(|ws| ws.folder == folder || self.projects.workspace(id).is_some_and(|of| of.id == ws.id)),
-            None => self.focus().and_then(|id| self.works_in(id)) == Some(folder),
+        match self.bare() {
+            true => self.workspace_in_front().is_some_and(|ws| ws.folder == folder || self.projects.workspace(id).is_some_and(|of| of.id == ws.id)),
+            false => self.focus().and_then(|id| self.works_in(id)) == Some(folder),
         }
     }
 
@@ -127,7 +134,7 @@ impl Bar {
     pub fn tabs_go_to(&self) -> Option<&Workspace> {
         let ws = match &self.new_work {
             Some(_) => self.workspace_in_front(),
-            None => self.focus().and_then(|id| self.projects.workspace(id)),
+            None => self.focus().map_or_else(|| self.held_workspace(), |id| self.projects.workspace(id)),
         };
         ws.filter(|_| self.projects.ready)
     }

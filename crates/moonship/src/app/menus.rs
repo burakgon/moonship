@@ -245,10 +245,20 @@ pub enum Command {
     /// A shell in the folder in front, as a project that is never saved
     /// and leaves with its last tab.
     NewTempProject = 344,
+    /// What is in front in a window of its own, or back in the main one.
+    OpenInNewWindow = 345,
+    OpenInMainWindow = 346,
+    /// Closes the window, and nothing in it: that is in another then.
+    CloseWindow = 347,
+    /// Brings the main window forward, or opens it again.
+    MainWindow = 348,
 }
 
 impl Command {
-    const ALL: [Command; 139] = [
+    /// Those of windows, which are there while they do something.
+    pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
+
+    const ALL: [Command; 143] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -388,6 +398,10 @@ impl Command {
         Command::CleanUpWorkspaces,
         Command::Agents,
         Command::NewTempProject,
+        Command::OpenInNewWindow,
+        Command::OpenInMainWindow,
+        Command::CloseWindow,
+        Command::MainWindow,
     ];
 
     /// Every command, in the order of their numbers.
@@ -419,7 +433,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | NewTempProject | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks
+                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks | CloseWindow | MainWindow
         )
     }
 
@@ -446,6 +460,8 @@ impl Command {
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | BrowserProfiles | ImportCookies
             | AddProject | Projects | CleanUpWorkspaces | Agents | NewTempProject => Reach::Front,
+            // Another window takes it along as it is, or comes forward.
+            OpenInNewWindow | OpenInMainWindow | CloseWindow | MainWindow => Reach::Window,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -613,9 +629,10 @@ pub fn heading_over(tag: isize) -> Option<&'static str> {
     HEADINGS.iter().find(|(command, _)| *command as isize == tag).map(|(_, words)| *words)
 }
 
-/// The key of a step in the list, on a Mac: GNOME moves windows between
-/// workspaces with Ctrl, Alt and the arrows.
-const fn step_key(key: &'static str) -> &'static str {
+/// The key of an item that has one on a Mac alone. On Linux GNOME moves
+/// windows between workspaces with Ctrl, Alt and the arrows, and Ctrl, Shift
+/// and W close a tab.
+const fn mac_key(key: &'static str) -> &'static str {
     if cfg!(target_os = "macos") { key } else { "" }
 }
 
@@ -643,6 +660,8 @@ pub const APP: [Menu; 7] = [
             Do("Clean Up Workspaces…", Command::CleanUpWorkspaces as isize, "", 0),
             Do("Open in Editor", Command::OpenInEditor as isize, "o", COMMAND | OPTION),
             Do("Open In…", Command::OpenInMenu as isize, "", 0),
+            Do("Open in New Window", Command::OpenInNewWindow as isize, "", 0),
+            Do("Open in Main Window", Command::OpenInMainWindow as isize, "", 0),
             Separator,
             Do("Run Action", Command::RunAction as isize, "r", COMMAND),
             Do("Run Another Action…", Command::ActionsMenu as isize, "r", COMMAND | OPTION),
@@ -661,6 +680,7 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
+            Do("Close Window", Command::CloseWindow as isize, mac_key("w"), COMMAND | SHIFT),
             Do("Reopen Closed Tab", Command::ReopenTab as isize, "t", COMMAND | SHIFT),
             Separator,
             Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
@@ -669,8 +689,8 @@ pub const APP: [Menu; 7] = [
             Do("Put Quiet Agents to Sleep", Command::SleepQuiet as isize, "", 0),
             Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
             Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
-            Do("Move Up in Sidebar", Command::MoveUp as isize, step_key("\u{f700}"), CONTROL | OPTION | COMMAND),
-            Do("Move Down in Sidebar", Command::MoveDown as isize, step_key("\u{f701}"), CONTROL | OPTION | COMMAND),
+            Do("Move Up in Sidebar", Command::MoveUp as isize, mac_key("\u{f700}"), CONTROL | OPTION | COMMAND),
+            Do("Move Down in Sidebar", Command::MoveDown as isize, mac_key("\u{f701}"), CONTROL | OPTION | COMMAND),
             Separator,
             Do("New File…", Command::NewFile as isize, "", 0),
             Do("New Folder…", Command::NewFolder as isize, "", 0),
@@ -746,6 +766,7 @@ pub const APP: [Menu; 7] = [
             Do("Move Divider Down", Command::DividerDown as isize, "\u{f701}", CONTROL | COMMAND),
             Do("Balance Split", Command::BalanceSplit as isize, "=", CONTROL | COMMAND),
             Separator,
+            Do("Main Window", Command::MainWindow as isize, "", 0),
             Action("Bring All to Front", c"arrangeInFront:", "", 0),
         ],
     },

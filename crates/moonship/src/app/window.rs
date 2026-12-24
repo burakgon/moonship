@@ -618,6 +618,7 @@ fn open(
         offers: Default::default(),
         titled: String::new(),
         split_titled: false,
+        windows_unfit: None,
         secured: false,
         hooking: None,
         computers: None,
@@ -1329,6 +1330,8 @@ pub(super) struct Viewer {
     /// The Panes menu calls Split Right and Split Down the tab's moves
     /// while a page is in front (0.31).
     split_titled: bool,
+    /// Which commands of windows the menu bar was told to leave out.
+    windows_unfit: Option<Vec<Command>>,
     /// Whether the keys are held for the App now, as Secure Keyboard Entry
     /// asks: only while this window has them.
     secured: bool,
@@ -1492,6 +1495,9 @@ impl Handler for Viewer {
         let event = if matches!(event, Event::Quit) { Event::Close } else { event };
         if matches!(event, Event::Close) && !self.main() {
             return self.close_own(view);
+        }
+        if matches!(event, Event::Reopen) {
+            return self.reopened(view);
         }
         if matches!(event, Event::Wake) && (self.showing_identity || self.connection.identity_notice().is_some()) {
             view.request_frame();
@@ -2245,6 +2251,7 @@ impl Viewer {
                 self.point_card(view, None);
             }
             Event::Open(path) => self.open_folder(view, &path),
+            // Taken before anything that is in front here: see `event`.
             Event::Folder(_) | Event::Reopen => {}
             Event::Files(paths) => {
                 if let Some(bar) = &self.bar {
@@ -2307,10 +2314,13 @@ impl Viewer {
                                 self.close_page(view, key);
                             } else if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                                 self.ask_to_close(&[id]);
+                            } else {
+                                self.close_empty(view);
                             }
                         }
                         Command::CheckForUpdates | Command::WhatsNew => self.show_notes(view, command == Command::CheckForUpdates),
                         Command::Quit => self.quit(view),
+                        Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => self.window_command(view, command),
                         Command::NewTerminal => self.open_from_selection(view, projects::Shortcut::Tab),
                         Command::RenameTerminal => {
                             if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
@@ -3502,7 +3512,7 @@ impl Viewer {
     /// `working-directory` is second to it, also when that folder is gone.
     fn new_terminal(&mut self, view: View) {
         let (argv, start, env) = self.connection.shell(&self.settings);
-        let here = self.panes.get(self.focused).and_then(|pane| {
+        let front = self.panes.get(self.focused).and_then(|pane| {
             let bar = self.bar.as_ref()?;
             if !bar.projects.ready
                 && let Some(ws) = bar.projects.workspace(pane.id).filter(|w| !w.folder.is_empty())
@@ -3511,6 +3521,7 @@ impl Viewer {
             }
             bar.works_in(pane.id)
         });
+        let here = front.or_else(|| self.bar.as_ref()?.held_folder());
         let cwd =
             here.filter(|folder| self.connection.remote() || std::path::Path::new(folder).is_dir()).map_or(start, str::to_owned);
         self.start_terminal(view, Request::Open { argv, cwd, env }, None);
@@ -3589,7 +3600,7 @@ impl Viewer {
     /// `start`.
     fn agent_request(&self, workspace: Option<super::projects::Workspace>, argv: Vec<String>, start: String, env: Vec<String>) -> Option<Request> {
         let bar = self.bar.as_ref()?;
-        let here = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default().to_owned();
+        let here = bar.focus().and_then(|id| bar.works_in(id)).or_else(|| bar.held_folder()).unwrap_or_default().to_owned();
         // Another computer of before 0.17 looks for an agent outside its
         // PATH only when it is asked by folder.
         let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
@@ -3617,12 +3628,13 @@ impl Viewer {
         if self.starting.writing() {
             return self.tab_from_page(view);
         }
-        if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready)
-            && let Some(workspace) = bar.selection().and_then(|id| bar.workspace_id(id)).map(str::to_owned)
-        {
-            self.open_workspace_tab(view, workspace);
-        } else {
-            self.new_terminal(view);
+        let there = self.bar.as_ref().filter(|bar| bar.projects.ready).and_then(|bar| match bar.selection() {
+            Some(id) => bar.workspace_id(id),
+            None => bar.tabs_go_to().map(|ws| ws.id.as_str()),
+        });
+        match there.map(str::to_owned) {
+            Some(workspace) => self.open_workspace_tab(view, workspace),
+            None => self.new_terminal(view),
         }
     }
 
@@ -4057,9 +4069,15 @@ impl Viewer {
         // Ghostty's and iTerm2's are: in Mission Control, the Window menu
         // and VoiceOver. While new work is written it is called so.
         if self.bar.is_some() || self.connection.remote() {
-            let title = match &self.bar {
-                Some(_) if self.starting.writing() => Cow::Borrowed("New Work"),
-                bar => bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))).unwrap_or(Cow::Borrowed("Moonship")),
+            let front = match &self.bar {
+                Some(_) if self.starting.writing() => Some(Cow::Borrowed("New Work")),
+                bar => bar.as_ref().and_then(|b| b.selection().map(|id| b.name(id))),
+            };
+            // One of its own goes by what it holds first.
+            let title = match (self.bar.as_ref().and_then(Bar::window_name), front) {
+                (Some(name), Some(front)) if *front != *name => Cow::Owned(format!("{name} · {front}")),
+                (Some(name), _) => Cow::Borrowed(name),
+                (None, front) => front.unwrap_or(Cow::Borrowed("Moonship")),
             };
             let title = match self.connection.host() {
                 Some(host) => Cow::Owned(format!("{} · {title}", host.name)),
@@ -4071,6 +4089,7 @@ impl Viewer {
             }
         }
         self.title_splits(view);
+        self.show_window_rows(view);
         self.tend_project_flags(view);
         // PNGs are read aside, the window woken as each is read.
         if !self.renderer.reads_aside() {
@@ -4889,6 +4908,7 @@ impl Viewer {
                 "public.file-url",
                 &format!("file://{}", path.join(" ")),
             )),
+            ["reopen"] => reply(native::reopen_app()),
             ["dock-menu"] => reply_text(&native::dock_titles().join("\n")),
             ["dock-choose", title @ ..] => reply(native::choose_in_dock(&title.join(" "))),
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),

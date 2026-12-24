@@ -3,6 +3,7 @@
 //! one card; and the panel at the right.
 
 pub(super) mod documents;
+pub(super) mod own_name;
 mod shape;
 pub(super) mod list;
 pub(super) mod panel;
@@ -84,6 +85,8 @@ pub enum Drop {
 pub enum Button {
     /// Shows the list where it is put away.
     Sidebar,
+    /// The name of what a window of its own shows: the menu of its row.
+    OwnName,
     /// Another tab: a menu asks what to open in it.
     Add,
     /// The tabs there is no room for.
@@ -99,6 +102,8 @@ pub enum Button {
     Form(bool),
     NewWorkspace,
     OpenFolder,
+    /// In the middle of a window of its own with nothing open.
+    CloseWindow,
     /// The project's action used last, and the caret for the others.
     Run,
     Actions,
@@ -136,7 +141,7 @@ impl Button {
             Button::Form(true) => Icon::Chat,
             Button::Form(false) => Icon::Prompt,
             Button::Panel | Button::Section(_) => Icon::Panel,
-            Button::Close(_) => Icon::Close,
+            Button::Close(_) | Button::CloseWindow => Icon::Close,
             Button::OpenFolder => Icon::Folder,
             Button::Run => Icon::Play,
             Button::OpenIn => Icon::OpenOut,
@@ -145,7 +150,7 @@ impl Button {
             Button::PageSound(_) => Icon::Speaker,
             Button::PageErrors(_) => Icon::Warn,
             // Buttons of words.
-            Button::PageSend(_) | Button::PageDone(_) | Button::Unzoom => Icon::Check,
+            Button::OwnName | Button::PageSend(_) | Button::PageDone(_) | Button::Unzoom => Icon::Check,
             Button::MainMenu => Icon::Menu,
             Button::Window(Control::Minimize) => Icon::Minimize,
             Button::Window(Control::Maximize) => Icon::Maximize,
@@ -157,6 +162,7 @@ impl Button {
     fn name(self) -> String {
         match self {
             Button::Sidebar => "sidebar".into(),
+            Button::OwnName => "window-name".into(),
             Button::Add => "new-tab".into(),
             Button::More => "more-tabs".into(),
             Button::Panel => "panel".into(),
@@ -167,6 +173,7 @@ impl Button {
             Button::Form(false) => "show-terminal".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
+            Button::CloseWindow => "close-own-window".into(),
             Button::Run => "actions.run".into(),
             Button::Actions => "actions.menu".into(),
             Button::OpenIn => "actions.open-in".into(),
@@ -188,6 +195,8 @@ impl Button {
         use super::{menus::Command, shortcuts::hint};
         Cow::Borrowed(match self {
             Button::Sidebar => return hint("Show the sidebar", Command::ToggleSidebar).into(),
+            // What its row says.
+            Button::OwnName => "",
             Button::Add => {
                 let keys = super::shortcuts::label(Command::NewTerminal);
                 let terminal = if keys.is_empty() { "a terminal".to_owned() } else { format!("a terminal ({keys})") };
@@ -202,6 +211,7 @@ impl Button {
             Button::Form(false) => return hint("Show the agent in its terminal", Command::SwitchForm).into(),
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
+            Button::CloseWindow => return hint("Close the window", Command::CloseWindow).into(),
             Button::Run | Button::Actions => "Run an action of this project",
             Button::OpenIn | Button::Editors => "Open in an editor",
             Button::Folded => "Actions and Open In",
@@ -1031,12 +1041,12 @@ impl Bar {
         })
     }
 
-    /// Where a button of the strip is.
+    /// Where a button of the strip is, or one of a window with nothing open.
     pub fn place_of(&self, button: Button) -> Option<Rect> {
         if matches!(button, Button::MainMenu | Button::Window(_)) {
             return self.frame_buttons().into_iter().find(|(found, _)| *found == button).map(|(_, rect)| rect);
         }
-        self.tabs.actions.iter().find(|(found, _)| *found == button).map(|&(_, rect)| rect)
+        self.tabs.actions.iter().chain(&self.empty_buttons()).find(|(found, _)| *found == button).map(|&(_, rect)| rect)
     }
 
     /// The head of Pane `id`'s chat, where it is the Pane's line.
@@ -1074,33 +1084,41 @@ impl Bar {
         (header.height >= side && header.width >= self.px(80.)).then(|| Rect { x: header.x + header.width - side - self.px(6.), y: header.y + (header.height - side) / 2, width: side, height: side })
     }
 
-    /// What a window without a Terminal offers.
+    /// What a window without a Terminal offers: what starts something, and
+    /// one of its own its end. A workspace's starts what comes into it.
     fn empty_buttons(&self) -> Vec<(Button, Rect)> {
         if !self.nothing() || self.covered.get() {
             return Vec::new();
         }
+        let pair = match self.holds {
+            Holds::Workspace(_) => [Button::Add, Button::CloseWindow],
+            Holds::Project(_) => [Button::NewWorkspace, Button::CloseWindow],
+            // Where there is no project, a folder comes first.
+            Holds::Everything if self.projects.saved().next().is_none() => [Button::OpenFolder, Button::NewWorkspace],
+            Holds::Everything => [Button::NewWorkspace, Button::OpenFolder],
+        };
         let area = self.main_area();
         let (gap, height) = (self.px(8.), self.px(34.));
         // Both as wide as the longer needs, with a little more room round it
         // than a button in a row has.
-        let wide = [Button::OpenFolder, Button::NewWorkspace].map(|button| super::look::button_wide(Self::empty_words(button), false, self.scale));
+        let wide = pair.map(|button| super::look::button_wide(Self::empty_words(button), false, self.scale));
         let width = ((area.width - gap - self.px(32.)) / 2).min(wide[0].max(wide[1]) + self.px(14.));
         if width < self.px(60.) || area.height < self.px(120.) {
             return Vec::new();
         }
         let first = Rect { x: area.x + (area.width - 2 * width - gap) / 2, y: area.y + area.height / 2, width, height };
         let second = Rect { x: first.x + width + gap, ..first };
-        // Where there is no project, a folder comes first.
-        if self.projects.saved().next().is_none() {
-            vec![(Button::OpenFolder, first), (Button::NewWorkspace, second)]
-        } else {
-            vec![(Button::NewWorkspace, first), (Button::OpenFolder, second)]
-        }
+        vec![(pair[0], first), (pair[1], second)]
     }
 
     /// What one of them says.
     fn empty_words(button: Button) -> &'static str {
-        if button == Button::OpenFolder { "Open a Project Folder…" } else { "New Work…" }
+        match button {
+            Button::OpenFolder => "Open a Project Folder…",
+            Button::Add => "New Tab…",
+            Button::CloseWindow => "Close Window",
+            _ => "New Work…",
+        }
     }
 
     /// Whether there is nothing open on this computer: a file in front of
@@ -1144,7 +1162,7 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
-            if let Some(tip) = self.action_tip(button) {
+            if let Some(tip) = self.action_tip(button).or_else(|| self.own_name_tip(button)) {
                 return Some(Cow::Owned(tip));
             }
             return Some(button.tip());
@@ -2627,7 +2645,10 @@ impl Bar {
     pub fn name_place(&self, what: &Named) -> Option<(Rect, Style)> {
         let least = self.px(150.);
         match what {
-            Named::Workspace(id) => Some((self.row_name(id)?, Style::Name)),
+            Named::Workspace(id) => match self.row_name(id) {
+                Some(row) => Some((row, Style::Name)),
+                None => Some((self.own_name_field(id)?, Style::Tab)),
+            },
             Named::Row(id) => Some((self.agent_name(*id)?, Style::Tab)),
             Named::Group { computer, id } => Some((self.band_name(computer, id)?, Style::Name)),
             Named::Tab(id) => {
@@ -2659,10 +2680,15 @@ impl Bar {
         let c = &theme.chrome;
         let area = self.main_area();
         let mut p = Paint { marks, scale: self.scale };
-        let title = if self.projects.saved().next().is_none() { "Open a project to start" } else { "Start something, or pick a workspace" };
+        let title = match self.holds {
+            Holds::Workspace(_) => "Start something",
+            Holds::Everything if self.projects.saved().next().is_none() => "Open a project to start",
+            _ => "Start something, or pick a workspace",
+        };
         p.text(Rect { y: first.y - p.px(44.), height: p.px(24.), ..area }, title, Style::Dialog, Align::Center, c.label);
         for (at, (button, r)) in buttons.into_iter().enumerate() {
-            let over = self.pointer.is_some_and(|(x, y)| r.contains(x, y));
+            // "New Tab…" stays lit while what it opened is there.
+            let over = super::look::lit(r, self.pointer.is_some_and(|(x, y)| r.contains(x, y))) || self.lit.get() == Some(button);
             let kind = if at == 0 { super::look::Kind::Main } else { super::look::Kind::Plain };
             super::look::button(&mut p, r, Self::empty_words(button), None, kind, super::look::State::hover(over), theme);
         }

@@ -254,8 +254,10 @@ impl Bar {
     }
 
     /// What stays fixed under the list starts here: the rule with its air.
+    /// The list of a window of its own has none of it, and ends where the
+    /// card beside it does.
     pub(super) fn fixed_top(&self) -> i32 {
-        self.rule().y - self.px(AIR / 2.)
+        if self.whole() { self.rule().y - self.px(AIR / 2.) } else { self.above() - self.px(size::EDGE) }
     }
 
     /// Settings, with its gear and its word, at the foot's start; the
@@ -319,6 +321,9 @@ impl Bar {
 
     /// What stays fixed of these, where each is pressed.
     pub(super) fn named_fixed(&self) -> Vec<(Rect, Action)> {
+        if !self.whole() {
+            return Vec::new();
+        }
         let mut fixed: Vec<(Rect, Action)> = self.named_rows().into_iter().map(|(r, page)| (r, page.action())).collect();
         let [settings, computer] = self.foot_buttons();
         fixed.push((settings, Action::Settings));
@@ -432,12 +437,14 @@ impl Bar {
         if below && bottom < self.fixed_top() {
             marks.push(filled(Rect { x: self.px(10.), y: bottom - line, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
         }
-        marks.push(filled(self.rule(), 0., self.scale, c.edge));
+        if self.whole() {
+            marks.push(filled(self.rule(), 0., self.scale, c.edge));
+        }
     }
 
     /// Where the bell stands, for its popover to go under.
     pub fn bell_button(&self) -> Option<Rect> {
-        self.listed().then(|| self.bell_rect())
+        (self.listed() && self.whole()).then(|| self.bell_rect())
     }
 }
 

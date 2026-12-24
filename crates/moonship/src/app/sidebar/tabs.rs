@@ -116,7 +116,7 @@ impl Bar {
         matches!((self.workspace_id(a), self.workspace_id(b)), (Some(a), Some(b)) if a == b)
     }
 
-    fn strip(&self) -> Rect {
+    pub(super) fn strip(&self) -> Rect {
         let card = self.card();
         Rect { height: self.px(size::STRIP).min(card.height), ..card }
     }
@@ -160,6 +160,8 @@ impl Bar {
             strip.actions.push((Button::Sidebar, self.toggle()));
             x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
         }
+        // What a window of its own shows goes by name before the tabs.
+        let (name, tile) = self.own_name_rooms().unwrap_or_default();
         let mut end = bounds.x + bounds.width - px(8.) - self.frame_end_room();
         let (tabs, done) = self.workspace_tabs();
         // The page new work is written on stands after its project's tabs,
@@ -167,7 +169,9 @@ impl Bar {
         // conversation: beside the page is the panel's button alone.
         let page = self.new_work.is_some();
         let panes = !tabs.is_empty() && !page;
-        let adds = if page { self.workspace_in_front().is_some() } else { panes };
+        // Beside the files of a workspace alone in its window too.
+        let files = !self.documents.is_empty() && self.held_workspace().is_some();
+        let adds = if page { self.workspace_in_front().is_some() } else { panes || files };
         if page {
             if adds {
                 end -= side;
@@ -178,7 +182,7 @@ impl Bar {
             // What the panel's button tells never takes the room of a tab,
             // beside the buttons that open and split one.
             let needs = (tabs.len() + self.documents.len()).min(2) as i32 * px(LEAST + GAP) + (1 + i32::from(panes)) * (side + px(GAP));
-            let width = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x >= needs).unwrap_or(side);
+            let width = Some(self.pill_width()).filter(|width| end - width - px(GAP) - x - tile >= needs).unwrap_or(side);
             end -= width;
             strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
             end -= px(GAP);
@@ -192,10 +196,20 @@ impl Bar {
         let more = self.more_wide(tabs.len() + done.len());
         let one_tab = px(LEAST + GAP) + more + px(GAP) + side;
         let folded = if panes { self.folded_room() } else { 0 };
-        let forms = !page && self.form.is_some() && end - x - folded - self.forms_wide() - px(GAP) >= one_tab;
+        let forms = !page && self.form.is_some() && end - x - tile - folded - self.forms_wide() - px(GAP) >= one_tab;
+        let keep = if forms { self.forms_wide() + px(GAP) } else { 0 };
+        // The words of the name go before those two, where one tab or two
+        // could not be read beside them, and the tile stays. The actions,
+        // which fold before that, stay folded then.
+        let own = if page { self.wide(Style::Tab, NEW) + px(32. + 12. + GAP) } else { 0 };
+        let read = own + (tabs.len() as i32).clamp(i32::from(!page), 2) * px(READS + GAP) + side;
+        let named = if end - x - name - folded - keep >= read { name } else { tile };
         if panes {
-            let keep = if forms { self.forms_wide() + px(GAP) } else { 0 };
-            end = self.place_actions(&mut strip, x + keep, end, y);
+            end = self.place_actions(&mut strip, x + name + keep, end, y);
+        }
+        if named > 0 {
+            strip.actions.push((Button::OwnName, Rect { width: named - px(super::own_name::GAP), ..square(x) }));
+            x += named;
         }
         if forms {
             end = self.place_forms(&mut strip, end, y) - px(GAP);
@@ -343,7 +357,7 @@ impl Bar {
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (FORM_STYLE, name.to_owned()));
         let temp = self.temp_words().into_iter().map(|said| (Style::Note, said));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(temp).chain(counts).collect()
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).chain(temp).chain(self.own_name_texts()).chain(counts).collect()
     }
 
     /// What the strip says at its end of a temp project in front: its name,
@@ -351,7 +365,9 @@ impl Bar {
     /// where there is less room.
     fn temp_words(&self) -> Vec<String> {
         let Some(ws) = self.projects.workspaces.iter().find(|ws| ws.temp && self.shows(&ws.id)) else { return Vec::new() };
-        vec![format!("{} · Temp · not saved", ws.name), "Temp · not saved".to_owned()]
+        let alone = "Temp · not saved".to_owned();
+        // Its name is at the strip's start in a window of its own.
+        if self.own_name_texts().is_some() { vec![alone] } else { vec![format!("{} · {alone}", ws.name), alone] }
     }
 
     /// Those words and where they stand: after the "+" that opens a tab,
@@ -627,6 +643,10 @@ impl Bar {
                 self.action_marks(button, r, theme, marks);
                 continue;
             }
+            if button == Button::OwnName {
+                self.own_name_marks(r, theme, marks);
+                continue;
+            }
             if let Button::Form(form) = button
                 && r.width > r.height
             {
@@ -674,6 +694,7 @@ impl Bar {
             }
         }
         self.describe_documents(out);
+        self.describe_own_name(out);
         if let Some(control) = self.forms_control() {
             let _ = writeln!(out, "forms strip {control}");
         }

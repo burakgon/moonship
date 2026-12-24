@@ -629,6 +629,8 @@ impl Viewer {
                         }
                     }
                     Some(Command::CloseTerminal) if self.starting.folders.take().is_some() => {}
+                    // With nothing open there is only the window to close.
+                    Some(Command::CloseTerminal) if self.starting.back.is_none() && self.nothing_behind() => self.close_empty(view),
                     Some(Command::CloseTerminal) => self.back_from_page(view),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
@@ -1019,6 +1021,11 @@ impl Viewer {
             if self.starting.auto && self.starting.card.is_some() {
                 self.put_card_away(view);
             }
+            return;
+        }
+        // With nothing open in it a workspace's own window says what can be
+        // opened there: new work is a project's.
+        if matches!(bar.window_holds(), sidebar::Holds::Workspace(_)) {
             return;
         }
         let calm = bar.projects.ready

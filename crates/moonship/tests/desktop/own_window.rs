@@ -2,6 +2,8 @@
 //! what a program does once is the main one's to do, whichever of them is in
 //! front, and each has what the others are told.
 use super::*;
+#[path = "own_window/seen.rs"]
+mod seen;
 
 /// An agent that comes to ask the person something at each line it gets, and
 /// works on at the next.
@@ -264,6 +266,7 @@ fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer
     let host = &pair.here;
     let [seen, hidden] = [(); 2].map(|()| agent(host, "Orbit", ASKS));
     let nowhere = agent(host, "Nova", ASKS);
+    list::two_workspaces(&pair.there);
     terminal_in(&pair.there, "Atlas", "Shell");
     let mut app = main_window(host, &nowhere);
     app.ask("notify-auth granted");
@@ -277,14 +280,15 @@ fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer
     assert_eq!(ring_of(&mut app, host, &hidden), (vec![hidden.clone()], vec![]));
     assert_eq!(ring_of(&mut app, host, &nowhere), (vec![], vec![format!("{nowhere}*")]));
     let list = within(&mut app, own, App::scene);
-    assert!(list.contains("\ncomputer local ") && !list.contains("studio"), "{list}");
+    assert!(list.contains("\nworkspace local.Orbit ") && !list.contains("studio"), "{list}");
     // One of the other computer has that one's alone, also as it is changed.
-    let far = open(&mut app, &project(&pair.there, "Atlas"));
+    let far = open(&mut app, &project(&pair.there, "Orbit"));
     within(&mut app, far, |app| {
-        app.menu_of("workspace studio.Atlas");
-        app.choose("New Group…");
+        see(app, "\nworkspace studio.Draw ");
+        app.menu_of("workspace studio.Draw");
+        app.choose("Move Up");
         let list = app.scene();
-        assert!(list.contains("\ncomputer studio ") && !list.contains(" local"), "{list}");
+        assert!(list.contains("\nworkspace studio.Orbit ") && !list.contains(" local"), "{list}");
     });
 
     keys_to(&mut app, None);
@@ -612,21 +616,18 @@ fn secure_keyboard_entry_is_one_for_every_window() {
 /// another is meanwhile.
 #[test]
 fn what_is_refused_is_said_in_the_window_that_asked_for_it() {
-    use std::os::unix::fs::PermissionsExt;
     let host = Client::new();
-    terminal_in(&host, "Orbit", "Shell");
+    list::two_workspaces(&host);
     let beside = terminal_in(&host, "Atlas", "Notes");
     let mut app = main_window(&host, &beside);
     let own = open(&mut app, &project(&host, "Orbit"));
-    // What is kept of the projects does not read: nothing is written over it.
-    let kept = host.0.join("state/restore.projects.settings");
-    std::fs::write(&kept, "mine").unwrap();
-    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let says = "it is not the settings Moonship writes";
+    // Their order cannot be kept: there is a folder where its file goes.
+    std::fs::create_dir_all(host.0.join("state/restore.projects.order/mine")).unwrap();
+    let says = "Cannot save Projects. Check your Moonship state folder";
     for _ in 0..6 {
         within(&mut app, own, |app| {
-            app.menu_of("workspace local.Orbit");
-            app.choose("Pin to Top");
+            app.menu_of("workspace local.Draw");
+            app.choose("Move Up");
         });
         let busy = std::time::Instant::now() + std::time::Duration::from_millis(300);
         while std::time::Instant::now() < busy {
@@ -643,7 +644,7 @@ fn what_is_refused_is_said_in_the_window_that_asked_for_it() {
 
 /// What the next start takes over is how the main window was left: what is
 /// folded, what the list shows, and how wide it is. A window of its own is
-/// as one likes, and keeps none of it.
+/// as one likes, and keeps none of it; its list shows all it has.
 #[test]
 fn what_the_next_start_takes_over_is_the_main_windows() {
     let host = Client::new();
@@ -655,9 +656,6 @@ fn what_the_next_start_takes_over_is_the_main_windows() {
     let left = |app: &mut App| {
         app.click("fold local.Orbit");
         until(|| folded(app, "Orbit"));
-        assert!(app.menu_from("button list-filter").contains(&"Working".to_owned()));
-        app.choose("Working");
-        until(|| !shows_all(app));
         let [x, y, ..] = rect_of(&app.scene(), "edge sidebar ");
         app.at_once(&[format!("mouse down 0 {} {}", x + 8, y + 400), format!("mouse drag 0 {} {}", x + 98, y + 400), format!("mouse up 0 {} {}", x + 98, y + 400)]);
     };
@@ -673,6 +671,9 @@ fn what_the_next_start_takes_over_is_the_main_windows() {
     until(|| app.scene().contains("\nfold local.Orbit "));
     assert!(!folded(&mut app, "Orbit") && shows_all(&mut app), "{}", app.scene());
     left(&mut app);
+    assert!(app.menu_from("button list-filter").contains(&"Working".to_owned()));
+    app.choose("Working");
+    until(|| !shows_all(&mut app));
     assert!(app.ask("defaults").contains("SidebarWidth "));
     drop(app);
     let mut app = main_window(&host, &beside);
@@ -788,7 +789,7 @@ fn a_core_left_behind_by_an_update_is_asked_once_to_move_on() {
 }
 
 /// GitHub is asked for the list of pull requests by the main window, though
-/// another one has the keys and a row for them.
+/// another one has the keys.
 #[test]
 fn github_is_asked_for_the_pull_requests_by_the_main_window() {
     let host = Client::new();
@@ -796,7 +797,6 @@ fn github_is_asked_for_the_pull_requests_by_the_main_window() {
     let gh = std::fs::read_to_string(host.0.join("gh")).unwrap();
     install_in(&host, "gh", &gh.replacen("#!/bin/sh\n", "#!/bin/sh\necho \"$@\" >> \"$HOME/asked\"\n", 1));
     let own = open(&mut app, &project(&host, "Orbit"));
-    assert!(within(&mut app, own, App::scene).contains(" Pull Requests"), "{}", within(&mut app, own, App::scene));
     keys_to(&mut app, Some(own));
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(!host.0.join("asked").exists(), "{}", std::fs::read_to_string(host.0.join("asked")).unwrap());

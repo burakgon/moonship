@@ -169,18 +169,16 @@ impl NewWorkspace {
         let shift = px(self.scrolled).clamp(0, most);
         let y = area.y + px(top) - shift;
         // The heading: the project's tile and name, and the arrow that says
-        // there are others.
+        // there are others: a window of its own has that project alone.
         let lead = Rect { y, height: px(LEAD), ..column };
-        let project = (self.source.is_some() || bar.projects.mains().next().is_some()).then(|| {
-            // The computer gives way to the project's name, as far as a
-            // third of the line.
-            let on = self.heading_on().map_or(0., |on| (10. + Style::Body.wide(&on)).min(wide / 3.));
-            let tile = if self.source.is_some() { TILE + TILE_GAP } else { 0. };
-            let wide = (4. + tile + Style::Display.wide(&self.heading()) + 9. + 14. + 8.).min(wide - on).max(60.);
-            Rect { width: px(wide), ..lead }
-        });
-        let on = project.zip(self.heading_on()).map(|(project, on)| {
-            let x = project.x + project.width + px(2.);
+        let tile = if self.source.is_some() { TILE + TILE_GAP } else { 0. };
+        let name = 4. + tile + Style::Display.wide(&self.heading());
+        // The computer gives way to the project's name, as far as a third of
+        // the line.
+        let beside = self.heading_on().map_or(0., |on| (10. + Style::Body.wide(&on)).min(wide / 3.));
+        let project = (bar.whole() && (self.source.is_some() || bar.projects.mains().next().is_some())).then(|| Rect { width: px((name + 9. + 14. + 8.).min(wide - beside).max(60.)), ..lead });
+        let on = self.heading_on().map(|on| {
+            let x = lead.x + project.map_or_else(|| px((name + 8.).min(wide - beside)), |project| project.width) + px(2.);
             let at = Rect { x, y: lead.y + px(1.), width: lead.x + lead.width - x, height: lead.height };
             // Cut in the name itself: as one long word it would go whole,
             // and "on…" says nothing.
@@ -399,15 +397,19 @@ impl NewWorkspace {
             x += side + p.px(TILE_GAP);
         }
         // The name as far as the arrow: the gap before it takes what its
-        // pixels round up to.
-        let end = form.project.map_or(lead.x + lead.width, |r| r.x + r.width - p.px(8. + 14. + 9.) + p.px(4.));
+        // pixels round up to. With none it goes as far as its computer's.
+        let end = match (form.project, &form.on) {
+            (Some(r), _) => r.x + r.width - p.px(8. + 14. + 9.) + p.px(4.),
+            (None, Some((on, _))) => on.x - p.px(9.),
+            (None, None) => lead.x + lead.width,
+        };
         p.text(Rect { x, width: end - x, ..lead }, &self.heading(), Style::Display, Align::Start, c.label);
         if let Some(r) = form.project {
             let arrow = Rect { x: r.x + r.width - p.px(8. + 14.), width: p.px(14.), ..r };
             p.sized(Rect { y: arrow.y + p.px(1.), ..arrow }, Icon::Down, 14., c.secondary);
-            if let Some((at, on)) = &form.on {
-                p.text(*at, on, Style::Body, Align::Start, c.secondary);
-            }
+        }
+        if let Some((at, on)) = &form.on {
+            p.text(*at, on, Style::Body, Align::Start, c.secondary);
         }
     }
 

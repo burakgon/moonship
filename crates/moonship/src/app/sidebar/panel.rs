@@ -128,7 +128,7 @@ impl Bar {
     pub fn workspace_in_front(&self) -> Option<&Workspace> {
         match &self.new_work {
             Some(page) => self.projects.find(page.of.as_deref()?),
-            None => self.workspace_of(self.focus()?),
+            None => self.focus().map_or_else(|| self.held_workspace(), |id| self.workspace_of(id)),
         }
     }
 

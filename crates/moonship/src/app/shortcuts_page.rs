@@ -357,7 +357,8 @@ impl ShortcutsPage {
     fn found_rows(&self, map: &Keymap) -> Vec<usize> {
         let words: Vec<String> = search::fold(&self.find.value).split_whitespace().map(str::to_owned).collect();
         let rows = shortcuts::table();
-        (0..rows.len()).filter(|&at| !(cfg!(target_os = "linux") && rows[at].command == Command::SecureKeyboardEntry) && self.found_by(map, at, &words)).collect()
+        let absent = |command: Command| cfg!(target_os = "linux") && command == Command::SecureKeyboardEntry || !super::windows::offered() && Command::WINDOWS.contains(&command);
+        (0..rows.len()).filter(|&at| !absent(rows[at].command) && self.found_by(map, at, &words)).collect()
     }
 
     /// How many of those found each filter shows.

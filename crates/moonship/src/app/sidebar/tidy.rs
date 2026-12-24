@@ -489,7 +489,9 @@ impl Bar {
             return;
         }
         let seeing = self.list.seeing;
-        let _ = writeln!(out, "button list-filter {} {} {} {}", self.filter_rect(), seeing.filter.word(), if seeing.hide_done { "hide-done" } else { "-" }, if seeing.hide_empty { "hide-empty" } else { "-" });
+        if self.whole() {
+            let _ = writeln!(out, "button list-filter {} {} {} {}", self.filter_rect(), seeing.filter.word(), if seeing.hide_done { "hide-done" } else { "-" }, if seeing.hide_empty { "hide-empty" } else { "-" });
+        }
         for place in &self.list.places {
             let rect = place.rect;
             match place.kind {

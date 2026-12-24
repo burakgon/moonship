@@ -4,6 +4,7 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::projects::{self, Workspace};
+use crate::app::sidebar::Holds;
 
 /// How long the modifier is held alone before each "+" shows what a click
 /// on it will do: a key pressed with it sooner, as ⌘C, changes nothing.
@@ -103,7 +104,10 @@ impl Viewer {
         }
         if !ws.folder.is_empty() {
             menu.add("Copy Path", Offer::Copy(ws.folder.clone()));
-            menu.rule();
+        }
+        menu.rule();
+        self.window_items(&mut menu, self.connection.name(), Holds::Workspace(ws.id.clone()));
+        if !ws.folder.is_empty() {
             self.editor_items(&mut menu, Self::folder_target(&ws.folder));
         }
         menu.rule();

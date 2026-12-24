@@ -401,12 +401,13 @@ pub struct Listed {
 
 impl Listed {
     /// `bars` are the computers that answer, the one in front first;
-    /// `remote` is whether that is another than this.
-    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, remote: bool) -> Self {
+    /// `remote` is whether that is another than this; `unfit` are commands
+    /// that would do nothing now.
+    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, remote: bool, unfit: &[Command]) -> Self {
         let bars: Vec<_> = bars.collect();
         let several = bars.len() > 1;
         let places = bars.into_iter().enumerate().flat_map(|(at, (computer, bar))| found_on(computer, bar, several, at == 0)).collect();
-        Self { places, commands: commands(remote) }
+        Self { places, commands: commands(remote, unfit) }
     }
 
     /// New Temp Project says where it would open: the folder in front, on
@@ -1743,7 +1744,7 @@ fn pulls_of(bar: &Bar) -> Vec<Entry> {
 
 /// What the menus can do, with their keys. A computer elsewhere has no
 /// browser here.
-fn commands(remote: bool) -> Vec<Entry> {
+fn commands(remote: bool, unfit: &[Command]) -> Vec<Entry> {
     let mut seen = Vec::new();
     let mut all: Vec<_> = menus::APP.into_iter().flat_map(|menu| menu.items.iter().map(move |item| (menu.title, item))).filter_map(|(menu, item)| {
         let &desktop::window::MenuItem::Command(mut title, tag, ..) = item else { return None };
@@ -1755,7 +1756,7 @@ fn commands(remote: bool) -> Vec<Entry> {
         seen.push(command);
         match command {
             Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            command if command.browser() && (remote || !desktop::browser::available()) => return None,
+            command if command.browser() && (remote || !desktop::browser::available()) || unfit.contains(&command) => return None,
             Command::ToggleSidebar => title = "Toggle Sidebar",
             _ => {}
         }
@@ -1830,6 +1831,7 @@ fn aliases(command: Command) -> &'static str {
         Command::BrowserProfiles => "browser chromium cookies sign in accounts separate profil çerez oturum",
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
+        Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => "detach pop out second screen monitor ayrı pencere ikinci ekran taşı",
         Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell here folder not saved geçici hızlı terminal",
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
@@ -1892,7 +1894,7 @@ mod tests {
                 place("Skip idle frames", "orbit", "working claude"),
                 place("Settings page", "atlas", ""),
             ],
-            commands: commands(false),
+            commands: commands(false, &[]),
             names: None,
             servers: None,
             conversations: None,
@@ -2203,7 +2205,7 @@ mod tests {
 
     #[test]
     fn an_open_search_lists_workspaces_as_they_come_and_go_with_the_one_gone_to_kept() {
-        let now = |places: Vec<Entry>| Listed { places, commands: commands(false) };
+        let now = |places: Vec<Entry>| Listed { places, commands: commands(false, &[]) };
         let found = |finder: &Finder| finder.rows.iter().filter_map(|row| if let Row::Place(at) = row { Some(finder.places[*at].name.clone()) } else { None }).collect::<Vec<_>>();
         // Opened before the computer told its projects: the folders of its
         // Terminals stand for them, on no branch.
@@ -2242,9 +2244,9 @@ mod tests {
 
     #[test]
     fn the_command_gone_to_stays_as_the_agents_and_the_actions_of_the_project_come() {
-        let listed = || Listed { places: vec![], commands: commands(false) }.with_agents(&[Starts { title: "Claude Code".into(), agent: crate::agents::Agent::Claude, chat: true, profile: None }]);
+        let listed = || Listed { places: vec![], commands: commands(false, &[]) }.with_agents(&[Starts { title: "Claude Code".into(), agent: crate::agents::Agent::Claude, chat: true, profile: None }]);
         let runs = || vec![Run { workspace: "a".into(), place: "Orbit".into(), id: "test".into(), name: "Test".into(), icon: Icon::Play, front: true }];
-        let mut finder = Finder::open(Scope::Commands, Listed { places: vec![], commands: commands(false) });
+        let mut finder = Finder::open(Scope::Commands, Listed { places: vec![], commands: commands(false, &[]) });
         go_to(&mut finder, "Split Down");
         assert!(finder.list_again(listed().with_actions(runs()), as_it_was));
         assert_eq!(gone_to(&finder), "Split Down");

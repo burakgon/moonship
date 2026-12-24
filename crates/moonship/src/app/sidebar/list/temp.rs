@@ -182,6 +182,7 @@ impl Bar {
         entry.root = format!("temp:{}", ws.id);
         entry.put = None;
         entry.temp = true;
+        entry.project_windowed = false;
         // Never archived out of the list, whatever its folder's project is.
         entry.archived = false;
         entry.tabs = tabs;
@@ -211,15 +212,15 @@ impl Bar {
 
     /// A temp project's row: the dashed tile with the prompt, its name and
     /// the mark, at its end how long it has been there or what it holds,
-    /// and under the pointer its menu and its cross; then its folder.
+    /// and under the pointer its menu and its cross; then its folder, or
+    /// that it has a window of its own.
     pub(super) fn temp_marks(&self, entry: &Entry, place: &Place, hovered: Option<Kind>, theme: &Theme, p: &mut Paint<'_, '_>) {
         let (c, r) = (&theme.chrome, place.rect);
         let Kind::Temp(group, at) = place.kind else { return };
         let first = Rect { y: r.y + p.px(6.), height: p.px(20.), ..r };
         let side = p.px(20.);
         let tile = Rect { x: r.x + p.px(MIDDLE) - side / 2, y: first.y, width: side, height: side };
-        p.sized(tile, Icon::Dashed, 22., c.tertiary);
-        p.sized(tile, Icon::Prompt, 12., c.secondary);
+        tile_marks(entry, tile, None, false, theme, p);
         let x = r.x + p.px(WORDS);
         let mut end = r.x + r.width - p.px(10.);
         let ends = [(Kind::TempMore(group, at), Icon::More), (Kind::TempClose(group, at), Icon::Close)];
@@ -255,7 +256,8 @@ impl Bar {
         dashes(p, chip, tint(c.tertiary, 0xd0));
         p.text(chip, MARK, Style::Age, Align::Center, c.secondary);
         let lower = Rect { x, y: r.y + p.px(27.), width: r.x + r.width - p.px(10.) - x, height: p.px(15.) };
-        p.text(lower, &entry.folder, Style::Code, Align::Start, c.tertiary);
+        let (under, style) = entry.elsewhere.map_or((entry.folder.as_str(), Style::Code), |words| (words, Style::Note));
+        p.text(lower, under, style, Align::Start, c.tertiary);
     }
 
     /// The "+" of a computer while the modifier is held: the dashed tile

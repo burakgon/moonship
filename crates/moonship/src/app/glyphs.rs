@@ -236,7 +236,16 @@ impl Style {
             return whole;
         }
         let cuts = text.rmatch_indices(' ').filter_map(|(end, _)| cut_at(text, end));
-        cuts.map(|cut| self.wide(&cut)).find(|&wide| wide <= room).unwrap_or(room)
+        if let Some(wide) = cuts.map(|cut| self.wide(&cut)).find(|&wide| wide <= room) {
+            return wide;
+        }
+        // One word alone too long for its room is cut where it must be: as
+        // many of its letters stay as fit. A line cut by Pango cannot be
+        // asked: it says it fills its room.
+        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let cut = |end: usize| self.wide(&format!("{}…", &text[..end]));
+        let fit = ends.partition_point(|&end| cut(end) <= room);
+        ends[..fit].last().map_or(room, |&end| cut(end))
     }
 }
 
@@ -884,10 +893,19 @@ mod tests {
         assert_eq!(glyphs.label(name, (Style::Heading, Size::USUAL), 0, [255; 3]), None);
         assert_eq!(glyphs.label(name, (Style::Heading, Size::USUAL), 6, [255; 3]), None);
         // What stands right after a name knows where it ends, cut or whole.
-        for room in [400_u16, 220, 150, 100] {
+        for room in [400_u16, 220, 150] {
             let drawn = glyphs.label(name, (Style::Heading, Size::USUAL), room.into(), [255; 3]).expect("a label").width;
             let said = Style::Heading.wide_in(name, f64::from(room) / glyphs.scale) * glyphs.scale;
             assert!((f64::from(drawn) - said).abs() <= 4., "{drawn} drawn and {said} said in {room}");
+        }
+        // So also where a word alone is cut, after the last letter that
+        // fits: the room of the next one is not taken for its own.
+        for (name, rooms) in [("payments-and-invoices", 40..120), (name, 30..50)] {
+            let cuts = (0..name.len()).map(|end| Style::Heading.wide(&format!("{}…", &name[..end]))).collect::<Vec<_>>();
+            for room in rooms.map(f64::from) {
+                let fits = cuts.iter().rev().find(|&&cut| cut <= room).copied().unwrap();
+                assert_eq!(Style::Heading.wide_in(name, room), fits, "{name} in {room}");
+            }
         }
     }
 

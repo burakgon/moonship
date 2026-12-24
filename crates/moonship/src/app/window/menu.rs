@@ -7,7 +7,7 @@ use crate::app::changes;
 use crate::app::computers::Choice;
 use crate::app::new_workspace::Change;
 use crate::app::shipping::Step;
-use crate::app::sidebar::{Action, Thing, Tab, documents::Action as Document};
+use crate::app::sidebar::{Action, Holds, Thing, Tab, documents::Action as Document, own_name::Shows};
 use crate::app::talk::Hit;
 use std::rc::Rc;
 
@@ -145,6 +145,9 @@ pub(super) enum Offer {
     Task(String, &'static str),
     /// What a menu of a project's actions or of Open In does.
     Act(super::actions::Act),
+    /// A workspace or a project of a computer in a window of its own, or
+    /// back in the main one.
+    Window(String, Holds, bool),
     /// What a menu of the page of a pull request does, in its word.
     Pull(String),
     /// A choice of a menu of a chat's field, by its key (0.29).
@@ -796,6 +799,11 @@ impl Viewer {
                 }
             }
             Button::PageMenu(key) => return self.page_menu(view, key),
+            Button::OwnName => match self.bar.as_ref().and_then(Bar::own_name) {
+                Some(Shows::Row(row)) => menu = self.list_menu(row),
+                Some(Shows::Heading(heading)) => menu = self.heading_menu(&heading),
+                None => return false,
+            },
             Button::Actions => return self.actions_menu(view),
             Button::Editors => return self.open_in_menu(view),
             Button::Folded => return self.folded_menu(view),
@@ -828,6 +836,9 @@ impl Viewer {
             let menu = self.list_menu(action);
             self.offer(view, menu);
             return true;
+        }
+        if bar.button_at(x, y) == Some(Button::OwnName) {
+            return self.press_menu(view, Button::OwnName);
         }
         if let Some(Document::Select(key) | Document::Close(key)) = bar.document_at(x, y) {
             let menu = self.document_menu(key);
@@ -1098,6 +1109,8 @@ impl Viewer {
                 self.tidy_items(&mut menu, computer, row, None);
                 menu.rule();
                 self.step_items(&mut menu, computer, &Thing::Workspace(workspace.clone()));
+                menu.rule();
+                self.far_window_items(&mut menu, computer, workspace);
             }
             Action::Open { computer, workspace, .. } | Action::Work { computer, workspace } => {
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
@@ -1216,6 +1229,7 @@ impl Viewer {
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         match offer {
             Offer::Act(act) => self.take_act(view, act),
+            Offer::Window(computer, holds, main) => self.open_apart(view, &computer, holds, main),
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::Sleep(agents, alone) => {
                 self.put_to_sleep(view, &agents, alone);

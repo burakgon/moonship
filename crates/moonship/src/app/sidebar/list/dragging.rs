@@ -230,7 +230,9 @@ impl Bar {
         }
         let y = grip.at.1.clamp(f64::from(self.list_top()), f64::from(self.list_bottom() - 1));
         let heading = |of: usize| self.list.places.iter().find(|place| place.kind == Kind::Computer(of)).map(|place| f64::from(place.rect.y));
-        if y < heading(at)? || heading(at + 1).is_some_and(|next| y >= next) {
+        // The list of a window of its own is all of one computer.
+        let first = if self.whole() { heading(at)? } else { f64::from(self.list_top()) };
+        if y < first || heading(at + 1).is_some_and(|next| y >= next) {
             return None;
         }
         if spans(self.thing_room(&grip.computer, &grip.thing)?, y) {

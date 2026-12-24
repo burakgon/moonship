@@ -345,6 +345,7 @@ impl Viewer {
             Button::Panel => Command::ToggleInspector,
             Button::NewWorkspace => Command::NewWorkspace,
             Button::OpenFolder => Command::OpenFolder,
+            Button::CloseWindow => Command::CloseWindow,
             Button::Unzoom => Command::ZoomPane,
             Button::Section(panel) => return self.show_panel(view, panel),
             Button::Form(chat) => {
@@ -358,7 +359,7 @@ impl Viewer {
             Button::PageSound(_) | Button::PageSend(_) | Button::PageDone(_) => return self.press_page_mark(view, button),
             Button::Run => return self.run_button(view),
             Button::OpenIn => return self.open_in_button(view),
-            Button::Actions | Button::Editors | Button::Folded => return,
+            Button::OwnName | Button::Actions | Button::Editors | Button::Folded => return,
             // `frame_input` answers for them, before anything else.
             Button::MainMenu | Button::Window(_) => return,
         };

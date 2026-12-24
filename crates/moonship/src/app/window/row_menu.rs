@@ -7,7 +7,7 @@
 use super::menu::{Menu, Offer, REVEAL};
 use super::*;
 use crate::app::projects::{Projects, Workspace};
-use crate::app::sidebar::{Action, Heading, Thing};
+use crate::app::sidebar::{Action, Heading, Holds, Thing};
 
 impl Viewer {
     /// The menu of a project's heading: the project's, through its own
@@ -36,19 +36,29 @@ impl Viewer {
             menu.add("New Work…", Offer::List(Action::Add { computer: computer.clone(), project: root.clone() }));
         }
         menu.rule();
-        if let Some(projects) = projects {
-            self.flag_items(&mut menu, projects, computer, root);
-        }
-        self.fold_item(&mut menu, computer, root);
-        self.group_items(&mut menu, computer, root);
+        self.standing_items(&mut menu, projects, computer, root);
+        menu.rule();
+        self.window_items(&mut menu, computer, Holds::Project(root.clone()));
         // Its folder is still where its workspaces came from.
         if let Some(first) = projects.filter(|_| here).and_then(|projects| projects.main(root)) {
-            menu.rule();
             self.where_items(&mut menu, root);
             menu.rule();
             self.settings_items(&mut menu, first, computer);
         }
         menu
+    }
+
+    /// What holds of a project and where it stands among all there are.
+    /// The list of a window of its own has that one alone, and can fold it.
+    fn standing_items(&self, menu: &mut Menu, projects: Option<&Projects>, computer: &str, root: &str) {
+        let whole = self.bar.as_ref().is_some_and(Bar::whole);
+        if let Some(projects) = projects {
+            self.flag_items(menu, projects, computer, root, whole);
+        }
+        self.fold_item(menu, computer, root);
+        if whole {
+            self.group_items(menu, computer, root);
+        }
     }
 
     /// Fold Project, or Show Project where it is folded, where the heading
@@ -70,10 +80,9 @@ impl Viewer {
             menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));
         }
         menu.rule();
-        self.flag_items(&mut menu, &bar.projects, computer, &ws.root);
-        self.fold_item(&mut menu, computer, &ws.root);
-        self.group_items(&mut menu, computer, &ws.root);
+        self.standing_items(&mut menu, Some(&bar.projects), computer, &ws.root);
         menu.rule();
+        self.window_items(&mut menu, computer, Holds::Project(ws.root.clone()));
         self.where_items(&mut menu, &ws.folder);
         menu.rule();
         self.settings_items(&mut menu, ws, computer);
@@ -82,16 +91,17 @@ impl Viewer {
     }
 
     /// Pinned first and archived out of the list, where its computer keeps
-    /// them, as the project's page has them; and between them whether its
-    /// agents sleep.
-    fn flag_items(&self, menu: &mut Menu, projects: &Projects, computer: &str, root: &str) {
+    /// them and the list is the `whole` one, as the project's page has them;
+    /// and between them whether its agents sleep.
+    fn flag_items(&self, menu: &mut Menu, projects: &Projects, computer: &str, root: &str, whole: bool) {
         let (pinned, archived) = (projects.pinned(root), projects.archived(root));
-        if projects.ready {
+        let kept = projects.ready && whole;
+        if kept {
             menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "pinned", !pinned));
         }
         let agents = self.bar.as_ref().map(|bar| bar.project_agents(computer, root)).unwrap_or_default();
         self.sleep_item(menu, &agents.into_iter().map(|id| (computer.to_owned(), id)).collect::<Vec<_>>(), 1);
-        if projects.ready {
+        if kept {
             menu.add(if archived { "Restore" } else { "Archive" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "archived", !archived));
         }
     }
@@ -133,6 +143,7 @@ impl Viewer {
         menu.rule();
         self.step_items(&mut menu, computer, &Thing::Workspace(ws.id.clone()));
         menu.rule();
+        self.window_items(&mut menu, computer, Holds::Workspace(ws.id.clone()));
         self.where_items(&mut menu, &ws.folder);
         self.remove_item(&mut menu, ws);
         menu

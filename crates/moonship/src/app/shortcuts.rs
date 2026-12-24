@@ -311,10 +311,11 @@ pub struct Row {
 /// The names of Ghostty's actions for the commands the two share, which a
 /// line can use too; the first of a command is the one written, but where
 /// the two mean another thing.
-const GHOSTTY: [(&str, Command, bool); 46] = [
+const GHOSTTY: [(&str, Command, bool); 47] = [
     ("new_tab", Command::NewTerminal, true),
     ("close_surface", Command::CloseTerminal, true),
     ("close_tab", Command::CloseTerminal, false),
+    ("close_window", Command::CloseWindow, true),
     ("next_tab", Command::NextTerminal, true),
     ("previous_tab", Command::PreviousTerminal, true),
     ("goto_tab:1", Command::Terminal1, true),

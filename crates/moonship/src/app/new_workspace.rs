@@ -2195,6 +2195,25 @@ mod tests {
     }
 
     #[test]
+    fn the_page_in_a_projects_own_window_says_the_project_and_offers_no_other() {
+        use crate::app::sidebar::Holds;
+        let own = bar().holding(Holds::Project("/work/orbit".into()));
+        let mut card = opened();
+        let (there, form) = (card.form(&bar(), room()), card.form(&own, room()));
+        // All of it stands where it does in the main window.
+        assert!(there.project.is_some() && form.project.is_none());
+        assert_eq!((form.lead, form.card.rect), (there.lead, there.card.rect));
+        let said = card.describe(&own, room());
+        assert!(said.contains(&format!("new-lead page {} orbit\n", form.lead)) && !said.contains("chip project"), "{said}");
+        let (x, y) = (f64::from(form.lead.x + 20), f64::from(form.lead.y + form.lead.height / 2));
+        assert_eq!((card.at(&there, x, y), card.at(&form, x, y)), (Some(Part::Project), None));
+        for _ in 0..12 {
+            card.tab(false, &form);
+            assert_ne!(card.focus, Part::Project);
+        }
+    }
+
+    #[test]
     fn the_card_stands_where_it_stands_whatever_is_written_and_the_conversations_give_way_before_the_heading() {
         let (bar, mut card) = (bar(), opened());
         let form = card.form(&bar, room());

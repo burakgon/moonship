@@ -13,6 +13,7 @@ mod bands;
 mod dragging;
 mod moving;
 mod temp;
+mod windowed;
 
 pub use bands::Banded;
 pub use dragging::Landing;
@@ -162,7 +163,7 @@ pub struct Entry {
     hue: usize,
     pub name: String,
     /// How much of the name it shares with another project's.
-    shared: usize,
+    pub(super) shared: usize,
     /// Its branch, or the project it belongs to.
     aside: String,
     folder: String,
@@ -202,6 +203,10 @@ pub struct Entry {
     pub muted: bool,
     /// When the person last looked at it, by this computer's clock.
     pub(super) touched: Option<u64>,
+    /// The other window it is in, as its row says it: none where it is in
+    /// the one whose list this is. And whether its project has another.
+    elsewhere: Option<&'static str>,
+    project_windowed: bool,
     /// A temp project: a row of its own after its computer's projects,
     /// never under one. Its `root` is a key of its own, not the folder of
     /// the project it may be in, and `tabs` how many tabs it holds.
@@ -210,6 +215,11 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The project's name, as its heading has it.
+    pub(super) fn heading(&self) -> &str {
+        if self.own { &self.name } else { &self.project }
+    }
+
     pub fn aside(&self) -> &str {
         &self.aside
     }
@@ -231,6 +241,13 @@ impl Entry {
     /// task is called by what its one agent is at: that needs no second row.
     fn spreads(&self) -> bool {
         self.agents.len() > usize::from(!self.own)
+    }
+
+    /// The tab a press on its row shows: the one that wants its person, else
+    /// the one they were in last. Agents with rows of their own want them
+    /// there.
+    fn opens(&self) -> Option<u32> {
+        if self.spreads() { self.last } else { self.terminal }
     }
 
     /// Whether a Terminal of it has a row to itself.
@@ -568,6 +585,8 @@ struct Said<'a> {
     quick: bool,
     /// What Git waits on in its folder, as "2 conflicts", or nothing.
     held: &'a str,
+    /// The other window it is in, where the row says so.
+    elsewhere: Option<&'static str>,
 }
 
 impl Kind {
@@ -731,8 +750,7 @@ impl List {
                 if let Some(id) = row.start {
                     return Some(Action::Starting(id));
                 }
-                let terminal = if row.spreads() { row.last } else { row.terminal };
-                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal }
+                Action::Open { computer: group.name.clone(), workspace: row.workspace.clone(), terminal: row.opens() }
             }
             Kind::Agent(_, _, at) => {
                 let (group, row) = self.entry(kind)?;
@@ -843,6 +861,22 @@ fn rows_of(entry: &Entry, group: usize, row: usize) -> Vec<(f64, f64, Kind)> {
     }
     rows.extend(helpers(&|helper| helper.under.is_none()));
     rows
+}
+
+/// The tile a project goes by, or a temp project: its letters in its
+/// colours, in grey where nothing of it is open, or an icon in their place.
+pub(super) fn tile_marks(entry: &Entry, tile: Rect, icon: Option<Icon>, closed: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
+    let c = &theme.chrome;
+    if entry.temp {
+        p.sized(tile, Icon::Dashed, 22., c.tertiary);
+        return p.sized(tile, Icon::Prompt, 12., c.secondary);
+    }
+    let (ink, under) = if closed { (c.secondary, c.hover) } else { theme.hue(entry.hue) };
+    p.fill(tile, 6., under);
+    match icon {
+        Some(icon) => p.sized(tile, icon, 15., ink),
+        None => p.text(tile, &entry.letters, Style::Chip, Align::Center, ink),
+    }
 }
 
 /// Whether a workspace is its project's own folder.
@@ -1131,6 +1165,8 @@ impl Bar {
             put: None,
             muted: false,
             touched: None,
+            elsewhere: None,
+            project_windowed: self.project_windowed(&start.root),
             temp: false,
             tabs: 0,
         }
@@ -1230,6 +1266,8 @@ impl Bar {
             put: (!own).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
             muted: self.sidebar.list.muted(&Row::Workspace(ws.id.clone())),
             touched: self.sidebar.list.touched(&Row::Workspace(ws.id.clone())),
+            elsewhere: if leaving { None } else { self.elsewhere(&ws.id) },
+            project_windowed: self.project_windowed(&ws.root),
             temp: false,
             tabs: 0,
         }
@@ -1331,7 +1369,7 @@ impl Bar {
         Some(Heading {
             computer: group.name.clone(),
             root: first.root.clone(),
-            name: if first.own { first.name.clone() } else { first.project.clone() },
+            name: first.heading().to_owned(),
             own: first.own.then(|| first.workspace.clone()),
         })
     }
@@ -1372,6 +1410,9 @@ impl Bar {
         if let Some(word) = &self.word {
             return Some((Icon::Problem, word.as_str().into(), Notice::Word));
         }
+        if !self.whole() {
+            return None;
+        }
         if self.again {
             return Some((Icon::Refresh, "Start the Terminals again…".into(), Notice::Again));
         }
@@ -1391,7 +1432,7 @@ impl Bar {
         let (side, bottom) = (self.side(), self.size.1 as i32);
         let line = |y, height| Rect { x: self.px(10.), y, width: side - self.px(20.), height: self.px(height) };
         let mut fixed = vec![(self.toggle(), Action::Hide)];
-        if self.listed() {
+        if self.listed() && self.whole() {
             fixed.push((self.filter_rect(), Action::Filter));
             fixed.push((self.bell_rect(), Action::Bell));
         }
@@ -1457,9 +1498,11 @@ impl Bar {
         };
         for (at, group) in self.list.groups.iter().enumerate() {
             y += px(if at == 0 && top < px(120.) { 0. } else { 12. });
-            put(&mut y, 10., 30., Kind::Computer(at));
-            if self.list.folded.contains(&group.name) {
-                continue;
+            if self.whole() {
+                put(&mut y, 10., 30., Kind::Computer(at));
+                if self.list.folded.contains(&group.name) {
+                    continue;
+                }
             }
             let midnight = tidy::midnight(crate::core::seconds());
             let mut row = 0;
@@ -1771,10 +1814,7 @@ impl Bar {
             return Some(Cow::Owned(match place.kind {
                 Kind::Start(at) if self.temp_sign(at) => self.sign_tip(at),
                 Kind::Start(at) => format!("Add a project to {}{}", self.list.groups[at].title(), self.temp_hint(at)),
-                Kind::Temp(..) => {
-                    let (_, entry) = self.list.entry(place.kind)?;
-                    format!("{} · Temp project · {}", entry.name, entry.folder)
-                }
+                Kind::Temp(..) => self.list.entry(place.kind)?.1.tip(false),
                 Kind::TempMore(..) => "More".into(),
                 Kind::TempClose(..) => "Close Temp Project".into(),
                 Kind::Folder(_) => "Open a project folder to start work in it".into(),
@@ -1795,8 +1835,7 @@ impl Bar {
                     if entry.start.is_some() {
                         return Some(Cow::Owned(format!("{} · {}", entry.name, entry.line)));
                     }
-                    let name = if entry.own || matches!(place.kind, Kind::Entry(..)) { &entry.name } else { &entry.project };
-                    [name, &entry.aside, &entry.folder].into_iter().filter(|text| !text.is_empty()).map(String::as_str).collect::<Vec<_>>().join(" · ")
+                    entry.tip(matches!(place.kind, Kind::Project(..)))
                 }
                 Kind::Fold(..) => {
                     let (group, entry) = self.list.entry(place.kind)?;
@@ -1997,7 +2036,7 @@ impl Bar {
                 // An agent of a task is put away with it.
                 let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), agent.muted) } else { (None, false) };
                 let quick = over && entry.own && self.list.row_of(place.kind).is_some();
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, stopped: self.stopped(agent.terminal), hue: self.profile_hue(agent.terminal), put, muted, quick, held: "" };
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, stopped: self.stopped(agent.terminal), hue: self.profile_hue(agent.terminal), put, muted, quick, held: "", elsewhere: None };
                 self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Shelf(group, first) => {
@@ -2092,7 +2131,7 @@ impl Bar {
     }
 
     /// A name, short enough for its room, and how far it goes.
-    fn name_marks(&self, name: &str, shared: usize, at: Rect, style: Style, ink: Rgb, p: &mut Paint<'_, '_>) -> i32 {
+    pub(super) fn name_marks(&self, name: &str, shared: usize, at: Rect, style: Style, ink: Rgb, p: &mut Paint<'_, '_>) -> i32 {
         let room = at.width.max(0);
         let wide = self.wide(style, name);
         // As many of its letters as fit, by what one of them takes.
@@ -2110,22 +2149,16 @@ impl Bar {
         let c = &theme.chrome;
         let side = p.px(20.);
         let tile = Rect { x: r.x + p.px(MIDDLE) - side / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
-        let (ink, under) = theme.hue(entry.hue);
         let closed = entry.own && entry.terminal.is_none() && entry.agents.is_empty();
-        let (ink, under) = if closed { (c.secondary, c.hover) } else { (ink, under) };
-        p.fill(tile, 6., under);
-        match beside.arrow {
-            Some(arrow) => p.sized(tile, arrow, 15., ink),
-            None => p.text(tile, &entry.letters, Style::Chip, Align::Center, ink),
-        }
+        tile_marks(entry, tile, beside.arrow, closed, theme, p);
         let x = r.x + p.px(WORDS);
         // A sign that leads to someone is drawn by itself, at the row's end.
         let signed = beside.sum.as_ref().is_some_and(|sum| sum.wants.is_some());
+        let rests = if signed { 34. } else { 10. };
         let buttons = match (beside.adds, signed) {
             (true, true) => 62. + SIGNED,
             (true, false) => 62.,
-            (false, true) => 34.,
-            (false, false) => 10.,
+            (false, _) => rests,
         };
         let mut end = r.x + r.width - p.px(buttons);
         if entry.own && beside.sum.is_none() {
@@ -2152,15 +2185,17 @@ impl Bar {
             p.text(Rect { x: end - width, width, ..r }, held, Style::Note, Align::Start, c.status[4]);
             end -= width + p.px(8.);
         }
-        let name = if entry.own { &entry.name } else { &entry.project };
-        let from = self.name_marks(name, entry.shared, Rect { x, width: end - x, ..r }, Style::Name, if closed { c.secondary } else { c.label }, p) + p.px(6.);
+        let room = if entry.project_windowed { self.beside_words(windowed::OWN, (Style::Name, entry.heading(), entry.shared), end - x, p.px(buttons - rests)) } else { end - x };
+        let from = self.name_marks(entry.heading(), entry.shared, Rect { x, width: room, ..r }, Style::Name, if closed { c.secondary } else { c.label }, p) + p.px(6.);
         // Its branch, and what runs there where no agent does: a shell that
-        // is named after its folder says nothing with it.
+        // is named after its folder says nothing with it. Or that it has a
+        // window of its own.
         let runs = entry.own && entry.agents.is_empty() && entry.line != entry.folder && entry.line.to_lowercase() != entry.name.to_lowercase();
         let beside = [entry.aside.as_str(), if runs { &entry.line } else { "" }];
         let beside = beside.into_iter().filter(|text| entry.own && !text.is_empty()).collect::<Vec<_>>().join(" · ");
+        let beside = if entry.project_windowed { windowed::OWN } else { &beside };
         if !beside.is_empty() && end - from >= p.px(26.) {
-            p.text(Rect { x: from, width: end - from, ..r }, &beside, Style::Note, Align::Start, c.tertiary);
+            p.text(Rect { x: from, width: end - from, ..r }, beside, Style::Note, Align::Start, c.tertiary);
         }
     }
 
@@ -2183,6 +2218,7 @@ impl Bar {
             muted: entry.muted,
             quick,
             held: self.held_in(&entry.workspace),
+            elsewhere: entry.tells_window(),
         };
         // Its pull request's mark at the end of its first line, but where
         // its buttons take that end.
@@ -2222,20 +2258,23 @@ impl Bar {
                 State::Quiet | State::Asleep => c.tertiary,
                 _ => c.secondary,
             };
+            let (line, ink) = said.elsewhere.map_or((said.line, ink), |words| (words, c.tertiary));
             let width = lower.width - since - if since > 0 { p.px(8.) } else { 0 };
-            p.text(Rect { width, ..lower }, said.line, Style::Note, Align::Start, ink);
+            p.text(Rect { width, ..lower }, line, Style::Note, Align::Start, ink);
         }
         p.sized(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..upper }, said.icon, 15., if rests { c.tertiary } else { c.secondary });
+        let put = tidy::put_icon(said.put).filter(|_| !asks).map(|icon| (icon, 13., c.tertiary));
+        let sign = put.or_else(|| said.state.icon(said.inferred, self.spin, theme).map(|(icon, ink)| (icon, 15., ink)));
+        let signed = if sign.is_some() { p.px(24.) } else { 0 };
+        let rest = end - signed;
         if said.quick {
             // Its buttons, Snooze and Done, take its end.
             end = r.x + r.width - p.px(56.);
-        } else if let Some(icon) = tidy::put_icon(said.put).filter(|_| !asks) {
-            p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 13., c.tertiary);
-            end -= p.px(24.);
-        } else if let Some((icon, ink)) = said.state.icon(said.inferred, self.spin, theme) {
-            p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 15., ink);
-            end -= p.px(24.);
+        } else if let Some((icon, side, ink)) = sign {
+            p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, side, ink);
+            end = rest;
         }
+        let taken = rest - end;
         if !said.held.is_empty() {
             let width = self.wide(Style::Note, said.held) + 1;
             p.text(Rect { x: end - width, width, ..upper }, said.held, Style::Note, Align::Start, c.status[4]);
@@ -2249,13 +2288,21 @@ impl Bar {
             Some(hue) if end - x - room > p.px(60.) => crate::app::new_tab::mark(p, x, upper, hue, theme),
             _ => x,
         };
-        let mut after = self.name_marks(said.name, said.shared, Rect { x, width: end - x - room, ..upper }, Style::Tab, ink, p);
+        let beside = said.elsewhere.filter(|_| !told);
+        let width = end - x - room;
+        let width = beside.map_or(width, |words| self.beside_words(words, (Style::Tab, said.name, said.shared), width, taken));
+        let mut after = self.name_marks(said.name, said.shared, Rect { x, width, ..upper }, Style::Tab, ink, p);
         if said.apart {
             p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Branch, 11., c.tertiary);
             after += p.px(17.);
         }
         if said.muted {
             p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Muted, 11., c.tertiary);
+            after += p.px(17.);
+        }
+        let from = after + p.px(6.);
+        if let Some(words) = beside.filter(|_| end - from >= p.px(26.)) {
+            p.text(Rect { x: from, width: end - from, ..upper }, words, Style::Note, Align::Start, c.tertiary);
         }
     }
 
@@ -2393,7 +2440,7 @@ impl Bar {
             });
             let bands = group.bands.iter().map(|band| (Style::Name, band.name.as_str()));
             std::iter::once((Style::Section, group.title())).chain(bands).chain(names)
-        }).chain(temp::TEXTS).chain(tidy::TEXTS)
+        }).chain(temp::TEXTS).chain(tidy::TEXTS).chain(windowed::TEXTS)
     }
 
     /// Whether an arc turns in the list. One that nobody sees, scrolled away
@@ -2424,6 +2471,7 @@ impl Bar {
             return;
         }
         let word = |text: &str| text.replace(char::is_whitespace, "_");
+        self.describe_windowed(out);
         for (rect, action) in self.fixed() {
             let (name, text) = match action {
                 Action::Hide => ("sidebar", Cow::Borrowed("")),
