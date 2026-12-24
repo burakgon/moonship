@@ -16,3 +16,9 @@ from %s | beside a new branch the name has its ending behind it, in a sentence i
 %s at %s | one day, and one of each week: "Pazartesi günleri 09:00"
 in each new workspace | begins the sentence on the iPhone, stands inside it on Android
 before a workspace is deleted | begins the sentence on the iPhone, stands inside it on Android
+in %s | one repository is "web deposunda", several are "web ve server depolarında", a folder is "içinde"
+%s in %s | where a branch starts it stands behind its repository, "web main’den"; a step has a colon, "web: 3 Dosyayı Commit Et…"
+%s of %s | a place among all is "1 / 3", files of a repository are "server deposundaki 2"
+%s repositories | where they are counted "3 depo", where something of them is lost "3 deponun"
+Named after your task, from %s | in several repositories a list follows, with commas of its own: a semicolon stands before it
+The files can go back too, in %s. | one repository is "deposundaki", several are "depolarındaki"
