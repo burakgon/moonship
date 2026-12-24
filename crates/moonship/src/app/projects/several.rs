@@ -50,6 +50,14 @@ impl Repository {
     }
 }
 
+/// The way from the folder an agent works in to another, as it is typed.
+pub fn way(from: &str, to: &str) -> String {
+    let (from, to): (Vec<&str>, Vec<&str>) = (from.trim_end_matches('/').split('/').collect(), to.trim_end_matches('/').split('/').collect());
+    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let way: Vec<&str> = std::iter::repeat_n("..", from.len() - shared).chain(to[shared..].iter().copied()).collect();
+    way.join("/")
+}
+
 impl Workspace {
     /// Whether it has more than one repository: what shows them says each by
     /// its name then, and nothing does for one.
@@ -166,6 +174,18 @@ pub(crate) mod told {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_way_to_a_folder_is_said_from_where_the_agent_works() {
+        for (from, to, says) in [
+            ("/w/fix/web", "/w/fix/server", "../server"),
+            ("/w/fix", "/w/fix/server", "server"),
+            ("/w/fix", "/w/fix-server/", "../fix-server"),
+            ("/w/fix/acme", "/w/fix/acme/packages/engine", "packages/engine"),
+        ] {
+            assert_eq!(way(from, to), says, "{from} {to}");
+        }
+    }
 
     /// What the window hands an agent ends as what the computer hands it.
     #[test]

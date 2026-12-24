@@ -40,7 +40,7 @@ pub(super) struct Rows {
     pub most: i32,
     pub each: Vec<Row>,
     /// "Add Repository…" under them.
-    pub add: Option<Rect>,
+    pub add: Rect,
     /// What becomes of the files beside them, in its lines.
     beside: Vec<(Rect, String)>,
 }
@@ -60,7 +60,7 @@ impl Rows {
         let wide = |words: &str| (Style::Quiet.wide(words) * scale).ceil() as i32 + 1;
         let names = several.ones.iter().filter(|one| one.ticked).map(|one| wide(&one.shown())).max().unwrap_or(0);
         let left = (at.width - after - px(AFTER_NAME)).max(0);
-        let select = several.taking().map(|one| the::select_wide(&one.from_says(), scale)).max().unwrap_or(0);
+        let select = several.taking().map(|one| the::select_wide(&one.select_says(), scale)).max().unwrap_or(0);
         let select = select.min(left - names.min(px(NAME)).min(left / 2)).max(0);
         let (mut each, mut y) = (Vec::new(), 0);
         for one in &several.ones {
@@ -97,12 +97,12 @@ impl Rows {
         let add = line(ROW);
         let add = Rect { width: (wide(ADD) + px(2.)).min(at.width), ..add };
         let beside = several.beside().iter().flat_map(|says| wrapped(Style::Quiet, says, at.width, scale)).map(|says| (line(LINE), says)).collect();
-        (Self { shown: Rect { height: high, ..at }, most, each, add: Some(add), beside }, foot - at.y)
+        (Self { shown: Rect { height: high, ..at }, most, each, add, beside }, foot - at.y)
     }
 
     /// The part at a pixel.
     pub fn at(&self, x: f64, y: f64) -> Option<Part> {
-        if self.add.is_some_and(|r| r.contains(x, y)) {
+        if self.add.contains(x, y) {
             return Some(Part::AddRepository);
         }
         if !self.shown.contains(x, y) {
@@ -117,7 +117,7 @@ impl Rows {
     /// Its parts the keys go through, in order.
     pub fn parts(&self) -> impl Iterator<Item = Part> {
         let each = self.each.iter().enumerate().flat_map(|(n, row)| [Some(Part::Tick(n)), row.from.map(|_| Part::FromOf(n))]);
-        each.flatten().chain(self.add.map(|_| Part::AddRepository))
+        each.flatten().chain([Part::AddRepository])
     }
 
     /// How much further down they have to scroll for the row `n` to be in
@@ -148,19 +148,17 @@ impl NewWorkspace {
             if let Some(from) = row.from {
                 let part = Part::FromOf(n);
                 let open = several.open == Some(n) && self.branches.is_some();
-                the::select(p, from, &one.from_says(), state(part).focused(open || keys && self.focus == part), theme);
+                the::select(p, from, &one.select_says(), state(part).focused(open || keys && self.focus == part), theme);
             }
             for (r, line) in &row.why {
                 p.text(*r, line, Style::Quiet, Align::Start, c.secondary);
             }
         }
         p.marks.push(Mark::Clip(Some(area)));
-        if let Some(r) = rows.add {
-            if keys && self.focus == Part::AddRepository {
-                the::ring(p, r, size::CONTROL, theme);
-            }
-            p.text(r, ADD, Style::Title, Align::Start, if self.hover == Some(Part::AddRepository) { c.label } else { the::link_ink(theme) });
+        if keys && self.focus == Part::AddRepository {
+            the::ring(p, rows.add, size::CONTROL, theme);
         }
+        p.text(rows.add, ADD, Style::Title, Align::Start, if self.hover == Some(Part::AddRepository) { c.label } else { the::link_ink(theme) });
         for (r, line) in &rows.beside {
             p.text(*r, line, Style::Quiet, Align::Start, c.secondary);
         }
@@ -177,7 +175,7 @@ impl NewWorkspace {
             let fixed = if several.stays(n).is_some() { " fixed" } else { "" };
             let _ = writeln!(out, "new-tick {n} {}{} {}{fixed} {}", row.tick, focus(Part::Tick(n)), if one.ticked { "on" } else { "off" }, one.name());
             if let Some(r) = row.from {
-                let _ = writeln!(out, "new-from-of {n} {r}{} {}", focus(Part::FromOf(n)), one.from_says());
+                let _ = writeln!(out, "new-from-of {n} {r}{} {}", focus(Part::FromOf(n)), one.select_says());
             }
             for (r, line) in &row.why {
                 let _ = writeln!(out, "new-tick-why {n} {r} {line}");
@@ -186,11 +184,72 @@ impl NewWorkspace {
         if rows.most > 0 {
             let _ = writeln!(out, "new-ticks page {} {} more", rows.shown, rows.most);
         }
-        if let Some(r) = rows.add {
-            let _ = writeln!(out, "button new-add {r}{} {ADD}", focus(Part::AddRepository));
-        }
+        let _ = writeln!(out, "button new-add {}{} {ADD}", rows.add, focus(Part::AddRepository));
         for (r, line) in &rows.beside {
             let _ = writeln!(out, "new-beside page {r} {line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::several::tests::with_more;
+    use super::*;
+
+    /// Each has its tick at the left and where it starts at the right, in one
+    /// column, whatever the names are and however little room there is; what
+    /// one says stands under its name, over the next.
+    #[test]
+    fn the_rows_stand_in_columns_and_nothing_overlaps() {
+        for names in [&[][..], &["customer-notifications-service", "İstanbul-şubesi-uygulaması"][..], &["ui", "docs", "jobs", "mail", "maps"][..]] {
+            let each = with_more(names);
+            for (width, scale) in [220, 300, 420, 560].into_iter().flat_map(|width| [1., 1.5, 2.].map(|scale| (width, scale))) {
+                let at = Rect { x: 40, y: 300, width: (f64::from(width) * scale) as i32, height: 0 };
+                let (rows, high) = Rows::lay(&each, at, 0., scale);
+                assert_eq!(rows.each.len(), names.len() + 3);
+                let inside = |r: &Rect| r.x >= at.x && r.x + r.width <= at.x + at.width + 1 && r.y >= at.y;
+                let mut foot = at.y;
+                for (row, one) in rows.each.iter().zip(&each.ones) {
+                    assert!(row.tick.y >= foot && inside(&row.tick) && row.square.x == at.x && row.square.y > row.tick.y, "{width} at {scale}");
+                    assert!(row.name.width > 0 && row.square.x + row.square.width < row.name.x, "{width} at {scale}");
+                    assert_eq!(row.from.is_some(), one.ticked);
+                    foot = row.tick.y + row.tick.height;
+                    if let Some(from) = row.from {
+                        assert!(inside(&from) && row.name.x + row.name.width < from.x && from.x + from.width == at.x + at.width, "{width} at {scale}");
+                        assert_eq!(from.x, rows.each[0].from.unwrap().x, "one column, {width} at {scale}");
+                    }
+                    for (line, _) in &row.why {
+                        assert!(inside(line) && line.x == row.name.x && line.y + line.height > foot, "{width} at {scale}");
+                        foot = line.y + line.height;
+                    }
+                }
+                assert!(rows.add.y >= rows.shown.y + rows.shown.height && rows.add.y + rows.add.height <= at.y + high, "{width} at {scale}");
+            }
+        }
+    }
+
+    /// Six are in sight. The keys go through all of them, and the one they
+    /// come to is scrolled into sight; one that is out of it takes no press.
+    #[test]
+    fn more_than_six_scroll_and_the_one_gone_to_comes_into_sight() {
+        let each = with_more(&["ui", "docs", "jobs", "mail", "maps", "ops"]);
+        let at = Rect { x: 0, y: 100, width: 420, height: 0 };
+        let (top, _) = Rows::lay(&each, at, 0., 1.);
+        assert!(top.most > 0 && top.shown.height == (MOST * (ROW + GAP) - GAP) as i32);
+        let parts: Vec<Part> = top.parts().collect();
+        assert_eq!(parts[..4], [Part::Tick(0), Part::FromOf(0), Part::Tick(1), Part::FromOf(1)]);
+        assert_eq!((parts[4], parts.last()), (Part::Tick(2), Some(&Part::AddRepository)));
+        let last = each.ones.len() - 1;
+        assert_eq!((top.off(0), top.off(last)), (0, top.most));
+        let middle = |r: Rect| (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2));
+        let (x, y) = middle(top.each[last].square);
+        assert_ne!(top.at(x, y), Some(Part::Tick(last)));
+        let (down, _) = Rows::lay(&each, at, f64::from(top.off(last)), 1.);
+        let (x, y) = middle(down.each[last].square);
+        assert_eq!((down.off(last), down.at(x, y)), (0, Some(Part::Tick(last))));
+        assert!(down.off(0) < 0);
+        // Few of them have no more room than they take.
+        let (few, _) = Rows::lay(&with_more(&[]), at, 50., 1.);
+        assert_eq!((few.most, few.each[0].tick.y), (0, at.y));
     }
 }

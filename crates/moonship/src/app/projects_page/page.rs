@@ -64,13 +64,14 @@ pub enum Spot {
     Field(Control),
     /// A colour of the tile: none for the Sidebar's own choice.
     Color(Option<usize>),
-    /// How a folder comes along: off, copy or link.
-    Share(String, &'static str),
+    /// How a folder comes along: off, copy or link; of which repository, by
+    /// its place among the project's, as the ones below that have a number.
+    Share(u16, String, &'static str),
     Switch(&'static str),
     /// A project's own setting given back to all projects'.
     Follow(&'static str),
     /// The branch new work starts from.
-    Start,
+    Start(u16),
     /// What new work starts with (`agent`) or where it goes (`place`),
     /// for all projects or the one shown, in a menu under it (0.31); and
     /// a project's own taken off.
@@ -87,7 +88,9 @@ pub enum Spot {
     PublishAs(bool),
     Act(Act),
     /// Whether the setup runs before the agent.
-    SetupOn,
+    SetupOn(u16),
+    /// × of a repository of the project, by its folder.
+    TakeOut(String),
     /// A variable's Hidden tick, by its row.
     Hide(usize),
     /// The archived projects in the list, shown or put away (0.31).
@@ -119,8 +122,8 @@ pub enum Act {
     Make,
     OpenFolder,
     Paste,
-    /// What the repository's own Git settings run, no longer allowed.
-    StopAllowing,
+    /// What a repository's own Git settings run, no longer allowed.
+    StopAllowing(u16),
     /// A failed clone's address back in the field, to be corrected.
     EditAddress(String),
     /// Git's own words of a failed clone, shown or folded.
@@ -130,7 +133,7 @@ pub enum Act {
     /// The "…" at the end of a project's head.
     More,
     /// The branch new work starts from, given back to the default.
-    ResetStart,
+    ResetStart(u16),
     /// The branch name's pattern, given back to all projects'.
     ResetBranch,
     /// An action of the project in the Edit Actions sheet; a new one.
@@ -141,7 +144,10 @@ pub enum Act {
     ImportEnv,
     AddVariable,
     /// What the allowed Git settings run, shown or folded.
-    WhatRuns,
+    WhatRuns(u16),
+    /// A repository found in the project's folder, added to it; without
+    /// one, the menu of those it could have.
+    AddRepository(Option<String>),
     /// Pinned first in the lists, or not; archived out of them, or back
     /// (0.31).
     Pin,
@@ -171,19 +177,21 @@ impl Act {
             Act::Make => "make".into(),
             Act::OpenFolder => "open-folder".into(),
             Act::Paste => "paste".into(),
-            Act::StopAllowing => "stop-allowing".into(),
+            Act::StopAllowing(at) => super::nth("stop-allowing", *at),
             Act::EditAddress(_) => "edit-address".into(),
             Act::Details(_) => "details".into(),
             Act::SignIn => "sign-in".into(),
             Act::More => "more".into(),
-            Act::ResetStart => "reset-start".into(),
+            Act::ResetStart(at) => super::nth("reset-start", *at),
             Act::ResetBranch => "reset-branch".into(),
             Act::EditAction(_) => "edit-action".into(),
             Act::AddAction => "add-action".into(),
             Act::AddFound => "add-found".into(),
             Act::ImportEnv => "import-env".into(),
             Act::AddVariable => "add-variable".into(),
-            Act::WhatRuns => "what-runs".into(),
+            Act::WhatRuns(at) => super::nth("what-runs", *at),
+            Act::AddRepository(None) => "add-repository".into(),
+            Act::AddRepository(Some(folder)) => format!("add-found-{}", seam_name(folder)),
             Act::Pin => "pin".into(),
             Act::Archive => "archive".into(),
         }
@@ -210,8 +218,14 @@ pub enum Outcome {
     /// What has no room, in a menu under it: its words and the word of
     /// each (`more_chosen`).
     Folded(Rect, Vec<(String, &'static str)>),
-    /// The branches new work can start from, in a menu under it.
-    Start(Rect),
+    /// The branches new work can start from in the repository in a folder,
+    /// in a menu under it.
+    Start(Rect, String),
+    /// A repository goes into the project of a folder, by its own; or the
+    /// menu of those it could have opens under its button; or one leaves it.
+    AddRepository(String, String),
+    OfferRepositories(String, Rect),
+    TakeOut(String, super::Its),
     /// The menu of what new work starts with or where it goes: under it,
     /// which, and the project's root (none for all projects).
     Default(Rect, &'static str, Option<String>),
@@ -261,7 +275,8 @@ enum Part {
     Select(Spot, String),
     Button(Spot, String, Look),
     Eye(usize, bool),
-    Cross(usize),
+    /// × of what its spot takes away.
+    Cross(Spot),
     Column(String),
     Saved,
     Spinner,
@@ -282,7 +297,7 @@ impl Part {
             Part::Switch(spot, _) | Part::Segment(spot, ..) | Part::Select(spot, _) | Part::Button(spot, ..) => Some(spot.clone()),
             Part::Swatch(hue, _) => Some(Spot::Color(*hue)),
             Part::Eye(at, _) => Some(Spot::Eye(*at)),
-            Part::Cross(at) => Some(Spot::Unset(*at)),
+            Part::Cross(spot) => Some(spot.clone()),
             Part::Tick(id, _, true) => Some(Spot::Tick(id.clone())),
             Part::Repo(name, ..) => Some(Spot::Repo(name.clone())),
             Part::Check(spot, ..) => Some(spot.clone()),
@@ -310,8 +325,9 @@ pub struct Layout {
     /// A project's head, which stands still over its tabs: its tile, name,
     /// lines and "…".
     top: Vec<(Part, Rect)>,
-    /// The row of a project's tabs.
+    /// The row of a project's tabs, and which of them stand in it.
     parts_row: Option<page::RowLaid>,
+    tabs_at: Vec<usize>,
     detail_view: Rect,
     parts: Vec<(Part, Rect)>,
     detail_full: i32,
@@ -349,7 +365,7 @@ impl Layout {
         if let Some(row) = &self.parts_row {
             for &(part, r) in &row.spots.parts {
                 match part {
-                    page::Part::Tab(at) => spots.push((Spot::Show(at), r)),
+                    page::Part::Tab(at) => spots.extend(self.tabs_at.get(at).map(|&at| (Spot::Show(at), r))),
                     page::Part::MoreTabs => spots.push((Spot::MoreTabs, r)),
                     _ => {}
                 }
@@ -379,7 +395,7 @@ impl Layout {
         spots.iter().find(|(spot, r)| !behind(spot) && in_view(spot, r)).or_else(|| spots.iter().find(|(spot, r)| in_view(spot, r))).map(|(spot, _)| spot.clone())
     }
 
-    fn rect(&self, spot: &Spot) -> Option<Rect> {
+    pub(super) fn rect(&self, spot: &Spot) -> Option<Rect> {
         self.spots().into_iter().find(|(s, _)| s == spot).map(|(_, r)| r)
     }
 }
@@ -646,6 +662,7 @@ impl ProjectsPage {
             detail: Rect::default(),
             top: Vec::new(),
             parts_row: None,
+            tabs_at: Vec::new(),
             detail_view: Rect::default(),
             parts: Vec::new(),
             detail_full: 0,
@@ -700,8 +717,9 @@ impl ProjectsPage {
             layout.top = self.item_head(section, root, Rect { height: high, ..detail }, scale);
             let mut below = detail.y + high;
             if section.told.contains_key(root) {
-                let tabs = self.part_tabs(section, root);
-                let row = page::Row { tabs: &tabs, chosen: Some(self.showing), ..page::Row::default() };
+                let (at, tabs) = self.part_tabs(section, root);
+                let row = page::Row { tabs: &tabs, chosen: at.iter().position(|&at| at == self.showing), ..page::Row::default() };
+                layout.tabs_at = at;
                 let r = Rect { x: detail.x + px(6.), y: below, width: (detail.width - px(6.)).max(0), height: px(TABS_HIGH) };
                 layout.parts_row = Some(page::row_at(r, &row, scale));
                 below += r.height;
@@ -1043,8 +1061,9 @@ impl ProjectsPage {
         }
     }
 
-    /// The folders a new workspace can bring along, and how.
-    fn along_parts(&self, form: &mut Form, told: &Told, about: &About) {
+    /// The folders a new workspace can bring along of one repository, and
+    /// how.
+    fn along_parts(&self, form: &mut Form, at: u16, one: &super::Its, told: &Told, about: &About) {
         let mut rows: Vec<(String, Option<(u64, bool)>)> = about.candidates.iter().map(|(path, bytes, more)| (path.clone(), Some((*bytes, *more)))).collect();
         for (path, _) in &told.shared {
             if !rows.iter().any(|(known, _)| known == path) {
@@ -1052,7 +1071,8 @@ impl ProjectsPage {
             }
         }
         if rows.is_empty() {
-            form.words("Nothing Git ignores is in this project now.", Ink::Tertiary, Style::Message, 1);
+            let of = if one.name.is_empty() { "this project".to_owned() } else { visible(&one.name) };
+            form.words(&format!("Nothing Git ignores is in {of} now."), Ink::Tertiary, Style::Message, 1);
         }
         let mut copied = 0u64;
         for (path, sized) in &rows {
@@ -1075,9 +1095,9 @@ impl ProjectsPage {
             let seg_x = if form.stacked() && !under { cx + cw - form.px(3. * 60.) } else { cx };
             let ground = Rect { x: seg_x, y: y + form.px(if under { 38. } else { 2. }), width: form.px(3. * 60.), height: form.px(CONTROL) };
             let choices = [("off", "Off"), ("copy", "Copy"), ("link", "Link")];
-            let parts: Vec<(Spot, &str, bool)> = choices.iter().map(|(word, words)| (Spot::Share(path.clone(), word), *words, how == *word)).collect();
+            let parts: Vec<(Spot, &str, bool)> = choices.iter().map(|(word, words)| (Spot::Share(at, path.clone(), word), *words, how == *word)).collect();
             self.choices(form, ground, &parts);
-            let key = format!("share:{path}");
+            let key = self.key_in(&format!("share:{path}"), &one.folder);
             if let Some(state) = self.state_of(&key) {
                 // Where nothing has room after them, on the line of its size.
                 let w = card::saved_wide(form.scale);
@@ -1101,22 +1121,22 @@ impl ProjectsPage {
         if !about.cheap && copied > crate::projects::bring::PLAIN_MOST {
             form.words(&format!("Copied byte by byte, {} takes longer than a new workspace waits: Moonship begins none until these are a Link or left out.", size(copied, false)), Ink::Blocked, Style::Note, 3);
         }
-        form.words("Files that .worktreeinclude names are copied as well.", Ink::Tertiary, Style::Note, 1);
     }
 
     /// What a control does, for its tooltip: Off, Copy and Link of a
     /// folder; the "…" of a project's head.
     fn tip(&self, spot: &Spot) -> Option<String> {
-        let cheap = self.root().and_then(|root| self.section()?.about.get(root)?.as_ref().ok()).is_some_and(|about| about.cheap);
+        let cheap = |at: u16| self.nth_of(at).and_then(|one| Some(self.section()?.about.get(&one.folder)?.as_ref().ok()?.cheap)).unwrap_or(false);
         Some(match spot {
-            Spot::Share(_, "off") => "Off: a new workspace is without it, and builds or installs it again.".into(),
-            Spot::Share(_, "copy") if cheap => "Copy: each workspace gets a folder of its own at almost no cost in room; the copy shares the disk’s blocks until one of the two changes.".into(),
-            Spot::Share(_, "copy") => "Copy: each workspace gets a folder of its own. This disk cannot share blocks, so each copy takes its full size.".into(),
-            Spot::Share(_, "link") => "Link: a link to this project’s folder. Nothing is copied, but every workspace changes that one folder, and a build in one is seen in all.".into(),
+            Spot::Share(.., "off") => "Off: a new workspace is without it, and builds or installs it again.".into(),
+            Spot::Share(at, _, "copy") if cheap(*at) => "Copy: each workspace gets a folder of its own at almost no cost in room; the copy shares the disk’s blocks until one of the two changes.".into(),
+            Spot::Share(.., "copy") => "Copy: each workspace gets a folder of its own. This disk cannot share blocks, so each copy takes its full size.".into(),
+            Spot::Share(.., "link") => "Link: a link to this project’s folder. Nothing is copied, but every workspace changes that one folder, and a build in one is seen in all.".into(),
             Spot::Act(Act::More) => format!("More for {}", self.root().and_then(|root| self.section()?.listed(root)).map_or("this project", |listed| listed.name.as_str())),
             Spot::Default("agent") => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
             Spot::Default("place") => GOES_IN.into(),
-            Spot::Start => "The branch new work begins from, as it is on its remote where it has one.".into(),
+            Spot::Start(_) => "The branch new work begins from, as it is on its remote where it has one.".into(),
+            Spot::TakeOut(_) => "Take Out of This Project".into(),
             Spot::Field(Control::Workspaces) => format!("New workspaces’ folders go in here. Empty follows all projects: {}.", self.section().and_then(|section| section.all.as_ref()).map_or("~/Moonship Workspaces", |all| all.workspaces_place())),
             Spot::PageMore => "More".into(),
             Spot::MoreTabs => "More Tabs".into(),
@@ -1169,7 +1189,7 @@ impl ProjectsPage {
             form.push(Part::Field(Control::EnvName(field), "NAME".into()), Rect { x, y, width: name_w, height: form.px(CONTROL) });
             if row.held.is_some() || !row.name.value.is_empty() || !row.value.value.is_empty() {
                 let x = if over { x + name_w } else { value_x + value_w + tick_w };
-                form.push(Part::Cross(at), Rect { x: x + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
+                form.push(Part::Cross(Spot::Unset(at)), Rect { x: x + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
             }
             if over {
                 y += form.px(CONTROL + 4.);
@@ -1539,7 +1559,13 @@ impl ProjectsPage {
                     lines.push((many(gone.uncommitted, "Delete puts the uncommitted file in Git’s stash, under the workspace’s name.", "Delete puts the # uncommitted files in Git’s stash, under the workspace’s name."), Ink::Secondary));
                 }
                 if gone.commits > 0 {
-                    lines.push((many(gone.commits, "Its branch stays, with the commit found only there.", "Its branch stays, with the # commits found only there."), Ink::Secondary));
+                    // Of several repositories some may keep it and some not.
+                    let (one, more) = if section.works.contains(&gone.id) {
+                        ("Its branch stays in the repository with the commit found only there.", "Its branch stays in each repository with commits found only there, # in all.")
+                    } else {
+                        ("Its branch stays, with the commit found only there.", "Its branch stays, with the # commits found only there.")
+                    };
+                    lines.push((many(gone.commits, one, more), Ink::Secondary));
                 }
                 if gone.lost > 0 {
                     lines.push((many(gone.lost, "1 ignored file found only there is lost.", "# ignored files found only there are lost."), Ink::Blocked));
@@ -1684,7 +1710,7 @@ impl ProjectsPage {
             Spot::Row(pick) => self.choose(pick, waker),
             Spot::AddRow => self.choose(Pick::Add, waker),
             Spot::PageMore => return Outcome::Folded(layout.rect(&Spot::PageMore).unwrap_or_default(), vec![("Add Project".into(), "add")]),
-            Spot::Show(at) => self.show_tab(at),
+            Spot::Show(at) => self.show_tab(at, waker),
             Spot::MoreTabs => return Outcome::Folded(layout.rect(&Spot::MoreTabs).unwrap_or_default(), self.folded_tabs(layout)),
             Spot::Archived => self.show_archived = !self.show_archived,
             Spot::Field(control) => self.focus = Some(Spot::Field(control)),
@@ -1694,10 +1720,10 @@ impl ProjectsPage {
                     self.change(Some(root), "color", vec![color.into()], "color".into(), waker);
                 }
             }
-            Spot::Share(path, how) => {
-                if let Some(root) = self.root().map(str::to_owned) {
-                    let key = format!("share:{path}");
-                    self.change(Some(root), "share", vec![path, how.into()], key, waker);
+            Spot::Share(at, path, how) => {
+                if let Some(whose) = self.nth_of(at).and_then(|one| self.whose(&one.folder)) {
+                    let key = self.key_in(&format!("share:{path}"), &whose.folder);
+                    self.change_of(Some(whose), "share", vec![path, how.into()], key, waker);
                 }
             }
             Spot::Switch(key) => {
@@ -1708,7 +1734,15 @@ impl ProjectsPage {
                 self.flip(key, waker);
             }
             Spot::Follow(key) => self.follow(key, waker),
-            Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
+            Spot::Start(at) => return self.nth_of(at).map_or(Outcome::Stay, |one| Outcome::Start(layout.rect(&Spot::Start(at)).unwrap_or_default(), one.folder)),
+            Spot::TakeOut(folder) => return self.take_out(folder),
+            Spot::Act(Act::AddRepository(folder)) => {
+                let Some(root) = self.root().map(str::to_owned) else { return Outcome::Stay };
+                return match folder {
+                    Some(folder) => Outcome::AddRepository(root, folder),
+                    None => Outcome::OfferRepositories(root, layout.rect(&Spot::Act(Act::AddRepository(None))).unwrap_or_default()),
+                };
+            }
             Spot::Default(key) => return Outcome::Default(layout.rect(&Spot::Default(key)).unwrap_or_default(), key, self.root().map(str::to_owned)),
             Spot::ResetDefault(key) => return self.root().map_or(Outcome::Stay, |root| Outcome::ResetDefault(key, root.to_owned())),
             Spot::Eye(at) => self.press_eye(at, waker),
@@ -1738,7 +1772,7 @@ impl ProjectsPage {
             Spot::PublishAs(private) => self.publishing = Some(private),
             Spot::Act(Act::More) => return Outcome::More(layout.rect(&Spot::Act(Act::More)).unwrap_or_default()),
             Spot::Act(act) => return self.act(act, waker),
-            Spot::SetupOn => self.setup_on(waker),
+            Spot::SetupOn(at) => self.setup_on(at, waker),
             Spot::Hide(at) => self.hide(at, waker),
         }
         Outcome::Stay
@@ -1831,7 +1865,7 @@ impl ProjectsPage {
                     self.focus = Some(Spot::Act(Act::Clone));
                 }
             }
-            Act::StopAllowing => self.stop_allowing(waker),
+            Act::StopAllowing(at) => self.stop_allowing(at, waker),
             Act::EditAddress(id) => {
                 let address = self.section().and_then(|section| section.clones.iter().find(|clone| clone.id == id)).map(|clone| clone.address.clone());
                 if let Some(address) = address {
@@ -1850,9 +1884,9 @@ impl ProjectsPage {
             }
             Act::SignIn => return Outcome::SignIn,
             Act::More => return Outcome::More(Rect::default()),
-            Act::ResetStart => {
-                if let Some(root) = root {
-                    self.change(Some(root), "start", vec![String::new()], "start".into(), waker);
+            Act::ResetStart(at) => {
+                if let Some(one) = self.nth_of(at) {
+                    self.set_start(self.tab, &one.folder, String::new(), waker);
                 }
             }
             Act::ResetBranch => {
@@ -1871,7 +1905,9 @@ impl ProjectsPage {
                     self.focus = Some(Spot::Field(Control::EnvName(super::field_at(last))));
                 }
             }
-            Act::WhatRuns => self.what_runs = !self.what_runs,
+            Act::WhatRuns(at) => self.what_runs = if self.what_runs == Some(at) { None } else { Some(at) },
+            // Done by the window: `press`.
+            Act::AddRepository(_) => {}
         }
         Outcome::Stay
     }
@@ -1967,6 +2003,7 @@ impl ProjectsPage {
                         }
                         None if self.publishing.is_some() => self.publishing = None,
                         None if self.env_removing.is_some() => self.env_removing = None,
+                        None if self.taking_out.is_some() => self.taking_out = None,
                         None => return Outcome::Close,
                     },
                     (0x30, 0 | modifiers::SHIFT) => {
@@ -2318,9 +2355,9 @@ impl ProjectsPage {
             p.fill(Rect { x: layout.detail.x, y, width: layout.detail.width, height: hair }, 0., theme.edge());
         }
         if let (Some(row), Some(section), Some(root)) = (&layout.parts_row, self.section(), self.root()) {
-            let tabs = self.part_tabs(section, root);
-            let laid = page::Row { tabs: &tabs, chosen: Some(self.showing), ..page::Row::default() };
-            let pairs: Vec<(Spot, page::Part)> = (0..tabs.len()).map(|at| (Spot::Show(at), page::Part::Tab(at))).chain([(Spot::MoreTabs, page::Part::MoreTabs)]).collect();
+            let (at, tabs) = self.part_tabs(section, root);
+            let laid = page::Row { tabs: &tabs, chosen: at.iter().position(|&at| at == self.showing), ..page::Row::default() };
+            let pairs: Vec<(Spot, page::Part)> = at.iter().enumerate().map(|(n, &at)| (Spot::Show(at), page::Part::Tab(n))).chain([(Spot::MoreTabs, page::Part::MoreTabs)]).collect();
             page::row(&mut p, row, &laid, self.lit_of(&pairs), theme, &mut |_, _, _| {});
         }
         // The detail.
@@ -2421,13 +2458,16 @@ impl ProjectsPage {
                 let ink = if *open { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
                 p.sized(Rect { x: r.x + (r.width - p.px(15.)) / 2, width: p.px(15.), ..r }, Icon::Eye, 15., ink);
             }
-            Part::Cross(at) => {
-                let spot = Spot::Unset(*at);
-                let asks = self.env_removing == Some(*at);
-                if lit(&spot) || focused(&spot) {
+            Part::Cross(spot) => {
+                let asks = match spot {
+                    Spot::Unset(at) => self.env_removing == Some(*at),
+                    Spot::TakeOut(folder) => self.taking_out.as_ref() == Some(folder),
+                    _ => false,
+                };
+                if lit(spot) || focused(spot) {
                     p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, scale::CONTROL, theme.over());
                 }
-                let ink = if asks { theme.status_label("blocked") } else if lit(&spot) || focused(&spot) { c.label } else { c.tertiary };
+                let ink = if asks { theme.status_label("blocked") } else if lit(spot) || focused(spot) { c.label } else { c.tertiary };
                 p.sized(Rect { x: r.x + (r.width - p.px(12.)) / 2, width: p.px(12.), ..r }, Icon::Close, 11., ink);
             }
             Part::Tick(id, on, can) => {
@@ -2562,16 +2602,17 @@ impl ProjectsPage {
         }
         // A project's tabs: the word of each, and which shows.
         if let (Some(row), Some(section), Some(root)) = (&layout.parts_row, self.section(), self.root()) {
-            let tabs = self.part_tabs(section, root);
+            let (places, tabs) = self.part_tabs(section, root);
             for &(part, r) in &row.spots.parts {
                 match part {
-                    page::Part::Tab(at) => {
+                    page::Part::Tab(n) => {
+                        let (at, tab) = (places[n], &tabs[n]);
                         let (key, _) = work::TABS[at];
-                        let words = tabs[at].count.map_or_else(|| tabs[at].words.to_owned(), |n| format!("{} {n}", tabs[at].words));
+                        let words = tab.count.map_or_else(|| tab.words.to_owned(), |n| format!("{} {n}", tab.words));
                         let _ = writeln!(out, "projects-part {key} {r}{}{} | {words}", if at == self.showing { " chosen" } else { "" }, focused(&Spot::Show(at)));
                     }
                     page::Part::MoreTabs => {
-                        let folded: Vec<&str> = row.tabs_folded.iter().map(|&at| work::TABS[at].1).collect();
+                        let folded: Vec<&str> = row.tabs_folded.iter().map(|&n| tabs[n].words).collect();
                         let _ = writeln!(out, "projects-part more {r}{} | {}", focused(&Spot::MoreTabs), folded.join(", "));
                     }
                     _ => {}
@@ -2598,7 +2639,7 @@ impl ProjectsPage {
                 }
                 Part::Check(spot, on, words) => {
                     let what = match spot {
-                        Spot::SetupOn => "setup-runs".to_owned(),
+                        Spot::SetupOn(at) => super::nth("setup-runs", *at),
                         Spot::Hide(at) => format!("hidden-{at}"),
                         Spot::Switch(key) => (*key).to_owned(),
                         _ => "check".to_owned(),
@@ -2626,7 +2667,7 @@ impl ProjectsPage {
                 }
                 Part::Segment(spot, words, chosen) => {
                     let what = match spot {
-                        Spot::Share(path, how) => format!("share-{}-{how}", path.replace('/', "-")),
+                        Spot::Share(at, path, how) => format!("{}-{}-{how}", super::nth("share", *at), path.replace('/', "-")),
                         Spot::Mode(way) => format!("mode-{}", ["folder", "address", "new"][usize::from(*way).min(2)]),
                         Spot::Ignore(kind) => format!("ignore-{kind}"),
                         Spot::Private(private) => format!("visibility-{}", if *private { "private" } else { "public" }),
@@ -2638,7 +2679,8 @@ impl ProjectsPage {
                 Part::Select(spot, words) => {
                     let what = match spot {
                         Spot::Default(key) => format!("default-{key}"),
-                        _ => "start".to_owned(),
+                        Spot::Start(at) => super::nth("start", *at),
+                        _ => continue,
                     };
                     let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));
                 }
@@ -2654,8 +2696,13 @@ impl ProjectsPage {
                 Part::Eye(at, open) => {
                     let _ = writeln!(out, "button projects-eye-{at} {r}{}{hidden}", if *open { " open" } else { "" });
                 }
-                Part::Cross(at) => {
-                    let _ = writeln!(out, "button projects-unset-{at} {r}{hidden}");
+                Part::Cross(spot) => {
+                    let what = match spot {
+                        Spot::Unset(at) => format!("unset-{at}"),
+                        Spot::TakeOut(folder) => format!("take-out-{}", seam_name(folder)),
+                        _ => continue,
+                    };
+                    let _ = writeln!(out, "button projects-{what} {r}{hidden}");
                 }
                 Part::Tick(id, on, can) => {
                     let name = section.cleanup.as_ref().and_then(|c| c.as_ref().ok()).and_then(|c| c.items.iter().find(|gone| gone.id == *id)).map(|gone| gone.name.replace(' ', "-")).unwrap_or_default();
@@ -2847,22 +2894,59 @@ mod tests {
         page
     }
 
+    /// The same project with four repositories: its own, one with a long name,
+    /// one whose folder is gone and one inside its folder, which holds two
+    /// more that it does not have.
+    fn of_several(chosen: Pick) -> ProjectsPage {
+        let mut page = page(chosen);
+        let section = &mut page.sections[0];
+        section.several = true;
+        let one = |n: usize, name: &str, folder: &str| super::super::Its { id: format!("{n:032}"), name: name.into(), folder: folder.into(), missing: name == "site" };
+        let all = vec![one(1, "orbit", "/code/orbit"), one(2, "customer-notifications-service", "/work/customer-notifications-service"), one(3, "site", "/code/site"), one(4, "engine", "/code/orbit/engine")];
+        let (told, about) = (section.told["/code/orbit"].clone(), section.about["/code/orbit"].clone());
+        for (n, one) in all.iter().enumerate() {
+            let folder = &one.folder;
+            section.told.insert(folder.clone(), super::super::Told { start: if n == 1 { "develop".into() } else { String::new() }, ..told.clone() });
+            section.about.insert(folder.clone(), about.clone());
+            section.setups.insert(folder.clone(), Ok(Some((format!("make {n}"), true, String::new()))));
+            section.programs.insert(folder.clone(), if n == 1 { vec![("core.hookspath".into(), ".husky".into())] } else { Vec::new() });
+        }
+        section.projects[0].repositories = all.clone();
+        section.holds.insert("/code/orbit".into(), Ok(super::super::Holds { all, found: vec!["/code/orbit/tools".into(), "/code/orbit/vendor".into()], unread: false }));
+        page.fill(true);
+        page
+    }
+
+    /// What the project's tab says from the top down, its fields and ticks
+    /// left out.
+    fn says(page: &ProjectsPage, size: (usize, usize)) -> Vec<String> {
+        let layout = page.lay_out(size, 1.);
+        let of = |(part, _): &(Part, Rect)| match part {
+            Part::Words(words, ..) | Part::Label(words) | Part::Caption(words) | Part::Button(_, words, _) | Part::Select(_, words) => Some(words.clone()),
+            Part::Cross(_) => Some("×".to_owned()),
+            _ => None,
+        };
+        layout.parts.iter().filter_map(of).collect()
+    }
+
     fn apart(one: &Rect, other: &Rect) -> bool {
         one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y
     }
 
     #[test]
     fn no_two_things_to_press_on_the_page_overlap_and_all_stay_on_the_sheet_in_any_window() {
-        let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0));
-        // A project's page, on each of its tabs.
-        let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));
-        for (pick, showing) in picks.chain(tabs) {
+        let picks = [Pick::All, Pick::Add, Pick::Cleanup(None)].into_iter().map(|pick| (pick, 0, page as fn(Pick) -> ProjectsPage));
+        // A project's page, on each of its tabs, with one repository and with
+        // several, one of which is asked about.
+        let tabs = (0..work::TABS.len()).flat_map(|at| [page as fn(Pick) -> ProjectsPage, of_several].map(|of| (Pick::Project("/code/orbit".into()), at, of)));
+        for (pick, showing, page) in picks.chain(tabs) {
             for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((1000, 740), 1.), ((760, 700), 1.), ((700, 850), 1.), ((560, 420), 1.), ((480, 640), 1.), ((360, 600), 1.)] {
                 // Alone, and in Settings as it is laid out there.
                 for inside in [None, Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Projects, size, scale))] {
                 let mut page = page(pick.clone());
                 page.showing = showing;
                 page.inside = inside;
+                page.taking_out = Some("/code/site".into());
                 let layout = page.lay_out(size, scale);
                 // Nothing of the detail runs out of it, and what is typed in
                 // has room for it.
@@ -2891,7 +2975,7 @@ mod tests {
     #[test]
     fn whether_workspaces_have_ports_stands_under_the_variables_or_what_to_update_for_it() {
         let mut page = page(Pick::Project("/code/orbit".into()));
-        page.showing = 2;
+        page.showing = 3;
         let said = |page: &mut ProjectsPage, ports: Option<bool>| {
             page.sections[0].told.get_mut("/code/orbit").unwrap().ports = ports;
             let parts = page.lay_out((1360, 850), 1.).parts;
@@ -2910,7 +2994,7 @@ mod tests {
             for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((1000, 740), 1.), ((560, 420), 1.), ((360, 600), 1.)] {
                 let mut page = page(Pick::Project("/code/orbit".into()));
                 page.sections[0].projects[0].name = name.into();
-                page.showing = 2;
+                page.showing = 3;
                 page.inside = Some(crate::app::settings_screen::Place::of(crate::app::settings_screen::Section::Projects, size, scale));
                 let parts = page.lay_out(size, scale).parts;
                 let lines: Vec<(&str, i32)> = parts.iter().filter_map(|(part, r)| if let Part::Words(words, _, Style::Message) = part { Some((words.as_str(), r.width)) } else { None }).collect();
@@ -2927,12 +3011,12 @@ mod tests {
         let tabs = (0..work::TABS.len()).map(|at| (Pick::Project("/code/orbit".into()), at));
         let mut seen = Vec::new();
         for (pick, showing) in picks.chain(tabs) {
-            let mut page = page(pick);
+            let mut page = of_several(pick);
             page.showing = showing;
             let layout = page.lay_out((1360, 850), 1.);
             seen.extend(layout.parts.iter().filter_map(|(part, _)| if let Part::Button(_, words, _) = part { Some(words.clone()) } else { None }));
         }
-        for words in ["+ Add Variable", "Import .env…", "Ask Again Before Running Them", "What Runs…"] {
+        for words in ["+ Add Variable", "Import .env…", "Ask Again Before Running Them", "What Runs…", "Add Repository…"] {
             assert!(seen.iter().any(|said| said == words), "{words}: {seen:?}");
         }
         // Short words of a title stay small: "of", "to", "with".
@@ -2952,7 +3036,13 @@ mod tests {
             (page.adding.folder, page.adding.address) = (false, true);
             seen.extend(page.lay_out((1360, 850), 1.).parts.into_iter().filter_map(|(part, _)| if let Part::Caption(words) = part { Some(words) } else { None }));
         }
-        assert_eq!(seen, ["New Work", "Adding Projects", "New Workspaces", "Cleanup", "Clones", "Another Repository", "The Others"]);
+        // Those of a project with several repositories, but for their names.
+        for showing in [0, 1] {
+            let mut page = of_several(Pick::Project("/code/orbit".into()));
+            page.showing = showing;
+            seen.extend(page.lay_out((1360, 850), 1.).parts.into_iter().filter_map(|(part, _)| if let Part::Caption(words) = part { Some(words) } else { None }));
+        }
+        assert_eq!(seen, ["New Work", "Adding Projects", "New Workspaces", "Cleanup", "Clones", "Another Repository", "The Others", "Starts From", "Found in This Folder"]);
         assert!(seen.iter().all(|heading| crate::app::settings_screen::titled(heading)));
     }
 
@@ -2970,16 +3060,122 @@ mod tests {
         assert_eq!((0..work::TABS.len()).filter(|&at| row.spots.rect(page::Part::Tab(at)).is_some()).count(), 7);
         let says = |layout: &Layout| layout.parts.iter().filter_map(|(part, _)| if let Part::Label(words) = part { Some(words.clone()) } else { None }).collect::<Vec<_>>();
         assert_eq!(says(&layout), ["Folder", "Branch name", "Starts from"]);
-        page.show_tab(6);
+        page.showing = 7;
         assert_eq!(says(&page.lay_out((1360, 850), 1.)), ["Name", "Colour", "Mark"]);
         // Its menu: what is done to it, then Remove from Moonship… alone
         // after a rule; nothing of it is in the page.
         let menu: Vec<String> = page.more_menu().into_iter().map(|(words, _)| words).collect();
         assert!(menu.ends_with(&["Clean Up Workspaces…".into(), String::new(), "Remove from Moonship…".into()]), "{menu:?}");
         for at in 0..work::TABS.len() {
-            page.show_tab(at);
+            page.showing = at;
             let layout = page.lay_out((1360, 850), 1.);
             assert!(!layout.parts.iter().any(|(part, _)| matches!(part, Part::Button(Spot::Act(Act::Remove | Act::Archive), ..))), "{at}");
         }
+    }
+
+    /// Each repository has its row: the project's own stays, any other goes
+    /// with a second press on its ×, one whose folder is gone too; what the
+    /// folder holds besides can be added, and any other folder.
+    #[test]
+    fn a_project_lists_its_repositories_with_what_takes_one_out_and_what_adds_one() {
+        let mut page = of_several(Pick::Project("/code/orbit".into()));
+        page.showing = 1;
+        let its = |page: &ProjectsPage| {
+            let all = says(page, (1360, 850));
+            let at = all.iter().position(|words| words.starts_with("An agent gets all of them.")).unwrap();
+            all[at + 1..].join(" | ").replace("and each has its own pull request. | ", "")
+        };
+        let own = "orbit | /code/orbit | The project’s own | customer-notifications-service | /work/customer-notifications-service | × | site | Its folder is not there: /code/site | × | ";
+        let rest = "engine | /code/orbit/engine | × | Found in This Folder | tools | /code/orbit/tools | Add | vendor | /code/orbit/vendor | Add | Add Repository…";
+        assert_eq!(its(&page), format!("{own}{rest}"));
+        // Pressed once it asks, and another one then asks for itself.
+        assert!(matches!(page.take_out("/code/orbit/engine".into()), Outcome::Stay));
+        assert!(matches!(page.take_out("/code/site".into()), Outcome::Stay));
+        assert_eq!(its(&page), format!("{own}Take it out of this project? Press × again. Nothing on the disk changes. | {rest}"));
+        assert!(matches!(page.take_out("/code/site".into()), Outcome::TakeOut(root, one) if root == "/code/orbit" && one.name == "site"));
+        assert_eq!(its(&page), format!("{own}{rest}"));
+        // Kept in a file that does not read, nothing of them is changed.
+        let holds = page.sections[0].holds.get_mut("/code/orbit").unwrap().as_mut().unwrap();
+        (holds.unread, holds.found) = (true, Vec::new());
+        assert!(its(&page).ends_with("The list of repositories could not be read. It was left as it is."), "{}", its(&page));
+    }
+
+    /// With one repository the tab is the way to a second; until they are
+    /// read it has those of the list, so that nothing moves under the
+    /// pointer; an earlier Moonship there says what to do first.
+    #[test]
+    fn a_project_of_one_repository_can_get_another_where_its_computer_keeps_several() {
+        let mut page = page(Pick::Project("/code/orbit".into()));
+        page.showing = 1;
+        let last = |page: &ProjectsPage, n: usize| {
+            let all = says(page, (1360, 850));
+            all[all.len() - n..].to_vec()
+        };
+        assert_eq!(last(&page, 1), ["Update Moonship on this computer to have several repositories in a project."]);
+        page.sections[0].several = true;
+        assert_eq!(last(&page, 4), ["orbit", "/code/orbit", "The project’s own", "Reading its repositories…"]);
+        let one = super::super::Its { id: "1".into(), folder: "/code/orbit".into(), ..Default::default() };
+        page.sections[0].holds.insert("/code/orbit".into(), Ok(super::super::Holds { all: vec![one], ..Default::default() }));
+        assert_eq!(last(&page, 4), ["orbit", "/code/orbit", "The project’s own", "Add Repository…"]);
+        let layout = page.lay_out((1360, 850), 1.);
+        let tab = |page: &ProjectsPage| page.part_tabs(&page.sections[0], "/code/orbit").1.into_iter().find(|tab| tab.words == "Repositories").map(|tab| tab.count);
+        assert_eq!(tab(&page), Some(None));
+        // Elsewhere on its page nothing is said of repositories.
+        page.showing = 0;
+        assert_eq!(tab(&page), None);
+        page.showing = 1;
+        assert!(layout.rect(&Spot::Act(Act::AddRepository(None))).is_some());
+        // A folder without Git that holds many has none of them by itself.
+        let holds = page.sections[0].holds.get_mut("/code/orbit").unwrap().as_mut().unwrap();
+        (holds.all, holds.found) = (Vec::new(), (0..31).map(|n| format!("/code/orbit/r{n}")).collect());
+        let all = says(&page, (1360, 850));
+        let at = all.iter().position(|words| words == "31 repositories are in this folder.").expect("how many there are");
+        assert_eq!(all[at + 1..at + 5], ["Found in This Folder", "r0", "/code/orbit/r0", "Add"]);
+        page.sections[0].holds.insert("/code/orbit".into(), Ok(Default::default()));
+        assert_eq!(last(&page, 2), ["No Git repository is in this project now.", "Add Repository…"]);
+    }
+
+    /// Of a piece of work in several repositories the branch stays in each that
+    /// has commits nowhere else, and it is said so.
+    #[test]
+    fn what_a_cleanup_keeps_of_several_repositories_is_said_of_each() {
+        let mut page = of_several(Pick::Cleanup(None));
+        let gone = |id: &str, commits: u64| super::super::Gone { id: id.into(), name: id.into(), root: "/code/orbit".into(), key: "k".into(), holds: "commits found only there".into(), commits, ..Default::default() };
+        let section = &mut page.sections[0];
+        section.cleanup = Some(Ok(super::super::Cleanup { items: vec![gone("one", 2), gone("first", 1), gone("both", 3)], ..Default::default() }));
+        section.works.extend(["first".to_owned(), "both".into()]);
+        page.ticks.extend(["one".to_owned(), "first".into(), "both".into()]);
+        let all = says(&page, (1360, 850)).join(" ");
+        for words in ["Its branch stays, with the 2 commits found only there.", "Its branch stays in the repository with the commit found only there.", "Its branch stays in each repository with commits found only there, 3 in all."] {
+            assert_eq!(all.matches(words).count(), 1, "{words}: {all}");
+        }
+    }
+
+    /// What a repository has of its own is under its name where there are
+    /// several: its setup and what is copied, the branch new work starts
+    /// from, and what it runs. A project of one has them as it always did.
+    #[test]
+    fn the_setup_the_start_and_the_hooks_of_each_repository_stand_under_its_name() {
+        let mut page = of_several(Pick::Project("/code/orbit".into()));
+        let after = |page: &ProjectsPage, words: &str| {
+            let all = says(page, (1360, 850));
+            let at = all.iter().position(|said| said == words).unwrap_or_else(|| panic!("{words}: {all:?}"));
+            all[at + 1..].to_vec()
+        };
+        let starts = after(&page, "Starts From");
+        assert_eq!(starts[..4], ["orbit", "main (its default)", "From all projects", "customer-…-service"]);
+        assert_eq!(starts[4..8], ["develop", "Set for customer-notifications-service", "Reset", "site"]);
+        assert_eq!(starts[8..], ["Its folder is not there.", "engine", "main (its default)", "From all projects"]);
+        page.showing = 2;
+        for (name, next) in [("orbit", "Setup command"), ("site", "Its folder is not there."), ("engine", "Setup command")] {
+            assert_eq!(after(&page, name)[0], next, "{name}");
+        }
+        let typed = |at: u16| page.fields.get(&Control::Setup(at)).map(|field| field.value.clone());
+        assert_eq!((typed(0).as_deref(), typed(3).as_deref()), (Some("make 0"), Some("make 3")));
+        page.showing = 5;
+        assert_eq!(after(&page, "site")[..3], ["Its folder is not there.", "engine", "Moonship runs none of its own hooks or Git programs."]);
+        assert_eq!(after(&page, "customer-notifications-service")[..3], ["You allowed its hooks and Git programs.", "Ask Again Before Running Them", "What Runs…"]);
+        page.what_runs = Some(1);
+        assert_eq!(after(&page, "Hide What Runs")[..3], ["core.hookspath", "core.hookspath = .husky", "site"]);
     }
 }

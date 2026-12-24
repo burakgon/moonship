@@ -252,13 +252,15 @@ pub enum Command {
     CloseWindow = 347,
     /// Brings the main window forward, or opens it again.
     MainWindow = 348,
+    /// Another Git repository for the project in front.
+    AddRepository = 349,
 }
 
 impl Command {
     /// Those of windows, which are there while they do something.
     pub const WINDOWS: [Command; 4] = [Command::OpenInNewWindow, Command::OpenInMainWindow, Command::CloseWindow, Command::MainWindow];
 
-    const ALL: [Command; 143] = [
+    const ALL: [Command; 144] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -402,6 +404,7 @@ impl Command {
         Command::OpenInMainWindow,
         Command::CloseWindow,
         Command::MainWindow,
+        Command::AddRepository,
     ];
 
     /// Every command, in the order of their numbers.
@@ -459,7 +462,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | BrowserProfiles | ImportCookies
-            | AddProject | Projects | CleanUpWorkspaces | Agents | NewTempProject => Reach::Front,
+            | AddProject | AddRepository | Projects | CleanUpWorkspaces | Agents | NewTempProject => Reach::Front,
             // Another window takes it along as it is, or comes forward.
             OpenInNewWindow | OpenInMainWindow | CloseWindow | MainWindow => Reach::Window,
             // A run comes in front in its tab; an editor opens beside the
@@ -656,6 +659,7 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
             Do("Add Project…", Command::AddProject as isize, "", 0),
+            Do("Add Repository…", Command::AddRepository as isize, "", 0),
             Do("Projects…", Command::Projects as isize, "", 0),
             Do("Clean Up Workspaces…", Command::CleanUpWorkspaces as isize, "", 0),
             Do("Open in Editor", Command::OpenInEditor as isize, "o", COMMAND | OPTION),

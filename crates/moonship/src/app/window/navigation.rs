@@ -182,6 +182,7 @@ impl Viewer {
                         | Command::CheckForUpdates
                         | Command::OpenFolder
                         | Command::AddProject
+                        | Command::AddRepository
                         | Command::Projects
                         | Command::Agents
                         | Command::CleanUpWorkspaces

@@ -1,59 +1,86 @@
-//! A project's page: its seven tabs under its head (New Work, Setup with
-//! what is copied into new workspaces, Variables, Actions, Git Hooks,
-//! Cleanup, Name and Mark), each value of New Work marked as the project's
-//! own, with Reset, or all projects'.
-use super::super::{About, All, Asked, Control, Ink, Listed, ProjectsPage, Section, Told, size, words};
+//! A project's page: its tabs under its head (New Work, Repositories where it
+//! has several, Setup with what is copied into new workspaces, Variables,
+//! Actions, Git Hooks, Cleanup, Name and Mark), each value of New Work marked as the
+//! project's own, with Reset, or all projects'. What each repository has of
+//! its own stands under its name where a project has several.
+use super::super::{About, All, Asked, Control, Holds, Ink, Its, Listed, ProjectsPage, Section, Told, size, words};
 use super::{Act, CONTROL, FIELD, Form, Layout, Look, Outcome, Part, Spot, wide};
-use crate::app::{glyphs::Style, page, sidebar::Rect, text_field::visible};
+use crate::app::{glyphs::Style, page, shipping::short, sidebar::Rect, text_field::visible};
 use desktop::window::Waker;
 
 /// The tabs of a project's page: the word the seam and its menu use, and
 /// the words on it.
-pub(super) const TABS: [(&str, &str); 7] = [("new-work", "New Work"), ("setup", "Setup"), ("variables", "Variables"), ("actions", "Actions"), ("git-hooks", "Git Hooks"), ("cleanup", "Cleanup"), ("name-and-mark", "Name and Mark")];
+pub(super) const TABS: [(&str, &str); 8] = [
+    ("new-work", "New Work"),
+    ("repositories", "Repositories"),
+    ("setup", "Setup"),
+    ("variables", "Variables"),
+    ("actions", "Actions"),
+    ("git-hooks", "Git Hooks"),
+    ("cleanup", "Cleanup"),
+    ("name-and-mark", "Name and Mark"),
+];
 
 impl ProjectsPage {
-    /// The tabs under a project's head, with how many variables and
-    /// actions it has.
-    pub(super) fn part_tabs(&self, section: &Section, root: &str) -> Vec<page::Tab<'static>> {
+    /// Whether the tab of its repositories stands with the others: where a
+    /// project has several or its folder holds more of them, and once it is
+    /// asked for, as from the menu bar. The row has no room for all eight, and
+    /// a project of one repository has nothing to see there.
+    fn shows_repositories(&self, section: &Section, root: &str) -> bool {
+        let holds = section.holds.get(root).and_then(|holds| holds.as_ref().ok());
+        self.tab_shown() == "repositories" || section.listed(root).is_some_and(Listed::several) || holds.is_some_and(|holds| holds.unread || !holds.found.is_empty())
+    }
+
+    /// The tabs under a project's head, each by its place in [`TABS`], with how
+    /// many variables and actions it has, and how many repositories where they
+    /// are several.
+    pub(super) fn part_tabs(&self, section: &Section, root: &str) -> (Vec<usize>, Vec<page::Tab<'static>>) {
+        let several = self.shows_repositories(section, root);
+        let repositories = section.listed(root).filter(|listed| listed.several()).map_or(0, |listed| listed.repositories.len());
         let variables = section.told.get(root).map_or(0, |told| told.variables.len());
         let actions = match section.actions.get(root) {
             Some(Ok(told)) => told.actions.list.iter().filter(|action| !action.setup()).count(),
             _ => 0,
         };
         let count = |n: usize| (n > 0).then(|| u32::try_from(n).unwrap_or(u32::MAX));
-        TABS.iter()
-            .map(|&(key, words)| page::Tab {
-                words,
-                count: match key {
-                    "variables" => count(variables),
-                    "actions" => count(actions),
-                    _ => None,
-                },
-                bad: false,
-            })
-            .collect()
+        let tab = |(at, &(key, words)): (usize, &(&str, &'static str))| {
+            let count = match key {
+                "repositories" => count(repositories),
+                "variables" => count(variables),
+                "actions" => count(actions),
+                _ => None,
+            };
+            (at, page::Tab { words, count, bad: false })
+        };
+        TABS.iter().enumerate().filter(|(_, (key, _))| several || *key != "repositories").map(tab).unzip()
     }
 
     /// The tabs with no room in their row, for its "…": their words and
     /// the word that shows each.
     pub(super) fn folded_tabs(&self, layout: &Layout) -> Vec<(String, &'static str)> {
         let Some(row) = &layout.parts_row else { return Vec::new() };
-        row.tabs_folded.iter().filter_map(|&at| TABS.get(at)).map(|&(key, words)| (words.to_owned(), key)).collect()
+        row.tabs_folded.iter().filter_map(|&at| TABS.get(*layout.tabs_at.get(at)?)).map(|&(key, words)| (words.to_owned(), key)).collect()
     }
 
-    /// Shows the tab `key` names, from its top.
-    pub(super) fn show_tab(&mut self, at: usize) {
+    /// The word of the tab that shows.
+    pub(in super::super) fn tab_shown(&self) -> &'static str {
+        TABS.get(self.showing).map_or("", |(word, _)| word)
+    }
+
+    /// Shows the tab at `at`, from its top.
+    pub(super) fn show_tab(&mut self, at: usize, waker: &Waker) {
         if at < TABS.len() {
             self.showing = at;
             self.detail_top = 0.;
-            self.hover = None;
+            (self.hover, self.taking_out, self.offers) = (None, None, false);
+            self.look_each(false, waker);
         }
     }
 
     /// Shows the tab `key` names ("setup", …), from its top.
-    pub fn show_named(&mut self, key: &str) {
+    pub fn show_named(&mut self, key: &str, waker: &Waker) {
         if let Some(at) = TABS.iter().position(|(word, _)| *word == key) {
-            self.show_tab(at);
+            self.show_tab(at, waker);
         }
     }
 
@@ -79,60 +106,107 @@ impl ProjectsPage {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn work_parts(&self, form: &mut Form, section: &Section, root: &str, listed: &Listed, told: &Told, all: &All, about: &About) {
         let name = listed.name.as_str();
-        match self.showing {
-            // New Work: who starts it, where it goes, what its branch is.
-            0 => {
+        match self.tab_shown() {
+            // Who starts it, where it goes, what its branch is.
+            "new-work" => {
                 if section.starts.is_some() {
-                    self.default_rows(form, section, Some((root, name)), listed.git);
+                    self.default_rows(form, section, Some((root, name)), listed.branches());
                 }
                 // Each row says what it does in its tip; the branch's name
                 // is said once, under them.
                 let r = form.tight("Folder", FIELD - 80., self.refusal(&super::super::key_of(Control::Workspaces)));
                 self.field(form, Control::Workspaces, all.workspaces_place(), r);
-                if listed.git {
+                if listed.branches() {
                     let pattern = self.fields.get(&Control::Branch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
                     let user = if about.user.is_empty() { &all.user } else { &about.user };
                     let r = form.tight("Branch name", 200., self.refusal(&super::super::key_of(Control::Branch)));
                     self.field(form, Control::Branch, all.branch_pattern(), r);
                     let shift = if self.state_of(&super::super::key_of(Control::Branch)).is_some() { form.px(84.) } else { 0 };
                     Self::mark(form, Rect { width: r.width + shift, ..r }, told.branch.is_some(), name, Spot::Act(Act::ResetBranch));
-                    let default = if about.default.is_empty() { "its default branch".to_owned() } else { about.default.clone() };
-                    let start = if told.start.is_empty() { format!("{default} (its default)") } else { told.start.clone() };
-                    let r = form.tight("Starts from", f64::from(crate::app::look::select_wide(&start, form.scale)) / form.scale, self.refusal("start"));
-                    form.push(Part::Select(Spot::Start, start), r);
-                    let shift = if let Some(state) = self.state_of("start") {
-                        form.push(state, form.state(r));
-                        form.px(84.)
-                    } else {
-                        0
+                    let each = listed.each();
+                    let line = |form: &mut Form| {
+                        let (x, w) = form.column();
+                        form.y += form.px(2.);
+                        for line in super::lines_of(&super::branch_line(&pattern, user), Style::Note, w, form.most(3), form.scale) {
+                            form.push(Part::Words(line, Ink::Secondary, Style::Note), Rect { x, y: form.y, width: w, height: form.px(17.) });
+                            form.y += form.px(17.);
+                        }
                     };
-                    Self::mark(form, Rect { width: r.width + shift, ..r }, !told.start.is_empty(), name, Spot::Act(Act::ResetStart));
-                    let (x, w) = form.column();
-                    form.y += form.px(2.);
-                    for line in super::lines_of(&super::branch_line(&pattern, user), Style::Note, w, form.most(3), form.scale) {
-                        form.push(Part::Words(line, Ink::Secondary, Style::Note), Rect { x, y: form.y, width: w, height: form.px(17.) });
-                        form.y += form.px(17.);
+                    match each.as_slice() {
+                        [one] => {
+                            self.start_row(form, section, 0, one, "Starts from", name);
+                            line(form);
+                        }
+                        // Each from a branch of its own, by its name.
+                        all => {
+                            line(form);
+                            form.caption("Starts From");
+                            for (at, one) in (0..).zip(all) {
+                                self.start_row(form, section, at, one, &short(&visible(&one.name)), &one.name);
+                            }
+                        }
                     }
                 }
             }
-            // Setup: the command, and what comes along.
-            1 => {
+            "repositories" => self.repository_parts(form, section, listed),
+            // The command, and what comes along, of each repository.
+            "setup" => {
                 Self::about_line(form, "What a new workspace needs before the agent starts.");
-                self.setup_rows(form, section, root);
-                form.words("Copied into new workspaces", Ink::Label, Style::Quiet, 1);
-                form.y -= form.px(4.);
-                form.words("Folders Git ignores are not in a new workspace. Copy them, or link to this one: point at Copy and Link to read what each does.", Ink::Secondary, Style::Note, 2);
-                self.along_parts(form, told, about);
+                let each = listed.each();
+                for (at, one) in (0..).zip(&each) {
+                    let named = !one.name.is_empty();
+                    if named {
+                        form.caption(&visible(&one.name));
+                    }
+                    if one.missing {
+                        form.words(GONE, Ink::Blocked, Style::Message, 1);
+                        continue;
+                    }
+                    let its = section.told.get(&one.folder).zip(section.about.get(&one.folder));
+                    let (told, about) = match its {
+                        _ if one.folder == root => (told.clone(), about.clone()),
+                        Some((told, Ok(about))) => (told.clone(), about.clone()),
+                        Some((_, Err(why))) => {
+                            form.words(why, Ink::Blocked, Style::Message, 3);
+                            continue;
+                        }
+                        None => {
+                            form.words("Reading its settings…", Ink::Tertiary, Style::Message, 1);
+                            continue;
+                        }
+                    };
+                    self.setup_rows(form, section, at, &one.folder);
+                    form.words("Copied into new workspaces", Ink::Label, Style::Quiet, 1);
+                    form.y -= form.px(4.);
+                    // Said once, of all of them.
+                    if at == 0 {
+                        form.words("Folders Git ignores are not in a new workspace. Copy them, or link to this one: point at Copy and Link to read what each does.", Ink::Secondary, Style::Note, 2);
+                    }
+                    self.along_parts(form, at, one, &told, &about);
+                    if usize::from(at) + 1 == each.len() {
+                        form.words("Files that .worktreeinclude names are copied as well.", Ink::Tertiary, Style::Note, 1);
+                    }
+                }
             }
-            2 => {
+            "variables" => {
                 let words = format!("Given to every Terminal, agent and action of {}. Codex’s commands have them in a chat, but not in a Terminal.", visible(name));
                 form.words(&words, Ink::Secondary, Style::Message, 3);
                 form.y += form.px(4.);
                 self.env_parts(form);
             }
-            3 => self.action_parts(form, section, root, name),
-            4 => self.hook_parts(form, section, root),
-            5 => {
+            "actions" => self.action_parts(form, section, root, name),
+            "git-hooks" => {
+                let each = listed.each();
+                if let [one] = each.as_slice() {
+                    return self.hook_parts(form, section, 0, one);
+                }
+                form.words("A repository’s own hooks and Git settings may run programs when Moonship commits or pushes. The Changes panel asks before the first time.", Ink::Secondary, Style::Message, 3);
+                for (at, one) in (0..).zip(&each) {
+                    form.caption(&visible(&one.name));
+                    self.hook_parts(form, section, at, one);
+                }
+            }
+            "cleanup" => {
                 Self::about_line(form, "When a workspace is proposed to go, and what can go now.");
                 self.rule_rows(form, all, Some(told));
                 self.cleanup_box(form, section, Some(root), name);
@@ -142,9 +216,129 @@ impl ProjectsPage {
         }
     }
 
+    /// The branch new work starts from in one repository: a menu of its
+    /// branches, whether it is the project's own choice, and Reset.
+    fn start_row(&self, form: &mut Form, section: &Section, at: u16, one: &Its, label: &str, name: &str) {
+        let key = self.key_in("start", &one.folder);
+        let told = section.told.get(&one.folder);
+        if one.missing || told.is_none() {
+            let r = form.tight(label, FIELD, None);
+            let (words, ink) = if one.missing { (GONE, Ink::Blocked) } else { ("Reading its settings…", Ink::Tertiary) };
+            form.push(Part::Words(words.into(), ink, Style::Message), r);
+            return;
+        }
+        let own = told.map(|told| told.start.clone()).unwrap_or_default();
+        let default = section.about.get(&one.folder).and_then(|about| about.as_ref().ok()).map(|about| about.default.clone()).filter(|default| !default.is_empty());
+        let start = if own.is_empty() { format!("{} (its default)", default.unwrap_or_else(|| "its default branch".to_owned())) } else { own.clone() };
+        let r = form.tight(label, f64::from(crate::app::look::select_wide(&start, form.scale)) / form.scale, self.refusal(&key));
+        form.push(Part::Select(Spot::Start(at), start), r);
+        let shift = if let Some(state) = self.state_of(&key) {
+            form.push(state, form.state(r));
+            form.px(84.)
+        } else {
+            0
+        };
+        Self::mark(form, Rect { width: r.width + shift, ..r }, !own.is_empty(), name, Spot::Act(Act::ResetStart(at)));
+    }
+
+    /// The repositories an agent of the project gets: its own first, and each
+    /// other with ×; those its folder holds besides, to add; and any other.
+    fn repository_parts(&self, form: &mut Form, section: &Section, listed: &Listed) {
+        Self::about_line(form, "An agent gets all of them. A new branch is made in each, and each has its own pull request.");
+        if !section.several {
+            let there = if section.connection.remote() { visible(&section.title) } else { "this computer".to_owned() };
+            form.words(&format!("Update Moonship on {there} to have several repositories in a project."), Ink::Secondary, Style::Message, 2);
+            return;
+        }
+        let holds = section.holds.get(&listed.root);
+        // Until they are read, those the list has.
+        let known = Holds { all: if listed.branches() { listed.each() } else { Vec::new() }, ..Holds::default() };
+        let its = match holds {
+            Some(Ok(holds)) => holds,
+            _ => &known,
+        };
+        for one in &its.all {
+            let words = if one.name.is_empty() { folder_name(&one.folder) } else { &one.name };
+            let line = if one.missing { Err(format!("Its folder is not there: {}", section.shown(&one.folder))) } else { Ok(section.shown(&one.folder)) };
+            let own = one.folder == listed.root;
+            let asks = self.taking_out.as_ref() == Some(&one.folder);
+            let end = if own { Part::Words("The project’s own".into(), Ink::Tertiary, Style::Note) } else { Part::Cross(Spot::TakeOut(one.folder.clone())) };
+            Self::repository_row(form, words, line, end);
+            if asks {
+                form.y -= form.px(4.);
+                form.words("Take it out of this project? Press × again. Nothing on the disk changes.", Ink::Secondary, Style::Note, 2);
+            }
+        }
+        match holds {
+            None => return form.words("Reading its repositories…", Ink::Tertiary, Style::Message, 1),
+            Some(Err(why)) => return form.words(why, Ink::Blocked, Style::Message, 3),
+            Some(Ok(_)) => {}
+        }
+        if its.unread {
+            return form.words("The list of repositories could not be read. It was left as it is.", Ink::Blocked, Style::Message, 2);
+        }
+        let count = its.found.len();
+        if its.all.is_empty() {
+            let said = match count {
+                0 => "No Git repository is in this project now.".to_owned(),
+                1 => "1 repository is in this folder.".to_owned(),
+                n => format!("{n} repositories are in this folder."),
+            };
+            form.words(&said, Ink::Label, Style::Message, 1);
+        }
+        if count > 0 {
+            form.caption("Found in This Folder");
+            for folder in &its.found {
+                let add = Part::Button(Spot::Act(Act::AddRepository(Some(folder.clone()))), "Add".into(), Look::Plain);
+                Self::repository_row(form, folder_name(folder), Ok(section.shown(folder)), add);
+            }
+            form.y += form.px(4.);
+        }
+        let (x, y) = (form.x, form.y);
+        form.button(Spot::Act(Act::AddRepository(None)), ADD_REPOSITORY, Look::Plain, x, y);
+        form.y += form.px(CONTROL + 8.);
+    }
+
+    /// A repository: its name, its folder under it, or that it is gone, and
+    /// what is done with it at the end; under both where the name has too
+    /// little room beside it.
+    fn repository_row(form: &mut Form, name: &str, line: Result<String, String>, end: Part) {
+        let y = form.y;
+        let end_w = match &end {
+            Part::Words(words, _, style) => wide(*style, words, form.scale) + form.px(2.),
+            Part::Button(_, words, _) => wide(Style::Entry, words, form.scale) + form.px(24.),
+            _ => form.px(28.),
+        };
+        let beside = form.w - end_w - form.px(12.);
+        let under = beside < form.px(100.);
+        let room = if under { form.w } else { beside };
+        let (line, ink) = line.map_or_else(|gone| (gone, Ink::Blocked), |folder| (crate::app::look::fit_path(&folder, Style::Note, room, form.scale), Ink::Tertiary));
+        form.push(Part::Words(fit_words(&visible(name), Style::Quiet, room, form.scale), Ink::Label, Style::Quiet), Rect { x: form.x, y, width: room, height: form.px(18.) });
+        form.push(Part::Words(line, ink, Style::Note), Rect { x: form.x, y: y + form.px(18.), width: room, height: form.px(15.) });
+        let at = Rect { x: if under { form.x } else { form.x + form.w - end_w }, y: y + form.px(if under { 38. } else { 3. }), width: end_w, height: form.px(CONTROL) };
+        form.push(end, at);
+        form.y = y + form.px(if under { 76. } else { 42. });
+    }
+
+    /// × of a repository, pressed: asked first, then done by the window.
+    pub(super) fn take_out(&mut self, folder: String) -> Outcome {
+        if self.taking_out.as_ref() != Some(&folder) {
+            self.taking_out = Some(folder);
+            return Outcome::Stay;
+        }
+        self.taking_out = None;
+        let (Some(section), Some(listed)) = (self.section(), self.shown()) else { return Outcome::Stay };
+        let told = section.holds.get(&listed.root).and_then(|holds| holds.as_ref().ok()).map_or(&listed.repositories, |holds| &holds.all);
+        match told.iter().find(|one| one.folder == folder) {
+            Some(one) => Outcome::TakeOut(listed.root.clone(), one.clone()),
+            None => Outcome::Stay,
+        }
+    }
+
     /// The setup command, and whether the agent waits for it.
-    fn setup_rows(&self, form: &mut Form, section: &Section, root: &str) {
-        let setup = section.setups.get(root);
+    fn setup_rows(&self, form: &mut Form, section: &Section, at: u16, folder: &str) {
+        let key = self.key_in("setup", folder);
+        let setup = section.setups.get(folder);
         let (on, from) = match setup {
             Some(Ok(Some((_, on, from)))) => (*on, from.clone()),
             _ => (false, String::new()),
@@ -162,43 +356,46 @@ impl ProjectsPage {
         let w = wide(Style::Quiet, words, form.scale) + form.px(30.);
         let (_, column) = form.column();
         let room = f64::from(column - w - form.px(14. + 84.)) / form.scale;
-        let r = form.row("Setup command", if room < 160. { FIELD } else { (FIELD - 60.).min(room) }, CONTROL, self.says("setup", line));
-        self.field(form, Control::Setup, "pnpm install", r);
+        let r = form.row("Setup command", if room < 160. { FIELD } else { (FIELD - 60.).min(room) }, CONTROL, self.says(&key, line));
+        self.field(form, Control::Setup(at), "pnpm install", r);
         if matches!(setup, Some(Ok(Some(_)))) {
-            let at = form.beside(r, if self.state_of("setup").is_some() { 84. } else { 14. }, w);
-            form.push(Part::Check(Spot::SetupOn, on, words.into()), at);
+            let place = form.beside(r, if self.state_of(&key).is_some() { 84. } else { 14. }, w);
+            form.push(Part::Check(Spot::SetupOn(at), on, words.into()), place);
         }
     }
 
     /// Ticked, the setup runs before the agent; unticked, not at all.
-    pub(super) fn setup_on(&mut self, waker: &Waker) {
-        let Some(root) = self.root().map(str::to_owned) else { return };
-        let Some(Ok(Some((command, on, _)))) = self.section().and_then(|section| section.setups.get(&root)).cloned() else { return };
+    pub(super) fn setup_on(&mut self, at: u16, waker: &Waker) {
+        let Some(one) = self.nth_of(at) else { return };
+        let Some(Ok(Some((command, on, _)))) = self.section().and_then(|section| section.setups.get(&one.folder)).cloned() else { return };
         let change = if on { vec!["--off".to_owned()] } else { vec!["--on".to_owned(), command] };
-        self.send_setup(root, change, waker);
+        self.send_setup(&one.folder, change, waker);
     }
 
     /// Keeps the setup command typed: empty takes the setup away.
-    pub(in super::super) fn keep_setup(&mut self, waker: &Waker) -> bool {
-        let Some(root) = self.root().map(str::to_owned) else { return true };
-        let typed = self.fields.get(&Control::Setup).map(|field| field.value.trim().to_owned()).unwrap_or_default();
-        if self.filled.get(&Control::Setup).is_some_and(|filled| *filled == typed) {
+    pub(in super::super) fn keep_setup(&mut self, at: u16, waker: &Waker) -> bool {
+        let Some(one) = self.nth_of(at) else { return true };
+        let control = Control::Setup(at);
+        let typed = self.fields.get(&control).map(|field| field.value.trim().to_owned()).unwrap_or_default();
+        if self.filled.get(&control).is_some_and(|filled| *filled == typed) {
             return true;
         }
-        self.filled.insert(Control::Setup, typed.clone());
+        self.filled.insert(control, typed.clone());
         let change = if typed.is_empty() { vec!["--clear".to_owned()] } else { vec!["--set".to_owned(), typed] };
-        self.send_setup(root, change, waker);
+        self.send_setup(&one.folder, change, waker);
         true
     }
 
-    fn send_setup(&mut self, root: String, change: Vec<String>, waker: &Waker) {
-        self.on_way.insert(self.of("setup"));
-        if self.refused.as_ref().is_some_and(|(key, _)| key == "setup") {
+    fn send_setup(&mut self, folder: &str, change: Vec<String>, waker: &Waker) {
+        let Some(whose) = self.whose(folder) else { return };
+        let saved = self.key_in("setup", folder);
+        self.on_way.insert(self.of(&saved));
+        if self.refused.as_ref().is_some_and(|(key, _)| *key == saved) {
             self.refused = None;
         }
-        let mut args = words(&["setup", &root]);
+        let mut args = words(&["setup", folder]);
         args.extend(change);
-        self.ask(self.tab, Asked::SetupChange(root), args, waker);
+        self.ask(self.tab, Asked::SetupChange(whose), args, waker);
     }
 
     /// The project's actions: name, command, key and Edit…; what its files
@@ -326,35 +523,40 @@ impl ProjectsPage {
         });
     }
 
-    /// Git hooks in plain words: whether this repository's own programs
-    /// run, which, and the way back to asking.
-    fn hook_parts(&self, form: &mut Form, section: &Section, root: &str) {
-        let allowed = section.programs.get(root);
-        match allowed {
+    /// Git hooks in plain words: whether a repository's own programs run,
+    /// which, and the way back to asking. What holds for each of several is
+    /// said once over all of them.
+    fn hook_parts(&self, form: &mut Form, section: &Section, at: u16, one: &Its) {
+        let (several, stopping) = (!one.name.is_empty(), self.key_in("stop-allowing", &one.folder));
+        match section.programs.get(&one.folder) {
+            _ if one.missing => form.words(GONE, Ink::Blocked, Style::Message, 1),
             None => form.words("Reading what this repository runs…", Ink::Tertiary, Style::Message, 1),
+            Some(allowed) if allowed.is_empty() && several => form.words("Moonship runs none of its own hooks or Git programs.", Ink::Secondary, Style::Message, 2),
             Some(allowed) if allowed.is_empty() => {
                 form.words("Moonship runs none of this repository’s own hooks or Git programs. Where a step needs one, the Changes panel asks first.", Ink::Secondary, Style::Message, 3);
             }
             Some(allowed) => {
-                form.words("This repository’s hooks and Git settings may run programs when Moonship commits or pushes. You allowed them.", Ink::Secondary, Style::Message, 3);
+                let said = if several { "You allowed its hooks and Git programs." } else { "This repository’s hooks and Git settings may run programs when Moonship commits or pushes. You allowed them." };
+                form.words(said, Ink::Secondary, Style::Message, 3);
                 let mut next = form.x;
-                form.flow(&mut next, Spot::Act(Act::StopAllowing), "Ask Again Before Running Them", Look::Plain);
-                let words = if self.what_runs { "Hide What Runs" } else { "What Runs…" };
-                let what = form.flow(&mut next, Spot::Act(Act::WhatRuns), words, Look::Quiet);
-                if self.under_way("stop-allowing") {
+                let open = self.what_runs == Some(at);
+                form.flow(&mut next, Spot::Act(Act::StopAllowing(at)), "Ask Again Before Running Them", Look::Plain);
+                let words = if open { "Hide What Runs" } else { "What Runs…" };
+                let what = form.flow(&mut next, Spot::Act(Act::WhatRuns(at)), words, Look::Quiet);
+                if self.under_way(&stopping) {
                     form.push(Part::Spinner, Rect { x: what.x + what.width + form.px(8.), width: form.px(16.), ..what });
                 }
                 form.y += form.px(CONTROL + 8.);
                 let keys: Vec<String> = allowed.iter().map(|(key, _)| crate::review::ship::shown(key)).collect();
                 form.words(&keys.join(" · "), Ink::Tertiary, Style::Note, 3);
-                if self.what_runs {
+                if open {
                     for (key, value) in allowed {
                         let shown = format!("{} = {}", crate::review::ship::shown(key), crate::review::ship::shown(value));
                         form.words(&shown, Ink::Label, Style::Code, 64);
                     }
                 }
                 if let Some((key, why)) = &self.refused
-                    && key == "stop-allowing"
+                    && *key == stopping
                 {
                     form.words(why, Ink::Blocked, Style::Message, 3);
                 }
@@ -394,9 +596,14 @@ impl ProjectsPage {
             out.push((String::new(), ""));
         }
         let about = section.about.get(root).and_then(|about| about.as_ref().ok());
-        let git = section.listed(root).is_some_and(|listed| listed.git);
-        if about.is_some_and(|about| !about.missing && about.remote.is_empty() && about.gh) && git {
-            out.push(("Publish to GitHub…".to_owned(), "publish"));
+        let listed = section.listed(root);
+        // The window puts the projects it could have in its place.
+        if section.several {
+            out.push((ADD_REPOSITORY.to_owned(), "add-repository"));
+        }
+        if about.is_some_and(|about| !about.missing && about.remote.is_empty() && about.gh) && listed.is_some_and(|listed| listed.git) {
+            let own = listed.filter(|listed| listed.several()).and_then(|listed| listed.repositories.iter().find(|one| one.folder == listed.root));
+            out.push((own.map_or_else(|| "Publish to GitHub…".to_owned(), |own| format!("Publish {} to GitHub…", short(&own.name))), "publish"));
         }
         // Where its computer keeps them (0.31).
         if let Some(told) = section.told.get(root) {
@@ -421,7 +628,7 @@ impl ProjectsPage {
             return Outcome::Stay;
         }
         if let Some(at) = TABS.iter().position(|(key, _)| *key == word) {
-            self.show_tab(at);
+            self.show_tab(at, waker);
             return Outcome::Stay;
         }
         let Some(root) = self.root().map(str::to_owned) else { return Outcome::Stay };
@@ -435,6 +642,13 @@ impl ProjectsPage {
             _ => Outcome::Stay,
         }
     }
+}
+
+const ADD_REPOSITORY: &str = "Add Repository…";
+const GONE: &str = "Its folder is not there.";
+
+fn folder_name(folder: &str) -> &str {
+    folder.trim_end_matches('/').rsplit('/').next().unwrap_or(folder)
 }
 
 /// What can go of a project (or of all): how many, how much room, whether

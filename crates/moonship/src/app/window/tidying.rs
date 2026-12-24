@@ -401,6 +401,13 @@ impl Viewer {
         self.toast(view, None, words, Some(("Undo", command)));
     }
 
+    /// What offered to undo something goes, as it was overtaken since.
+    pub(super) fn withdraw_back(&mut self, overtaken: impl Fn(&Back) -> bool) {
+        let gone: Vec<isize> = self.tidying.undos.iter().filter(|(_, back)| overtaken(back)).map(|(command, _)| *command).collect();
+        self.tidying.undos.retain(|(command, _)| !gone.contains(command));
+        gone.into_iter().for_each(|command| self.withdraw(command));
+    }
+
     /// The times a row is snoozed until, as a menu: under the row's own
     /// button where it was pressed.
     fn snooze_menu(&mut self, view: View, rows: Vec<(String, Row)>, under: Option<Rect>) {

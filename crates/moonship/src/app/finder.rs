@@ -427,6 +427,20 @@ impl Listed {
         self
     }
 
+    /// Add Repository… names the project it is for, the one in front: there is
+    /// none to add without one, or on a computer that keeps one for each.
+    pub fn with_repositories_of(mut self, project: Option<String>) -> Self {
+        let its = |entry: &Entry| matches!(entry.goal, Goal::Command(Command::AddRepository));
+        match project {
+            Some(project) => self.commands.iter_mut().filter(|entry| its(entry)).for_each(|entry| {
+                entry.name = format!("Add Repository to {project}…");
+                entry.words[0] = fold(&entry.name);
+            }),
+            None => self.commands.retain(|entry| !its(entry)),
+        }
+        self
+    }
+
     /// The actions of the workspaces of the computer in front.
     pub fn with_actions(mut self, runs: Vec<Run>) -> Self {
         for Run { workspace, place, id, name, icon, front } in runs {
@@ -1814,6 +1828,7 @@ fn aliases(command: Command) -> &'static str {
         Command::DevelopmentServers => "find local remote dev servers localhost port preview vite node python forwarded ports stop close ssh tunnel",
         Command::WhatsNew => "what's new whats new changelog release notes version updates yenilikler sürüm",
         Command::OpenFolder => "add project browse directory files open path git proje klasör",
+        Command::AddRepository => "git repo several repositories monorepo multi together depo ekle",
         Command::NewWorkspace => "create start new workspace task worktree branch project separate agent ajan görev yeni iş çalışma alanı dal",
         Command::Review => "git diff changes staged unstaged files patch review hunk history commit notes compare push pull request",
         Command::SwitchForm => "conversation claude code view form show sohbet",
@@ -2119,6 +2134,23 @@ mod tests {
     fn every_word_has_to_be_found() {
         assert_eq!(names(&finder("idle orbit")), ["Workspaces", "Skip idle frames"]);
         assert!(names(&finder("idle atlas")).is_empty());
+    }
+
+    /// Add Repository… says which project it is for, and is found by its name;
+    /// where there is none to add to, it is not there.
+    #[test]
+    fn a_repository_is_added_to_the_project_the_row_names() {
+        let found = |typed: &str, project: Option<&str>| {
+            let mut finder = finder(typed);
+            finder.commands = Listed { places: vec![], commands: commands(false, &[]) }.with_repositories_of(project.map(str::to_owned)).commands;
+            finder.find();
+            names(&finder).into_iter().filter(|name| name.contains("Repository")).collect::<Vec<_>>()
+        };
+        for typed in ["repository", "add web", "server repository"] {
+            let project = if typed.starts_with("server") { "server" } else { "web" };
+            assert_eq!(found(typed, Some(project)), [format!("Add Repository to {project}…")], "{typed}");
+        }
+        assert!(found("repository", None).is_empty());
     }
 
     #[test]

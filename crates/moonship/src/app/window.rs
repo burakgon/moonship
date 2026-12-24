@@ -2398,6 +2398,7 @@ impl Viewer {
                         Command::NewTempProject => self.new_temp_project(view),
                         Command::OpenFolder => self.want_folder(view),
                         Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
+                        Command::AddRepository => self.add_repository_in_front(view),
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
                         Command::Agents => self.open_agents(view, super::agents::Show::First),
                         Command::CleanUpWorkspaces => self.open_projects(view, super::projects_page::Pick::Cleanup(None), None),

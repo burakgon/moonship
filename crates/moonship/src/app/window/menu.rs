@@ -569,7 +569,7 @@ impl Viewer {
         let (Some(card), Some(bar)) = (self.starting.card(), &self.bar) else { return };
         for (title, holds, source) in card.projects(bar) {
             let tile = bar.tile(&source.root, &source.project);
-            menu.choose(title, holds, Offer::Card(Change::Project(source)));
+            menu.choose(title, holds, Offer::Card(Change::Project(Box::new(source))));
             menu.tile(tile);
         }
         self.projects_elsewhere(&mut menu);
@@ -1280,7 +1280,7 @@ impl Viewer {
             Offer::AddProjectOn(computer) => self.add_project_on(view, computer),
             Offer::AddRepository(computer, root, folder) => self.add_repository(view, &computer, &root, folder),
             Offer::JoinRepository(row, id, name) => self.join_repository(view, row, id, name),
-            Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
+            Offer::ProjectStart(section, folder, branch) => self.project_start(view, section, &folder, branch),
             Offer::ProjectDefault(section, root, key, value) => self.project_default(view, section, &root, key, &value),
             Offer::ProjectMore(word) => self.project_more(view, word),
             Offer::Card(change) => self.change_card(view, change),

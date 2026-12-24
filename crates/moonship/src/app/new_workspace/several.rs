@@ -250,7 +250,7 @@ impl One {
     }
 
     /// The same, as its select says it.
-    pub fn from_says(&self) -> String {
+    pub fn select_says(&self) -> String {
         format!("from {}", self.starts().0)
     }
 
@@ -277,7 +277,7 @@ impl One {
     }
 
     /// More of where it starts than its select says.
-    pub fn from_tip(&self) -> String {
+    pub fn select_tip(&self) -> String {
         let (from, commit) = self.starts();
         let what = match &self.place {
             Place::Commit(_, said) => return format!("The new branch of {} starts from the commit {}", self.name(), visible(said)),
@@ -494,20 +494,32 @@ impl Several {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::app::projects::told;
 
     /// The page's source for a row of the list, by its place in it.
-    fn source(list: &str, row: usize) -> Source {
+    pub fn source(list: &str, row: usize) -> Source {
         let mut bar = Bar::new(super::super::super::sidebar::Shared::default());
         bar.projects.workspaces = told::rows(list);
         Source::of(&bar.projects.workspaces[row], &bar)
     }
 
-    fn several(works: &str, source: &Source, here: bool) -> Several {
+    pub fn several(works: &str, source: &Source, here: bool) -> Several {
         let (project, told) = read(told::works(works)).unwrap();
         Several::of(told.unwrap(), &project, source, here, &Kept::default()).unwrap()
+    }
+
+    /// Two of a project with a branch each and one without a commit, and more
+    /// after them that start as the project's own does.
+    pub fn with_more(names: &[&str]) -> Several {
+        let mut each = several("bases", &source("beside", 0), false);
+        for name in names {
+            let mut one = several("bases", &source("beside", 0), false).ones.swap_remove(0);
+            (one.own, one.of.name) = (false, (*name).into());
+            each.ones.push(one);
+        }
+        each
     }
 
     /// As its half says it, from the fullest way to the shortest.
@@ -569,15 +581,7 @@ mod tests {
 
     #[test]
     fn many_repositories_are_counted_and_so_are_their_branches() {
-        let mut each = several("bases", &source("beside", 0), false);
-        let (project, told) = read(told::works("bases")).unwrap();
-        for name in ["ui", "docs", "tools"] {
-            let more = Several::of(read(told::works("bases")).unwrap().1.unwrap(), &project, &source("beside", 0), false, &Kept::default()).unwrap();
-            let mut one = more.ones.into_iter().next().unwrap();
-            (one.own, one.of.name) = (false, name.into());
-            each.ones.push(one);
-        }
-        drop(told);
+        let mut each = with_more(&["ui", "docs", "tools"]);
         assert_eq!(ways(&each), ["main and develop, in 5 repositories", "2 branches, in 5 repositories", "2 branches"]);
         each.ones[1].place = Place::From("main".into(), "Local branch".into());
         assert_eq!(ways(&each), ["main, in 5 repositories", "main"]);

@@ -4,7 +4,10 @@
 //! project's own computer as a `projects` request, in the background: the
 //! window waits for nothing, and what has not come yet has its own look.
 use super::settings_screen::{self, Work};
-use super::{connection::Connection, text_field::TextField};
+use super::{
+    connection::Connection,
+    text_field::{TextField, visible},
+};
 use crate::json::{self, Kind, Value};
 use desktop::window::Waker;
 use std::collections::{HashMap, HashSet};
@@ -47,8 +50,15 @@ pub enum Control {
     NewIn,
     EnvName(u16),
     EnvValue(u16),
-    /// The setup command of the project shown (0.31).
-    Setup,
+    /// The setup command of a repository of the project shown (0.31), by its
+    /// place among them: 0 is the one of a project that has one.
+    Setup(u16),
+}
+
+/// A word of the seam for one of several repositories, by its place: the
+/// first has the word a project of one has.
+fn nth(word: &str, at: u16) -> String {
+    if at == 0 { word.to_owned() } else { format!("{word}-{at}") }
 }
 
 impl Control {
@@ -71,7 +81,7 @@ impl Control {
             Control::NewIn => "new-in".into(),
             Control::EnvName(at) => format!("env-name-{at}"),
             Control::EnvValue(at) => format!("env-value-{at}"),
-            Control::Setup => "setup".into(),
+            Control::Setup(at) => nth("setup", at),
         }
     }
 
@@ -103,6 +113,28 @@ pub enum Ink {
     Blocked,
 }
 
+/// A repository of a project, as its computer tells it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Its {
+    /// The id its own programs are asked by.
+    pub id: String,
+    /// The name that sets it apart: none where the project has no other.
+    pub name: String,
+    /// Its folder in the project, gone where it is `missing`.
+    pub folder: String,
+    pub missing: bool,
+}
+
+/// The repositories of a project as its computer just looked at them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Holds {
+    pub all: Vec<Its>,
+    /// The folders of those in the project's folder it does not have.
+    pub found: Vec<String>,
+    /// What keeps them does not read, and nothing is changed in it.
+    pub unread: bool,
+}
+
 /// A project of a computer's list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listed {
@@ -113,7 +145,10 @@ pub struct Listed {
     pub letters: String,
     pub hue: usize,
     pub missing: bool,
+    /// Whether its own folder is a repository, and those it has where that is
+    /// not all: with others, or in a folder without Git.
     pub git: bool,
+    pub repositories: Vec<Its>,
     /// Since 0.29, where its computer keeps them: the profile its new work
     /// always starts with, by its id, and whether that work always goes
     /// in its own folder, or always in a folder of its own; none of either
@@ -125,6 +160,27 @@ pub struct Listed {
     /// Pinned first in the lists, archived out of them (0.31).
     pub pinned: bool,
     pub archived: bool,
+}
+
+impl Listed {
+    /// Whether anything of it has branches.
+    pub fn branches(&self) -> bool {
+        self.git || !self.repositories.is_empty()
+    }
+
+    pub fn several(&self) -> bool {
+        self.repositories.len() > 1
+    }
+
+    /// Its repositories, each with a setup, a start and Git programs of its
+    /// own: of a project that is one, or has none, its folder.
+    pub fn each(&self) -> Vec<Its> {
+        match self.repositories.as_slice() {
+            [] => vec![Its { id: self.workspace.clone(), folder: self.root.clone(), ..Its::default() }],
+            [one] => vec![Its { name: String::new(), ..one.clone() }],
+            all => all.to_vec(),
+        }
+    }
 }
 
 /// What holds for all projects of a computer, and Moonship's own.
@@ -307,7 +363,14 @@ pub struct Section {
     pub unread: bool,
     /// A Moonship of before 0.29, which keeps no settings of a project.
     pub earlier: bool,
+    /// Whether a project there can have several repositories; what each has,
+    /// as it was last looked at; and the workspaces with more than one.
+    pub several: bool,
+    pub holds: HashMap<String, Result<Holds, String>>,
+    pub works: HashSet<String>,
     pub all: Option<All>,
+    /// What each project is set to and is on disk; and each of its other
+    /// repositories, by its folder.
     pub told: HashMap<String, Told>,
     pub about: HashMap<String, Result<About, String>>,
     pub cleanup: Option<Result<Cleanup, String>>,
@@ -316,16 +379,16 @@ pub struct Section {
     pub repositories: Option<Result<Vec<Repo>, String>>,
     /// Whether this computer is the one the window has in front.
     pub here: bool,
-    /// Of each project, what its repository's own Git settings run that a
-    /// person allowed, each setting and its value: empty where nothing is
+    /// Of each repository, by its folder, what its own Git settings run that
+    /// a person allowed, each setting and its value: empty where nothing is
     /// allowed, or its computer does not tell (before 0.29).
     pub programs: HashMap<String, Vec<(String, String)>>,
     /// Since 0.29: the profiles its computer starts, each by its id and as
     /// the picker names it, where it keeps what a project's new work
     /// always starts with and where it goes; none where it does not.
     pub starts: Option<Vec<(String, String)>>,
-    /// Of each project, its setup: the command, whether it runs, and the
-    /// file it came from; none where it has none (0.31).
+    /// Of each repository, by its folder, its setup: the command, whether it
+    /// runs, and the file it came from; none where it has none (0.31).
     pub setups: HashMap<String, Result<Option<SetupState>, String>>,
     /// Of each project, its actions and what its files propose (0.31).
     pub actions: HashMap<String, Result<crate::app::actions::Told, String>>,
@@ -352,6 +415,9 @@ impl Section {
             projects: Vec::new(),
             unread: true,
             earlier: false,
+            several: false,
+            holds: HashMap::new(),
+            works: HashSet::new(),
             all: None,
             told: HashMap::new(),
             about: HashMap::new(),
@@ -409,16 +475,32 @@ pub struct Var {
     pub shown: bool,
 }
 
+/// A project by its folder, and the folder of the repository of it that is
+/// meant: the same for what is the project's own.
+#[derive(Clone, Debug)]
+struct Whose {
+    root: String,
+    folder: String,
+}
+
+impl Whose {
+    fn own(root: &str) -> Self {
+        Self { root: root.to_owned(), folder: root.to_owned() }
+    }
+}
+
 /// What was asked of a computer, for its answer.
 #[derive(Clone, Debug)]
 enum Asked {
     All,
-    Told(String),
-    /// A change of a project's setting, or of all's (none), and what says
-    /// Saved once it is kept.
-    Change(Option<String>, String),
+    Told(Whose),
+    /// A change of a setting of a project or of a repository of it, or of
+    /// all's (none), and what says Saved once it is kept.
+    Change(Option<Whose>, String),
     Value(String, String),
-    About(String),
+    About(Whose),
+    /// The repositories a project has, and what else is in its folder.
+    Holds(String),
     /// What can go: of one project, or of all.
     Cleanup(Option<String>),
     /// A ticked workspace deleted, or refused: its id and its name.
@@ -433,13 +515,13 @@ enum Asked {
     New(String),
     Publish(String),
     Relocate(String, String),
-    /// What the repository's own Git settings run that a person allowed,
-    /// and Stop Allowing of it.
-    Programs(String),
-    Disallow(String),
-    /// A project's setup, read or changed (0.31).
-    Setup(String),
-    SetupChange(String),
+    /// What a repository's own Git settings run that a person allowed, and
+    /// Stop Allowing of it.
+    Programs(Whose),
+    Disallow(Whose),
+    /// A repository's setup, read or changed (0.31).
+    Setup(Whose),
+    SetupChange(Whose),
     /// A project's actions, read; and one of its proposals kept.
     Actions(String),
     ActionsAdd(String),
@@ -453,10 +535,11 @@ impl Asked {
     /// The folder of the project it is about; none where it is about none.
     fn root(&self) -> Option<&str> {
         match self {
-            Asked::Change(root, _) => root.as_deref(),
-            Asked::Told(root) | Asked::About(root) | Asked::Programs(root) | Asked::Setup(root) | Asked::Actions(root) => Some(root),
-            Asked::Value(root, _) | Asked::Relocate(root, _) | Asked::Publish(root) => Some(root),
-            Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => Some(root),
+            Asked::Change(whose, _) => whose.as_ref().map(|whose| whose.root.as_str()),
+            Asked::Told(whose) | Asked::About(whose) | Asked::Programs(whose) | Asked::Setup(whose) => Some(&whose.root),
+            Asked::SetupChange(whose) | Asked::Disallow(whose) => Some(&whose.root),
+            Asked::Value(root, _) | Asked::Relocate(root, _) | Asked::Publish(root) | Asked::Holds(root) => Some(root),
+            Asked::Actions(root) | Asked::ActionsAdd(root) | Asked::Import(root) => Some(root),
             _ => None,
         }
     }
@@ -541,10 +624,14 @@ pub struct ProjectsPage {
     /// The folder a project moved to as typed, where its repository may be
     /// another: how it differs, for a person to choose it anyway.
     differs: Option<(String, String)>,
-    /// Which of a project's tabs shows: New Work, Setup, Variables,
-    /// Actions, Git Hooks, Cleanup or Name and Mark. It stays as another
-    /// project is chosen.
+    /// Which of a project's tabs shows: New Work, Repositories, Setup,
+    /// Variables, Actions, Git Hooks, Cleanup or Name and Mark. It stays as
+    /// another project is chosen.
     pub showing: usize,
+    /// The repository whose × asks first, by its folder; and whether the menu
+    /// of Add Repository… opens by itself once the project's are read.
+    taking_out: Option<String>,
+    offers: bool,
     /// Archived projects shown in the list, and a change that the lists
     /// are to be read again for (0.31).
     show_archived: bool,
@@ -559,8 +646,9 @@ pub struct ProjectsPage {
     deleted: HashMap<String, String>,
     /// The failed clones whose Git text is open under Details.
     details: HashSet<String>,
-    /// What the allowed Git settings run, open under What runs….
-    what_runs: bool,
+    /// The repository, by its place, whose allowed Git settings are open
+    /// under What runs….
+    what_runs: Option<u16>,
     /// Import .env… waits for its file.
     pub importing: bool,
     /// The page went, and stays only for what is on its way; and what was
@@ -608,6 +696,8 @@ impl ProjectsPage {
             note: None,
             differs: None,
             showing: 0,
+            taking_out: None,
+            offers: false,
             show_archived: false,
             relist: false,
             publishing: None,
@@ -616,7 +706,7 @@ impl ProjectsPage {
             deleting: None,
             deleted: HashMap::new(),
             details: HashSet::new(),
-            what_runs: false,
+            what_runs: None,
             importing: false,
             gone: false,
             unsaid: Vec::new(),
@@ -654,6 +744,41 @@ impl ProjectsPage {
         });
     }
 
+    /// The project the detail shows, as its computer lists it.
+    fn shown(&self) -> Option<&Listed> {
+        self.section()?.listed(self.root()?)
+    }
+
+    /// The repository in `folder` of the project shown, or what is the
+    /// project's own.
+    fn whose(&self, folder: &str) -> Option<Whose> {
+        let root = self.root()?;
+        let its = folder == root || self.shown().is_some_and(|listed| listed.repositories.iter().any(|one| one.folder == folder));
+        its.then(|| Whose { root: root.to_owned(), folder: folder.to_owned() })
+    }
+
+    /// The repository at a place among those of the project shown.
+    fn nth_of(&self, at: u16) -> Option<Its> {
+        let root = self.root()?;
+        match self.shown() {
+            Some(listed) => listed.each().into_iter().nth(usize::from(at)),
+            None => (at == 0).then(|| Its { folder: root.to_owned(), ..Its::default() }),
+        }
+    }
+
+    /// Where a repository of a project stands among them.
+    fn place_of(&self, at: usize, whose: &Whose) -> Option<u16> {
+        let listed = self.sections.get(at).and_then(|section| section.listed(&whose.root));
+        let Some(listed) = listed else { return (whose.folder == whose.root).then_some(0) };
+        listed.each().iter().position(|one| one.folder == whose.folder).and_then(|at| u16::try_from(at).ok())
+    }
+
+    /// What says Saved or why not of `key`, in the repository in `folder`:
+    /// `key` itself for what is of the project's own folder.
+    fn key_in(&self, key: &str, folder: &str) -> String {
+        if self.root() == Some(folder) { key.to_owned() } else { format!("{key}:{folder}") }
+    }
+
     /// Asks what the detail shows, of the computer in front: once, and
     /// again where `again`.
     pub fn look(&mut self, waker: &Waker, again: bool) {
@@ -667,21 +792,22 @@ impl ProjectsPage {
         }
         match self.chosen.clone() {
             Pick::Project(root) => {
+                let own = Whose::own(&root);
                 if again || !section.told.contains_key(&root) {
-                    self.ask(at, Asked::Told(root.clone()), words(&["settings", &root]), waker);
+                    self.ask(at, Asked::Told(own.clone()), words(&["settings", &root]), waker);
                 }
                 if again || !section.about.contains_key(&root) {
-                    self.ask(at, Asked::About(root.clone()), words(&["about", &root]), waker);
+                    self.ask(at, Asked::About(own.clone()), words(&["about", &root]), waker);
                 }
                 // Asked of the project's own folder, as the Changes panel
                 // asks it.
                 if (again || !section.programs.contains_key(&root))
-                    && let Some(own) = section.listed(&root).map(|listed| listed.workspace.clone()).filter(|own| !own.is_empty())
+                    && let Some(id) = section.listed(&root).map(|listed| listed.workspace.clone()).filter(|id| !id.is_empty())
                 {
-                    self.ask(at, Asked::Programs(root.clone()), words(&["programs", &own]), waker);
+                    self.ask(at, Asked::Programs(own.clone()), words(&["programs", &id]), waker);
                 }
                 if again || !section.setups.contains_key(&root) {
-                    self.ask(at, Asked::Setup(root.clone()), words(&["setup", &root]), waker);
+                    self.ask(at, Asked::Setup(own), words(&["setup", &root]), waker);
                 }
                 if again || !section.actions.contains_key(&root) {
                     self.ask(at, Asked::Actions(root.clone()), words(&["actions", &root]), waker);
@@ -690,6 +816,7 @@ impl ProjectsPage {
                 if section.can_go.is_none() {
                     self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
                 }
+                self.look_each(again, waker);
             }
             Pick::Add => {
                 if again || section.repositories.is_none() {
@@ -710,6 +837,79 @@ impl ProjectsPage {
                 }
             }
         }
+    }
+
+    /// Asks what the tab in front says of the repositories of the project
+    /// shown: which it has and what else its folder holds, each time that tab
+    /// comes in front; and of each but its own folder what that tab has of
+    /// it, one after the other, as there can be many.
+    fn look_each(&self, again: bool, waker: &Waker) {
+        let at = self.tab;
+        let (Some(section), Some(listed)) = (self.section().filter(|section| section.several), self.shown()) else { return };
+        let (root, tab) = (&listed.root, self.tab_shown());
+        if tab == "repositories" {
+            self.ask(at, Asked::Holds(root.clone()), words(&["repositories", root]), waker);
+        }
+        let mut all: Vec<(Asked, Vec<String>)> = Vec::new();
+        for one in listed.each().into_iter().filter(|one| one.folder != *root && !one.missing) {
+            let folder = &one.folder;
+            let whose = Whose { root: root.clone(), folder: folder.clone() };
+            if matches!(tab, "new-work" | "setup") {
+                if again || !section.told.contains_key(folder) {
+                    all.push((Asked::Told(whose.clone()), words(&["settings", folder])));
+                }
+                if again || !section.about.contains_key(folder) {
+                    all.push((Asked::About(whose.clone()), words(&["about", folder])));
+                }
+            }
+            if tab == "setup" && (again || !section.setups.contains_key(folder)) {
+                all.push((Asked::Setup(whose.clone()), words(&["setup", folder])));
+            }
+            if tab == "git-hooks" && (again || !section.programs.contains_key(folder)) {
+                all.push((Asked::Programs(whose), words(&["programs", &one.id])));
+            }
+        }
+        if all.is_empty() {
+            return;
+        }
+        let (connection, tx, waker) = (section.connection.clone(), self.tx.clone(), waker.clone());
+        let _ = std::thread::Builder::new().name("projects-page".into()).spawn(move || {
+            for (asked, args) in all {
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                if tx.send(Answer { section: at, asked, said: super::projects::request(&connection, &args) }).is_err() {
+                    return;
+                }
+                waker.wake();
+            }
+        });
+    }
+
+    /// What a computer answered after one was added to the project at `root`
+    /// or taken out of it, from wherever that was asked.
+    pub fn holds(&mut self, computer: &str, root: &str, body: &str) {
+        if let Some(section) = self.sections.iter_mut().find(|section| section.computer == computer)
+            && let Some(holds) = read_holds(body)
+        {
+            section.holds.insert(root.to_owned(), Ok(holds));
+        }
+    }
+
+    /// Opens the menu of Add Repository… under its button once the
+    /// repositories of the project shown are read.
+    pub fn offer_repositories(&mut self) {
+        self.offers = true;
+    }
+
+    /// The project shown and the place of that button, once, when it is there
+    /// to open its menu.
+    pub fn take_offer(&mut self, size: (usize, usize), scale: f64) -> Option<(String, super::sidebar::Rect)> {
+        let root = self.root().filter(|_| self.offers)?.to_owned();
+        if !self.section()?.holds.contains_key(&root) {
+            return None;
+        }
+        self.offers = false;
+        let under = self.lay_out(size, scale).rect(&Spot::Act(page::Act::AddRepository(None)))?;
+        Some((root, under))
     }
 
     /// Asks again for the actions of the project shown: the Edit Actions
@@ -746,6 +946,7 @@ impl ProjectsPage {
         self.saved = None;
         self.note = None;
         self.differs = None;
+        (self.taking_out, self.offers, self.what_runs) = (None, false, None);
         // A folder typed for one project is none of another's.
         self.fields.remove(&Control::Moved);
         self.env_removing = None;
@@ -815,7 +1016,7 @@ impl ProjectsPage {
     pub fn leave_page(&mut self, waker: &Waker) {
         (self.gone, self.refused) = (true, None);
         self.leave(None, waker);
-        self.say_refused(self.tab, &Asked::Change(self.root().map(str::to_owned), String::new()));
+        self.say_refused(self.tab, &Asked::Change(self.root().map(Whose::own), String::new()));
     }
 
     /// Whether what was asked for is still to be answered, or still goes on:
@@ -864,13 +1065,20 @@ impl ProjectsPage {
     fn say_refused(&mut self, at: usize, asked: &Asked) {
         let Some((_, why)) = self.refused.take() else { return };
         let named = |root: &str| self.called(at, root);
+        // One of several repositories by its own name.
+        let its = |whose: &Whose| {
+            let listed = self.sections.get(at).and_then(|section| section.listed(&whose.root)).filter(|listed| listed.several());
+            let one = listed.and_then(|listed| listed.repositories.iter().find(|one| one.folder == whose.folder));
+            one.map_or_else(|| named(&whose.root), |one| one.name.clone())
+        };
         self.unsaid.push(match asked {
             Asked::Change(None, _) => format!("The settings of all projects were not changed. {why}"),
             Asked::Relocate(root, _) => format!("{} was not found again. {why}", named(root)),
             Asked::Publish(root) => format!("{} was not published. {why}", named(root)),
             Asked::Clone(_) => format!("The repository was not cloned. {why}"),
             Asked::New(_) => format!("The project was not made. {why}"),
-            Asked::Change(Some(root), _) | Asked::SetupChange(root) | Asked::ActionsAdd(root) | Asked::Disallow(root) | Asked::Import(root) => format!("{} was not changed. {why}", named(root)),
+            Asked::Change(Some(whose), _) | Asked::SetupChange(whose) | Asked::Disallow(whose) => format!("{} was not changed. {why}", its(whose)),
+            Asked::ActionsAdd(root) | Asked::Import(root) => format!("{} was not changed. {why}", named(root)),
             _ => why,
         });
     }
@@ -913,27 +1121,34 @@ impl ProjectsPage {
                     }
                 }
             }
-            Asked::Told(root) => {
+            Asked::Told(whose) => {
                 if let Ok(body) = said
                     && let Some((told, all)) = read_told(&body)
                     && let Some(section) = self.sections.get_mut(at)
                 {
-                    section.told.insert(root.clone(), told);
+                    section.told.insert(whose.folder, told);
                     section.all = Some(all);
-                    if in_front && self.root() == Some(root.as_str()) {
+                    if in_front && self.root() == Some(whose.root.as_str()) {
                         self.fill(false);
                     }
                 }
             }
-            Asked::Change(root, key) => {
-                self.on_way.remove(&(at, root.clone(), key.clone()));
+            Asked::Holds(root) => {
+                let older = self.sections.get(at).map(|section| super::projects::older(&section.connection)).unwrap_or_default();
+                let holds = said.and_then(|body| read_holds(&body).ok_or(older));
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.holds.insert(root, holds);
+                }
+            }
+            Asked::Change(whose, key) => {
+                self.on_way.remove(&(at, whose.as_ref().map(|whose| whose.root.clone()), key.clone()));
                 match said {
                     Ok(body) => {
                         if let Some(section) = self.sections.get_mut(at) {
-                            match &root {
-                                Some(root) => {
+                            match &whose {
+                                Some(whose) => {
                                     if let Some((told, all)) = read_told(&body) {
-                                        section.told.insert(root.clone(), told);
+                                        section.told.insert(whose.folder.clone(), told);
                                         section.all = Some(all);
                                     }
                                 }
@@ -984,11 +1199,11 @@ impl ProjectsPage {
                     Err(why) => self.refused = Some((format!("var:{at}"), why)),
                 }
             }
-            Asked::About(root) => {
+            Asked::About(whose) => {
                 let older = self.sections.get(at).map(|section| super::projects::older(&section.connection)).unwrap_or_default();
                 let about = said.and_then(|body| read_about(&body).ok_or(older));
                 if let Some(section) = self.sections.get_mut(at) {
-                    section.about.insert(root, about);
+                    section.about.insert(whose.folder, about);
                 }
             }
             Asked::Cleanup(of) => {
@@ -1157,7 +1372,7 @@ impl ProjectsPage {
                             self.publishing = None;
                         }
                         self.note = Some((format!("Published to {}.", url.trim_start_matches("https://")), Ink::Done));
-                        self.ask(at, Asked::About(root.clone()), words(&["about", &root]), waker);
+                        self.ask(at, Asked::About(Whose::own(&root)), words(&["about", &root]), waker);
                     }
                     Err(why) => self.refused = Some(("publish".into(), why)),
                 }
@@ -1199,40 +1414,48 @@ impl ProjectsPage {
                     Err(why) => self.refused = Some(("relocate".into(), why)),
                 }
             }
-            Asked::Setup(root) | Asked::SetupChange(root) => {
+            Asked::Setup(whose) | Asked::SetupChange(whose) => {
                 let changed = asked_kind;
+                // As `key_in` says it, whichever project is shown by now.
+                let key = if whose.folder == whose.root { "setup".to_owned() } else { format!("setup:{}", whose.folder) };
+                let control = self.place_of(at, &whose).map(Control::Setup);
                 if changed {
-                    self.on_way.remove(&(at, Some(root.clone()), "setup".into()));
+                    self.on_way.remove(&(at, Some(whose.root.clone()), key.clone()));
                 }
                 match said.map(|body| read_setup(&body)) {
                     Ok(setup) => {
                         if let Some(section) = self.sections.get_mut(at) {
-                            section.setups.insert(root.clone(), Ok(setup.clone()));
+                            section.setups.insert(whose.folder.clone(), Ok(setup.clone()));
                         }
                         if changed {
-                            self.saved = Some(("setup".into(), Instant::now()));
+                            self.saved = Some((key.clone(), Instant::now()));
                             let waker = waker.clone();
                             let _ = std::thread::Builder::new().name("projects-saved".into()).spawn(move || {
                                 std::thread::sleep(SAVED_FOR);
                                 waker.wake();
                             });
                         }
-                        let refused = self.refused.as_ref().is_some_and(|(key, _)| key == "setup");
-                        if in_front && self.root() == Some(root.as_str()) && self.focus != Some(Spot::Field(Control::Setup)) && !refused {
+                        let refused = self.refused.as_ref().is_some_and(|(refused, _)| *refused == key);
+                        if let Some(control) = control
+                            && in_front
+                            && self.root() == Some(whose.root.as_str())
+                            && self.focus != Some(Spot::Field(control))
+                            && !refused
+                        {
                             let command = setup.map(|(command, ..)| command).unwrap_or_default();
-                            self.fields.insert(Control::Setup, TextField::new(command.clone(), false));
-                            self.filled.insert(Control::Setup, command);
+                            self.fields.insert(control, TextField::new(command.clone(), false));
+                            self.filled.insert(control, command);
                         }
                     }
                     Err(why) if changed => {
-                        if shown {
-                            self.not_kept(&key_of(Control::Setup));
+                        if let Some(control) = control.filter(|_| shown) {
+                            self.not_kept(&key_of(control));
                         }
-                        self.refused = Some(("setup".into(), why));
+                        self.refused = Some((key, why));
                     }
                     Err(why) => {
                         if let Some(section) = self.sections.get_mut(at) {
-                            section.setups.insert(root, Err(why));
+                            section.setups.insert(whose.folder, Err(why));
                         }
                     }
                 }
@@ -1266,28 +1489,33 @@ impl ProjectsPage {
                     Err(why) => self.refused = Some(("var:paste".into(), why)),
                 }
             }
-            Asked::Programs(root) => {
+            Asked::Programs(whose) => {
                 let allowed = said.ok().and_then(|body| read_allowed(&body)).unwrap_or_default();
                 if let Some(section) = self.sections.get_mut(at) {
-                    section.programs.insert(root, allowed);
+                    section.programs.insert(whose.folder, allowed);
                 }
             }
-            Asked::Disallow(root) => {
-                self.on_way.remove(&(at, Some(root.clone()), "stop-allowing".into()));
+            Asked::Disallow(whose) => {
+                let key = if whose.folder == whose.root { "stop-allowing".to_owned() } else { format!("stop-allowing:{}", whose.folder) };
+                self.on_way.remove(&(at, Some(whose.root.clone()), key.clone()));
                 match said {
                     Ok(_) => {
                         if let Some(section) = self.sections.get_mut(at) {
-                            section.programs.insert(root.clone(), Vec::new());
+                            section.programs.insert(whose.folder.clone(), Vec::new());
                         }
-                        if in_front && self.root() == Some(root.as_str()) {
-                            self.note = Some(("Moonship asks again before it runs this repository’s own Git hooks: press Allow in its Changes panel to allow them again.".into(), Ink::Done));
+                        let one = self.sections.get(at).and_then(|section| section.listed(&whose.root)).and_then(|listed| listed.each().into_iter().find(|one| one.folder == whose.folder));
+                        if in_front && self.root() == Some(whose.root.as_str()) {
+                            let (of, panel) = match one.as_ref().filter(|one| !one.name.is_empty()) {
+                                Some(one) => (visible(&one.name), "the"),
+                                None => ("this repository".to_owned(), "its"),
+                            };
+                            self.note = Some((format!("Moonship asks again before it runs {of}’s own Git hooks: press Allow in {panel} Changes panel to allow them again."), Ink::Done));
                         }
-                        let own = self.sections.get(at).and_then(|section| section.listed(&root)).map(|listed| listed.workspace.clone()).unwrap_or_default();
-                        if !own.is_empty() {
-                            self.ask(at, Asked::Programs(root), words(&["programs", &own]), waker);
+                        if let Some(one) = one.filter(|one| !one.id.is_empty()) {
+                            self.ask(at, Asked::Programs(whose), words(&["programs", &one.id]), waker);
                         }
                     }
-                    Err(why) => self.refused = Some(("stop-allowing".into(), why)),
+                    Err(why) => self.refused = Some((key, why)),
                 }
             }
         }
@@ -1375,10 +1603,11 @@ impl ProjectsPage {
             values.push((Control::Branch, told.branch.clone().unwrap_or_default()));
             values.push((Control::Days, told.days.map(|days| days.to_string()).unwrap_or_default()));
         }
-        // Its setup, as far as it is read: never what another project's was.
-        if let Some(root) = self.root() {
-            let setup = section.and_then(|section| section.setups.get(root)?.as_ref().ok()?.as_ref());
-            values.push((Control::Setup, setup.map(|(command, ..)| command.clone()).unwrap_or_default()));
+        // The setup of each of its repositories, as far as it is read: never
+        // what another project's was.
+        for (at, one) in (0..).map_while(|at| Some((at, self.nth_of(at)?))) {
+            let setup = section.and_then(|section| section.setups.get(&one.folder)?.as_ref().ok()?.as_ref());
+            values.push((Control::Setup(at), setup.map(|(command, ..)| command.clone()).unwrap_or_default()));
         }
         if let Some(every) = every {
             values.push((Control::Projects, every.projects.clone()));
@@ -1404,8 +1633,8 @@ impl ProjectsPage {
         if let Control::EnvName(at) | Control::EnvValue(at) = control {
             return self.keep_env(usize::from(at), matches!(control, Control::EnvValue(_)), waker);
         }
-        if control == Control::Setup {
-            return self.keep_setup(waker);
+        if let Control::Setup(at) = control {
+            return self.keep_setup(at, waker);
         }
         let Some((key, all)) = control.setting() else { return true };
         let Some(value) = self.fields.get(&control).map(|field| field.value.trim().to_owned()) else { return true };
@@ -1429,13 +1658,18 @@ impl ProjectsPage {
 
     /// Sends a change of a setting: of the project at `root`, or of all.
     fn change(&mut self, root: Option<String>, key: &str, value: Vec<String>, saved: String, waker: &Waker) {
-        let mut args = vec!["settings".to_owned(), root.clone().unwrap_or_else(|| "all".into()), key.to_owned()];
+        self.change_of(root.as_deref().map(Whose::own), key, value, saved, waker);
+    }
+
+    /// The same, of one repository of a project.
+    fn change_of(&mut self, whose: Option<Whose>, key: &str, value: Vec<String>, saved: String, waker: &Waker) {
+        let mut args = vec!["settings".to_owned(), whose.as_ref().map_or_else(|| "all".into(), |whose| whose.folder.clone()), key.to_owned()];
         args.extend(value);
-        self.on_way.insert((self.tab, root.clone(), saved.clone()));
+        self.on_way.insert((self.tab, whose.as_ref().map(|whose| whose.root.clone()), saved.clone()));
         if self.refused.as_ref().is_some_and(|(key, _)| *key == saved) {
             self.refused = None;
         }
-        self.ask(self.tab, Asked::Change(root, saved), args, waker);
+        self.ask(self.tab, Asked::Change(whose, saved), args, waker);
     }
 
     /// Keeps a row of the variables: its name, or its value.
@@ -1494,7 +1728,7 @@ impl ProjectsPage {
                     break;
                 }
             }
-            if tx.send(Answer { section: at, asked: Asked::Change(Some(root), saved), said: last }).is_ok() {
+            if tx.send(Answer { section: at, asked: Asked::Change(Some(Whose::own(&root)), saved), said: last }).is_ok() {
                 waker.wake();
             }
         });
@@ -1753,23 +1987,20 @@ impl ProjectsPage {
         });
     }
 
-    /// The branch new work of the project at `root` starts from, as its
-    /// menu chose it: empty for its default.
     /// Whether a project was pinned or archived since this was asked: the
     /// lists are read again.
     pub fn take_relist(&mut self) -> bool {
         std::mem::take(&mut self.relist)
     }
 
-    pub fn set_start(&mut self, at: usize, root: String, branch: String, waker: &Waker) {
-        if at != self.tab || self.root() != Some(root.as_str()) {
-            return;
-        }
-        self.change(Some(root), "start", vec![branch], "start".into(), waker);
+    /// The branch new work of the project shown starts from, in the
+    /// repository in `folder`, as its menu chose it: empty for its default.
+    pub fn set_start(&mut self, at: usize, folder: &str, branch: String, waker: &Waker) {
+        let Some(whose) = self.whose(folder).filter(|_| at == self.tab) else { return };
+        let saved = self.key_in("start", folder);
+        self.change_of(Some(whose), "start", vec![branch], saved, waker);
     }
 
-    /// The list of the computer in front changed: its projects as it lists
-    /// them now.
     /// What each project of a computer can always start with, as its list
     /// has it now.
     pub fn starts(&mut self, computer: &str, starts: Option<Vec<(String, String)>>) {
@@ -1780,12 +2011,24 @@ impl ProjectsPage {
         }
     }
 
-    pub fn listed(&mut self, computer: &str, projects: Vec<Listed>) {
-        if let Some(section) = self.sections.iter_mut().find(|section| section.computer == computer) {
-            section.unread = false;
-            if section.projects != projects {
-                section.projects = projects;
-            }
+    /// The list of a computer changed: its projects as it lists them now,
+    /// with whether one can have several repositories there and the
+    /// workspaces that have more than one. What the tab in front says of
+    /// repositories that came to the project shown is asked for.
+    pub fn listed(&mut self, computer: &str, projects: Vec<Listed>, several: bool, works: HashSet<String>, waker: &Waker) {
+        let Some(at) = self.sections.iter().position(|section| section.computer == computer) else { return };
+        let had = (at == self.tab).then(|| self.shown().map(|listed| listed.repositories.clone())).flatten();
+        let section = &mut self.sections[at];
+        section.unread = false;
+        let could = std::mem::replace(&mut section.several, several);
+        section.works = works;
+        if section.projects != projects {
+            section.projects = projects;
+        }
+        let has = (at == self.tab).then(|| self.shown().map(|listed| listed.repositories.clone())).flatten();
+        if has.is_some() && (had != has || could != several) {
+            self.fill(false);
+            self.look_each(false, waker);
         }
     }
 
@@ -1814,6 +2057,15 @@ fn read_setup(body: &str) -> Option<(String, bool, String)> {
     Some((command, on, super::projects::text(&value, "from").unwrap_or_default()))
 }
 
+/// A project's repositories as `projects repositories` answers them.
+fn read_holds(body: &str) -> Option<Holds> {
+    let value = super::projects::read(body)?;
+    let all = super::projects::array(&value, "repositories")?;
+    let all = all.iter().map(|one| Its { id: string(one, "id"), name: string(one, "name"), folder: string(one, "folder"), missing: flag(body, one, "missing") == Some(true) });
+    let found = super::projects::array(&value, "found").unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    Some(Holds { all: all.filter(|one| !one.id.is_empty()).collect(), found, unread: flag(body, &value, "unread") == Some(true) })
+}
+
 fn key_of(control: Control) -> String {
     format!("field:{}", control.word())
 }
@@ -1837,15 +2089,15 @@ fn read_allowed(body: &str) -> Option<Vec<(String, String)>> {
     Some(list.iter().filter_map(|item| Some((named(item)?, item.get("value")?.as_str()?.to_owned()))).collect())
 }
 
-/// Stop Allowing of the project shown: its computer forgets every set of
-/// its settings a person allowed.
+/// Stop Allowing of a repository of the project shown: its computer forgets
+/// every set of its settings a person allowed.
 impl ProjectsPage {
-    fn stop_allowing(&mut self, waker: &Waker) {
-        let Some(root) = self.root().map(str::to_owned) else { return };
-        let Some(own) = self.section().and_then(|section| section.listed(&root)).map(|listed| listed.workspace.clone()).filter(|own| !own.is_empty()) else { return };
-        self.on_way.insert(self.of("stop-allowing"));
+    fn stop_allowing(&mut self, at: u16, waker: &Waker) {
+        let Some(one) = self.nth_of(at).filter(|one| !one.id.is_empty()) else { return };
+        let Some(whose) = self.whose(&one.folder) else { return };
+        self.on_way.insert(self.of(&self.key_in("stop-allowing", &one.folder)));
         self.refused = None;
-        self.ask(self.tab, Asked::Disallow(root), words(&["forget-programs", &own]), waker);
+        self.ask(self.tab, Asked::Disallow(whose), words(&["forget-programs", &one.id]), waker);
     }
 }
 

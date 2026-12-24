@@ -109,7 +109,7 @@ impl Viewer {
 /// it, by its sections or by its end. Any other takes the window.
 pub(super) fn answers(command: Command) -> bool {
     use Command::*;
-    matches!(command, SelectAll | Find | Settings | CloseTerminal | Shortcuts | Agents | Projects | Computers | ClearScrollback | Bigger | Smaller | ActualSize)
+    matches!(command, SelectAll | Find | Settings | CloseTerminal | Shortcuts | Agents | Projects | AddRepository | Computers | ClearScrollback | Bigger | Smaller | ActualSize)
 }
 
 impl Viewer {
@@ -249,6 +249,8 @@ impl Viewer {
                     Some(Command::Computers) => card.open_section(Section::Computers),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
+                    // The page of the project it shows, or of the one in front.
+                    Some(Command::AddRepository) => return false,
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
                     // Anything else takes the window: `answers`.
                     Some(_) => {

@@ -527,7 +527,7 @@ impl Viewer {
                 let source = self.bar.as_ref().map(|bar| Source::of(&ws, bar));
                 match (&mut self.starting.card, source) {
                     (Some(card), Some(source)) => {
-                        card.change(view, Change::Project(source));
+                        card.change(view, Change::Project(Box::new(source)));
                         card.just_added();
                         let waited = card.take_waiting();
                         self.starting.keep();
@@ -802,7 +802,7 @@ impl Viewer {
             // the page stays behind it (0.31).
             new_workspace::Outcome::Settings => {
                 if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
-                    self.open_project_setup(view, root, route.name().to_owned());
+                    self.open_project_tab(view, root, route.name().to_owned(), "setup");
                 }
             }
             // "Make This the Default for orbit": its computer keeps where

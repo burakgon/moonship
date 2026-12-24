@@ -33,14 +33,15 @@ repository looks and works as it always did.
   `~/acme` with `web` and `server` in it. Moonship finds them by itself while
   there are eight or fewer, also one you clone into it later. With more it takes
   none, and you choose which. Agents start in that folder, above them all.
-- **A repository beside yours.** **Add Repository…** in the project’s menu, or
-  on its page in **Settings › Projects** under **Repositories**, takes another
-  repository of the same computer into the project. Agents start where they
-  did, in the project’s own, and have the other one too.
+- **A repository beside yours.** **Add Repository** in the project’s menu takes
+  another repository of the same computer into the project: one of your other
+  projects, or any folder. So does **Add Repository…** in the menu bar, in
+  Search and on the project’s page in **Settings › Projects**. Agents start
+  where they did, in the project’s own, and have the other one too.
 - **A repository inside yours.** A clone kept for reading is common there, so
-  it is only offered, under **Found in this folder**. Whether you add it or not,
-  it is no file of the outer one: **Stage All**, a commit and a discard of the
-  outer one leave it as it is.
+  it is only offered on the page, under **Found in This Folder**. Whether you
+  add it or not, it is no file of the outer one: **Stage All**, a commit and a
+  discard of the outer one leave it as it is.
 
 A repository can be in two projects, and be a project of its own beside them.
 The **×** on the page takes one out of the project again: nothing on the disk
@@ -231,6 +232,8 @@ Work**, **Setup**, **Variables**, **Actions**, **Git Hooks**, **Cleanup** and
 **Name and Mark**. **New Work** says what new work starts with, where it
 goes, how its branch is named and what it starts from, and where each of
 these comes from: “From all projects”, or “Set for orbit” with **Reset**.
+A project with several repositories has them under **Repositories**, after **New
+Work**, and what is one repository’s own stands under its name in the tabs.
 Every terminal, agent and action of the project is given its variables;
 Codex’s commands have them in a chat, [but not in a
 terminal](#codex-its-ports-and-its-variables). A variable can be ticked

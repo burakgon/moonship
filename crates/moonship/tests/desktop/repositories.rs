@@ -708,3 +708,59 @@ fn a_piece_of_work_gets_another_repository_of_its_project() {
     app.click("workspace local.Fix_login");
     until(|| panel_of(app).iter().any(|line| line.starts_with("repository 1 server")));
 }
+
+/// The page of a project in Settings has its repositories: "Add Repository…"
+/// of the menu bar opens what it could have there, × takes one out at the
+/// second press, with Undo, and the setup and the start of new work are each
+/// repository's own.
+#[test]
+fn the_page_of_a_project_has_its_repositories_and_what_is_each_ones_own() {
+    let mut both = Both::with(|host, _, server| {
+        let docs = repository(host, "docs");
+        host.ok(&["projects", "add", docs.to_str().unwrap()]);
+        git_in(server, &host.0, &["branch", "develop"]);
+    });
+    let has = |host: &Client, web: &Path, names: &[&str]| {
+        let told = host.ok(&["projects", "repositories", web.to_str().unwrap()]);
+        told.split(r#""name":""#).skip(1).map(|rest| rest.split('"').next().unwrap()).eq(names.iter().copied())
+    };
+    let (app, host, web, server) = (&mut both.app, &both.host, &both.web, &both.server);
+    let says = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(&format!(" | {words}"))));
+    app.ask("resize 1736 1100");
+    until(|| app.row("local.docs").is_some());
+    // The menu bar's command is for the project in front, and has its menu
+    // open under the button once the page has read what is there.
+    app.ask("command 349");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-part repositories ") && line.contains(" chosen") && line.ends_with(" | Repositories 2")));
+    until(|| app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" docs")));
+    app.choose("docs");
+    until(|| has(host, web, &["web", "server", "docs"]));
+    see(app, "\nbutton projects-take-out-docs ");
+    assert!(!app.scene().contains("\nbutton projects-take-out-web "), "{}", app.scene());
+    // × asks first; the disk keeps what it took out, and Undo has it back.
+    app.click("button projects-take-out-docs");
+    says(app, "Take it out of this project? Press × again. Nothing on the disk changes.");
+    assert!(has(host, web, &["web", "server", "docs"]));
+    app.click("button projects-take-out-docs");
+    until(|| has(host, web, &["web", "server"]));
+    until(|| !app.scene().contains("\nbutton projects-take-out-docs "));
+    until(|| closing::toasts(app).iter().any(|words| words == "docs was taken out. Nothing was deleted. | Undo"));
+    closing::press_offer(app);
+    until(|| has(host, web, &["web", "server", "docs"]));
+    see(app, "\nbutton projects-take-out-docs ");
+    // What is typed under server's name is server's setup.
+    app.click("projects-part setup");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-field setup-1 ")));
+    app.click("projects-field setup-1");
+    type_keys(app, "make deps");
+    app.click("projects-part new-work");
+    until(|| host.ok(&["projects", "setup", server.to_str().unwrap()]).contains("make deps"));
+    assert!(!host.ok(&["projects", "setup", web.to_str().unwrap()]).contains("make deps"));
+    // And so is the branch its new work starts from.
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-select start-1 ") && line.contains("(its default)")));
+    app.click("projects-select start-1");
+    app.choose("develop");
+    until(|| host.ok(&["projects", "settings", server.to_str().unwrap()]).contains(r#""start":"develop""#));
+    assert!(!host.ok(&["projects", "settings", web.to_str().unwrap()]).contains(r#""start":"develop""#));
+    says(app, "Set for server");
+}

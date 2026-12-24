@@ -10,7 +10,7 @@ use std::sync::{mpsc, Arc, Weak};
 mod arranged;
 mod several;
 pub use arranged::{not_there, older_there, ProjectGroup, NAMING};
-pub use several::Repository;
+pub use several::{Repository, way};
 #[cfg(test)]
 pub(crate) use several::told;
 

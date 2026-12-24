@@ -10,7 +10,8 @@ use super::*;
 use crate::agents::Agent;
 use crate::app::folders::Folders;
 use crate::app::icons::Icon;
-use crate::app::projects::Workspace;
+use crate::app::projects::{Workspace, way};
+use crate::app::projects_page::Pick;
 use crate::app::sidebar::Goes;
 use crate::chat::js::J;
 
@@ -92,14 +93,6 @@ impl Repositories {
     }
 }
 
-/// The way from the folder an agent works in to another, as it is typed.
-fn way(from: &str, to: &str) -> String {
-    let (from, to): (Vec<&str>, Vec<&str>) = (from.trim_end_matches('/').split('/').collect(), to.trim_end_matches('/').split('/').collect());
-    let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    let way: Vec<&str> = std::iter::repeat_n("..", from.len() - shared).chain(to[shared..].iter().copied()).collect();
-    way.join("/")
-}
-
 /// "server was added.", and what gives the folder to the agents that run in
 /// a Terminal where it was: nobody tells those by themselves, as a chat does.
 fn was_added(name: &str, agents: &[Agent], way: &str) -> String {
@@ -111,6 +104,18 @@ fn was_added(name: &str, agents: &[Agent], way: &str) -> String {
         _ => " Start its agents again to give them the folder.".to_owned(),
     };
     format!("{name} was added.{rest}")
+}
+
+/// Whether the folder a computer's shells start in is the one at `root`.
+fn home(bar: &Bar, root: &str) -> bool {
+    bar.called(root, "") == "Home"
+}
+
+/// Whether the project at `root` can have another repository: not on a
+/// computer that keeps one for each, and not what is no project, the home
+/// folder or a temp project.
+fn takes_more(bar: &Bar, root: &str) -> bool {
+    bar.projects.ready && bar.projects.several && bar.projects.saved().any(|ws| ws.root == root) && !home(bar, root)
 }
 
 impl Viewer {
@@ -125,15 +130,12 @@ impl Viewer {
     /// last first, and a folder to choose after them; empty where there is
     /// none. Nothing where its computer has no more than one for a project.
     fn repositories_menu(&self, computer: &str, root: &str) -> Option<Menu> {
-        let bar = self.bar_named(computer)?;
+        let bar = self.bar_named(computer).filter(|bar| takes_more(bar, root))?;
         let projects = &bar.projects;
-        if !projects.ready || !projects.several {
-            return None;
-        }
         let own = projects.own_folder(root).or_else(|| projects.main(root))?;
         let has = |folder: &str| folder == root || own.repositories.iter().any(|one| one.source == folder);
         let used = |ws: &&Workspace| projects.saved().filter(|row| row.root == ws.root).map(|row| projects.used(row)).max();
-        let could = |ws: &&Workspace| ws.git && !has(&ws.root) && !projects.missing.contains(&ws.root) && bar.called(&ws.root, &ws.project) != "Home";
+        let could = |ws: &&Workspace| ws.git && !has(&ws.root) && !projects.missing.contains(&ws.root) && !home(bar, &ws.root);
         let mut all: Vec<_> = projects.mains().filter(could).collect();
         all.sort_by_key(|ws| std::cmp::Reverse(used(ws)));
         all.truncate(OFFERED);
@@ -200,6 +202,49 @@ impl Viewer {
             Some(folder) => self.ask_repository(view, route, What::Add { root: root.to_owned(), folder }, false, false),
             None => self.want_repository(view, route, root.to_owned()),
         }
+    }
+
+    /// The project in front, by its folder and what it is called, where it
+    /// can have another repository.
+    fn takes_repositories(&self) -> Option<(String, String)> {
+        let bar = self.bar.as_ref()?;
+        let ws = bar.workspace_in_front().filter(|ws| !ws.temp && takes_more(bar, &ws.root))?;
+        Some((ws.root.clone(), bar.called(&ws.root, &ws.project)))
+    }
+
+    /// What Search has beside "Add Repository to".
+    pub(super) fn repositories_go_to(&self) -> Option<String> {
+        self.takes_repositories().map(|(_, name)| name)
+    }
+
+    /// "Add Repository…" of the menu bar and of Search: the page of the
+    /// project in front, at its repositories, with the menu open under the
+    /// button there. With none in front the list of projects shows, to choose
+    /// one.
+    pub(super) fn add_repository_in_front(&mut self, view: View) {
+        let front = || self.takes_repositories().map(|(root, _)| (self.connection.name().to_owned(), root));
+        let project = self.shown_project().or_else(front);
+        self.offer_repositories_of(view, project);
+    }
+
+    fn offer_repositories_of(&mut self, view: View, project: Option<(String, String)>) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.offer_repositories_of(view, project));
+        }
+        let Some((computer, root)) = project else {
+            self.open_projects(view, Pick::All, None);
+            return self.show_project_tab(view, "repositories");
+        };
+        self.open_project_tab(view, root, computer, "repositories");
+        if let Some(page) = &mut self.projects_page {
+            page.offer_repositories();
+        }
+    }
+
+    /// × of a repository on the project's page, pressed twice.
+    pub(super) fn remove_repository(&mut self, view: View, computer: &str, root: String, id: String, folder: String) {
+        let Some(route) = self.route_of(computer) else { return };
+        self.ask_repository(view, route, What::Remove { root, id, folder }, false, false);
     }
 
     pub(super) fn join_repository(&mut self, view: View, row: String, id: String, name: String) {
@@ -277,7 +322,7 @@ impl Viewer {
             self.meanwhile_over(says);
         }
         let body = match answer {
-            Ok(body) => J::parse(&body).unwrap_or_else(J::obj),
+            Ok(body) => body,
             Err(why) => {
                 // The list of folders stays, for another one.
                 if asked.chosen && let What::Add { root, .. } = &asked.what && let Some(folders) = self.starting.chooser() {
@@ -292,6 +337,15 @@ impl Viewer {
             self.starting.chosen();
         }
         let computer = asked.route.name().to_owned();
+        if let What::Add { root, folder } | What::Remove { root, folder, .. } = &asked.what {
+            if let Some(page) = &mut self.projects_page {
+                page.holds(&computer, root, &body);
+            }
+            // One that was put in and then taken out has one way back.
+            let same = |of: &str| of.trim_end_matches('/') == folder.trim_end_matches('/');
+            self.withdraw_back(|back| matches!(back, Back::Repository(on, What::Add { folder, .. } | What::Remove { folder, .. }) if *on == computer && same(folder)));
+        }
+        let body = J::parse(&body).unwrap_or_else(J::obj);
         let Some(bar) = self.bar_of(&asked.route) else { return };
         bar.projects.refresh();
         view.request_frame();
@@ -331,18 +385,6 @@ impl Viewer {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_way_to_a_folder_is_said_from_where_the_agent_works() {
-        for (from, to, says) in [
-            ("/w/fix/web", "/w/fix/server", "../server"),
-            ("/w/fix", "/w/fix/server", "server"),
-            ("/w/fix", "/w/fix-server/", "../fix-server"),
-            ("/w/fix/acme", "/w/fix/acme/packages/engine", "packages/engine"),
-        ] {
-            assert_eq!(way(from, to), says, "{from} {to}");
-        }
-    }
-
     /// A chat gives its agent the folder by itself; one in a Terminal has to
     /// be told, each in its own way.
     #[test]
@@ -354,6 +396,22 @@ mod tests {
         assert_eq!(says(&[Agent::Codex]), "server was added. Send its next message from the chat, or start Codex again, to give it the folder.");
         assert_eq!(says(&[Agent::Pi]), "server was added. Start Pi again to give it the folder.");
         assert_eq!(says(&[Agent::Claude, Agent::Codex]), "server was added. Start its agents again to give them the folder.");
+    }
+
+    /// Another repository goes into a project of a computer that keeps several
+    /// for one, and not into the home folder, nor into a temp project.
+    #[test]
+    fn a_project_takes_more_where_its_computer_keeps_several() {
+        let mut bar = Bar::new(Default::default());
+        (bar.projects.workspaces, bar.projects.several) = (crate::app::projects::told::rows("beside"), true);
+        assert!(!takes_more(&bar, "/home/dev/web"), "before the list was read");
+        bar.projects.ready = true;
+        assert!(takes_more(&bar, "/home/dev/web") && !takes_more(&bar, "/home/dev/other"));
+        bar.projects.several = false;
+        assert!(!takes_more(&bar, "/home/dev/web"));
+        bar.projects.several = true;
+        bar.projects.workspaces.iter_mut().for_each(|ws| ws.temp = true);
+        assert!(!takes_more(&bar, "/home/dev/web"));
     }
 
     #[test]

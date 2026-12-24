@@ -664,8 +664,8 @@ impl Viewer {
 
     /// Which repositories the project in front has, in Settings.
     fn open_repositories(&mut self, view: View) {
-        if let Some(id) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {
-            self.open_project_of(view, &id);
+        if let Some(root) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.root.clone()) {
+            self.open_project_tab(view, root, self.connection.name().to_owned(), "repositories");
         }
     }
 

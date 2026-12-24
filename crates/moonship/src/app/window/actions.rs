@@ -1076,7 +1076,7 @@ impl Viewer {
                 let Some(root) = self.desk.page.as_ref().map(|page| page.root.clone()) else { return };
                 self.close_actions_page(view);
                 let computer = self.connection.name().to_owned();
-                self.open_project_setup(view, root, computer);
+                self.open_project_tab(view, root, computer, "setup");
             }
         }
     }

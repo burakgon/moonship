@@ -58,7 +58,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
             &["Run Action", "Run Another Action…", "Stop Action", "Hand Failure to the Agent", "Edit Actions…"],
             &["Open in Editor", "Open In…", "Open in New Window", "Open in Main Window", "New File…", "New Folder…"],
             &["Mark as Done", "Snooze…", "Put to Sleep", "Put Quiet Agents to Sleep", "Archive", "Mute Notifications", "Move Up in Sidebar", "Move Down in Sidebar"],
-            &["Add Project…", "Projects…", "Clean Up Workspaces…", "Archived Workspaces…"],
+            &["Add Project…", "Add Repository…", "Projects…", "Clean Up Workspaces…", "Archived Workspaces…"],
         ],
     ),
     (

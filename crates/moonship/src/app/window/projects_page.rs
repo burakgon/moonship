@@ -2,7 +2,9 @@
 //! chosen on it goes, and the cleanup a project's rule lets go by itself.
 use super::*;
 use super::menu::{Menu, Offer};
-use crate::app::projects_page::{Listed, Outcome, Pick, ProjectsPage, Section, title_of};
+use crate::app::projects::Workspace;
+use crate::app::projects_page::{Its, Listed, Outcome, Pick, ProjectsPage, Section, title_of};
+use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -68,9 +70,13 @@ impl Viewer {
     /// where a word is empty.
     fn project_menu(&mut self, view: View, under: Rect, items: Vec<(String, &'static str)>) {
         let mut menu = Menu::new();
+        let shown = self.shown_project();
         for (title, word) in items {
             if word.is_empty() {
                 menu.rule();
+            } else if let ("add-repository", Some((computer, root))) = (word, &shown) {
+                // As the project's own menu in the list has it.
+                self.add_repository_item(&mut menu, computer, root);
             } else {
                 menu.choose(title, false, Offer::ProjectMore(word));
             }
@@ -78,14 +84,26 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
-    /// Opens a project's page at its Setup tab, as a link to it asks.
-    pub(super) fn open_project_setup(&mut self, view: View, root: String, computer: String) {
+    /// The project whose page shows, by its computer and its folder.
+    pub(super) fn shown_project(&self) -> Option<(String, String)> {
+        let page = self.projects_page.as_ref()?;
+        Some((page.section()?.computer.clone(), page.root()?.to_owned()))
+    }
+
+    /// Opens a project's page at the tab that `key` names, as a link to it
+    /// asks.
+    pub(super) fn open_project_tab(&mut self, view: View, root: String, computer: String, key: &'static str) {
         if !self.main() {
-            return self.have_main(view, true, move |main, view| main.open_project_setup(view, root, computer));
+            return self.have_main(view, true, move |main, view| main.open_project_tab(view, root, computer, key));
         }
         self.open_projects(view, Pick::Project(root), Some(computer));
+        self.show_project_tab(view, key);
+    }
+
+    /// The tab of the page that shows, or of the project chosen on it next.
+    pub(super) fn show_project_tab(&mut self, view: View, key: &str) {
         if let Some(page) = &mut self.projects_page {
-            page.show_named("setup");
+            page.show_named(key, &view.waker());
         }
     }
 
@@ -178,7 +196,7 @@ impl Viewer {
                     return true;
                 }
                 Some(Command::ClearScrollback) => return true,
-                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::AddProject | Command::Projects | Command::CleanUpWorkspaces) | None => return false,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::AddProject | Command::AddRepository | Command::Projects | Command::CleanUpWorkspaces) | None => return false,
                 Some(_) if inside => return false,
                 Some(_) => {
                     self.close_projects_page(view);
@@ -204,23 +222,34 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_projects_page(view),
-            Outcome::Start(under) => {
-                let Some(root) = page.root().map(str::to_owned) else { return true };
+            Outcome::Start(under, folder) => {
                 let Some(section) = page.sections.get(page.tab) else { return true };
-                let told = section.told.get(&root).map(|told| told.start.clone()).unwrap_or_default();
-                let (default, branches) = match section.about.get(&root) {
+                let told = section.told.get(&folder).map(|told| told.start.clone()).unwrap_or_default();
+                let (default, branches) = match section.about.get(&folder) {
                     Some(Ok(about)) => (about.default.clone(), about.branches.clone()),
                     _ => (String::new(), Vec::new()),
                 };
                 let mut menu = Menu::new();
                 let first = if default.is_empty() { "Its default branch".to_owned() } else { format!("{default} (its default)") };
-                menu.choose(first, told.is_empty(), Offer::ProjectStart(page.tab, root.clone(), String::new()));
+                menu.choose(first, told.is_empty(), Offer::ProjectStart(page.tab, folder.clone(), String::new()));
                 menu.rule();
                 for branch in branches.into_iter().filter(|branch| *branch != default).take(40) {
                     let holds = branch == told;
-                    menu.choose(branch.clone(), holds, Offer::ProjectStart(page.tab, root.clone(), branch));
+                    menu.choose(branch.clone(), holds, Offer::ProjectStart(page.tab, folder.clone(), branch));
                 }
                 self.offer_at(view, menu, Some(under));
+            }
+            Outcome::AddRepository(root, folder) => {
+                let computer = self.shown_project().map(|(computer, _)| computer).unwrap_or_default();
+                self.add_repository(view, &computer, &root, Some(folder));
+            }
+            Outcome::OfferRepositories(root, under) => {
+                let computer = self.shown_project().map(|(computer, _)| computer).unwrap_or_default();
+                self.offer_repositories(view, &computer, &root, under);
+            }
+            Outcome::TakeOut(root, Its { id, folder, .. }) => {
+                let computer = self.shown_project().map(|(computer, _)| computer).unwrap_or_default();
+                self.remove_repository(view, &computer, root, id, folder);
             }
             // What new work starts with or where it goes, for all projects
             // or this one: the same choices Settings had in New Work. A
@@ -289,10 +318,11 @@ impl Viewer {
         true
     }
 
-    /// The branch a project's new work starts from, as its menu chose it.
-    pub(super) fn project_start(&mut self, view: View, section: usize, root: String, branch: String) {
+    /// The branch new work starts from in the repository in `folder`, as its
+    /// menu chose it.
+    pub(super) fn project_start(&mut self, view: View, section: usize, folder: &str, branch: String) {
         if let Some(page) = &mut self.projects_page {
-            page.set_start(section, root, branch, &view.waker());
+            page.set_start(section, folder, branch, &view.waker());
             view.request_frame();
         }
     }
@@ -325,16 +355,25 @@ impl Viewer {
         }
         if let Some(page) = &mut self.projects_page {
             let here = self.connection.name().to_owned();
+            let waker = view.waker();
             if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) {
-                page.listed(&here, listed(bar));
+                page.listed(&here, listed(bar), bar.projects.several, works(bar), &waker);
                 page.starts(&here, starts(bar));
             }
             for (name, bar) in self.fleet.ready_bars() {
                 if name != here && bar.projects.ready {
-                    page.listed(name, listed(bar));
+                    page.listed(name, listed(bar), bar.projects.several, works(bar), &waker);
                     page.starts(name, starts(bar));
                 }
             }
+        }
+        // The menu of Add Repository…, asked for from elsewhere, opens under
+        // its button.
+        let offer = self.projects_page.as_mut().and_then(|page| page.take_offer(self.size, self.glyphs.scale));
+        if let Some((root, under)) = offer
+            && let Some((computer, _)) = self.shown_project()
+        {
+            self.offer_repositories(view, &computer, &root, under);
         }
         if !self.main() {
             return;
@@ -383,9 +422,21 @@ fn section(connection: &Connection, bar: Option<&Bar>, here: bool) -> Section {
     let mut section = Section::new(connection.name().to_owned(), title_of(connection), connection.clone(), here);
     if let Some(bar) = bar.filter(|bar| bar.projects.ready) {
         section.projects = listed(bar);
+        (section.several, section.works) = (bar.projects.several, works(bar));
         section.unread = false;
     }
     section
+}
+
+/// The workspaces of a computer that have more than one repository, by id.
+fn works(bar: &Bar) -> HashSet<String> {
+    bar.projects.saved().filter(|ws| ws.several()).map(|ws| ws.id.clone()).collect()
+}
+
+/// The repositories of a project as its own folder has them.
+fn repositories(bar: &Bar, ws: &Workspace) -> Vec<Its> {
+    let own = bar.projects.own_folder(&ws.root).unwrap_or(ws);
+    own.repositories.iter().map(|one| Its { id: one.id.clone(), name: one.name.clone(), folder: one.source.clone(), missing: one.missing }).collect()
 }
 
 /// A computer's projects, as its list has them: each project once, by its
@@ -400,7 +451,7 @@ fn listed(bar: &Bar) -> Vec<Listed> {
             let always = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
             let goes = last.and_then(|last| last.always_in_folder(&ws.root));
             let workspaces = bar.projects.saved().filter(|other| other.root == ws.root).count();
-            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes, workspaces, pinned: bar.projects.pinned(&ws.root), archived: bar.projects.archived(&ws.root) }
+            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, repositories: repositories(bar, ws), always, goes, workspaces, pinned: bar.projects.pinned(&ws.root), archived: bar.projects.archived(&ws.root) }
         })
         .collect()
 }

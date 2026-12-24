@@ -303,7 +303,7 @@ pub enum Part {
 /// What an item of its menus does.
 #[derive(Clone, Debug)]
 pub enum Change {
-    Project(Source),
+    Project(Box<Source>),
     /// Another folder of this computer.
     Folder,
     /// Add Project…: a folder, a clone or a new project, on the Projects
@@ -481,13 +481,13 @@ pub struct NewWorkspace {
     kept_each: Kept,
     rows_scrolled: f64,
     /// The setups of its repositories, asked for by their folders.
-    asking_each: Option<(Vec<String>, mpsc::Receiver<Vec<Result<String, String>>>)>,
+    asking_each: Option<Asking<Vec<String>, Vec<Said>>>,
     /// The thumbnails of the pictures that go with the words.
     pictures: RefCell<Pictures>,
     /// The files "@" names: of the project and the branch it starts from,
     /// or the folder, by their keys; and those asked for.
-    named: Option<(Naming, Result<Vec<String>, String>)>,
-    naming: Option<(Naming, mpsc::Receiver<Result<Vec<String>, String>>)>,
+    named: Option<(Naming, Files)>,
+    naming: Option<Asking<Naming, Files>>,
     /// The conversations of its computer, asked for as the page opens.
     recent: Conversations,
     /// How far the page is scrolled, in points, where it is higher than
@@ -529,6 +529,12 @@ fn offered(bar: &Bar) -> Option<Vec<Profile>> {
 /// its id, the key of a branch of it, or "" for what is there now, and the
 /// way to it from there, "" for that folder itself.
 type Naming = Vec<(String, String, String)>;
+type Files = Result<Vec<String>, String>;
+
+/// What a computer answers, in its words, and what was asked of it with
+/// what that is about.
+type Said = Result<String, String>;
+type Asking<About, Answers> = (About, mpsc::Receiver<Answers>);
 
 impl NewWorkspace {
     /// It is in another window now, as it was.
@@ -1528,7 +1534,7 @@ impl NewWorkspace {
                     self.kept_from = Place::Fresh;
                     self.options = false;
                     self.leave_project();
-                    self.source = Some(source);
+                    self.source = Some(*source);
                     if !self.by_hand {
                         self.take_projects();
                     }
@@ -1890,7 +1896,7 @@ impl NewWorkspace {
             }
             Part::AddRepository => {
                 self.held = None;
-                let under = form.options.as_ref().and_then(|opts| opts.rows.as_ref()?.add);
+                let under = form.options.as_ref().and_then(|opts| Some(opts.rows.as_ref()?.add));
                 under.map_or(Outcome::Stay, |under| Outcome::Menu(part, under))
             }
             Part::Default => {
@@ -2075,7 +2081,7 @@ impl NewWorkspace {
     pub fn follow_list(&mut self, view: View, bar: &Bar, next: impl FnOnce() -> Option<Source>) -> bool {
         if let Some(now) = self.has_both(bar) {
             if self.source.as_ref().is_some_and(|source| source.temp) {
-                self.change(view, Change::Project(now));
+                self.change(view, Change::Project(Box::new(now)));
             } else {
                 // Another place to choose, and what is chosen stays.
                 self.source = Some(now);
@@ -2104,7 +2110,7 @@ impl NewWorkspace {
             let first = if self.adding { None } else { next() };
             let came = first.is_some();
             if let Some(first) = first {
-                self.change(view, Change::Project(first));
+                self.change(view, Change::Project(Box::new(first)));
             }
             return came;
         };
@@ -2116,7 +2122,7 @@ impl NewWorkspace {
             return each;
         }
         match next() {
-            Some(next) => self.change(view, Change::Project(next)),
+            Some(next) => self.change(view, Change::Project(Box::new(next))),
             None => {
                 (self.source, self.listed, self.place, self.setup, self.known) = (None, false, Place::Folder, None, Known::Nothing);
                 self.leave_project();
@@ -2228,7 +2234,7 @@ impl NewWorkspace {
                 let one = several.ones.get(at)?;
                 Some(several.stays(at).filter(|_| one.why.is_none()).unwrap_or_else(|| format!("{}\n{}", one.name(), visible(&one.of.folder))))
             }
-            Part::FromOf(at) => self.several.as_ref()?.ones.get(at).map(several::One::from_tip),
+            Part::FromOf(at) => self.several.as_ref()?.ones.get(at).map(several::One::select_tip),
             Part::AddRepository => Some("Work of this project gets it too, on the same branch".into()),
             Part::Clear => Some("Choose another place".into()),
             Part::Settings => Some(format!("Its setup is changed on {}'s page in Settings", project())),

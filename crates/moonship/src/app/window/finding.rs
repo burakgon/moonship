@@ -103,7 +103,8 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        Some(Listed::new(self.searched(), &self.beyond.places, self.connection.remote(), &self.windows_unfit()).with_agents(&agents).with_actions(self.action_runs()).with_temps(bar.projects.temps))
+        let listed = Listed::new(self.searched(), &self.beyond.places, self.connection.remote(), &self.windows_unfit()).with_agents(&agents).with_actions(self.action_runs());
+        Some(listed.with_temps(bar.projects.temps).with_repositories_of(self.repositories_go_to()))
     }
 
     /// Which edition that is: another number as soon as [`Self::search_lists`]
