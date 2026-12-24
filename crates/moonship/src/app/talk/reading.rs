@@ -15,6 +15,7 @@ use crate::app::renderer::{Align, Mark};
 use crate::app::sidebar::Rect;
 use crate::app::text_field::TextField;
 use crate::app::theme::Theme;
+use crate::chat::diff;
 use crate::chat::js::J;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -387,24 +388,43 @@ fn files(conv: &Conversation) -> Vec<(String, f64, f64)> {
     let mut all: Vec<(String, f64, f64)> = Vec::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for item in conv.items.iter().filter(|i| i.kind == "step" && i.str("verb") == "edit" && i.str("state") == "done") {
-        let path = item.str("what").lines().next().unwrap_or_default().trim();
-        if path.is_empty() || path.contains(' ') && !path.contains('/') {
-            continue;
-        }
-        let (add, del) = (item.j.num("add").unwrap_or(0.), item.j.num("del").unwrap_or(0.));
-        match at.get(path) {
-            Some(&k) => {
-                all[k].1 += add;
-                all[k].2 += del;
-            }
-            None => {
-                at.insert(path.to_owned(), all.len());
-                all.push((path.to_owned(), add, del));
+        for (path, add, del) in each(item) {
+            match at.get(&path) {
+                Some(&k) => {
+                    all[k].1 += add;
+                    all[k].2 += del;
+                }
+                None => {
+                    at.insert(path.clone(), all.len());
+                    all.push((path, add, del));
+                }
             }
         }
     }
     all.reverse();
     all
+}
+
+/// The files of one edit: of several, as one of Codex can be, each by the
+/// diff, where that is there whole.
+fn each(item: &Item) -> Vec<(String, f64, f64)> {
+    let path = item.str("what").lines().next().unwrap_or_default().trim();
+    let (add, del) = (item.j.num("add").unwrap_or(0.), item.j.num("del").unwrap_or(0.));
+    if path.contains(", ") {
+        let mut files: Vec<(String, f64, f64)> = Vec::new();
+        for line in diff::read(item.str("diff")) {
+            match (line, files.last_mut()) {
+                (diff::Line::File(name, _), _) => files.push((name.to_owned(), 0., 0.)),
+                (diff::Line::Of('+', ..), Some(file)) => file.1 += 1.,
+                (diff::Line::Of('-', ..), Some(file)) => file.2 += 1.,
+                _ => {}
+            }
+        }
+        if files.len() > 1 && files.iter().fold((0., 0.), |(a, d), file| (a + file.1, d + file.2)) == (add, del) {
+            return files;
+        }
+    }
+    if path.is_empty() || path.contains(' ') && !path.contains('/') { Vec::new() } else { vec![(path.to_owned(), add, del)] }
 }
 
 /// The shown value of an option the agent tells of: the model, its effort.
@@ -1233,6 +1253,22 @@ mod tests {
         let line = J::parse(r#"{"n":1,"set":[{"id":"r","kind":"step","verb":"run","title":"Ran","what":"gh pr create","state":"done","out":"https://github.com/bgn/orbit/pull/42\n"},{"id":"q","kind":"step","verb":"run","title":"Ran","what":"echo","state":"done","out":"see https://github.com/bgn/orbit/pulls"}]}"#).unwrap();
         conv.apply(&line);
         assert_eq!(pull(&conv), Some(("42".into(), "https://github.com/bgn/orbit/pull/42".into())));
+    }
+
+    /// One change of Codex to several files is each of them, with its own
+    /// lines; one whose diff is not there whole stays the one it was told as.
+    #[test]
+    fn a_change_of_several_files_is_told_file_by_file() {
+        let changed = |add: u32| {
+            let mut conv = Conversation::default();
+            let diff = "--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1 +1,2 @@\n-a\n+b\n+c\n--- /dev/null\n+++ b/c.md\n@@ -0,0 +1,1 @@\n+new\n";
+            let step = |id: &str, what: &str, add: u32, del: u32, diff: &str| J::obj().with("id", id).with("kind", "step").with("verb", "edit").with("state", "done").with("what", what).with("add", f64::from(add)).with("del", f64::from(del)).with("diff", diff);
+            conv.apply(&J::obj().with("n", 1.0).with("set", J::Arr(vec![step("a", "src/a.rs", 1, 0, ""), step("b", "src/a.rs, c.md", add, 1, diff)])));
+            files(&conv)
+        };
+        let is = |path: &str, add: f64, del: f64| (path.to_owned(), add, del);
+        assert_eq!(changed(3), [is("c.md", 1., 0.), is("src/a.rs", 3., 1.)]);
+        assert_eq!(changed(9), [is("src/a.rs, c.md", 9., 1.), is("src/a.rs", 1., 0.)]);
     }
 
     #[test]
