@@ -467,13 +467,18 @@ struct Turn {
     files: Option<u64>,
     look: Option<Look>,
     ended: Option<f64>,
-    later: Vec<(f64, bool)>,
+    later: Vec<Step>,
     agent: &'static str,
     /// Where its agent's shell stands as the turn begins.
     stands: &'static str,
     tests: bool,
     clips: Vec<J>,
     own: Vec<(String, String, Kind)>,
+}
+
+/// An edit of `what` in a later turn, at this place in the order of all.
+fn edits(at: f64, what: &str) -> Step {
+    Step { item: J::obj().with("id", "e1").with("kind", "step").with("at", at).with("verb", "edit").with("what", what).with("state", "done"), ..Step::default() }
 }
 
 impl Turn {
@@ -863,7 +868,7 @@ fn files_changed_after_a_run_are_known_by_the_last_look_and_by_what_was_edited()
     let behind = |end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).edit().looked(1, 2000.0).with(|turn| turn.steps[0].ended = Some(end));
     assert_eq!(behind(9000.0).line(), "stale tests passed");
     // So does one of a later turn, where the run went on past this one.
-    let past = |later: f64, end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).looked(0, 500.0).with(|turn| (turn.steps[0].ended, turn.later) = (Some(end), vec![(later, true)]));
+    let past = |later: f64, end: f64| Turn::new().step("run", "cargo test", r#""exit":0,"background":true,"began":1"#).looked(0, 500.0).with(|turn| (turn.steps[0].ended, turn.later) = (Some(end), vec![edits(later, "src/a.rs")]));
     assert_eq!(past(7.0, 120_000.0).line(), "stale tests passed");
     assert_eq!(past(7.0, 1000.0).line(), "passed tests");
     // One of no known end is held to the edits alone.
@@ -883,7 +888,7 @@ fn tests_that_may_be_of_another_folder_are_held_to_what_changed_anywhere() {
         assert_eq!(tests().ran(&format!("cd {there} && cargo fmt"), 0, "").looked(0, 900.0).line(), "then tests cargo fmt", "{what}");
         assert_eq!(tests().ran(&format!("rm {there}/src/old.rs"), 0, "").looked(0, 900.0).line(), "then tests rm", "{what}");
         // One in the background is held to those of later turns, too.
-        let past = tests().with(|turn| (turn.steps[0].ended, turn.later) = (Some(120_000.0), vec![(7.0, false)])).looked(0, 500.0);
+        let past = tests().with(|turn| (turn.steps[0].ended, turn.later) = (Some(120_000.0), vec![edits(7.0, "/home/ada/orbit-2/src/a.rs")])).looked(0, 500.0);
         assert_eq!(past.with(|turn| turn.steps[0].item.set("background", true)).line(), "stale tests passed", "{what}");
     }
     // Those of the chat's folder are none the worse for it.

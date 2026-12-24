@@ -404,3 +404,24 @@ fn a_conversation_that_holds_a_line_too_deep_to_be_read_opens() {
     t.put(J::parse(r#"{"id":"t2","kind":"turn","began":2000}"#).unwrap());
     t.put(J::parse(&step("s3", 9, &deep)).unwrap());
 }
+
+#[test]
+fn a_run_that_goes_on_past_its_turn_is_held_to_the_commands_of_meanwhile() {
+    let step = |state: &str, more: &str| format!(r#"{{"id":"s1","kind":"step","verb":"run","what":"cargo test","state":"{state}","background":true,"began":2000{more}}}"#);
+    let line = |name: &str, meanwhile: &str, after: &str| {
+        let mut t = lab(name, "pi");
+        t.turn("t1");
+        t.tell(&step("doing", ""));
+        t.ends(None);
+        t.turn("t2");
+        t.ran("s2", meanwhile, 0, "");
+        t.tell(&step("done", &format!(r#","exit":0,"out":{}"#, J::from(OK).text())));
+        // What ran after its end is none of its.
+        t.ran("s3", after, 0, "");
+        t.records(None);
+        t.told("t1")
+    };
+    assert_eq!(line("meanwhile-git", "git checkout other", "ls"), "then tests git checkout");
+    assert_eq!(line("meanwhile-fmt", "cargo fmt", "ls"), "then tests cargo fmt");
+    assert_eq!(line("meanwhile-none", "git status", "git checkout other"), "passed tests 42");
+}

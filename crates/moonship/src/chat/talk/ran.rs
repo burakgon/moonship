@@ -265,6 +265,13 @@ impl Talk {
         Together { parts, commands: folder.map(crate::projects::actions::checks).unwrap_or_default(), ..Together::default() }
     }
 
+    /// A step with what is noted of it.
+    fn noted(&self, item: J) -> Step {
+        let id = item.str("id").unwrap_or_default();
+        let ended = self.ran.ended.get(id);
+        Step { part: self.ran.part.contains(id), tame: self.ran.tame.contains(id), ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(id).cloned(), until: ended.map(|ended| ended.until), item }
+    }
+
     /// The item of a turn that ended, with what ran in it.
     pub(super) fn recorded(&mut self, mut item: J, together: &Together) -> J {
         let Some(id) = item.str("id").map(str::to_owned) else { return item };
@@ -278,18 +285,16 @@ impl Talk {
                 asks.push(one);
                 continue;
             }
-            let ended = self.ran.ended.get(part);
-            let (cut, tame) = (self.ran.part.contains(part), self.ran.tame.contains(part));
-            steps.push(Step { part: cut, tame, ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(part).cloned(), until: ended.map(|ended| ended.until), item: one });
+            steps.push(self.noted(one));
         }
-        // Edits of the turns since, where a run went on into them and up to
-        // where it ended: each has to be read.
+        // The steps of the turns since, where a run went on into them and up
+        // to where it ended: each has to be read.
         let since = &self.entries[self.entries.partition_point(|entry| entry.at <= after)..];
         let next = since.iter().find(|entry| entry.kind == "turn").map_or(f64::INFINITY, |entry| entry.at);
         let until = steps.iter().filter(|step| step.item.str("verb") == Some("run")).map(|step| step.until.unwrap_or(f64::INFINITY)).fold(0.0, f64::max);
         let of_later = |entry: &&Entry| entry.turn.as_deref().and_then(|turn| self.ids.get(turn)).is_some_and(|turn| self.entries[*turn].at > after);
-        let edits = since.iter().take_while(|entry| until > next && entry.at < until).filter(|entry| entry.kind == "step").filter(of_later);
-        let later = edits.filter_map(|entry| Some((entry.at, ran::changes(&self.item(&entry.id)?)?))).collect();
+        let others = since.iter().take_while(|entry| until > next && entry.at < until).filter(|entry| entry.kind == "step").filter(of_later);
+        let later = others.filter_map(|entry| Some(self.noted(self.item(&entry.id)?))).collect();
         let clips = steps.iter().filter(|step| step.item.str("state") == Some("done")).flat_map(|step| ran::clips(&step.item, step.here.as_deref(), &folder)).collect();
         let stood = self.ran.stands.as_ref().filter(|_| self.ran.fresh <= self.ran.stood);
         let mut stands = self.ran.here.get(&id).or(stood).cloned().unwrap_or_else(|| if self.ran.there { "?".to_owned() } else { folder.clone() });

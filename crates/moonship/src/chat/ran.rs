@@ -95,9 +95,9 @@ pub struct Facts<'a> {
     /// Its steps in the order they began, and the cards answered in it.
     pub steps: Vec<Step>,
     pub asks: Vec<J>,
-    /// Edits of turns after it: when each began, in the order all items
-    /// have, and whether it was of the chat's folder.
-    pub later: Vec<(f64, bool)>,
+    /// Steps of the turns after it, where something of it went on into them
+    /// and up to where that ended.
+    pub later: Vec<Step>,
     pub folder: &'a str,
     /// Recordings there are, by the step that made each.
     pub clips: Vec<J>,
@@ -394,19 +394,19 @@ pub fn within(at: &str, to: &str) -> String {
 
 /// Where the sub-agent works whose step is `id`: where it was sent, else
 /// where whoever sent it does.
-fn sent(facts: &Facts, id: &str) -> String {
+fn sent(steps: &[Step], id: &str, folder: &str) -> String {
     let mut next = Some(id);
-    for _ in &facts.steps {
-        let Some(step) = facts.steps.iter().find(|step| step.item.str("id") == next) else { break };
+    for _ in steps {
+        let Some(step) = steps.iter().find(|step| step.item.str("id") == next) else { break };
         if let Some(here) = &step.here {
-            return within(facts.folder, here);
+            return within(folder, here);
         }
         next = step.item.str("in");
         if next.is_none() {
             break;
         }
     }
-    facts.folder.to_owned()
+    folder.to_owned()
 }
 
 /// Codex's way to wait, shown as a command.
@@ -501,13 +501,13 @@ struct Seen {
     unseen: bool,
 }
 
-/// What ran in a turn. `stands` is the folder its agent's shell stood in as
-/// it began, and then the one it stands in afterwards.
-fn look(facts: &Facts, stands: &mut String) -> Seen {
+/// What ran in these steps. `stands` is the folder their agent's shell stood
+/// in as they began, and then the one it stands in afterwards.
+fn look(facts: &Facts, steps: &[Step], stands: &mut String) -> Seen {
     let mut seen = Seen::default();
     let commands: Vec<(String, Kind)> = facts.own.iter().map(|(_, command, kind)| (command.clone(), *kind)).collect();
     let shell = shell(facts.agent);
-    for step in &facts.steps {
+    for step in steps {
         let item = &step.item;
         let (Some(id), Some(at)) = (item.str("id"), item.num("at")) else { continue };
         let state = item.str("state").unwrap_or_default();
@@ -516,7 +516,7 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
             Some("edit") => seen.edits.extend(changes(item).map(|inside| (at, inside))),
             Some("agent") => {
                 // Antigravity tells of its sub-agents' pictures alone.
-                let told = facts.agent != "antigravity" && facts.steps.iter().any(|step| step.item.str("in") == Some(id));
+                let told = facts.agent != "antigravity" && steps.iter().any(|step| step.item.str("in") == Some(id));
                 seen.unseen |= !told && state != "refused";
                 // One at work yet may run them.
                 seen.unsure |= state == "doing";
@@ -554,7 +554,7 @@ fn look(facts: &Facts, stands: &mut String) -> Seen {
                     None if stays => stands.clone(),
                     // Not the same as any other.
                     None if matches!(shell, Shell::Told | Shell::Unsaid) => format!("?{id}"),
-                    None => item.str("in").map_or_else(|| facts.folder.to_owned(), |agent| sent(facts, agent)),
+                    None => item.str("in").map_or_else(|| facts.folder.to_owned(), |agent| sent(steps, agent, facts.folder)),
                 };
                 let mut end = end(item, facts.end);
                 let mut line = what.to_owned();
@@ -713,8 +713,9 @@ impl Seen {
         Some(how)
     }
 
-    /// Which runs count, and which of them files changed after.
-    fn weigh(&mut self, facts: &Facts) {
+    /// Which runs count, and which of them files changed after; `later` is
+    /// what ran in the turns since.
+    fn weigh(&mut self, facts: &Facts, later: &Seen) {
         for n in 0..self.runs.len() {
             let run = &self.runs[n];
             if run.how == How::Refused {
@@ -730,24 +731,26 @@ impl Seen {
             // held to files elsewhere is asked for these as well.
             let look = facts.look.zip(run.ended).filter(|(_, ended)| facts.ended.is_none_or(|turn| *ended <= turn));
             let whole = !run.abroad && look.is_some_and(|(look, _)| look.whole);
-            // One that went on after it had edits of later turns beside it,
-            // up to where it ended.
+            // One that went on after it had edits and commands of later turns
+            // beside it, up to where it ended.
             let past = run.behind && run.ended.zip(facts.ended).is_none_or(|(run, turn)| run >= turn);
-            let later = facts.later.iter().filter(|(edit, _)| run.until.map_or(past, |until| *edit < until));
-            let edited = self.edits.iter().chain(later).any(|(edit, inside)| *edit > run.at.0 && (*inside || run.abroad));
+            let beside = |at: f64| run.until.map_or(past, |until| at < until);
+            let edits = later.edits.iter().filter(|(edit, _)| beside(*edit));
+            let edited = self.edits.iter().chain(edits).any(|(edit, inside)| *edit > run.at.0 && (*inside || run.abroad));
             let stale = run.how != How::Running && (edited || look.is_some_and(|(look, ended)| look.latest > ended));
             // Of what stands in its own line, which ended with it, and of
             // what ran beside it, the look tells whether something changed
             // since it began, and no more.
             let since = look.is_some_and(|(look, _)| run.from.is_none_or(|from| look.latest >= from));
             let then = (run.how == How::Passed && !stale).then(|| {
-                self.writes.iter().find(|write| {
+                let own = self.writes.iter().find(|write| {
                     // A file that is gone is not among those looked at.
                     let gone = write.name.starts_with("git ") || matches!(write.name.as_str(), "rm" | "mv" | "find" | "fd" | "patch");
                     let meanwhile = write.ended.zip(run.ended).is_some_and(|(write, run)| write < run);
                     let beside = since && (write.at.0 == run.at.0 || meanwhile);
                     write.at > run.at && (!write.away || run.abroad) && (beside || write.sure && (!whole || gone || meanwhile))
-                })
+                });
+                own.or_else(|| later.writes.iter().find(|write| write.sure && beside(write.at.0) && (!write.away || run.abroad)))
             });
             let then = then.flatten().map(|write| write.name.clone());
             let run = &mut self.runs[n];
@@ -888,8 +891,9 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
         step.item.set("state", "refused");
     }
     let facts = &facts;
-    let mut seen = look(facts, stands);
-    seen.weigh(facts);
+    let mut seen = look(facts, &facts.steps, stands);
+    let later = look(facts, &facts.later, &mut stands.clone());
+    seen.weigh(facts, &later);
     let (answers, allowed, refused) = answers(facts);
     let pictures: usize = facts.steps.iter().map(|step| step.item.arr("pictures").len()).sum();
     let changed = facts.files.map_or(seen.edits.iter().any(|(_, inside)| *inside), |files| files > 0);
