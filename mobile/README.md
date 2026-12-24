@@ -286,14 +286,14 @@ you leave the app; nothing stays pressed on the Mac.
 ## Wide screens and keyboards
 
 On an iPad or an open foldable, the list stays at the left, and tabs and
-Terminal sit in one card. The sign at the start of a workspace's top row is
-**Hide List**: the workspace has the whole width then, and the same sign,
-**Show List**, brings the list back. Where there is room for it, the sign
-beside **+** and **…** is **Show Side Panel**: a panel at the right with
-**Changes**, **Pull Request**, **About** and **Files**. Elsewhere they open in
-the Terminal's place. Both stay as you left them, also after you fold or turn
-the device or close the app. In book posture each half keeps to its side of
-the fold.
+Terminal sit in one card. **Hide Sidebar**, the last sign of the list's top
+row, puts the list away: the workspace has the whole width then, and its own
+top row begins with the same sign, **Show Sidebar**, which brings the list
+back. Where there is room for it, the sign beside **+** and **…** is **Show
+Side Panel**: a panel at the right with **Changes**, **Pull Request**,
+**About** and **Files**. Elsewhere they open in the Terminal's place. Both
+stay as you left them, also after you fold or turn the device or close the
+app. In book posture each half keeps to its side of the fold.
 
 With a keyboard: ⌘N new work, ⌘T new tab, ⌘W close tab, ⌘P search, ⌘J next
 waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌃⌥⌘↑ and ⌃⌥⌘↓ to move the

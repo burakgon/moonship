@@ -170,8 +170,7 @@ struct WindowRoot: View {
         let alone = horizontal == .compact && fleet.homeTab == place && column.wrappedValue == .detail
         let visibility = Binding(get: { fleet.visibility }, set: { hear(of: $0) })
         return PlaceSplit(visibility: visibility, column: column, hinge: listToHinge, away: fleet.workAlone) {
-            // The sign for it stands in the work's head, whether the list does or not.
-            list().toolbar(removing: .sidebarToggle)
+            list()
                 .onAppear {
                     listed = place
                     guard leaving, fleet.homeTab == place else { return }
@@ -184,7 +183,6 @@ struct WindowRoot: View {
             // push over it.
             if fleet.homeTab == place {
                 NavigationStack(path: pages) { detail.onAppear { leaving = false }.opensWorkPages() }
-                    .toolbar(removing: .sidebarToggle)
             }
         }
         // Said of the whole place too: beside a list a session's own word for
@@ -193,7 +191,7 @@ struct WindowRoot: View {
     }
 
     /// The system tells what it shows of the list. While the window is as wide
-    /// as it was, that is a person, who drew the list in or out with a finger.
+    /// as it was, that is a person, with the system's sign for it or a finger.
     /// As it folds or turns, it is nobody's wish: the list is as it was left.
     private func hear(of visibility: NavigationSplitViewVisibility) {
         fleet.visibility = visibility

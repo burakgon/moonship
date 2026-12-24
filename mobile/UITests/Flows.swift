@@ -8102,7 +8102,9 @@ final class Flows: XCTestCase {
     /// is told each new size once.
     func testTheListAndTheSidePanelGoWithOnePressAndStayAsTheyWereLeft() throws {
         try start()
-        let list = app.buttons["list-toggle"].firstMatch, side = app.buttons["panel-toggle"].firstMatch
+        // The system's own sign, in the list's head or, with that away, in the work's.
+        let signs = NSPredicate(format: "label IN %@", ["Hide Sidebar", "Show Sidebar"])
+        let list = app.buttons.matching(signs).firstMatch, side = app.buttons["panel-toggle"].firstMatch
         guard list.waitForExistence(timeout: 4) else {
             throw XCTSkip("Only a wide screen has the list beside the work.")
         }
@@ -8110,7 +8112,7 @@ final class Flows: XCTestCase {
         defer { device.orientation = .portrait }
         func isAway(_ away: Bool, _ when: String) {
             comes(when + "\n" + app.debugDescription) {
-                list.exists && list.label == (away ? "Show List" : "Hide List") && self.listStandsHere() != away
+                list.exists && list.label == (away ? "Show Sidebar" : "Hide Sidebar") && self.listStandsHere() != away
             }
         }
         // It says every size that it is given.

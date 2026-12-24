@@ -215,7 +215,6 @@ struct MainArea: View {
     /// the side holds the items, the switch and Next Waiting stand at its foot.
     @ToolbarContentBuilder private var bar: some ToolbarContent {
         if let terminal = host.selectedTerminal, !immersive {
-            if widthClass == .regular { ToolbarItem(placement: .topBarLeading) { ListToggle() } }
             if !firstRow {
                 // Beside back on an iPhone; level with the list's head beside it.
                 // As a Duo opens, the bar would lay the tabs out at the width

@@ -298,9 +298,10 @@ denetler: denetimi en son alan. Denetim, görüntü kesilince ve uygulamadan
 ## Geniş ekranlar ve klavye
 
 iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve
-Terminal tek bir kartta durur. Çalışma alanının üst satırı **Listeyi Gizle**
-işaretiyle başlar: dokununca çalışma alanı bütün genişliği alır. Aynı işaret,
-**Listeyi Göster**, listeyi geri getirir. Yer varsa **+** ve **…** yanında
+Terminal tek bir kartta durur. Listenin üst satırındaki son işaret,
+**Kenar Çubuğunu Gizle**, listeyi kaldırır: çalışma alanı bütün genişliği
+alır. Aynı işaret, **Kenar Çubuğunu Göster**, o zaman çalışma alanının üst
+satırının başındadır ve listeyi geri getirir. Yer varsa **+** ve **…** yanında
 **Yan Bölmeyi Göster** durur: sağda **Değişiklikler**, **Pull Request**,
 **Hakkında** ve **Dosyalar** bölmesini açar. Yer yoksa bunlar Terminal’in
 yerine açılır. Aygıtı katlasanız, çevirseniz ya da uygulamayı kapatsanız da

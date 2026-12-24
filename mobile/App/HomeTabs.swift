@@ -119,18 +119,6 @@ private struct RoomUnderPlaces: UIViewRepresentable {
     }
 }
 
-/// Puts the list away from beside the work, or brings it back: the first sign
-/// of the work's head, where the list is beside it or was.
-struct ListToggle: View {
-    @Environment(Fleet.self) private var fleet
-
-    var body: some View {
-        let away = fleet.visibility == .detailOnly
-        Button(away ? "Show List" : "Hide List", systemImage: "sidebar.leading") { fleet.putList(away: !away) }
-            .accessibilityIdentifier("list-toggle")
-    }
-}
-
 extension View {
     /// The session, or a page with its main action at its foot, stands alone
     /// on a narrow screen: the places go while it is in front (0.32). What
