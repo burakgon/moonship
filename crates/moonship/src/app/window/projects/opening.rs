@@ -846,7 +846,7 @@ impl Viewer {
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
         if let Some(text) = self.connection.identity_notice() {
-            rows.push_str(&format!("keeper unverified {text}\n"));
+            rows.push_str(&format!("keeper unverified {text}\nkeeper-card {}\n", self.identity_area(&text).0));
         }
         if !self.opening() {
             return;
@@ -862,18 +862,24 @@ impl Viewer {
         rows.push_str(&format!("opening {state} {} {says}\n", self.opening_area(&says).0));
     }
 
+    /// Its card, no wider than what it says, and its lines.
+    fn identity_area(&self, text: &str) -> (Rect, Vec<String>) {
+        let scale = self.glyphs.scale;
+        let px = |n: f64| (scale * n).round() as i32;
+        let wide = (Style::Tab.wide(text) * scale).ceil() as i32 + px(24.);
+        let width = wide.min(self.main_workspace().width - px(24.)).min(px(610.)).max(0);
+        let lines = crate::app::tasks_page::lines_of(text, Style::Tab, width - px(24.), 8, scale);
+        (self.at_foot(width, px(16.) + px(18.) * lines.len() as i32), lines)
+    }
+
     pub(in super::super) fn draw_identity_notice(&self, marks: &mut Vec<Mark<'_>>, text: &str) {
         let scale = self.glyphs.scale;
         let px = |n: f64| (scale * n).round() as i32;
-        let main = self.main_workspace();
-        let width = (main.width - px(24.)).min(px(610.)).max(0);
-        let lines = crate::app::tasks_page::lines_of(text, Style::Tab, width - px(24.), 8, scale);
-        let height = px(16.) + px(18.) * lines.len() as i32;
-        let area = self.at_foot(width, height);
+        let (area, lines) = self.identity_area(text);
         card::small(area, 10., scale, &self.theme, marks);
         let mut p = Paint { marks, scale };
         for (i, line) in lines.iter().enumerate() {
-            let at = Rect { x: area.x + px(12.), y: area.y + px(8.) + i as i32 * px(18.), width: width - px(24.), height: px(18.) };
+            let at = Rect { x: area.x + px(12.), y: area.y + px(8.) + i as i32 * px(18.), width: area.width - px(24.), height: px(18.) };
             p.text(at, line, Style::Tab, Align::Start, self.theme.chrome.label);
         }
     }

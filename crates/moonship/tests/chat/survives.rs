@@ -614,6 +614,11 @@ fn after_a_restart_with_a_full_disk_that_has_the_files_of_the_login_too_the_wind
         assert!(!scene.contains("keep running"), "{scene}");
         // Nothing can be started, and what was open is not gone.
         assert!(!scene.contains("\nbutton start-folder "), "{scene}");
+        // Its card has one line, 34 points high, and is no wider than that
+        // line: the most there is are 610 points.
+        let card = scene.lines().find_map(|line| line.strip_prefix("keeper-card ")).unwrap();
+        let [_, _, wide, high] = card.split(' ').map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>().try_into().unwrap();
+        assert!(wide * 34 < 600 * high, "{card}");
         disk.make_room();
         shows(&mut app, "the tabs", |scene| has_two_tabs(scene) && !scene.contains("\nkeeper unverified "));
     });
