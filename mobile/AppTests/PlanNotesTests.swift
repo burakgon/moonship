@@ -241,10 +241,10 @@ import UIKit
         // The field stands higher by what is given up under it, whether there
         // is a keyboard or not.
         sheet.additionalSafeAreaInsets.bottom =
-            field.minY - first.minY - 60 + window.bounds.height - field.maxY - window.safeAreaInsets.bottom
+            field.minY - first.minY - 90 + window.bounds.height - field.maxY - window.safeAreaInsets.bottom
         try await talk.until {
             guard let line = talk.frame("plan-line-7"), let field = talk.frame("plan-note-field") else { return false }
-            return field.minY < first.minY + 70 && line.minY > first.minY - 10 && line.maxY < field.minY + 1
+            return field.minY < first.minY + 100 && line.minY > first.minY - 10 && line.maxY < field.minY + 1
         }
     }
 
