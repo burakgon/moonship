@@ -322,8 +322,8 @@ impl Popover {
         if !place.online {
             let read = profiles.iter().filter_map(|profile| place.connection.read_at(&profile.id)).max();
             return match read {
-                Some(read) => format!("offline · {}", super::checked_words(read, limits::now()).to_lowercase().replace("checked ", "read ")),
-                None => "offline".into(),
+                Some(read) => format!("Not connected · {}", super::checked_words(read, limits::now()).to_lowercase().replace("checked ", "read ")),
+                None => "Not connected".into(),
             };
         }
         match count {
@@ -402,7 +402,9 @@ impl Popover {
         }
         let older = older.then_some(Rect { x: card.x, y, width: card.width, height: px(OUT) });
         let menu = self.menu.then(|| {
-            let menu_w = px(260.);
+            // As wide as its longest row: a computer's name beside "Not
+            // connected · read 59 min ago".
+            let menu_w = px(340.).min(card.width - px(16.));
             let x = picker.x.min(card.x + card.width - px(8.) - menu_w);
             // Under the picker, or as far over it as the window asks.
             let high = px(PLACE) * self.places.len() as i32 + px(10.);
@@ -840,6 +842,22 @@ mod tests {
             // It stands under its button wherever it has the room.
             assert_eq!(menu.y > layout.picker.y + layout.picker.height, count < 9, "{count} {menu:?}");
         }
+    }
+
+    #[test]
+    fn a_computer_that_is_not_connected_keeps_its_name_beside_that_and_its_reading_in_the_menu() {
+        let connection = Connection::default();
+        connection.keep_read("claude", limits::now() - 59 * 60);
+        let profiles = vec![profile("claude", Agent::Claude, "~/claude")];
+        let place = Place { computer: "studio-attic".into(), title: "studio-attic".into(), connection, profiles: Some(profiles), online: false };
+        let mut popover = Popover::new(vec![place], 0, None, false, Rect { x: 600, y: 590, width: 80, height: 26 }, 590);
+        popover.menu = true;
+        let words = popover.place_words(&popover.places[0]);
+        assert_eq!(words, "Not connected · read 59 min ago");
+        // The dot before the name, the room before the words, and the tick.
+        let row = popover.lay_out((1360, 620), 1.).menu.unwrap().1[0];
+        let room = f64::from(row.width) - 24. - 10. - 22. - Style::Message.wide(&words);
+        assert!(room >= Style::Entry.wide("studio-attic"), "{room}");
     }
 
     #[test]

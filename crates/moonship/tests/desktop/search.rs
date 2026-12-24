@@ -182,7 +182,7 @@ fn search_leads_to_equal_names_and_numbers_on_two_computers_and_not_to_a_lost_on
     app.search("orbit studio");
     assert_eq!(places(&mut app), ["*Orbit | studio"]);
     pair.run(&["bridge", "disconnect", "studio"]);
-    until(|| app.picks().is_empty() && app.scene().contains(" Nothing found while studio is offline\n"));
+    until(|| app.picks().is_empty() && app.scene().contains(" Nothing found while studio is not connected\n"));
     send_key(&mut app, 0x24, 0);
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(app.scene().contains("active-computer local ") && app.scene().contains("\nsearch everything "), "{}", app.scene());

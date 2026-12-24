@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 const MAX_SOCKETS: usize = 24;
 const MAX_FORWARDS: usize = 16;
-const OFFLINE: &str = "Computer disconnected";
+const OFFLINE: &str = "This computer is not connected";
 const FAILED: &str = "Could not reserve a local port";
 
 #[derive(Clone)]
@@ -211,7 +211,7 @@ fn unavailable(client: &mut TcpStream, reason: &'static str) {
         return;
     }
     let body = if reason == OFFLINE {
-        "Computer disconnected. Reconnect in Moonship and reload."
+        "This computer is not connected. Connect it in Moonship and reload."
     } else {
         "Preview unavailable. Refresh Development Servers in Moonship and select the server again."
     };

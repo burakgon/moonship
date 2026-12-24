@@ -993,7 +993,7 @@ fn an_offline_computer_keeps_its_last_answer_and_takes_no_step() {
     app.ask("resize 1280 800");
     see(&mut app, " Commit off\n");
     pair.run(&["bridge", "disconnect", "studio"]);
-    see(&mut app, " studio is offline\n");
+    see(&mut app, " studio is not connected\n");
     let scene = app.scene();
     assert!(scene.contains(" M README.md +1 −1\n") && scene.contains("\nship off ") && !scene.contains("\nship next "), "{scene}");
     std::fs::write(folder.join("notes.txt"), "new\n").unwrap();

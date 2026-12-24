@@ -1239,7 +1239,7 @@ impl Finder {
     /// What a list with no rows says: that it is looked for still, why it
     /// could not be, or that there is none.
     fn note(&self) -> Cow<'_, str> {
-        const AWAY: &str = "This computer is offline";
+        const AWAY: &str = "This computer is not connected";
         let nothing = self.typed().is_empty();
         Cow::Borrowed(match self.scope {
             Scope::Commands => "Nothing found",
@@ -1269,7 +1269,7 @@ impl Finder {
                     // A port typed asks for servers alone.
                     self.servers.as_ref().map_or(if self.away { AWAY } else { "Nothing found" }, Servers::empty)
                 } else if self.away {
-                    "Nothing found while this computer is offline"
+                    "Nothing found while this computer is not connected"
                 } else {
                     return self.none_found();
                 }
@@ -1277,7 +1277,7 @@ impl Finder {
         })
     }
 
-    /// The computers that are offline, where every one is looked through for
+    /// The computers that are not connected, where every one is looked through for
     /// what is typed and not the one in front alone.
     fn left_out(&self) -> &[String] {
         let everywhere = match self.scope {
@@ -1294,8 +1294,8 @@ impl Finder {
         match self.left_out() {
             _ if self.ended() => PART.into(),
             [] => "Nothing found".into(),
-            [name] => format!("Nothing found while {name} is offline").into(),
-            names => format!("Nothing found while {} computers are offline", names.len()).into(),
+            [name] => format!("Nothing found while {name} is not connected").into(),
+            names => format!("Nothing found while {} computers are not connected", names.len()).into(),
         }
     }
 
@@ -1305,15 +1305,15 @@ impl Finder {
         self.said.iter().any(|said| said.short().is_some())
     }
 
-    /// The computers that are offline, in a few words, and what that means
+    /// The computers that are not connected, in a few words, and what that means
     /// for what is typed.
     fn offline_says(&self) -> Option<[String; 2]> {
-        let (whole, on) = match self.left_out() {
+        let whole = match self.left_out() {
             [] => return None,
-            [name] => (format!("{name} is offline"), "on it"),
-            names => (format!("{} computers are offline", names.len()), "on them"),
+            [name] => format!("{name} is not connected"),
+            names => format!("{} computers are not connected", names.len()),
         };
-        Some([format!("{whole}: nothing {on} was searched"), whole])
+        Some([format!("{whole}: not searched"), whole])
     }
 
     /// What each computer looked through for the words typed: of those that
@@ -1434,7 +1434,7 @@ impl Finder {
         }
         let typed = !self.typed().is_empty();
         if self.away && self.scope == Scope::Everything && typed && !self.rows.is_empty() {
-            return Some(["This computer is offline: its files and conversations were not searched".into(), "This computer is offline".into(), "Offline".into()]);
+            return Some(["This computer is not connected: its files and conversations were not searched".into(), "This computer is not connected".into(), "Not connected".into()]);
         }
         if let Some(said) = self.said.iter().find(|said| said.error.is_some())
             && !(self.rows.is_empty() && (self.scope == Scope::Conversations || !self.waits()))
@@ -1462,7 +1462,7 @@ impl Finder {
         if self.slow {
             return Some([LOOKING; 3].map(str::to_owned));
         }
-        // What a computer that is offline has is missing from the rows.
+        // What a computer that is not connected has is missing from the rows.
         match self.offline_says() {
             None => untold(looked::left_out(&self.answers())),
             Some([says, whole]) => Some([says, whole, PART.into()]),
@@ -2313,7 +2313,7 @@ mod tests {
             let part = ["Searched 1 of 4 conversations on this computer.", "What was said to Gemini CLI in a Terminal is not searched."];
             assert_eq!((ended.note().as_ref(), ended.below()), ("Not all searched", part.map(str::to_owned).to_vec()));
             ended.set_others(vec!["studio".into()], false);
-            assert_eq!((ended.note().as_ref(), &ended.below()[2..]), ("Not all searched", &["studio is offline: nothing on it was searched.".to_owned()][..]));
+            assert_eq!((ended.note().as_ref(), &ended.below()[2..]), ("Not all searched", &["studio is not connected: not searched.".to_owned()][..]));
         }
         // Nothing yet of a list that lacks one agent's.
         let mut empty = finder_of_none(Some(looked_through(&[], true)));
@@ -2348,10 +2348,10 @@ mod tests {
             // One that ended before the last of its conversations.
             finder.said[0].found.as_mut().unwrap().read = 1;
             assert_eq!(told(&finder), part(&format!("Searched 1 of 4 conversations on this computer. {UPDATE}")));
-            // A computer that is offline is said first.
+            // A computer that is not connected is said first.
             if scope == Scope::Everything {
                 finder.set_others(vec!["studio".into()], false);
-                assert_eq!(told(&finder), part("studio is offline: nothing on it was searched"));
+                assert_eq!(told(&finder), part("studio is not connected: not searched"));
             }
         }
         // The list before anything is typed lacks them too.
@@ -2490,12 +2490,12 @@ mod tests {
         assert_eq!(finder.note(), "Nothing found");
         finder.show(Scope::Everything);
         assert_eq!(finder.note(), "Nothing found");
-        // What another computer has cannot be found while it is offline;
+        // What another computer has cannot be found while it is not connected;
         // the commands of this one can.
         assert!(finder.set_others(vec!["studio".into()], false) && !finder.set_others(vec!["studio".into()], false));
-        assert_eq!(finder.note(), "Nothing found while studio is offline");
+        assert_eq!(finder.note(), "Nothing found while studio is not connected");
         assert!(finder.set_others(vec!["studio".into(), "attic".into()], false));
-        assert_eq!(finder.note(), "Nothing found while 2 computers are offline");
+        assert_eq!(finder.note(), "Nothing found while 2 computers are not connected");
         finder.show(Scope::Commands);
         assert_eq!(finder.note(), "Nothing found");
         finder.show(Scope::Everything);
@@ -2529,16 +2529,16 @@ mod tests {
         finder.conversations = None;
         assert_eq!(finder.note(), "Looking…");
         assert!(finder.set_away(true) && !finder.set_away(true));
-        assert_eq!(finder.note(), "This computer is offline");
+        assert_eq!(finder.note(), "This computer is not connected");
         finder.show(Scope::Servers);
-        assert_eq!(finder.note(), "This computer is offline");
+        assert_eq!(finder.note(), "This computer is not connected");
         finder.show(Scope::Everything);
-        assert_eq!(finder.note(), "Nothing found while this computer is offline");
+        assert_eq!(finder.note(), "Nothing found while this computer is not connected");
         finder.list.text = super::super::text_field::TextField::new(":3000".into(), false);
         finder.find();
-        assert_eq!(finder.note(), "This computer is offline");
+        assert_eq!(finder.note(), "This computer is not connected");
         // Back again: what it could not tell is asked for again.
-        finder.servers = Some(Servers::new(Connection::default(), Some("Computer disconnected"), || {}));
+        finder.servers = Some(Servers::new(Connection::default(), Some("This computer is not connected"), || {}));
         finder.files_asked = true;
         assert!(!finder.wants_servers() && !finder.wants_files());
         assert!(finder.set_away(false));
@@ -2600,12 +2600,12 @@ mod tests {
         finder.show(Scope::Everything);
         finder.names = Some(names(None));
         finder.set_others(vec!["studio".into()], false);
-        assert_eq!(told(&finder, 2560), Some(("studio is offline: nothing on it was searched".into(), "studio is offline: nothing on it was searched".into())));
+        assert_eq!(told(&finder, 2560), Some(("studio is not connected: not searched".into(), "studio is not connected: not searched".into())));
         // In a narrower window fewer words, or none where the tabs need the
         // room; whichever are said, the tip has all of it.
         let words: Vec<_> = (640..=2560).step_by(20).filter_map(|width| told(&finder, width)).collect();
-        assert!(words.iter().all(|(_, all)| all == "studio is offline: nothing on it was searched"));
-        assert!(words.iter().any(|(shown, _)| shown == "studio is offline"));
+        assert!(words.iter().all(|(_, all)| all == "studio is not connected: not searched"));
+        assert!(words.iter().any(|(shown, _)| shown == "studio is not connected"));
         finder.slow = true;
         assert_eq!(told(&finder, 2560).unwrap().0, "Looking…");
         finder.slow = false;
@@ -2614,13 +2614,13 @@ mod tests {
             assert_eq!(told(&finder, 2560).is_some(), said, "{typed}");
         }
         finder.set_others(vec!["studio".into(), "attic".into()], false);
-        assert!(told(&finder, 2560).unwrap().1.starts_with("2 computers are offline: "));
+        assert!(told(&finder, 2560).unwrap().1.starts_with("2 computers are not connected: "));
         finder.show(Scope::Commands);
         assert_eq!(told(&finder, 2560), None);
         // The computer in front away.
         finder.show(Scope::Everything);
         finder.set_away(true);
-        assert_eq!(told(&finder, 2560).unwrap().0, "This computer is offline");
+        assert_eq!(told(&finder, 2560).unwrap().0, "This computer is not connected");
     }
 
     #[test]

@@ -1949,7 +1949,7 @@ mod tests {
         let add = again.press(Spot::Main);
         asked(&mut again, add);
         assert!(matches!(again.press(Spot::Main), Outcome::Stay));
-        again.refused("This computer is offline.".into(), None);
+        again.refused("This computer is not connected.".into(), None);
         assert_eq!((again.chosen.clone(), again.words()), (Some(Chosen::New), words.clone()));
         let add = again.press(Spot::Main);
         asked(&mut again, add);

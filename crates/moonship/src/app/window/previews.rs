@@ -78,7 +78,7 @@ fn development_link(uri: &str) -> Option<(bool, u16, String)> {
 impl Viewer {
     /// Reads what listens on the computer in front.
     pub(super) fn read_servers(&self, view: View) -> Servers {
-        let unavailable = self.connection.stale().then_some("This computer is offline");
+        let unavailable = self.connection.stale().then_some("This computer is not connected");
         let waker = view.waker();
         let tens = self.bar.as_ref().map(|bar| bar.projects.tens()).unwrap_or_default();
         Servers::new(self.connection.clone(), unavailable, move || waker.wake()).among(tens)
@@ -216,7 +216,7 @@ impl Viewer {
             return Ok(());
         }
         if preview.route.stale() {
-            return Err("This computer is offline.");
+            return Err("This computer is not connected.");
         }
         let mut url = if preview.route.remote() {
             if preview.port.as_ref().is_some_and(|port| self.forwards.find(&preview.route, &preview.server).is_none_or(|live| live.local != port.local)) {

@@ -36,7 +36,7 @@ impl Servers {
                 let report = if computer.remote() {
                     computer
                         .stream(false)
-                        .map_err(|_| "Computer disconnected")
+                        .map_err(|_| "This computer is not connected")
                         .and_then(preview::list)
                 } else {
                     inventory()

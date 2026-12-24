@@ -721,7 +721,7 @@ impl Work {
     /// What is said while its computer cannot be reached.
     fn away(&self) -> Option<String> {
         let name = if self.connection.remote() { self.connection.name() } else { "This computer" };
-        self.offline().then(|| format!("{name} is offline"))
+        self.offline().then(|| format!("{name} is not connected"))
     }
 
     fn read(&mut self, view: View, look: Look, front: &Front, now: Instant) {
