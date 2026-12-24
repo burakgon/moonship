@@ -20,6 +20,9 @@ const MOST: f64 = 6.;
 const AFTER_TICK: f64 = 8.;
 const AFTER_NAME: f64 = 10.;
 const NAME: f64 = 110.;
+/// The bar at the card's edge that says how far they are scrolled: how far
+/// it is from them, how wide, and the least it is high.
+const BAR: [f64; 3] = [10., 3., 24.];
 
 /// A row, in pixels.
 pub(super) struct Row {
@@ -35,9 +38,11 @@ pub(super) struct Row {
 
 /// All of them, in pixels.
 pub(super) struct Rows {
-    /// As much of them as is in sight, and how much further they go.
+    /// As much of them as is in sight, how much further they go, and the bar
+    /// that says so where they do.
     pub shown: Rect,
     pub most: i32,
+    pub bar: Option<Rect>,
     pub each: Vec<Row>,
     /// "Add Repository…" under them.
     pub add: Rect,
@@ -82,7 +87,13 @@ impl Rows {
         let whole = (y - px(GAP)).max(0);
         let high = whole.min(px(MOST * (ROW + GAP) - GAP));
         let most = whole - high;
-        let shift = at.y - px(scrolled).clamp(0, most);
+        let by = px(scrolled).clamp(0, most);
+        let shift = at.y - by;
+        let bar = (most > 0).then(|| {
+            let [from, width, least] = BAR.map(px);
+            let height = (high * high / whole).max(least);
+            Rect { x: at.x + at.width + from, y: at.y + (high - height) * by / most, width, height }
+        });
         let down = |r: &mut Rect| r.y += shift;
         for row in &mut each {
             [&mut row.square, &mut row.tick, &mut row.name].into_iter().chain(&mut row.from).for_each(down);
@@ -97,7 +108,7 @@ impl Rows {
         let add = line(ROW);
         let add = Rect { width: (wide(ADD) + px(2.)).min(at.width), ..add };
         let beside = several.beside().iter().flat_map(|says| wrapped(Style::Quiet, says, at.width, scale)).map(|says| (line(LINE), says)).collect();
-        (Self { shown: Rect { height: high, ..at }, most, each, add, beside }, foot - at.y)
+        (Self { shown: Rect { height: high, ..at }, most, bar, each, add, beside }, foot - at.y)
     }
 
     /// The part at a pixel.
@@ -155,6 +166,9 @@ impl NewWorkspace {
             }
         }
         p.marks.push(Mark::Clip(Some(area)));
+        if let Some(bar) = rows.bar {
+            p.fill(bar, 1.5, tint(c.secondary, 0x6e));
+        }
         if keys && self.focus == Part::AddRepository {
             the::ring(p, rows.add, size::CONTROL, theme);
         }
@@ -244,12 +258,18 @@ mod tests {
         let middle = |r: Rect| (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2));
         let (x, y) = middle(top.each[last].square);
         assert_ne!(top.at(x, y), Some(Part::Tick(last)));
+        // At the edge of the card a bar says that there are more, and how far
+        // they are scrolled.
+        let bar = top.bar.unwrap();
+        assert!(bar.x > at.x + at.width && bar.y == top.shown.y && bar.height < top.shown.height);
         let (down, _) = Rows::lay(&each, at, f64::from(top.off(last)), 1.);
+        let end = down.bar.unwrap();
+        assert_eq!((end.height, end.y + end.height), (bar.height, down.shown.y + down.shown.height));
         let (x, y) = middle(down.each[last].square);
         assert_eq!((down.off(last), down.at(x, y)), (0, Some(Part::Tick(last))));
         assert!(down.off(0) < 0);
         // Few of them have no more room than they take.
         let (few, _) = Rows::lay(&with_more(&[]), at, 50., 1.);
-        assert_eq!((few.most, few.each[0].tick.y), (0, at.y));
+        assert_eq!((few.most, few.bar.is_none(), few.each[0].tick.y), (0, true, at.y));
     }
 }
