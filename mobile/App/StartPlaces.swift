@@ -49,8 +49,8 @@ struct StartHalf: Equatable, Identifiable {
 enum PlaceWords {
     /// A branch's name in a sentence: of a long one its two ends, by which
     /// it is known among those of its kind.
-    private static func short(_ name: String, to length: Int = 28) -> String {
-        name.count > length ? name.prefix(length / 2) + "…" + name.suffix(length / 2 - 1) : name
+    private static func short(_ name: String) -> String {
+        name.count > 28 ? name.prefix(14) + "…" + name.suffix(13) : name
     }
 
     /// "main", with the ending that says from where, in the language that has one.
@@ -90,11 +90,13 @@ enum PlaceWords {
         } ?? String(localized: "Named after your task", bundle: bundle)
     }
 
-    /// What the branch starts from, beside its name.
-    static func beside(_ base: String, bundle: Bundle = .main) -> String {
-        String(
-            localized: "branch.from %@", defaultValue: "from \(BranchWords.from(short(base, to: 16), bundle: bundle))",
-            bundle: bundle)
+    /// What the branch starts from, beside its name; and the ending behind
+    /// that which says from where, in the language that has one.
+    static func beside(_ base: String, bundle: Bundle = .main) -> (words: String, ending: String) {
+        (
+            String(localized: "branch.from %@", defaultValue: "from \(base)", bundle: bundle),
+            String(BranchWords.from(base, bundle: bundle).dropFirst(base.count))
+        )
     }
 
     /// The folder of a work that is there already.
@@ -396,10 +398,10 @@ private struct BranchLine: View {
     }
 }
 
-/// A new branch's name and what it starts from, on one line. Where both do
-/// not fit that gives way, cut in its middle, down to about the length of
-/// "from main"; only then the name does, at its end: its words are in the
-/// field.
+/// A new branch's name and what it starts from, on one line, each cut at its
+/// end. Where both do not fit it is what it starts from that gives way, down
+/// to about the length of "from main"; only then the name does: its words are
+/// in the field.
 struct NameAndBase: View {
     let name: String
     let base: String?
@@ -411,7 +413,14 @@ struct NameAndBase: View {
             Text(verbatim: name).foregroundStyle(.primary)
             if base != nil || more {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    if let base { Text(verbatim: PlaceWords.beside(base)).truncationMode(.middle) }
+                    if let base {
+                        let from = PlaceWords.beside(base)
+                        HStack(alignment: .firstTextBaseline, spacing: 0) {
+                            Text(verbatim: from.words).accessibilityLabel(Text(verbatim: from.words + from.ending))
+                            // Stands where the name is cut too: it says what that is.
+                            Text(verbatim: from.ending).fixedSize().accessibilityHidden(true)
+                        }
+                    }
                     if more { Self.arrow.fixedSize().accessibilityHidden(true) }
                 }
                 .foregroundStyle(Ink.secondary)

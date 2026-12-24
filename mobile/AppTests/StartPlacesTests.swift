@@ -144,7 +144,10 @@ extension NewWorkRules {
         #expect(PlaceWords.branch(from: nil, bundle: turkish) == "Kendi klasöründe")
         #expect(PlaceWords.unnamed(from: "main", bundle: words) == "Named after your task, from main")
         #expect(PlaceWords.unnamed(from: "main", bundle: turkish) == "Adını işinizden alır, main’den başlar")
-        #expect(PlaceWords.beside("main", bundle: turkish) == "main’den")
+        #expect(PlaceWords.beside(long, bundle: words).words == "from " + long)
+        #expect(PlaceWords.beside(long, bundle: words).ending.isEmpty)
+        #expect(PlaceWords.beside(long, bundle: turkish).words == long)
+        #expect(PlaceWords.beside(long, bundle: turkish).ending == "’den")
         #expect(PlaceWords.work(on: "ms/skip-idle-frames", bundle: words) == "On ms/skip-idle-frames, in the folder it already has")
         #expect(PlaceWords.work(on: "ms/skip-idle-frames", bundle: turkish) == "ms/skip-idle-frames’te, zaten olan klasöründe")
         #expect(PlaceWords.work(on: "", bundle: turkish) == "Zaten olan klasöründe")
@@ -399,7 +402,8 @@ extension NewWorkRules {
     }
 
     /// Beside a starting branch with a long name the new one keeps its own, and
-    /// a short one stands whole beside a long name.
+    /// a short one stands whole beside a long name. A long one is cut at its
+    /// end, before the ending that says from where.
     @Test func aNewBranchKeepsItsNameBesideALongBase() throws {
         /// How much ink each column of it has.
         func ink(_ view: some View, width: CGFloat? = nil) throws -> [Int] {
@@ -426,9 +430,15 @@ extension NewWorkRules {
         }
         let name = try ink(Text(verbatim: "fix-draw"))
         #expect(isWhole(name, in: try line("fix-draw", from: "release/the-new-window").prefix(name.count)))
-        let base = try ink(Text(verbatim: PlaceWords.beside("main")).foregroundStyle(Ink.secondary))
+        let main = PlaceWords.beside("main")
+        let base = try ink(Text(verbatim: main.words + main.ending).foregroundStyle(Ink.secondary))
         let long = try line("draw-only-what-changed-in-the-list", from: "main")
-        #expect(isWhole(base, in: long.suffix(base.count + 2)))
+        #expect(isWhole(base, in: long.suffix(base.count + 4)))
+
+        // Two that differ only where they are cut look the same.
+        let cut = try line("fix-draw", from: "release/the-new-window")
+        #expect(try line("fix-draw", from: "release/the-new-garden-wall") == cut)
+        if BranchWords.turkish(.main) { #expect(try line("fix-draw", from: "release/the-new-tree") != cut) }
     }
 
     /// The page in a window of its own, until the returned is called.
