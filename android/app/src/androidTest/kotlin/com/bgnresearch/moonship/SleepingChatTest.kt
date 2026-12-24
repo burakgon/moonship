@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -193,9 +194,11 @@ internal class SleepingChatTest {
         ui.waitUntil(5_000) { chat.heard("go").isNotEmpty() }
 
         val stop = JSONObject().put("case", "goes-on").put("until", reset).put("limit", "5-hour limit")
-        main { chat.tells(more = options(ASLEEP).put("planStop", stop).put("goOn", JSONObject().put("at", reset))) }
+        main { chat.tells(note("asleep", ASLEEP, "plain", "wake" to "Wake"), more = options(ASLEEP).put("planStop", stop).put("goOn", JSONObject().put("at", reset))) }
         seen(GoingWay.Off.tag)
         picture("asleep-goes-on")
+        // A press on what came up only now is taken for one on what stood there before.
+        SystemClock.sleep(700)
         ui.onNodeWithTag(GoingWay.Off.tag).performClick()
         ui.waitUntil(5_000) { chat.heard("go-on").isNotEmpty() }
         assertEquals("off", chat.heard("go-on").single().getString("at"))
