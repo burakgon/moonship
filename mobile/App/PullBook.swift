@@ -241,7 +241,9 @@ final class PullBook {
 
     var item: ProjectWorkspace? { host?.projects.rows.first { $0.workspace?.id.key == key }?.workspace }
     var ready: Bool { host?.canInteract == true }
-    var watches: Bool { watching ?? page?.watch ?? false }
+    /// Whether the agent hears of its news by itself; nil where there is
+    /// nothing to choose: nobody watches the pull request of another branch.
+    var watches: Bool? { page?.watch.map { watching ?? $0 } }
     /// Something can be pressed: nothing else is being done.
     var free: Bool { ready && acting == nil }
 

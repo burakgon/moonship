@@ -327,7 +327,7 @@ private func line(_ json: String) -> [String: ChatValue] {
             """#))
         let page = try #require(PullPage(answer: answer))
         #expect(page.number == 12 && page.head == "abc" && page.methods == ["squash"] && page.write)
-        #expect(page.removed == 0 && page.files == 0 && page.host == "GitHub" && page.watch)
+        #expect(page.removed == 0 && page.files == 0 && page.host == "GitHub" && page.watch == true)
         #expect(page.checks.map(\.name) == ["build", "lint"] && page.failing.map(\.job) == ["9"])
         #expect(page.checks[1].seconds == 0)
         #expect(page.threads.map(\.id) == ["T1", "T2"] && page.openThreads.map(\.id) == ["T1"])
@@ -376,9 +376,10 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(page.comments.map(\.outside) == [false, true, false] && page.comments[0].url == "https://example.com/c1")
         // An act's answer has the request alone.
         let answer = try #require(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":12,"head":"abd","state":"merged"}}"#))))
-        #expect(!answer.live && !answer.watch && answer.outside == 0)
+        #expect(!answer.live && answer.watch == nil && answer.outside == 0)
         let next = answer.keeping(page)
-        #expect(next.head == "abd" && next.state == "merged" && next.watch && next.outside == 2 && next.untold == "One check failed.")
+        #expect(next.head == "abd" && next.state == "merged" && next.watch == true)
+        #expect(next.outside == 2 && next.untold == "One check failed.")
     }
 
     @Test func aProjectsColourAndMarkAreReadOrLeftOut() throws {

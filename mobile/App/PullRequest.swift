@@ -414,9 +414,9 @@ struct PullRequestPage: View {
     /// Its other steps, in groups: who hears of it, what a person says of
     /// it, what is done with it, and closing it.
     @ViewBuilder private func menu(_ page: PullPage, _ book: PullBook) -> some View {
-        if page.live {
+        if page.live, let watches = book.watches {
             Section {
-                Toggle("Tell the Agent", systemImage: "bell", isOn: Binding(get: { book.watches }, set: book.watch))
+                Toggle("Tell the Agent", systemImage: "bell", isOn: Binding(get: { watches }, set: book.watch))
                     .disabled(!book.ready || book.watching != nil)
                     .accessibilityIdentifier("pull-watch")
             }

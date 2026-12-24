@@ -155,7 +155,9 @@ public struct PullPage: Equatable, Sendable {
     /// Comments by people outside the repository that were not handed to
     /// the agent yet: a person reads them first.
     public private(set) var outside: Int
-    public private(set) var watch: Bool
+    /// Whether the agent hears of its news by itself; nil where the computer
+    /// watches it for nobody, as one that is not the branch's own.
+    public private(set) var watch: Bool?
     public let reviewers: [Reviewer]
     /// Its place in the merge queue; 0 where it is in none.
     public let queue: Int
@@ -216,7 +218,7 @@ public struct PullPage: Equatable, Sendable {
         self.comments = comments(page["comments"]?.array)
         viewer = text("viewer", 100)
         untold = String((answer["untold"]?.string ?? page["untold"]?.string ?? "").prefix(4000))
-        watch = answer["watch"]?.bool ?? false
+        watch = answer["watch"]?.bool
         outside = max(0, min(answer["outside"]?.int ?? 0, 10000))
         reviewers = (page["reviewers"]?.array ?? []).prefix(100).compactMap { reviewer in
             guard let name = reviewer["name"]?.string, !name.isEmpty else { return nil }

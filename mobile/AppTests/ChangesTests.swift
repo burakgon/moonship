@@ -1122,6 +1122,34 @@ struct DiffLandingTests {
         #expect(book.news == nil)
     }
 
+    /// The computer watches the pull request of the workspace's branch alone.
+    /// Of any other it says nothing of the agent, and a press on Tell the
+    /// Agent there would be about the workspace's own.
+    @Test func whetherTheAgentHearsOfItIsAskedOfTheBranchsOwnAlone() async throws {
+        var says = #","watch":false"#
+        let there = try await ScriptedComputer([
+            "pull-page": { _ in pull(#""head":"abc""#, says) }, "pull-more": { _ in #"{"version":1}"# },
+            "pull-watch": { words in
+                says = #","watch":\#(words.last == "on")"#
+                return #"{"version":1}"#
+            },
+        ])
+        defer { there.stop() }
+        let book = there.host.projects.pull(of: there.terminal, on: there.host)
+        #expect(book.watches == nil)
+        book.refresh()
+        await book.settled()
+        #expect(book.watches == false)
+        book.watch(true)
+        #expect(book.watches == true)
+        try await there.until { book.watching == nil }
+        #expect(book.watches == true && there.asked("pull-watch").count == 1)
+        says = ""
+        book.refresh()
+        await book.settled()
+        #expect(book.page != nil && book.watches == nil)
+    }
+
     @Test func whatIsWrittenStaysWithItsRequest() async throws {
         var number = 7
         let there = try await ScriptedComputer([
