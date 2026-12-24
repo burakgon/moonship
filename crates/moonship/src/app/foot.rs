@@ -45,11 +45,11 @@ const DOT: f64 = 14.;
 const CLOCK: f64 = 11.;
 
 /// How long what the window asked will do when it becomes the key window
-/// again, and how often it asks while it stays the key window.
+/// again, and how often it asks while it keeps up (`Viewer::keeps_up`).
 pub const FRESH: Duration = Duration::from_secs(5 * 60);
 pub const EVERY: Duration = Duration::from_secs(10 * 60);
 /// How often the window looks for the servers of the computer in front
-/// while it is the key window.
+/// while it keeps up.
 pub const LOOK: Duration = Duration::from_secs(30);
 
 /// What a profile of the computer in front has left, as a chip says it.
@@ -855,13 +855,13 @@ pub struct Asking {
 
 impl Asking {
     /// Whether the window asks now what these profiles of `computer` have
-    /// left: never while it is not the key window, nor of no profile. It
+    /// left: never while it does not keep up, nor of no profile. It
     /// asks as it becomes the key window where it last asked more than
     /// `FRESH` ago, when another computer is in front or it has other
-    /// profiles, and every `EVERY` while it stays the key window. A wake
+    /// profiles, and every `EVERY` while it keeps up. A wake
     /// may come a little early.
-    pub fn due(&self, key: bool, became_key: bool, computer: &str, ids: &[String], now: Instant) -> bool {
-        if !key || ids.is_empty() {
+    pub fn due(&self, keeps_up: bool, became_key: bool, computer: &str, ids: &[String], now: Instant) -> bool {
+        if !keeps_up || ids.is_empty() {
             return false;
         }
         let Some((asked_of, asked, at)) = &self.last else { return true };
@@ -876,10 +876,10 @@ impl Asking {
         self.last = Some((computer.to_owned(), ids.to_vec(), now));
     }
 
-    /// How long until the window is to be woken to ask again, while it is
-    /// the key window and no wake for that is on its way.
-    pub fn wake_in(&mut self, key: bool, now: Instant) -> Option<Duration> {
-        let (.., at) = self.last.as_ref().filter(|_| key)?;
+    /// How long until the window is to be woken to ask again, while it
+    /// keeps up and no wake for that is on its way.
+    pub fn wake_in(&mut self, keeps_up: bool, now: Instant) -> Option<Duration> {
+        let (.., at) = self.last.as_ref().filter(|_| keeps_up)?;
         if self.woken.is_some_and(|woken| woken > now) {
             return None;
         }
@@ -893,7 +893,7 @@ impl Asking {
 /// window last saw them, and those that ended since: each counts as still
 /// updating until the versions there were asked anew and have come, so
 /// that the bar never counts again what the update just brought. They are
-/// asked only while the window is the key window.
+/// asked only while the window keeps up.
 #[derive(Debug, Default)]
 pub struct Updates {
     computer: String,
@@ -914,7 +914,7 @@ impl Updates {
     /// whether the versions there are to be asked anew, which is then
     /// taken to be done. `read_since` tells whether what was asked from
     /// then on has come.
-    pub fn tell(&mut self, computer: &str, running: Vec<String>, key: bool, now: Instant, read_since: impl Fn(Instant) -> bool) -> bool {
+    pub fn tell(&mut self, computer: &str, running: Vec<String>, keeps_up: bool, now: Instant, read_since: impl Fn(Instant) -> bool) -> bool {
         if self.computer != computer {
             *self = Updates { computer: computer.to_owned(), ..Updates::default() };
         }
@@ -922,7 +922,7 @@ impl Updates {
         let ended: Vec<String> = self.running.iter().filter(|name| !running.contains(name)).cloned().collect();
         self.ended.extend(ended.into_iter().map(|name| (name, None)));
         self.running = running;
-        let due = key && self.ended.iter().any(|(_, since)| since.is_none());
+        let due = keeps_up && self.ended.iter().any(|(_, since)| since.is_none());
         if due {
             self.ended.iter_mut().filter(|(_, since)| since.is_none()).for_each(|(_, since)| *since = Some(now));
         }
@@ -981,8 +981,8 @@ impl Updates {
 }
 
 /// When the window last looked for the servers of the computer in front:
-/// as it becomes the key window, and every `LOOK` while it stays it; never
-/// while it is not.
+/// as it becomes the key window, and every `LOOK` while it keeps up; never
+/// while it does not.
 #[derive(Debug, Default)]
 pub struct Looking {
     last: Option<(String, Instant)>,
@@ -990,8 +990,8 @@ pub struct Looking {
 }
 
 impl Looking {
-    pub fn due(&self, key: bool, became_key: bool, computer: &str, now: Instant) -> bool {
-        if !key {
+    pub fn due(&self, keeps_up: bool, became_key: bool, computer: &str, now: Instant) -> bool {
+        if !keeps_up {
             return false;
         }
         let Some((looked_at, at)) = &self.last else { return true };
@@ -1003,12 +1003,12 @@ impl Looking {
         self.last = Some((computer.to_owned(), now));
     }
 
-    /// How long until the window is to be woken to look again, while it is
-    /// the key window and no wake for that is on its way: never at once,
-    /// where a look that was due did not start, as while its computer is
-    /// away, or one still goes on.
-    pub fn wake_in(&mut self, key: bool, now: Instant) -> Option<Duration> {
-        let (_, at) = self.last.as_ref().filter(|_| key)?;
+    /// How long until the window is to be woken to look again, while it
+    /// keeps up and no wake for that is on its way: never at once, where a
+    /// look that was due did not start, as while its computer is away, or
+    /// one still goes on.
+    pub fn wake_in(&mut self, keeps_up: bool, now: Instant) -> Option<Duration> {
+        let (_, at) = self.last.as_ref().filter(|_| keeps_up)?;
         if self.woken.is_some_and(|woken| woken > now) {
             return None;
         }

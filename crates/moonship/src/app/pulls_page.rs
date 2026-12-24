@@ -384,11 +384,11 @@ impl PullList {
     }
 
     /// The computer and its projects as the window knows them now. Where
-    /// it may read by itself (`free`: the window is the key one, the
-    /// Sidebar shows the row, and no lab turned the watcher off), another
-    /// computer or projects that changed are read anew, a list older than
-    /// five minutes is read as the window becomes key, and any list every
-    /// ten minutes. Else nothing is asked until the page opens.
+    /// it may read by itself (`free`: the window keeps up, the Sidebar
+    /// shows the row, and no lab turned the watcher off), another computer
+    /// or projects that changed are read anew, a list older than five
+    /// minutes is read as that begins, and any list every ten minutes. Else
+    /// nothing is asked until the page opens.
     pub fn tend(&mut self, waker: &Waker, connection: &Connection, projects: Vec<Project>, free: bool) {
         let free = free && std::env::var("MOONSHIP_PULL_WATCH").ok().as_deref() != Some("off");
         let became = free && !std::mem::replace(&mut self.was_free, free);

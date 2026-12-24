@@ -447,10 +447,10 @@ impl Files {
     }
 
     /// Looks at the file in front on its computer, every two seconds while
-    /// the window is in front; a change there reads it again.
-    pub fn watch(&mut self, view: View, key: bool) {
-        self.tend_margin(view, key);
-        self.watching(Some(view), key);
+    /// the window keeps up; a change there reads it again.
+    pub fn watch(&mut self, view: View, keeps_up: bool) {
+        self.tend_margin(view, keeps_up);
+        self.watching(Some(view), keeps_up);
     }
 
     fn watching(&mut self, view: Option<View>, key: bool) {

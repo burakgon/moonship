@@ -1543,6 +1543,7 @@ impl Handler for Viewer {
         let wake = matches!(event, Event::Wake);
         let became_key = matches!(event, Event::Focus(true)) && !self.key;
         let focus = matches!(event, Event::Focus(_));
+        let shown = matches!(event, Event::Visible(true));
         // A prompt can arrive between the wake for the initial blank
         // screen and its frame. The stream coalesces those two wakes.
         let prompt = matches!(event, Event::Frame) && self.waiting_for_prompt();
@@ -1621,7 +1622,7 @@ impl Handler for Viewer {
         self.chats_ended(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
-        if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
+        if wake || focus || shown || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
             self.tend_foot(view, became_key);
         }
         if claim_after && !navigating {
@@ -1653,8 +1654,7 @@ impl Handler for Viewer {
 impl Viewer {
     /// Tells the bar at the window's bottom what the plans of the computer
     /// in front have left, and asks them anew when it is time: only while
-    /// this is the key window, as the start card asks, and never while the
-    /// bar is off.
+    /// this window keeps up, and never while the bar is off.
     fn tend_foot(&mut self, view: View, became_key: bool) {
         self.stats.tended += 1;
         if self.foot_of.as_deref() != Some(self.connection.name()) {
@@ -1667,6 +1667,7 @@ impl Viewer {
         self.tend_sleeping(view);
         let now = Instant::now();
         let section = self.updatable_section(view, now);
+        let keeps_up = self.keeps_up(view);
         let Some(bar) = &mut self.bar else { return };
         let computer = self.connection.name();
         let (plans, ids) = {
@@ -1680,14 +1681,14 @@ impl Viewer {
         }
         // The versions with the plans, as kept: the network is asked only
         // where what was kept is an hour old.
-        if self.asking.due(self.key, became_key, computer, &ids, now) {
+        if self.asking.due(keeps_up, became_key, computer, &ids, now) {
             self.connection.ask_usage(&ids, &view.waker(), false);
             if section.is_some() {
                 self.connection.ask_versions(&ids, &view.waker(), false);
             }
             self.asking.asked(computer, &ids, now);
         }
-        if let Some(wait) = self.asking.wake_in(self.key && !ids.is_empty(), now) {
+        if let Some(wait) = self.asking.wake_in(keeps_up && !ids.is_empty(), now) {
             view.waker().wake_after(wait);
         }
     }
@@ -1696,13 +1697,14 @@ impl Viewer {
     /// count what Update All would bring there: none where the bar is off,
     /// where that computer tells no versions, or where this one's settings
     /// turn its updates off. Where an update there ended, its versions are
-    /// asked anew, as the card asks them, once the window is the key
-    /// window; the agents it updated count as updating until they are told.
+    /// asked anew, as the card asks them, once the window keeps up; the
+    /// agents it updated count as updating until they are told.
     fn updatable_section(&mut self, view: View, now: Instant) -> Option<crate::app::agents::Section> {
         let bar = self.bar.as_ref().filter(|bar| bar.foot.on && bar.projects.ready && bar.projects.versions)?;
         if !self.connection.remote() && !self.settings.agent_updates {
             return None;
         }
+        let keeps_up = self.keeps_up(view);
         let mut section = agents_card::section(&self.connection, bar);
         let ids = section.ids();
         let connection = &self.connection;
@@ -1715,7 +1717,7 @@ impl Viewer {
                 running.push(name);
             }
         }
-        if self.updates.tell(connection.name(), running, self.key, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
+        if self.updates.tell(connection.name(), running, keeps_up, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
             connection.ask_versions(&ids, &view.waker(), false);
         }
         section.updating = self.updates.updating();
@@ -1724,11 +1726,11 @@ impl Viewer {
 
     /// Tells the bar's end how many development servers the computer in
     /// front runs, looked for as the window becomes the key window and
-    /// every half a minute while it stays it, never while it is not; and
+    /// every half a minute while it keeps up, never while it does not; and
     /// whether that computer is kept awake, as its Core tells it holds.
     fn tend_foot_end(&mut self, view: View, became_key: bool) {
         let computer = self.connection.name().to_owned();
-        let now = Instant::now();
+        let (now, keeps_up) = (Instant::now(), self.keeps_up(view));
         if self.look.as_ref().is_some_and(|look| look.route.name() != computer) {
             self.look = None;
         }
@@ -1738,18 +1740,18 @@ impl Viewer {
         }
         let Some(bar) = &self.bar else { return };
         let on = bar.foot.on;
-        if on && self.look.is_none() && !self.connection.stale() && self.looking.due(self.key, became_key, &computer, now) {
+        if on && self.look.is_none() && !self.connection.stale() && self.looking.due(keeps_up, became_key, &computer, now) {
             self.look = Some(self.read_servers(view));
             self.looking.looked(&computer, now);
         }
-        if let Some(wait) = self.looking.wake_in(self.key && on, now) {
+        if let Some(wait) = self.looking.wake_in(keeps_up && on, now) {
             view.waker().wake_after(wait);
         }
         let here = !self.connection.remote();
         // The tasks of the computer in front, asked as often as the
         // servers are looked for (0.31), whether the window has a bar at
         // its foot or not: their rows are the list's.
-        let asks = self.key && !self.connection.stale();
+        let asks = keeps_up && !self.connection.stale();
         if asks {
             self.task_rows.tend(&self.connection, &view.waker(), became_key);
         }
@@ -2977,7 +2979,7 @@ impl Viewer {
         // they are turned off, and is asked for where they are turned on.
         if updates {
             let ids = self.bar.as_ref().filter(|bar| bar.foot.on && bar.projects.ready && bar.projects.versions).and_then(|bar| bar.projects.profiles.as_ref()).map(|profiles| profiles.iter().map(|profile| profile.id.clone()).collect::<Vec<_>>());
-            if let Some(ids) = ids.filter(|_| self.key && self.settings.agent_updates && !self.connection.remote()) {
+            if let Some(ids) = ids.filter(|_| self.keeps_up(view) && self.settings.agent_updates && !self.connection.remote()) {
                 self.connection.ask_versions(&ids, &view.waker(), false);
             }
             self.tend_foot(view, false);
@@ -3131,7 +3133,19 @@ impl Viewer {
 
     /// Whether the App's window is both the key window and on screen.
     fn in_front(&self, view: View) -> bool {
-        self.key && if self.control { self.visible } else { view.on_screen() }
+        self.key && self.on_screen(view)
+    }
+
+    fn on_screen(&self, view: View) -> bool {
+        if self.control { self.visible } else { view.on_screen() }
+    }
+
+    /// Whether it reads anew by itself what nobody tells it of, such as a
+    /// file it shows or what a plan has left: while it has the keys, and
+    /// while it stands in sight beside another window of Moonship's that
+    /// has them.
+    fn keeps_up(&self, view: View) -> bool {
+        self.key || windows::in_front().is_some() && self.on_screen(view)
     }
 
     /// Delivers a due Alert: what the window in front does not hold posts

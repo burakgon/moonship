@@ -9,7 +9,7 @@ use desktop::window::Waker;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// How often the computer is asked again while the window is in front.
+/// How often the computer is asked again while the window keeps up.
 const AGAIN: Duration = Duration::from_secs(30);
 
 /// A task's last run, as the row says it.

@@ -881,10 +881,15 @@ pub fn shows(view: View, visible: Option<bool>, computer: &str, terminals: impl 
 /// A window got the keys, or lost them. One that lost them speaks for itself
 /// alone: the one that has them now may have said so before.
 pub fn keys(view: View, has: bool) {
-    REGISTER.with_borrow_mut(|register| match has {
-        true => register.keys = Some(view),
-        false => register.keys = register.keys.filter(|front| *front != view),
+    let came = REGISTER.with_borrow_mut(|register| {
+        let before = register.keys;
+        register.keys = if has { Some(view) } else { before.filter(|front| *front != view) };
+        has && before.is_none()
     });
+    // Those that stand beside it keep up again with what they show.
+    if came {
+        views().into_iter().filter(|other| *other != view).for_each(|other| other.waker().wake());
+    }
 }
 
 /// The window in front, as [`front`] tells of it.
@@ -908,12 +913,20 @@ impl Front {
 /// The window a person has before them, with the keys and on the screen:
 /// none while Moonship is behind another program.
 pub fn front() -> Option<Front> {
-    let (front, visible) = REGISTER.with_borrow(|register| {
+    let view = in_front()?;
+    REGISTER.with_borrow(|register| {
+        let known = register.open.iter().find(|known| known.view == view)?;
+        Some(Front { view, computer: known.computer.clone(), holds: known.holds.clone(), shows: known.shows.clone() })
+    })
+}
+
+/// The window that has the keys, while it is on the screen.
+pub fn in_front() -> Option<View> {
+    let (view, visible) = REGISTER.with_borrow(|register| {
         let known = register.open.iter().find(|known| register.keys == Some(known.view))?;
-        let front = Front { view: known.view, computer: known.computer.clone(), holds: known.holds.clone(), shows: known.shows.clone() };
-        Some((front, known.visible))
+        Some((known.view, known.visible))
     })?;
-    visible.unwrap_or_else(|| front.view.on_screen()).then_some(front)
+    visible.unwrap_or_else(|| view.on_screen()).then_some(view)
 }
 
 /// The window a person has before them, where that is another than this one

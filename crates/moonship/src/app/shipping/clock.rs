@@ -45,6 +45,9 @@ pub struct Sight {
     pub panel: bool,
     /// The window has the keys.
     pub active: bool,
+    /// It has them, or stands in sight beside another of Moonship's that
+    /// has them.
+    pub keeps_up: bool,
     /// Checks run on its pull request.
     pub checks: bool,
     /// There is something to ask GitHub.
@@ -165,7 +168,7 @@ impl Clock {
     fn timer(&self, look: Look) -> Option<Instant> {
         let working = self.sight.panel && !self.pulse.working.is_empty();
         match look {
-            Look::Here if self.sight.active => {
+            Look::Here if self.sight.keeps_up => {
                 let regular = self.here.filter(|_| working).map(|last| last + WORKING);
                 let quiet = self.stirred.map(|at| (at + QUIET).max(self.here.map_or(at, |last| last + self.pause)));
                 regular.into_iter().chain(quiet).min()

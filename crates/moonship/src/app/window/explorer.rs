@@ -1167,7 +1167,7 @@ impl Explorer {
 
 impl Viewer {
     pub(super) fn sync_explorer(&mut self, view: View) {
-        let behind = self.behind();
+        let (behind, keeps_up) = (self.behind(), self.keeps_up(view));
         let mut shown = false;
         if let Some(bar) = &self.bar {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
@@ -1185,7 +1185,7 @@ impl Viewer {
                     self.explorer.revealed = None;
                 }
                 self.explorer.in_front(view, self.key);
-                if self.key {
+                if keeps_up {
                     self.explorer.again(view);
                 }
             } else {
@@ -1207,10 +1207,10 @@ impl Viewer {
             view.waker().wake_after(std::time::Duration::from_millis(300));
         }
         let keys = self.panel_has_keys();
-        let key = self.key && self.changes.is_none();
+        let looks = keeps_up && self.changes.is_none();
         if let Some(file) = &mut self.files {
             file.panel_focus = keys;
-            file.watch(view, key);
+            file.watch(view, looks);
         }
     }
 

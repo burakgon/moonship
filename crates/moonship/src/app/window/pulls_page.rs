@@ -52,7 +52,7 @@ impl Viewer {
         self.tend_pull_begun(view);
         if let Some(projects) = self.pulls_projects() {
             let connection = self.connection.clone();
-            let free = self.key && self.pulls_row_stands();
+            let free = self.keeps_up(view) && self.pulls_row_stands();
             self.pulls.tend(&view.waker(), &connection, projects, free);
             // The page waited for them.
             if self.pulls_page.as_mut().is_some_and(|page| std::mem::take(&mut page.waits)) {

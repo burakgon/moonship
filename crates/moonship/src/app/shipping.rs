@@ -50,6 +50,7 @@ pub struct Front {
     pub pulse: Pulse,
     pub panel: bool,
     pub active: bool,
+    pub keeps_up: bool,
     /// Since 0.31, from the settings: what a branch the panel makes starts
     /// with, and what happens on the default branch.
     pub prefix: String,
@@ -1439,6 +1440,7 @@ impl Shipping {
         let sight = Sight {
             panel: front.panel,
             active: front.active,
+            keeps_up: front.keeps_up,
             checks: work.checks_run(),
             github: work.here.as_ref().is_some_and(|state| state.refresh),
         };

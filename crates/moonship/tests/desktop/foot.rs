@@ -89,7 +89,7 @@ pub(super) fn started(host: &Client, profile: &str) {
 }
 
 /// How often a plan was asked what it has left.
-fn asked(home: &Client) -> usize {
+pub(super) fn asked(home: &Client) -> usize {
     std::fs::read_to_string(home.0.join("plans-asked")).unwrap_or_default().lines().count()
 }
 

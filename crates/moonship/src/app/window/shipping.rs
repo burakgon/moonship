@@ -70,8 +70,9 @@ impl Viewer {
             // A temp project leaves by itself, with its last tab.
             leaves: !ws.main() && !ws.temp,
             pulse: bar.pulse(ws, self.panes.iter().filter_map(|pane| Some((pane.id, pane.row()?)))),
-            panel: self.changes_area().is_some() && if self.control { self.visible } else { view.on_screen() },
+            panel: self.changes_area().is_some() && self.on_screen(view),
             active: self.in_front(view),
+            keeps_up: self.keeps_up(view),
             prefix: self.settings.git.prefix.clone(),
             on_default: self.settings.git.on_default,
             // A temp project in a folder inside a repository: Changes reads

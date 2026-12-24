@@ -51,6 +51,7 @@ fn work(here: State, there: Option<State>) -> Work {
         pulse: Pulse::default(),
         panel: true,
         active: true,
+        keeps_up: true,
         prefix: "ms/".into(),
         on_default: super::choices::OnDefault::Branch,
         whole: None,
@@ -216,7 +217,7 @@ fn an_age_is_one_short_number() {
     assert_eq!(age(10, 50), "now");
 }
 
-const SEEN: Sight = Sight { panel: true, active: true, checks: false, github: true };
+const SEEN: Sight = Sight { panel: true, active: true, keeps_up: true, checks: false, github: true };
 
 fn pulse(working: &[u32], asking: &[u32], program: &str, branch: &str) -> Pulse {
     Pulse { branch: branch.into(), programs: vec![(1, program.into(), false)], working: working.into(), asking: asking.into(), rows: vec![] }
@@ -284,7 +285,9 @@ fn a_timer_runs_only_for_an_agent_or_checks_in_sight() {
     assert!(!busy.wants(Look::Here, after(3)) && busy.wants(Look::Here, after(4)) && !busy.wants(Look::There, after(3600)));
     // While it is read there is nothing to wait for.
     assert_eq!(busy.rest(after(5), |look| look == Look::Here), None);
-    for sight in [Sight { panel: false, ..SEEN }, Sight { active: false, ..SEEN }] {
+    // It goes on beside another window of Moonship's that has the keys.
+    assert_eq!(clock(working(), Sight { active: false, ..SEEN }).rest(start, |_| false), Some(Duration::from_secs(4)));
+    for sight in [Sight { panel: false, ..SEEN }, Sight { active: false, keeps_up: false, ..SEEN }] {
         assert_eq!(clock(working(), sight).rest(start, |_| false), None, "{sight:?}");
     }
     assert_eq!(clock(pulse(&[], &[1], "claude", "main"), SEEN).rest(start, |_| false), None);
