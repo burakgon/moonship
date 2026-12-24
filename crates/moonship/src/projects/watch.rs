@@ -83,6 +83,11 @@ struct Open {
     id: String,
     /// The workspace's, which is also the repository's where it has one.
     row: String,
+    /// The id its news goes by: of the first repository the workspace's,
+    /// and of any other its own. An app that knows one repository to a
+    /// workspace asks that id for the pull request of the number it was told
+    /// of: it does not know such a one, and opens the link.
+    by: String,
     name: Option<String>,
     folder: String,
     terminals: Vec<u32>,
@@ -111,10 +116,13 @@ fn workspaces() -> Option<Vec<Open>> {
     let of = |w: &J| -> Vec<Open> {
         let row = w.str("id").unwrap_or_default();
         let terminals: Vec<u32> = w.arr("terminals").iter().filter_map(J::as_num).filter(|n| *n >= 1. && *n < 4e9).map(|n| n as u32).collect();
-        let open = |of: &J, name: Option<&str>| Some(Open { id: of.str("id")?.to_owned(), row: row.to_owned(), name: name.map(str::to_owned), folder: of.str("folder")?.to_owned(), terminals: terminals.clone() });
+        let open = |of: &J, by: Option<&str>, name: Option<&str>| {
+            let id = of.str("id")?.to_owned();
+            Some(Open { by: by.map_or_else(|| id.clone(), str::to_owned), id, row: row.to_owned(), name: name.map(str::to_owned), folder: of.str("folder")?.to_owned(), terminals: terminals.clone() })
+        };
         match w.arr("repositories") {
-            [] => open(w, None).into_iter().collect(),
-            several => several.iter().filter_map(|one| open(one, one.str("name"))).collect(),
+            [] => open(w, None, None).into_iter().collect(),
+            several => several.iter().enumerate().filter_map(|(at, one)| open(one, (at == 0).then_some(row), one.str("name"))).collect(),
         }
     };
     let mut all: Vec<Open> = root.arr("workspaces").iter().flat_map(of).collect();
@@ -318,7 +326,7 @@ fn changed(open: &Open, note: &Note) -> Option<New> {
 
 /// A notification of the pull request of `note`, which a press opens.
 fn notice(open: &Open, note: &Note, title: &str, body: &str) -> New {
-    New::new(Kind::Checks, title).body(open.told(body)).workspace(open.row.clone()).terminal(open.terminals.first().copied().unwrap_or(0)).link(note.url.clone())
+    New::new(Kind::Checks, title).body(open.told(body)).workspace(open.by.clone()).terminal(open.terminals.first().copied().unwrap_or(0)).link(note.url.clone())
 }
 
 /// Whether another repository of the same workspace has something left.
@@ -571,8 +579,8 @@ mod tests {
         };
         let failing = after(|page| page.checks = vec![Check { name: "test".into(), state: "failing", ..Check::default() }]);
         let review = after(|page| page.threads[0].comments = vec![Comment { id: "C1".into(), author: "sam".into(), body: "Rename it.".into(), ..Comment::default() }]);
-        let of = |name: Option<&str>| Open { id: "repository".into(), row: "workspace".into(), name: name.map(str::to_owned), folder: "/dev/server".into(), terminals: vec![7, 9] };
-        let (one, server) = (of(None), of(Some("server")));
+        let of = |by: &str, name: Option<&str>| Open { id: "repository".into(), row: "workspace".into(), by: by.into(), name: name.map(str::to_owned), folder: "/dev/server".into(), terminals: vec![7, 9] };
+        let (one, server) = (of("workspace", None), of("repository", Some("server")));
         let news = |open: &Open| -> Vec<New> {
             let conflict = after(|page| page.mergeable = "no");
             let merged = after(|page| page.state = "merged");
@@ -591,10 +599,11 @@ mod tests {
         ];
         assert_eq!(words(&news(&one)), as_ever.map(|(title, body)| (title.to_owned(), body.to_owned())));
         assert_eq!(words(&news(&server)), as_ever.map(|(title, body)| (title.to_owned(), format!("server: {body}"))));
-        // Where a press goes, and what takes whose place, is the same.
+        // Which Terminal and which page a press opens, and what takes whose
+        // place, is the same; the second repository has an id of its own.
         for (one, server) in news(&one).into_iter().zip(news(&server)) {
             assert_eq!((one.workspace.as_str(), one.terminal, one.link.as_str()), ("workspace", 7, "https://github.com/team/Orbit/pull/12"));
-            assert_eq!(server, New { body: server.body.clone(), ..one });
+            assert_eq!(server, New { body: server.body.clone(), workspace: "repository".into(), ..one });
         }
         // Nothing else that is noted of it rings.
         assert_eq!(changed(&server, &before), None);

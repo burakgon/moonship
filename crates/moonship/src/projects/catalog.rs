@@ -1745,6 +1745,19 @@ impl Catalog {
         Some((row?.id.as_str(), folder))
     }
 
+    /// The row that repository `id` is told with, where `id` is that of one
+    /// and of no row.
+    pub fn row_of(&self, id: &str) -> Option<&str> {
+        self.repository(id).map(|(row, _)| row)
+    }
+
+    /// The ids that are a row's: its own, and that of each repository it has
+    /// beside its first.
+    pub fn ids_of(&self, row: &str) -> Vec<String> {
+        let kept = self.kept_row(row).ok();
+        kept.iter().flat_map(KeptRow::beside).chain([row]).map(str::to_owned).collect()
+    }
+
     /// Where Git works for a workspace, as Changes and a pull request read
     /// it, by its id or by a repository's: its folder; for a temp project
     /// the repository its folder is in; and in a folder without Git that

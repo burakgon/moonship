@@ -246,12 +246,13 @@ impl Core {
         self.list.armed = None;
     }
 
-    /// A row as its word names it: a workspace by its id; an agent by the
+    /// A row as its word names it: a workspace by its id, or by that of one
+    /// of its repositories, as a notification names it; an agent by the
     /// number of any Terminal of its tab, as its tab.
     fn row_named(&self, word: &str) -> Result<Row, String> {
         match Row::parse(word) {
             Some(Row::Terminal(id)) => Ok(Row::Terminal(self.layout.tab_of(id))),
-            Some(row) => Ok(row),
+            Some(Row::Workspace(id)) => Ok(Row::Workspace(self.projects.row_of(&id).map_or_else(|| id.clone(), str::to_owned))),
             None => Err(format!("not a row: {word}; a row is a workspace's id or a Terminal's number")),
         }
     }
@@ -417,21 +418,28 @@ impl Core {
         if let Some(ws) = &workspace {
             self.list.rows.touch(Row::Workspace(ws.clone()), now);
         }
-        self.list.notices.read_where(|n| {
-            matches!(n.kind, Kind::Checks | Kind::Tasks) && (n.terminal == id || n.terminal == tab || workspace.as_deref().is_some_and(|ws| ws == n.workspace))
-        });
+        let of = workspace.map(|ws| self.projects.ids_of(&ws)).unwrap_or_default();
+        self.list.notices.read_where(|n| matches!(n.kind, Kind::Checks | Kind::Tasks) && (n.terminal == id || n.terminal == tab || of.contains(&n.workspace)));
         let layout = &self.layout;
         self.list.notices.looks_at(|n| n.terminal != 0 && layout.tab_of(n.terminal) == tab);
     }
 
-    /// Reads what was posted of a row: of its workspace, or of the Terminals
-    /// of its tab.
+    /// Reads what was posted of a row: of its workspace and each of its
+    /// repositories, or of the Terminals of its tab.
     fn read_row(&mut self, row: &Row) {
         let layout = &self.layout;
+        let of = if let Row::Workspace(ws) = row { self.projects.ids_of(ws) } else { Vec::new() };
         self.list.notices.read_where(|n| match row {
-            Row::Workspace(ws) => n.workspace == *ws,
+            Row::Workspace(_) => of.contains(&n.workspace),
             Row::Terminal(tab) => n.terminal != 0 && layout.tab_of(n.terminal) == *tab,
         });
+    }
+
+    /// The newest notifications of the kinds a client knows, each of a
+    /// repository with the row it is of.
+    fn notices_told(&self, most: usize, kinds: Option<&str>) -> Reply {
+        let row = |id: &str| self.projects.row_of(id);
+        Reply::Text { text: self.list.notices.json_of(most, &crate::notifications::known(kinds), &row) }
     }
 
     /// Marks Done the rows whose agents finished and that nobody looked at
@@ -524,10 +532,10 @@ impl Core {
                 ["worked", since] => Reply::Text { text: self.worked(since.parse().map_err(|_| format!("not a number: {since}"))?)? },
                 // A client tells the kinds it knows (0.31); one that does not
                 // is told of the first kinds alone, its count with them.
-                ["notifications"] => Reply::Text { text: self.list.notices.json_of(crate::notifications::MOST, &crate::notifications::known(None)) },
-                ["notifications", "kinds", kinds] => Reply::Text { text: self.list.notices.json_of(crate::notifications::MOST, &crate::notifications::known(Some(kinds))) },
-                ["notifications", most] => Reply::Text { text: self.list.notices.json_of(most.parse().map_err(|_| format!("not a number: {most}"))?, &crate::notifications::known(None)) },
-                ["notifications", most, "kinds", kinds] => Reply::Text { text: self.list.notices.json_of(most.parse().map_err(|_| format!("not a number: {most}"))?, &crate::notifications::known(Some(kinds))) },
+                ["notifications"] => self.notices_told(crate::notifications::MOST, None),
+                ["notifications", "kinds", kinds] => self.notices_told(crate::notifications::MOST, Some(kinds)),
+                ["notifications", most] => self.notices_told(most.parse().map_err(|_| format!("not a number: {most}"))?, None),
+                ["notifications", most, "kinds", kinds] => self.notices_told(most.parse().map_err(|_| format!("not a number: {most}"))?, Some(kinds)),
                 ["done", id, rest @ ..] => {
                     let why = rest.first().map_or(Some(Why::Person), |word| Why::named(word)).ok_or("why is person, merged, untouched or task")?;
                     let row = self.row_named(id)?;

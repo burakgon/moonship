@@ -1059,7 +1059,13 @@ since 1970, answers which agents worked in a Terminal since then, a line of JSON
 each: the Terminal, the folder, whether it still works (`works`), since when it
 does or until when it did (`at`), and the Terminals it was opened from (`of`). A
 chat asks this as a turn ends in which files changed in another repository of its
-project.
+project. In
+`notifications` one of a pull request in a repository beside a workspace’s first
+has that repository’s id as `workspace`, by which its page is asked for, and the
+workspace’s as `row`: what shows it, mutes it and reads it goes by the row, and
+each word here that takes a row takes that id too. An app of before finds no
+workspace by it and opens the link: by the workspace’s id it would ask for the
+pull request of that number in the first repository.
 A Core of 0.28 answers `Failed "malformed request"` and
 keeps the connection: the window then says "studio runs a Moonship before 0.29,
 which cannot do this.", and `moonship list` prints the Core's `malformed

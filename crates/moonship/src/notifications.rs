@@ -459,12 +459,14 @@ impl Notices {
     /// "unread":N,"notifications":[{"number":…,"kind":"done",…}]}`.
     #[cfg(test)]
     pub fn json(&self, most: usize) -> String {
-        self.json_of(most, &Kind::ALL)
+        self.json_of(most, &Kind::ALL, &|_| None)
     }
 
     /// The same of the kinds in `known` alone, and their unread count: what
-    /// a client that knows those is told.
-    pub fn json_of(&self, most: usize, known: &[Kind]) -> String {
+    /// a client that knows those is told. One whose `workspace` is the id of
+    /// a repository beside a workspace's first has that workspace's as
+    /// `row`, as `row` tells it.
+    pub fn json_of<'a>(&self, most: usize, known: &[Kind], row: &dyn Fn(&str) -> Option<&'a str>) -> String {
         use crate::json::quoted;
         let items: Vec<String> = self
             .list
@@ -473,8 +475,9 @@ impl Notices {
             .filter(|n| known.contains(&n.kind))
             .take(most)
             .map(|n| {
+                let row = row(&n.workspace).map(|row| format!(r#""row":{},"#, quoted(row))).unwrap_or_default();
                 format!(
-                    r#"{{"number":{},"kind":"{}","title":{},"body":{},"workspace":{},"terminal":{},"link":{},"about":{},"at":{},"read":{}}}"#,
+                    r#"{{"number":{},"kind":"{}","title":{},"body":{},"workspace":{},{row}"terminal":{},"link":{},"about":{},"at":{},"read":{}}}"#,
                     n.number,
                     n.kind.word(),
                     quoted(&n.title),
@@ -513,6 +516,7 @@ pub struct Read {
     pub kind: Kind,
     pub title: String,
     pub body: String,
+    /// The row it is of, also where the computer names a repository of it.
     pub workspace: String,
     pub terminal: u32,
     pub link: String,
@@ -539,7 +543,7 @@ pub fn parse(json: &str) -> Option<(usize, Vec<Read>)> {
                 kind: Kind::named(item.get("kind")?.as_str()?)?,
                 title: text(item, "title"),
                 body: text(item, "body"),
-                workspace: text(item, "workspace"),
+                workspace: text(item, if item.get("row").is_some() { "row" } else { "workspace" }),
                 terminal: u32::try_from(number(item.get("terminal"))).unwrap_or(0),
                 link: text(item, "link"),
                 about: text(item, "about"),
@@ -865,11 +869,11 @@ mod tests {
         let mut notices = Notices::default();
         notices.post(New::new(Kind::Checks, "Checks failed"), String::new(), false, 1);
         notices.post(New::new(Kind::Renewed, "Codex can work again"), String::new(), false, 2);
-        let old = notices.json_of(MOST, &known(None));
+        let old = notices.json_of(MOST, &known(None), &|_| None);
         assert_eq!(parse(&old).map(|(unread, list)| (unread, list.len())), Some((1, 1)));
         let [word, kinds] = kinds_words();
         assert_eq!(word, KINDS);
-        let all = notices.json_of(MOST, &known(Some(&kinds)));
+        let all = notices.json_of(MOST, &known(Some(&kinds)), &|_| None);
         assert_eq!(parse(&all).map(|(unread, list)| (unread, list.len())), Some((2, 2)));
         // A word of a kind not known yet is passed by.
         assert_eq!(known(Some("checks,later-kind")), [Kind::Checks]);
@@ -905,6 +909,10 @@ mod tests {
         later[37..41].copy_from_slice(&99u32.to_le_bytes());
         let (back, _) = Notices::decode(&later).unwrap();
         assert_eq!(back.list.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Claude Code finished"]);
+        // One of a repository goes with the row that the computer names.
+        let row = |id: &str| (id == "ws").then_some("its row");
+        let of = |json: &str| parse(json).unwrap().1[1].workspace.clone();
+        assert_eq!((of(&notices.json(50)), of(&notices.json_of(50, &Kind::ALL, &row))), ("ws".into(), "its row".into()));
         let (unread, read) = parse(&notices.json(50)).unwrap();
         assert_eq!((unread, read.len()), (notices.unread(), 50));
         assert_eq!((read[0].title.as_str(), read[0].read), ("Checks passed", true));

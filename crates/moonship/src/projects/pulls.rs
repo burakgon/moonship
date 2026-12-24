@@ -43,6 +43,10 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     }
     let [command, id, rest @ ..] = args else { return Err(super::UNKNOWN.into()) };
     let folder = super::saved_folder(&mut core, id)?;
+    // A folder without Git has the pull request of its first repository,
+    // whose note goes by that one's own id.
+    let of = super::repositories::of_id(&mut core, id)?;
+    let own = of.repositories.iter().find(|one| one.folder == folder).map_or(*id, |one| one.id.as_str());
     match (*command, rest) {
         ("write", [kind @ ("commit" | "pr"), profile, files @ ..]) => {
             // Since 0.31: how the person wants it written, from Settings ›
@@ -64,7 +68,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
         // (`default`, or `on` from a window of before 0.31), or `off`,
         // `failures`, `everything` for this one alone (0.31).
         ("pull-watch", [on @ ("on" | "off" | "default" | "failures" | "everything")]) => {
-            let note = Note::change(id, |note| {
+            let note = Note::change(own, |note| {
                 let was = note.level().to_owned();
                 note.tell = match *on {
                     "on" | "default" => String::new(),
@@ -96,7 +100,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             if ids.iter().any(|id| id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))) {
                 return Err("Name comments by their ids.".into());
             }
-            Note::change(id, |note| {
+            Note::change(own, |note| {
                 note.show(ids.iter().map(|id| (*id).to_owned()).collect());
                 true
             });
@@ -114,10 +118,10 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             // What the person sees is seen: the watcher tells no more of it.
             // That of another branch it does not watch, and says nothing of
             // it: a `pull-watch` from there would be for the workspace's own.
-            if page.as_ref().is_some_and(|page| !Note::looked(id, &gh.repo, &branch, page)) {
+            if page.as_ref().is_some_and(|page| !Note::looked(own, &gh.repo, &branch, page)) {
                 return Ok(answer.text());
             }
-            let noted = Note::read(id);
+            let noted = Note::read(own);
             let level = noted.as_ref().map_or_else(|| crate::settings::current().pull_tell.to_owned(), |note| note.level().to_owned());
             let itself = noted.as_ref().is_some_and(|note| !note.tell.is_empty());
             let note = noted.filter(|note| note.level() != "off");
@@ -166,9 +170,9 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let _permit = github::Permit::acquire()?;
             let (gh, branch) = host_of(&folder)?;
             let page = gh.page(&branch, Some(number))?.ok_or("GitHub has no such pull request any more.")?;
-            let noted = Note::read(id).filter(|note| note.on(&gh.repo, &branch, &page).is_some());
+            let noted = Note::read(own).filter(|note| note.on(&gh.repo, &branch, &page).is_some());
             // What is handed over is noted where the note is of this one.
-            let change = |change: &dyn Fn(&mut Note) -> bool| if noted.is_some() { Note::change(id, change) } else { None };
+            let change = |change: &dyn Fn(&mut Note) -> bool| if noted.is_some() { Note::change(own, change) } else { None };
             let text = match (*what, rest) {
                 ("checks", []) => ask_checks(&page, &gh).ok_or("No check of it failed.")?,
                 ("review", []) => {
@@ -211,7 +215,6 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 ("conflicts", []) => ask_conflicts(&page).ok_or("It does not conflict with its base.")?,
                 _ => return Err(super::UNKNOWN.into()),
             };
-            let of = super::repositories::of_id(&mut core, id)?;
             let one = of.repositories.iter().find(|one| of.several() && one.folder == folder);
             let text = one.map_or(text.clone(), |one| super::repositories::about(&one.name, &folder, &text));
             Ok(J::obj().with("version", 1u64).with("text", text).text())
@@ -257,7 +260,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let act = completed(act, &page)?;
             gh.act(&page.id, &act)?;
             let page = gh.page(&branch, Some(number)).ok().flatten().unwrap_or(page);
-            Note::looked(id, &gh.repo, &branch, &page);
+            Note::looked(own, &gh.repo, &branch, &page);
             Ok(J::obj().with("version", 1u64).with("pull", page.json()).text())
         }
         _ => Err(super::UNKNOWN.into()),

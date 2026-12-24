@@ -208,6 +208,18 @@ fn news_of_one_repository_of_several_names_it_in_the_bell_and_in_the_systems_not
     let row = |at: usize| scene.lines().find(|line| line.starts_with(&format!("bell-row {at} "))).unwrap();
     assert!(row(1).contains(" | Checks failed | ") && row(1).ends_with(" | Orbit: CI / test failed."), "{scene}");
     assert!(row(0).contains(" | Checks failed, and the agent was not told | ") && row(0).contains(&format!(" | {untold}")), "{scene}");
+    // It goes by the repository's own id, and rings with its workspace's
+    // row: with that one muted the next only comes into the list.
+    let list = host.ok(&["projects", "list"]);
+    host.ok(&["list", "mute", list.split(r#"{"id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap(), "on"]);
+    app.ask("focus out");
+    let conflicts = std::fs::read_to_string(&page).unwrap().replace(r#""mergeable":"MERGEABLE""#, r#""mergeable":"CONFLICTING""#);
+    std::fs::write(&page, conflicts).unwrap();
+    let looked = host.command(&["projects", "pull-watch", "--once"]).env("PATH", &path).output().unwrap();
+    assert!(looked.status.success(), "{looked:?}");
+    until(|| app.scene().lines().any(|line| line.starts_with("button bell ") && line.ends_with(" 3")));
+    assert!(host.ok(&["list", "notifications", "--json"]).contains("Orbit: It conflicts with main and cannot be merged."));
+    assert_eq!(app.ask("notifications").trim_start_matches("ok ").replace("\\n", "\n").lines().count(), 2);
 }
 
 /// A file comes in front of the page from Files and from Changes, and the

@@ -555,6 +555,11 @@ impl KeptRow {
         whole.then(|| Self { id: id.to_owned(), folder: folder.to_owned(), temp: root == TEMP, work, others: others.iter().map(|one| one.map(str::to_owned)).collect() })
     }
 
+    /// The ids of those of its repositories that do not go by the row's.
+    pub fn beside(&self) -> impl Iterator<Item = &str> {
+        self.others.iter().map(|[id, ..]| id.as_str())
+    }
+
     /// The row with its repositories, as they are on the disk.
     pub fn seen(mut self) -> Of {
         if self.temp && let Some(own) = checkout::folder(Path::new(&self.folder)).to_str().filter(|own| path_ok(own)) {

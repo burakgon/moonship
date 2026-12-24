@@ -1235,8 +1235,8 @@ fn rung(bell: &str) -> Vec<(&str, &str)> {
 }
 
 /// The pull request of a second repository rings once, with its name before
-/// the words and with its workspace's row, and is noted by its own id, also
-/// where that repository is a project itself.
+/// the words, and is noted by its own id, also where that repository is a
+/// project itself.
 #[test]
 fn a_pull_request_of_a_second_repository_rings_by_its_name_and_once() {
     let host = Host::new();
@@ -1244,7 +1244,7 @@ fn a_pull_request_of_a_second_repository_rings_by_its_name_and_once() {
     passed_before(&host, &id);
     look(&host);
     let bell = host.ok(&["notifications", "--json"]);
-    assert_eq!((rung(&bell), field(&bell, "workspace")), (vec![("Checks failed", "server: test failed.")], row.as_str()), "{bell}");
+    assert_eq!((rung(&bell), field(&bell, "workspace"), field(&bell, "row")), (vec![("Checks failed", "server: test failed.")], id.as_str(), row.as_str()), "{bell}");
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(pulls.contains(&format!(r#""workspace":"{id}","number":8"#)) && pulls.contains(r#""checks":"failing""#), "{pulls}");
     let light = light(&host, &row);
@@ -1374,4 +1374,153 @@ fn a_project_inside_a_folder_that_moved_keeps_its_repositories() {
     let then = host.run(&["projects", "relocate", web.to_str().unwrap(), moved.to_str().unwrap(), "--anyway"]);
     let list = host.ok(&["projects", "list"]);
     assert_eq!(listed(&row(&list, &moved)), ["web", "server"], "{said}\n{then:?}\n{list}");
+}
+
+/// GitHub CLI that answers for a pull request of any number, open or as the
+/// file `stands` says, in every repository of `team`: from the branch topic,
+/// and #8 of web from another. What was asked for is written down.
+const EACH: &str = r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+stands=$(cat "$HOME/stands" 2> /dev/null || echo OPEN)
+case "$*" in
+    *graphql*)
+        ask=$(cat)
+        case "$ask" in *mutation*) echo '{"data":{}}'; exit 0 ;; esac
+        name=$(printf '%s' "$ask" | sed -n 's/.*"name":"\([a-z]*\)".*/\1/p' | tail -1)
+        number=$(printf '%s' "$ask" | sed -n 's/.*"number":\([0-9]*\)}}.*/\1/p' | tail -1)
+        echo "$name $number" >> "$HOME/asked"
+        branch=topic
+        [ "$name $number" = "web 8" ] && branch=other
+        sed -e "s/REPOSITORY/$name/g" -e "s/NUMBER/$number/g" -e "s/BRANCH/$branch/" -e "s/STANDS/$stands/" << 'PAGE' ;;
+{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/REPOSITORY","pullRequest":{"id":"PR_1","number":NUMBER,"title":"Of REPOSITORY","url":"https://github.com/team/REPOSITORY/pull/NUMBER","state":"STANDS","isDraft":false,"isCrossRepository":false,"headRefName":"BRANCH","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"0123456789abcdef0123456789abcdef01234567","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}]}}}}]}}}}}
+PAGE
+    *jobs/4711/logs*) echo 'error: the test failed' ;;
+    *) echo '{}' ;;
+esac
+"#;
+
+/// A repository `name` of `team` on GitHub, on the branch topic.
+fn at_github(host: &Host, name: &str) -> PathBuf {
+    let folder = repository(host, name, "main");
+    git(&folder, &["remote", "add", "origin", &format!("git@github.com:team/{}.git", folder.file_name().unwrap().to_str().unwrap())]);
+    git(&folder, &["switch", "--quiet", "-c", "topic"]);
+    folder
+}
+
+/// Saves the project in `folder`, with no clock that looks at its pull
+/// requests: the id of its row.
+fn saved(host: &Host, folder: &Path) -> String {
+    let added = host.command(&["projects", "add", folder.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "off").output().unwrap();
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    id_of(std::str::from_utf8(&added.stdout).unwrap(), folder)
+}
+
+/// The news in the bell's list whose words begin with `name`.
+#[track_caller]
+fn news_of<'a>(bell: &'a str, name: &str) -> &'a str {
+    bell.split(r#"{"number":"#).skip(1).find(|one| field(one, "body").starts_with(&format!("{name}: "))).unwrap_or_else(|| panic!("no news of {name} in {bell}"))
+}
+
+/// The news of a second repository goes by that one's own id: whoever knows
+/// one repository to a workspace asks the workspace for the pull request of
+/// the number it was told of, and would open the first repository's, with
+/// Merge and Close on it. What shows the news finds its row beside it.
+#[test]
+fn news_of_a_second_repository_leads_to_its_own_pull_request_and_goes_with_its_row() {
+    let host = Host::new();
+    host.install("bin/gh", EACH);
+    let (web, server) = (at_github(&host, "web"), at_github(&host, "server"));
+    let row = saved(&host, &web);
+    let id = field(&of(&host, &web, &["add", server.to_str().unwrap()]), "added").to_owned();
+    // Two Terminals, the second in front.
+    for _ in 0..2 {
+        assert!(host.command(&["open", "--", "cat"]).current_dir(&web).output().unwrap().status.success());
+    }
+    host.ok(&["focus", "2"]);
+    let news = || {
+        seen(&host, &row, "team/web", "topic", 12, "open", "0123456789abcdef0123456789abcdef01234567");
+        passed_before(&host, &id);
+        look(&host);
+        host.ok(&["notifications", "--json"])
+    };
+    let bell = news();
+    let (first, second) = (news_of(&bell, "web"), news_of(&bell, "server"));
+    assert!(first.contains(&format!(r#""workspace":"{row}","terminal":1,"#)), "{first}");
+    assert!(second.contains(&format!(r#""workspace":"{id}","row":"{row}","terminal":1,"link":"https://github.com/team/server/pull/8","#)), "{second}");
+    assert_eq!(field(first, "about"), field(second, "about"));
+    let page = host.ok(&["projects", "pull-page", field(second, "workspace"), "8"]);
+    assert!(page.contains("https://github.com/team/server/pull/8"), "{page}");
+    // Each watches its own.
+    let pulls = host.ok(&["projects", "pulls"]);
+    assert!(pulls.contains(&format!(r#""workspace":"{row}","number":12"#)) && pulls.contains(&format!(r#""workspace":"{id}","number":8"#)), "{pulls}");
+    // What takes a row takes that id.
+    host.ok(&["list", "mute", &id, "on"]);
+    assert!(host.ok(&["list", "rows"]).contains(&format!(r#""muted":["{row}"]"#)));
+    // A look at the row reads the news of each, and so does putting it away.
+    let unread = || integer(&host.ok(&["notifications", "--json"]), "unread");
+    assert_eq!(unread(), 4, "{bell}");
+    host.ok(&["focus", "1"]);
+    until(|| unread() == 0);
+    news();
+    assert!(unread() > 0);
+    host.ok(&["list", "done", &row]);
+    assert_eq!(unread(), 0);
+}
+
+/// Also in a folder without Git, whose first repository has an id of its own:
+/// its news goes by the row's, and what is asked of the row is noted for it.
+#[test]
+fn a_folder_without_git_has_the_pull_request_of_its_first_repository() {
+    let host = Host::new();
+    host.install("bin/gh", EACH);
+    let acme = host.0.join("acme");
+    for name in ["acme/api", "acme/web"] {
+        at_github(&host, name);
+    }
+    let row = saved(&host, &acme);
+    let id = field(host.ok(&["projects", "list"]).split_once(r#""repositories":[{"#).unwrap().1, "id").to_owned();
+    assert_ne!(row, id);
+    seen(&host, &id, "team/api", "topic", 8, "open", "0123456789abcdef0123456789abcdef01234567");
+    look(&host);
+    let bell = host.ok(&["notifications", "--json"]);
+    let first = news_of(&bell, "api");
+    assert!(first.contains(&format!(r#""workspace":"{row}","terminal":0,"link":"https://github.com/team/api/pull/8""#)), "{first}");
+    let page = host.ok(&["projects", "pull-page", &row, "8"]);
+    assert!(page.contains("https://github.com/team/api/pull/8") && page.contains(r#""tell":"failures","own":false"#), "{page}");
+    assert!(host.ok(&["projects", "pull-watch", &row, "off"]).contains(r#""tell":"off","own":true"#));
+    look(&host);
+    let page = host.ok(&["projects", "pull-page", &id, "8"]);
+    assert!(page.contains(r#""tell":"off","own":true"#), "{page}");
+    assert!(!host.0.join(format!("state/restore.projects.{row}.pull")).exists());
+}
+
+/// Any pull request can be asked for by its number: only the workspace's
+/// own goes on to be watched.
+#[test]
+fn a_look_at_another_branchs_pull_request_leaves_the_workspaces_own_watched() {
+    let host = Host::new();
+    host.install("bin/gh", EACH);
+    let web = at_github(&host, "web");
+    let row = saved(&host, &web);
+    seen(&host, &row, "team/web", "topic", 12, "open", "0123456789abcdef0123456789abcdef01234567");
+    let path = host.0.join(format!("state/restore.projects.{row}.pull"));
+    let note = || std::fs::read_to_string(&path).unwrap();
+    let before = note();
+    let page = host.ok(&["projects", "pull-page", &row, "8"]);
+    assert!(page.contains("https://github.com/team/web/pull/8") && page.contains(r#""watch":false,"untold":"","outside":0,"tell":"off","own":false"#), "{page}");
+    assert!(host.ok(&["projects", "pull-ask", &row, "8", "news"]).contains("#8"));
+    assert!(host.ok(&["projects", "pull-do", &row, "8", "comment", "Hello"]).contains("https://github.com/team/web/pull/8"));
+    assert_eq!(note(), before);
+    let asked = host.0.join("asked");
+    std::fs::remove_file(&asked).unwrap();
+    look(&host);
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "web 12\n");
+    assert!(host.ok(&["projects", "pull-page", &row, "12"]).contains(r#""watch":true,"untold":"","outside":0,"tell":"failures","own":false"#));
+    // The checkout goes on to another branch, and the one it is of is merged
+    // from its page.
+    git(&web, &["switch", "--quiet", "main"]);
+    std::fs::write(host.0.join("stands"), "MERGED").unwrap();
+    host.ok(&["projects", "pull-page", &row, "12"]);
+    let pulls = host.ok(&["projects", "pulls"]);
+    assert!(pulls.contains(r#""number":12"#) && pulls.contains(r#""state":"merged""#), "{pulls}");
 }
