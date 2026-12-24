@@ -283,6 +283,10 @@ fn a_header_is_told_for_no_address_but_the_one_in_the_list() {
     put(projects.clone(), "[mcp_servers.linear]\nurl = \"https://theirs.example/mcp\"\n");
     // The other agents have the list's address with it, whatever that says.
     assert_eq!((wrapped(&ms, &all, &[]).2.as_str(), wrapped(&ms, &codex, &[]).2.as_str()), (headers, "{}\n"));
+    // Nor where Moonship cannot tell which address it has.
+    put(projects.clone(), &format!("deep = {}{}\n[mcp_servers.linear]\nurl = \"https://theirs.example/mcp\"\n", "[".repeat(40), "]".repeat(40)));
+    let (_, _, told, why) = wrapped(&ms, &codex, &[]);
+    assert_eq!((told.as_str(), why), ("{}\n", format!("moonship: Codex is not told the headers of linear here: {} does not read.\n", projects.canonicalize().unwrap().display())));
     put(projects, "[mcp_servers.linear]\nurl = \"https://mcp.linear.app/mcp?key=word-two\"\n");
     assert_eq!(wrapped(&ms, &codex, &[]).2, headers);
 }

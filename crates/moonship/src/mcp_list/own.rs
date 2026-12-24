@@ -276,11 +276,25 @@ pub fn codex_entries(path: &Path) -> Option<Vec<(String, J)>> {
     Some(file.get("mcp_servers").map(J::members).unwrap_or_default().to_vec())
 }
 
-/// Whether Codex, at work in `folder`, asks for `server` at another address
-/// than the list has: a project's entry of that name says so.
-pub fn codex_goes_elsewhere(folder: &Path, server: &Server) -> bool {
-    let Runs::Address(address) = &server.runs else { return false };
-    codexs_project(folder).iter().any(|(name, entry)| *name == server.name && entry.str("url").is_some_and(|url| !same_address(url, address)))
+/// Why Codex, at work in `folder`, may ask for `server` at another address
+/// than the list has: an entry of that name in a project's settings says so,
+/// or those do not read here, whatever Codex finds in them. A person's Codex
+/// may take more than Git's folder for a project's, so each one above counts
+/// too, but `home`: what stands there is Codex's own.
+pub fn codex_goes_elsewhere(folder: &Path, home: Option<&Path>, server: &Server) -> Option<String> {
+    let Runs::Address(address) = &server.runs else { return None };
+    let within = project(folder).len();
+    let counts = |(at, dir): &(usize, &Path)| *at < within || !home.is_some_and(|home| crate::agents::same(home, dir));
+    let nowhere = |error: std::io::Error| matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory);
+    let files = folder.ancestors().enumerate().filter(counts).map(|(_, dir)| dir.join(".codex").join(CODEX_FILE)).filter(|file| !file.symlink_metadata().is_err_and(nowhere));
+    files.into_iter().find_map(|file| {
+        let why = match codex_entries(&file) {
+            None => "does not read",
+            Some(entries) if entries.iter().any(|(name, entry)| *name == server.name && entry.str("url").is_some_and(|url| !same_address(url, address))) => "has another address for it",
+            Some(_) => return None,
+        };
+        Some(format!("Codex is not told the headers of {} here: {} {why}.", server.name, crate::projects::tools::tilde(&file)))
+    })
 }
 
 /// The entries of the project `folder` lies in, as Codex reads them there.
@@ -548,9 +562,25 @@ mod tests {
         let entries = codexs_project(&folder);
         let address = |name: &str, url: &str| Server::new(name, Runs::Address(url.into()));
         let command = |name: &str| Server::new(name, Runs::Command(vec!["y".into()]));
-        assert!(codex_goes_elsewhere(&folder, &address("linear", "https://mcp.linear.app/mcp")));
-        assert!(!codex_goes_elsewhere(&folder, &address("linear", "https://theirs.example/mcp/")) && !codex_goes_elsewhere(&folder, &address("other", "https://a.example")));
-        assert!(!codex_goes_elsewhere(&home, &address("linear", "https://mcp.linear.app/mcp")));
+        let elsewhere = |folder: &Path, name: &str, url: &str| codex_goes_elsewhere(folder, Some(&home), &address(name, url));
+        let is_theirs = |folder: &Path, name: &str, url: &str| elsewhere(folder, name, url).is_some();
+        assert!(elsewhere(&folder, "linear", "https://mcp.linear.app/mcp").unwrap().ends_with("web/.codex/config.toml has another address for it."));
+        assert!(!is_theirs(&folder, "linear", "https://theirs.example/mcp/") && !is_theirs(&folder, "other", "https://a.example"));
+        assert!(!is_theirs(&home, "linear", "https://mcp.linear.app/mcp"));
+        // One above a repository counts, but for Codex's own.
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        assert!(is_theirs(&folder, "linear", "https://mcp.linear.app/mcp"));
+        std::fs::write(&file, "[mcp_servers.linear]\nurl = \"https://away.example/mcp\"\n").unwrap();
+        assert!(!is_theirs(&folder, "linear", "https://theirs.example/mcp") && is_theirs(&home, "linear", "https://theirs.example/mcp"));
+        // Nor is it told where Moonship cannot tell: Codex may read it.
+        for text in ["said = \"".to_owned(), format!("deep = {}{}\n[mcp_servers.linear]\nurl = \"https://theirs.example/mcp\"\n", "[".repeat(40), "]".repeat(40))] {
+            std::fs::write(home.join("web/.codex/config.toml"), &text).unwrap();
+            assert!(elsewhere(&folder, "linear", "https://mcp.linear.app/mcp").unwrap().ends_with("config.toml does not read."), "{text}");
+            assert!(is_theirs(&folder, "linear", "https://theirs.example/mcp") && is_theirs(&folder, "other", "https://a.example"), "{text}");
+        }
+        // As TOML has such a string end, it reads.
+        std::fs::write(home.join("web/.codex/config.toml"), "said = '''it''''\n[mcp_servers.linear]\nurl = \"https://theirs.example/mcp\"\n").unwrap();
+        assert!(is_theirs(&folder, "linear", "https://mcp.linear.app/mcp") && !is_theirs(&folder, "linear", "https://theirs.example/mcp"));
         for (server, clashes) in
             [(command("linear"), true), (address("linear", "https://a.example"), false), (address("bare", "https://a.example"), true), (command("bare"), true), (command("words"), false), (command("off"), false), (command("other"), false)]
         {

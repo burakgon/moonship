@@ -41,11 +41,21 @@ pub fn run(args: &[&str]) -> Result<(), String> {
     match asked.headers {
         None => Err(becomes(server, &around)?),
         Some(one) => {
-            let folder = std::env::current_dir().unwrap_or_default();
             // Codex puts a project's entry of the same name together with
             // this one, and asks for its headers here too: they are for the
             // address of the list and for no other.
-            let told = if asked.login && own::codex_goes_elsewhere(&folder, server) { "{}".into() } else { headers(server, one, &around)? };
+            let elsewhere = match std::env::current_dir() {
+                _ if !asked.login => None,
+                Ok(folder) => own::codex_goes_elsewhere(&folder, std::env::var_os("HOME").as_deref().map(Path::new), server),
+                Err(_) => Some(format!("Codex is not told the headers of {} here: its folder is gone.", server.name)),
+            };
+            let told = match elsewhere {
+                Some(why) => {
+                    eprintln!("moonship: {why}");
+                    "{}".into()
+                }
+                None => headers(server, one, &around)?,
+            };
             let _ = writeln!(std::io::stdout(), "{told}");
             Ok(())
         }

@@ -167,7 +167,7 @@ struct Toml<'a> {
     left: usize,
 }
 
-impl Toml<'_> {
+impl<'a> Toml<'a> {
     fn all(&mut self, text: &str, mut each: impl FnMut(&[String], Range<usize>, &[&str])) -> Option<J> {
         let (mut root, mut names) = (J::obj(), Names::default());
         let mut table: Vec<String> = Vec::new();
@@ -315,12 +315,15 @@ impl Toml<'_> {
 
     /// A string in one of the four ways TOML writes one.
     fn string(&mut self) -> Option<String> {
-        for quote in ["'''", "'"] {
-            if self.eat(quote) {
-                let (said, rest) = self.rest.split_once(quote).filter(|(said, _)| quote.len() == 3 || !said.contains('\n'))?;
-                self.rest = rest;
-                return Some(if quote.len() == 3 { without_first_break(said) } else { said }.to_owned());
-            }
+        if self.eat("'''") {
+            let (said, rest) = self.rest.split_once("'''")?;
+            self.rest = rest;
+            return Some(without_first_break(said).to_owned() + self.more_of('\''));
+        }
+        if self.eat("'") {
+            let (said, rest) = self.rest.split_once('\'').filter(|(said, _)| !said.contains('\n'))?;
+            self.rest = rest;
+            return Some(said.to_owned());
         }
         let many = self.eat("\"\"\"");
         if !many {
@@ -331,12 +334,7 @@ impl Toml<'_> {
         let mut said = String::new();
         loop {
             if many && self.eat("\"\"\"") {
-                // Up to two quotes may stand before the three that end it.
-                while self.rest.starts_with('"') && !said.ends_with("\"\"") {
-                    self.eat("\"");
-                    said.push('"');
-                }
-                return Some(said);
+                return Some(said + self.more_of('"'));
             }
             let c = self.rest.chars().next()?;
             self.rest = &self.rest[c.len_utf8()..];
@@ -380,6 +378,14 @@ impl Toml<'_> {
             }
         }
     }
+
+    /// The one or two quotes that may stand before the three that end a
+    /// string: they come after them, as those are found first.
+    fn more_of(&mut self, quote: char) -> &'a str {
+        let (said, rest) = self.rest.split_at(self.rest.chars().take(2).take_while(|c| *c == quote).count());
+        self.rest = rest;
+        said
+    }
 }
 
 fn without_first_break(text: &str) -> &str {
@@ -410,7 +416,9 @@ mod tests {
         for text in ["a = ", "a = \"x", "[a", "a = 1\na = 2", "a = [1, 2", "a = \"x\" b = 1", "= 1", "a = { b = 1", "a = \"\\q\"", "a.b = 1\na = 2"] {
             assert_eq!(toml_or_why(text), Err(Unread::Not), "{text}");
         }
-        assert_eq!(toml("a = \"\"\"x\"\"\"\"\"").unwrap().text(), r#"{"a":"x\"\""}"#);
+        // Up to two quotes may stand before the three that end it.
+        for (text, said) in [("\"\"\"x\"\"\"\"\"", "x\"\""), ("\"\"\"\\\"\\\"\"\"\"\"", "\"\"\""), ("'''it''''", "it'"), ("'''x'''''", "x''"), ("''''''", ""), ("''", "")] {
+            assert_eq!(toml(&format!("a = {text}\nb = 1")).unwrap().str("a"), Some(said), "{text}");
         }
     }
 
