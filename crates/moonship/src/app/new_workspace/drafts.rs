@@ -1,8 +1,10 @@
 //! What is written for new work and not started, for each project apart: the
-//! words, the pictures and files that go with them, and who was chosen for
-//! them by hand. The words outlive the window, in a file for each project;
-//! the rest stays for as long as the window is open.
+//! words, the pictures and files that go with them, and who and what was
+//! chosen for them by hand. The words outlive the window, in a file for each
+//! project; the rest stays for as long as the window is open.
+use super::Place;
 use crate::app::kept;
+use crate::models::Choice;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -36,11 +38,31 @@ pub struct Draft {
     /// that was.
     pub profile: Option<String>,
     pub form: Option<bool>,
+    pub set: Set,
+}
+
+/// How the work is to begin, where that was chosen for it by hand.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Set {
+    /// The model and effort, by the profile they were chosen for.
+    pub choice: Option<(String, Choice)>,
+    /// Where it goes and what a new branch goes on from, chosen from the
+    /// folder that comes first.
+    pub place: Option<(String, Place, Place)>,
+    /// The names written for it and its branch.
+    pub name: String,
+    pub branch: String,
 }
 
 impl Draft {
     fn nothing(&self) -> bool {
         self.words.trim().is_empty() && self.files.is_empty()
+    }
+
+    /// Whether the page says what it said with `other` on it. Its place is
+    /// another by then where its project is.
+    fn says(&self, other: &Draft) -> bool {
+        (&self.words, &self.files, &self.profile, self.form) == (&other.words, &other.files, &other.profile, other.form)
     }
 }
 
@@ -124,9 +146,11 @@ impl Drafts {
             })
         });
         let (id, draft) = match brought {
-            Some((from, draft)) => {
+            Some((from, (id, mut draft))) => {
+                // The branches and models there are others.
+                draft.set = Set { name: draft.set.name, ..Set::default() };
                 self.moves(from, &of);
-                draft
+                (id, draft)
             }
             None => self.last_of(&of),
         };
@@ -157,7 +181,7 @@ impl Drafts {
         let mut page = self.page.take()?;
         let of = (computer.to_owned(), root.to_owned());
         self.load(&of);
-        let left = page.came.take().filter(|came| came.shown == now);
+        let left = page.came.take().filter(|came| came.shown.says(&now));
         if left.is_none() && !now.nothing() {
             self.page = Some(Page { of: of.clone(), id: page.id, words: now.words, came: None });
             self.moves(page.of, &of);
@@ -173,7 +197,8 @@ impl Drafts {
         };
         self.write(&page.of);
         let (id, was) = self.last_of(&of);
-        let shown = Draft { profile: was.profile.clone().or_else(|| hand.profile.clone()), form: was.form.or(hand.form), ..was.clone() };
+        let set = if was.nothing() && was.set == Set::default() { hand.set.clone() } else { was.set.clone() };
+        let shown = Draft { profile: was.profile.clone().or_else(|| hand.profile.clone()), form: was.form.or(hand.form), set, ..was.clone() };
         let came = (!was.nothing()).then(|| Came { was, shown: shown.clone(), hand });
         self.page = Some(Page { of: of.clone(), id, words: shown.words.clone(), came });
         self.write(&of);
@@ -207,7 +232,7 @@ impl Drafts {
         self.carried = self
             .page
             .as_ref()
-            .filter(|page| page.came.as_ref().is_none_or(|came| came.shown != *now))
+            .filter(|page| page.came.as_ref().is_none_or(|came| !came.shown.says(now)))
             .map(|page| ((computer.to_owned(), root.to_owned()), page.id, Instant::now()));
     }
 
@@ -308,7 +333,7 @@ impl Drafts {
     fn lay(&mut self, of: &Of, id: u64, draft: Draft) {
         let drafts = &mut self.shelves.entry(of.clone()).or_default().drafts;
         drafts.retain(|(_, known)| !known.nothing());
-        if !draft.nothing() || drafts.is_empty() && (draft.profile.is_some() || draft.form.is_some()) {
+        if !draft.nothing() || drafts.is_empty() && (draft.profile.is_some() || draft.form.is_some() || draft.set != Set::default()) {
             drafts.push((id, draft));
         }
     }
@@ -545,8 +570,10 @@ mod tests {
         drafts.keep("Fix the scroll");
         let (_, id) = drafts.on_page().unwrap();
         drafts.carry("studio", "/srv/ingest", &words("Fix the scroll"));
-        drafts.close(words("Fix the scroll"));
-        assert_eq!(drafts.open("studio", "/srv/ingest").words, "Fix the scroll");
+        // Of what was chosen for it only its name is of use there.
+        let set = Set { place: Some(("/work/orbit".into(), Place::Folder, Place::From("fix/scroll".into(), String::new()))), name: "Scroll".into(), branch: "fix/it".into(), choice: None };
+        drafts.close(Draft { set, ..words("Fix the scroll") });
+        assert_eq!(drafts.open("studio", "/srv/ingest"), Draft { set: Set { name: "Scroll".into(), ..Set::default() }, ..words("Fix the scroll") });
         assert_eq!((drafts.on_page(), next("/work/orbit")), (Some((("studio".into(), "/srv/ingest".into()), id)), String::new()));
         // Another page came instead: they stay where they were written.
         drafts.carry("local", "/work/atlas", &words("Fix the scroll"));

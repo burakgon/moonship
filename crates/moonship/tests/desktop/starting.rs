@@ -1038,6 +1038,72 @@ fn return_with_a_profile_signed_out_opens_its_sign_in_keeps_the_words_and_starts
     until(|| app.row("local.Fix_the_login").is_some_and(|row| row.front));
 }
 
+/// What was chosen for new work waits with its words, for as long as the
+/// window is open: the model and effort, the branch and where that starts,
+/// and the names written for it.
+#[test]
+fn what_was_chosen_for_new_work_is_there_again_with_its_words() {
+    let host = Client::new();
+    install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    signed_in(&host);
+    install_in(&host, ".local/bin/codex", AGENT);
+    github_fixture(&host);
+    git(&host, &["commit", "-qm", "First", "--allow-empty"]);
+    git(&host, &["branch", "fix/scroll"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\nworkspace local.Orbit ");
+    new_card(&mut app);
+    app.ask("commit Finish scrolling");
+    until(|| {
+        picker(&mut app);
+        let there = picker_column(&mut app, "model").iter().any(|model| model == "Haiku 5.5");
+        close_picker(&mut app);
+        there
+    });
+    pick(&mut app, "agent", "Haiku 5.5");
+    pick(&mut app, "agent", "High");
+    on_a_branch(&mut app, "main");
+    pick(&mut app, "place", "branches");
+    see(&mut app, "picker card ");
+    app.ask("commit scr");
+    app.ask(RETURN);
+    until(|| place(&mut app).ends_with(" from fix/scroll"));
+    options(&mut app);
+    for (field, words) in [("new-name field", "Scrolling"), ("new-branch field", "fix/scrolling")] {
+        app.click(field);
+        app.ask(&format!("commit {words}"));
+    }
+    let chosen = |app: &mut App| (words(app), chip(app, "agent"), place(app));
+    let was = chosen(&mut app);
+    assert_eq!(was, ("Finish scrolling".into(), "Claude Code | Haiku 5.5 · High".into(), "New Branch | fix/scrolling from fix/scroll".into()));
+    app.ask(ESCAPE);
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    new_card(&mut app);
+    until(|| !app.scene().contains(" reading\n"));
+    assert_eq!(chosen(&mut app), was);
+    options(&mut app);
+    let scene = app.scene();
+    assert!(scene.lines().any(|line| line.starts_with("new-name field ") && line.contains(" text Scrolling | ")), "{scene}");
+    // The project's own folder, chosen, is there again as well.
+    pick(&mut app, "place", "folder");
+    let was = chosen(&mut app);
+    app.ask(ESCAPE);
+    until(|| !app.scene().contains("new-workspace page "));
+    new_card(&mut app);
+    assert_eq!(chosen(&mut app), was);
+    pick(&mut app, "place", "own");
+    until(|| place(&mut app) == "New Branch | fix/scrolling from fix/scroll");
+    // Once it is started the next begins as ever.
+    app.ask(RETURN);
+    until(|| app.row("local.Scrolling").is_some_and(|row| row.front));
+    assert_eq!(git(&host, &["rev-parse", "--abbrev-ref", "fix/scrolling"]).trim(), "fix/scrolling");
+    new_card(&mut app);
+    let now = chosen(&mut app);
+    assert!(now.0.is_empty() && now.1 == "Claude Code" && now.2.starts_with("Project Folder"), "{now:?}");
+}
+
 #[test]
 fn a_fresh_reading_asked_for_while_one_is_being_read_is_read_again_once_that_one_ends() {
     let host = Client::new();

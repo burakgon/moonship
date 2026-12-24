@@ -35,6 +35,7 @@ use crate::{
 mod card;
 mod drafts;
 pub use drafts::{Draft, Drafts, Of};
+use drafts::Set;
 mod options;
 pub(crate) use options::is_pull_base;
 mod page;
@@ -472,7 +473,7 @@ fn offered(bar: &Bar) -> Option<Vec<Profile>> {
 type Naming = (String, String);
 
 impl NewWorkspace {
-    pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, draft: Draft) -> Self {
+    pub fn open(view: View, bar: &Bar, connection: Connection, source: Option<Source>, here: bool, mut draft: Draft) -> Self {
         let agents = bar.projects.task_agents.clone();
         let profiles = offered(bar);
         let agent = connection
@@ -578,6 +579,10 @@ impl NewWorkspace {
             card.connection.ask_usage(&read, &view.waker(), false);
             card.take_profile(profile);
         }
+        // Asked for from what is in front, it goes on from there.
+        if here {
+            draft.set.place = None;
+        }
         card.go_on(draft);
         card
     }
@@ -590,12 +595,27 @@ impl NewWorkspace {
             files: self.paths(),
             profile: (self.by_hand && self.profiles.is_some()).then(|| self.profile.clone()),
             form: self.form_chosen(),
+            set: self.set_by_hand(),
+        }
+    }
+
+    fn set_by_hand(&self) -> Set {
+        let choice = self.chosen_profile().filter(|profile| self.choice.model != profile.model || self.choice.effort != profile.effort);
+        let place = self.source.as_ref().filter(|source| {
+            let usual = source.place();
+            self.place != usual || self.kept_from != Place::Fresh && self.kept_from != usual
+        });
+        Set {
+            choice: choice.map(|profile| (profile.id.clone(), self.choice.clone())),
+            place: place.map(|source| (source.folder.clone(), self.place.clone(), self.kept_from.clone())),
+            name: self.name.value.clone(),
+            branch: self.branch_name.value.clone(),
         }
     }
 
     /// Goes on with what was written for its project, in place of what is on
     /// it. Where nobody was chosen for that by hand, or one who is gone, the
-    /// project's own starts.
+    /// project's own starts; and so with the rest of what was chosen.
     pub fn go_on(&mut self, draft: Draft) {
         self.composer.set(&draft.words);
         self.composer.files = draft.files.iter().filter_map(|path| File::of(path)).collect();
@@ -608,6 +628,23 @@ impl NewWorkspace {
             self.take_profile(id);
         }
         (self.chat, self.form_chosen) = (draft.form.unwrap_or(self.usual_chat), draft.form.is_some());
+        let Set { choice, place, name, branch } = draft.set;
+        if let Some((_, choice)) = choice.filter(|(profile, _)| *profile == self.profile) {
+            self.choice = choice;
+        }
+        if let Some((source, (from, place, kept_from))) = self.source.as_ref().zip(place) {
+            // What goes on from where the person was does so from there
+            // alone, and there may be no row to put work there by any more.
+            let there = |place: &Place| match place {
+                Place::Here => source.folder == from,
+                Place::Folder => !source.beside,
+                _ => true,
+            };
+            if there(&place) && there(&kept_from) {
+                (self.place, self.kept_from) = (place, kept_from);
+            }
+        }
+        (self.name, self.branch_name) = (TextField::new(name, false), TextField::new(branch, false));
     }
 
     /// Chooses the profile its project's work starts with, where its
@@ -695,9 +732,13 @@ impl NewWorkspace {
 
     /// With what was asked for before, and why it came to nothing.
     pub fn again(view: View, bar: &Bar, connection: Connection, order: Order, says: String) -> Self {
-        let draft = Draft { words: order.words, files: order.files, ..Draft::default() };
+        let set = Set { name: order.name, branch: order.branch.unwrap_or_default(), ..Set::default() };
+        let draft = Draft { words: order.words, files: order.files, set, ..Draft::default() };
         let mut card = Self::open(view, bar, connection, Some(order.source), false, draft);
         (card.agent, card.place, card.says) = (order.agent, order.place, Some(says));
+        if card.place.branches() {
+            card.kept_from = card.place.clone();
+        }
         (card.chat, card.usual_chat) = (order.chat, order.chat);
         if card.profiles.is_some() {
             card.take_profile(order.profile);
