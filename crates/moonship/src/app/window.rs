@@ -802,7 +802,7 @@ fn write(
         // those acknowledgements before reading their own answer.
         let typing = remote && matches!(request, Request::Write { .. });
         let still_current =
-            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).subscription()==Some(*seq));
+            || matches!(&asker,Some(Asker::Input(live,seq)) if lock(live).takes(*seq));
         if typing && !still_current() {
             continue;
         }

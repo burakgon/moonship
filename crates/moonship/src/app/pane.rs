@@ -122,6 +122,15 @@ impl Live {
     pub fn accepting(&self) -> Option<Subscription> {
         self.subscription().filter(|_| self.owed == 0)
     }
+
+    /// Whether what was typed by this key is for the program there still:
+    /// also once the Terminal is shown no more, as long as the way to it was
+    /// not interrupted since.
+    pub fn takes(&self, typed: Subscription) -> bool {
+        let there = self.stream.is_some() || self.detached;
+        !self.connection.stale() && there && !self.recovering && !self.done && typed == Subscription(self.connections, self.connection.interruptions())
+    }
+
     /// Whether its program is over: then it waits for nothing.
     pub fn over(&self) -> bool {
         self.ended
@@ -2303,6 +2312,23 @@ mod tests {
         pane.send(b"live".to_vec());
         assert_eq!(rx.try_recv().unwrap().0, Request::Write { id: 42, bytes: b"live".to_vec() });
         assert!(rx.try_recv().is_err());
+    }
+
+    /// What is typed right before its Terminal goes out of sight is for the
+    /// program there still, unless the way to it was interrupted since.
+    #[test]
+    fn what_was_typed_is_for_a_terminal_that_is_shown_no_more() {
+        let (mut pane, sent) = attaching();
+        let route = lock(&pane.live).connection.clone();
+        route.follow(true);
+        lock(&pane.live).owed = 0;
+        pane.send(b"begun".to_vec());
+        let Ok((_, Some(Asker::Input(live, typed)))) = sent.try_recv() else { panic!("nothing was sent") };
+        drop(pane);
+        assert!(lock(&live).subscription().is_none() && lock(&live).takes(typed));
+        route.follow(false);
+        route.follow(true);
+        assert!(!lock(&live).takes(typed));
     }
 
     #[test]
