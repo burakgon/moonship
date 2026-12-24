@@ -2638,7 +2638,7 @@ fn an_image_timg_sends_is_drawn_and_answers_nothing() {
 #[test]
 fn the_app_fits_its_terminal_to_its_window() {
     let ms = Moonship::new();
-    let id = ms.open(&["sh", "-c", "trap 'stty size' WINCH; while :; do sleep 0.05; done"]);
+    let id = ms.open(&["sh", "-c", PRINTS_SIZE]);
     ms.ok(&["resize", &id, "20", "3"]);
     let (cw, ch) = Picture::render(&ms, &id, 20, 3).cell;
     let mut app = AppWindow::open(&ms, &id);
@@ -7680,8 +7680,10 @@ fn last_size(ms: &Moonship, id: &str) -> Option<(usize, usize)> {
     Some((rows.parse().ok()?, cols.parse().ok()?))
 }
 
-/// A program that prints its Terminal's size each time it changes.
-const PRINTS_SIZE: &str = "trap 'stty size' WINCH; while :; do sleep 0.05; done";
+/// A program that prints its Terminal's size each time it changes. Its trap
+/// only takes note: a shell loses the signal that comes while the trap of the
+/// one before still runs.
+const PRINTS_SIZE: &str = "trap new=1 WINCH; while :; do [ -z \"$new\" ] || { new=; stty size; }; sleep 0.05; done";
 
 #[test]
 fn the_app_opens_as_its_settings_say() {
