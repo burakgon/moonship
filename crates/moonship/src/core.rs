@@ -297,6 +297,8 @@ struct Core {
     /// another Keeper's Terminals, which wait to be restored and are never
     /// written over until they are.
     kept: Option<Vec<u8>>,
+    /// Puts that file on the disk itself, once the Core serves.
+    flusher: Option<restore::Flusher>,
     /// Whether what comes back after a reboot may have changed since it
     /// was last kept.
     restore_changed: bool,
@@ -508,8 +510,16 @@ impl Core {
         self.restore_changed = false;
         let (Some(path), Some(kept)) = (&self.restore_path, &self.kept) else { return };
         let bytes = restore::encode(self.owner, &self.restorable());
-        if bytes != *kept && restore::write(path, &bytes).is_ok() {
+        if bytes == *kept {
+            return;
+        }
+        if restore::write(path, &bytes).is_ok() {
             self.kept = Some(bytes);
+            self.flusher.iter().for_each(restore::Flusher::changed);
+        } else {
+            // A full disk has room again at some time, and nothing else may
+            // change until then.
+            let _ = self.kq.after(KEEP, KEEP_AGAIN);
         }
     }
 
@@ -1053,6 +1063,7 @@ impl Core {
             owner: (0, 0),
             restore_path: restore::path(),
             kept: Some(Vec::new()),
+            flusher: None,
             restore_changed: true,
             following: BTreeSet::new(),
             settling: false,
@@ -1103,6 +1114,7 @@ impl Core {
         crate::usage::alerts::start();
         crate::projects::watch::start();
         self.files = files::Files::new(&self.exe);
+        self.flusher = self.restore_path.clone().and_then(restore::Flusher::start);
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 if let Some(t) = self.terminals.get(&id)
@@ -1174,6 +1186,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
             (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
+            (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -3291,6 +3304,12 @@ fn asks_for_trust(screen: &vt::Screen) -> bool {
 /// The timer that asks the Terminals whether they have gone quiet: no
 /// program's pid.
 const SETTLE: usize = 0;
+
+/// The timer after which what comes back after a reboot is written again
+/// where the disk did not take it, above every process's number; and how
+/// long that is.
+const KEEP: usize = 1 << 38;
+const KEEP_AGAIN: Duration = Duration::from_secs(5);
 
 /// The timers that look for what a Terminal shows: the first is this, then
 /// one for each Terminal, above every process's number.
