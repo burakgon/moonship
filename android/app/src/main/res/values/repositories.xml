@@ -73,4 +73,49 @@
     <string name="repository_start_all_again">Start its agents again to give them the folder.</string>
     <string name="repository_tell">Tell %1$s where it is: %2$s.</string>
     <string name="repository_tell_all">Tell its agents where it is: %1$s.</string>
+    <!-- Deleting a piece of work that has several. "web and server", or "5 repositories", as "of" is followed by it. -->
+    <string name="delete_of">%1$s</string>
+    <plurals name="delete_of_count">
+        <item quantity="one">%1$d repository</item>
+        <item quantity="other">%1$d repositories</item>
+    </plurals>
+    <!-- Whose branch it is: "web’s branch main goes too". The second is for a name that ends in s. -->
+    <string name="delete_whose">%1$s’s</string>
+    <string name="delete_whose_s">%1$s’</string>
+    <string name="delete_all_go">The folders and branches of %1$s go.</string>
+    <string name="delete_folders_of_go">The folders of %1$s go.</string>
+    <!-- What becomes of the branches follows: one of the next lines, or two with a semicolon between them. -->
+    <string name="delete_folders_go">Their folders go. %1$s.</string>
+    <string name="delete_one_goes">%1$s branch %2$s goes too</string>
+    <!-- The first is the branch, the second is "in web and server". -->
+    <string name="delete_branch_goes">The branch %1$s goes too %2$s</string>
+    <string name="delete_branches_go">The branches of %1$s go too</string>
+    <plurals name="delete_nowhere">
+        <item quantity="one">%1$d commit is nowhere else</item>
+        <item quantity="other">%1$d commits are nowhere else</item>
+    </plurals>
+    <!-- Each ends with "2 commits are nowhere else". -->
+    <string name="delete_one_stays">%1$s branch %2$s stays: %3$s</string>
+    <string name="delete_whose_stays">%1$s stays: %2$s</string>
+    <string name="delete_branch_stays">The branch %1$s stays %2$s: %3$s</string>
+    <string name="delete_it_stays">it stays %1$s: %2$s</string>
+    <string name="delete_branches_stay">The branches of %1$s stay: %2$s</string>
+    <string name="delete_branches_stay_too">the branches of %1$s stay: %2$s</string>
+    <!-- Which files go for good that lie beside the repositories, or beside the only one. -->
+    <string name="delete_loose">Lost for good, made or changed beside the repositories: %1$s.</string>
+    <string name="delete_loose_one">Lost for good, made or changed beside the repository: %1$s.</string>
+    <!-- "1 uncommitted file of web and 3 of server are kept in Git’s stash." -->
+    <plurals name="delete_stash_first">
+        <item quantity="one">%1$d uncommitted file of %2$s</item>
+        <item quantity="other">%1$d uncommitted files of %2$s</item>
+    </plurals>
+    <string name="delete_stash_next">%1$d of %2$s</string>
+    <plurals name="delete_stash_of">
+        <item quantity="one">%2$s is kept in Git’s stash.</item>
+        <item quantity="other">%2$s are kept in Git’s stash.</item>
+    </plurals>
+    <plurals name="delete_stash_count">
+        <item quantity="one">%1$d uncommitted file of %2$d repositories is kept in Git’s stash.</item>
+        <item quantity="other">%1$d uncommitted files of %2$d repositories are kept in Git’s stash.</item>
+    </plurals>
 </resources>

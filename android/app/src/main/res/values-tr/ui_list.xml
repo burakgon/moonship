@@ -59,10 +59,6 @@
     <!-- Deleting -->
     <string name="home_delete">Çalışma Alanını Sil</string>
     <string name="home_lost">Git bunları yok saydığı için kalıcı olarak kaybolur: %1$s.</string>
-    <plurals name="home_lost_more">
-        <item quantity="one">Git bunları yok saydığı için kalıcı olarak kaybolur: %1$s ve %2$d tane daha.</item>
-        <item quantity="other">Git bunları yok saydığı için kalıcı olarak kaybolur: %1$s ve %2$d tane daha.</item>
-    </plurals>
     <plurals name="home_unsaved">
         <item quantity="one">Kaydetmediğiniz değişiklikleri olan %1$d açık dosya.</item>
         <item quantity="other">Kaydetmediğiniz değişiklikleri olan %1$d açık dosya.</item>
@@ -74,8 +70,8 @@
     <string name="home_folder_goes">Klasörü silinir.</string>
     <string name="home_both_go">Klasörü ve dalı silinir.</string>
     <plurals name="home_branch_stays">
-        <item quantity="one">Klasörü silinir. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
-        <item quantity="other">Klasörü silinir. %1$s dalı kalır: %2$d commit başka hiçbir yerde yok.</item>
+        <item quantity="one">Klasörü silinir. %2$s dalı kalır: %1$d commit başka hiçbir yerde yok.</item>
+        <item quantity="other">Klasörü silinir. %2$s dalı kalır: %1$d commit başka hiçbir yerde yok.</item>
     </plurals>
     <string name="home_kept">Bilgisayarda kaldı: %1$s</string>
     <string name="home_questions">Size soruları var</string>

@@ -73,4 +73,49 @@
     <string name="repository_start_all_again">Klasörü vermek için ajanlarını yeniden başlatın.</string>
     <string name="repository_tell">%1$s ajanına yerini söyleyin: %2$s.</string>
     <string name="repository_tell_all">Ajanlarına yerini söyleyin: %1$s.</string>
+    <!-- Deleting a piece of work that has several. "web and server", or "5 repositories", as "of" is followed by it. -->
+    <string name="delete_of">%1$s depolarının</string>
+    <plurals name="delete_of_count">
+        <item quantity="one">%1$d deponun</item>
+        <item quantity="other">%1$d deponun</item>
+    </plurals>
+    <!-- Whose branch it is: "web’s branch main goes too". The second is for a name that ends in s. -->
+    <string name="delete_whose">%1$s deposundaki</string>
+    <string name="delete_whose_s">%1$s deposundaki</string>
+    <string name="delete_all_go">%1$s klasörleri ve dalları silinir.</string>
+    <string name="delete_folders_of_go">%1$s klasörleri silinir.</string>
+    <!-- What becomes of the branches follows: one of the next lines, or two with a semicolon between them. -->
+    <string name="delete_folders_go">Klasörleri silinir. %1$s.</string>
+    <string name="delete_one_goes">%1$s %2$s dalı da silinir</string>
+    <!-- The first is the branch, the second is "in web and server". -->
+    <string name="delete_branch_goes">%1$s dalı %2$s da silinir</string>
+    <string name="delete_branches_go">%1$s dalları da silinir</string>
+    <plurals name="delete_nowhere">
+        <item quantity="one">%1$d commit başka hiçbir yerde yok</item>
+        <item quantity="other">%1$d commit başka hiçbir yerde yok</item>
+    </plurals>
+    <!-- Each ends with "2 commits are nowhere else". -->
+    <string name="delete_one_stays">%1$s %2$s dalı kalır: %3$s</string>
+    <string name="delete_whose_stays">%1$s kalır: %2$s</string>
+    <string name="delete_branch_stays">%1$s dalı %2$s kalır: %3$s</string>
+    <string name="delete_it_stays">%1$s kalır: %2$s</string>
+    <string name="delete_branches_stay">%1$s dalları kalır: %2$s</string>
+    <string name="delete_branches_stay_too">%1$s dalları kalır: %2$s</string>
+    <!-- Which files go for good that lie beside the repositories, or beside the only one. -->
+    <string name="delete_loose">Depoların yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %1$s.</string>
+    <string name="delete_loose_one">Deponun yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %1$s.</string>
+    <!-- "1 uncommitted file of web and 3 of server are kept in Git’s stash." -->
+    <plurals name="delete_stash_first">
+        <item quantity="one">%2$s deposundaki %1$d</item>
+        <item quantity="other">%2$s deposundaki %1$d</item>
+    </plurals>
+    <string name="delete_stash_next">%2$s deposundaki %1$d</string>
+    <plurals name="delete_stash_of">
+        <item quantity="one">%2$s commit edilmemiş dosya Git’in stash’inde saklanır.</item>
+        <item quantity="other">%2$s commit edilmemiş dosya Git’in stash’inde saklanır.</item>
+    </plurals>
+    <plurals name="delete_stash_count">
+        <item quantity="one">%2$d depodaki commit edilmemiş %1$d dosya Git’in stash’inde saklanır.</item>
+        <item quantity="other">%2$d depodaki commit edilmemiş %1$d dosya Git’in stash’inde saklanır.</item>
+    </plurals>
 </resources>

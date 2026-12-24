@@ -23,7 +23,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Deletion
-import com.bgnresearch.moonship.bridge.Kept
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
@@ -73,9 +72,6 @@ internal class DeleteWorkspace(val host: Computer, val row: WorkspaceInfo) : Tas
         }
     }
 }
-
-/** What the computer kept of a workspace that was deleted, by its names there; null where nothing of it is left. */
-internal fun Kept.words(): String? = listOf(stash, branch).filter { it.isNotEmpty() }.joinToString(", ") { visibleText(it) }.ifEmpty { null }
 
 internal fun Exception.explanation() = (this as? LinkException)?.detail?.takeIf { it.isNotBlank() }?.take(512)?.let(::visibleText)
 
@@ -127,26 +123,16 @@ private fun lines(host: Computer, row: WorkspaceInfo, seen: Deletion): List<Pair
     val sessions = row.terminals.mapNotNull(host.sessions::get)
     val working = sessions.filter { it.signal == Signal.Working }.map { visibleText(it.tabTitle) }
     val unsaved = sessions.sumOf { session -> session.documents.count { it.dirty } }
+    val say = LossWords(appWords())
     return buildList {
-        if (seen.lost.isNotEmpty()) {
-            val shown = seen.lost.take(4).joinToString(", ") { visibleText(it) }
-            val rest = (seen.lost.size - 4).coerceAtLeast(0) + seen.more
-            add((if (rest > 0) pluralStringResource(R.plurals.home_lost_more, rest, shown, rest) else t(R.string.home_lost, shown)) to ink.danger)
-        }
+        for (words in say.lost(seen)) add(words to ink.danger)
         // Where the folder stays, what is not saved can still be saved there.
         if (unsaved > 0 && seen.folder == "deleted") add(pluralStringResource(R.plurals.home_unsaved, unsaved, unsaved) to ink.danger)
         if (seen.folder != "kept" && host.ships.holds(row)) add(t(R.string.changes_words_go) to ink.danger)
         if (working.size == 1) add(t(R.string.delete_working_one, working.first()) to ink.warning)
         else if (working.isNotEmpty()) add(pluralStringResource(R.plurals.home_still_working, working.size, working.size) to ink.warning)
-        add(when {
-            seen.folder == "deleted" && seen.branch.isEmpty() -> t(R.string.home_folder_goes)
-            seen.folder == "deleted" && seen.commits > 0 -> pluralStringResource(R.plurals.home_branch_stays, seen.commits, visibleText(seen.branch), seen.commits)
-            seen.folder == "deleted" -> t(R.string.home_both_go)
-            seen.folder == "missing" -> t(R.string.delete_missing)
-            seen.folder == "shared" -> t(R.string.delete_shared)
-            else -> t(R.string.delete_kept)
-        } to ink.muted)
-        if (seen.uncommitted > 0) add(pluralStringResource(R.plurals.delete_stash, seen.uncommitted, seen.uncommitted) to ink.muted)
+        add(say.goes(seen) to ink.muted)
+        say.stash(seen)?.let { add(it to ink.muted) }
         if (seen.terminals > 0) add(pluralStringResource(R.plurals.delete_tabs, seen.terminals, seen.terminals) to ink.muted)
     }
 }
