@@ -339,6 +339,57 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     until(|| both.last()[1] == "Two of a kind");
 }
 
+/// Left empty, the message of each is written by the agent, for what changed
+/// there. The step goes on while its person is in another workspace, and what
+/// came of it is said as they come back, once.
+#[test]
+fn a_commit_in_both_has_words_for_each_and_goes_on_while_its_person_is_elsewhere() {
+    // It waits with the first until they have left.
+    const WRITES: &str = r#"#!/bin/sh
+[ "$1" = -p ] || exit 0
+case "$(cat)" in
+    *notes.txt*) says="Draw twice" ;;
+    *) says="Say two"; while [ ! -e "$HOME/go-on" ]; do /bin/sleep 0.05; done ;;
+esac
+printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}' "$says"
+"#;
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        install_in(host, ".local/bin/claude", WRITES);
+        let notes = repository(host, "notes");
+        shell_in(host, &notes);
+        host.ok(&["projects", "add", notes.to_str().unwrap()]);
+    });
+    both.app.click("ship-box 0");
+    both.app.click("ship-box 1.0");
+    both.says("next Commit 1 File in server");
+    both.app.click("ship-box 1");
+    both.says("next Commit 2 Files in server");
+    both.app.click("ship-repository 0");
+    both.says("next Commit 1 File in web");
+    see(&mut both.app, "\nship write ");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    both.app.menu_from("ship more");
+    both.app.choose("Commit 3 Files in web and server");
+    both.says("busy Committing…");
+    // To the Terminal of the other project, and back.
+    let goes = |both: &mut Both, terminal: &str, several: bool| {
+        both.host.ok(&["focus", terminal]);
+        until(|| both.app.scene().contains("\nship-repository 0 ") == several);
+    };
+    goes(&mut both, "2", false);
+    std::fs::write(both.host.0.join("go-on"), "").unwrap();
+    until(|| both.last() == ["Say two", "Draw twice"]);
+    goes(&mut both, "1", true);
+    both.says("said Committed in web and server.");
+    // Neither has anything to commit, so the choice stays where it was.
+    both.says("next Push Branch in web");
+    goes(&mut both, "2", false);
+    goes(&mut both, "1", true);
+    let panel = panel_of(&mut both.app);
+    assert!(!panel.iter().any(|line| line.starts_with("said ")), "{panel:#?}");
+}
+
 /// While one commits a person goes on in the other: its files are ticked,
 /// and as the commit has gone they stay where they are, also back in the
 /// first one.

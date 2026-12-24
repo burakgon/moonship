@@ -349,6 +349,9 @@ pub(super) struct Several {
     pub room: std::cell::RefCell<Option<Room>>,
     /// What was done, until the next thing is.
     pub said: Option<String>,
+    /// That was done while its person was in another workspace: they are told
+    /// as they come back.
+    tells: bool,
     round: Option<Round>,
     lost: bool,
     /// How often the light read told something new.
@@ -375,6 +378,7 @@ impl Several {
             pointed: false,
             room: std::cell::RefCell::default(),
             said: None,
+            tells: false,
             round: None,
             lost: false,
             looks: 0,
@@ -446,6 +450,15 @@ impl Several {
         }
     }
 
+    /// Takes what was read whole of its repositories.
+    fn learn_from(&mut self, works: &[Work]) {
+        for work in works {
+            if let Some(state) = work.state.as_ref().filter(|_| self.is(&work.connection, &work.row)) {
+                self.learn(&work.id, work.looks, state);
+            }
+        }
+    }
+
     /// Takes what a whole read of one of them told.
     fn learn(&mut self, id: &str, looks: u64, state: &State) {
         let Some(one) = self.one_mut(id).filter(|one| one.looks != looks) else { return };
@@ -479,7 +492,10 @@ impl Several {
 
     /// The row comes in front.
     fn arrive(&mut self) {
-        (self.said, self.quiet, self.next) = (None, false, None);
+        if !std::mem::take(&mut self.tells) {
+            self.said = None;
+        }
+        (self.quiet, self.next) = (false, None);
         self.unfold(true);
     }
 
@@ -686,11 +702,7 @@ impl Shipping {
         if arrives {
             several.arrive();
         }
-        for work in self.works.iter().filter(|work| work.row == front.row && work.connection.same(&front.connection)) {
-            if let Some(state) = &work.state {
-                several.learn(&work.id, work.looks, state);
-            }
-        }
+        several.learn_from(&self.works);
         changed |= several.poll(now);
         let sight = front.sight();
         if arrives {
@@ -925,23 +937,40 @@ impl Shipping {
     /// The commit of one in a step for several waits for the agent's words:
     /// its computer and id. The window has it write, and hands them over.
     pub fn wants_words(&self) -> Option<(Connection, String)> {
-        let several = self.several()?;
-        let round = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?;
-        let work = self.work_of(round.left.front()?).filter(|work| work.commit_written)?;
-        Some((work.connection.clone(), work.id.clone()))
+        self.several.iter().find_map(|several| {
+            let id = several.round.as_ref().filter(|round| round.turn == Turn::Writes)?.left.front()?;
+            let work = self.works.iter().find(|work| work.id == *id && several.is(&work.connection, &work.row)).filter(|work| work.commit_written)?;
+            Some((work.connection.clone(), work.id.clone()))
+        })
     }
 
     /// What follows by itself in a row with several: the next repository of
-    /// a step for all, and after a commit that left nothing to commit the
-    /// next one that has.
+    /// a step for all, also while its person is in another workspace, and
+    /// after a commit that left nothing to commit the next one that has.
     pub(super) fn go_on(&mut self, view: View, now: Instant) -> bool {
-        let Some(mut round) = self.several_mut().and_then(|several| several.round.take()) else { return self.move_on(now) };
+        let mut changed = false;
+        for at in 0..self.several.len() {
+            if let Some(round) = self.several[at].round.take() {
+                changed |= self.go_round(view, at, round, now);
+            }
+        }
+        if self.several_mut().is_some_and(|several| several.round.is_some()) {
+            return changed;
+        }
+        self.move_on(now) || changed
+    }
+
+    /// The next in a step for several, in the row at this place. Whether
+    /// there is something else to show of it.
+    fn go_round(&mut self, view: View, at: usize, mut round: Round, now: Instant) -> bool {
+        let front = self.work().is_some_and(|work| self.several[at].is(&work.connection, &work.row));
         let stopped = loop {
             let Some(id) = round.left.front().cloned() else { break None };
-            let Some(work) = self.work_of_mut(&id) else {
+            let several = &mut self.several[at];
+            let Some(work) = self.works.iter_mut().find(|work| work.id == id && several.is(&work.connection, &work.row)) else {
                 // It is made with the next look, as it takes part.
-                if self.several().is_some_and(|several| several.place(&id).is_some()) {
-                    self.put_round(round);
+                if front && several.place(&id).is_some() {
+                    several.round = Some(round);
                     return false;
                 }
                 round.left.pop_front();
@@ -954,15 +983,15 @@ impl Shipping {
                 Turn::Begins => {
                     if work.doing().is_none() && !work.looking(Look::Here) {
                         round.turn = Turn::Reads(work.looks);
-                        work.unread = None;
+                        (work.unread, work.went) = (None, false);
                         work.read(view, Look::Here, now);
                     }
-                    self.put_round(round);
+                    several.round = Some(round);
                     return false;
                 }
                 Turn::Reads(looks) => {
                     if work.looking(Look::Here) || work.looks == looks && work.unread.is_none() {
-                        self.put_round(round);
+                        several.round = Some(round);
                         return false;
                     }
                     let Some(state) = work.state.as_ref().filter(|_| work.unread.is_none()) else { break Some(id) };
@@ -983,25 +1012,28 @@ impl Shipping {
                         }
                         if work.commit(view, false, false) {
                             round.turn = Turn::Writes;
-                            self.put_round(round);
-                            return true;
+                            several.round = Some(round);
+                            return front;
                         }
                     }
                     round.turn = Turn::Runs;
-                    self.put_round(round);
-                    return true;
+                    several.round = Some(round);
+                    return front;
                 }
                 Turn::Writes if work.doing().is_some() => round.turn = Turn::Runs,
                 Turn::Writes => {
-                    if !work.commit_written && !work.commit_go {
+                    if std::mem::take(&mut work.commit_go) {
+                        let _ = work.commit(view, false, false);
+                        round.turn = Turn::Runs;
+                    } else if !work.commit_written {
                         break Some(id);
                     }
-                    self.put_round(round);
+                    several.round = Some(round);
                     return false;
                 }
                 Turn::Runs => {
                     if work.doing().is_some() {
-                        self.put_round(round);
+                        several.round = Some(round);
                         return false;
                     }
                     if !std::mem::take(&mut work.went) {
@@ -1010,34 +1042,34 @@ impl Shipping {
                     work.leaves_none = None;
                     round.left.pop_front();
                     round.turn = Turn::Begins;
-                    let name = self.several().map(|several| several.name(&id)).unwrap_or_default();
-                    round.went.push(name);
+                    round.went.push(several.name(&id));
                 }
             }
         };
         let done = if round.push { "Pushed" } else { "Committed in" };
         let said = (!round.went.is_empty()).then(|| format!("{done} {}.", together(&round.went, "repositories")));
-        match stopped {
+        let several = &mut self.several[at];
+        // What the last of them left is known here already.
+        several.learn_from(&self.works);
+        let next = stopped.is_none().then(|| {
+            let chosen = self.works.iter().find(|work| work.id == several.chosen && several.is(&work.connection, &work.row))?;
+            let bare = chosen.state.as_ref().is_some_and(|state| state.files.is_empty());
+            several.after(&chosen.id).filter(|_| bare && !round.push)
+        });
+        match (stopped, next.flatten()) {
             // The one that refused is chosen, with what it said and its
             // message as it was.
-            Some(id) => self.turn_to(&id, now),
-            None => {
-                let next = self.work().filter(|work| !round.push && work.state.as_ref().is_some_and(|state| state.files.is_empty())).and_then(|work| self.several()?.after(&work.id));
-                if let Some(next) = next {
-                    self.show_next(&next, now);
-                }
+            (Some(id), _) if front => self.turn_to(&id, now),
+            (Some(id), _) => several.turn(&id),
+            (None, Some(next)) if front => self.show_next(&next, now),
+            (None, Some(next)) => {
+                several.turn(&next);
+                several.stand = Stand::Shows(next);
             }
+            (None, None) => {}
         }
-        if let Some(several) = self.several_mut() {
-            several.said = said;
-        }
-        true
-    }
-
-    fn put_round(&mut self, round: Round) {
-        if let Some(several) = self.several_mut() {
-            several.round = Some(round);
-        }
+        (self.several[at].said, self.several[at].tells) = (said, !front);
+        front
     }
 
     /// After a commit that left nothing to commit, the next repository that
