@@ -21,7 +21,7 @@ open(my $log, ">>", "$home/asked") or die;
 $log->autoflush(1);
 print $log "begun $$ @ARGV\n";
 print $log "in ", getcwd(), "\n";
-my ($listener, $server, $url, $login, $over) = (undef, "", "", 0, "");
+my ($listener, $server, $url, $login, $over, $apart) = (undef, "", "", 0, "", 0);
 
 sub signed { return -e "$home/signed" }
 sub say_line { print "$_[0]\n" }
@@ -76,7 +76,7 @@ sub claude_asked {
         return $well->(signed() ? qq({"added":["$server"],"removed":[],"errors":{}}) : qq({"added":["$server"],"removed":[],"errors":{"$server":"needs authentication"}}));
     }
     if ($what eq "mcp_status") {
-        return $well->(signed()
+        return $well->(signed() && !$apart
             ? qq({"mcpServers":[{"name":"another","status":"failed"},{"name":"$server","status":"connected","scope":"dynamic","serverInfo":{"name":"Issues","version":"2.4.1"},"tools":[$tools]}]})
             : qq({"mcpServers":[{"name":"$server","status":"needs-auth","scope":"dynamic"}]}));
     }
@@ -88,7 +88,14 @@ sub claude_asked {
     }
     if ($what eq "mcp_oauth_callback_url") {
         my ($address) = $line =~ /"callbackUrl":"([^"]*)"/;
-        return came($address) ? $well->("{}") : $not->("That is no address of this sign-in");
+        return $not->("That is no address of this sign-in") if !came($address);
+        # It is signed in, and connects once it is asked to.
+        $apart = signed();
+        return $well->("null");
+    }
+    if ($what eq "mcp_reconnect") {
+        $apart = 0;
+        return signed() ? $well->("null") : $not->("Server status: needs-auth");
     }
     $not->("Unsupported control request subtype: $what");
 }

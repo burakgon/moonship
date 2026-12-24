@@ -1387,9 +1387,16 @@ while (defined(my $in = take())) {
             out({ type => 'control_response', response => { request_id => $in->{request_id}, %$answer } });
         } else {
             $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
-            # Its MCP servers are those in `claude-mcp`.
-            my $told = {};
-            if ($sub eq 'mcp_status' && open my $has, '<', "$ENV{HOME}/claude-mcp") { $told = { mcpServers => $json->decode(join '', <$has>) } }
+            # Its MCP servers are those in `claude-mcp`. A pasted address signs in to one, which is connected once
+            # Claude Code is asked to connect it again.
+            my ($told, $name) = ({}, $in->{request}{serverName} // '');
+            if ($sub eq 'mcp_authenticate') { $told = { authUrl => 'https://login.example/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcallback&state=s1', callbackExpected => JSON::PP::true } }
+            $main::signed{$name} = 1 if $sub eq 'mcp_oauth_callback_url';
+            $main::joined{$name} = $main::signed{$name} if $sub eq 'mcp_reconnect';
+            if ($sub eq 'mcp_status' && open my $has, '<', "$ENV{HOME}/claude-mcp") {
+                $told = { mcpServers => $json->decode(join '', <$has>) };
+                $_->{status} = 'connected' for grep { $main::joined{ $_->{name} } } @{ $told->{mcpServers} };
+            }
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $told } });
         }
     } elsif ($type eq 'user') {

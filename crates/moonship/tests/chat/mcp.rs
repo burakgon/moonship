@@ -62,6 +62,19 @@ fn what_an_agent_has_and_what_the_list_has_for_it_are_told_apart() {
     tells_no_more_than_names(&told);
 }
 
+/// The browser is on another computer than Claude Code: the address it ended
+/// on, pasted, signs in, and the panel shows the server as connected.
+#[test]
+fn a_pasted_address_connects_the_server_in_a_chat_with_claude_code() {
+    let (ms, _, mut client) = claude_chat();
+    std::fs::write(ms.dir.join("home/claude-mcp"), r#"[{"name":"linear","status":"needs-auth","scope":"user"},{"name":"wiki","status":"needs-auth","scope":"user"}]"#).unwrap();
+    assert!(client.ask(LOOK).contains(r#""name":"linear","state":"signin""#));
+    let told = client.ask(r#"{"do":"mcp","server":"linear","act":"signin"}"#);
+    assert!(told.contains(r#""url":"https://login.example/authorize?"#) && told.contains(r#""waits":true,"finish":true"#), "{told}");
+    let told = client.ask(r#"{"do":"mcp","server":"linear","act":"finish","address":"http://localhost:9/callback?code=c0de&state=s1"}"#);
+    assert!(told.contains(r#""name":"linear","state":"on""#) && told.contains(r#""name":"wiki","state":"signin""#), "{told}");
+}
+
 const GITHUB: &str = r#"{"name":"github","command":["npx","server-github"],"revision":1}"#;
 const SEARCH: &str = r#"{"name":"search","command":["search-mcp"],"revision":1}"#;
 const DOCS: &str = r#"{"name":"docs","url":"https://docs.example/mcp","revision":1}"#;

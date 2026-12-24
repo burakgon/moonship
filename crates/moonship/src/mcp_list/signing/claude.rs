@@ -15,6 +15,10 @@ use std::time::{Duration, Instant};
 
 const QUIET: [&str; 12] = ["-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--settings", r#"{"disableAllHooks":true}"#];
 
+
+/// How long a service, or the server, is waited for after a pasted address.
+const SLOW: Duration = Duration::from_secs(20);
+
 pub(super) struct Claude {
     run: Run,
     server: Server,
@@ -144,7 +148,12 @@ impl Asked for Claude {
     }
 
     fn came(&mut self, address: &str) -> Result<(), String> {
-        let more = J::obj().with("serverName", &self.server.name).with("callbackUrl", address);
-        self.control("mcp_oauth_callback_url", more, Instant::now() + Duration::from_secs(10)).map(drop)
+        let server = J::obj().with("serverName", &self.server.name);
+        self.control("mcp_oauth_callback_url", server.clone().with("callbackUrl", address), Instant::now() + SLOW)?;
+        // It has the sign-in by then, and connects only once it is asked to,
+        // unlike after a browser that came back to it. How that went its
+        // state says.
+        let _ = self.control("mcp_reconnect", server, Instant::now() + SLOW);
+        Ok(())
     }
 }

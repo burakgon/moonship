@@ -24,6 +24,9 @@ pub(super) struct Parity {
     /// Control requests asked for a panel, by their request's id: the
     /// panel's key, and what was asked.
     looks: HashMap<String, (String, &'static str)>,
+    /// The server whose sign-in ends with a pasted address, by the key of
+    /// the panel that gave it.
+    pasted: HashMap<String, String>,
     /// The line run in the workspace now.
     shell: Option<Shell>,
     shells: u64,
@@ -117,12 +120,20 @@ impl Claude {
     /// Whether `response` answers a request of a panel's: then it is told.
     pub(super) fn heard_for_panel(&mut self, response: &J) -> bool {
         let Some((key, what)) = response.str("request_id").and_then(|id| self.parity.looks.remove(id)) else { return false };
-        let result = if response.str("subtype") == Some("error") {
+        let failed = response.str("subtype") == Some("error");
+        // With a pasted address Claude Code is signed in, and connects only
+        // once it is asked to. How that went its servers say.
+        if let Some(server) = self.parity.pasted.remove(&key).filter(|_| !failed) {
+            self.control("mcp_reconnect", J::obj().with("serverName", server));
+            self.parity.looks.insert(format!("m{}", self.requests), (key, "pasted"));
+            return true;
+        }
+        let result = if failed && what != "pasted" {
             Err(response.str("error").filter(|e| !e.is_empty()).map_or_else(|| "Claude Code could not do that.".to_owned(), |e| format!("Claude Code says: {e}")))
         } else {
             let answer = response.get("response").cloned().unwrap_or_default();
             // A change is answered with the servers as they are after it.
-            if matches!(what, "toggle" | "reconnect" | "finish") {
+            if matches!(what, "toggle" | "reconnect" | "pasted") {
                 self.control("mcp_status", J::obj());
                 self.parity.looks.insert(format!("m{}", self.requests), (key, "mcp"));
                 return true;
@@ -154,6 +165,7 @@ impl Claude {
     /// The process went: what the panels wait for is told so.
     pub(super) fn panels_lost(&mut self) {
         for (_, (key, _)) in std::mem::take(&mut self.parity.looks) {
+            self.parity.pasted.remove(&key);
             self.events.push(Event::Answer(key, Err("Claude Code stopped before it answered.".into())));
         }
     }
@@ -183,7 +195,10 @@ impl Claude {
                     "signin" => self.ask_claude(key, "signin", "mcp_authenticate", J::obj().with("serverName", server)),
                     "finish" => {
                         let address = request.str("address").map(str::trim).filter(|a| a.starts_with("http://") || a.starts_with("https://")).ok_or("Paste the whole address the browser ended on.")?;
-                        self.ask_claude(key, "finish", "mcp_oauth_callback_url", J::obj().with("serverName", server).with("callbackUrl", address))
+                        let more = J::obj().with("serverName", &server).with("callbackUrl", address);
+                        self.ask_claude(key, "finish", "mcp_oauth_callback_url", more)?;
+                        self.parity.pasted.insert(key.to_owned(), server);
+                        Ok(None)
                     }
                     _ => Err("Claude Code cannot do that with a server.".into()),
                 }
