@@ -355,9 +355,20 @@ impl Asleep {
             note.set("actions", J::Arr(buttons));
         }
         if self.note.as_ref() != Some(&note) {
+            // What it chose is shown, and stays as it is, for the reason that
+            // the note says.
+            let options: Vec<J> = self.state.arr("options").iter().map(|option| option.clone().with("locked", true).with("why", note.str("text").unwrap_or_default())).collect();
+            if !options.is_empty() {
+                self.events.push(Event::State(J::obj().with("options", J::Arr(options))));
+            }
             self.note = Some(note.clone());
             self.events.push(Event::Set(note));
         }
+    }
+
+    /// What the note says of the agent now.
+    fn said(&self) -> Option<&str> {
+        self.note.as_ref()?.str("text")
     }
 }
 
@@ -384,7 +395,7 @@ fn at_prompt(agent: &str, screen: &vt::Screen) -> bool {
 
 /// The state while the agent sleeps, from what its follower told last: a
 /// message can be written, with files, and what only the agent itself can do
-/// is off. What it chose is shown, and stays as it is.
+/// is off. Its options come with the note, which says why they stay.
 fn resting(state: &J) -> J {
     let stays = ["images", "queue", "steer"];
     let can: Vec<J> = match state.get("can") {
@@ -395,13 +406,9 @@ fn resting(state: &J) -> J {
     for gone in [open::BACK, "background", "going"] {
         told.set(gone, J::Null);
     }
-    let options: Vec<J> = state.arr("options").iter().map(|option| option.clone().with("locked", true)).collect();
-    if !options.is_empty() {
-        told.set("options", J::Arr(options));
-    }
     // How full it was, and what else was told of it, stays in sight.
     for (key, value) in state.members() {
-        if told.get(key).is_none() {
+        if key != "options" && told.get(key).is_none() {
             told.set(key, value.clone());
         }
     }
@@ -512,7 +519,7 @@ impl Driver for Asleep {
     fn refuses(&self, inside: bool, what: &str, request: &J) -> Option<String> {
         match self.inner() {
             Some(inner) => inner.refuses(inside, what, request),
-            None => matches!(what, "option" | "compact").then(|| WAKE_FIRST.into()),
+            None => matches!(what, "option" | "compact").then(|| self.said().filter(|_| what == "option").unwrap_or(WAKE_FIRST).into()),
         }
     }
 
@@ -887,6 +894,20 @@ mod tests {
             J::parse(&answer).unwrap()
         }
 
+        /// Why its model cannot be chosen now, as its choice shows it.
+        fn not_now(&self) -> Option<String> {
+            Some(self.talk.state().arr("options").first()?.str("why")?.to_owned())
+        }
+
+        /// Chooses `model` as a person: why it was not taken.
+        fn choose(&mut self, model: &str) -> Option<String> {
+            self.sends += 1;
+            let request = J::obj().with("key", format!("k{}", self.sends)).with("do", "option").with("id", "model").with("value", model);
+            let answer = self.talk.request(&Who::default(), &request, &mut self.driver);
+            self.turn();
+            J::parse(&answer).unwrap().str("error").map(str::to_owned)
+        }
+
         fn part(&self, id: &str, part: &str) -> Option<String> {
             Some(self.talk.item(id)?.str(part)?.to_owned())
         }
@@ -901,6 +922,10 @@ mod tests {
 
     fn note(of: &str, text: &str, buttons: &[&str]) -> Option<(String, String, Vec<String>)> {
         Some((of.into(), text.into(), buttons.iter().map(|button| (*button).to_owned()).collect()))
+    }
+
+    fn why(words: &str) -> Option<String> {
+        Some(words.to_owned())
     }
 
     fn item(id: &str, text: &str) -> J {
@@ -927,11 +952,15 @@ mod tests {
         assert!(resting.arr("options")[0].flag("locked") && resting.get("context").is_some());
         let compacts = J::obj().with("key", "c").with("do", "compact");
         assert!(chat.talk.request(&Who::default(), &compacts, &mut chat.driver).contains(WAKE_FIRST));
+        // A model is not chosen for it, for the reason its choice shows, and
+        // the wish wakes nothing.
+        assert_eq!((chat.not_now(), chat.choose("haiku")), (why("Asleep. Your next message wakes it."), why("Asleep. Your next message wakes it.")));
+        assert_eq!((chat.room.borrow().woken, chat.note().unwrap().0.as_str()), (0, "asleep"));
 
         let first = chat.say("Go on");
         let second = chat.say("And then rest");
         assert_eq!(chat.room.borrow().woken, 1);
-        assert_eq!(chat.note(), note("waking", "Waking Claude Code…", &[]));
+        assert_eq!((chat.note(), chat.not_now()), (note("waking", "Waking Claude Code…", &[]), why("Waking Claude Code…")));
         chat.turns(Duration::from_secs(2));
         // It runs, and draws what is no prompt yet.
         chat.room.borrow_mut().shows = "Resuming…".into();
@@ -949,6 +978,7 @@ mod tests {
         assert_eq!((chat.part(&first, "state").as_deref(), chat.note()), (Some("sent"), None));
         let awake = chat.talk.state();
         assert!(can(&awake, "compact") && can(&awake, "back") && !awake.arr("options")[0].flag("locked"), "{}", awake.text());
+        assert_eq!((chat.not_now(), chat.choose("haiku")), (None, None));
     }
 
     #[test]
@@ -981,13 +1011,14 @@ mod tests {
 
     #[test]
     fn a_message_stays_to_be_sent_again_where_the_agent_does_not_wake() {
-        let mut chat = Chat::awake(Vec::new());
+        let mut chat = Chat::awake(vec![Event::State(state())]);
         chat.sleeps();
         let id = chat.say("Go on");
         chat.tell(told(0, TALK_NOT_WOKEN, CONVERSATION_GONE));
         chat.turns(Duration::from_secs(1));
         let gone = note("asleep", "Claude Code did not wake: Its conversation is gone.", &["Try Again", "Show Terminal"]);
         assert_eq!((chat.note(), chat.part(NOTE, "tone").as_deref()), (gone.clone(), Some("bad")));
+        assert_eq!(chat.not_now(), why("Claude Code did not wake: Its conversation is gone."));
         assert_eq!((chat.part(&id, "state").as_deref(), chat.part(&id, "text").as_deref()), (Some("failed"), Some("Go on")));
         assert_eq!(chat.room.borrow().woken, 1);
         // Tried again by its button and by the next message.
@@ -1033,6 +1064,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!((chat.part("b", "text").as_deref(), chat.part("c", "text").as_deref()), (Some("two"), Some("three")));
         assert!(chat.talk.state().arr("options")[0].flag("locked") && chat.talk.item(UNKEPT).is_none());
+        assert_eq!(chat.not_now(), why("Asleep. Your next message wakes it."));
 
         assert!(chat.press("wake").flag("ok"));
         (chat.room.borrow_mut().shows, chat.room.borrow_mut().tells) = (prompt(), first);
