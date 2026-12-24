@@ -8,25 +8,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.Bridge
 import com.bgnresearch.moonship.bridge.ChatChange
 import com.bgnresearch.moonship.bridge.ChatHello
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
+import com.bgnresearch.moonship.bridge.ChatRefusal
 import com.bgnresearch.moonship.bridge.ChatState
 import com.bgnresearch.moonship.bridge.LinkException
-import com.bgnresearch.moonship.bridge.ChatRefusal
+import com.bgnresearch.moonship.kit.Status
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import org.json.JSONObject
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /** One chat of a computer, as the phone holds it: its [ChatLine] over the
  * computer's current Bridge, and what is drawn. It outlives a Bridge: on the
@@ -577,6 +578,15 @@ internal fun takebackNote(item: ChatItem) = item.kind == "note" && (item.id.star
 
 /** Where the conversation was compacted. */
 internal fun compacted(item: ChatItem) = item.kind == "note" && item.json.optString("of") == "compact"
+
+/** How the agent of the conversation sleeps, by the note that says so at its end: the sign its row has in the list. */
+internal fun sleepOf(item: ChatItem): Status? = when {
+    item.kind != "note" || item.id != "asleep" -> null
+    item.json.optString("tone") == "bad" -> Status.Failed
+    item.json.optString("of") == "asleep" -> Status.Asleep
+    item.json.optString("of") == "waking" -> Status.Waking
+    else -> null
+}
 
 /** What a note offers to do, up to three things; a computer of before names one. */
 internal fun offers(note: ChatItem): List<JSONObject> =

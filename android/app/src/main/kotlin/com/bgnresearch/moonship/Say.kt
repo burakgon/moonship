@@ -9,10 +9,14 @@ import androidx.compose.ui.platform.LocalResources
 /** Something a page has to say, put into words only once it is shown: in words of the app, which follow the phone's language, or in a
  * computer's own, which are said in that language where the app knows them. */
 internal data class Say(private val id: Int, private val args: List<Any> = emptyList(), private val count: Int? = null, val theirs: String? = null) {
-    fun words(resources: Resources): String {
+    fun words(resources: Resources): String = words({ id, values -> if (values.isEmpty()) resources.getString(id) else resources.getString(id, *values) },
+        { id, n, values -> resources.getQuantityString(id, n, *values) })
+
+    /** By a table of the app's words: [one] of them, or [some] by how many there are of what it says. */
+    fun words(one: (Int, Array<Any>) -> String, some: (Int, Int, Array<Any>) -> String): String {
         if (theirs != null) return theirs
-        val values = args.map { if (it is Say) it.words(resources) else it }.toTypedArray()
-        return if (count != null) resources.getQuantityString(id, count, *values) else if (values.isEmpty()) resources.getString(id) else resources.getString(id, *values)
+        val values = args.map { if (it is Say) it.words(one, some) else it }.toTypedArray()
+        return if (count != null) some(id, count, values) else one(id, values)
     }
 
     companion object {

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Agents asleep: how a row and a Terminal say it, what is asked before, and what came of it. -->
+    <string name="sleep_put">Uykuya Al</string>
+    <string name="sleep_quiet">Boştaki Ajanları Uykuya Al</string>
+    <string name="sleep_wake">Uyandır</string>
+    <string name="sleep_asleep">Uykuda</string>
+    <string name="sleep_last">Uykuda · %1$s</string>
+    <string name="sleep_waking">Uyandırılıyor…</string>
+    <string name="sleep_not_woken">Uyanmadı: %1$s</string>
+    <string name="sleep_press_return">Uykuda. Uyandırmak için Return’e basın.</string>
+    <string name="sleep_ask">“%1$s” uykuya alınsın mı?</string>
+    <string name="sleep_typed">“%1$s” içinde yazıp göndermediğiniz sözler kaybolur.</string>
+    <plurals name="sleep_runs">
+        <item quantity="one">%2$s hâlâ çalışıyor; sona erer.</item>
+        <item quantity="other">%2$s hâlâ çalışıyor; sona erer.</item>
+    </plurals>
+    <plurals name="sleep_commands">
+        <item quantity="one">Başlattığı bir komut hâlâ çalışıyor; sona erer.</item>
+        <item quantity="other">Başlattığı %1$d komut hâlâ çalışıyor; sona erer.</item>
+    </plurals>
+    <string name="sleep_two">%1$s ve %2$s</string>
+    <string name="sleep_many">%1$s ve %2$s tane daha</string>
+    <string name="sleep_loop">Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.</string>
+    <string name="sleep_words">Başlatılırken verilen “%1$s” olmadan geri gelir.</string>
+    <string name="sleep_unseen">Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.</string>
+    <string name="sleep_slept">“%1$s” uykuda.</string>
+    <plurals name="sleep_slept_agents">
+        <item quantity="one">%1$d ajan uykuda.</item>
+        <item quantity="other">%1$d ajan uykuda.</item>
+    </plurals>
+    <string name="sleep_freed">Yaklaşık %1$s boşaldı.</string>
+    <plurals name="sleep_stay">
+        <item quantity="one">%1$d ajan uyanık kaldı: yoksa bir şey kaybolurdu.</item>
+        <item quantity="other">%1$d ajan uyanık kaldı: yoksa bir şey kaybolurdu.</item>
+    </plurals>
+    <string name="sleep_nobody">Burada uykuya alınabilecek boşta bir ajan yok.</string>
+    <string name="sleep_putting">“%1$s” uykuya alınıyor…</string>
+    <string name="sleep_putting_agents">%1$s ajan uykuya alınıyor…</string>
+    <string name="sleep_stays_working">Şu an çalışıyor.</string>
+    <string name="sleep_stays_asks">Size bir şey soruyor.</string>
+    <string name="sleep_stays_stopped">Ctrl-Z ile durduruldu.</string>
+    <string name="sleep_stays_later">Daha sonra kendiliğinden sürdürecek.</string>
+    <string name="sleep_stays_helper">Bir yardımcısı var.</string>
+    <string name="sleep_stays_waking">Şu an uyandırılıyor.</string>
+</resources>

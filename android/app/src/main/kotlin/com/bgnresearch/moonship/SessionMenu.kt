@@ -9,13 +9,14 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import com.bgnresearch.moonship.kit.MenuGroup
 import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.PageMenu
 import org.json.JSONObject
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Side, Rename, Close,
+    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Side, Rename, Sleep, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -34,6 +35,8 @@ internal class SessionOffers(
     /** Whether the third column is open, where the window has room for one. */
     val side: Boolean? = null,
     val saving: Boolean = false,
+    /** Whether its agent can be put to sleep or woken; and how its computer's words for why not are said here. */
+    val sleep: SleepOffer? = null, val say: (String) -> String = { it },
 )
 
 /** "…" of a session, one menu for a chat, a Terminal and a file: the workspace's places, what belongs to what is in front, and its name
@@ -55,12 +58,14 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (actions != null) more(t(R.string.actions_title), G.Zap, "workspace-actions", rows = actions)
         if (can.side != null) item(t(if (can.side) R.string.session_hide_side else R.string.session_show_side), G.PanelRight, "panel-toggle") { act(SessionAct.Side) }
     }
-    if (can.file) fileRows(!can.saving) { act(SessionAct.Close) } else tabRows(can.named, { act(SessionAct.Rename) }) { act(SessionAct.Close) }
+    if (can.file) fileRows(!can.saving) { act(SessionAct.Close) }
+    else tabRows(can.named, { act(SessionAct.Rename) }, { sleepRow(it, can.sleep, can.say) { act(SessionAct.Sleep) } }) { act(SessionAct.Close) }
 }
 
-/** What belongs to a tab itself, in "…" and at a long press on it. */
-internal fun MenuRows.tabRows(named: Boolean, rename: () -> Unit, close: () -> Unit) = group {
+/** What belongs to a tab itself, in "…" and at a long press on it: its name, whether its agent sleeps ([asleep]), its end. */
+internal fun MenuRows.tabRows(named: Boolean, rename: () -> Unit, asleep: MenuRows.(MenuGroup) -> Unit = {}, close: () -> Unit) = group {
     if (named) item(t(R.string.session_rename), G.Pencil, "tab-rename", onClick = rename)
+    asleep(this)
     item(t(R.string.session_close_tab), G.X, "tab-close", danger = true, onClick = close)
 }
 
@@ -87,7 +92,7 @@ internal fun SessionMenu(state: WorkspaceState, target: Target, actions: Project
         offered = ws != null && actions.offers(ws)
         if (ws != null) actions.read(ws)
     }) {
-        sessionRows(can, if (ws != null && offered) ({ projectRows(actions, ws, trouble) }) else null) { act -> state.act(act, target, room, ws) }
+        sessionRows(can, if (ws != null && offered) ({ projectRows(actions, ws, trouble) }) else null) { act -> state.act(act, target, room, ws, can.sleep) }
     }
     ActionQuestion(fleet, actions)
 }
@@ -107,6 +112,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
         side = if (LocalFrame.current.third) state.fleet.panelOpen else null,
         saving = document?.saving == true,
+        sleep = if (document == null) host.sleeping.offer(listOf(session.id)) else null, say = host.sleeping::say,
     )
 }
 
@@ -138,7 +144,7 @@ private fun pullWords(pull: JSONObject): String? {
 }
 
 /** Does what a row says, for the tab the menu was opened on. Where the window has a third column, its pages open there. */
-private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?, ws: WorkspaceInfo?) {
+private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?, ws: WorkspaceInfo?, sleep: SleepOffer?) {
     val session = target.session
     val document = session.document
     // The menu still has the window's focus: whether the tab is the one in front says the computer and not the focus.
@@ -156,6 +162,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.AsChat -> continueAsChat(target)
         SessionAct.Side -> fleet.panelOpen = !fleet.panelOpen
         SessionAct.Rename -> rename = target
+        SessionAct.Sleep -> if (sleep != null) host.sleeping.act(fleet, sleep, ofList = false)
         SessionAct.Close -> if (document != null) document.leave() else close(session)
     }
 }

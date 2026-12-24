@@ -3,7 +3,7 @@
     <string name="list_done">Done</string>
     <string name="list_mark_done">Mark as Done</string>
     <string name="list_mark_not_done">Mark as Not Done</string>
-    <string name="list_wake">Wake Now</string>
+    <string name="list_wake">Bring Back Now</string>
     <string name="list_mute">Mute Notifications</string>
     <string name="list_unmute">Unmute Notifications</string>
     <string name="list_marked_done">Marked as done.</string>

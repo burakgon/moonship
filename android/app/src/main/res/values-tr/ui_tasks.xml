@@ -17,7 +17,7 @@
     <string name="task_if_still">Önceki Sürüyorsa</string>
     <string name="task_if_skip">Bu Seferi Atla</string>
     <string name="task_if_after">Ardından Çalıştır</string>
-    <string name="task_after_sleep">Uykudan Sonra Yetiş</string>
+    <string name="task_after_sleep">Bilgisayar Uyuduktan Sonra Yetiş</string>
     <plurals name="task_file_count">
         <item quantity="one">1 dosya</item>
         <item quantity="other">%d dosya</item>

@@ -18,7 +18,7 @@ private fun MenuRows.markRows(page: ListPage, host: Computer, row: ListRow?, put
     val archive = row.workspace?.takeIf { put != ListMark.Put.Archived }
     if (put == null) return trio {
         item(t(R.string.list_mark_done), G.CircleCheck, "row-done") { board.done(row) }
-        more(t(R.string.home_snooze), G.Moon, "row-snooze") { snoozeRows(page, host, row) }
+        more(t(R.string.home_snooze), G.Clock3, "row-snooze") { snoozeRows(page, host, row) }
         if (archive != null) item(t(R.string.home_archive), G.Archive, "row-archive") { board.archive(archive) }
     }
     group {
@@ -28,7 +28,7 @@ private fun MenuRows.markRows(page: ListPage, host: Computer, row: ListRow?, put
                 ListMark.Why.Untouched -> t(R.string.home_untouched)
                 else -> null
             }) { board.notDone(row) }
-            ListMark.Put.Snoozed -> item(t(R.string.list_wake), G.Sun, "row-wake", note = mark?.let { t(R.string.home_until, page.at(it.until)) }) { board.wake(row) }
+            ListMark.Put.Snoozed -> item(t(R.string.list_wake), G.RotateCcw, "row-wake", note = mark?.let { t(R.string.home_until, page.at(it.until)) }) { board.wake(row) }
             ListMark.Put.Archived -> item(t(R.string.list_restore), G.RotateCcw, "row-restore") { board.restore(row) }
         }
         if (archive != null) item(t(R.string.home_archive), G.Archive, "row-archive") { board.archive(archive) }
@@ -50,15 +50,20 @@ internal fun snoozes(page: ListPage, host: Computer, row: ListRow?): (MenuRows.(
 /** Whether the workspace is kept by its computer and can be changed there now. */
 private fun Computer.changes(ws: WorkspaceInfo) = interactive && projects.available && ws.id.isNotEmpty()
 
-/** A workspace as a thing of its own: whether it stands first, its name, whether it may ring. */
+/** Whether the agents of [terminals] sleep, last in its [group] of the menu. */
+private fun MenuRows.sleepRow(group: MenuGroup, page: ListPage, host: Computer, terminals: List<Int>) =
+    sleepRow(group, host.sleeping.offer(terminals), host.sleeping::say) { host.sleeping.act(page.fleet, it, ofList = true) }
+
+/** A workspace as a thing of its own: whether it stands first, its name, whether it may ring, whether its agents sleep. */
 private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?) = group {
     pinRow(this, host, ws, project = null)
     renameRow(this, page, host, ws)
     if (muting != null) muteRow(this, host, muting)
+    sleepRow(this, page, host, ws.terminals)
 }
 
 /** A project in the lists of all devices of its computer: whether it stands first, whether it was taken out with all that is in it, and the name of its own
- * folder, where that is there. A computer that keeps no more than its pinned Terminals has none of the second. */
+ * folder and whether the agents there sleep, where that is there. A computer that keeps no more than its pinned Terminals has none of the second. */
 private fun MenuRows.projectRows(page: ListPage, host: Computer, row: ProjectRow) = group {
     val ws = row.entry.workspace
     val stand = row.entry.stand
@@ -66,7 +71,10 @@ private fun MenuRows.projectRows(page: ListPage, host: Computer, row: ProjectRow
     if (row.entry.own || keeps) pinRow(this, host, ws.takeIf { row.entry.own }, project = if (keeps) ws.root else null, stand.pinned)
     if (stand.archived) item(t(R.string.list_restore), G.RotateCcw, "project-restore") { host.board.restoreProject(ws.root) }
     else if (keeps) item(t(R.string.home_archive), G.Archive, "project-archive") { host.board.archiveProject(ws.root) }
-    if (row.entry.own) renameRow(this, page, host, ws)
+    if (row.entry.own) {
+        renameRow(this, page, host, ws)
+        sleepRow(this, page, host, ws.terminals)
+    }
 }
 
 /** What puts a row before the others: the [project] itself, where its computer keeps that, else a Terminal that is open in [ws]. All that puts it there goes at
@@ -91,7 +99,7 @@ private fun MenuRows.renameRow(group: MenuGroup, page: ListPage, host: Computer,
     }
 }
 
-/** Whether a row may ring, last in its [group] of the menu. */
+/** Whether a row may ring, in the [group] of the menu that is about the row itself. */
 private fun MenuRows.muteRow(group: MenuGroup, host: Computer, row: ListRow) {
     if (!host.board.able) return
     val muted = host.board.muted(row)
@@ -162,6 +170,7 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
         group {
             item(t(R.string.home_rename_tab), G.Pencil, "tab-rename") { ListFoot.renaming = Renaming(fleet.spot, host, tab = target) }
             if (mark != null) muteRow(this, host, mark)
+            sleepRow(this, page, host, listOf(terminal))
         }
         group {
             item(t(R.string.home_close_tab), G.X, "tab-close", danger = true) { CloseIntent.of(session) { ListFoot.closing = RowClosing(fleet.spot, host, it) } }
@@ -189,7 +198,7 @@ internal fun swipe(page: ListPage, host: Computer, row: Row): ((ask: () -> Unit)
     val archive = mark.workspace
     return { ask ->
         RowSwipe({ ended -> host.board.done(mark, ended) }, listOfNotNull(
-            SwipeAct(R.string.home_snooze, G.Moon, SwipeGround.snooze, "swipe-snooze", ask),
+            SwipeAct(R.string.home_snooze, G.Clock3, SwipeGround.snooze, "swipe-snooze", ask),
             archive?.let { SwipeAct(R.string.home_archive, G.Archive, SwipeGround.quiet, "swipe-archive") { host.board.archive(it) } },
         ))
     }

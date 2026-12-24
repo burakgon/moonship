@@ -91,6 +91,8 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     /** Takes what a person pasted at [session], from Add or in the Terminal itself, the way that is right for it ([PasteWay]). Nothing of it is
      * lost where the program takes nothing now: then it waits in the command's field. */
     fun paste(session: Session, value: String?) {
+        // One that sleeps takes nothing. In a field it can be written meanwhile.
+        if (session.asleep && !session.composing) return session.stir()
         if (value.isNullOrEmpty()) {
             host.notice = R.string.clipboard_empty
             return

@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -27,9 +28,11 @@ class ListCasesTest {
             val name = lines[at].removePrefix("case\t")
             assertEquals(name, said.joinToString("\n"), shown(rows).joinToString("\n"))
             assertEquals("each row has a key of its own", rows.size, rows.map { it.key }.toSet().size)
+            // The tab used last in a workspace is the one in front, where that is one of its own.
+            val front = case.firstOrNull { it.startsWith("front\t") }?.substringAfter('\t')?.toInt()
             for (press in presses) {
                 val (what, which, opens, there) = press.split('\t')
-                assertEquals("$name: $what $which", opens to there, opens(what, which, rows))
+                assertEquals("$name: $what $which", opens to there, opens(what, which, rows, front))
             }
             pressed += presses.size
         }
@@ -38,7 +41,7 @@ class ListCasesTest {
     private var pressed = 0
 
     /** What a press on a row opens, as the table says it: by where the app itself lets that row lead. */
-    private fun opens(what: String, which: String, rows: List<Row>): Pair<String, String> {
+    private fun opens(what: String, which: String, rows: List<Row>, front: Int?): Pair<String, String> {
         val leads = rows.firstNotNullOfOrNull { row ->
             when (row) {
                 is ProjectRow -> if (row.name != which) null else when (what) {
@@ -47,7 +50,8 @@ class ListCasesTest {
                     "fold" -> return if (row.folds) "fold" to which else "none" to "-"
                     else -> null
                 }
-                is TaskRow -> if (what == "task" && row.entry.workspace.id == which) row.leads(row.entry.workspace.terminals.firstOrNull()) else null
+                is TaskRow -> if (what == "task" && row.entry.workspace.id == which) row.entry.workspace.terminals.let { all -> row.leads(front?.takeIf { it in all } ?: all.firstOrNull()) }
+                    else null
                 is AgentRow -> if (what == "agent" && row.agent.terminal.toString() == which) Leads.Tab(row.agent.terminal) else null
                 is HelperRow -> if (what == "helper" && row.helper.terminal.toString() == which) Leads.Tab(row.helper.terminal) else null
                 else -> null
@@ -92,6 +96,7 @@ class ListCasesTest {
                         title = words[5], name = words[6])
                 }
                 "chat" -> facts[id] = facts.getValue(id).copy(conversation = true)
+                "sleep" -> facts[id] = facts.getValue(id).copy(sleep = SLEEPS.getValue(words[1]), sleepSays = words[2])
                 "bell" -> facts[id] = facts.getValue(id).copy(inferred = true)
                 "ended" -> facts[id] = facts.getValue(id).copy(exitStatus = 0)
                 "helper" -> parents[id] = words[1].toInt()
@@ -131,7 +136,9 @@ class ListCasesTest {
     }
 
     private val Signal.word get() = when (this) {
+        Signal.Asleep -> "asleep"
         Signal.None -> "quiet"
+        Signal.Waking -> "waking"
         Signal.Plan -> "plan"
         Signal.Done -> "done"
         Signal.Working -> "working"
@@ -144,9 +151,17 @@ class ListCasesTest {
         english(unit.words).format(count)
     }.orEmpty()
 
-    private fun text(said: Said) = if (said.word != 0) english(said.word) else said.text
+    private fun text(said: Said) = when {
+        said.word != 0 -> english(said.word)
+        said.sleep == Sleep.Asleep -> if (said.text.isEmpty()) english(R.string.sleep_asleep) else english(R.string.sleep_last).format(said.text)
+        said.sleep == Sleep.Waking -> english(R.string.sleep_waking)
+        said.sleep == Sleep.NotWoken -> english(R.string.sleep_not_woken).format(said.text)
+        else -> said.text
+    }
 
     companion object {
+        private val SLEEPS = mapOf("asleep" to Sleep.Asleep, "waking" to Sleep.Waking, "not-woken" to Sleep.NotWoken)
+
         /** The app's words in English, by their names in `res/values`. */
         private val strings: Map<String, String> by lazy {
             val found = mutableMapOf<String, String>()

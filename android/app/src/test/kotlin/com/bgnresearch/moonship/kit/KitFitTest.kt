@@ -142,8 +142,9 @@ class KitFitTest {
     }
 
     @Test fun everySignalOfTheListHasItsStatus() {
-        assertEquals(mapOf(Signal.None to Status.Idle, Signal.Plan to Status.Limit, Signal.Done to Status.Done, Signal.Working to Status.Working,
-            Signal.PlanNeedsYou to Status.Limit, Signal.Waiting to Status.Question, Signal.Failed to Status.Failed), Signal.entries.associateWith(Status::of))
+        assertEquals(mapOf(Signal.Asleep to Status.Asleep, Signal.None to Status.Idle, Signal.Waking to Status.Waking, Signal.Plan to Status.Limit,
+            Signal.Done to Status.Done, Signal.Working to Status.Working, Signal.PlanNeedsYou to Status.Limit, Signal.Waiting to Status.Question,
+            Signal.Failed to Status.Failed), Signal.entries.associateWith(Status::of))
     }
 
     @Test fun aSessionsFootIsLowerOnlyInAShortWindow() {

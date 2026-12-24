@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.ChatItem
+import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.OneRow
@@ -48,6 +49,7 @@ import com.bgnresearch.moonship.kit.PlaceState
 import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.PlainAnswer
 import com.bgnresearch.moonship.kit.Plane
+import com.bgnresearch.moonship.kit.StatusGlyph
 import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.foot
@@ -457,14 +459,20 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
     if (compacted(item)) return CompactRow(item)
     val tint = when (item.json.optString("tone")) { "bad" -> ink.danger; "warn" -> ink.warning; else -> ink.muted }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("note-${item.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // A note of taking back is made of several sentences: each is said on its own.
-        Text(saidSentences(item.text), color = tint, style = Type.row)
+        val sleep = sleepOf(item)
+        Row(horizontalArrangement = Arrangement.spacedBy(Work.gap)) {
+            if (sleep != null) AtFirstLine(Type.row, width = Work.sign) { StatusGlyph(sleep, size = Work.mark.grown(), silent = true) }
+            // A note of taking back is made of several sentences: each is said on its own.
+            Text(saidSentences(item.text), color = tint, style = Type.row)
+        }
         item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(saidSentences(it), color = ink.muted, style = Type.row) }
         // What can be done about it stands there while it still applies: "Go On at 18:00" only while the limit holds.
         val actions = offers(item).filter { it.optString("id") != "continue-at-reset" || (room.state?.limitUntil ?: 0) > System.currentTimeMillis() }
         if (actions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(Measure.gap), verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
             actions.forEachIndexed { index, action ->
-                PlainAnswer(said(action.optString("name")), tag = if (index == 0) "act-${item.id}" else "act-${item.id}-${action.optString("id")}", wide = false) {
+                // Nobody can wake an agent while its computer is away.
+                PlainAnswer(said(action.optString("name")), tag = if (index == 0) "act-${item.id}" else "act-${item.id}-${action.optString("id")}",
+                    enabled = action.optString("id") != "wake" || room.host.interactive, wide = false) {
                     room.act(item, action.optString("id"))
                 }
             }

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -29,9 +30,9 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -95,7 +96,8 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
         return true
     }
     override fun onPasteReview(text: String) = session.acceptsInput && onPaste(text)
-    override fun keepsTaps() = session.field != null
+    /** One that sleeps takes no tap either. */
+    override fun keepsTaps() = session.field != null || session.asleep
     override fun onActivate() {
         if (host.sessions[id] !== session || session.closing) return
         val chosen = session.active
@@ -106,6 +108,7 @@ internal class Motion(val session: Session, val workspace: WorkspaceState) : Ter
             if (ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true) view.hideKeyboard() else session.raiseField()
             return
         }
+        if (session.asleep && session.history != null) return
         if (session.acceptsInput || session.waitingForGrid) {
             session.keyboard = true
             session.view?.requestKeyboard()
@@ -207,6 +210,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     val foot = LocalFootEdge.current
     var end by remember { mutableFloatStateOf(0f) }
     val covered by remember(foot) { derivedStateOf { if (foot == null) 0 else (end - foot.top).toInt().coerceAtLeast(0) } }
+    val asleep = session.asleep
     AndroidView(
         factory = { context ->
             TerminalView(context).also {
@@ -214,7 +218,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
                 session.bind(it)
             }
         },
-        modifier = modifier.clipToBounds().testTag("terminal-${session.id}").onGloballyPositioned {
+        modifier = modifier.alpha(if (asleep) SLEEPS else 1f).clipToBounds().testTag("terminal-${session.id}").onGloballyPositioned {
             val seen = it.boundsInWindow().bottom
             // One of many that scroll may go on beyond the pane: its last rows are out of sight whatever lies there.
             end = if (it.positionInWindow().y + it.size.height > seen + 1) 0f else seen
@@ -229,6 +233,8 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
             if (session.inputEpoch != epoch) return@update
             session.bind(view)
             if (!enabled) view.inputEnabled = false
+            // Nobody is there who would scroll: the finger reads what the screen has.
+            view.programScrollEnabled = !asleep
             view.style = style
             view.contentDescription = label
             if (waiting) view.awaitingScreen = true
@@ -456,10 +462,11 @@ private fun PaneHead(session: Session) = OneRow {
     }
 }
 
-/** What is wrong with the screen of a pane that is not in front. */
+/** What is wrong with the screen of a pane that is not in front, or that its agent sleeps. */
 @Composable
 private fun PaneLine(session: Session, modifier: Modifier) {
     val tag = "pane-line-${session.id}"
-    if (lasting(session.recovering, session)) NetLine(Net.Dialing, t(R.string.line_updating), modifier, tag)
+    if (session.asleep) SleepLine(session, modifier, tag)
+    else if (lasting(session.recovering, session)) NetLine(Net.Dialing, t(R.string.line_updating), modifier, tag)
     else if (session.error != null) NetLine(Net.Failed, t(R.string.line_stale), modifier, tag, t(R.string.refresh)) { session.refreshScreen() }
 }

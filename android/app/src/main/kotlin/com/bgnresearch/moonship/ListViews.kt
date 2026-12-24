@@ -123,8 +123,9 @@ internal fun nextAt(now: Long, hour: Int, minute: Int): Long = Calendar.getInsta
 internal fun ListBoard.snoozeUntil(row: ListRow, until: Long, words: String) =
     snooze(row, (until - System.currentTimeMillis() / 1000).coerceAtLeast(1), words)
 
-/** What the list asks that has no place at a row: a time on a clock, a new name, and whether a tab is to close. They are asked over the window, for the row they are about can leave the
- * list meanwhile, and what is typed stays while the device is folded. A page that comes to the front takes the question away. */
+/** What the list asks that has no place at a row: a time on a clock, a new name, whether a tab is to close, and whether an agent may lose something by its
+ * sleep. They are asked over the window, for the row they are about can leave the list meanwhile, and what is typed stays while the device is folded. A page
+ * that comes to the front takes the question away. */
 @Composable
 internal fun ListQuestions(fleet: Fleet) {
     ListFoot.snoozing?.let { ask ->
@@ -141,6 +142,10 @@ internal fun ListQuestions(fleet: Fleet) {
     ListFoot.naming?.let { ask ->
         val over = { if (ListFoot.naming === ask) ListFoot.naming = null }
         if (stands(fleet, ask, over)) NameOfGroup(fleet, ask, over)
+    }
+    ListFoot.losing?.let { ask ->
+        val over = { if (ListFoot.losing === ask) ListFoot.losing = null }
+        if (stands(fleet, ask, over)) LosingQuestion(fleet, ask, over)
     }
     val ask = ListFoot.renaming ?: return
     val done = { if (ListFoot.renaming === ask) ListFoot.renaming = null }

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Agents asleep: how a row and a Terminal say it, what is asked before, and what came of it. -->
+    <string name="sleep_put">Put to Sleep</string>
+    <string name="sleep_quiet">Put Quiet Agents to Sleep</string>
+    <string name="sleep_wake">Wake</string>
+    <string name="sleep_asleep">Asleep</string>
+    <string name="sleep_last">Asleep · %1$s</string>
+    <string name="sleep_waking">Waking…</string>
+    <string name="sleep_not_woken">It did not wake: %1$s</string>
+    <string name="sleep_press_return">Asleep. Press Return to wake it.</string>
+    <string name="sleep_ask">Put “%1$s” to Sleep?</string>
+    <string name="sleep_typed">What you typed in “%1$s” and did not send is lost.</string>
+    <plurals name="sleep_runs">
+        <item quantity="one">%2$s is still running, and ends.</item>
+        <item quantity="other">%2$s are still running, and end.</item>
+    </plurals>
+    <plurals name="sleep_commands">
+        <item quantity="one">A command it started is still running, and ends.</item>
+        <item quantity="other">%1$d commands it started are still running, and end.</item>
+    </plurals>
+    <string name="sleep_two">%1$s and %2$s</string>
+    <string name="sleep_many">%1$s and %2$s more</string>
+    <string name="sleep_loop">Its loop ends. Type /loop again once it is awake.</string>
+    <string name="sleep_words">It comes back without “%1$s”, which it was started with.</string>
+    <string name="sleep_unseen">Moonship cannot see whether something is typed there and not sent.</string>
+    <string name="sleep_slept">“%1$s” is asleep.</string>
+    <plurals name="sleep_slept_agents">
+        <item quantity="one">%1$d agent is asleep.</item>
+        <item quantity="other">%1$d agents are asleep.</item>
+    </plurals>
+    <string name="sleep_freed">About %1$s is free again.</string>
+    <plurals name="sleep_stay">
+        <item quantity="one">%1$d stays awake, or something would be lost.</item>
+        <item quantity="other">%1$d stay awake, or something would be lost.</item>
+    </plurals>
+    <string name="sleep_nobody">No quiet agent here can be put to sleep.</string>
+    <string name="sleep_putting">Putting “%1$s” to sleep…</string>
+    <string name="sleep_putting_agents">Putting %1$s agents to sleep…</string>
+    <string name="sleep_stays_working">It is working.</string>
+    <string name="sleep_stays_asks">It asks you something.</string>
+    <string name="sleep_stays_stopped">It is stopped with Ctrl-Z.</string>
+    <string name="sleep_stays_later">It goes on by itself later.</string>
+    <string name="sleep_stays_helper">It has a Helper.</string>
+    <string name="sleep_stays_waking">It is waking.</string>
+</resources>

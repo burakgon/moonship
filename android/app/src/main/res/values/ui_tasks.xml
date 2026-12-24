@@ -17,7 +17,7 @@
     <string name="task_if_still">If the Last Run Still Goes</string>
     <string name="task_if_skip">Skip This Run</string>
     <string name="task_if_after">Run It After</string>
-    <string name="task_after_sleep">Catch Up After Sleep</string>
+    <string name="task_after_sleep">Catch Up After the Computer Slept</string>
     <plurals name="task_file_count">
         <item quantity="one">1 file</item>
         <item quantity="other">%d files</item>

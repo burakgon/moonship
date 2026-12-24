@@ -89,6 +89,10 @@ internal fun MenuRows.computerRows(fleet: Fleet, host: Computer, connect: (Compu
         }
     }
     group {
+        val quiet = host.sleeping.quiet(fleet)
+        if (quiet != null) item(t(R.string.sleep_quiet), G.Moon, "computer-sleep", enabled = quiet.isNotEmpty()) {
+            host.sleeping.put(fleet, quiet, alone = false, ofList = true)
+        }
         if (host.online || host.connecting) item(t(R.string.home_disconnect), G.Unplug) { host.disconnect() }
         else item(t(R.string.connect), G.Plug) { connect(host) }
         item(t(R.string.home_computer_settings), G.Settings, "computer-settings") { fleet.open(Panel.Manage(host)) }

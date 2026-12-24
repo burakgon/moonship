@@ -68,13 +68,21 @@ private fun Reader.facts(): Facts {
     val program = string()
     val ended = flag()
     val code = int()
+    val status = string()
+    val kind = string()
+    // How it stands with sleep is told in the place of the exit status, which a program that runs has not, and what goes with that in the
+    // place of its kind: a phone of before reads neither there. Only a question needs its kind, and says enough itself.
+    val sleep = !ended && code != 0
+    val asks = status == "blocked"
     val base = Facts(
         id, title, program, if (ended) code else null,
-        string(), string(), string(), string(), long(),
+        status, if (sleep && !asks) "" else kind, string(), string(), long(),
         inferred = remaining > 0 && flag(),
         folder = if (remaining > 0) string() else "",
         name = if (remaining > 0) string() else "",
         conversation = remaining > 0 && flag(),
+        sleep = if (sleep) Sleep.of(code) else Sleep.None,
+        sleepSays = if (!sleep) "" else if (asks) Sleep.ASKS else kind,
     )
     if (remaining == 0) return base
     val questions = int()

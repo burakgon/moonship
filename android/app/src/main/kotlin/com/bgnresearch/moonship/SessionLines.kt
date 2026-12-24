@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.kit.Answer
 import com.bgnresearch.moonship.kit.AskBeside
 import com.bgnresearch.moonship.kit.LocalFootEdge
@@ -37,6 +38,8 @@ internal enum class InTheWay {
     Away,
     /** The program has ended. */
     Over,
+    /** Its agent was put to sleep, wakes, or did not. */
+    Asleep,
     /** Words were typed that did not get through, or may not have. */
     Unsent,
     /** The screen stands still until it is asked for again. */
@@ -48,10 +51,13 @@ internal enum class InTheWay {
 
     companion object {
         /** Of all that is so now, what the line says; nothing where typing works. Only what was typed is told of at once ([unsent], [hidden]):
-         * the rest once it has lasted for a moment ([late]), as most of it passes before anyone could read of it. */
-        fun of(online: Boolean, unsent: Boolean, over: Boolean, stale: Boolean, coming: Boolean, late: Boolean, hidden: Boolean = false): InTheWay? = when {
+         * the rest once it has lasted for a moment ([late]), as most of it passes before anyone could read of it. That its agent sleeps does
+         * not pass by itself. */
+        fun of(online: Boolean, unsent: Boolean, over: Boolean, stale: Boolean, coming: Boolean, late: Boolean, hidden: Boolean = false,
+            asleep: Boolean = false): InTheWay? = when {
             !online -> Away.takeIf { unsent || late }
             over -> Over.takeIf { late }
+            asleep -> Asleep
             unsent -> Unsent
             late && stale -> Stale
             late && coming -> Coming
@@ -70,7 +76,7 @@ internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean,
     val issue = session.issue
     val code = session.facts.exitCode
     val way = InTheWay.of(host.online, issue != null, session.over, session.error != null,
-        session.recovering || session.screen != null && !session.ready, late, hidden > 0)
+        session.recovering || session.screen != null && !session.ready, late, hidden > 0, session.asleep)
     if (way == null || way == InTheWay.Away && !connection) return
     val beside = Modifier.padding(horizontal = Measure.margin).foot()
     val uncertain = issue == InputIssue.Uncertain
@@ -80,6 +86,7 @@ internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean,
         InTheWay.Away -> ConnectionLine(state.fleet, host, beside, LINE, words, spoken)
         InTheWay.Over -> NetLine(Net.Over, if (code == null || code == 0) t(R.string.ended) else t(R.string.terminal_end, code), beside, LINE,
             t(R.string.line_close_tab)) { if (host.interactive) state.close(session) }
+        InTheWay.Asleep -> SleepLine(session, beside, LINE)
         InTheWay.Unsent -> {
             val stale = session.error != null
             NetLine(Net.Failed, words.orEmpty(), beside, LINE,
@@ -97,6 +104,19 @@ internal fun SessionLine(state: WorkspaceState, session: Session, late: Boolean,
 
 private const val LINE = "terminal-line"
 
+/** That the agent of [session] sleeps, with the way to wake it; that it wakes; or why it did not. */
+@Composable
+internal fun SleepLine(session: Session, modifier: Modifier, tag: String) {
+    val sleeping = session.host.sleeping
+    val wake = { sleeping.wake(listOf(session.id), ofList = false) }
+    when (session.facts.sleep) {
+        Sleep.Waking -> NetLine(Net.Waking, t(R.string.sleep_waking), modifier, tag, stirred = session.stirred)
+        Sleep.NotWoken -> NetLine(Net.Failed, t(R.string.sleep_not_woken, said(session.facts.sleepSays)), modifier, tag, t(R.string.kit_try_again),
+            stirred = session.stirred, onAction = wake)
+        else -> NetLine(Net.Asleep, t(R.string.sleep_asleep), modifier, tag, t(R.string.sleep_wake), t(R.string.sleep_press_return), session.stirred, wake)
+    }
+}
+
 /** What stands between the person and [host], over the foot of its work, with the way on: it is being reached, it cannot be, it asks for
  * something first. [instead] are words that press more now, as those of an input that did not get through; the way on stays the same. */
 @Composable
@@ -106,7 +126,7 @@ internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = M
     val name = visibleText(host.profile.name)
     var restarted by remember(host) { mutableStateOf(false) }
     @Composable fun line(state: Net, words: String, action: String?, run: () -> Unit = {}) =
-        NetLine(if (instead == null) state else Net.Failed, instead ?: words, modifier, tag, action, spoken, run)
+        NetLine(if (instead == null) state else Net.Failed, instead ?: words, modifier, tag, action, spoken, onAction = run)
     val reason = host.failure
     // Beside words of the input it would seem to stop those.
     val stop = if (instead == null) t(R.string.stop) else null

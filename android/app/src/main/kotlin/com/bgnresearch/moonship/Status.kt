@@ -3,10 +3,13 @@ package com.bgnresearch.moonship
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.Sleep
 
 internal val Facts.labelResource: Int?
     get() = when {
         exitStatus != null -> R.string.exited
+        sleep == Sleep.Asleep -> R.string.sleep_asleep
+        sleep == Sleep.Waking -> R.string.sleep_waking
         status == "blocked" && kind == "permission" -> R.string.list_approval
         status == "blocked" && kind == "auth" -> R.string.needs_auth
         openAsyncQuestions > 0 -> R.string.list_answer

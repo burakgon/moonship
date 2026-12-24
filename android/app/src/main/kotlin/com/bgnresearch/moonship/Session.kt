@@ -17,6 +17,7 @@ import com.bgnresearch.moonship.bridge.GridSize
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Reply
 import com.bgnresearch.moonship.bridge.Request
+import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.terminal.TerminalHistory
 import com.bgnresearch.moonship.terminal.TerminalHistoryPosition
@@ -220,6 +221,11 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
 
     val view get() = currentView?.get()
     val facts get() = host.facts[id] ?: Facts(id)
+    /** Its agent has no program: what is typed goes nowhere, but Return, which wakes it. */
+    val asleep get() = facts.sleep.off && !ended
+    /** Counts what was typed while it slept, and pasted: the line that says so speaks up for each. */
+    var stirred by mutableIntStateOf(0)
+        private set
     val active get() = host.selected == id
     var conversationTitle by mutableStateOf("")
         private set
@@ -301,7 +307,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     fun reportMissed() {
-        if (issue == null && !closing && !ended) {
+        if (issue == null && !closing && !ended && !asleep) {
             issue = InputIssue.Missed
             host.record(LinkEvent.Unsent)
         }
@@ -562,9 +568,23 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         fit()
     }
 
+    /** Something was typed where the agent sleeps, or pasted, and is not taken: the line over the keys says so. */
+    fun stir() {
+        stirred++
+    }
+
+    /** Takes what was typed there: Return wakes the agent, unless it is on its way already. */
+    private fun stir(data: ByteArray): Boolean {
+        val key = SleepersKey.of(data)
+        val wakes = key == SleepersKey.Return && facts.sleep != Sleep.Waking
+        if (wakes) host.sleeping.wake(listOf(id), ofList = false) else if (key != SleepersKey.LetGo) stir()
+        return wakes
+    }
+
     fun write(data: ByteArray, wheel: Boolean = false): Boolean {
         if (!acceptsInput) return false
         if (data.isEmpty()) return true
+        if (asleep) return !wheel && stir(data)
         if (!wheel) {
             readingRow = null
             lastTyped = SystemClock.elapsedRealtime()

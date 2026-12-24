@@ -36,7 +36,7 @@ class TerminalFootTest {
     }
 
     private fun line(online: Boolean = true, unsent: Boolean = false, over: Boolean = false, stale: Boolean = false, coming: Boolean = false,
-        late: Boolean = true) = InTheWay.of(online, unsent, over, stale, coming, late)
+        late: Boolean = true, asleep: Boolean = false) = InTheWay.of(online, unsent, over, stale, coming, late, asleep = asleep)
 
     @Test fun oneThingIsSaidAtATimeAndTheMostPressingOne() {
         assertNull(line())
@@ -45,6 +45,10 @@ class TerminalFootTest {
         assertEquals(InTheWay.Unsent, line(unsent = true, stale = true, coming = true))
         assertEquals(InTheWay.Stale, line(stale = true, coming = true))
         assertEquals(InTheWay.Coming, line(coming = true))
+        // An agent that sleeps is woken there, once its computer can be reached; and one that is over does not sleep.
+        assertEquals(InTheWay.Asleep, line(asleep = true, unsent = true, stale = true, coming = true))
+        assertEquals(InTheWay.Away, line(asleep = true, online = false))
+        assertEquals(InTheWay.Over, line(asleep = true, over = true))
     }
 
     @Test fun onlyWhatWasTypedIsToldOfAtOnce() {
@@ -54,6 +58,8 @@ class TerminalFootTest {
         assertNull(line(over = true, late = false))
         assertNull(line(stale = true, late = false))
         assertNull(line(coming = true, late = false))
+        // That its agent sleeps does not pass by itself.
+        assertEquals(InTheWay.Asleep, line(asleep = true, late = false))
     }
 
     @Test fun theKnobStandsWhereTheScreenIsInTheHistory() {

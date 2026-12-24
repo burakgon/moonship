@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.ChatLine
 import com.bgnresearch.moonship.bridge.ChatPipe
+import com.bgnresearch.moonship.kit.Status
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -221,6 +222,21 @@ class ChatRowsTest {
         assertEquals(emptyList<String>(), names(""))
         assertEquals(listOf("Undo"), names(""","action":{"id":"undo","name":"Undo"}"""))
         assertEquals(listOf("A", "B", "C"), names(""","actions":[{"id":"a","name":"A"},{"id":"b","name":"B"},{"id":"c","name":"C"},{"id":"d","name":"D"}]"""))
+    }
+
+    /** The last line of a conversation whose agent sleeps, as its computer tells it: outside of any turn, with the sign its row has in the list. */
+    @Test fun thatItsAgentSleepsStandsLastWithTheSignOfItsRow() {
+        fun line(of: String, tone: String = "plain", id: String = "asleep") = """{"id":"$id","kind":"note","at":9,"tone":"$tone","of":"$of","text":"x"}"""
+        fun sign(note: String) = sleepOf(items(note).single())
+        assertEquals(Status.Asleep, sign(line("asleep")))
+        assertEquals(Status.Waking, sign(line("waking")))
+        assertEquals(Status.Failed, sign(line("asleep", tone = "bad")))
+        // Awake it asks something, which is its Terminal's to show; and no other note has a sign.
+        assertNull(sign(line("asks")))
+        assertNull(sign(line("asleep", id = "asleep-unkept")))
+        assertEquals(listOf("line of t", "words x", "foot of t", "note asleep"), told(turn("done"), work("s"), words("x"), line("asleep")))
+        // Also where only what was said is shown.
+        assertEquals(listOf("words x", "foot of t", "note asleep"), told(turn("done"), work("s"), words("x"), line("asleep"), shows = Shows.MESSAGES))
     }
 
     /** What copies an answer and goes on from it stands under that answer, also where the turn is open and went on after it. */

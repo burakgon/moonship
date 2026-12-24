@@ -1749,3 +1749,33 @@ Stopped by request	İstek üzerine durduruldu
 %s did not start.	%s başlamadı.
 %s stopped before it wrote anything.	%s hiçbir şey yazmadan durdu.
 %s could not write it. Check that it is signed in, in a terminal.	%s bunu yazamadı. Bir Terminal’de giriş yapıldığına bakın.
+Wake	Uyandır
+Try Again	Tekrar Dene
+Working	Çalışıyor
+Asks You	Size Soruyor
+Goes On Later	Sonra Sürecek
+Has a Helper	Yardımcısı Var
+It has no conversation yet.	Henüz bir konuşması yok.
+It did not say how to open its conversation again.	Konuşmasının yeniden nasıl açılacağını bildirmedi.
+Its folder is no longer there.	Klasörü artık yok.
+Shown as a chat, it rests by itself.	Sohbet olarak gösteriliyor; kendiliğinden dinlenir.
+Its conversation is gone.	Konuşması artık yok.
+%s is not installed any more.	%s artık kurulu değil.
+Its profile was removed.	Profili kaldırılmış.
+It said nothing for a minute.	Bir dakika boyunca hiçbir şey söylemedi.
+It has begun to work.	Çalışmaya başladı.
+There is no room to keep its screen. It stays awake.	Ekranını saklayacak yer yok. Uyanık kalıyor.
+Asleep · Press Return to wake it	Uykuda · Uyandırmak için Return’e basın
+Asleep. Your next message wakes it.	Uykuda. Yazacağınız mesaj onu uyandırır.
+Waking %s…	%s uyandırılıyor…
+%1$s did not wake: %2$s	%1$s uyanmadı: %2$s
+%s did not wake: Its conversation is gone.	%s uyanmadı: Konuşması artık yok.
+%1$s did not wake: %2$s is not installed any more.	%1$s uyanmadı: %2$s artık kurulu değil.
+%s did not wake: Its profile was removed.	%s uyanmadı: Profili kaldırılmış.
+%s did not wake: Its folder is no longer there.	%s uyanmadı: Klasörü artık yok.
+%s did not wake: It said nothing for a minute.	%s uyanmadı: Bir dakika boyunca hiçbir şey söylemedi.
+Its conversation shows again once it is awake.	Konuşması, uyanınca yeniden görünür.
+What was said before this is left out while it sleeps.	Bundan önce söylenenler, o uyurken gösterilmez.
+It is asleep. Wake it first.	Uykuda. Önce onu uyandırın.
+It fell asleep before that was done.	Bu yapılamadan uykuya alındı.
+Moonship could not be reached. Try again.	Moonship’e ulaşılamadı. Yeniden deneyin.

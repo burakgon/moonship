@@ -247,6 +247,9 @@ data class Facts(
     val conversation: Boolean = false,
     val openAsyncQuestions: Int = 0,
     val questionRevision: Long = 0,
+    val sleep: Sleep = Sleep.None,
+    /** What goes with [sleep]: what a sleeper said last, or why one did not wake or cannot sleep now. */
+    val sleepSays: String = "",
 ) {
     /** What the Terminal is called, as the window calls it: the name a person gave it, else what it is about, which an
      * agent's conversation says, else its agent, else its program. */
@@ -326,8 +329,8 @@ class Request private constructor(
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
             // Another computer reads its agents' files first, or opens the one that goes on; a task in a conversation is
-            // made once its computer found that conversation among them.
-            "ship", "pr", "bases", "conversations", "resume", "tasks" -> 80_000L
+            // made once its computer found that conversation among them. An agent's program ends in its own time as it falls asleep.
+            "ship", "pr", "bases", "conversations", "resume", "tasks", "sleep" -> 80_000L
             // GitHub's own answers through the computer, as long as a window waits for them (0.31).
             "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
             "write-stop", "pr-choices", "commits", "upload-part" -> 80_000L

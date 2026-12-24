@@ -5,6 +5,7 @@ import com.bgnresearch.moonship.bridge.ListMarks
 import com.bgnresearch.moonship.bridge.Pane
 import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Sleep
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -47,6 +48,13 @@ class StatusHoldTest {
         assertEquals(Signal.Failed, late.row(failed, told, now = 3_000).first)
         late.expire(2, now = 3_000)
         assertEquals(Signal.Failed, late.row(failed, told, now = 1).first)
+    }
+
+    @Test fun oneThatDidNotWakeIsSaidToHaveFailedAtOnce() {
+        val slept = failed.copy(sleep = Sleep.NotWoken, sleepSays = "Its conversation is gone.")
+        val hold = StatusHold()
+        assertEquals(false, hold.told(working, slept, told, now = 0))
+        assertEquals(Signal.Failed to Said("Its conversation is gone.", sleep = Sleep.NotWoken), hold.row(slept, told, now = 1))
     }
 
     @Test fun nothingWaitsWhereThePlansCameFirstOrTheComputerTellsNone() {

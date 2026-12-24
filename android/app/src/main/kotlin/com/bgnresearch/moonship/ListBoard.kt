@@ -140,8 +140,10 @@ internal object ListFoot {
     var closing by mutableStateOf<RowClosing?>(null)
     /** A group whose name is asked for. */
     var naming by mutableStateOf<NamingGroup?>(null)
+    /** An agent that would lose something if it were put to sleep. */
+    var losing by mutableStateOf<Losing?>(null)
     /** Nothing is asked. */
-    val free get() = snoozing == null && renaming == null && closing == null && naming == null
+    val free get() = snoozing == null && renaming == null && closing == null && naming == null && losing == null
 
     fun say(words: String, undo: (() -> Unit)?, failed: Boolean = false, ofList: Boolean = true) {
         if (words.isNotEmpty()) note = Note(words, undo, failed, ofList)

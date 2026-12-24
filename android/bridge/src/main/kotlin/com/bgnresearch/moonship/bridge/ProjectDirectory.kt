@@ -272,14 +272,19 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
      * whole, or the computer's words as a [LinkException] of [Failure.Remote]. */
     suspend fun answer(vararg args: String): JSONObject = call(*args) { this }
 
-    internal suspend fun <T> call(vararg args: String, parse: JSONObject.() -> T): T {
+    internal suspend fun <T> call(vararg args: String, parse: JSONObject.() -> T): T = read(*args) {
+        verify(number("version") == 1L, Failure.Unsupported)
+        parse()
+    }
+
+    /** [call] for an answer that counts no version. */
+    internal suspend fun <T> read(vararg args: String, parse: JSONObject.() -> T): T {
         val request = validated { Request.projects(args) }
         val reply = send(request) as? Reply.Text ?: throw LinkException(Failure.Invalid)
         return withContext(Dispatchers.Default) {
             validated {
                 val source = boundedJson(reply.text.encodeToByteArray(), 8 * MIB) as? JSONObject
                     ?: throw LinkException(Failure.Invalid)
-                verify(source.number("version") == 1L, Failure.Unsupported)
                 source.parse()
             }
         }

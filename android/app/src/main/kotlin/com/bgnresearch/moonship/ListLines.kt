@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.SaidMessage
+import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.MenuPopup
@@ -286,7 +287,7 @@ internal fun nameIn(name: String, shared: Int, room: Int, width: (String) -> Int
 @Composable
 private fun NameAndNews(page: ListPage, name: String, shared: Int = 0, copy: Boolean = false, muted: Boolean = false, pull: PullNote? = null, signal: Signal, said: Said?,
     since: Long?, until: String?) {
-    val rests = signal == Signal.None || until != null
+    val rests = signal.rests || until != null
     RowWords(ListType.name, { laid -> RowName(name, shared, if (rests) ink.muted else ink.text, laid) }, after = {
         // A copy of its own, beside those in the project's folder.
         if (copy) Glyph(G.GitBranch, tint = ink.quiet, size = 13.dp.grown())
@@ -427,7 +428,7 @@ private fun HelperLine(page: ListPage, host: Computer, row: HelperRow, gone: Boo
         menu = tabRows(page, host, helper.terminal, null, null), mark = { MakerMark(helper.maker, 15.dp, ink.muted) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NameAndLine(Modifier.weight(1f)) {
-                Text(helper.name, color = if (helper.signal == Signal.None) ink.muted else ink.text, style = ListType.line.copy(fontWeight = FontWeight.Medium),
+                Text(helper.name, color = if (helper.signal.rests) ink.muted else ink.text, style = ListType.line.copy(fontWeight = FontWeight.Medium),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(line, color = lineInk(helper.signal), style = ListType.line, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -493,7 +494,7 @@ private fun AwayLine(page: ListPage, host: Computer, row: AwayRow) {
     val (sign, name) = when (row.kind) {
         "done" -> G.CircleCheck to R.string.home_done
         ARCHIVED -> G.Archive to R.string.home_archived
-        else -> G.Moon to R.string.home_snoozed
+        else -> G.Clock3 to R.string.home_snoozed
     }
     val words = t(name)
     // That of the whole computer stands apart from its last project.
@@ -649,22 +650,27 @@ internal fun agoSpoken(since: Long?, clock: Long): String? {
 internal fun Said.words(clock: Long) = when {
     plan != null -> planWords(plan, clock)
     word != 0 -> t(word)
+    sleep == Sleep.Asleep -> if (text.isEmpty()) t(R.string.sleep_asleep) else t(R.string.sleep_last, text)
+    sleep == Sleep.Waking -> t(R.string.sleep_waking)
+    sleep == Sleep.NotWoken -> t(R.string.sleep_not_woken, said(text))
     stopped -> said(text)
     else -> text
 }
 
 /** A row read as one: its name, its agent, its pull request, how it goes, what it says, since when. */
 @Composable
-private fun told(name: String, maker: String?, pull: PullNote?, muted: Boolean, signal: Signal, line: String, since: Long?, clock: Long) = listOfNotNull(
-    name, maker?.takeIf { it != name }, if (muted) t(R.string.list_muted_mark) else null, pull?.said(), signal.takeIf { it != Signal.None }?.let { t(it.label) },
-    line.takeIf { it.isNotEmpty() && it != maker }, agoSpoken(since, clock),
-).joinToString(", ")
+private fun told(name: String, maker: String?, pull: PullNote?, muted: Boolean, signal: Signal, line: String, since: Long?, clock: Long): String {
+    val state = signal.takeIf { it != Signal.None }?.let { t(it.label) }
+    return listOfNotNull(name, maker?.takeIf { it != name }, if (muted) t(R.string.list_muted_mark) else null, pull?.said(),
+        // The line of one that sleeps or wakes begins with that word.
+        state?.takeUnless { line.startsWith(it) }, line.takeIf { it.isNotEmpty() && it != maker }, agoSpoken(since, clock)).joinToString(", ")
+}
 
 @Composable
 internal fun lineInk(signal: Signal) = when (signal) {
     Signal.Waiting, Signal.PlanNeedsYou -> ink.warning
     Signal.Failed -> ink.danger
-    Signal.None -> ink.quiet
+    Signal.None, Signal.Asleep -> ink.quiet
     else -> ink.muted
 }
 

@@ -20,7 +20,8 @@ internal class StatusHold {
      * whether the change calls for the attention tone. True where it is held, so that whoever asks lets it go once [WAIT] ms
      * passed; the tone of one held waits for [answered] or [expire]. */
     fun told(old: Facts?, value: Facts, sidebar: Sidebar, now: Long, due: Boolean = false): Boolean {
-        if (value.status != "error" || value.exitStatus != null) {
+        // One that did not wake failed, whatever its plan has left.
+        if (value.status != "error" || value.exitStatus != null || value.sleep.off) {
             held.remove(value.id)
             return false
         }

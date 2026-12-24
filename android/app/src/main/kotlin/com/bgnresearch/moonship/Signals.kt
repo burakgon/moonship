@@ -5,13 +5,20 @@ import com.bgnresearch.moonship.bridge.*
 /** What a row says of its agents, in the desktop's order: the one that asks
  * most speaks for the workspace. */
 internal enum class Signal(val label: Int) {
+    /** Its agent was put to sleep. The least of all: whoever is awake beside it is told of first. */
+    Asleep(R.string.sleep_asleep),
     None(0),
+    /** Its agent is being woken. */
+    Waking(R.string.sleep_waking),
     /** Its conversation waits for its plan, which goes on by itself or could once the person sets it to (0.29). */
     Plan(R.string.space_plan),
     Done(R.string.space_done), Working(R.string.space_working),
     /** Its conversation waits for its plan, and nothing goes on without the person (0.29). */
     PlanNeedsYou(R.string.space_plan_needs),
-    Waiting(R.string.space_waiting), Failed(R.string.space_failed),
+    Waiting(R.string.space_waiting), Failed(R.string.space_failed);
+
+    /** Nothing goes on, and nothing is asked. */
+    val rests get() = this == Asleep || this == None
 }
 
 /** What its computer told of its conversation waiting for its plan (0.29): only while its program runs with the Status

@@ -1,5 +1,8 @@
 package com.bgnresearch.moonship.kit
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,10 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
@@ -32,7 +37,10 @@ import com.bgnresearch.moonship.G
 import com.bgnresearch.moonship.Glyph
 import com.bgnresearch.moonship.R
 import com.bgnresearch.moonship.ink
+import com.bgnresearch.moonship.prefs
 import com.bgnresearch.moonship.t
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** How a step's line lays its words out. */
 internal enum class StepFit {
@@ -130,17 +138,25 @@ internal enum class Net {
     Over,
     /** Nothing is wrong: it is to be known of what runs in a Terminal. */
     Terminal,
+    /** Its agent was put to sleep. */
+    Asleep,
+    /** Its agent is being woken. */
+    Waking,
 }
 
 /** The connection's state and its one way on, on a plane over the field or the keys: "Studio is not connected" with Connect, "Connecting
  * to Studio", "Sign-in needed" with Sign In, "Input was not sent" with Keep Typing. The way on is words at the line's end; it goes
  * under what is said where both have no room. TalkBack hears a new state, but of the tries at reaching the computer only the first
- * and the one that was asked for here; it says [spoken] where the words are too short to be understood without the page. */
+ * and the one that was asked for here; it says [spoken] where the words are too short to be understood without the page. [stirred]
+ * counts what was typed and not taken: each time the line lights up once, and TalkBack says it again. */
 @Composable
 internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, tag: String = "", action: String? = null, spoken: String? = null,
-    onAction: () -> Unit = {}) {
+    stirred: Int = 0, onAction: () -> Unit = {}) {
     val voice = remember { Voice() }
-    Row(modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised).tagged(tag)
+    val light = lit(stirred, voice, words)
+    val over = ink.text
+    Row(modifier.fillMaxWidth().heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).background(Plane.raised)
+        .drawBehind { if (light.value > 0) drawRect(over, alpha = light.value * .16f) }.tagged(tag)
         .padding(start = Measure.inset, end = if (action == null) Measure.inset else Measure.inset - ACTION), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
         AtFirstLine(Type.row, Modifier.padding(top = LINE)) {
             when (state) {
@@ -151,6 +167,8 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
                 Net.Failed -> StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true)
                 Net.Over -> Glyph(G.CircleStop, tint = ink.muted, size = 18.dp.grown())
                 Net.Terminal -> Glyph(G.Terminal, tint = ink.muted, size = 18.dp.grown())
+                Net.Asleep -> StatusGlyph(Status.Asleep, size = 18.dp.grown(), silent = true)
+                Net.Waking -> StatusGlyph(Status.Waking, size = 18.dp.grown(), silent = true)
             }
         }
         LineWords(words, action, if (tag.isEmpty()) "" else "$tag-action", {
@@ -160,6 +178,31 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
             .then(if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }))
     }
 }
+
+/** How much a line is lit: whole as [stirred] goes up, and then less and less until it is as before. */
+@Composable
+private fun lit(stirred: Int, voice: Voice, words: String): Animatable<Float, AnimationVector1D> {
+    val light = remember { Animatable(0f) }
+    val still = prefs.reduceMotion
+    // What was typed before the line was there is not told by it.
+    val before = remember { stirred }
+    LaunchedEffect(stirred) {
+        if (stirred == before) return@LaunchedEffect
+        launch {
+            voice.asked()
+            voice.tell(words, another = false)
+        }
+        light.snapTo(1f)
+        if (still) {
+            delay(LIT)
+            light.snapTo(0f)
+        } else light.animateTo(0f, tween(LIT.toInt()))
+    }
+    return light
+}
+
+/** For how long that is, in ms. */
+private const val LIT = 900L
 
 /** What a line says, with what can be done about it in words at its end, or under it. [told] is how TalkBack hears the words. */
 @Composable

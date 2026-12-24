@@ -65,7 +65,12 @@ internal fun SessionTop(state: WorkspaceState, back: Boolean) = OneRow {
             else if (host.sessions[session.id] === session && !session.closing) host.select(session.id)
         }, Modifier.weight(1f), "workspace-tabs", edge = if (back) 0.dp else 8.dp) { id ->
             val session = session(id)
-            if (session != null) tabRows(!session.raw, { state.rename = Target(session) }) { state.close(session) }
+            if (session != null) {
+                val sleeping = host.sleeping
+                tabRows(!session.raw, { state.rename = Target(session) }, { sleepRow(it, sleeping.offer(listOf(session.id)), sleeping::say) { offer ->
+                    sleeping.act(state.fleet, offer, ofList = false)
+                } }) { state.close(session) }
+            }
             else file(id)?.let { tab -> fileRows(!tab.saving) { tab.leave() } }
         }
         NewTabControl(state)

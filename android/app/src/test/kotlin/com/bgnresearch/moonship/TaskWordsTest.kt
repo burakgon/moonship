@@ -3,12 +3,9 @@ package com.bgnresearch.moonship
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.util.Locale
-import javax.xml.parsers.DocumentBuilderFactory
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import org.w3c.dom.Element
 
 /** What a scheduled task and its runs say, in the app's own words and in both of its languages: when it runs, how it stands, and what became of a run. */
 class TaskWordsTest {
@@ -175,37 +172,12 @@ class TaskWordsTest {
         assertEquals(-1L, clock.days(at(2026, 12, 21, 23, 59)))
     }
 
-    /** The app's own words in one language, as its tables have them: a word that one does not have is the first one's. */
-    private class Table(private val locale: Locale, vararg folders: String) {
-        private val single = mutableMapOf<String, String>()
-        private val many = mutableMapOf<String, Map<String, String>>()
-        private val lists = mutableMapOf<String, List<String>>()
-
-        init {
-            for (file in folders.flatMap { File("src/main/res/$it").listFiles().orEmpty().toList() }.filter { it.name.endsWith(".xml") }) {
-                val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
-                fun each(tag: String, take: (String, Element) -> Unit) = document.getElementsByTagName(tag).let { found ->
-                    for (i in 0 until found.length) (found.item(i) as Element).let { take(it.getAttribute("name"), it) }
-                }
-                fun Element.items() = getElementsByTagName("item").let { found -> (0 until found.length).map { found.item(it) as Element } }
-                each("string") { name, node -> single[name] = node.said() }
-                each("plurals") { name, node -> many[name] = node.items().associate { it.getAttribute("quantity") to it.said() } }
-                each("string-array") { name, node -> lists[name] = node.items().map { it.said() } }
-            }
-        }
-
-        private fun Element.said() = textContent.replace("\\'", "'").replace("\\\"", "\"")
-        private fun Class<*>.called(id: Int) = fields.first { it.getInt(null) == id }.name
-
-        fun told(say: (String) -> String, sentences: (String) -> String) = TaskTold(
-            { id, values -> String.format(locale, single.getValue(R.string::class.java.called(id)), *values) },
-            { id, n -> many.getValue(R.plurals::class.java.called(id)).let { String.format(locale, it[if (n == 1) "one" else "other"]!!, n) } },
-            lists.getValue("task_days"), locale, say, sentences)
-    }
-
     private companion object {
-        val engine = EngineWords(File("src/main/res/raw/engine_words.tsv").readText())
-        val english = Table(Locale.ENGLISH, "values").told({ it }, { it })
-        val turkish = Table(Locale.forLanguageTag("tr"), "values", "values-tr").told(engine::say, engine::sentences)
+        val engine = AppWords.engine
+        val english = AppWords.english.told({ it }, { it })
+        val turkish = AppWords.turkish.told(engine::say, engine::sentences)
+
+        fun AppWords.told(say: (String) -> String, sentences: (String) -> String) =
+            TaskTold({ id, values -> one(id, values) }, { id, n -> some(id, n, arrayOf(n)) }, list("task_days"), locale, say, sentences)
     }
 }

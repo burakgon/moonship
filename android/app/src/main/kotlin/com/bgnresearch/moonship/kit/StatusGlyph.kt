@@ -25,6 +25,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import com.bgnresearch.moonship.G
+import com.bgnresearch.moonship.Glyph
 import com.bgnresearch.moonship.R
 import com.bgnresearch.moonship.Signal
 import com.bgnresearch.moonship.ink
@@ -40,12 +42,17 @@ internal enum class Status(@param:StringRes val words: Int) {
     /** It stands because its plan is used up, which is no failure. */
     Limit(R.string.kit_limit),
     Failed(R.string.kit_failed),
+    /** It was put to sleep: nothing of it runs until it is woken. */
+    Asleep(R.string.sleep_asleep),
+    Waking(R.string.sleep_waking),
     Idle(0);
 
     companion object {
         /** The sign of what the list knows of a Terminal. */
         fun of(signal: Signal): Status = when (signal) {
             Signal.None -> Idle
+            Signal.Asleep -> Asleep
+            Signal.Waking -> Waking
             Signal.Working -> Working
             Signal.Waiting -> Question
             Signal.Done -> Done
@@ -56,8 +63,9 @@ internal enum class Status(@param:StringRes val words: Int) {
 }
 
 /** A state in one small sign, the same in a row, a tab and a card. Its colour is the state's and never an ornament: a blue ring
- * while it works, amber while it waits for the person or for its plan, green once it is done, red where it failed. TalkBack hears
- * the state, unless the words beside it say it already ([silent]). A state of nothing keeps its room and says nothing. */
+ * while it works, amber while it waits for the person or for its plan, green once it is done, red where it failed. Asleep it has a
+ * moon and on its way back a ring, both without a colour. TalkBack hears the state, unless the words beside it say it already
+ * ([silent]). A state of nothing keeps its room and says nothing. */
 @Composable
 internal fun StatusGlyph(status: Status, modifier: Modifier = Modifier, size: Dp = 20.dp, silent: Boolean = false) {
     if (status == Status.Idle) {
@@ -66,9 +74,11 @@ internal fun StatusGlyph(status: Status, modifier: Modifier = Modifier, size: Dp
     }
     val words = t(status.words)
     val mark = if (silent) modifier else modifier.semantics { contentDescription = words }
-    if (status == Status.Working) {
-        TurningRing(mark, size)
-        return
+    when (status) {
+        Status.Working -> return TurningRing(mark, size)
+        Status.Waking -> return TurningRing(mark, size, tint = ink.muted)
+        Status.Asleep -> return Glyph(G.Moon, mark, tint = ink.muted, size = size)
+        else -> {}
     }
     val colour = when (status) {
         Status.Done -> ink.good

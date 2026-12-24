@@ -7,6 +7,7 @@ import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.ProjectGroup
 import com.bgnresearch.moonship.bridge.Sidebar
+import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.bridge.Turn
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.bridge.pending
@@ -22,6 +23,14 @@ import com.bgnresearch.moonship.bridge.waiting
 internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean = false, plan: PlanStop? = null, now: Long = 0): Signal {
     // One its shell holds stopped with Ctrl-Z (0.29) rings nothing until `fg`.
     if (facts.exitStatus != null || ended || facts.stopped) return Signal.None
+    if (facts.sleep.off) return when {
+        facts.sleep == Sleep.Waking -> Signal.Waking
+        facts.sleep == Sleep.NotWoken -> Signal.Failed
+        // An answer or a failure nobody looked at keeps its sign; the moon comes once it was read.
+        facts.status == "error" -> Signal.Failed
+        turn?.unread == true || facts.status == "done" && unseen -> Signal.Done
+        else -> Signal.Asleep
+    }
     return when {
         // A question that is open waits for the person, however the rest goes.
         facts.openAsyncQuestions > 0 -> Signal.Waiting
@@ -36,9 +45,13 @@ internal fun signal(facts: Facts, turn: Turn?, unseen: Boolean, ended: Boolean =
 
 /** A line of a row: the words its computer or its agent gave, one of the app's own, or the way its plan's stop waits, which
  * the row says by this phone's clock. [stopped]: the computer's line of an agent its shell holds stopped with Ctrl-Z, more
- * than at rest and no failure, in the secondary ink and the phone's language. */
-internal data class Said(val text: String = "", @param:StringRes val word: Int = 0, val plan: PlanStop? = null, val stopped: Boolean = false) {
-    val isEmpty get() = text.isEmpty() && word == 0 && plan == null
+ * than at rest and no failure, in the secondary ink and the phone's language. [sleep]: that it sleeps, which comes before the
+ * words, or that it wakes or did not, for which they are why. */
+internal data class Said(val text: String = "", @param:StringRes val word: Int = 0, val plan: PlanStop? = null, val stopped: Boolean = false,
+    val sleep: Sleep = Sleep.None) {
+    val isEmpty get() = bare && text.isEmpty()
+    /** It is the words alone. */
+    val bare get() = word == 0 && plan == null && sleep == Sleep.None
 }
 
 /** Whether [line] is only the beginning of [name], whatever marks either of them has: a question's first line, where the name is the whole of it. */
@@ -87,6 +100,8 @@ internal class Tab(
             return if (shell && f.program.substringAfterLast('/') in shells) Said(abbreviate(f.folder)) else Said(name)
         }
         if (ended) return Said(word = R.string.space_ended)
+        // Whatever sign it keeps, one that sleeps says so.
+        if (f.sleep.off) return Said(visibleText(f.sleepSays.summaryLine()), sleep = f.sleep)
         if (f.stopped) return Said(Facts.STOPPED_JOB, stopped = true)
         val blocked = f.status == "blocked"
         // A question it asked and went on from comes before what it is at now, and after what it cannot go on without.
@@ -239,7 +254,7 @@ internal sealed interface Leads {
 }
 
 /** What a folded project or group tells in its heading: how many agents are there, and the sign of the one that asks most, [name]. The sign leads there where that one wants the
- * person: who works, or waits for its plan, wants nobody. */
+ * person: who sleeps, wakes, works, or waits for its plan, wants nobody. */
 internal class Sum(val agents: Int, val signal: Signal, val wants: Leads?, val name: String)
 
 internal sealed class Row(val key: String, val depth: Int) {
@@ -270,7 +285,7 @@ internal class TaskRow(key: String, val entry: Entry) : Row(key, 0) {
     /** Where a press on it leads: to the agent it speaks of, once that wants the person or has something for them; else back to the tab used there [last]. Where each
      * agent has a row of its own, this one speaks of none. Without a tab it is the project's page, to begin there. */
     fun leads(last: Int?): Leads =
-        (entry.speaker?.takeIf { !entry.spreads && entry.signal != Signal.None && entry.signal != Signal.Working } ?: last)?.let(Leads::Tab)
+        (entry.speaker?.takeIf { !entry.spreads && !entry.signal.rests && entry.signal != Signal.Waking && entry.signal != Signal.Working } ?: last)?.let(Leads::Tab)
             ?: Leads.Page(entry.workspace, folder = true)
 }
 internal class AgentRow(key: String, depth: Int, val entry: Entry, val agent: Agent) : Row(key, depth)
@@ -372,10 +387,13 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
     val all = ws.terminals.filter { it in tabs }
     val last = used?.takeIf { it in all } ?: all.firstOrNull()
     // The one that asks most of the person speaks for the workspace; of two that ask the same, the last used does, else
-    // the later tab, as the window has it.
+    // the later tab, as the window has it. Where every agent sleeps one of them does, and not a shell beside it.
+    fun sleeps(id: Int) = tabs.getValue(id).signal == Signal.Asleep
+    val asleep = all.any(::sleeps) && all.all { sleeps(it) || !tabs.getValue(it).followed }
     var speaker: Tab? = null
     for (id in all) {
         val tab = tabs.getValue(id)
+        if (asleep && !sleeps(id)) continue
         val best = speaker
         if (best == null || compareValuesBy(tab, best, { it.signal }, { it.id == last }) >= 0) speaker = tab
     }
@@ -384,12 +402,12 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
         var line = tab.says
         if (tab.ended) line = Said(word = R.string.space_ended)
         // One that said nothing is told of by its maker's name, if the row does not say that already.
-        if (line.isEmpty || line.word == 0 && line.plan == null && (line.text == tab.name || line.text == name)) line = Said(made(tab)?.takeIf { it != name }.orEmpty())
+        if (line.bare && (line.isEmpty || line.text == tab.name || line.text == name)) line = Said(made(tab)?.takeIf { it != name }.orEmpty())
         Agent(tab.id, tab.maker, name, 0, line, sidebar.since[tab.id], tab.signal, made(tab))
     }
     val rows = agents.map { it.terminal }.toSet()
     val helpers = open.flatMap { sidebar.helpers(it) }.distinct().mapNotNull(tabs::get).filter { it.shows(front) }.map { tab ->
-        val line = tab.says.takeUnless { it.word == 0 && it.plan == null && it.text == tab.name } ?: Said()
+        val line = tab.says.takeUnless { it.bare && it.text == tab.name } ?: Said()
         val under = generateSequence(sidebar.parents[tab.id]) { sidebar.parents[it] }.firstOrNull { it in rows }
         Helper(tab.id, tab.maker, under, name(tab), line, tab.signal, made(tab))
     }
@@ -437,7 +455,7 @@ private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<R
     }
     val found = under.filter { row ->
         when (row) {
-            is TaskRow -> found(row.entry.workspace)
+            is TaskRow -> found(row.entry.workspace) || row.entry.one?.sleeps(query) == true
             is AgentRow -> found(row.entry.workspace) && !row.entry.own || row.agent.found(query)
             is HelperRow -> found(row.entry.workspace) && !row.entry.own || row.helper.name.contains(query, true) ||
                 row.helper.line.text.contains(query, true) || row.helper.made?.contains(query, true) == true
@@ -462,7 +480,11 @@ private fun WorkspaceInfo.found(query: String) = name.contains(query, true) || f
     branch.contains(query, true) || project.contains(query, true)
 
 private fun Agent.found(query: String) = name.contains(query, true) || line.text.contains(query, true) ||
-    made?.contains(query, true) == true
+    made?.contains(query, true) == true || sleeps(query)
+
+/** Whether [query] looks for those that sleep, in the languages of those who do, and it is one of them, also with an answer nobody read. */
+private fun Agent.sleeps(query: String) = line.sleep.off && query.length > 2 && ASLEEP.any { it.startsWith(query, true) }
+private val ASLEEP = listOf("asleep", "sleeping", "uykuda", "uyuyor")
 
 /** The rows a workspace has under its project's heading. */
 private fun rowsOf(entry: Entry): List<Row> {
@@ -480,26 +502,29 @@ private fun rowsOf(entry: Entry): List<Row> {
     return rows + helpers { it.under == null }
 }
 
-/** All that goes on in these projects, told as one. */
+/** All that goes on in these projects, told as one: asleep only where every agent in them is. */
 private fun sum(blocks: List<Block>): Sum {
-    var signal = Signal.None
+    var told = false
+    var signal = Signal.Asleep
     var wants: Leads? = null
     var name = ""
     fun tell(state: Signal, leads: Leads?, of: String) {
+        told = true
         if (state <= signal) return
         signal = state
-        wants = leads.takeUnless { state == Signal.Working || state == Signal.Plan }
+        wants = leads.takeUnless { state.rests || state == Signal.Waking || state == Signal.Working || state == Signal.Plan }
         name = of
     }
     for (block in blocks) {
         for (entry in block.entries) {
             for (agent in entry.agents) tell(agent.signal, Leads.Tab(agent.terminal), agent.name)
             for (helper in entry.helpers) tell(helper.signal, Leads.Tab(helper.terminal), helper.name)
-            if (entry.agents.isEmpty()) tell(entry.signal, entry.speaker?.let(Leads::Tab), entry.name)
+            // A shell at rest beside them says nothing.
+            if (entry.agents.isEmpty() && entry.signal > Signal.None) tell(entry.signal, entry.speaker?.let(Leads::Tab), entry.name)
         }
         for (start in block.starts) tell(if (start.failure != null) Signal.Failed else Signal.Working, Leads.Work(start), start.name)
     }
-    return Sum(blocks.sumOf { block -> block.entries.sumOf { it.agents.size } }, signal, wants, name)
+    return Sum(blocks.sumOf { block -> block.entries.sumOf { it.agents.size } }, if (told) signal else Signal.None, wants, name)
 }
 
 /** How much two names have in common from the start. */
