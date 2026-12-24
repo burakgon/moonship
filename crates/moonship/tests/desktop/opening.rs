@@ -372,6 +372,21 @@ fn a_folder_opened_from_outside_is_a_project_whose_page_has_the_next_input() {
     }
 }
 
+/// The same where the folder is chosen with Open Folder….
+#[test]
+fn a_folder_chosen_with_open_folder_has_the_next_input_for_its_page() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Console");
+    let mut app = App::start(&host, &["app", "--control"]);
+    until(|| app.scene().contains("pane 1 "));
+    // As the system's panel answers.
+    let chosen = given(&host, "Atlas").replacen("open-path", "agents-folder", 1);
+    app.at_once(&["browse-folders".into(), chosen, "commit Fix the list".into(), "paste  today".into()]);
+    until(|| page_of(&mut app).as_deref() == Some("Atlas"));
+    assert_eq!(page_words(&mut app), "Fix the list today");
+    assert!(!host.ok(&["read", "1"]).contains("Fix"));
+}
+
 /// A person gives a folder by the path they know, which may lead through a
 /// link: it is the project that the folder is.
 #[test]

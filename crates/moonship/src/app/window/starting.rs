@@ -342,6 +342,11 @@ impl Viewer {
         let Some(connection) = self.starting.wanted.take() else { return };
         // Nothing chosen: whatever asked for it is still there.
         let Some(path) = path else { return };
+        // No page is there to take it: its own comes, as that of a folder
+        // given from outside, and has what is typed until then.
+        if !self.starting.in_front() {
+            return self.open_folder(view, &path);
+        }
         let (tx, rx) = mpsc::channel();
         let (route, waker) = (connection.clone(), view.waker());
         let adding = std::thread::Builder::new().name("add-project".into()).spawn(move || {
@@ -446,6 +451,9 @@ impl Viewer {
 
     fn starting_event(&mut self, view: View, event: &Event) -> bool {
         if let Event::Folder(path) = event {
+            // The system's panel answers: no list of folders is over the
+            // window.
+            self.starting.folders = None;
             self.folder_chosen(view, path.clone());
             return true;
         }
