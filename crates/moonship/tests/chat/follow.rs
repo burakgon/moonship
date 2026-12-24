@@ -1711,7 +1711,7 @@ fn a_message_never_goes_into_the_list_of_sessions_nor_into_another_conversation(
         let (mut client, _) = Client::reach(&ms, &id);
         ms.ok(&["write", &id, "park Alpha\r"]);
         shows(&ms, &id, LIST);
-        client.say(r#"{"key":"k1","do":"send","text":"for the one that was left","files":[],"when":"now"}"#);
+        client.say_late(r#"{"key":"k1","do":"send","text":"for the one that was left","files":[],"when":"now"}"#);
         let mut told = String::new();
         while let Ok(line) = client.lines.recv_timeout(Duration::from_secs(10)) {
             told += &line;

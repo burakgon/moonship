@@ -188,6 +188,11 @@ impl Client {
         self.writer.as_mut().unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
     }
 
+    /// Says what may come too late: to a chat that is about to end the connection, or has.
+    fn say_late(&mut self, line: &str) {
+        let _ = self.writer.as_mut().unwrap().write_all(format!("{line}\n").as_bytes());
+    }
+
     fn line(&mut self) -> String {
         let line = match self.lines.recv_timeout(Duration::from_secs(20)) {
             Ok(line) => line,

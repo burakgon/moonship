@@ -466,7 +466,7 @@ fn a_codex_started_with_options_is_a_chat_too_though_it_does_not_tell_what_it_sh
     a_second();
     ms.ok(&["write", &id, "/new\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.trim() == "a new conversation"));
-    client.say(&format!(r#"{{"key":"late","do":"send","text":"for the one before","for":"{session}"}}"#));
+    client.say_late(&format!(r#"{{"key":"late","do":"send","text":"for the one before","for":"{session}"}}"#));
     assert!(client.ends());
     silent(&ms, &id);
     assert!(!log(&ms).contains("for the one before"), "{}", log(&ms));
