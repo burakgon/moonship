@@ -564,8 +564,9 @@ impl Core {
 
     /// Starts the agent that sleeps in Terminal `id` again in its
     /// conversation: in its folder and its home, through its profile, with the
-    /// words it had, and behind a shell where it was typed to one. Never
-    /// through another account. An error is why not, in a person's words.
+    /// words it had, and behind a shell where it was typed to one that can go on
+    /// after it. Never through another account. An error is why not, in a
+    /// person's words.
     fn start_again(&mut self, id: u32) -> Result<(), String> {
         let Some((sleeper, size)) = self.terminals.get(&id).and_then(|t| Some((t.rest.sleeper.as_deref()?.clone(), (t.cols, t.rows)))) else { return Ok(()) };
         // Someone opened it by hand meanwhile.
@@ -586,9 +587,10 @@ impl Core {
         let exe = self.exe.to_str().ok_or("Use a UTF-8 executable path")?.to_owned();
         let (shell, env) = projects::startup("", "", None, &Default::default())?;
         let command = crate::launch::back(&exe, &sleeper.command, &sleeper.words, &sleeper.folder, &sleeper.home, sleeper.there);
-        let argv = if sleeper.typed {
+        let login = env.iter().find_map(|pair| pair.strip_prefix("SHELL=")).or(shell.first().map(String::as_str)).unwrap_or_default().to_owned();
+        let typed = sleeper.typed && resume::goes_on_in(&login);
+        let argv = if typed {
             let theirs: Vec<String> = profile.iter().flat_map(|start| &start.env).map(|(name, _)| name.clone()).collect();
-            let login = env.iter().find_map(|pair| pair.strip_prefix("SHELL=")).or(shell.first().map(String::as_str)).unwrap_or_default().to_owned();
             resume::woken(&login, &exe, id, &self.launch_argv(&shell, false).map_err(failed)?, command, &theirs).ok_or("Cannot start the shell. Check the settings on this computer.")?
         } else {
             command
@@ -611,6 +613,9 @@ impl Core {
         if let Some(token) = token {
             self.layout.set_token(id, token);
             self.memory_changed = true;
+        }
+        if !typed {
+            self.layout.set_program(id, sleeper.agent.name().to_owned());
         }
         let Some(t) = self.terminals.get_mut(&id) else { return Ok(()) };
         (t.pid, t.ended, t.exit_status, t.paused, t.written) = (0, false, None, false, None);

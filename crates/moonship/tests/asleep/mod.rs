@@ -1030,6 +1030,30 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
     claude.says("after all");
 }
 
+/// A login shell that Moonship cannot have go on after an agent, as tcsh or
+/// xonsh: one typed to it wakes alone in its Terminal, as one that was opened
+/// there, and its Terminal ends with it.
+#[test]
+fn one_typed_to_a_shell_that_cannot_follow_it_wakes_alone() {
+    let mut ms = person();
+    let shell = ms.dir.join("shell/tcsh");
+    std::fs::create_dir_all(shell.parent().unwrap()).unwrap();
+    write_program(&shell, b"#!/bin/sh\nBASH_SILENCE_DEPRECATION_WARNING=1 exec /bin/bash --noprofile --norc -i\n");
+    let shell: &'static str = Box::leak(shell.to_str().unwrap().to_owned().into_boxed_str());
+    ms.shell = Some(shell);
+    let mut claude = Claude::typed(&ms, "claude");
+    claude.settles();
+    claude.falls_asleep();
+    claude.wakes(2);
+    claude.tells("", "", 1, "");
+    claude.says("after its sleep");
+    claude.falls_asleep();
+    claude.wakes(3);
+    claude.types("/exit\r");
+    // No shell comes in its place.
+    until("its end", || { let line = facts_line(&ms, &claude.id); wanted(line.split('\t').nth(3) == Some("0"), || line) });
+}
+
 /// A window shows an agent on its way awake from the press on, until it hears
 /// how that went: every try is told of, to every window, also one that failed
 /// at once and for the reason of the one before.
