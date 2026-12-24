@@ -1909,8 +1909,12 @@ impl Bar {
 
     /// The Core is asked to look at Terminal `id`: it telling so is no news.
     pub(super) fn wants_focus(&mut self, id: u32) {
-        // The Core tells nothing back of a Terminal it looked at already:
-        // what is asked so stays, until something asked after it comes back.
+        // It tells nothing back of the one it looks at already. Waited for
+        // all the same, that one would be no news either once a program asks
+        // for it, as often as its tab was pressed before.
+        if self.asked.back().copied().or_else(|| lock(&self.told).sidebar.focus) == Some(id) {
+            return;
+        }
         if self.asked.len() == ASKED {
             self.asked.pop_front();
         }
@@ -3509,6 +3513,10 @@ mod tests {
         tell(4);
         assert_eq!(bar.take(), Some(Update::Follow));
         assert_eq!(bar.focus(), Some(4));
+        // And the one they were for is news as well, when a program asks for it.
+        tell(3);
+        assert_eq!(bar.take(), Some(Update::Follow));
+        assert_eq!(bar.focus(), Some(3));
     }
 
     /// The Core tells the Split and who has the keys at once. Taken for a
