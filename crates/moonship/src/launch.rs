@@ -121,18 +121,19 @@ fn start(program: &str, args: &[&str], home: Option<&[(&str, Option<&str>)]>) ->
 }
 
 /// What the launcher leaves with where an agent that slept is not started: it
-/// is not installed any more, its conversation is gone, or another program
-/// has that. Nothing is written then, and the Core says which.
-const NOT_BACK: [u8; 3] = [211, 212, 213];
+/// is not installed any more, its conversation is gone, another program has
+/// that, or its folder is gone. Nothing is written then, and the Core says
+/// which.
+const NOT_BACK: [u8; 4] = [211, 212, 213, 214];
 
 /// The words that start the agent of a conversation that slept, `command`,
-/// with the `words` it had, by the Moonship at `exe`: in the same `home`, each
-/// of its variables as it was there or as it was not, whatever its profile or
-/// the login shell says by now. Its words are all it is given, those of its
-/// profile among them. One whose conversation was found among those its agent
-/// keeps (`there`) is looked for before.
-pub fn back(exe: &str, command: &[String], words: &[String], home: &[(String, Option<String>)], there: bool) -> Vec<String> {
-    let mut argv = vec![exe.to_owned(), "exec-agent".into(), "--back".into()];
+/// with the `words` it had, by the Moonship at `exe`: in its `folder` and in the
+/// same `home`, each of its variables as it was there or as it was not,
+/// whatever its profile or the login shell says by now. Its words are all it is
+/// given, those of its profile among them. One whose conversation was found
+/// among those its agent keeps (`there`) is looked for before.
+pub fn back(exe: &str, command: &[String], words: &[String], folder: &str, home: &[(String, Option<String>)], there: bool) -> Vec<String> {
+    let mut argv = vec![exe.to_owned(), "exec-agent".into(), "--back".into(), "--in".into(), folder.to_owned()];
     for (name, value) in home {
         argv.extend(["--home".into(), value.as_ref().map_or_else(|| name.clone(), |value| format!("{name}={value}"))]);
     }
@@ -149,15 +150,24 @@ pub fn not_back(code: i32, agent: Agent) -> Option<String> {
     Some(match which {
         0 => crate::asleep::not_installed(agent.title()),
         1 => crate::asleep::CONVERSATION_GONE.into(),
-        _ => crate::asleep::ELSEWHERE.into(),
+        2 => crate::asleep::ELSEWHERE.into(),
+        _ => crate::asleep::FOLDER_GONE.into(),
     })
 }
 
 /// Starts it, as [`back`] says.
 pub fn exec_back(args: &[&str]) -> Result<(), String> {
+    let leaves = |which: usize| -> ! { std::process::exit(i32::from(NOT_BACK[which])) };
     let (mut home, mut there, mut rest) = (Vec::new(), false, args);
     loop {
         match rest {
+            // It was started there, if that is there.
+            ["--in", folder, after @ ..] => {
+                if std::env::set_current_dir(folder).is_err() {
+                    leaves(3);
+                }
+                rest = after;
+            }
             ["--home", one, after @ ..] => {
                 home.push(one.split_once('=').map_or((*one, None), |(name, value)| (name, Some(value))));
                 rest = after;
@@ -172,9 +182,7 @@ pub fn exec_back(args: &[&str]) -> Result<(), String> {
     let [name, words @ ..] = rest else { return Err("Unknown agent".into()) };
     let agent = agents::OFFERED.into_iter().find(|agent| agent.name() == *name).ok_or("Unknown agent")?;
     let session = words.get(1).copied().unwrap_or_default();
-    let kept = crate::asleep::kept(agent, session, &home);
-    let leaves = |which: usize| -> ! { std::process::exit(i32::from(NOT_BACK[which])) };
-    match kept {
+    match crate::asleep::kept(agent, session, &home) {
         None if there => leaves(1),
         Some(true) => leaves(2),
         _ => {}

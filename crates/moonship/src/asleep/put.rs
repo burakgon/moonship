@@ -3,7 +3,7 @@
 //! the Core puts it to sleep as it was looked at. All of it on the agent's own
 //! computer, and none of it on the Core's loop.
 use super::given::given;
-use super::{BEGAN, Lost, NO_TIME, NO_WAY_BACK, NOT_ONE, Told, WORKING, passes};
+use super::{BEGAN, FOLDER_GONE, Lost, NO_TIME, NO_WAY_BACK, NOT_ONE, Told, WORKING, passes};
 use crate::agents::Agent;
 use crate::bridge::preview::shown_name;
 use crate::chat::{self, There, js::J};
@@ -154,6 +154,11 @@ fn look(core: &mut UnixStream, terminal: u32, knowing: &[&str]) -> Result<Option
     let pid = |name: &str| told.num(name).map(|pid| pid as Pid).filter(|pid| *pid > 1);
     let looked = || Some((told.str("agent").and_then(Agent::offered)?, pid("pid")?, told.num("started")? as u64, pid("top")?));
     let (agent, pid, started, top) = looked().ok_or(NOT_ONE)?;
+    // Asked here, and not by the Core: on a drive that does not answer this
+    // waits, and every Terminal would wait with that.
+    if !Path::new(told.str("folder").unwrap_or_default()).is_dir() {
+        return Err(FOLDER_GONE.into());
+    }
     Ok(Some(Looked { told, terminal, agent, pid, started, top }))
 }
 

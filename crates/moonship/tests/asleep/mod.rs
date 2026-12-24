@@ -10,6 +10,9 @@ mod rights;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 
+#[cfg(target_os = "linux")]
+mod drive;
+
 /// Asks until there is an answer, as long as a busy computer may take, and says
 /// what was seen last where none came.
 #[track_caller]
@@ -620,6 +623,13 @@ fn one_that_works_asks_or_is_stopped_is_not_put_to_sleep() {
     stopped.types("\x1a");
     until("its stop", || wanted(state(&ms, &stopped.id)[2].starts_with("Stopped"), || ms.ok(&["status"])));
     assert_eq!(stopped.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. It is stopped with Ctrl-Z.\n", stopped.id)));
+    // It could not be started again where it was.
+    let (orbit, away) = (ms.dir.join("home/orbit"), ms.dir.join("away"));
+    std::fs::create_dir_all(&orbit).unwrap();
+    let there = Claude::opened(&ms, ms.command(&["open", "--", "claude"]).current_dir(&orbit));
+    std::fs::rename(&orbit, &away).unwrap();
+    assert_eq!(there.sleep(&["--anyway"]), (false, format!("Terminal {} stays awake. Its folder is no longer there.\n", there.id)));
+    std::fs::rename(&away, &orbit).unwrap();
     // A shell, and a Terminal that is not there.
     let shell = ms.open(&["cat"]);
     for id in [shell.as_str(), "99"] {

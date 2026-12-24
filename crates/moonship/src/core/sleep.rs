@@ -269,7 +269,7 @@ impl Core {
         if agent == Agent::Antigravity && antigravity::shows(pid).is_none_or(|(shows, _)| shows != session) {
             return Err(asleep::NOTHING_SAID);
         }
-        let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).filter(|folder| Path::new(folder).is_dir()).ok_or(asleep::FOLDER_GONE)?;
+        let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).ok_or(asleep::FOLDER_GONE)?;
         Ok(Way { agent, pid, started, session, command, folder })
     }
 
@@ -551,9 +551,6 @@ impl Core {
     /// through another account. An error is why not, in a person's words.
     fn start_again(&mut self, id: u32) -> Result<(), String> {
         let Some((sleeper, size)) = self.terminals.get(&id).and_then(|t| Some((t.rest.sleeper.as_deref()?.clone(), (t.cols, t.rows)))) else { return Ok(()) };
-        if !Path::new(&sleeper.folder).is_dir() {
-            return Err(asleep::FOLDER_GONE.into());
-        }
         // Someone opened it by hand meanwhile.
         if let Some(there) = self.open_elsewhere(id, sleeper.agent.chat_name(), &sleeper.session) {
             return Err(asleep::open_in(there));
@@ -571,7 +568,7 @@ impl Core {
         let failed = |e: io::Error| e.to_string();
         let exe = self.exe.to_str().ok_or("Use a UTF-8 executable path")?.to_owned();
         let (shell, env) = projects::startup("", "", None, &Default::default())?;
-        let command = crate::launch::back(&exe, &sleeper.command, &sleeper.words, &sleeper.home, sleeper.there);
+        let command = crate::launch::back(&exe, &sleeper.command, &sleeper.words, &sleeper.folder, &sleeper.home, sleeper.there);
         let argv = if sleeper.typed {
             let theirs: Vec<String> = profile.iter().flat_map(|start| &start.env).map(|(name, _)| name.clone()).collect();
             let login = env.iter().find_map(|pair| pair.strip_prefix("SHELL=")).or(shell.first().map(String::as_str)).unwrap_or_default().to_owned();
