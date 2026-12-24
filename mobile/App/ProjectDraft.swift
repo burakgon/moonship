@@ -15,7 +15,7 @@ enum ProjectCopy {
         }
         switch issue {
         case .changed:
-            return String(localized: "The terminal or project changed. Reopen the file in its original project.")
+            return String(localized: "The Terminal or project changed. Reopen the file in its original project.")
         case .unsupported: return String(localized: "Choose a UTF-8 text file without control characters.")
         case .large: return String(localized: "Choose a text file up to 512 KB.")
         case .projectSize: return String(localized: "This project is too large to list. Browse the folder in Files.")

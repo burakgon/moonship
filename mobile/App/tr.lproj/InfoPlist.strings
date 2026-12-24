@@ -1,4 +1,4 @@
-"NSLocalNetworkUsageDescription" = "Ağınızdaki bilgisayarları bulun ve terminal, ekran paylaşımı ve web önizlemesi için seçtiğiniz bilgisayara bağlanın.";
+"NSLocalNetworkUsageDescription" = "Ağınızdaki bilgisayarları bulun ve Terminal, ekran paylaşımı ve web önizlemesi için seçtiğiniz bilgisayara bağlanın.";
 "NSCameraUsageDescription" = "Bilgisayarınızdaki Moonship eşleme kodunu tarayın.";
 "NSPhotoLibraryAddUsageDescription" = "Bilgisayarınızdaki bir resmi fotoğraflarınıza kaydedin.";
-"NSFaceIDUsageDescription" = "Bilgisayarlarınıza ve terminal ekranlarına erişmek için kilidi açın.";
+"NSFaceIDUsageDescription" = "Bilgisayarlarınıza ve Terminal ekranlarına erişmek için kilidi açın.";

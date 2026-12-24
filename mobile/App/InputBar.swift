@@ -91,7 +91,7 @@ struct InputBar: View {
         } else if terminal.needsScreenRefresh {
             refresh(.failed, Text("Terminal isn’t updating"))
         } else if !terminal.canType {
-            refresh(.dialing, Text("Updating terminal"))
+            refresh(.dialing, Text("Updating Terminal"))
         } else {
             NetLine(
                 .failed, text: hidden == 1 ? Text("1 hidden character") : Text("\(hidden) hidden characters"),
@@ -113,7 +113,7 @@ struct InputBar: View {
     @ViewBuilder private func rejected(_ issue: Terminal.InputIssue) -> some View {
         let text =
             issue == .unconfirmed
-            ? Text("Check the last line").accessibilityLabel(Text("Input may have arrived. Check the terminal."))
+            ? Text("Check the last line").accessibilityLabel(Text("Input may have arrived. Check the Terminal."))
             : Text("Input wasn’t sent")
         if terminal.inputReady {
             NetLine(

@@ -8,7 +8,7 @@ public enum WorkspaceIssue: UInt32, Error, LocalizedError, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .notRepo: String(localized: "Choose a terminal in a Git project to see its workspaces.")
+        case .notRepo: String(localized: "Choose a Terminal in a Git project to see its workspaces.")
         case .noAccess: String(localized: "Check that Moonship can create folders in your home folder.")
         case .changed: String(localized: "The folder or branch changed. Refresh before continuing.")
         case .missing: String(localized: "This folder moved or was removed. Choose another folder.")

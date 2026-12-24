@@ -120,7 +120,7 @@ struct Closing {
         } else if running {
             lines.append(
                 program.isEmpty
-                    ? String(localized: "Closing this terminal may end running work.")
+                    ? String(localized: "Closing this Terminal may end running work.")
                     : String(localized: "\(AgentName.title(program)) is running."))
         }
         if !helpers.isEmpty {

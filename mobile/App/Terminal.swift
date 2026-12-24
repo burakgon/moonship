@@ -1199,7 +1199,7 @@ final class Terminal: Identifiable {
             if !showingHistory {
                 host?.notice = String(
                     localized:
-                        "No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected."
+                        "No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this Terminal is connected."
                 )
             }
             return

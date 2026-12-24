@@ -28,10 +28,10 @@
 "Browser" = "Tarayıcı";
 "Can’t open files over Direct. Check the connection and update Moonship on the computer." = "Dosyalar Direct üzerinden açılamıyor. Bağlantıyı kontrol edin ve bilgisayardaki Moonship’i güncelleyin.";
 "Check Git and folder access, then refresh Changes." = "Git’i ve klasör erişimini kontrol edip Değişiklikler’i yenileyin.";
-"No Git repository in this terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
+"No Git repository in this Terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
 "Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokunun, tekrarlamak için sürükleyin.";
-"Terminal folder changed. Reopen Changes from the terminal." = "Terminal’in klasörü değişti. Değişiklikler’i Terminal’den yeniden açın.";
+"Terminal folder changed. Reopen Changes from the Terminal." = "Terminal’in klasörü değişti. Değişiklikler’i Terminal’den yeniden açın.";
 "Cancel" = "Vazgeç";
 "Can’t preserve the file permissions. Save a copy instead." = "Dosya izinleri korunamıyor. Bir kopya kaydedin.";
 "Change Moonship lock" = "Moonship kilidini değiştir";
@@ -60,7 +60,7 @@
 "Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapatın.";
 "Close Now" = "Şimdi Kapat";
 "Close Search" = "Aramayı Kapat";
-"Closing this terminal may end running work." = "Terminal’i kapatırsanız çalışan işlemler sona erebilir.";
+"Closing this Terminal may end running work." = "Terminal’i kapatırsanız çalışan işlemler sona erebilir.";
 "Collapsed" = "Daraltıldı";
 "Command" = "Komut";
 "Command exited with code %lld." = "Komut %lld koduyla sonlandı.";
@@ -139,7 +139,7 @@
 "Indent" = "Girintiyi Artır";
 "Inferred" = "Tahmini";
 "Ink" = "Mürekkep";
-"Input may have arrived. Check the terminal." = "İletilmiş olabilir. Terminal’i kontrol edin.";
+"Input may have arrived. Check the Terminal." = "İletilmiş olabilir. Terminal’i kontrol edin.";
 "Input wasn’t sent" = "Girdi gönderilmedi";
 "Insert" = "Insert";
 "Invalid Moonship pairing code." = "Moonship eşleme kodu geçersiz.";
@@ -188,7 +188,7 @@
 "Next Terminal" = "Sonraki Terminal";
 "No Mosh response. Check UDP access or choose SSH." = "Mosh yanıt vermedi. UDP erişimini denetleyin ya da SSH seçin.";
 "Next Waiting Agent" = "Sıradaki Bekleyen";
-"No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this terminal is connected." = "Geçmişte daha eski bir komut istemi bulunamadı. Kabuğun bu Terminal bağlıyken OSC 133 istem işaretlerini göndermesi gerekiyor.";
+"No earlier prompt in scrollback. The shell must send OSC 133 prompt marks while this Terminal is connected." = "Geçmişte daha eski bir komut istemi bulunamadı. Kabuğun bu Terminal bağlıyken OSC 133 istem işaretlerini göndermesi gerekiyor.";
 "No matches" = "Eşleşme yok";
 "No matching computers" = "Eşleşen bilgisayar yok";
 "No results" = "Sonuç yok";
@@ -357,7 +357,7 @@
 "Opening workspace" = "Çalışma alanı açılıyor";
 "Project" = "Proje";
 "Check that Moonship can create folders in your home folder." = "Moonship’in ana klasörünüzde yeni klasör oluşturabildiğini kontrol edin.";
-"Choose a terminal in a Git project to see its workspaces." = "Çalışma alanlarını görmek için Git projesinde açık bir Terminal seçin.";
+"Choose a Terminal in a Git project to see its workspaces." = "Çalışma alanlarını görmek için Git projesinde açık bir Terminal seçin.";
 "Couldn’t read this folder. Choose another or check its permissions." = "Klasör okunamadı. Başka bir klasör seçin veya izinleri kontrol edin.";
 "Couldn’t read this project. Check Git and folder access." = "Proje okunamadı. Git’i ve klasör izinlerini kontrol edin.";
 "Couldn’t start a session. Check the shell or agent on the computer." = "Oturum başlatılamadı. Bilgisayardaki kabuğu veya ajanı kontrol edin.";
@@ -391,7 +391,7 @@
 "The computer is handling other file requests. Try again shortly." = "Bilgisayar başka dosya işlemleri yapıyor. Birazdan tekrar deneyin.";
 "The computer is not connected. You can still work on your draft." = "Bilgisayar bağlı değil. Taslağınız üzerinde çalışmaya devam edebilirsiniz.";
 "The file changed on the computer. Compare it with your draft before saving." = "Dosya bilgisayarda değişti. Kaydetmeden önce taslağınızla karşılaştırın.";
-"The terminal or project changed. Reopen the file in its original project." = "Terminal veya proje değişti. Dosyayı ilk açtığınız projede yeniden açın.";
+"The Terminal or project changed. Reopen the file in its original project." = "Terminal veya proje değişti. Dosyayı ilk açtığınız projede yeniden açın.";
 "This file can’t be opened. Check its path and permissions." = "Dosya açılamıyor. Yolunu ve erişim izinlerini kontrol edin.";
 "This file uses mixed line endings. Open it on the computer." = "Dosyada farklı satır sonları kullanılmış. Dosyayı bilgisayarda açın.";
 "This project is too large to list. Browse the folder in Files." = "Proje listelenemeyecek kadar büyük. Klasöre Dosyalar’dan göz atın.";
@@ -407,7 +407,7 @@
 "Screen update failed" = "Ekran güncellenemedi";
 "Screen restored" = "Ekran geri geldi";
 "Screen refresh requested" = "Ekran yenileme istendi";
-"Requesting terminal list again" = "Terminal listesi yeniden istendi";
+"Requesting Terminal list again" = "Terminal listesi yeniden istendi";
 "Scroll response timed out" = "Kaydırma yanıtı gecikti";
 "Input response timed out" = "Tuş yanıtı gecikti";
 "Input confirmation lost" = "Tuş onayı alınamadı";
@@ -1185,7 +1185,7 @@
 "%lld hidden characters" = "%lld gizli karakter";
 "Keep Typing" = "Yazmayı Sürdür";
 "Checking connection" = "Bağlantı denetleniyor";
-"Updating terminal" = "Terminal güncelleniyor";
+"Updating Terminal" = "Terminal güncelleniyor";
 "Terminal isn’t updating" = "Terminal güncellenmiyor";
 "Copy Mode" = "Kopyalama Modu";
 "Start Selection" = "Seçime Başla";

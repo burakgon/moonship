@@ -125,14 +125,14 @@ public struct GitReview: Sendable {
             case "The change has moved on. Refresh to review it again.":
                 throw BridgeFailure.remote(String(localized: "The file changed. Review the latest version first."))
             case "No Git repository in this terminal’s folder.":
-                throw BridgeFailure.remote(String(localized: "No Git repository in this terminal’s folder."))
+                throw BridgeFailure.remote(String(localized: "No Git repository in this Terminal’s folder."))
             case "This patch is too large to preview.": throw NoLines.tooLarge
             case "Use Git to review this file type.": throw NoLines.notText
             case "Resolve the merge conflict before staging this file.":
                 throw BridgeFailure.remote(String(localized: "Resolve the merge conflict before staging this file."))
             case "Terminal folder changed. Reopen Changes from the terminal.":
                 throw BridgeFailure.remote(
-                    String(localized: "Terminal folder changed. Reopen Changes from the terminal."))
+                    String(localized: "Terminal folder changed. Reopen Changes from the Terminal."))
             default:
                 throw BridgeFailure.remote(String(localized: "Check Git and folder access, then refresh Changes."))
             }

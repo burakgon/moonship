@@ -730,7 +730,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(message.waitForNonExistence(timeout: 3), app.debugDescription)
         XCTAssertTrue(message.waitForExistence(timeout: 25), app.debugDescription)
         waitForValue(text, of: message)
-        XCTAssertEqual(element("input-status").label, "Input may have arrived. Check the terminal.")
+        XCTAssertEqual(element("input-status").label, "Input may have arrived. Check the Terminal.")
         capture("Words that may have arrived", fold: false)
         let on = app.buttons["resume-typing"].firstMatch
         XCTAssertTrue(on.waitForExistence(timeout: 40), app.debugDescription)

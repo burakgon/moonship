@@ -58,7 +58,7 @@ struct ConnectionEvent: Identifiable {
             case .viewerError: "Screen update failed"
             case .viewerRepaired: "Screen restored"
             case .manualRefresh: "Screen refresh requested"
-            case .listRetry: "Requesting terminal list again"
+            case .listRetry: "Requesting Terminal list again"
             case .scrollTimeout: "Scroll response timed out"
             case .inputTimeout: "Input response timed out"
             case .unsent: "Input wasn’t sent"

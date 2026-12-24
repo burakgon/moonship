@@ -37,6 +37,11 @@ def fields(text):
 ENDED = re.compile(r"%(?:\d+\$)?(?:@|l{0,2}d)(?:[’'\w]| saat(?:inde|ine|inden|te)\b)")
 
 
+# A Terminal goes by that name in both languages. Only a computer may write it
+# small, in a sentence of its own: the engine's keys.
+SMALL = re.compile(r"\bterminal")
+
+
 def check(bundle, tables):
     with (bundle / "Info.plist").open("rb") as stream:
         descriptions = {k for k in plistlib.load(stream) if k.endswith("UsageDescription")}
@@ -63,6 +68,8 @@ def check(bundle, tables):
                 raise SystemExit(f"Check translation in {file}: {key!r}")
             if ENDED.search(value):
                 raise SystemExit(f"An ending on a place in {file}: {key!r} = {value!r}")
+            if SMALL.search(value) or table != "Engine" and SMALL.search(key):
+                raise SystemExit(f"Terminal in small letters in {file}: {key!r} = {value!r}")
         read += len(entries)
         print(f"Turkish • {bundle.name} {table} • {len(required)} Swift and bundle keys, {len(entries)} translations")
     print(f"Turkish • {bundle.name} • {read} rows read")
