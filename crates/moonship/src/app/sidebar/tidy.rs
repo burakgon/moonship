@@ -345,7 +345,9 @@ impl Bar {
     pub fn see(&mut self, seeing: Seeing) {
         if self.list.seeing != seeing {
             self.list.seeing = seeing;
-            seeing.keep();
+            if self.holds == Holds::Everything {
+                seeing.keep();
+            }
             self.lay_out(self.size, self.scale);
         }
     }

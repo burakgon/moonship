@@ -83,6 +83,7 @@ mod row_menu;
 mod arranging;
 mod again;
 mod ended;
+mod own;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -120,6 +121,7 @@ use super::pane::{self, Ask, Asker, Copied, Marked, Pane, lock};
 use super::renderer::{Align, Mark, Renderer};
 use super::sidebar::{self, Bar, Button, Divider, Rect};
 use super::theme::{DARK, LIGHT, Theme};
+use super::windows::{self, Role};
 use super::SCALE;
 use crate::layout::Side;
 use crate::settings::{self, FONT_SIZES, Settings};
@@ -382,7 +384,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     if !remote && let Err(reason) = desktop::browser::prepare() {
         eprintln!("moonship: browser initialization failed: {reason}");
     }
-    let (window, app, waker, controls) = open(mode, APP_SIZE, true, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
+    let (window, app, waker, controls) = open(mode, APP_SIZE, Role::Main, writer, connection.clone(), Some(bar), |_, _, _| Vec::new())?;
     // The Dock's menu, and folders given to the App from outside it; the
     // App comes forward for them, unless a test drives it.
     window.view().serve(&menus::DOCK, !control)?;
@@ -420,6 +422,7 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     app.run();
     #[cfg(target_os = "macos")]
     desktop::direct::shutdown();
+    windows::end();
     drop(window);
     Ok(())
 }
@@ -440,7 +443,7 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
     let reading = live.clone();
     let panes = |requests: mpsc::Sender<Ask>, cell, scale| vec![Pane::new(id, live, requests, cell, scale)];
     let mode = if control { Mode::Control } else { Mode::Normal };
-    let (window, app, waker, controls) = open(mode, size, false, writer, connection, None, panes)?;
+    let (window, app, waker, controls) = open(mode, size, Role::One, writer, connection, None, panes)?;
     let reader = waker.clone();
     std::thread::spawn(move || pane::read(stream, id, &reading, &reader));
     if control {
@@ -454,20 +457,26 @@ pub fn run(id: u32, control: bool) -> Result<(), String> {
 }
 
 /// Opens the window, `size` points, and starts the thread that asks the
-/// Core what it is asked to on `writer`; the window does not show yet.
+/// Core what it is asked to on `writer`; the window does not show yet. What
+/// there is once in the program begins with its first window: one of its own
+/// has that from there.
 fn open(
     mode: Mode,
     size: (f64, f64),
-    seamless: bool,
+    role: Role,
     writer: UnixStream,
     connection: Connection,
     bar: Option<Bar>,
     panes: impl FnOnce(mpsc::Sender<Ask>, (usize, usize), f64) -> Vec<Pane>,
 ) -> Result<(Window, App, Waker, Controls), String> {
     let control = mode != Mode::Normal;
-    let app = App::new(if mode == Mode::Control { Policy::Prohibited } else { Policy::Regular })?;
+    let begins = role != Role::Own;
+    let app = match windows::app() {
+        Some(app) => app,
+        None => App::new(if mode == Mode::Control { Policy::Prohibited } else { Policy::Regular })?,
+    };
     let hidden = bar.as_ref().is_some_and(Bar::hidden);
-    if control {
+    if control && begins {
         // Tests must not hang on the user's appearance: the App's stands in
         // for the system's, dark until told otherwise.
         app.set_appearance(Some(true))?;
@@ -475,27 +484,27 @@ fn open(
     // What the settings hold, taken before they are read: their watcher
     // begins from it, so that what is saved while the App opens, before it
     // watches anything, is not lost between the two.
-    let watched = settings::path().map(|path| {
+    let watched = settings::path().filter(|_| begins).map(|path| {
         let seen = settings::snapshot(&path);
         (path, seen)
     });
-    let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
+    let (settings, problems) = if begins { read_settings(&Settings::default()).unwrap_or_default() } else { (windows::settings(), Vec::new()) };
     super::talk::set_widest(settings.chat_width);
     super::talk::set_text_size(settings.chat_text_size);
     super::talk::set_send_held(settings.send_held);
     let bar = bar.map(|mut bar| {
-        bar.foot.on = settings.bar;
+        bar.foot.on = settings.bar && begins;
         bar.named.shown = settings.sidebar_rows;
         bar.named.used = super::sidebar::named::used();
         bar
     });
-    for kind in ["notes", "forms", super::shipping::WORDS] {
+    for kind in ["notes", "forms", super::shipping::WORDS].into_iter().filter(|_| begins) {
         super::kept::tidy(kind);
     }
     // What was typed in files and the notes on them go by age only where
     // their file is gone: looked at off the window's thread, as a disk
     // that hangs never keeps the window from opening.
-    let _ = std::thread::Builder::new().name("kept-tidy".into()).spawn(super::files::tidy_kept);
+    let _ = begins.then(|| std::thread::Builder::new().name("kept-tidy".into()).spawn(super::files::tidy_kept));
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -510,14 +519,15 @@ fn open(
     // Tests see the first look at once.
     let first = if control { Duration::from_millis(300) } else { updater::FIRST };
     let (updater, worker) =
-        (with_bar && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
+        (role == Role::Main && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
     // Only what the App runs from as a bundle can be opened anew.
     let again = updater.as_ref().map(|_| again::Again::at_start()).unwrap_or_default();
     let option = settings.option;
-    let keybinds = settings.clone();
+    let keymap = Rc::new(super::shortcuts::of_settings(&settings));
+    let applied = settings.clone();
     // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
     // bundle uses UserNotifications, and control mode records without touching it.
-    let in_bundle = with_bar && notify::is_app_bundle(BUNDLE_ID);
+    let in_bundle = role == Role::Main && notify::is_app_bundle(BUNDLE_ID);
     let (notifications, notify_slot) = match (in_bundle, control) {
         (true, false) => {
             let slot = Rc::new(OnceCell::new());
@@ -606,9 +616,6 @@ fn open(
         offers: Default::default(),
         titled: String::new(),
         split_titled: false,
-        // Never remembered for a test, which must leave the user's
-        // defaults alone.
-        secure: !control && native::remembered(SECURE_KEYBOARD),
         secured: false,
         hooking: None,
         computers: None,
@@ -673,22 +680,29 @@ fn open(
         updates: Default::default(),
         writing: Default::default(),
         welcome: welcome::at_first_start(),
+        role,
+        regained: false,
+        keymap: keymap.clone(),
         own: Default::default(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
-    let window = Window::new("Moonship", size, &device, control, seamless, Box::new(viewer))?;
+    let window = Window::new("Moonship", size, &device, control, role != Role::One, Box::new(viewer))?;
+    if begins {
+        // Never remembered for a test, which must leave the user's
+        // defaults alone.
+        windows::begin(app, window.view(), applied, !control && native::remembered(SECURE_KEYBOARD));
+    }
     #[cfg(target_os = "linux")]
     window.view().set_desktop_commands(commands.0, commands.1);
     window.set_appearance(fixed)?;
-    let keymap = super::shortcuts::of_settings(&keybinds);
     window.view().set_menus(&keymap.menus(if with_bar { &menus::APP } else { &menus::ONE }))?;
     super::shortcuts::set(keymap);
     window.view().set_option(option);
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
     }
-    if !control && native::remembered(SECURE_KEYBOARD) {
+    if windows::secure() {
         window.view().check(Command::SecureKeyboardEntry as isize, true)?;
     }
     if control {
@@ -716,7 +730,7 @@ fn open(
     // Where an update was put in place and its Handoff failed, this
     // computer's Core still runs the version before: the App asks it again
     // as it starts, off the window's thread (0.29).
-    if with_bar && !connection.remote() {
+    if role == Role::Main && !connection.remote() {
         let woken = waker.clone();
         let _ = std::thread::Builder::new().name("core-forward".into()).spawn(move || forward::ask(&forwarded, &woken));
     }
@@ -1312,9 +1326,8 @@ struct Viewer {
     /// The Panes menu calls Split Right and Split Down the tab's moves
     /// while a page is in front (0.31).
     split_titled: bool,
-    /// Whether Secure Keyboard Entry was asked for, and whether the keys
-    /// are held for the App now: only while its window has them.
-    secure: bool,
+    /// Whether the keys are held for the App now, as Secure Keyboard Entry
+    /// asks: only while this window has them.
     secured: bool,
     /// The card that asks, once, whether to add Moonship's hook to Claude
     /// Code's settings, while it shows.
@@ -1432,6 +1445,13 @@ struct Viewer {
     writing: slash::Writing,
     /// The Welcome page, where it is open.
     welcome: Option<welcome::WelcomeCard>,
+    /// What this window is in its program.
+    role: Role,
+    /// Other windows are open than before: what one closed left behind is
+    /// this one's now, once one looks at it.
+    regained: bool,
+    /// The keys its menus show.
+    keymap: Rc<super::shortcuts::Keymap>,
     /// What the parts that draw keep of this window by themselves.
     own: super::windows::Own,
 }
@@ -1583,9 +1603,12 @@ impl Handler for Viewer {
         if moved {
             self.panes.iter_mut().filter(|pane| Some(pane.id) == looked_at).for_each(|pane| pane.close_finding(view));
         }
-        self.count_waiting();
-        self.clear_attended();
+        if self.main() {
+            self.count_waiting();
+            self.clear_attended();
+        }
         self.tend_named_rows(view);
+        self.tell_sight(view);
     }
 }
 
@@ -1865,7 +1888,7 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {
                 let split = changes.split;
-                if std::mem::replace(&mut self.review_split, split) != split && !self.control {
+                if std::mem::replace(&mut self.review_split, split) != split && !self.control && self.main() {
                     native::remember(REVIEW_SPLIT, split);
                 }
             }
@@ -2169,7 +2192,9 @@ impl Viewer {
                 self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
-                self.tend_pulls(view);
+                if self.main() {
+                    self.tend_pulls(view);
+                }
                 self.tend_pull_marks(view);
                 self.tend_writer(view);
                 self.tend_workspaces(view);
@@ -2380,7 +2405,7 @@ impl Viewer {
                         | Command::Action1 | Command::Action2 | Command::Action3 | Command::Action4 | Command::Action5
                         | Command::Action6 | Command::Action7 | Command::Action8 | Command::Action9
                         | Command::OpenInEditor | Command::OpenInMenu => self.actions_command(view, command),
-                        Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
+                        Command::SecureKeyboardEntry => self.toggle_secure_keyboard(),
                         Command::CopyMode => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.enter_copy(view);
@@ -2717,14 +2742,12 @@ impl Viewer {
             }
             Event::Focus(focused) => {
                 self.key = focused;
+                windows::keys(view, focused);
                 self.hold_keys();
                 // Back from System Settings, perhaps, where the user may
                 // have allowed or turned off the notifications.
                 if focused {
-                    self.notifications.refresh();
-                    if let Some(updater) = &self.updater {
-                        updater.inspect();
-                    }
+                    self.look_after_front();
                 }
                 // Clear stale hover until the next pointer movement.
                 if !focused {
@@ -2890,7 +2913,7 @@ impl Viewer {
             view.set_option(settings.option);
         }
         if let Some(bar) = &mut self.bar {
-            bar.foot.on = settings.bar;
+            bar.foot.on = settings.bar && self.role != Role::Own;
             bar.named.shown = settings.sidebar_rows;
         }
         super::talk::set_widest(settings.chat_width);
@@ -2899,6 +2922,9 @@ impl Viewer {
         let updates = settings.agent_updates != self.settings.agent_updates;
         let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;
+        if self.main() {
+            windows::set_settings(view, &self.settings);
+        }
         if keys {
             self.install_keys(view);
         }
@@ -2921,8 +2947,11 @@ impl Viewer {
     }
 
     fn woken(&mut self, view: View) {
-        self.tend_ended(view);
-        self.refresh_machines(view);
+        self.tend_windows(view);
+        if self.main() {
+            self.tend_ended(view);
+            self.refresh_machines(view);
+        }
         self.follow_link(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
@@ -2972,7 +3001,7 @@ impl Viewer {
         self.take_told(view);
         self.follow_again(view);
         if let Some(alert) = self.alerts.due(Instant::now()) {
-            self.deliver_alert(view, &self.connection.clone(), alert);
+            self.deliver_alert(&self.connection.clone(), alert);
         }
         self.pending_clicks.extend(self.notifications.take_clicks());
         if self.told {
@@ -3030,7 +3059,7 @@ impl Viewer {
         {
             self.renaming = None;
         }
-        if !std::mem::replace(&mut self.told, true) {
+        if !std::mem::replace(&mut self.told, true) && self.main() {
             // Wait for the first project snapshot before showing the
             // page a window with nothing in it shows.
             if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
@@ -3042,7 +3071,9 @@ impl Viewer {
             }
         }
         self.show_update(view, update);
-        self.hear(view);
+        if self.main() {
+            self.hear(view);
+        }
     }
 
     /// Whether the App's window is both the key window and on screen.
@@ -3050,20 +3081,22 @@ impl Viewer {
         self.key && if self.control { self.visible } else { view.on_screen() }
     }
 
-    /// Delivers a due Alert: when the window is not key or not on screen inside
-    /// a real `Moonship.app` bundle, posts system notifications (asking
-    /// authorization on the first one); otherwise, or if authorization is
-    /// denied or unanswered, plays the sound itself as before.
-    fn deliver_alert(&mut self, view: View, route: &Connection, alert: Alert) {
+    /// Delivers a due Alert: what the window in front does not hold posts
+    /// system notifications inside a real `Moonship.app` bundle (asking
+    /// authorization on the first one), as all does while none is in front;
+    /// otherwise, or if authorization is denied or unanswered, plays the
+    /// sound itself as before.
+    fn deliver_alert(&mut self, route: &Connection, alert: Alert) {
         // What rings is as the settings say of its kind and its workspace.
         let Some((alert, ways)) = self.alert_ways(route, &alert) else { return };
         let sound = self.settings.sounds && ways.has(crate::notifications::Ways::SOUND);
         let own = sound && self.settings.rings.sound().is_some();
-        if ways.has(crate::notifications::Ways::SYSTEM) && !self.in_front(view) && self.notifications.available() {
+        let away = Alert { sound: alert.sound, ids: self.not_in_front(route, &alert.ids) };
+        if ways.has(crate::notifications::Ways::SYSTEM) && !away.ids.is_empty() && self.notifications.available() {
             match self.notifications.auth() {
                 Some(Auth::Granted) => {
-                    self.post_notifications(route, &alert, sound && !own);
-                    if own {
+                    let posted = self.post_notifications(route, &away, sound && !own);
+                    if own || sound && !posted && away.ids != alert.ids {
                         self.sound_alert(alert);
                     }
                     return;
@@ -3081,13 +3114,13 @@ impl Viewer {
 
     /// Posts one notification per waiting Terminal in `alert`, carrying
     /// Moonship's alert sound on the single most urgent Terminal when sounds
-    /// are enabled.
-    fn post_notifications(&mut self, route: &Connection, alert: &Alert, sounds: bool) {
+    /// are enabled. Whether one of them waits yet.
+    fn post_notifications(&mut self, route: &Connection, alert: &Alert, sounds: bool) -> bool {
         let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
-        let Some(bar) = origin else { return };
+        let Some(bar) = origin else { return false };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| bar.needs(id)).collect();
         if ids.is_empty() {
-            return;
+            return false;
         }
         let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
         let sound_file = alert.sound.file();
@@ -3113,13 +3146,19 @@ impl Viewer {
             self.notifications.post(&identifier, token, &title, &body, sound);
             self.delivered.entry(token).or_insert_with(|| Delivered { route: route.clone(), terminal: id, identifiers: Vec::new() }).identifiers.push(identifier);
         }
+        true
     }
 
     /// Handles a click on a notification for Terminal `id`: brings the App
     /// forward and, if that Terminal is still open, shows it as a click on its
     /// Sidebar row does. One of a pull request goes to that, as its row in
-    /// the bell's list does.
+    /// the bell's list does. What is in another window is that one's to show,
+    /// which comes forward.
     fn notification_clicked(&mut self, view: View, id: Option<u32>) {
+        if let Some((there, word)) = id.and_then(|id| self.asked_elsewhere(id)) {
+            windows::tell(there, word);
+            return windows::bring_forward(there, self.control);
+        }
         if self.control {
             self.forwarded += 1;
         } else {
@@ -3179,13 +3218,14 @@ impl Viewer {
     }
 
     /// Hears what the Core told of the Agents: an Alert for each that came
-    /// to need the user, unless the user sees it, on screen with the window
+    /// to need the user, unless the user sees it, on screen in the window
     /// at the front; those that come together sound once. Decided as the
     /// Core tells it, drawn or not.
     fn hear(&mut self, view: View) {
-        let front = self.in_front(view);
+        self.tell_sight(view);
+        let seen = windows::seen(self.connection.name());
         let Some(bar) = &self.bar else { return };
-        if self.alerts.hear(&bar.ids(), bar.heard(), |id| front && bar.panes().iter().any(|pane| pane.id == id), Instant::now()) {
+        if self.alerts.hear(&bar.ids(), bar.heard(), |id| seen.contains(&id), Instant::now()) {
             view.waker().wake_after(alerts::MERGE);
         }
     }
@@ -3372,7 +3412,7 @@ impl Viewer {
         }
         let hidden = !bar.hidden();
         bar.hide(hidden);
-        if !self.control {
+        if !self.control && self.main() {
             native::remember(SIDEBAR_HIDDEN, hidden);
         }
         if let Err(reason) = view.retitle(Command::ToggleSidebar as isize, if hidden { SHOW_SIDEBAR } else { HIDE_SIDEBAR }) {
@@ -3386,6 +3426,9 @@ impl Viewer {
     /// the width it starts at; in control mode, which must leave the user's
     /// defaults alone, it keeps what it would tell them instead.
     fn remember_width(&mut self, right: bool, width: Option<f64>) {
+        if !self.main() {
+            return;
+        }
         let key = if right { PANEL_WIDTH } else { SIDEBAR_WIDTH };
         if self.control {
             self.told_defaults.push(format!("{key} {}", width.map_or("-".into(), |width| width.to_string())));
@@ -3394,15 +3437,17 @@ impl Viewer {
         }
     }
 
-    /// Turns Secure Keyboard Entry on or off, as the App's menu asks, and
-    /// remembers it.
-    fn toggle_secure_keyboard(&mut self, view: View) {
-        self.secure = !self.secure;
+    /// Turns Secure Keyboard Entry on or off, as the App's menu asks, for
+    /// every window, and remembers it.
+    fn toggle_secure_keyboard(&mut self) {
+        let on = !windows::secure();
         if !self.control {
-            native::remember(SECURE_KEYBOARD, self.secure);
+            native::remember(SECURE_KEYBOARD, on);
         }
-        if let Err(reason) = view.check(Command::SecureKeyboardEntry as isize, self.secure) {
-            eprintln!("moonship: {reason}");
+        for view in windows::set_secure(on) {
+            if let Err(reason) = view.check(Command::SecureKeyboardEntry as isize, on) {
+                eprintln!("moonship: {reason}");
+            }
         }
         self.hold_keys();
     }
@@ -3412,7 +3457,7 @@ impl Viewer {
     /// every other app while held, so they are never held from behind, as
     /// Ghostty and iTerm2 let them go. A test only tells it.
     fn hold_keys(&mut self) {
-        let hold = self.secure && self.key;
+        let hold = windows::secure() && self.key;
         if hold == self.secured {
             return;
         }
@@ -3721,6 +3766,7 @@ impl Viewer {
                 let _ = self.requests.send((Request::Focus { id }, None));
             }
         }
+        self.take_front(now);
         if now != self.heard {
             for (id, focused) in self.heard.map(|id| (id, false)).into_iter().chain(now.map(|id| (id, true))) {
                 let _ = self.requests.send((Request::Focused { id, focused }, None));
@@ -4390,8 +4436,12 @@ impl Viewer {
     }
 
     /// Quits, installing first an update that is ready: the next launch
-    /// is of it, and the Terminals run on in it.
+    /// is of it, and the Terminals run on in it. A window of its own only
+    /// closes.
     fn quit(&mut self, view: View) {
+        if !self.main() {
+            return self.close_own(view);
+        }
         self.end_closings(view);
         // Drafts let go in a list still open go now: an App that quits, also
         // for an update, closes its lists (0.29).
@@ -4577,7 +4627,12 @@ impl Viewer {
                 Err(reason) => reply(Err(reason)),
             },
             ["look-sheet", words @ ..] => self.obey_look(view, words),
-            ["quit"] => self.quit(view),
+            ["quit"] => {
+                self.quit(view);
+                if !self.main() {
+                    reply(Ok(()));
+                }
+            }
             #[cfg(target_os = "macos")]
             ["native-close" | "native-quit"] => {
                 self.app.request_close(view, words[0] == "native-close");
@@ -4807,7 +4862,7 @@ impl Viewer {
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
             ["menu-checked", "word-wrap"] => reply_text(&view.checked(Command::WordWrap as isize).to_string()),
             ["option-key"] => reply_text(settings::option_name(view.option())),
-            ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
+            ["secure-keyboard"] => reply_text(&format!("asked {} held {}", windows::secure(), self.secured)),
             ["menu-title", "close"] => reply_text(&view.menu_title(Command::CloseTerminal as isize).unwrap_or_default()),
             ["menu-title", "toggle-sidebar"] => reply_text(&view.menu_title(Command::ToggleSidebar as isize).unwrap_or_default()),
             [what @ ("new-terminal" | "toggle-sidebar" | "show-waiting-agent" | "go-to-terminal" | "select-all" | "find" | "find-next" | "find-previous" | "bigger" | "smaller" | "actual-size" | "clear" | "scroll-to-top" | "page-up" | "page-down" | "scroll-to-bottom" | "new-pane-right" | "new-pane-below")] => {
@@ -4950,6 +5005,7 @@ impl Viewer {
                     None => reply(Err(format!("no theme {name}: {}", super::theme::available_names().join(", ")))),
                 }
             }
+            ["windows" | "window" | "open-window" | "job", ..] => self.obey_windows(view, line),
             _ => reply(Err(format!("unknown control: {line}"))),
         }
     }

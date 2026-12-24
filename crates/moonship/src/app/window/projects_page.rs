@@ -329,6 +329,9 @@ impl Viewer {
                 }
             }
         }
+        if !self.main() {
+            return;
+        }
         let now = Instant::now();
         let Ok(mut next) = NEXT_CLEANUP.lock() else { return };
         match *next {

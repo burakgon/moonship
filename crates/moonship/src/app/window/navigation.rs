@@ -445,6 +445,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar
             && bar.open_panel(open)
             && !self.control
+            && self.role != Role::Own
         {
             native::remember(PANEL_HIDDEN, !open);
             native::remember(PANEL_OPEN, open);

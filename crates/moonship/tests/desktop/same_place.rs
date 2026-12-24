@@ -15,7 +15,7 @@ type Way<'a> = (&'a str, &'a dyn Fn(&mut App, &str));
 
 /// What an agent did on the branch: it changed a file and opened the pull
 /// request.
-const TOLD: &str = r#"{"agent":"claude","name":"Claude Code"}
+pub(super) const TOLD: &str = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue"],"form":"chat"}}
 {"after":0,"set":[{"id":"i1","kind":"user","text":"Draw less","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-80000,"ms":72000,"end":"done","files":1,"add":1,"del":1},{"id":"i3","kind":"step","turn":"i2","verb":"edit","title":"Edited","what":"draw.rs","state":"done","add":1,"del":1,"diff":"--- a/draw.rs\n+++ b/draw.rs\n@@ -1 +1 @@\n-one\n+two\n"},{"id":"i4","kind":"step","turn":"i2","verb":"run","title":"Ran","what":"gh pr create","state":"done","out":"https://github.com/team/Orbit/pull/128\n"},{"id":"i5","kind":"text","turn":"i2","text":"It is open."}]}
 "#;
@@ -27,7 +27,7 @@ fn at_orbit(host: &Client, script: &str) -> (String, App) {
 }
 
 /// As `at_orbit`, in the window `start` starts.
-fn at_orbit_in(host: &Client, script: &str, start: fn(&Client, &[&str]) -> App) -> (String, App) {
+pub(super) fn at_orbit_in(host: &Client, script: &str, start: fn(&Client, &[&str]) -> App) -> (String, App) {
     install_in(host, "gh", GH);
     at_github(host);
     let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).output().unwrap();
@@ -56,7 +56,7 @@ fn press_in_card(app: &mut App, chat: &str, ends: &str) {
 /// Waits until the page of the pull request stands in front, in the tab of
 /// Orbit, and that nothing of it went to a browser.
 #[track_caller]
-fn in_its_tab(app: &mut App) {
+pub(super) fn in_its_tab(app: &mut App) {
     see(app, "\npr page ");
     see(app, "\npr check-0 ");
     until(|| app.scene().lines().any(|line| line.starts_with("pull-tab ") && line.contains(" front ") && line.contains("#128")));
@@ -92,7 +92,7 @@ fn orbit(host: &Client) -> String {
 }
 
 /// News of Orbit's pull request, as its computer posts what it saw of it.
-fn news(host: &Client, title: &str, terminal: &str) {
+pub(super) fn news(host: &Client, title: &str, terminal: &str) {
     host.ok(&["list", "notify", "checks", title, "test failed", &orbit(host), terminal, PULL, title]);
 }
 

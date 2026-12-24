@@ -1267,6 +1267,8 @@ fn a_program_a_test_wrote_runs_while_the_fork_of_another_test_holds_it_open() {
 struct App {
     child: std::process::Child,
     answers: std::sync::mpsc::Receiver<String>,
+    /// The window its lines are for, by its number: 1 is the main one.
+    window: u32,
     /// The same program in the same surroundings, asking its computer for
     /// the layout: for a test that fell.
     host: Command,
@@ -1322,7 +1324,10 @@ impl App {
                 None => host.env_remove(name),
             };
         }
-        Self { child, answers, host }
+        Self { child, answers, window: 1, host }
+    }
+    fn line(&self, command: &str) -> String {
+        if self.window == 1 { format!("{command}\n") } else { format!("window {} {command}\n", self.window) }
     }
     /// Gives the window a line, and returns its answer. One that gives none
     /// fails the test instead of holding up all the others.
@@ -1335,7 +1340,8 @@ impl App {
     /// What the window answers, also that it cannot.
     fn answer(&mut self, command: &str) -> String {
         use std::io::Write;
-        writeln!(self.child.stdin.as_mut().unwrap(), "{command}").unwrap();
+        let line = self.line(command);
+        self.child.stdin.as_mut().unwrap().write_all(line.as_bytes()).unwrap();
         self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"))
     }
     /// Gives the window lines in one write, which it obeys in one turn: what
@@ -1344,7 +1350,7 @@ impl App {
     #[track_caller]
     fn at_once(&mut self, commands: &[String]) {
         use std::io::Write;
-        let lines: String = commands.iter().map(|command| format!("{command}\n")).collect();
+        let lines: String = commands.iter().map(|command| self.line(command)).collect();
         self.child.stdin.as_mut().unwrap().write_all(lines.as_bytes()).unwrap();
         for command in commands {
             let answer = self.answers.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{command}: no answer ({e})"));

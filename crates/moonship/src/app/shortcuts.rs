@@ -1149,8 +1149,8 @@ pub fn now() -> Rc<Keymap> {
     NOW.with(|now| now.borrow().clone())
 }
 
-pub fn set(map: Keymap) {
-    NOW.with(|now| *now.borrow_mut() = Rc::new(map));
+pub fn set(map: impl Into<Rc<Keymap>>) {
+    NOW.with(|now| *now.borrow_mut() = map.into());
 }
 
 /// The keys a command has now, as its menu shows them.

@@ -44,6 +44,12 @@ impl Tidying {
     pub(super) fn asks_until(&self) -> bool {
         self.until.is_some()
     }
+
+    /// What the system's notification of a number tells, with its computer:
+    /// none where the number is a Terminal's.
+    pub(super) fn told_as(&self, number: u32) -> Option<(&str, &Read)> {
+        self.shown.iter().find(|(known, ..)| *known == number).map(|(_, computer, notice)| (computer.as_str(), notice))
+    }
 }
 
 /// What is asked of each computer to put rows back.
@@ -771,6 +777,9 @@ impl Viewer {
             self.toast_failed(view, reason);
             view.request_frame();
         }
+        if !self.main() {
+            return;
+        }
         // Taken in before they are asked for again: what was posted while an
         // answer was on its way is asked for as that comes, for nothing else
         // may wake the window for it.
@@ -779,7 +788,7 @@ impl Viewer {
             let (revision, _) = bar.notices();
             self.tidying.notices.tend(&self.connection, revision, &view.waker());
         }
-        self.ring_woken(view);
+        self.ring_woken();
         // The person's own sound is read when the settings name it, never
         // when it rings.
         if !self.control {
@@ -797,13 +806,13 @@ impl Viewer {
             bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
         }
         view.request_frame();
-        self.ring_notices(view, &ring);
+        self.ring_notices(&ring);
         self.close_bell_without_list();
     }
 
     /// A question the person snoozed rings again when its time comes, as
     /// it rang when it was asked: once the row stands in the list again.
-    fn ring_woken(&mut self, view: View) {
+    fn ring_woken(&mut self) {
         let Some(bar) = &self.bar else { return };
         let computer = self.connection.name().to_owned();
         let now = bar.snoozed();
@@ -824,7 +833,7 @@ impl Viewer {
             .collect();
         if !ids.is_empty() {
             let route = self.connection.clone();
-            self.deliver_alert(view, &route, Alert { sound: alerts::Sound::Blocked, ids });
+            self.deliver_alert(&route, Alert { sound: alerts::Sound::Blocked, ids });
         }
     }
 
@@ -838,7 +847,7 @@ impl Viewer {
     /// Goes to what a notification of the computer in front tells of, which
     /// is read with it: a workspace's pull request in its own tab, else the
     /// Terminal or the workspace. Whether it was a pull request.
-    fn go_to_notice(&mut self, view: View, notice: &Read) -> bool {
+    pub(super) fn go_to_notice(&mut self, view: View, notice: &Read) -> bool {
         let computer = self.connection.name().to_owned();
         if !notice.read {
             self.tidy_action(view, Action::Read { computer: computer.clone(), number: Some(notice.number), read: true });
@@ -890,7 +899,7 @@ impl Viewer {
     /// Goes to what a pressed notification of the system tells of, on its
     /// computer; whether it is one of these.
     pub(super) fn go_to_shown(&mut self, view: View, number: u32) -> bool {
-        let Some((_, computer, notice)) = self.tidying.shown.iter().find(|(known, ..)| *known == number).cloned() else { return false };
+        let Some((computer, notice)) = self.tidying.told_as(number).map(|(computer, notice)| (computer.to_owned(), notice.clone())) else { return false };
         if !self.machine_blocked() && self.go_to(view, &computer) {
             self.go_to_notice(view, &notice);
         }
@@ -899,17 +908,18 @@ impl Viewer {
 
     /// Rings what parts posted, newest first, as the settings say: the
     /// agents' own ring as their Alerts do. A burst rings once: one sound,
-    /// and the system's notifications of the newest few.
-    fn ring_notices(&mut self, view: View, ring: &[crate::notifications::Read]) {
+    /// and the system's notifications of the newest few, where the window in
+    /// front does not hold what they tell of.
+    fn ring_notices(&mut self, ring: &[crate::notifications::Read]) {
         let now = crate::core::seconds();
-        let front = self.in_front(view);
-        let posting = !front && self.notifications.available() && self.notifications.auth() == Some(Auth::Granted);
+        let front = windows::front();
+        let posting = self.notifications.available() && self.notifications.auth() == Some(Auth::Granted);
         let (mut posted, mut sound) = (0, false);
         for notice in ring {
             let muted = self.bar.as_ref().is_some_and(|bar| bar.workspace_muted(&notice.workspace) || notice.terminal != 0 && bar.terminal_muted(notice.terminal));
             let ways = tidy::ways(&self.settings.rings, notice.kind, muted, now);
             let sounds = ways.has(Ways::SOUND) && self.settings.sounds;
-            if ways.has(Ways::SYSTEM) && posting {
+            if ways.has(Ways::SYSTEM) && posting && !self.told_in_front(front.as_ref(), notice) {
                 if posted < BURST {
                     posted += 1;
                     self.next_notification += 1;

@@ -223,6 +223,13 @@ impl Fleet {
         self.others.get(route.name()).filter(|p| p.connection.same(route)).map(|p| p.requests.clone())
     }
 
+    /// Tells each other computer's list which windows have what is there.
+    pub(super) fn tell_windows(&mut self) {
+        for (name, parked) in &mut self.others {
+            parked.bar.tell_windows(windows::held(name));
+        }
+    }
+
     pub(super) fn routes(&self) -> Vec<Connection> {
         self.others.values().map(|parked| parked.connection.clone()).collect()
     }
@@ -520,7 +527,8 @@ impl Fleet {
             if changed {
                 computer.told = true;
                 let bar = &computer.bar;
-                if computer.alerts.hear(&bar.ids(), bar.heard(), |_| false, Instant::now()) {
+                let seen = windows::seen(computer.connection.name());
+                if computer.alerts.hear(&bar.ids(), bar.heard(), |id| seen.contains(&id), Instant::now()) {
                     view.waker().wake_after(alerts::MERGE);
                 }
                 dirty = true;
@@ -919,7 +927,7 @@ impl Viewer {
             .filter_map(|p| p.alerts.due(Instant::now()).map(|alert| (p.connection.clone(), alert)))
             .collect();
         for (route, alert) in due {
-            self.deliver_alert(view, &route, alert);
+            self.deliver_alert(&route, alert);
         }
         if self.machine_blocked() {
             self.fleet.after = None;
@@ -935,7 +943,7 @@ impl Viewer {
         }
     }
     pub(super) fn update_groups(&mut self, view: View) {
-        let groups = self.fleet.groups(&self.connection);
+        let groups = if self.main() { self.fleet.groups(&self.connection) } else { vec![own::group(&self.connection)] };
         if let Some(bar) = &mut self.bar
             && bar.groups_changed(self.connection.name(), groups)
         {

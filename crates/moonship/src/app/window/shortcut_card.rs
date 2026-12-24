@@ -68,10 +68,10 @@ impl Viewer {
     }
 
     /// Makes the menus again with the keys the settings give, where they
-    /// changed. What the window says of their items stays said.
+    /// are not those it has. What the window says of their items stays said.
     pub(super) fn install_keys(&mut self, view: View) {
-        let map = shortcuts::of_settings(&self.settings);
-        if map == *shortcuts::now() {
+        let map = Rc::new(shortcuts::of_settings(&self.settings));
+        if map == self.keymap {
             return;
         }
         let menus = map.menus(if self.bar.is_some() { &menus::APP } else { &menus::ONE });
@@ -79,6 +79,7 @@ impl Viewer {
             eprintln!("moonship: cannot set the menus' keys: {reason}");
             return;
         }
+        self.keymap = map.clone();
         shortcuts::set(map);
     }
 

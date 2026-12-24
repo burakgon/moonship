@@ -71,6 +71,8 @@ mod new_work_pictures;
 mod opening;
 #[path = "over_settings.rs"]
 mod over_settings;
+#[path = "own_window.rs"]
+mod own_window;
 #[path = "pages.rs"]
 mod pages;
 #[path = "ports.rs"]

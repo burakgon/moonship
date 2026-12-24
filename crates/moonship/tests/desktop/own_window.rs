@@ -1,0 +1,772 @@
+//! A window of its own, for a project or a workspace, beside the main one:
+//! what a program does once is the main one's to do, whichever of them is in
+//! front, and each has what the others are told.
+use super::*;
+
+/// An agent that comes to ask the person something at each line it gets, and
+/// works on at the next.
+const ASKS: &str = r"printf '\033]7501;state=working:app=test-agent\033\\'; while read x; do printf '\033]7501;state=blocked:kind=permission\033\\'; read x; printf '\033]7501;state=working\033\\'; done";
+/// One that asks as soon as a file is there: several then ask together.
+const ASKS_ONCE: &str = r#"printf '\033]7501;state=working:app=test-agent\033\\'; while [ ! -e "$HOME/now" ]; do sleep 0.01; done; printf '\033]7501;state=blocked:kind=permission\033\\'; read x"#;
+
+/// An agent in a tab of its own in a folder: its Terminal.
+fn agent(host: &Client, folder: &str, script: &str) -> String {
+    let path = host.0.join(folder);
+    std::fs::create_dir_all(&path).unwrap();
+    let out = host.command(&["open", "--tab", "--", "sh", "-c", script]).current_dir(path).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// The project of a folder, as a window of its own is opened for it.
+fn project(host: &Client, folder: &str) -> String {
+    format!("project {}", listed(host, folder, "root"))
+}
+
+/// What the computer tells of the workspace in a project's own folder.
+fn listed(host: &Client, folder: &str, what: &str) -> String {
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":"#).find(|row| row.contains(&format!(r#","project":"{folder}","#))).unwrap_or_else(|| panic!("no {folder}: {list}"));
+    let told = if what == "id" { row } else { row.split(&format!(r#","{what}":"#)).nth(1).unwrap() };
+    told.split('"').nth(1).unwrap().to_owned()
+}
+
+/// Does something in one of the windows, by its number, and has the main one
+/// at hand again.
+fn within<T>(app: &mut App, window: u32, act: impl FnOnce(&mut App) -> T) -> T {
+    let before = std::mem::replace(&mut app.window, window);
+    let done = act(app);
+    app.window = before;
+    done
+}
+
+/// The windows there are: what each holds and shows, without its title.
+fn windows(app: &mut App) -> Vec<String> {
+    let told = app.ask("windows").replace("\\n", "\n");
+    told.trim_start_matches("ok ").lines().filter_map(|line| line.split_once(" title ")).map(|(line, _)| line.to_owned()).collect()
+}
+
+fn numbers(app: &mut App) -> Vec<u32> {
+    windows(app).iter().map(|line| line.split(' ').nth(1).unwrap().parse().unwrap()).collect()
+}
+
+/// Opens a window of its own for a project or a workspace: its number, once
+/// it knows its projects.
+#[track_caller]
+fn open(app: &mut App, holds: &str) -> u32 {
+    let number = app.ask(&format!("open-window {holds}")).trim().trim_start_matches("ok ").parse().unwrap();
+    within(app, number, |app| {
+        app.ask("resize 1280 800");
+        see(app, "\nprojects-ready");
+    });
+    number
+}
+
+/// The main window over one Terminal, which it shows.
+fn main_window(host: &Client, shows: &str) -> App {
+    host.ok(&["focus", shows]);
+    let mut app = App::notified(host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, &format!("\npane {shows} "));
+    see(&mut app, "\nprojects-ready");
+    app
+}
+
+/// Has a window show one of its Terminals, asked of the computer: none
+/// comes forward for it.
+#[track_caller]
+fn show(host: &Client, app: &mut App, window: u32, terminal: &str) {
+    host.ok(&["focus", terminal]);
+    until(|| windows(app).iter().any(|line| line.starts_with(&format!("window {window} ")) && line.ends_with(&format!(" shows {terminal}"))));
+}
+
+/// Gives the keys to a window, or to another program, as the system does.
+fn keys_to(app: &mut App, to: Option<u32>) {
+    for number in numbers(app) {
+        if Some(number) != to {
+            within(app, number, |app| app.ask("focus out"));
+        }
+    }
+    if let Some(number) = to {
+        within(app, number, |app| app.ask("focus in"));
+    }
+}
+
+/// What the main window sounded and what it posted for the system to show,
+/// each by its Terminals, a notification that sounds with a star.
+fn rung(app: &mut App) -> (Vec<String>, Vec<String>) {
+    let lines = |said: String| -> Vec<String> { said.trim_end().trim_start_matches("ok").trim_start().split("\\n").filter(|line| !line.is_empty()).map(str::to_owned).collect() };
+    let sounds = lines(app.ask("alerts"));
+    let sounds = sounds.iter().map(|line| line.split(' ').skip(1).take_while(|word| !word.starts_with('@')).collect::<Vec<_>>().join(" ")).collect();
+    let posted = lines(app.ask("notifications"));
+    let posted = posted.iter().map(|line| line.split('\t').collect::<Vec<_>>()).map(|line| format!("{}{}", line[1], if line[2] == "none" { "" } else { "*" })).collect();
+    (sounds, posted)
+}
+
+/// How it rings when `ask` has agents ask, together: what sounds then and
+/// what is posted, and nothing more after it.
+fn rings(app: &mut App, ask: impl FnOnce()) -> (Vec<String>, Vec<String>) {
+    let before = rung(app);
+    ask();
+    // An Alert is due 150 ms after the first agent asked: one that rings
+    // nowhere is waited for in vain.
+    let due = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+    while rung(app) == before && std::time::Instant::now() < due {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let (sounds, posted) = rung(app);
+    (sounds[before.0.len()..].to_vec(), posted[before.1.len()..].to_vec())
+}
+
+fn status(host: &Client, agent: &str, wanted: &str) {
+    until(|| host.ok(&["status"]).contains(&format!("{agent}\t{wanted}\t")));
+}
+
+/// How one agent rings that asks, which works on after it.
+fn ring_of(app: &mut App, host: &Client, agent: &str) -> (Vec<String>, Vec<String>) {
+    let rang = rings(app, || {
+        host.ok(&["write", agent, "\r"]);
+        status(host, agent, "blocked");
+    });
+    host.ok(&["write", agent, "\r"]);
+    status(host, agent, "working");
+    rang
+}
+
+/// How often a window woke so far: this question wakes it, too.
+fn woken(app: &mut App, window: u32) -> u64 {
+    within(app, window, |app| app.ask("tended").trim().trim_start_matches("ok ").parse().unwrap())
+}
+
+/// The same once nothing but the question wakes it.
+#[track_caller]
+fn quiet(app: &mut App, window: u32) -> u64 {
+    let mut before = woken(app, window);
+    until(|| {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let now = woken(app, window);
+        std::mem::replace(&mut before, now) + 1 == now
+    });
+    before
+}
+
+/// It rings by what the window in front holds: a Terminal one sees there
+/// nowhere, one that window has by its sound, and any other by the system's
+/// notification. Once each time, and by the main window alone.
+#[test]
+fn an_agent_rings_once_and_as_the_window_in_front_has_it() {
+    let host = Client::new();
+    let [seen, hidden] = [(); 2].map(|()| agent(&host, "Orbit", ASKS));
+    let (beside, nowhere) = (agent(&host, "Atlas", ASKS), agent(&host, "Nova", ASKS));
+    let mut app = main_window(&host, &beside);
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    show(&host, &mut app, own, &seen);
+    assert!(windows(&mut app)[0].ends_with(&format!(" everything shows {beside}")), "{:?}", windows(&mut app));
+    let nothing: (Vec<String>, Vec<String>) = Default::default();
+    let sound = |agent: &str| (vec![agent.to_owned()], vec![]);
+    let notice = |agent: &str| (vec![], vec![format!("{agent}*")]);
+
+    // The window of its own has the keys: what the other one shows is not
+    // seen there, though it may stand beside it.
+    keys_to(&mut app, Some(own));
+    assert_eq!(ring_of(&mut app, &host, &seen), nothing);
+    assert_eq!(ring_of(&mut app, &host, &hidden), sound(&hidden));
+    assert_eq!(ring_of(&mut app, &host, &beside), notice(&beside));
+    assert_eq!(ring_of(&mut app, &host, &nowhere), notice(&nowhere));
+    // The same with the main one out of sight.
+    app.ask("visible off");
+    assert_eq!(ring_of(&mut app, &host, &hidden), sound(&hidden));
+    assert_eq!(ring_of(&mut app, &host, &nowhere), notice(&nowhere));
+    app.ask("visible on");
+    // Out of sight itself, as on a locked screen, it is no window in front.
+    within(&mut app, own, |app| app.ask("visible off"));
+    assert_eq!(ring_of(&mut app, &host, &seen), notice(&seen));
+    within(&mut app, own, |app| app.ask("visible on"));
+
+    // The main one has the keys: its list tells of every window's.
+    keys_to(&mut app, Some(1));
+    assert_eq!(ring_of(&mut app, &host, &beside), nothing);
+    assert_eq!(ring_of(&mut app, &host, &seen), sound(&seen));
+    assert_eq!(ring_of(&mut app, &host, &nowhere), sound(&nowhere));
+
+    // Another program has them.
+    keys_to(&mut app, None);
+    assert_eq!(ring_of(&mut app, &host, &seen), notice(&seen));
+    assert_eq!(ring_of(&mut app, &host, &beside), notice(&beside));
+
+    // The other window rang none of it, and could not.
+    within(&mut app, own, |app| {
+        assert_eq!(rung(app), nothing);
+        assert_eq!(app.ask("notify-auth").trim(), "ok unavailable");
+    });
+}
+
+/// Agents that ask together ring once together, also where the window in
+/// front has only some of them: those it has not are shown by the system,
+/// and the sound is with them.
+#[test]
+fn agents_of_several_windows_that_ask_together_ring_once() {
+    let host = Client::new();
+    let seen = terminal_in(&host, "Orbit", "Shell");
+    let (hidden, nowhere) = (agent(&host, "Orbit", ASKS_ONCE), agent(&host, "Nova", ASKS_ONCE));
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    show(&host, &mut app, own, &seen);
+    keys_to(&mut app, Some(own));
+    let rang = rings(&mut app, || std::fs::write(host.0.join("now"), "").unwrap());
+    assert_eq!(rang, (vec![], vec![format!("{nowhere}*")]), "{hidden} is in the window in front");
+}
+
+/// What the bell's list gets, as news of a pull request, rings by the same
+/// rule: once, and by the main window alone.
+#[test]
+fn news_rings_once_and_as_the_window_in_front_has_it() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "ring-checks = sound system\n").unwrap();
+    let mut app = main_window(&host, &beside);
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    show(&host, &mut app, own, &there);
+    let [orbit, atlas] = ["Orbit", "Atlas"].map(|folder| listed(&host, folder, "id"));
+    // How often it sounds, and how many are posted with a sound.
+    let mut rang = |front: Option<u32>, workspace: &str, title: &str| {
+        keys_to(&mut app, front);
+        let (sounds, posted) = rings(&mut app, || drop(host.ok(&["list", "notify", "checks", title, "test failed", workspace, "0", "", title])));
+        (sounds.len(), posted.iter().filter(|line| line.ends_with('*')).count())
+    };
+    assert_eq!(rang(Some(own), &orbit, "One"), (1, 0));
+    assert_eq!(rang(Some(own), &atlas, "Two"), (0, 1));
+    assert_eq!(rang(Some(1), &orbit, "Three"), (1, 0));
+    assert_eq!(rang(None, &orbit, "Four"), (0, 1));
+    assert_eq!(within(&mut app, own, rung), Default::default());
+}
+
+/// The same while the main window is at another computer: this one's agents
+/// ring as the window of its own has them, whose list is of this computer
+/// alone, and a press on what tells of one leaves the main window there.
+#[test]
+fn an_agent_rings_as_its_own_window_has_it_with_the_main_one_at_another_computer() {
+    let pair = Pair::new();
+    let host = &pair.here;
+    let [seen, hidden] = [(); 2].map(|()| agent(host, "Orbit", ASKS));
+    let nowhere = agent(host, "Nova", ASKS);
+    terminal_in(&pair.there, "Atlas", "Shell");
+    let mut app = main_window(host, &nowhere);
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(host, "Orbit"));
+    show(host, &mut app, own, &seen);
+    until(|| app.row("studio.Atlas").is_some());
+    app.back_to("studio.Atlas");
+    see(&mut app, "active-computer studio ");
+    keys_to(&mut app, Some(own));
+    assert_eq!(ring_of(&mut app, host, &seen), Default::default());
+    assert_eq!(ring_of(&mut app, host, &hidden), (vec![hidden.clone()], vec![]));
+    assert_eq!(ring_of(&mut app, host, &nowhere), (vec![], vec![format!("{nowhere}*")]));
+    let list = within(&mut app, own, App::scene);
+    assert!(list.contains("\ncomputer local ") && !list.contains("studio"), "{list}");
+    // One of the other computer has that one's alone, also as it is changed.
+    let far = open(&mut app, &project(&pair.there, "Atlas"));
+    within(&mut app, far, |app| {
+        app.menu_of("workspace studio.Atlas");
+        app.choose("New Group…");
+        let list = app.scene();
+        assert!(list.contains("\ncomputer studio ") && !list.contains(" local"), "{list}");
+    });
+
+    keys_to(&mut app, None);
+    host.ok(&["write", &hidden, "\r"]);
+    until(|| rung(&mut app).1.contains(&format!("{hidden}*")));
+    app.ask(&format!("notify-click {hidden}"));
+    until(|| windows(&mut app)[1].ends_with(&format!(" keys shows {hidden}")));
+    assert!(windows(&mut app)[0].starts_with("window 1 studio everything shows"), "{:?}", windows(&mut app));
+
+    // It closes: what it had is the main window's to show, which comes back
+    // from the other computer for it.
+    within(&mut app, own, |app| app.ask("quit"));
+    until(|| numbers(&mut app) == [1, far]);
+    host.ok(&["write", &hidden, "\r"]);
+    status(host, &hidden, "working");
+    let rang = rings(&mut app, || drop(host.ok(&["write", &hidden, "\r"])));
+    assert_eq!(rang, (vec![], vec![format!("{hidden}*")]));
+    app.ask(&format!("notify-click {hidden}"));
+    until(|| windows(&mut app)[0] == format!("window 1 local everything shows {hidden}"));
+}
+
+/// The Dock counts each agent that waits unseen once, whichever window has
+/// it: the main window counts, also out of sight.
+#[test]
+fn the_dock_counts_each_agent_once() {
+    let host = Client::new();
+    let seen = terminal_in(&host, "Orbit", "Shell");
+    let (hidden, nowhere) = (agent(&host, "Orbit", ASKS), agent(&host, "Nova", ASKS));
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    show(&host, &mut app, own, &seen);
+    keys_to(&mut app, Some(own));
+    app.ask("visible off");
+    for (agent, count) in [(&hidden, "ok 1"), (&nowhere, "ok 2")] {
+        host.ok(&["write", agent, "\r"]);
+        until(|| app.ask("badge").trim() == count);
+    }
+    // The other window has heard of both by now.
+    until(|| within(&mut app, own, |app| app.scene().contains(&format!("agent local.{hidden} "))));
+    assert_eq!(within(&mut app, own, |app| app.ask("badge")).trim(), "ok");
+    // Seen in its window, one waits no more: what is seen is the Core's.
+    show(&host, &mut app, own, &hidden);
+    until(|| app.ask("badge").trim() == "ok 1");
+}
+
+/// A press on a notification of the system leads to the window that has what
+/// it tells of, which comes forward with the keys and makes room for it.
+#[test]
+fn a_press_on_a_notification_is_answered_by_the_window_that_has_it() {
+    let host = Client::new();
+    let seen = terminal_in(&host, "Orbit", "Shell");
+    let (hidden, nowhere) = (agent(&host, "Orbit", ASKS), agent(&host, "Nova", ASKS));
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    show(&host, &mut app, own, &seen);
+    for agent in [&hidden, &nowhere] {
+        host.ok(&["write", agent, "\r"]);
+        until(|| rung(&mut app).1.contains(&format!("{agent}*")));
+    }
+    let forwarded = |app: &mut App| [1, own].map(|window| within(app, window, |app| app.ask("forwarded").trim().to_owned()));
+    within(&mut app, own, |app| {
+        app.ask("settings");
+        see(app, "\nsetting card ");
+    });
+    // The main window has the keys as it is pressed: they go over in the
+    // middle of what it does.
+    keys_to(&mut app, Some(1));
+    app.ask(&format!("notify-click {hidden}"));
+    until(|| windows(&mut app)[1].ends_with(&format!(" keys shows {hidden}")));
+    assert!(windows(&mut app)[0].ends_with(&format!(" everything shows {beside}")), "{:?}", windows(&mut app));
+    assert!(!within(&mut app, own, App::scene).contains("\nsetting card "));
+    assert_eq!(forwarded(&mut app), ["ok 0", "ok 1"]);
+    // What no other window has is the main one's to show.
+    app.ask(&format!("notify-click {nowhere}"));
+    until(|| windows(&mut app)[0].ends_with(&format!(" shows {nowhere}")));
+    assert!(windows(&mut app)[1].ends_with(&format!(" shows {hidden}")), "{:?}", windows(&mut app));
+    assert_eq!(forwarded(&mut app), ["ok 1", "ok 1"]);
+}
+
+/// And so does one of a pull request, to its tab there.
+#[test]
+fn a_press_on_the_notification_of_a_pull_request_opens_it_in_the_window_that_has_its_workspace() {
+    let host = Client::new();
+    let (chat, mut app) = same_place::at_orbit_in(&host, same_place::TOLD, App::notified);
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    show(&host, &mut app, 1, &beside);
+    app.ask("notify-auth granted");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    within(&mut app, own, |app| app.ask("page on"));
+    keys_to(&mut app, None);
+    same_place::news(&host, "Checks failed", &chat);
+    until(|| app.ask("notifications").contains("Checks failed"));
+    let token = app.ask("notifications").split('\t').nth(1).unwrap().to_owned();
+    app.ask(&format!("notify-click {token}"));
+    within(&mut app, own, same_place::in_its_tab);
+    assert!(!app.scene().contains("\npr page ") && !app.scene().contains("\npull-tab "), "{}", app.scene());
+    // The tabs that come back after a restart are the main window's.
+    assert!(!host.0.join("state/pull-tabs").exists());
+}
+
+/// Each window follows its Core in what it holds, and what is chosen in one
+/// moves no other.
+#[test]
+fn two_windows_follow_one_core_and_neither_moves_the_others_tab() {
+    let host = Client::new();
+    let [one, two] = ["One", "Two"].map(|title| terminal_in(&host, "Orbit", title));
+    let beside = agent(&host, "Atlas", ASKS);
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    let shows = |app: &mut App, main: &str, there: &str| {
+        let wanted = [main, there];
+        until(|| windows(app).iter().zip(wanted).all(|(line, id)| line.ends_with(&format!(" shows {id}"))));
+    };
+    show(&host, &mut app, own, &one);
+    shows(&mut app, &beside, &one);
+    within(&mut app, own, |app| app.click(&format!("tab {two}")));
+    shows(&mut app, &beside, &two);
+    let nova = terminal_in(&host, "Nova", "New");
+    host.ok(&["focus", &nova]);
+    shows(&mut app, &nova, &two);
+    app.click(&format!("agent local.{beside}"));
+    shows(&mut app, &beside, &two);
+    // What is typed goes to the Terminal of the window it is typed in.
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| app.ask("commit second"));
+    app.ask("commit first");
+    until(|| rows_of(&host, &two).contains("second") && rows_of(&host, &beside).contains("first"));
+    assert!(!rows_of(&host, &two).contains("first") && !rows_of(&host, &beside).contains("second"));
+}
+
+/// A window of its own closes in the middle of what is done in it. Nothing
+/// of it ends: the main one has it again, and it can be opened once more.
+#[test]
+fn closing_its_window_gives_everything_back_and_stops_nothing() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| {
+        see(app, &format!("\npane {there} "));
+        app.ask("commit begun ");
+    });
+    until(|| rows_of(&host, &there).contains("begun"));
+    // While it is there, the main one shows nothing of it, though its row is
+    // in the list.
+    host.ok(&["focus", &there]);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(windows(&mut app)[0].ends_with(&format!(" shows {beside}")), "{:?}", windows(&mut app));
+    assert!(app.row("local.Orbit").is_some_and(|row| !row.front));
+
+    assert_eq!(within(&mut app, own, |app| app.ask("quit")).trim(), "ok");
+    until(|| numbers(&mut app) == [1]);
+    assert_eq!(app.answer(&format!("window {own} describe")), format!("error no window {own}"));
+    // Its Terminal is the last the computer had in front, but in front
+    // nowhere now: a program that asks for it brings it here.
+    assert!(windows(&mut app)[0].ends_with(&format!(" shows {beside}")), "{:?}", windows(&mut app));
+    keys_to(&mut app, Some(1));
+    until(|| host.ok(&["layout"]).ends_with(&format!("focus {beside}\n")));
+    host.ok(&["focus", &there]);
+    see(&mut app, &format!("\npane {there} "));
+    app.ask("commit goes on");
+    until(|| rows_of(&host, &there).contains("begungoeson"));
+
+    // Again: the main one shows another then.
+    let again = open(&mut app, &project(&host, "Orbit"));
+    assert_ne!(again, own);
+    until(|| windows(&mut app)[1].ends_with(&format!(" shows {there}")));
+    until(|| app.row("local.Orbit").is_some_and(|row| !row.front));
+    assert!(!app.scene().contains(&format!("\npane {there} ")), "{}", app.scene());
+    within(&mut app, again, |app| app.ask("quit"));
+    until(|| numbers(&mut app) == [1]);
+    assert!(rows_of(&host, &there).contains("begungoeson"));
+}
+
+/// What was begun in a window that closed wakes the one that has its
+/// workspace since: here its project's, which nothing else wakes.
+#[test]
+fn a_job_of_a_window_that_closed_wakes_the_window_that_has_its_workspace_now() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    let shared = open(&mut app, &project(&host, "Orbit"));
+    let own = open(&mut app, &format!("workspace {}", listed(&host, "Orbit", "id")));
+    // Its project's window hears of it, and lets go of its Terminal.
+    until(|| windows(&mut app)[1].ends_with(" shows"));
+    assert!(!within(&mut app, shared, App::scene).contains("\npane "));
+    let over = host.0.join("over");
+    within(&mut app, own, |app| {
+        app.ask(&format!("job {}", over.display()));
+        app.ask("quit");
+    });
+    // And has it again as that window closes.
+    until(|| windows(&mut app).get(1).is_some_and(|line| line.starts_with(&format!("window {shared} ")) && line.ends_with(&format!(" shows {there}"))));
+    // It has something to tell again and again, far more often than anything
+    // else wakes a window.
+    let (before, mut asked) = (quiet(&mut app, shared), 0);
+    std::fs::write(&over, "").unwrap();
+    until(|| {
+        asked += 1;
+        woken(&mut app, shared) > before + asked + 50
+    });
+}
+
+/// The main window looks after the computers, once a second, whichever
+/// window is in front. Nothing wakes another one for it. And it asks the
+/// system again whether Moonship may notify as any of them comes to the
+/// front, back from where that is set perhaps.
+#[test]
+fn the_main_window_alone_looks_after_the_computers() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    app.ask("visible off");
+    let asked = app.ask("notify-refreshed");
+    keys_to(&mut app, Some(own));
+    until(|| app.ask("notify-refreshed") != asked);
+    let (there, here) = (quiet(&mut app, own), woken(&mut app, 1));
+    std::thread::sleep(std::time::Duration::from_millis(3200));
+    // What shows in it may have it look at something once or twice.
+    let (own, main) = (woken(&mut app, own) - there, woken(&mut app, 1) - here);
+    assert!(own <= 3 && main > 3, "{own} {main}");
+}
+
+/// What is saved in the settings' file is the same in every window, also in
+/// one that opens later, with the keys its menus show. A line not understood
+/// is told of once.
+#[test]
+fn settings_and_keys_are_the_same_in_every_window_and_told_of_once() {
+    const SIZES: &str = "trap 'stty size' WINCH; while :; do sleep 0.05; done";
+    let host = Client::new();
+    let there = agent(&host, "Orbit", SIZES);
+    let new = agent(&host, "Nova", SIZES);
+    let beside = agent(&host, "Atlas", SIZES);
+    host.ok(&["focus", &beside]);
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    let log = host.0.join("app.log");
+    let mut app = App::launch(host.command(&["app", "--control"]).stderr(std::fs::File::create(&log).unwrap()));
+    app.ask("resize 1280 800");
+    see(&mut app, &format!("\npane {beside} "));
+    see(&mut app, "\nprojects-ready");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    // How many rows of text fit into a Terminal, as its program hears it.
+    let rows = |id: &str| -> u32 { host.ok(&["read", id]).lines().rfind(|line| !line.trim().is_empty()).and_then(|line| line.split(' ').next()?.parse().ok()).unwrap_or_default() };
+    until(|| [&there, &beside].iter().all(|id| rows(id) > 30));
+    let small = rows(&there);
+    std::fs::write(host.0.join("config/settings"), "keybind = super+shift+j=new_tab\nfont-size = 26\nno-such-setting = 1\n").unwrap();
+    let keys = |app: &mut App| app.ask("menus").contains("item New Tab\tcommand:\tj\t120000\t");
+    let half = |id: &str| rows(id).abs_diff(small / 2) <= 1;
+    until(|| keys(&mut app) && half(&beside));
+    until(|| within(&mut app, own, keys) && half(&there));
+    // The bar at the bottom is about more than one project.
+    assert!(app.scene().contains("\nfoot bar ") && !within(&mut app, own, App::scene).contains("\nfoot bar "));
+    let later = open(&mut app, &project(&host, "Nova"));
+    assert!(within(&mut app, later, keys));
+    until(|| half(&new));
+    let told = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(told.lines().filter(|line| line.contains("no-such-setting")).count(), 1, "{told}");
+}
+
+/// Secure Keyboard Entry is on for the program: every window's menu says so,
+/// and the one with the keys holds them.
+#[test]
+fn secure_keyboard_entry_is_one_for_every_window() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    terminal_in(&host, "Nova", "New");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    let says = |app: &mut App, window: u32| {
+        within(app, window, |app| (app.ask("menu-checked secure-keyboard-entry").trim() == "ok true", app.ask("secure-keyboard").trim().trim_start_matches("ok ").to_owned()))
+    };
+    // Linux has no such item to tick.
+    let ticked = cfg!(target_os = "macos");
+    let (held, asked, off) = ((ticked, "asked true held true".to_owned()), (ticked, "asked true held false".to_owned()), (false, "asked false held false".to_owned()));
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| app.ask("command 42"));
+    assert_eq!([says(&mut app, 1), says(&mut app, own)], [asked.clone(), held.clone()]);
+    keys_to(&mut app, Some(1));
+    assert_eq!([says(&mut app, 1), says(&mut app, own)], [held, asked.clone()]);
+    #[cfg(target_os = "macos")]
+    {
+        let later = open(&mut app, &project(&host, "Nova"));
+        assert_eq!(says(&mut app, later), asked);
+        within(&mut app, later, |app| app.ask("quit"));
+    }
+    // Off again, in the other one.
+    app.ask("command 42");
+    assert_eq!([says(&mut app, 1), says(&mut app, own)], [off.clone(), off]);
+}
+
+/// What a computer does not do for a window is said in that one, however busy
+/// another is meanwhile.
+#[test]
+fn what_is_refused_is_said_in_the_window_that_asked_for_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    // What is kept of the projects does not read: nothing is written over it.
+    let kept = host.0.join("state/restore.projects.settings");
+    std::fs::write(&kept, "mine").unwrap();
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let says = "it is not the settings Moonship writes";
+    for _ in 0..6 {
+        within(&mut app, own, |app| {
+            app.menu_of("workspace local.Orbit");
+            app.choose("Pin to Top");
+        });
+        let busy = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while std::time::Instant::now() < busy {
+            app.at_once(&vec!["stats".into(); 20]);
+        }
+        assert!(!app.scene().contains(says), "{}", app.scene());
+        within(&mut app, own, |app| {
+            see(app, says);
+            keys::key(app, 0x35, 0, "\u{1b}");
+            until(|| !app.scene().contains(says));
+        });
+    }
+}
+
+/// What the next start takes over is how the main window was left: what is
+/// folded, what the list shows, and how wide it is. A window of its own is
+/// as one likes, and keeps none of it.
+#[test]
+fn what_the_next_start_takes_over_is_the_main_windows() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    agent(&host, "Orbit", ASKS);
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let folded = |app: &mut App, name: &str| app.scene().lines().any(|line| line.starts_with(&format!("fold local.{name} ")) && line.contains(" folded "));
+    let shows_all = |app: &mut App| app.scene().lines().any(|line| line.starts_with("button list-filter ") && line.contains(" all "));
+    let left = |app: &mut App| {
+        app.click("fold local.Orbit");
+        until(|| folded(app, "Orbit"));
+        assert!(app.menu_from("button list-filter").contains(&"Working".to_owned()));
+        app.choose("Working");
+        until(|| !shows_all(app));
+        let [x, y, ..] = rect_of(&app.scene(), "edge sidebar ");
+        app.at_once(&[format!("mouse down 0 {} {}", x + 8, y + 400), format!("mouse drag 0 {} {}", x + 98, y + 400), format!("mouse up 0 {} {}", x + 98, y + 400)]);
+    };
+    let mut app = main_window(&host, &beside);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    within(&mut app, own, |app| {
+        left(app);
+        assert_eq!(app.ask("defaults").trim(), "ok");
+    });
+    assert!(!folded(&mut app, "Orbit") && shows_all(&mut app));
+    drop(app);
+    let mut app = main_window(&host, &beside);
+    until(|| app.scene().contains("\nfold local.Orbit "));
+    assert!(!folded(&mut app, "Orbit") && shows_all(&mut app), "{}", app.scene());
+    left(&mut app);
+    assert!(app.ask("defaults").contains("SidebarWidth "));
+    drop(app);
+    let mut app = main_window(&host, &beside);
+    until(|| app.scene().contains("\nfold local.Orbit "));
+    assert!(folded(&mut app, "Orbit") && !shows_all(&mut app), "{}", app.scene());
+}
+
+/// One window looks for updates: the main one.
+#[test]
+fn one_window_of_an_installed_moonship_looks_for_updates() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    #[cfg(target_os = "macos")]
+    let mut app = main_window(&host, &beside);
+    #[cfg(target_os = "linux")]
+    let mut app = {
+        let folder = host.0.join("installed/moonship");
+        std::fs::create_dir_all(folder.join("bin")).unwrap();
+        std::fs::write(folder.join("VERSION"), env!("CARGO_PKG_VERSION")).unwrap();
+        let (ours, there) = (env!("CARGO_BIN_EXE_moonship"), folder.join("bin/moonship"));
+        std::fs::hard_link(ours, &there).or_else(|_| std::fs::copy(ours, &there).map(drop)).unwrap();
+        let like = host.command(&["app", "--control"]);
+        let mut command = Command::new(there);
+        command.args(like.get_args());
+        for (name, value) in like.get_envs() {
+            if let Some(value) = value { command.env(name, value) } else { command.env_remove(name) };
+        }
+        host.ok(&["focus", &beside]);
+        let mut app = App::launch(&mut command);
+        app.ask("resize 1280 800");
+        see(&mut app, "\nprojects-ready");
+        app
+    };
+    let own = open(&mut app, &project(&host, "Orbit"));
+    // What’s New offers to look where the window can.
+    let looks = |app: &mut App| {
+        app.ask("command 80");
+        see(app, "\nnotes ");
+        app.scene().contains("\nnotes check ")
+    };
+    assert!(looks(&mut app), "{}", app.scene());
+    assert!(!within(&mut app, own, looks));
+}
+
+/// A Core of before 0.29 in the place of a computer's: it does not know
+/// which version it is, and does not go now where it is asked to make room.
+/// What it is asked else, the one behind it answers. How often it was asked
+/// the first.
+fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let (socket, behind) = (host.0.join("r/core.sock"), host.0.join("r/was.sock"));
+    std::fs::rename(&socket, &behind).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let framed = |words: &[u8]| [&u32::try_from(words.len()).unwrap().to_le_bytes()[..], words].concat();
+    let refusal = move |why: &str| framed(&[&[4][..], &u32::try_from(why.len()).unwrap().to_le_bytes(), why.as_bytes()].concat());
+    std::thread::spawn(move || {
+        for mut window in listener.incoming().map_while(Result::ok) {
+            let mut core = UnixStream::connect(&behind).unwrap();
+            let (mut told, mut to) = (core.try_clone().unwrap(), window.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut told, &mut to);
+                let _ = to.shutdown(std::net::Shutdown::Both);
+            });
+            let count = count.clone();
+            std::thread::spawn(move || {
+                let mut length = [0; 4];
+                while window.read_exact(&mut length).is_ok() {
+                    let mut request = vec![0; u32::from_le_bytes(length) as usize];
+                    let passed = window.read_exact(&mut request).and_then(|()| match request.first() {
+                        Some(69) => {
+                            count.fetch_add(1, Ordering::Relaxed);
+                            window.write_all(&refusal("malformed request"))
+                        }
+                        // To make room.
+                        Some(5) => window.write_all(&refusal("not now")),
+                        _ => core.write_all(&framed(&request)),
+                    });
+                    if passed.is_err() {
+                        break;
+                    }
+                }
+                let _ = core.shutdown(std::net::Shutdown::Both);
+            });
+        }
+    });
+    asked
+}
+
+/// A Core that an update left behind is asked once to make room for this
+/// version, as the App starts: no other window asks it again.
+#[test]
+fn a_core_left_behind_by_an_update_is_asked_once_to_move_on() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    host.ok(&["focus", &beside]);
+    let asked = core_of_before(&host);
+    let log = host.0.join("app.log");
+    let mut app = App::launch(host.command(&["app", "--control"]).stderr(std::fs::File::create(&log).unwrap()));
+    app.ask("resize 1280 800");
+    see(&mut app, "\nprojects-ready");
+    let told = || std::fs::read_to_string(&log).unwrap().lines().filter(|line| line.ends_with(" stay on a Moonship before 0.29: not now")).count();
+    until(|| told() == 1);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    app.ask("visible off");
+    keys_to(&mut app, Some(own));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!((asked.load(Ordering::Relaxed), told()), (1, 1));
+}
+
+/// GitHub is asked for the list of pull requests by the main window, though
+/// another one has the keys and a row for them.
+#[test]
+fn github_is_asked_for_the_pull_requests_by_the_main_window() {
+    let host = Client::new();
+    let mut app = pull_page::pulls_of_orbit(&host);
+    let gh = std::fs::read_to_string(host.0.join("gh")).unwrap();
+    install_in(&host, "gh", &gh.replacen("#!/bin/sh\n", "#!/bin/sh\necho \"$@\" >> \"$HOME/asked\"\n", 1));
+    let own = open(&mut app, &project(&host, "Orbit"));
+    assert!(within(&mut app, own, App::scene).contains(" Pull Requests"), "{}", within(&mut app, own, App::scene));
+    keys_to(&mut app, Some(own));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!host.0.join("asked").exists(), "{}", std::fs::read_to_string(host.0.join("asked")).unwrap());
+}

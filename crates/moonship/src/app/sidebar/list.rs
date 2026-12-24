@@ -1300,9 +1300,9 @@ impl Bar {
         self.list.away = folded_from(&kept.unwrap_or_default());
     }
 
-    /// Keeps what is folded for the next window.
+    /// Keeps what is folded for the next main window, whose list has all.
     pub fn keep_folded(&self) {
-        if let Some(path) = away_path()
+        if let Some(path) = away_path().filter(|_| self.holds == Holds::Everything)
             && let Err(reason) = crate::restore::write(&path, folded_lines(&self.list.away).as_bytes())
         {
             eprintln!("moonship: {}: {reason}", path.display());

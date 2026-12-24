@@ -17,7 +17,6 @@ mod asleep;
 pub use asleep::Slept;
 mod closing;
 pub use closing::Stood;
-#[cfg_attr(not(test), expect(dead_code, reason = "each window is the main one until another can be opened"))]
 mod holds;
 pub use holds::Holds;
 mod new_work;

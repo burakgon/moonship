@@ -147,9 +147,10 @@ impl Viewer {
         self.bar.as_ref().map_or_else(|| Rect { x: 0, y: 0, width: self.size.0 as i32, height: self.size.1 as i32 }, Bar::file_area)
     }
 
-    /// Keeps the open tabs, so that they come back after a restart.
+    /// Keeps the open tabs, so that they come back after a restart: those of
+    /// the main window, which has the one list of them.
     pub(super) fn keep_pull_tabs(&self) {
-        let Some(path) = crate::app::kept::path(KEPT, &["tabs"]) else { return };
+        let Some(path) = crate::app::kept::path(KEPT, &["tabs"]).filter(|_| self.main()) else { return };
         let mut lines = String::new();
         for tab in &self.pull_tabs {
             let split = tab.split.map_or_else(String::new, |share| share.to_string());

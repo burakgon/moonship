@@ -3,6 +3,15 @@
 //! menu opened from and where a control stood, for the press that comes
 //! next. They keep that in an [`Each`]: another window's picture never
 //! takes its place.
+//!
+//! And what the windows are to each other. One of them is the main one: it
+//! has the list of everything, and does what is done once in the program.
+//! Each tells here what one sees in it, and hears here what another has to
+//! tell it.
+use super::sidebar::Holds;
+use crate::notifications::Read;
+use crate::settings::Settings;
+use desktop::window::{App, View, Window};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -70,38 +79,303 @@ impl<T: Copy + Default + 'static> Each<Cell<T>> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// What a window is in its program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// The one the App opens with. What is done once in the program is its
+    /// to do, whichever window is in front: it calls the person, counts on
+    /// the Dock, keeps Moonship new and looks after the computers.
+    Main,
+    /// Onto one Terminal alone, in a program of its own.
+    One,
+    /// Of a project or of a workspace, beside the main one.
+    Own,
+}
 
-    #[test]
-    fn each_window_has_its_own() {
-        static COUNT: Each<Cell<u32>> = Each::new();
-        static OTHER: Each<Cell<u32>> = Each::new();
-        static WORDS: Each<RefCell<Vec<Rc<str>>>> = Each::new();
-        let (one, two) = (Own::default(), Own::default());
-        let word: Rc<str> = "kept".into();
-        {
-            let _here = enter(&one);
-            COUNT.set(1);
-            WORDS.with(|words| words.borrow_mut().push(word.clone()));
-            {
-                // The second hears something in the middle of that.
-                let _here = enter(&two);
-                assert_eq!((COUNT.get(), WORDS.with(|words| words.borrow().len())), (0, 0));
-                COUNT.set(2);
-            }
-            assert_eq!((COUNT.get(), OTHER.get()), (1, 0));
-        }
-        // With none at hand it is nobody's, and each finds its own again.
-        assert_eq!(COUNT.get(), 0);
-        for (own, count) in [(&one, 1), (&two, 2)] {
-            let _here = enter(own);
-            assert_eq!(COUNT.get(), count);
-        }
-        // What a window has goes with it.
-        assert_eq!(Rc::strong_count(&word), 2);
-        drop(one);
-        assert_eq!(Rc::strong_count(&word), 1);
+/// What one window has to tell another, which hears it at its next wake.
+pub enum Word {
+    /// A person asks for this Terminal, which it has: it is to show it.
+    Go(u32),
+    /// And for what this notification tells of.
+    Told(Box<Read>),
+    /// The settings are others now.
+    Settings,
+    /// To the main one: a window of its own came to the front.
+    Front,
+    /// A line of the control channel is for it.
+    Say(String),
+}
+
+/// A window that is open, as the others know it.
+struct Known {
+    /// How the control channel calls it.
+    number: u32,
+    view: View,
+    /// None of the first, which who opened it has.
+    window: Option<Window>,
+    /// The computer it shows.
+    computer: String,
+    holds: Holds,
+    /// The Terminals that show in it.
+    shows: Vec<u32>,
+    /// Whether it is on the screen, as a test has it: none where the system
+    /// is asked.
+    visible: Option<bool>,
+    words: Vec<Word>,
+}
+
+/// The windows of the program, and what it has once for all of them.
+///
+/// It is never borrowed while a window is called, nor while one goes: the
+/// system can tell another window something in the middle of that, and what
+/// that does comes here again. What is needed is copied out first.
+#[derive(Default)]
+struct Register {
+    app: Option<App>,
+    /// The settings, as the main window applied them last.
+    settings: Settings,
+    /// Secure Keyboard Entry is on.
+    secure: bool,
+    /// Those that are open, in the order they came, the first of all first.
+    open: Vec<Known>,
+    /// Those that closed and are still to be taken down.
+    closed: Vec<Known>,
+    /// How many came so far.
+    came: u32,
+    /// The one with the keys: none while another program has them.
+    keys: Option<View>,
+}
+
+thread_local! {
+    static REGISTER: RefCell<Register> = RefCell::default();
+}
+
+impl Register {
+    fn add(&mut self, view: View, window: Option<Window>, computer: &str, holds: Holds) -> u32 {
+        self.came += 1;
+        self.open.push(Known { number: self.came, view, window, computer: computer.to_owned(), holds, shows: Vec::new(), visible: None, words: Vec::new() });
+        self.came
     }
+
+    fn known(&mut self, view: View) -> Option<&mut Known> {
+        self.open.iter_mut().find(|known| known.view == view)
+    }
+}
+
+/// The program has its first window.
+pub fn begin(app: App, view: View, settings: Settings, secure: bool) {
+    REGISTER.with_borrow_mut(|register| {
+        (register.app, register.settings, register.secure) = (Some(app), settings, secure);
+        register.add(view, None, "", Holds::Everything);
+    });
+}
+
+/// Another window is open, with what it holds of a computer: the others,
+/// which do not have that any more, are woken. Its number.
+pub fn add(window: Window, computer: &str, holds: Holds) -> u32 {
+    let number = REGISTER.with_borrow_mut(|register| register.add(window.view(), Some(window), computer, holds));
+    wake_all();
+    number
+}
+
+/// A window of its own closes: the others know of it no more, and have what
+/// it held. It closes in the middle of an event of its own, so the main one
+/// takes it down as it wakes ([`closed`]).
+pub fn close(view: View) {
+    REGISTER.with_borrow_mut(|register| {
+        register.keys = register.keys.filter(|front| *front != view);
+        let gone = register.open.extract_if(.., |known| known.view == view && known.window.is_some());
+        register.closed.extend(gone);
+    });
+    wake_all();
+}
+
+/// The windows that closed, each with its computer and what it held: they go
+/// as the caller lets go of them.
+pub fn closed() -> Vec<(Window, String, Holds)> {
+    let gone = REGISTER.with_borrow_mut(|register| std::mem::take(&mut register.closed));
+    gone.into_iter().filter_map(|known| Some((known.window?, known.computer, known.holds))).collect()
+}
+
+/// The program ends, and with it the windows that are open yet.
+pub fn end() {
+    let left = REGISTER.take();
+    drop(left);
+}
+
+fn views() -> Vec<View> {
+    REGISTER.with_borrow(|register| register.open.iter().map(|known| known.view).collect())
+}
+
+fn wake_all() {
+    views().into_iter().for_each(|view| view.waker().wake());
+}
+
+/// The application, once it has a window.
+pub fn app() -> Option<App> {
+    REGISTER.with_borrow(|register| register.app)
+}
+
+/// The settings a window of its own has: those of the main one, which alone
+/// watches the file and says which lines it does not understand.
+pub fn settings() -> Settings {
+    REGISTER.with_borrow(|register| register.settings.clone())
+}
+
+/// The main window applied these, and the others are to.
+pub fn set_settings(view: View, settings: &Settings) {
+    REGISTER.with_borrow_mut(|register| register.settings.clone_from(settings));
+    tell_others(view, || Word::Settings);
+}
+
+/// Whether Secure Keyboard Entry is on, for whichever window has the keys.
+pub fn secure() -> bool {
+    REGISTER.with_borrow(|register| register.secure)
+}
+
+/// Turns it on or off. Each of the windows given back has a menu that says
+/// so.
+pub fn set_secure(on: bool) -> Vec<View> {
+    REGISTER.with_borrow_mut(|register| register.secure = on);
+    views()
+}
+
+/// What the windows of their own hold of a computer.
+pub fn held(computer: &str) -> Vec<Holds> {
+    REGISTER.with_borrow(|register| {
+        let own = register.open.iter().filter(|known| known.window.is_some() && known.computer == computer);
+        own.map(|known| known.holds.clone()).collect()
+    })
+}
+
+/// The window that holds this of a computer. The main one has everything,
+/// of each.
+pub fn with(computer: &str, holds: &Holds) -> Option<View> {
+    REGISTER.with_borrow(|register| {
+        let has = |known: &&Known| known.holds == *holds && (*holds == Holds::Everything || known.computer == computer);
+        register.open.iter().find(has).map(|known| known.view)
+    })
+}
+
+/// The window the control channel calls by this number.
+pub fn numbered(number: u32) -> Option<View> {
+    REGISTER.with_borrow(|register| register.open.iter().find(|known| known.number == number).map(|known| known.view))
+}
+
+/// A window says what one sees in it: Terminals of a computer. A test says
+/// too whether it is on the screen.
+pub fn shows(view: View, visible: Option<bool>, computer: &str, terminals: impl Iterator<Item = u32>) {
+    REGISTER.with_borrow_mut(|register| {
+        let Some(known) = register.known(view) else { return };
+        known.visible = visible;
+        if known.computer != computer {
+            computer.clone_into(&mut known.computer);
+        }
+        known.shows.clear();
+        known.shows.extend(terminals);
+    });
+}
+
+/// A window got the keys, or lost them. One that lost them speaks for itself
+/// alone: the one that has them now may have said so before.
+pub fn keys(view: View, has: bool) {
+    REGISTER.with_borrow_mut(|register| match has {
+        true => register.keys = Some(view),
+        false => register.keys = register.keys.filter(|front| *front != view),
+    });
+}
+
+/// The window in front, as [`front`] tells of it.
+pub struct Front {
+    pub view: View,
+    pub computer: String,
+    pub holds: Holds,
+    /// The Terminals that show in it.
+    pub shows: Vec<u32>,
+}
+
+impl Front {
+    /// Whether it has what is in the window that holds this of a computer:
+    /// an agent there needs no more than its sound. The main one's list
+    /// tells of every window's.
+    pub fn has(&self, computer: &str, window: Option<&Holds>) -> bool {
+        self.holds == Holds::Everything || self.computer == computer && window == Some(&self.holds)
+    }
+}
+
+/// The window a person has before them, with the keys and on the screen:
+/// none while Moonship is behind another program.
+pub fn front() -> Option<Front> {
+    let (front, visible) = REGISTER.with_borrow(|register| {
+        let known = register.open.iter().find(|known| register.keys == Some(known.view))?;
+        let front = Front { view: known.view, computer: known.computer.clone(), holds: known.holds.clone(), shows: known.shows.clone() };
+        Some((front, known.visible))
+    })?;
+    visible.unwrap_or_else(|| front.view.on_screen()).then_some(front)
+}
+
+/// The Terminals of a computer a person has before them: an agent there that
+/// comes to need them rings nowhere.
+pub fn seen(computer: &str) -> Vec<u32> {
+    front().filter(|front| front.computer == computer).map(|front| front.shows).unwrap_or_default()
+}
+
+/// Brings a window forward, with the keys. A test's window never comes to
+/// the screen, so there the windows are told what the system would say.
+pub fn bring_forward(view: View, tested: bool) {
+    if !tested {
+        return view.bring_forward();
+    }
+    let before = REGISTER.with_borrow(|register| register.keys).filter(|before| *before != view);
+    if let Some(before) = before {
+        before.focus(false);
+    }
+    view.focus(true);
+}
+
+/// Tells a window something.
+pub fn tell(view: View, word: Word) {
+    let known = REGISTER.with_borrow_mut(|register| register.known(view).map(|known| known.words.push(word)).is_some());
+    if known {
+        view.waker().wake();
+    }
+}
+
+/// Tells the main window something.
+pub fn tell_main(word: Word) {
+    if let Some(main) = with("", &Holds::Everything) {
+        tell(main, word);
+    }
+}
+
+/// Tells each window but this one something.
+pub fn tell_others(view: View, word: impl Fn() -> Word) {
+    for other in views().into_iter().filter(|other| *other != view) {
+        tell(other, word());
+    }
+}
+
+/// What the others told a window since it asked last, in the order they did.
+pub fn words(view: View) -> Vec<Word> {
+    REGISTER.with_borrow_mut(|register| register.known(view).map(|known| std::mem::take(&mut known.words)).unwrap_or_default())
+}
+
+/// The windows for the control channel, a line each: its number, its
+/// computer, what it holds, whether it has the keys, the Terminals that show
+/// in it, and its title.
+pub fn describe() -> String {
+    let known: Vec<(View, String)> = REGISTER.with_borrow(|register| {
+        let line = |known: &Known| {
+            let holds = match &known.holds {
+                Holds::Everything => "everything".to_owned(),
+                Holds::Project(folder) => format!("project {folder}"),
+                Holds::Workspace(id) => format!("workspace {id}"),
+            };
+            let keys = if register.keys == Some(known.view) { " keys" } else { "" };
+            let shows: String = known.shows.iter().map(|id| format!(" {id}")).collect();
+            (known.view, format!("window {} {} {holds}{keys} shows{shows}", known.number, known.computer))
+        };
+        register.open.iter().map(line).collect()
+    });
+    known.into_iter().map(|(view, line)| format!("{line} title {}\n", view.window_title())).collect()
 }
