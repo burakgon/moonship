@@ -91,7 +91,7 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
 
     /** Opens Changes on them, and waits until it stands. */
     suspend fun open() = several.also {
-        it.arrive()
+        it.arrive(this)
         until { it.shown }
     }
 

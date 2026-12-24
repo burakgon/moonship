@@ -62,6 +62,8 @@ enum Told {
     var holds = Set<String>()
     /// What was committed and pushed there, in its order: "commit web: Fix".
     private(set) var did = [String]()
+    /// The page that shows them.
+    let page = Repositories.Page()
 
     var host: Computer { computer.host }
     var terminal: Terminal { computer.terminal }
@@ -133,10 +135,13 @@ enum Told {
     /// Opens Changes on them, and waits until it stands.
     func open() async throws -> Repositories {
         let several = try #require(host.projects.repositories(of: terminal, on: host))
-        several.arrive(at: terminal, computer: "Office")
+        arrive(at: several)
         try await computer.until { several.shown }
         return several
     }
+
+    /// Changes come in front, opened anew.
+    func arrive(at several: Repositories) { several.arrive(at: terminal, computer: "Office", on: page) }
 
     func book(_ name: String) -> ChangesBook {
         let book = host.projects.changes(of: terminal, on: host, in: key(name))

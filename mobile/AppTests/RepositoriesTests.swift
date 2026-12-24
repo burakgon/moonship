@@ -130,7 +130,7 @@ import Testing
         defer { there.stop() }
         there.holds = ["ship web"]
         let several = try #require(there.host.projects.repositories(of: there.terminal, on: there.host))
-        several.arrive(at: there.terminal, computer: "Office")
+        there.arrive(at: several)
         try await there.computer.until { !there.computer.asked("ship").isEmpty }
         try await Task.sleep(for: .milliseconds(1_100))
         #expect(!several.shown)
@@ -179,7 +179,7 @@ import Testing
         #expect(server !== web && !server.message.written)
         server.message = CommitWords(text: "Another", proposed: "")
         // The page is left and opened again: both are where they were.
-        several.arrive(at: there.terminal, computer: "Office")
+        there.arrive(at: several)
         #expect(there.book("web").message.text == "Half a sentence" && there.book("server").message.text == "Another")
         let kept = there.host.projects.words(of: there.key("web"), in: nil, on: there.host)
         #expect(kept.message.text == "Half a sentence")
@@ -290,6 +290,53 @@ import Testing
         try await there.computer.until { several.round == nil && there.did.count == 3 }
         #expect(there.did.suffix(2) == ["commit web: Change web", "commit server: Both"])
         #expect(either("Committed in web and server.", "web ve server commit edildi.").contains(several.said ?? ""))
+    }
+
+    /// A step goes on also where its page was left, and what came of it is
+    /// told once: as its person comes back.
+    @Test func whatWasDoneOutOfSightIsToldAsItsPersonComesBack() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["docs"]) {
+            $0[1].files = [("db.rs", false)]
+            $0[2].files = [("guide.md", false)]
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        several.write(try #require(several.together(push: false)))
+        try await there.computer.until { several.field.map(several.isRead) == true && several.ready }
+        several.message = CommitWords(text: "All", proposed: "")
+        there.holds = ["commit server"]
+        several.commit()
+        try await there.computer.until { there.did.count == 1 }
+        several.leave(there.page)
+        there.release()
+        try await there.computer.until { several.round == nil }
+        #expect(there.did == ["web", "server", "docs"].map { "commit \($0): All" })
+        there.arrive(at: several)
+        #expect(either("Committed in 3 repositories.", "3 depo commit edildi.").contains(several.said ?? ""))
+        // They were told, and are not told again.
+        several.leave(there.page)
+        there.arrive(at: several)
+        #expect(several.said == nil)
+        // The choice went on while nobody looked, and says why.
+        there.repositories[0].files = [("c.rs", true)]
+        there.repositories[2].files = [("more.md", true)]
+        several.look()
+        let (web, docs) = (there.book("web"), there.key("docs"))
+        try await there.computer.until {
+            several.looks[web.key]?.files == 1 && several.looks[docs]?.files == 1
+        }
+        several.press(web.key)
+        try await there.computer.until { several.takes(web.key) && web.ship?.files == 1 }
+        web.begin(.commit)
+        await web.ended()
+        web.message = CommitWords(text: "Once more", proposed: "")
+        there.holds = ["commit web"]
+        web.commit()
+        several.leave(there.page)
+        there.release()
+        try await there.computer.until { several.chosen == docs }
+        there.arrive(at: several)
+        #expect(either("Committed in web.", "web commit edildi.").contains(several.said ?? ""))
     }
 
     /// What comes after the one that refused is left as it is, by a commit

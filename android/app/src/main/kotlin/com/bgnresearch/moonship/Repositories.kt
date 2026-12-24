@@ -120,6 +120,12 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     var said by mutableStateOf<Say?>(null)
         private set
 
+    /** That was done while no page showed them: its person is told as they come back. */
+    private var tells = false
+
+    /** The page that shows them. */
+    private var page: Any? = null
+
     /** Those one message is written for, in a field at the foot. */
     private var writing by mutableStateOf<List<String>?>(null)
 
@@ -183,9 +189,10 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     // Reading.
 
-    /** The page was opened. */
-    fun arrive() {
-        said = null
+    /** The [page] was opened. */
+    fun arrive(page: Any) {
+        if (!tells) said = null
+        seen(page)
         next = null
         quietOpen = false
         // A message nobody wrote in is no longer asked for.
@@ -198,6 +205,22 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             late = true
             show()
         }
+    }
+
+    /** The [page] is in front again, and what was said is still there. */
+    fun back(page: Any) {
+        seen(page)
+        look()
+    }
+
+    private fun seen(by: Any) {
+        page = by
+        tells = false
+    }
+
+    /** The [page] is out of sight. What goes on here ends without it. */
+    fun leave(page: Any) {
+        if (this.page === page) this.page = null
     }
 
     /** Looks at all of them once; no server is asked. Asked for while a look is on its way, one more follows it. */
@@ -393,7 +416,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         if (round != null) return
         val words = RepositoryWords.done(pushed, listOf(name(id)))
         if (id != chosen) {
-            if (book(chosen).step == null) said = words
+            if (book(chosen).step == null) tell(words)
             return
         }
         if (looks[id]?.changed == false) go(after(id) ?: return, words)
@@ -402,7 +425,12 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     private fun go(on: ProjectRepository, saying: Say?) {
         turn(on.id)
         bring = Bring(on.id)
-        said = saying
+        tell(saying)
+    }
+
+    private fun tell(words: Say?) {
+        said = words
+        tells = page == null
     }
 
     /** A step is taken: what was said of the last one is over. */
@@ -554,7 +582,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         if (stop != null) turn(stop.id)
         val first = if (went.isEmpty()) null else RepositoryWords.done(pushed, went)
         val last = stop?.let { RepositoryWords.of(name(it.id), it.why) }
-        said = if (first != null && last != null) Say.all(first, " ", last) else first ?: last
+        tell(if (first != null && last != null) Say.all(first, " ", last) else first ?: last)
     }
 
     /** What such a step does in this one now, as its heading says it. */

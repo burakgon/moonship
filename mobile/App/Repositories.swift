@@ -86,6 +86,15 @@ final class Repositories {
     /// What was done last where the choice went on by itself, or in several
     /// at once. The next step or choice puts it away.
     private(set) var said: String?
+    /// That was done while no page showed them: its person is told as they
+    /// come back.
+    @ObservationIgnored private var tells = false
+    /// The page that shows them.
+    @ObservationIgnored private weak var page: Page?
+
+    /// A page of their changes, for as long as it is there.
+    final class Page {}
+
     /// Those one message is written for, in a field at the foot.
     private(set) var writing: [Data]?
     /// Counts up each time that field is to take the keyboard.
@@ -163,10 +172,12 @@ final class Repositories {
     // MARK: Reading
 
     /// The page of the Changes of `terminal` was opened.
-    func arrive(at terminal: Terminal, computer: String) {
+    func arrive(at terminal: Terminal, computer: String, on page: Page) {
         self.terminal = terminal
         self.computer = computer
-        (said, next, quietOpen) = (nil, nil, false)
+        if !tells { said = nil }
+        (next, quietOpen) = (nil, false)
+        (self.page, tells) = (page, false)
         // A message nobody wrote in is no longer asked for.
         if round == nil, !message.written { writing = nil }
         unfold(afresh: true)
@@ -177,6 +188,17 @@ final class Repositories {
             late = true
             show()
         }
+    }
+
+    /// The page is in front again, and what was said is still there.
+    func back(on page: Page) {
+        (self.page, tells) = (page, false)
+        look()
+    }
+
+    /// The page is out of sight. What goes on here ends without it.
+    func leave(_ page: Page) {
+        if self.page === page { self.page = nil }
     }
 
     /// Looks at all of them once; no server is asked. Asked for while a look
@@ -390,7 +412,7 @@ final class Repositories {
         guard round == nil else { return }
         let words = RepositoryWords.done(.committed, [name(of: key)])
         guard key == chosen else {
-            if book(chosen)?.step == nil { said = words }
+            if book(chosen)?.step == nil { tell(words) }
             return
         }
         if looks[key]?.changed == false, let next = after(key) { go(on: next, saying: words) }
@@ -399,8 +421,10 @@ final class Repositories {
     private func go(on one: ProjectRepository, saying words: String?) {
         turn(to: one.id.key)
         bring = Bring(one.id.key)
-        said = words
+        tell(words)
     }
+
+    private func tell(_ words: String?) { (said, tells) = (words, page == nil) }
 
     /// A step is taken: what was said of the last one is over.
     func forgetSaid() { said = nil }
@@ -584,7 +608,7 @@ final class Repositories {
         if let stop { turn(to: stop.key) }
         let first = went.isEmpty ? [] : [RepositoryWords.done(done, went)]
         let last = stop.map { [RepositoryWords.of(name(of: $0.key), ChatWords.sentences($0.why))] } ?? []
-        said = (first + last).joined(separator: " ").nilIfEmpty
+        tell((first + last).joined(separator: " ").nilIfEmpty)
     }
 
     /// What was thrown away in the others, with the way back: it is told

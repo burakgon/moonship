@@ -145,7 +145,7 @@ class RepositoriesTest {
         assertFalse(changes("server").message.written)
         changes("server").message.type("Another")
         // The page is left and opened again: both are where they were.
-        several.arrive()
+        several.arrive(this)
         assertEquals("Half a sentence" to "Another", changes("web").message.text to changes("server").message.text)
         assertTrue(did.isEmpty())
     }
@@ -277,6 +277,47 @@ class RepositoriesTest {
         assertEquals("Committed in web and server." to "web ve server commit edildi.", says(several.said))
     }
 
+    /** A step goes on also where its page was left, and what came of it is told once: as its person comes back. */
+    @Test fun whatWasDoneOutOfSightIsToldAsItsPersonComesBack() = withRepositories("beside", 1, listOf("docs"), change = {
+        it[1].files = listOf("db.rs" to false)
+        it[2].files = listOf("guide.md" to false)
+    }) {
+        open()
+        several.write(checkNotNull(several.together(push = false)))
+        until { several.field?.let(several::isRead) == true && several.ready }
+        several.message.type("All")
+        holds += "commit server"
+        several.commit()
+        until { did.size == 1 }
+        several.leave(this)
+        answerAll()
+        until { several.round == null }
+        assertEquals(listOf("web", "server", "docs").map { "commit $it: All" }, did)
+        several.arrive(this)
+        assertEquals("Committed in 3 repositories." to "3 depo commit edildi.", says(several.said))
+        // They were told, and are not told again; nor of what they saw as it ended.
+        several.leave(this)
+        several.arrive(this)
+        assertNull(several.said)
+        // The choice went on while nobody looked, and says why.
+        this["web"].files = listOf("c.rs" to true)
+        this["docs"].files = listOf("more.md" to true)
+        several.look()
+        until { several.looks[id("web")]?.files == 1 && several.looks[id("docs")]?.files == 1 }
+        several.press(id("web"))
+        holds += "commit web"
+        val web = changes("web")
+        until { several.takes(web.id) && web.ship?.files == 1 }
+        web.begin(Writing.Commit)
+        web.message.type("Once more")
+        web.commit()
+        several.leave(this)
+        answerAll()
+        until { chosen == "docs" }
+        several.arrive(this)
+        assertEquals("Committed in web." to "web commit edildi.", says(several.said))
+    }
+
     /** What comes after the one that refused is left as it is, by a commit and by a push. */
     @Test fun theFirstThatRefusesKeepsTheOthersFromIt() = withRepositories("beside", 1, listOf("docs"), {
         it[0].ahead = 1
@@ -321,7 +362,7 @@ class RepositoriesTest {
     /** The connection goes in the middle of the look: what was there stays, and the page does not wait for ever. */
     @Test fun aConnectionThatGoesLeavesTheNamesThere() = withRepositories("beside", 1) {
         holds += "ship web"
-        several.arrive()
+        several.arrive(this)
         until { asked("ship").isNotEmpty() }
         // For a computer that is only slow it goes on waiting.
         delay(1_100)

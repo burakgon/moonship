@@ -19,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +79,7 @@ internal class ChangesPage(val session: Session) : TaskPanel() {
         // Of several the computer tells each one's by its id.
         if (several != null) now.reading = null else if (now.reading?.session !== session) now.reading = FolderReading(session)
         if (!opened) now.open()
-        if (several !== arrived) several?.arrive() else several?.look()
+        if (several !== arrived) several?.arrive(this) else several?.back(this)
         arrived = several
         now.refresh(github = ask && !opened)
         opened = true
@@ -182,6 +183,7 @@ internal fun ChangesScreen(fleet: Fleet, page: ChangesPage, aside: Boolean = fal
     // The agents' turns change the files; a computer that is reached anew tells them again, and names the workspace only then.
     // The session beside the column watches already, and asks GitHub from time to time.
     LaunchedEffect(page, host.connectionId, host.interactive, home?.id, home?.hasSeveral, signals) { if (host.interactive) page.look(ask = !aside) }
+    DisposableEffect(page, several) { onDispose { several?.leave(page) } }
     if (!aside) ShipWatch(host, host.ships.row(book.id))
 
     val context = LocalContext.current

@@ -15,6 +15,8 @@ struct ChangesView: View {
     @Environment(\.openURL) private var openURL
     @PageStack private var stack
     @State private var opened = false
+    /// What the workspace's repositories know this page by.
+    @State private var page = Repositories.Page()
     @State private var handing: HandedWords?
     /// A file in conflict, opened as it is in its folder.
     @State private var file: ProjectTarget?
@@ -50,17 +52,18 @@ struct ChangesView: View {
             book.show(for: terminal, computer: computer)
             if !opened {
                 book.open()
-                several?.arrive(at: terminal, computer: computer)
+                several?.arrive(at: terminal, computer: computer, on: page)
             } else {
-                several?.look()
+                several?.back(on: page)
             }
             book.refresh(github: !opened)
             opened = true
         }
+        .onDisappear { several?.leave(page) }
         // The computer named the workspace while the page was open.
         .onChange(of: ObjectIdentifier(book)) { book.show(for: terminal, computer: fleet.computerName(host)) }
         .onChange(of: several.map { ObjectIdentifier($0) }) {
-            several?.arrive(at: terminal, computer: fleet.computerName(host))
+            several?.arrive(at: terminal, computer: fleet.computerName(host), on: page)
         }
         // The agents' turns change the files; a computer reached anew tells them again.
         .onChange(of: ShipWatch(host: host, terminal: terminal.id)) {
