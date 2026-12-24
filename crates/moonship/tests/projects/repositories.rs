@@ -1066,3 +1066,62 @@ fn a_terminal_in_another_repository_of_its_workspace_has_the_projects_variables(
     // as a Terminal opened there from outside makes it.
     assert_eq!((told(&acme, &acme), told(&acme, &api), told(&api, &api)), ("of-acme".to_owned(), "of-acme".to_owned(), "-".to_owned()));
 }
+
+/// GitHub CLI that answers for the pull request of `team/server`: a check
+/// failed. How often it was asked for the page is written down.
+const FAILING: &str = r#"#!/bin/sh
+[ "$1 $2" = "auth status" ] && exit 0
+case "$*" in
+    *graphql*) cat > /dev/null; echo page >> "$HOME/calls"; printf '%s' '{"data":{"viewer":{"login":"alex"},"repository":{"nameWithOwner":"team/server","pullRequest":{"id":"PR_1","number":8,"title":"Session","url":"https://github.com/team/server/pull/8","state":"OPEN","isDraft":false,"headRefName":"topic","headRefOid":"0123456789abcdef0123456789abcdef01234567","baseRefName":"main","mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"oid":"0123456789abcdef0123456789abcdef01234567","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":null,"isRequired":true,"checkSuite":null}]}}}}]}}}}}' ;;
+    *jobs/4711/logs*) echo 'error: the test failed' ;;
+    *) echo '{}' ;;
+esac
+"#;
+
+/// The pull request of a second repository rings once, by its name and with
+/// its workspace's row, and is noted by its own id, also where that
+/// repository is a project itself.
+#[test]
+fn a_pull_request_of_a_second_repository_rings_by_its_name_and_once() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    git(&server, &["remote", "add", "origin", "git@github.com:team/server.git"]);
+    git(&server, &["switch", "--quiet", "-c", "topic"]);
+    host.install("bin/gh", FAILING);
+    // The test looks by itself: the Core's clock does not.
+    let added = host.command(&["projects", "add", web.to_str().unwrap()]).env("MOONSHIP_PULL_WATCH", "off").output().unwrap();
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    let row = id_of(std::str::from_utf8(&added.stdout).unwrap(), &web);
+    let id = field(&of(&host, &web, &["add", server.to_str().unwrap()]), "added").to_owned();
+    let before = "0123456789abcdef0123456789abcdef01234567";
+    let passing = |id: &str| {
+        seen(&host, id, "team/server", "topic", 8, "open", before);
+        let note = host.0.join(format!("state/restore.projects.{id}.pull"));
+        write(&note, std::fs::read_to_string(&note).unwrap().replace("running", "passing").as_bytes());
+    };
+    passing(&id);
+    let look = || assert!(host.run(&["projects", "pull-watch", "--once"]).status.success());
+    look();
+    let bell = host.ok(&["notifications", "--json"]);
+    assert_eq!((bell.matches("server: Checks failed").count(), bell.contains(&row)), (1, true), "{bell}");
+    let pulls = host.ok(&["projects", "pulls"]);
+    assert!(pulls.contains(&format!(r#""workspace":"{id}","number":8"#)) && pulls.contains(r#""checks":"failing""#), "{pulls}");
+    let light = light(&host, &row);
+    assert!(light["server"].contains(r#""pull":{"number":8,"state":"open","checks":"failing","url":"https://github.com/team/server/pull/8"}"#), "{light:?}");
+    // It is a project too: GitHub is asked once for both, one of them rings.
+    let own = add(&host, &server);
+    passing(&id);
+    passing(&own);
+    let calls = || std::fs::read_to_string(host.0.join("calls")).unwrap_or_default().matches("page").count();
+    let asked = calls();
+    look();
+    assert_eq!(calls(), asked + 1);
+    // The newer takes the place of the one before: it is the second there was.
+    let bell = host.ok(&["notifications", "--json"]);
+    assert_eq!((bell.matches("Checks failed").count(), integer(&bell, "number"), field(&bell, "workspace")), (1, 2, own.as_str()), "{bell}");
+    // A repository that left the project takes the note along.
+    of(&host, &web, &["remove", &id]);
+    look();
+    let pulls = host.ok(&["projects", "pulls"]);
+    assert!(!pulls.contains(&id) && pulls.contains(&own), "{pulls}");
+}

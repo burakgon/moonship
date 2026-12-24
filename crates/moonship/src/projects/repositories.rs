@@ -393,6 +393,12 @@ impl Kept {
     }
 }
 
+/// `text` for an agent, about the repository `name` in `folder`: it may
+/// have started in another of the same workspace.
+pub(super) fn about(name: &str, folder: &str, text: &str) -> String {
+    format!("{text}\n\nThis is about the repository {name}, in {folder}.")
+}
+
 /// What a folder is called: its last name.
 fn named(folder: &str) -> &str {
     Path::new(folder).file_name().and_then(|name| name.to_str()).unwrap_or("/")

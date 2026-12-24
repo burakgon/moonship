@@ -211,6 +211,9 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 ("conflicts", []) => ask_conflicts(&page).ok_or("It does not conflict with its base.")?,
                 _ => return Err(super::UNKNOWN.into()),
             };
+            let of = super::repositories::of_id(&mut core, id)?;
+            let one = of.repositories.iter().find(|one| of.several() && one.folder == folder);
+            let text = one.map_or(text.clone(), |one| super::repositories::about(&one.name, &folder, &text));
             Ok(J::obj().with("version", 1u64).with("text", text).text())
         }
         ("pull-do", [number, act, words @ ..]) => {

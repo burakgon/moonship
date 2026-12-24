@@ -15,6 +15,7 @@ use super::pulls::{Note, ask_checks, ask_conflicts, ask_review, host_of, live};
 use super::host::{Host, Page};
 use crate::chat::js::J;
 use crate::wire::{Reply, Request};
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -74,29 +75,51 @@ pub(crate) fn once() {
     look();
 }
 
-/// A workspace as the list tells it: its id, folder and Terminals.
+/// A repository of a workspace as the list tells it: what is noted of its
+/// pull request goes by its own id, and what is told of it is told of the
+/// workspace, by the repository's name where it has several.
 struct Open {
     id: String,
+    /// The workspace's, which is also the repository's where it has one.
+    row: String,
+    name: Option<String>,
     folder: String,
     terminals: Vec<u32>,
 }
 
+impl Open {
+    /// `words` of this repository, as a window lists them.
+    fn told(&self, words: &str) -> String {
+        self.name.as_ref().map_or_else(|| words.to_owned(), |name| format!("{name}: {words}"))
+    }
+
+    /// `text` for the agent, which may have started in another repository.
+    fn asked(&self, text: String) -> String {
+        self.name.as_ref().map_or(text.clone(), |name| super::repositories::about(name, &self.folder, &text))
+    }
+}
+
+/// Every repository of every workspace. One that a workspace has beside
+/// its own comes last: it may be another's own, which is looked at first.
 fn workspaces() -> Option<Vec<Open>> {
     let stream = crate::cli::connect_running().ok()??;
     let text = super::run(stream, false, &["list"]).ok()?;
     let root = J::parse(&text)?;
-    Some(
-        root.arr("workspaces")
-            .iter()
-            .filter_map(|w| {
-                Some(Open {
-                    id: w.str("id")?.to_owned(),
-                    folder: w.str("folder")?.to_owned(),
-                    terminals: w.arr("terminals").iter().filter_map(J::as_num).filter(|n| *n >= 1. && *n < 4e9).map(|n| n as u32).collect(),
-                })
-            })
-            .collect(),
-    )
+    let of = |w: &J| -> Vec<Open> {
+        let row = w.str("id").unwrap_or_default();
+        let terminals: Vec<u32> = w.arr("terminals").iter().filter_map(J::as_num).filter(|n| *n >= 1. && *n < 4e9).map(|n| n as u32).collect();
+        let open = |of: &J, name: Option<&str>| Some(Open { id: of.str("id")?.to_owned(), row: row.to_owned(), name: name.map(str::to_owned), folder: of.str("folder")?.to_owned(), terminals: terminals.clone() });
+        match w.arr("repositories") {
+            [] => open(w, None).into_iter().collect(),
+            several => several.iter().filter_map(|one| open(one, one.str("name"))).collect(),
+        }
+    };
+    let mut all: Vec<Open> = root.arr("workspaces").iter().flat_map(of).collect();
+    all.sort_by_key(|open| (open.name.is_some(), open.name.is_some() && open.terminals.is_empty()));
+    // Workspaces that share a folder have its other repositories alike.
+    let mut seen = std::collections::BTreeSet::new();
+    all.retain(|open| seen.insert(open.id.clone()));
+    Some(all)
 }
 
 /// Whether an agent of this Status is told news of its pull request now. One
@@ -146,19 +169,28 @@ fn look() {
             Note::forget(&id);
         }
     }
+    // A repository can be in several projects: GitHub is asked for its pull
+    // request once, one of them rings, and one agent is told.
+    let mut pages: BTreeMap<&str, Page> = BTreeMap::new();
     // Every workspace's pull request, whether a chat or a Terminal is open
     // there or not (0.31); its agent is told only where one is.
-    for open in list.iter().filter(|w| super::valid_id(&w.id)) {
+    for (at, open) in list.iter().enumerate().filter(|(_, w)| super::valid_id(&w.id)) {
         let mut before = Note::read(&open.id);
         if before.as_ref().is_some_and(|note| matches!(note.state.as_str(), "merged" | "closed") && note.seen + SELDOM > now()) {
             continue;
         }
         let Ok(_permit) = super::github::Permit::acquire() else { return };
         let Ok((gh, branch)) = host_of(&open.folder) else { continue };
-        let Some(page) = page_of(&open.id, &gh, &branch, &mut before) else { continue };
+        let known = pages.get(open.folder.as_str()).filter(|_| open.name.is_some()).cloned();
+        let rings = known.is_none();
+        let Some(page) = known.or_else(|| page_of(&open.id, &gh, &branch, &mut before)) else { continue };
         let (_, note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
-        if before.as_ref().is_none_or(|was| note.event > was.event) {
+        if rings && before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
+        }
+        pages.insert(&open.folder, page.clone());
+        if open.name.is_some() && list[..at].iter().any(|other| other.row != open.row && other.folder == open.folder && !other.terminals.is_empty()) {
+            continue;
         }
         // What its agent is told: off, failures, or everything, which
         // tells a merge or a close once as well.
@@ -210,7 +242,7 @@ fn look() {
         // same: what holds a chat there now is found at the moment of
         // telling.
         let told = match agent.map(|agent| agent.id).or_else(|| open.terminals.iter().copied().min()) {
-            Some(terminal) => tell(terminal, &text),
+            Some(terminal) => tell(terminal, &open.asked(text)),
             None => Told::No("The agent was not told: no agent runs in a Terminal of this workspace.".into()),
         };
         // Only the watcher's own fields, onto the note as it is now.
@@ -268,17 +300,25 @@ fn post(open: &Open, note: &Note) {
         "conflict" => format!("pr-conflict:{}#{}", note.repo, note.number),
         what => format!("pr-{what}:{}#{}:{}", note.repo, note.number, note.event),
     };
-    let new = New::new(Kind::Checks, title)
+    let new = New::new(Kind::Checks, open.told(title))
         .body(note.news.clone())
-        .workspace(open.id.clone())
+        .workspace(open.row.clone())
         .terminal(open.terminals.first().copied().unwrap_or(0))
         .link(note.url.clone())
         .key(key);
     let _ = crate::cli::ask_running(&crate::notifications::request(&new));
-    if note.what == "merged" {
+    // Work in several repositories is done once it is in all of them.
+    if note.what == "merged" && !others_left(open) {
         use crate::rows::{Row, Why, done};
-        let _ = crate::cli::ask_running(&done(&Row::Workspace(open.id.clone()), Why::Merged));
+        let _ = crate::cli::ask_running(&done(&Row::Workspace(open.row.clone()), Why::Merged));
     }
+}
+
+/// Whether another repository of the same workspace has something left.
+fn others_left(open: &Open) -> bool {
+    open.name.is_some()
+        && crate::cli::connect_running().ok().flatten().and_then(|mut core| super::repositories::of_id(&mut core, &open.row).ok())
+            .is_none_or(|of| super::shipping::light::open_beside(&of, &open.folder).is_some())
 }
 
 /// One notification that the agent was not told what the eye saw, and
@@ -286,9 +326,9 @@ fn post(open: &Open, note: &Note) {
 fn post_untold(open: &Open, note: &Note, reason: &str) {
     use crate::notifications::{Kind, New};
     let what = if note.checks == "failing" { "Checks failed" } else { "Comments came" };
-    let new = New::new(Kind::Checks, format!("{what}, and the agent was not told"))
+    let new = New::new(Kind::Checks, open.told(&format!("{what}, and the agent was not told")))
         .body(reason.to_owned())
-        .workspace(open.id.clone())
+        .workspace(open.row.clone())
         .terminal(open.terminals.first().copied().unwrap_or(0))
         .link(note.url.clone())
         .key(format!("pr-untold:{}#{}:{}", note.repo, note.number, note.head));

@@ -2,6 +2,7 @@
 //! GitHub refs and the offered form. Only the user supplies the final text.
 use crate::chat::js::J;
 use super::{CHANGED, TEXT, github, key, quoted, remote, ship};
+use crate::projects::pulls::Note;
 use crate::projects::{exchange, saved_folder, valid_title};
 use crate::{runtime::Runtime, sys, wire::Writer};
 use std::fs::File;
@@ -59,6 +60,20 @@ fn offer(name: &str, subjects: &[String], template: &str) -> Result<(String, Str
     let title = std::iter::once(name).chain(subjects.iter().map(String::as_str))
         .find(|s| valid_title(s)).unwrap_or("Update branch");
     Ok((title.into(), body))
+}
+
+/// The line that names the pull requests that other repositories of the
+/// workspace have open from a branch of this name: GitHub links them.
+fn beside(core: &mut UnixStream, id: &str, folder: &str, branch: &str) -> Option<String> {
+    let of = crate::projects::repositories::of_id(core, id).ok().filter(|of| of.several())?;
+    let others = of.repositories.iter().filter(|one| one.folder != folder);
+    let open = others.filter_map(|one| Note::read(&one.id)).filter(|note| note.number > 0 && note.branch == branch && matches!(note.state.as_str(), "open" | "draft"));
+    let named: Vec<String> = open.map(|note| format!("{}#{}", note.repo, note.number)).collect();
+    match named.as_slice() {
+        [] => None,
+        [one] => Some(format!("Goes with {one}.")),
+        [some @ .., last] => Some(format!("Goes with {} and {last}.", some.join(", "))),
+    }
 }
 
 /// What the form asks besides its title and words (0.31): the branch it
@@ -164,7 +179,10 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) 
     if subjects.is_empty() {
         return Err("Make a commit on this branch before opening a pull request.".into());
     }
-    let (title, body) = offer(&name, &subjects, &server.template)?;
+    let (title, mut body) = offer(&name, &subjects, &server.template)?;
+    if let Some(beside) = beside(core, id, folder, &push.target).filter(|beside| body.len() + 2 + beside.len() <= TEXT) {
+        body = format!("{body}\n\n{beside}");
+    }
     let mut w = Writer::default();
     w.tag(1).bytes(&nonce).bytes(&push.fingerprint()).str(&repo).str(&server.repository).str(&server.base)
         .str(&server.start).str(&title).str(&body);
