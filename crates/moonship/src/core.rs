@@ -2863,8 +2863,10 @@ impl Core {
         // Codex's own program goes through the launcher by its word too, as
         // that shell has it: it is not to run its commands with the
         // variables and the ports of another project. So does one that the
-        // person's list gives MCP servers.
-        let word = start.first().filter(|word| *word == crate::agents::Agent::Codex.name() || crate::mcp_list::given::gives(word));
+        // person's list gives MCP servers, and any where its project may have
+        // several repositories: which it has, the launcher looks for.
+        let several = |word: &str| crate::agents::launched(word) && self.projects.perhaps_several(cwd);
+        let word = start.first().filter(|word| *word == crate::agents::Agent::Codex.name() || crate::mcp_list::given::gives(word) || several(word));
         if let Some(path) = word.and_then(|word| find_program(word, &env)).as_deref().and_then(Path::to_str) {
             start.splice(..1, [exe, "exec-agent", "--here", path].map(str::to_owned));
         }

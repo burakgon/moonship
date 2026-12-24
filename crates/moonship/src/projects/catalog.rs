@@ -999,6 +999,11 @@ impl Catalog {
         self.repositories.kept().project_of(&w.id, &w.folder)
     }
 
+    /// Whether an agent that starts in `folder` may have several repositories.
+    pub fn perhaps_several(&self, folder: &str) -> bool {
+        self.repositories.kept().perhaps_several(folder)
+    }
+
     /// The project of workspace `id`, for what starts in `folder`: that is
     /// where its agents start, in its place, or in one of its repositories,
     /// also one that stands elsewhere.

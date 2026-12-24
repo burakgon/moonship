@@ -208,6 +208,14 @@ impl Kept {
         self.projects.iter().filter(has).filter(|project| describe(&project.root).is_none()).max_by_key(|project| project.root.len())
     }
 
+    /// Whether there may be several repositories for what starts in `folder`,
+    /// by what is kept alone: the Core asks this as it opens a Terminal, and
+    /// reads no file and looks at no folder for it.
+    pub fn perhaps_several(&self, folder: &str) -> bool {
+        let has = |project: &Project| project.listed.iter().filter(|listed| !listed.has(TAKEN_OUT)).any(|listed| holds(&project.root, folder) || holds(&listed.folder, folder));
+        self.work_at(folder).is_some() || self.projects.iter().any(has)
+    }
+
     /// The project of the work a folder is in: none where Moonship laid out
     /// no work there.
     pub fn work_root(&self, folder: &str) -> Option<String> {
@@ -769,6 +777,21 @@ pub(super) mod tests {
         // The worker is told the same bytes, from the projects on.
         assert_eq!(full.section(), full.encode()[5..]);
         assert_eq!(Kept::read(&full.section()), Some(full));
+    }
+
+    /// None of these folders is there.
+    #[test]
+    fn where_there_may_be_several_is_told_by_what_is_kept_alone() {
+        let kept = full();
+        for folder in ["/dev/web", "/dev/web/src", "/dev/server", "/dev/acme", "/dev/acme/web/src", "/w/web/fix", "/w/web/fix/server/src", "/w/acme/fix"] {
+            assert!(kept.perhaps_several(folder), "{folder}");
+        }
+        for folder in ["/dev", "/dev/website", "/w/web", "/w/web/other", "/"] {
+            assert!(!kept.perhaps_several(folder), "{folder}");
+        }
+        let mut out = kept;
+        out.projects[0].listed.iter_mut().for_each(|listed| listed.flags |= TAKEN_OUT);
+        assert!(!out.perhaps_several("/dev/web") && !out.perhaps_several("/dev/server") && !Kept::default().perhaps_several("/dev/web"));
     }
 
     #[test]
