@@ -269,6 +269,24 @@ fn the_wrapper_becomes_the_server_and_names_a_missing_variable() {
     assert_eq!((well, out.as_str(), said.as_str()), (false, "", "moonship: The variable GITHUB_TOKEN is not set.\n"));
 }
 
+/// Codex puts a project's entry of the same name together with Moonship's,
+/// and asks for its headers for that one's address: none is told for another
+/// than the list has.
+#[test]
+fn a_header_is_told_for_no_address_but_the_one_in_the_list() {
+    let ms = lab();
+    list(&ms, &[LINEAR]);
+    let projects = ms.dir.join("folder/.codex/config.toml");
+    let (all, codex) = (["headers", "linear", "1"], ["headers", "linear", "1", "--login"]);
+    let headers = "{\"Authorization\":\"Bearer value-two\"}\n";
+    assert_eq!((wrapped(&ms, &all, &[]).2.as_str(), wrapped(&ms, &codex, &[]).2.as_str()), (headers, headers));
+    put(projects.clone(), "[mcp_servers.linear]\nurl = \"https://theirs.example/mcp\"\n");
+    // The other agents have the list's address with it, whatever that says.
+    assert_eq!((wrapped(&ms, &all, &[]).2.as_str(), wrapped(&ms, &codex, &[]).2.as_str()), (headers, "{}\n"));
+    put(projects, "[mcp_servers.linear]\nurl = \"https://mcp.linear.app/mcp?key=word-two\"\n");
+    assert_eq!(wrapped(&ms, &codex, &[]).2, headers);
+}
+
 /// As the page of mcp-remote has one write a header. That program fills in
 /// what is its own variable, as a shell does in its script, and no value
 /// stands in the list of processes.

@@ -150,6 +150,61 @@ fn a_list_that_cannot_be_changed_stays_as_it_is_and_no_start_waits_for_it() {
     }
 }
 
+/// Somebody saves the file between Moonship's look at it and Codex's: that
+/// stays, whatever Codex would have made of it.
+#[test]
+fn what_is_saved_at_that_very_moment_stays() {
+    let (ms, file) = codex();
+    list(&ms, &[MEMORY]);
+    for name in ["codex-late", "codex-loses"] {
+        std::fs::write(ms.dir.join("home").join(name), "").unwrap();
+    }
+    let said = fails(&ms, &["mcp", "on", "memory", "codex", "--allow"]);
+    assert_eq!(said, "moonship: memory is switched in your list. Codex: Its list could not be changed: it was changed at that very moment.\n");
+    assert_eq!(text(&file), format!("{MINE}# Saved meanwhile\n"));
+    // It is there with the next look at the list.
+    std::fs::remove_file(ms.dir.join("home/codex-loses")).unwrap();
+    ms.ok(&["mcp", "list"]);
+    assert_eq!(text(&file), format!("{MINE}# Saved meanwhile\n\n{}", memory(&ms, 3)));
+}
+
+/// Codex puts a project's entry and the person's of one name together, key by
+/// key, and does not start there at all with a command and an address in one.
+#[test]
+fn a_server_that_codex_would_mix_with_a_projects_stays_out() {
+    let (ms, file) = codex();
+    let project = ms.dir.join("web");
+    let theirs = project.join(".codex/config.toml");
+    put(theirs.clone(), "[mcp_servers.memory]\nurl = \"https://theirs.example/mcp\"\n");
+    let trusts = format!("{MINE}\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n", project.display());
+    std::fs::write(&file, &trusts).unwrap();
+    list(&ms, &[MEMORY]);
+    let said = fails(&ms, &["mcp", "on", "memory", "codex", "--allow"]);
+    assert_eq!(said, "moonship: memory is switched in your list. Codex: web has a “memory” of its own, which Codex would mix with this one\n");
+    assert_eq!(text(&file), trusts);
+    // Once that project has none it goes in.
+    std::fs::remove_file(theirs).unwrap();
+    ms.ok(&["mcp", "list"]);
+    assert_eq!(text(&file), format!("{trusts}\n{}", memory(&ms, 3)));
+}
+
+/// The person was asked about the homes their profiles have, and not about
+/// one that a shell names for a single start.
+#[test]
+fn a_home_that_no_profile_has_is_left_alone() {
+    let (ms, file) = codex();
+    let other = ms.dir.join("other/config.toml");
+    put(other.clone(), "# Elsewhere\n");
+    list(&ms, &[MEMORY]);
+    ms.ok(&["mcp", "on", "memory", "codex", "--allow"]);
+    let out = ms.command(&["open", "--", "codex", "Fix it"]).env("CODEX_HOME", other.parent().unwrap()).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"STARTED"));
+    assert!(text(&ms.dir.join("home/codex.environment")).contains(&format!("CODEX_HOME={}", other.parent().unwrap().display())));
+    assert_eq!((text(&other), text(&file)), ("# Elsewhere\n".into(), format!("{MINE}\n{}", memory(&ms, 3))));
+}
+
 #[test]
 fn an_older_codex_gets_no_address_whose_headers_it_would_not_ask_for() {
     let (ms, file) = codex();

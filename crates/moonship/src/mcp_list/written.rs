@@ -811,6 +811,28 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// What somebody saves between the look at it and the change is theirs.
+    #[test]
+    fn a_file_saved_at_that_very_moment_is_not_written_over() {
+        let (folder, path) = lab(&[command("memory")]);
+        let place = antigravity(&folder);
+        std::fs::create_dir_all(&place.home).unwrap();
+        std::fs::write(place.file(), "{}\n").unwrap();
+        let list = read_at(&path).unwrap();
+        let (standing, around) = (place.read(), place.around(&list, &path, None));
+        let plan = place.plan(&mut list.clone(), &standing, &around);
+        assert_eq!(plan.names(), ["memory"]);
+        for saved in [Some("{\"theme\": \"dark\"}\n"), None] {
+            match saved {
+                Some(text) => std::fs::write(place.file(), text).unwrap(),
+                None => std::fs::remove_file(place.file()).unwrap(),
+            }
+            assert!(place.write(standing.as_ref().unwrap().as_ref(), &plan, &around).is_err());
+            assert_eq!(std::fs::read_to_string(place.file()).ok().as_deref(), saved);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     fn settle_left(path: &Path, place: &Place) {
         settle(path, &[Place { left: true, ..place.clone() }], None, false);
     }

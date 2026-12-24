@@ -3,7 +3,8 @@
 # does, by its tables and with every comment kept, and `--version` tells its version. Started with other words it writes
 # them down, with its environment, and shows that it runs; asked for its last message in a file, it leaves one there.
 # Files in HOME make it another Codex: codex-version is the one
-# it says it is, codex-loses has it lose a comment as it writes, codex-ends has it end before it does.
+# it says it is, codex-loses has it lose a comment as it writes, codex-ends has it end before it does, and codex-late has
+# somebody save the file, once, as it is about to read it.
 # codex.asked is what its server was asked, a line each, by its process.
 use strict;
 use warnings;
@@ -59,6 +60,7 @@ while (my $line = <STDIN>) {
     next if !defined $said->{id};
     exit 1 if $method eq 'config/batchWrite' && -e "$ENV{HOME}/codex-ends";
     if ($method eq 'config/read') {
+        if (unlink "$ENV{HOME}/codex-late") { open my $late, '>>', $file or die; print $late "# Saved meanwhile\n"; close $late }
         # As where a profile has a file of its own beside the usual one.
         (my $profile = $file) =~ s/config\.toml$/work.config.toml/;
         $result = { config => {}, origins => {}, layers => [{ name => { type => 'user', file => $profile, profile => 'work' }, version => 'sha256:1', config => {} }, { name => { type => 'user', file => $file }, version => version(), config => {} }, { name => { type => 'system', file => '/etc/codex/config.toml' }, version => 'sha256:0', config => {} }] };
