@@ -1021,6 +1021,14 @@ pub fn detached(command: &mut std::process::Command) -> io::Result<std::process:
     command.spawn()
 }
 
+/// What this process prints goes nowhere from here on: whoever reads it hears
+/// that it ended.
+pub fn print_nowhere() -> io::Result<()> {
+    let nowhere = File::options().write(true).open("/dev/null")?;
+    // SAFETY: both files are open, and dup2 closes the second by itself.
+    check(unsafe { dup2(nowhere.as_raw_fd(), 1) }).map(drop)
+}
+
 /// Has this process, and all it starts from now on, come after what else the
 /// computer does.
 pub fn behind() {

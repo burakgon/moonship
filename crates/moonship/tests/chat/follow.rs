@@ -203,6 +203,34 @@ fn a_program_in_a_terminal_has_no_persons_rights_in_a_conversation_that_is_follo
     assert!(now.contains(r#""text":"mine""#) && !now.contains("planted"), "{now}");
 }
 
+/// Whoever comes first starts the program that follows, and may stay: one in a
+/// Terminal is a program to the Core, with all it starts, and may not hold back
+/// what is typed while a message goes in.
+#[test]
+fn messages_go_in_while_a_program_in_a_terminal_that_came_first_stays() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (dir, out) = (ms.dir.display(), ms.dir.join("inside.out"));
+    let place = format!("MOONSHIP_RUNTIME_DIR='{dir}/run' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_RESTORE='{dir}/state/restore' HOME='{dir}/home' TMPDIR='{dir}'");
+    let (hello, send) = (r#"{"hello":1,"app":"x","last":0}"#, r#"{"key":"first","do":"send","text":"from inside"}"#);
+    let line = format!("{{ printf '%s\\n' '{hello}' '{send}'; sleep 60; }} | {place} '{dir}/moonship' chat connect {id} > '{}'", out.display());
+    ms.open(&["/bin/sh", "-c", &line]);
+    let said = |wanted: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !std::fs::read_to_string(&out).unwrap_or_default().contains(wanted) {
+            assert!(Instant::now() < deadline, "{wanted:?} is not in {}", std::fs::read_to_string(&out).unwrap_or_default());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    said("Terminal answer to: from inside");
+    // The person's own, beside it.
+    let (mut person, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":0}"#);
+    assert!(person.ask(r#"{"do":"send","text":"from the window"}"#).contains(r#""ok":true"#));
+    // The one inside hears it: it stayed.
+    said("Terminal answer to: from the window");
+}
+
 #[test]
 fn two_followers_serve_as_one_survive_a_handoff_leave_nothing_when_killed_and_give_way_to_a_chat() {
     let ms = agents();

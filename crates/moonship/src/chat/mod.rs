@@ -433,6 +433,8 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["brief", id] => print_brief(id).map(|()| 0),
         ["connect", id] => relay(id).map(|()| 0),
         ["follow", terminal] => follow(terminal).map(|()| 0),
+        // Starts that program under nobody (`reach`).
+        ["apart", terminal] => apart(terminal).map(|()| 0),
         // For an agent that goes to sleep, whose conversation is kept.
         ["whole", terminal, path] => whole(terminal, path).map(|()| 0),
         // Beside the Core, which tells it of the agents at work.
@@ -857,6 +859,8 @@ fn follow(terminal: &str) -> Result<(), String> {
         Err(_) if UnixStream::connect(&path).is_ok() => return Ok(()),
         Err(why) => return Err(why),
     };
+    // What started it waits for this (`apart`).
+    let _ = crate::sys::print_nowhere();
     let (pid, session) = (told.pid, told.session.clone());
     let mut chat = journal::there(terminal, pid);
     let (driver, folder): (Box<dyn drive::Driver>, String) = if agent == crate::consult::HELPER {
@@ -887,6 +891,23 @@ fn follow(terminal: &str) -> Result<(), String> {
     let mut show = show::Show::new(&agent, false);
     show.pause(true);
     host::Host::new(talk, driver, show, listener, path, None)?.run()
+}
+
+/// `moonship chat apart TERMINAL`, for [`reach`]: starts the program that
+/// follows the conversation there, and ends as soon as that one listens or
+/// has ended. So it is nobody's from its first moment: whoever came first may
+/// stay, as `moonship chat connect` does, and below one inside a Terminal the
+/// Core takes it for a program there, which may not hold back what is typed
+/// while a message goes in. The message would wait for as long as that one
+/// stays, and so would the person's own.
+fn apart(terminal: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(crate::beside::own().map_err(|e| e.to_string())?);
+    command.args(["chat", "follow", terminal]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = crate::sys::detached(&mut command).map_err(|e| e.to_string())?;
+    // Nothing is said there: it is let go of (`follow`).
+    let _ = child.stdout.take().map(|mut listens| listens.read(&mut [0]));
+    Ok(())
 }
 
 /// What follows the conversation of an agent that is awake, one of the four
@@ -1146,14 +1167,15 @@ pub fn reach(terminal: u32) -> Result<UnixStream, String> {
     let none = || format!("Terminal {terminal} holds no chat.");
     let exe = crate::beside::own().map_err(|_| none())?;
     let mut command = Command::new(exe);
-    command.args(["chat", "follow", &terminal.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
+    command.args(["chat", "apart", &terminal.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
     let mut child = crate::sys::detached(&mut command).map_err(|_| none())?;
     let until = Instant::now() + Duration::from_secs(3);
     let reached = loop {
         if let Ok(stream) = UnixStream::connect(&path) {
             break Ok(stream);
         }
-        // It ended: there is no conversation to follow, or another serves it.
+        // It ended: what it started listens, there is no conversation to
+        // follow, or another serves it.
         if matches!(child.try_wait(), Ok(Some(_))) {
             break UnixStream::connect(&path).map_err(|_| none());
         }
