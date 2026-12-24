@@ -97,13 +97,22 @@ impl Wire {
     /// Asks the Core itself for one of the words of the Projects page: what
     /// it says, or why not.
     fn projects(&mut self, words: &[&str]) -> Result<String, String> {
+        self.0.write_all(&Wire::of_projects(words)).unwrap();
+        self.said()
+    }
+
+    fn of_projects(words: &[&str]) -> Vec<u8> {
         let many = words.len() as u32;
         let words: Vec<u8> = words.iter().flat_map(|word| [&(word.len() as u32).to_le_bytes(), word.as_bytes()].concat()).collect();
         let mut frame = (5 + words.len() as u32).to_le_bytes().to_vec();
         frame.push(56);
         frame.extend(many.to_le_bytes());
         frame.extend(words);
-        self.0.write_all(&frame).unwrap();
+        frame
+    }
+
+    /// What it says to that, or why not.
+    fn said(&mut self) -> Result<String, String> {
         let (tag, said) = read_frame(&mut self.0);
         let said = String::from_utf8_lossy(&said[4..]).into_owned();
         if tag == 18 { Ok(said) } else { Err(said) }
@@ -112,7 +121,17 @@ impl Wire {
     /// What a chat that follows the agent in Terminal `id` is told of it, or
     /// why there is nothing to follow.
     fn talk(&mut self, id: &str) -> Result<Talk, String> {
-        let (tag, body) = self.ask(61, id, &[]);
+        self.0.write_all(&Wire::of_talk(id)).unwrap();
+        self.stands()
+    }
+
+    fn of_talk(id: &str) -> Vec<u8> {
+        [&[5, 0, 0, 0, 61], id.parse::<u32>().unwrap().to_le_bytes().as_slice()].concat()
+    }
+
+    /// What is told to that.
+    fn stands(&mut self) -> Result<Talk, String> {
+        let (tag, body) = read_frame(&mut self.0);
         let mut told = Words(&body);
         if tag != 26 {
             return Err(told.words());
@@ -131,9 +150,7 @@ impl Wire {
     /// All that the list told of Terminal `id` since this was asked last, in
     /// turn.
     fn told_of(&mut self, id: &str) -> Vec<Facts> {
-        let mut asks = vec![5, 0, 0, 0, 61];
-        asks.extend(id.parse::<u32>().unwrap().to_le_bytes());
-        self.0.write_all(&asks).unwrap();
+        self.0.write_all(&Wire::of_talk(id)).unwrap();
         let mut all = Vec::new();
         loop {
             let (tag, body) = read_frame(&mut self.0);
@@ -1206,9 +1223,11 @@ fn one_that_is_called_is_on_its_way_before_that_is_answered() {
     let mut claude = Claude::begins(&ms, &[]);
     claude.falls_asleep();
     let mut chat = Wire::new(&ms);
+    // Both at once: one that fails does so within milliseconds.
     let mut called = || {
-        chat.projects(&["wake-now", &claude.id]).unwrap();
-        let told = chat.talk(&claude.id).unwrap();
+        chat.0.write_all(&[Wire::of_projects(&["wake-now", &claude.id]), Wire::of_talk(&claude.id)].concat()).unwrap();
+        chat.said().unwrap();
+        let told = chat.stands().unwrap();
         (told.status, told.why)
     };
     let (record, away) = (claude.record(), ms.dir.join("away"));
