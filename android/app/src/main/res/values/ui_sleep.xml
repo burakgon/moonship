@@ -24,6 +24,7 @@
     <string name="sleep_loop">Its loop ends. Type /loop again once it is awake.</string>
     <string name="sleep_words">It comes back without “%1$s”, which it was started with.</string>
     <string name="sleep_unseen">Moonship cannot see whether something is typed there and not sent.</string>
+    <string name="sleep_mode">Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.</string>
     <string name="sleep_slept">“%1$s” is asleep.</string>
     <plurals name="sleep_slept_agents">
         <item quantity="one">%1$d agent is asleep.</item>

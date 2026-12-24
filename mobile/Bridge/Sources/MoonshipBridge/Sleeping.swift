@@ -39,6 +39,8 @@ public struct Lost: Sendable, Equatable {
         case words
         /// Nobody can tell whether words stand at its prompt.
         case unseen
+        /// Nobody can tell its model, its effort or its mode, which it forgets.
+        case mode
     }
 
     public let kind: Kind

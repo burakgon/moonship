@@ -205,6 +205,8 @@ Recent commit subjects of the repository, newest first:
 Commits of the branch, newest first:
 The repository's template:
 Not enough messages
+Deleted allow rule
+Removed directory
 
 # A command line or a program is answered so: how a command is written, and what a program inside a Terminal may not do.
 %s in Terminal %s is asleep: moonship wake %s.
@@ -375,6 +377,8 @@ Its loop ends.
 Type /loop again once it is awake.
 It comes back without “%s”, which it was started with.
 Moonship cannot see whether something is typed there and not sent.
+Moonship cannot see how it is set now.
+It comes back as it was started, and asks before it acts.
 %s chat %s at %s: the times of %s stayed in the past for %s idle turns
 Only One That Ran Out
 Every Weekly Limit

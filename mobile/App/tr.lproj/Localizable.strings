@@ -2172,6 +2172,7 @@
 "Its loop ends. Type /loop again once it is awake." = "Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.";
 "It comes back without “%@”, which it was started with." = "Başlatılırken verilen “%@” olmadan geri gelir.";
 "Moonship cannot see whether something is typed there and not sent." = "Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.";
+"Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts." = "Moonship şu anki ayarlarını göremiyor. Başlatıldığı gibi geri gelir ve bir şey yapmadan önce sorar.";
 "“%@” is asleep." = "“%@” uykuda.";
 "%lld agents are asleep." = "%lld ajan uykuda.";
 "About %@ is free again." = "Yaklaşık %@ boşaldı.";

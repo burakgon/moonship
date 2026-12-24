@@ -12,8 +12,9 @@ use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);
-# The mode it is in, as Claude Code tells it: its start flag's, then each it is set to.
+# The mode it is in, as Claude Code tells it: its settings', its start flag's, then each it is set to.
 our $mode = 'default';
+if (open my $own, '<', ($ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude") . '/settings.json') { local $/; $mode = $1 if (<$own> // '') =~ /"defaultMode"\s*:\s*"(\w+)"/ }
 for my $i (0 .. $#ARGV) {
     $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
     ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';

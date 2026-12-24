@@ -69,6 +69,8 @@ class SleepingTest {
             line(Lost.Kind.Words, "--beta", "x"))
         assertEquals("Moonship cannot see whether something is typed there and not sent." to
             "Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.", line(Lost.Kind.Unseen))
+        assertEquals("Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts." to
+            "Moonship şu anki ayarlarını göremiyor. Başlatıldığı gibi geri gelir ve bir şey yapmadan önce sorar.", line(Lost.Kind.Mode))
     }
 
     private val mb = 1024L * 1024

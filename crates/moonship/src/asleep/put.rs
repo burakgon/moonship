@@ -11,7 +11,7 @@ use crate::core::SHELLS;
 use crate::profiles::{self, Through};
 use crate::sys::{self, Pid, Process, Stream};
 use crate::wire::{Reply, Request};
-use crate::{cli, codex, projects};
+use crate::{antigravity, cli, codex, projects};
 use std::collections::{BTreeMap, HashSet};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -169,17 +169,23 @@ impl Looked {
         let all = Processes::now();
         let its = all.of_terminal(self.top, self.pid);
         let There { typed, busy, mut works } = crate::screen_of(&self.terminal.to_string()).map(|screen| chat::field_there(&screen, self.agent)).unwrap_or_default();
-        let tells = self.told.flag("tells");
+        let (tells, seen) = (self.told.flag("tells"), works.rights);
         if busy && !tells {
             return Err(WORKING.into());
         }
         let record = (self.agent == Agent::Claude).then(|| chat::record_there(self.pid, self.text("session"))).flatten();
-        let (effort, goes_on) = record.map_or((None, false), |record| chat::at_rest(&record, self.started));
-        if works.is_empty() {
-            works = effort.map(|effort| vec!["--effort".into(), effort]).unwrap_or_default();
+        let (effort, goes_on) = record.as_ref().map_or((None, false), |record| chat::at_rest(record, self.started));
+        if !works.words.iter().any(|word| word == "--effort") {
+            works.words.extend(effort.into_iter().flat_map(|effort| ["--effort".into(), effort]));
         }
+        let taken_back = || match self.agent {
+            // What its page of them did is written down once that is closed.
+            Agent::Claude => !seen || record.as_ref().is_none_or(|record| chat::took_back(record, self.started)),
+            Agent::Antigravity => antigravity::took_back(self.pid, self.started),
+            _ => false,
+        };
         let folder = sys::folder(self.pid).unwrap_or_else(|| self.text("folder").to_owned());
-        let words = given(self.agent, &sys::arguments(self.pid), &self.profile_gives(), &folder, works);
+        let words = given(self.agent, &sys::arguments(self.pid), &self.profile_gives(), &folder, works, taken_back);
         let served = self.served(&all);
 
         let mut lost = Vec::new();
@@ -191,6 +197,7 @@ impl Looked {
         lost.extend(self.runs(&all, &its, served.as_ref()));
         lost.extend(goes_on.then_some(Lost::Loop));
         lost.extend((!words.lost.is_empty()).then_some(Lost::Words(words.lost)));
+        lost.extend((!seen && matches!(self.agent, Agent::Claude | Agent::Antigravity)).then_some(Lost::Mode));
         lost.retain(|lost| !knowing.contains(&lost.kind()));
         if !lost.is_empty() {
             return Ok(Came::Asks(lost));

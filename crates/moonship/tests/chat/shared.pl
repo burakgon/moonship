@@ -609,6 +609,7 @@ sub line {
     my ($line) = @_;
     if ($joins) {
         exit 0 if $line eq '/quit';
+        if ($line =~ m{^/permissions (.+)}) { may($1); return shown('from now on') }
         # Taken back at the server it joined: told there in a moment.
         if ($line eq '/rewind' && open my $file, '>', "$home/stand-in-rewind") { print $file $ARGV[-1]; close $file; return shown('rewinding') }
         # Called something else there: the server tells its other clients in a moment.
@@ -779,6 +780,10 @@ else {
 }
 $next = uuid();
 shown('Stand-in Codex in a terminal');
+# Codex keeps with a conversation what it may do, and a word it is opened with stands over that. `/permissions ask`, or
+# `do all`, sets it here.
+sub may { my ($how) = @_; if ($how) { open my $to, '>', "$home/stand-in-may" or die; print $to $how } open my $from, '<', "$home/stand-in-may" or return logged('may ask'); logged('may', <$from>) }
+may(grep({ $_ eq '--yolo' } @ARGV) ? 'do all' : undef) if $joins;
 if ($joins && grep { $_ eq 'resume' } @ARGV) { tells({ id => $ARGV[-1] }); shown("resumed $ARGV[-1]") }
 # Codex's own program begins a conversation of its own as it starts, at the server it joined.
 if ($joins && !grep({ $_ eq 'resume' } @ARGV) && open my $file, '>', "$home/stand-in-begin.new") { print $file getcwd(); close $file; rename "$home/stand-in-begin.new", "$home/stand-in-begin" }

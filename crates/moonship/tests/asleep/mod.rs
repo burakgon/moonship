@@ -4,6 +4,9 @@
 //! window and a phone ask, with stand-ins that speak as each agent's own
 //! program does.
 use super::*;
+
+mod rights;
+
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::AtomicBool;
 
@@ -650,7 +653,10 @@ fn one_that_tells_no_status_is_not_ended_while_it_works() {
     let before = log(&ms).len();
     let plain = Claude::found(&ms, ms.open(&["claude"]), before);
     plain.says("the first words");
-    let asks = format!("Terminal {} stays awake, because something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n", plain.id);
+    let asks = format!(
+        "Terminal {} stays awake, because something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n  Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.\n",
+        plain.id
+    );
     assert_eq!(ms.ok(&["sleep", "--quiet"]), asks);
     assert_eq!(plain.sleep(&[]), (false, format!("{asks}With --anyway it is put to sleep all the same.\n")));
     // Nor is one whose screen moves, whatever stands there.
@@ -749,7 +755,7 @@ fn what_would_be_lost_is_asked_by_name_and_else_nothing() {
     // It comes back with the word that is known, and its first message, which
     // it had, is never sent again.
     claude.wakes(2);
-    assert_eq!(starts(&ms)[1], format!("--resume {} --chrome --effort medium", claude.session));
+    assert_eq!(starts(&ms)[1], format!("--resume {} --chrome --effort medium --permission-mode default", claude.session));
     assert_eq!(std::fs::read_to_string(ms.dir.join("home/said")).unwrap(), "the first words\n");
 }
 
@@ -853,7 +859,7 @@ fn return_wakes_it_in_the_same_conversation_profile_folder_and_words() {
     claude.wakes(2);
     assert_eq!(ran(&ms)[1], as_whom);
     // The model is the conversation's own. Its first message was sent once.
-    assert_eq!(starts(&ms)[1], format!("--resume {} --add-dir /a --settings x.json --effort medium", claude.session));
+    assert_eq!(starts(&ms)[1], format!("--resume {} --add-dir /a --settings x.json --effort medium --permission-mode default", claude.session));
     // Once more, with the words it has now.
     claude.rests();
     claude.falls_asleep();
@@ -871,7 +877,7 @@ fn a_home_set_by_hand_comes_back_and_a_shell_follows_only_where_it_was_typed_in_
     claude.falls_asleep();
     claude.wakes(2);
     assert_eq!(ran(&ms)[1], as_whom("none", "other"));
-    assert_eq!(starts(&ms)[1], format!("--resume {} --chrome --effort medium", claude.session));
+    assert_eq!(starts(&ms)[1], format!("--resume {} --chrome --effort medium --permission-mode default", claude.session));
     // It is typed to as before, and leaves the person in their shell.
     claude.says("after all");
     claude.types("/exit\r");
@@ -920,7 +926,7 @@ fn it_wakes_with_the_mcp_servers_of_now_and_the_tools_it_was_opened_with() {
     assert_eq!(servers, [false, true, false]);
     let tools = format!(r#"{{"mcpServers":{{"moonship_tab":{{"command":"{exe}","args":["mcp","--browser"]}}}}}}"#);
     assert!(words.starts_with(&format!("--resume {} --mcp-config={tools} --append-system-prompt ", claude.session)), "{words}");
-    assert!(words.ends_with(" --chrome --effort medium"), "{words}");
+    assert!(words.ends_with(" --chrome --effort medium --permission-mode default"), "{words}");
 }
 
 #[test]
@@ -1204,7 +1210,7 @@ fn it_sleeps_on_through_an_update_a_crash_and_a_restart() {
     claude.wakes(3);
     typed.wakes(4);
     assert!(files(&ms).is_empty(), "{:?}", files(&ms));
-    assert_eq!(starts(&ms)[2..], [format!("--resume {} --chrome --effort medium", claude.session), format!("--resume {} --settings x.json --effort medium", typed.session)]);
+    assert_eq!(starts(&ms)[2..], [format!("--resume {} --chrome --effort medium --permission-mode default", claude.session), format!("--resume {} --settings x.json --effort medium --permission-mode default", typed.session)]);
     claude.says("after all");
     typed.types("/exit\r");
     until("its end", || wanted(!still_running(&typed.pid), || typed.screen()));

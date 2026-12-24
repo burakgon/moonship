@@ -219,6 +219,9 @@ extension Lost {
             return String(localized: "It comes back without “\(words)”, which it was started with.")
         case .unseen:
             return String(localized: "Moonship cannot see whether something is typed there and not sent.")
+        case .mode:
+            return String(
+                localized: "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.")
         }
     }
 }

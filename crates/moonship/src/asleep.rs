@@ -147,11 +147,14 @@ pub enum Lost {
     Words(Vec<String>),
     /// Its screen is not known: nobody can tell whether words stand there.
     Unseen,
+    /// Its screen says nothing of its model, its effort or its mode, which it
+    /// forgets.
+    Mode,
 }
 
 impl Lost {
     /// Every kind, as the words after `knowing` name them.
-    pub const KINDS: [&str; 5] = ["typed", "runs", "loop", "words", "unseen"];
+    pub const KINDS: [&str; 6] = ["typed", "runs", "loop", "words", "unseen", "mode"];
 
     pub fn kind(&self) -> &'static str {
         match self {
@@ -160,6 +163,7 @@ impl Lost {
             Lost::Loop => "loop",
             Lost::Words(_) => "words",
             Lost::Unseen => "unseen",
+            Lost::Mode => "mode",
         }
     }
 
@@ -174,13 +178,14 @@ impl Lost {
             Lost::Loop => "Its loop ends. Type /loop again once it is awake.".into(),
             Lost::Words(words) => format!("It comes back without “{}”, which it was started with.", words.join(" ")),
             Lost::Unseen => "Moonship cannot see whether something is typed there and not sent.".into(),
+            Lost::Mode => "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.".into(),
         }
     }
 
     fn json(&self) -> J {
         let names = match self {
             Lost::Runs { names, .. } | Lost::Words(names) => names.iter().map(J::from).collect(),
-            Lost::Typed | Lost::Loop | Lost::Unseen => Vec::new(),
+            Lost::Typed | Lost::Loop | Lost::Unseen | Lost::Mode => Vec::new(),
         };
         let told = J::obj().with("kind", self.kind()).with("names", names);
         if let Lost::Runs { count, .. } = self { told.with("count", *count) } else { told }
@@ -196,6 +201,7 @@ impl Lost {
             "loop" => Lost::Loop,
             "words" => Lost::Words(names()),
             "unseen" => Lost::Unseen,
+            "mode" => Lost::Mode,
             _ => return None,
         })
     }
@@ -300,13 +306,14 @@ mod tests {
         assert_eq!(runs(&[], 1), "A command it started is still running, and ends.");
         assert_eq!(runs(&[], 2), "2 commands it started are still running, and end.");
         assert_eq!(Lost::Words(vec!["--beta".into(), "x".into()]).line(""), "It comes back without “--beta x”, which it was started with.");
+        assert_eq!(Lost::Mode.line(""), "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts.");
     }
 
     #[test]
     fn what_came_of_it_reads_as_it_was_told() {
         let told = Told {
             slept: vec![(7, 671_088_640)],
-            asks: vec![(9, vec![Lost::Typed, Lost::Runs { names: vec!["npm".into()], count: 1 }, Lost::Runs { names: Vec::new(), count: 2 }, Lost::Loop, Lost::Words(vec!["--beta".into()]), Lost::Unseen])],
+            asks: vec![(9, vec![Lost::Typed, Lost::Runs { names: vec!["npm".into()], count: 1 }, Lost::Runs { names: Vec::new(), count: 2 }, Lost::Loop, Lost::Words(vec!["--beta".into()]), Lost::Unseen, Lost::Mode])],
             stays: vec![(11, WORKING.into())],
         };
         assert_eq!(Told::read(&told.json()), Some(told.clone()));

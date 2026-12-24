@@ -21,6 +21,8 @@ my $data = "$ENV{HOME}/.gemini/antigravity-cli";
 my $pass = "pass-$$";
 my ($count, @later, @clients, %talks, $shown, $lock, $listener, %always) = (0);
 my ($typed, $odd, $here) = ('', 0, Cwd::getcwd());
+# Its mode, and whether it draws its field.
+my ($mode, $draws) = ('', 0);
 
 # Whether the files before the turn of conversation $id that began at $since are kept by now, as the Core's program
 # keeps them in a repository: what it says of the conversation tells of work since then. A real agent has an answer to
@@ -333,6 +335,7 @@ sub line {
     after(0.1, sub { history($line) }) if $first;
     # As the real one, which is idle as soon as something is typed.
     if ($line eq '/exit') { status('idle'); exit 0 }
+    if ($line eq '/draw') { $draws = 1; return field() }
     if ($line eq '/clear') { shows(uuid()); status('idle'); return printed('a new conversation') }
     if ($line =~ m{^/open (\d+)}) { my $t = (grep { !$_->{of} } sort { $a->{n} <=> $b->{n} } values %talks)[$1]; shows($t->{id}); return printed('opened') }
     if ($line =~ m{^/rewind (\d+)}) {
@@ -406,6 +409,22 @@ sub key {
     $typed .= $key;
 }
 
+# Its mode is `--mode`'s, or that of the last `--settings` it was given, or of its own; the one that asks has no name. Shift+Tab goes
+# on to the next, and `/draw` draws its field from then on, with the mode and the model at the right of its last row.
+{
+    my $told = sub { $mode = $1 if $_[0] =~ /"agentMode"\s*:\s*"([\w-]*)"/ };
+    if (open my $own, '<', "$data/settings.json") { local $/; $told->(<$own> // '') }
+    for my $at (0 .. $#ARGV) { $told->($ARGV[$at + 1] // '') if $ARGV[$at] eq '--settings' }
+    for my $at (0 .. $#ARGV) { $mode = $ARGV[$at + 1] // '' if $ARGV[$at] eq '--mode' }
+    logged('mode', $mode || 'asks');
+}
+sub field {
+    my ($cols) = -t STDIN && `stty size` =~ /^\d+ (\d+)/ ? $1 : 80;
+    my @says = ($mode || (), 'Gemini 4 Neon', 'high');
+    my ($hint, $rule) = ('? for shortcuts', "\xe2\x94\x80" x $cols);
+    my $room = $cols - length($hint) - length(join ' . ', @says);
+    print "\e[2J\e[H$rule\r\n> \r\n$rule\r\n$hint" . ($room > 1 ? ' ' x $room . join(" \xc2\xb7 ", @says) : '');
+}
 mkdir $_ for "$ENV{HOME}/.gemini", $data, "$data/presence", "$data/daemon";
 system 'stty', '-icanon', '-echo', 'min', '1' if -t STDIN;
 opens();
@@ -418,6 +437,7 @@ while (1) {
     for my $ready ($select->can_read($wait > 0 ? $wait : 0)) {
         if ($ready == \*STDIN) {
             sysread(STDIN, my $keys, 4096) or exit 0;
+            if ($keys =~ s/\e\[Z//) { $mode = { '' => 'accept-edits', 'accept-edits' => 'plan', plan => '', auto => 'accept-edits' }->{$mode}; field() if $draws }
             key($_) for split //, $keys;
         } elsif ($listener && $ready == $listener) {
             my $sock = $listener->accept or next;

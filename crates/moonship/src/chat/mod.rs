@@ -8,6 +8,7 @@ mod asked;
 pub mod diff;
 mod drive;
 /// The id of the step a new workspace's setup is in a chat.
+pub use drive::fields::Works;
 pub use drive::setup::STEP as SETUP_STEP;
 /// What a chat says of going back in a Terminal, and the button beside why
 /// it did not: the window reads both.
@@ -1033,8 +1034,7 @@ pub struct There {
     pub typed: Option<bool>,
     /// An answer runs.
     pub busy: bool,
-    /// The words that have it work as it does now.
-    pub works: Vec<String>,
+    pub works: Works,
 }
 
 /// Whether the field of `agent` is on its `screen`, and not something it asks
@@ -1065,6 +1065,12 @@ pub fn record_there(pid: i32, session: &str) -> Option<std::path::PathBuf> {
 /// loop of its own is to go on.
 pub fn at_rest(record: &std::path::Path, began: u64) -> (Option<String>, bool) {
     drive::claude::at_rest(record, began as f64 / 1000.0)
+}
+
+/// Whether a person took back since then a rule or a folder that a Claude Code
+/// was started with, as that record and those beside it tell.
+pub fn took_back(record: &std::path::Path, began: u64) -> bool {
+    drive::claude::took_back(record, began as f64 / 1000.0)
 }
 
 /// How long the conversation of an agent that goes to sleep may take to be

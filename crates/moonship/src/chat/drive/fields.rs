@@ -24,7 +24,7 @@ pub fn typed(screen: &Screen, agent: Agent) -> Option<bool> {
         Agent::Codex => codex::joined::field_typed(screen),
         Agent::Pi => pi::follow::field_typed(screen),
         Agent::Antigravity => antigravity(screen),
-        Agent::OpenCode => opencode(screen),
+        Agent::OpenCode => opencode(screen).map(|(typed, _)| typed),
         Agent::Acp(_) => None,
     }
 }
@@ -68,13 +68,35 @@ pub fn busy(screen: &Screen, agent: Agent) -> bool {
     }
 }
 
-/// The words that have `agent` work as it does now, which it forgets with its
-/// program: Claude Code its effort, Antigravity all of it.
-pub fn works(screen: &Screen, agent: Agent) -> Vec<String> {
+/// How an agent works now, as far as its screen tells.
+#[derive(Debug, Default, PartialEq)]
+pub struct Works {
+    /// The words that have it work so, of what it forgets with its program.
+    pub words: Vec<String>,
+    /// Whether what it may do unasked is told: by one of them, or none where
+    /// it asks.
+    pub rights: bool,
+}
+
+/// The same of `agent`, off its `screen`: Claude Code's effort and mode, all of
+/// Antigravity's, and whether OpenCode asks.
+pub fn works(screen: &Screen, agent: Agent) -> Works {
+    let word = |name: &str, value: Option<String>| value.map(|value| [name.to_owned(), value]).into_iter().flatten();
     match agent {
-        Agent::Claude => prompt::effort(screen).map(|effort| vec!["--effort".into(), effort]).unwrap_or_default(),
-        Agent::Antigravity => beside(screen),
-        _ => Vec::new(),
+        Agent::Claude => {
+            let mode = prompt::access(screen).map(str::to_owned);
+            Works { rights: mode.is_some(), words: word("--effort", prompt::effort(screen)).chain(word("--permission-mode", mode)).collect() }
+        }
+        Agent::Antigravity => {
+            let words = beside(screen);
+            Works { rights: !words.is_empty(), words }
+        }
+        // `Build auto · Neon Lab`: its agent, and that it asks nothing.
+        Agent::OpenCode => opencode(screen).map_or_else(Works::default, |(_, line)| {
+            let auto = line.split(" · ").next().is_some_and(|agent| agent.ends_with(" auto"));
+            Works { rights: true, words: auto.then(|| "--auto".to_owned()).into_iter().collect() }
+        }),
+        _ => Works::default(),
     }
 }
 
@@ -127,14 +149,15 @@ fn beside(screen: &Screen) -> Vec<String> {
 }
 
 /// OpenCode's has a bar at the left of every row, and ends in one across:
-/// an empty row, the words, an empty row, and which agent and model has them.
-/// Something of its own may stand at the right of it.
-fn opencode(screen: &Screen) -> Option<bool> {
+/// an empty row, the words, an empty row, and which agent and model has them,
+/// which is told beside whether there are any. Something of its own may stand
+/// at the right of it.
+fn opencode(screen: &Screen) -> Option<(bool, String)> {
     let frame = framed(screen)?;
     let text = |at: usize| -> String { screen.line(at).iter().skip(frame.left + 1).take(frame.wide).map(|cell| screen.text(cell)).collect::<String>().trim().to_owned() };
     // Its last two are not the person's.
     let words: Vec<usize> = (frame.top..frame.foot.saturating_sub(2)).filter(|&at| !text(at).is_empty()).collect();
-    Some(words.first().is_some_and(|&first| !text(first).starts_with(ASKS)))
+    Some((words.first().is_some_and(|&first| !text(first).starts_with(ASKS)), text(frame.foot - 1)))
 }
 
 /// Where it stands: from which row to that of the bar across, and how wide
@@ -250,14 +273,35 @@ mod tests {
 
     #[test]
     fn how_antigravity_works_now_is_read_beside_its_field() {
-        let words = |name: &str| works(&kept(name), Agent::Antigravity).join(" ");
+        let words = |name: &str| works(&kept(name), Agent::Antigravity).words.join(" ");
         assert_eq!(words("agy-empty-120"), "--model Gemini 4 Neon (XHigh)");
         assert_eq!(words("agy-accept-120"), "--model Gemini 4 Neon (XHigh) --mode accept-edits");
         assert_eq!(words("agy-typed-44"), "--model Gemini 4 Neon (XHigh) --mode accept-edits");
         assert_eq!(words("agy-task-typed-120"), "--model Gemini 4 Neon (XHigh)");
         assert_eq!(words("agy-asks-120"), "--model Gemini 4 Neon (XHigh)");
         // No room for it: nothing is said that is not known.
-        assert_eq!(words("agy-accept-44"), "");
+        assert_eq!(works(&kept("agy-accept-44"), Agent::Antigravity), Works::default());
+        assert!(works(&kept("agy-empty-120"), Agent::Antigravity).rights);
+    }
+
+    #[test]
+    fn what_claude_code_and_opencode_may_do_is_read_beside_their_fields() {
+        let of = |agent, rows: &[&str]| {
+            let mut screen = Screen::new(40, 12);
+            screen.feed(rows.join("\r\n").as_bytes());
+            works(&screen, agent)
+        };
+        let is = |words: &str| Works { words: words.split_whitespace().map(str::to_owned).collect(), rights: true };
+        let rule = "─".repeat(40);
+        let claude = |foot: &str| of(Agent::Claude, &["● Done", "                   ◐ low · /effort", &rule, "❯ ", &rule, foot]);
+        assert_eq!(claude("  ⏸ plan mode on (shift+tab to cycle)"), is("--effort low --permission-mode plan"));
+        assert_eq!(claude("  ⏵⏵ bypass permissions on · ← for ag…"), is("--effort low --permission-mode bypassPermissions"));
+        // A narrower one than it has words for.
+        assert_eq!(claude("  ⏵⏵ bypass      ·"), Works { rights: false, ..is("--effort low") });
+        let opencode = |line: &str| of(Agent::OpenCode, &["┃", "┃", "┃", &format!("┃  {line}"), "╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"]);
+        assert_eq!((opencode("Build auto · Neon Lab"), opencode("Build · Neon Lab")), (is("--auto"), is("")));
+        assert_eq!(of(Agent::OpenCode, &["Bye"]), Works::default());
+        assert_eq!(works(&kept("opencode-rests-44"), Agent::OpenCode), is(""));
     }
 
     #[test]

@@ -123,6 +123,12 @@ import Testing
         #expect(
             line(.unseen, [], 0)
                 == String(localized: "Moonship cannot see whether something is typed there and not sent."))
+        #expect(
+            line(.mode, [], 0)
+                == String(
+                    localized:
+                        "Moonship cannot see how it is set now. It comes back as it was started, and asks before it acts."
+                ))
     }
 
     private func told(_ slept: String = "", _ asks: String = "", _ stays: String = "") throws -> SleepTold {

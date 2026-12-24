@@ -57,6 +57,20 @@ pub fn keeps(folder: &Path, id: &str) -> bool {
     std::fs::read_dir(folder.join("conversations")).is_ok_and(|files| files.flatten().any(|file| Path::new(&file.file_name()).file_stem().is_some_and(|name| name == id)))
 }
 
+/// Whether a person may have taken back what `--dangerously-skip-permissions`
+/// let the one in process `pid` do, which began in microsecond `began` since
+/// 1970: `Tool Permission` in its settings does that, and is written down.
+/// Also where that cannot be read.
+pub fn took_back(pid: sys::Pid, began: u64) -> bool {
+    let Some(home) = sys::variables(pid).remove("HOME").or_else(|| std::env::var_os("HOME")) else { return true };
+    let path = Path::new(&home).join(FOLDER).join("settings.json");
+    match std::fs::metadata(&path).and_then(|meta| meta.modified()) {
+        Ok(at) if at.duration_since(std::time::UNIX_EPOCH).is_ok_and(|at| at.as_micros() < u128::from(began)) => false,
+        Ok(_) => std::fs::read_to_string(&path).ok().and_then(|text| J::parse(&text)).is_none_or(|all| all.str("toolPermission").is_some_and(|how| how != "always-proceed")),
+        Err(why) => why.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 /// The conversation that resumes with `argv`, if it is one of Antigravity's.
 pub fn resumes(argv: &[String]) -> Option<String> {
     match <[String; 3]>::try_from(resume::trusted(argv)?) {

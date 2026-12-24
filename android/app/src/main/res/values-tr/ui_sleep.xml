@@ -24,6 +24,7 @@
     <string name="sleep_loop">Döngüsü sona erer. Uyanınca /loop komutunu yeniden yazın.</string>
     <string name="sleep_words">Başlatılırken verilen “%1$s” olmadan geri gelir.</string>
     <string name="sleep_unseen">Moonship, orada yazılıp gönderilmemiş bir şey olup olmadığını göremiyor.</string>
+    <string name="sleep_mode">Moonship şu anki ayarlarını göremiyor. Başlatıldığı gibi geri gelir ve bir şey yapmadan önce sorar.</string>
     <string name="sleep_slept">“%1$s” uykuda.</string>
     <plurals name="sleep_slept_agents">
         <item quantity="one">%1$d ajan uykuda.</item>

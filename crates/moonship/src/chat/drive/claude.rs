@@ -2572,6 +2572,27 @@ pub fn at_rest(record: &std::path::Path, began: f64) -> (Option<String>, bool) {
     (effort, goes_on.unwrap_or(false))
 }
 
+/// Whether a person took back a rule or a folder in the `/permissions` of the
+/// Claude Code that keeps `record`, since it `began`, in ms since 1970: it
+/// writes down what was done there. What it was started with holds in every
+/// conversation it had since, and each is kept in the same folder. Also where
+/// that cannot be read.
+pub fn took_back(record: &std::path::Path, began: f64) -> bool {
+    use std::io::BufRead;
+    let Some(all) = record.parent().and_then(|folder| std::fs::read_dir(folder).ok()) else { return true };
+    let since = |meta: &std::fs::Metadata| meta.modified().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).is_none_or(|at| at.as_secs_f64() * 1000.0 >= began);
+    let told = |line: &[u8]| {
+        let line = String::from_utf8_lossy(line);
+        let said = line.contains(r#""content":"<local-command-stdout>"#) && ["Deleted allow rule ", "Removed directory "].iter().any(|took| line.contains(took));
+        said && J::parse_agent(&line).is_none_or(|entry| entry.str("timestamp").and_then(iso_ms).is_none_or(|at| at >= began))
+    };
+    let records = all.flatten().map(|file| file.path()).filter(|path| path.extension().is_some_and(|ending| ending == "jsonl"));
+    records.filter(|path| path.metadata().is_ok_and(|meta| since(&meta))).any(|path| match std::fs::File::open(path) {
+        Ok(file) => std::io::BufReader::new(file).split(b'\n').any(|line| line.is_ok_and(|line| told(&line))),
+        Err(_) => true,
+    })
+}
+
 /// What was said in `session` after the turn of the message with uuid
 /// `after`, or all of it: each message of the person, its turn and what
 /// Claude said and did in it, as items. For a conversation that went on

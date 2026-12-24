@@ -223,7 +223,7 @@ fn tone(lost: &Lost) -> Tone {
     match lost {
         Lost::Typed => Tone::Lost,
         Lost::Runs { .. } | Lost::Loop => Tone::Busy,
-        Lost::Words(_) | Lost::Unseen => Tone::Plain,
+        Lost::Words(_) | Lost::Unseen | Lost::Mode => Tone::Plain,
     }
 }
 

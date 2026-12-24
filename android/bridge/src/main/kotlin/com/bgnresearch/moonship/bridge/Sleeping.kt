@@ -42,6 +42,8 @@ data class Lost(val kind: Kind, val names: List<String> = emptyList(), val count
         Words("words"),
         /** Nobody can tell whether words stand at its prompt. */
         Unseen("unseen"),
+        /** Nobody can tell its model, its effort or its mode, which it forgets. */
+        Mode("mode"),
     }
 
     companion object {

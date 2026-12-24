@@ -129,6 +129,7 @@ internal fun Lost.line(name: String): Say = when (kind) {
     Lost.Kind.Loop -> Say.of(R.string.sleep_loop)
     Lost.Kind.Words -> Say.of(R.string.sleep_words, visibleText(names.joinToString(" ")))
     Lost.Kind.Unseen -> Say.of(R.string.sleep_unseen)
+    Lost.Kind.Mode -> Say.of(R.string.sleep_mode)
 }
 
 /** An agent would lose [lost] if it were put to sleep: all that was found until now, each of which the person is told once. */
