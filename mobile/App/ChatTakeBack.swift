@@ -14,11 +14,20 @@ extension ChatFeed {
     /// A side question of another chat.
     var isSide: Bool { hello?.from?.way == "side" }
 
-    /// A message the conversation can go back to: it began a turn, nothing
-    /// runs, nothing is asked.
+    /// Another conversation with the agent began under this note, here or in
+    /// the Terminal: it does not have what stands above in mind.
+    private static func begins(_ item: ChatItem) -> Bool {
+        item.kind == "note"
+            && (item.text == "A new conversation began in the Terminal."
+                || item.text.hasPrefix("A new conversation begins here: "))
+    }
+
+    /// A message the conversation can go back to: it began a turn in the one
+    /// the agent is in, nothing runs, nothing is asked.
     func editable(_ item: ChatItem) -> Bool {
         guard item.kind == "user", item.turn == nil, ["sent", "unsure"].contains(item.state ?? ""), !busy,
-            (state?.asks ?? []).isEmpty, !copied(item)
+            (state?.asks ?? []).isEmpty, !copied(item),
+            !items.contains(where: { $0.at > item.at && Self.begins($0) })
         else { return false }
         // In the agent's own Terminal one that was typed there is as good.
         if goesBackThere { return going == nil }

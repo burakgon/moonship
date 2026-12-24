@@ -50,6 +50,30 @@ import Testing
         try await talk.until { !talk.shows("chat-edit-from-here") }
     }
 
+    /// What was said before another conversation began, here or in the
+    /// Terminal, is not in the one the agent has: it cannot go back to that.
+    @Test(arguments: [
+        "A new conversation begins here: Claude Code no longer has what was said above in mind.",
+        "A new conversation began in the Terminal.",
+    ]) func whatWasSaidBeforeAnotherConversationHasNone(_ note: String) async throws {
+        let talk = try await chat()
+        defer { talk.end() }
+        #expect(talk.shows("chat-edit-from-here"))
+        let anew: [[String: Any]] = said + [["id": "i7", "kind": "note", "tone": "plain", "text": note]]
+        talk.begin(with: anew)
+        try await talk.until { talk.feed.items.count == 7 && !talk.shows("chat-edit-from-here") }
+        #expect(!talk.feed.editable(try item(talk, "i4")) && talk.feed.lastEditable == nil)
+        // What is said in the new one has it again.
+        talk.begin(
+            with: anew + [
+                ["id": "i8", "kind": "user", "text": "three", "state": "sent", "by": "Terminal"],
+                ["id": "i9", "kind": "turn", "end": "done"],
+            ])
+        try await talk.until { talk.shows("chat-edit-from-here") }
+        let before = try item(talk, "i4")
+        #expect(talk.feed.lastEditable == "i8" && !talk.feed.editable(before))
+    }
+
     /// A chat with a program of its own goes back only to what went from a
     /// client, as before.
     @Test func inAChatOfItsOwnOneFromTheAgentsRecordHasNone() async throws {
