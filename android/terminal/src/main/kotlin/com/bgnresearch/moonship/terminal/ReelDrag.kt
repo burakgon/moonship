@@ -151,8 +151,11 @@ internal class ReelDrag<Ink>(
     fun hold(now: Double) {
         motion.hold(now)
         wheel.anew()
-        hauled = 0.0
-        given = 0.0
+        if (!wheel.waits) {
+            // While the first answer is on its way, what the finger went before is still to be given.
+            hauled = 0.0
+            given = 0.0
+        }
         landings = 0
         pulls = false
         guessed = false
@@ -308,42 +311,44 @@ internal class ReelDrag<Ink>(
 
     private fun drive(now: Double): Boolean {
         val there = text.place + wheel.ahead
-        var need: Double
+        var need = 0.0
         var exactly = false
-        if (isHeld && pulls) {
-            if (isMenu && !trusted) {
+        if (!trusted && (if (isHeld) pulls else !answered)) {
+            // A flick can be over before its first answer, or before a frame: it is given as whole as any drag.
+            val owed = (hauled - given) / notch
+            if (isMenu) {
                 // It gets a notch for each row of the finger's.
-                val notches = ((hauled - given) / notch).toInt().coerceIn(-ReelWheel.MOST, ReelWheel.MOST)
-                if (notches == 0) return true
-                wheel.turn(notches, now)
-                return send(notches)
-            } else if (!trusted) {
+                val notches = owed.toInt().coerceIn(-ReelWheel.MOST, ReelWheel.MOST)
+                if (notches != 0) {
+                    wheel.turn(notches, now)
+                    return send(notches)
+                }
+            } else if (!wheel.waits && (first && abs(owed) >= 0.22 || isHeld && abs(owed) >= 1)) {
                 // The first answer to a single notch tells how the program goes.
-                need = (hauled - given) / notch
-                if (abs(need) < (if (first) 0.22 else 1.0) || wheel.waits) return true
-                need = if (need < 0) -1.0 else 1.0
+                need = if (owed < 0) -1.0 else 1.0
                 wheel.anew()
-            } else {
-                val gone = motion.wanted - origin
-                if (abs(gone) < LEAST && !asks) return true
-                // Where the finger rests, the program stays ahead that way.
-                if (abs(pull) > 0.5) heading = pull else if (heading == 0.0) heading = gone
-                val sign = if (heading < 0) -1 else 1
-                val lead = min((text.band?.count ?: 12) * 0.8, abs(pull) * (wheel.latency + 0.08) + 2)
-                need = motion.wanted + sign * lead - there
-                // It is not called back for a finger that only rests.
-                if (need * sign <= 0) return true
             }
+            if (need == 0.0) {
+                // It does not scroll, as far as is known.
+                if (!isHeld && !wheel.waits) motion.land(origin)
+                return true
+            }
+        } else if (isHeld && pulls) {
+            val gone = motion.wanted - origin
+            if (abs(gone) < LEAST && !asks) return true
+            // Where the finger rests, the program stays ahead that way.
+            if (abs(pull) > 0.5) heading = pull else if (heading == 0.0) heading = gone
+            val sign = if (heading < 0) -1 else 1
+            val lead = min((text.band?.count ?: 12) * 0.8, abs(pull) * (wheel.latency + 0.08) + 2)
+            need = motion.wanted + sign * lead - there
+            // It is not called back for a finger that only rests.
+            if (need * sign <= 0) return true
         } else if (isHeld) {
             // A finger that only holds the text finds the program where it is shown, once it selects a word there.
             if (!answered) return true
             need = nearest(motion.place) - there
             exactly = true
             if (need == 0.0 || !wheel.settled(now)) return true
-        } else if (!answered && !trusted) {
-            // Whether it scrolls at all is not known, or it does not.
-            if (!wheel.waits) motion.land(origin)
-            return true
         } else {
             // Where the program stood before it went on by itself.
             val short = (motion.goal - (text.place - ownMoves)) * if (ownMoves < 0) 1 else -1

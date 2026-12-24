@@ -227,11 +227,11 @@ internal class ReelTrial(
     /**
      * Rows a second (less than 0 toward newer ones), for how long, whether it flings the text as it is lifted, and when it turns round.
      * [soon] is how long after the one before it comes down on the text that glides still; else that has come to rest. It [rests] for so
-     * long before it is lifted.
+     * long before it is lifted. One [atOnce] comes and goes between two frames.
      */
     data class Finger(
         val name: String, val speed: Double, val seconds: Double, val flings: Boolean = false, val turns: Double? = null,
-        val soon: Double = Double.POSITIVE_INFINITY, val rests: Double = 0.0,
+        val soon: Double = Double.POSITIVE_INFINITY, val rests: Double = 0.0, val atOnce: Boolean = false,
     )
 
     /** What was seen of a drag, or of several. */
@@ -456,11 +456,12 @@ internal class ReelTrial(
             val time = now - start
             val heading = if (finger.speed < 0) -1 else 1
             val sign = if (finger.turns != null && time > finger.turns) -1.0 else 1.0
-            if (time < finger.seconds) {
-                val way = finger.speed * sign / hertz * min(1.0, time / 0.06)
+            if (if (finger.atOnce) !released else time < finger.seconds) {
+                val way = if (finger.atOnce) finger.speed * finger.seconds else finger.speed * sign / hertz * min(1.0, time / 0.06)
                 travelled += way
                 drag.move(way)
-            } else if (!released && time >= finger.seconds + finger.rests) {
+            }
+            if (!released && (finger.atOnce || time >= finger.seconds + finger.rests)) {
                 released = true
                 resting = Double.POSITIVE_INFINITY
                 if (finger.rests > 0) lifted = place

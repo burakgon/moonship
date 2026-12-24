@@ -166,6 +166,35 @@ class ReelDragTest {
         }
     }
 
+    /** A flick is over before its first answer, or even before a frame: the mark goes as far as the finger went all the same. */
+    @Test fun aFlickOverAMenuIsGivenWhole() {
+        for (trip in TRIPS) for (seed in 1..TEXTS) for (way in listOf(1, -1)) {
+            fun menu(vararg fingers: Finger): Menu {
+                lateinit var menu: Menu
+                ReelTrial(trip, fingers.toList(), seed * 77L, claude = false) { menu = Menu(document(900, it), 33); menu }.run()
+                return menu
+            }
+            // 5.6 rows, and 6.5.
+            for (flick in listOf(Finger("a flick", 60.0 * way, 0.12, flings = true), Finger("between two frames", 65.0 * way, 0.1, flings = true, atOnce = true))) {
+                val one = menu(flick)
+                assertTrue("${flick.name}, $trip s: ${one.asked} notches", one.asked in 5..6)
+                assertEquals("${flick.name}, $trip s", one.asked * way, one.gone)
+                val two = menu(flick, flick.copy(soon = 0.05))
+                assertTrue("${flick.name} and another, $trip s: ${two.asked} notches", two.asked in 10..13)
+                assertEquals("${flick.name} and another, $trip s", two.asked * way, two.gone)
+            }
+        }
+    }
+
+    /** So does the text of a program of which it is not known yet that it scrolls. */
+    @Test fun aFlickBetweenTwoFramesMovesTheText() {
+        for (trip in TRIPS) for (seed in 1..TEXTS) {
+            val finger = Finger("between two frames", 60.0, 0.1, flings = true, atOnce = true)
+            val seen = ReelTrial(trip, listOf(finger), seed * 77L, claude = false) { Pager(document(900, it), 33, 1, says = true) }.run()
+            assertEquals("$trip s: it glides on from where the finger went", Glide.rows(finger.speed, ReelTrial.FRICTION), seen.coast, 1.0)
+        }
+    }
+
     /** Where many columns leave its rows tiny, not each of them is asked for. */
     @Test fun aMenuOfTinyRowsGetsNoMoreNotches() {
         for (finger in ReelTrial.FINGERS.filter { it.turns == null && !it.flings }) {
