@@ -129,9 +129,12 @@ enum WorkspaceState: Int, Comparable {
                 String(localized: "Asks whether you trust this folder")
             default: facts.message
             }
-        let message =
+        let line =
             said.split(whereSeparator: \.isNewline).lazy
             .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
+        let message = RepositoryWords.ofSetup(line) {
+            rows.first { $0.terminals.contains(id) }?.workspace?.repos.map(\.name) ?? []
+        }
         if !message.isEmpty {
             // A Terminal's line is its agent's own, which no table knows.
             let local = layout.chats[id] != nil ? words.local(message) : message

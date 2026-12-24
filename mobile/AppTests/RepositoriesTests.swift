@@ -171,13 +171,15 @@ import Testing
     /// What is asked for while web is on the button is done in web, however
     /// late the answers come and whatever is chosen meanwhile.
     @Test func aLateAnswerCommitsAndPushesNowhereElse() async throws {
-        let there = try await ToldRepositories("beside", row: 1) {
-            $0[1].files = [("db.rs", true)]
+        let there = try await ToldRepositories("beside", row: 1, more: ["docs"]) {
+            $0[0].files = [("a.rs", true)]
             $0[0].ahead = 1
+            $0[1].files = [("db.rs", true)]
+            $0[2].files = [("guide.md", true)]
         }
         defer { there.stop() }
         let several = try await there.open()
-        let web = there.book("web")
+        let (web, docs) = (there.book("web"), there.key("docs"))
         web.begin(.commit)
         await web.ended()
         web.message = CommitWords(text: "For web", proposed: "")
@@ -185,17 +187,23 @@ import Testing
         #expect(several.takes(web.key))
         web.commit()
         try await there.computer.until { there.computer.asked("commit").count > 1 }
-        several.press(there.key("server"))
-        try await there.computer.until { several.takes(there.key("server")) }
+        several.press(docs)
+        try await there.computer.until { several.takes(docs) }
         there.release()
         await web.ended()
         #expect(there.did == ["commit web: For web"])
-        // It was done where nobody looks any more: the choice stays.
-        #expect(several.chosen == there.key("server") && there.repositories[1].files.count == 1)
+        // It was done where nobody looks any more: the choice stays, and does
+        // not go on to the next one after web either. It is told of there.
+        #expect(several.chosen == docs && there.repositories.map(\.files.count) == [0, 1, 1])
+        #expect(either("Committed in web.", "web commit edildi.").contains(several.said ?? ""))
+        // Back in web nothing moves by itself.
+        several.press(web.key)
+        #expect(several.chosen == web.key && several.said == nil)
+        several.press(docs)
         there.holds = ["push web"]
         web.push()
         try await there.computer.until { !there.computer.asked("push").isEmpty }
-        #expect(several.chosen == there.key("server"))
+        #expect(several.chosen == docs)
         there.release()
         await web.ended()
         #expect(there.did == ["commit web: For web", "push web"] && there.repositories[1].ahead == 1)
@@ -266,6 +274,31 @@ import Testing
         #expect(either("Committed in web and server.", "web ve server commit edildi.").contains(several.said ?? ""))
     }
 
+    /// What comes after the one that refused is left as it is, by a commit
+    /// and by a push.
+    @Test func theFirstThatRefusesKeepsTheOthersFromIt() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["docs"]) {
+            $0[0].ahead = 1
+            for i in 1...2 { ($0[i].files, $0[i].ahead) = ([("x.md", true)], 1) }
+        }
+        defer { there.stop() }
+        let several = try await there.open()
+        there.refuses["server"] = "A hook stopped the commit."
+        several.write(try #require(several.together(push: false)))
+        try await there.computer.until { several.field.map(several.isRead) == true && several.ready }
+        several.message = CommitWords(text: "All", proposed: "")
+        several.commit()
+        try await there.computer.until { several.round == nil }
+        #expect(there.did == ["commit web: All"] && there.repositories[2].files.count == 1)
+        #expect(there.names([several.chosen]) == ["server"])
+        there.refuses["server"] = "The remote has other commits."
+        try await there.computer.until { several.together(push: true) != nil && several.takesPress }
+        several.push(try #require(several.together(push: true)))
+        try await there.computer.until { several.round == nil && there.did.count == 2 }
+        #expect(there.did.last == "push web" && there.repositories[2].ahead == 1)
+        #expect(several.said?.contains("server: ") == true && there.names([several.chosen]) == ["server"])
+    }
+
     @Test func aPushOfAllAsksOnceWhereHooksRun() async throws {
         let there = try await ToldRepositories("beside", row: 1) { $0[0].ahead = 2 }
         defer { there.stop() }
@@ -310,6 +343,35 @@ import Testing
                 #expect(size(.accessibility5, width, name).height > 2 * Measure.target + 12)
             }
         }
+    }
+
+    /// Its computer names a repository whole; the row of its setup cuts a
+    /// long name in its middle, as the button does, and keeps what runs there.
+    @Test func theSetupOfOneWithALongNameLeavesRoomForWhatRuns() throws {
+        let names = ["web", "customer", "customer-notifications-service"]
+        for (said, line) in [
+            ("Setting up customer-notifications-service: uv sync", "Setting up customer-…-service: uv sync"),
+            ("Setup of customer-notifications-service failed", "Setup of customer-…-service failed"),
+            ("Setting up web: pnpm install", "Setting up web: pnpm install"),
+            // Another's words, and a repository of another project.
+            ("Look at customer-notifications-service", "Look at customer-notifications-service"),
+            ("Setup of customer-notifications-web failed", "Setup of customer-notifications-web failed"),
+        ] { #expect(RepositoryWords.ofSetup(said) { names } == line) }
+        // The list says it of a Terminal in a row that has it.
+        var list = try Told.repositories("lists", "beside")
+        var rows = try #require(list["workspaces"] as? [[String: Any]])
+        var repositories = try #require(rows[0]["repositories"] as? [[String: Any]])
+        repositories[1]["name"] = names[2]
+        (rows[0]["repositories"], rows[0]["terminals"]) = (repositories, [1])
+        list["workspaces"] = rows
+        let catalog = try ProjectCatalog(reading: Data(Told.text(list).utf8))
+        let workspace = try #require(catalog.workspaces.first)
+        var facts = Facts(id: 1)
+        (facts.program, facts.app, facts.status) = ("claude", "claude-code", "working")
+        facts.message = "Setting up customer-notifications-service: uv sync"
+        let row = Projects.Row(workspace: workspace, folder: workspace.folder, terminals: [1])
+        let computer = ListComputer(rows: [row], facts: [1: facts], layout: Sidebar())
+        #expect(computer.says(1) == "Setting up customer-…-service: uv sync")
     }
 
     @Test func namesStandAsTheListHasThem() throws {

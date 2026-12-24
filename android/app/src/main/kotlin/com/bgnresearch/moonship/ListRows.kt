@@ -141,9 +141,11 @@ internal class Tab(
             Tab(facts, signal(facts, null, unseen, plan = plan, now = now), unseen = unseen, plan = plan)
 
         /** As its row on this phone tells it: what its computer says of it, its agent's own last message or what that asks. [say] puts the engine's words into
-         * the phone's language; it is given for a chat, which asks in them, and not for a Terminal, whose words are all its agent's. */
-        fun told(facts: Facts, signal: Signal, name: String, say: ((String) -> String)?, ended: Boolean, unseen: Boolean, plan: PlanStop?): Tab {
-            val line = facts.message.summaryLine()
+         * the phone's language; it is given for a chat, which asks in them, and not for a Terminal, whose words are all its agent's. [cut] makes room in a
+         * line for what a long name in it would push out. */
+        fun told(facts: Facts, signal: Signal, name: String, say: ((String) -> String)?, ended: Boolean, unseen: Boolean, plan: PlanStop?,
+            cut: (String) -> String = { it }): Tab {
+            val line = cut(facts.message.summaryLine())
             // At work on the first thing another agent asked, it is called by that already.
             val here = if (facts.conversation && facts.status == "working" && repeats(name, line)) "" else say?.invoke(line) ?: line
             return Tab(facts, signal, name, visibleText(here), facts.exitStatus != null || ended, unseen, plan, translated = here != line)

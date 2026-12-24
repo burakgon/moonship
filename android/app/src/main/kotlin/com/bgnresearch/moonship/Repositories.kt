@@ -388,10 +388,15 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     }
 
     /** A commit went in this one, and where it was asked for ([pushed]) what follows it. Where that left nothing there, the next one that has
-     * something to commit is chosen; nowhere else does the choice move by itself. */
+     * something to commit is chosen; nowhere else does the choice move by itself. One that went while its person was in another is told of there. */
     fun committed(id: String, pushed: Boolean) {
-        if (round != null || id != chosen || looks[id]?.changed != false) return
-        go(after(id) ?: return, RepositoryWords.done(pushed, listOf(name(id))))
+        if (round != null) return
+        val words = RepositoryWords.done(pushed, listOf(name(id)))
+        if (id != chosen) {
+            if (book(chosen).step == null) said = words
+            return
+        }
+        if (looks[id]?.changed == false) go(after(id) ?: return, words)
     }
 
     private fun go(on: ProjectRepository, saying: Say?) {
@@ -670,6 +675,16 @@ internal object RepositoryWords {
 
     /** What is said of one: "server: Its folder is not there." */
     fun of(name: String, words: Say): Say = Say.of(R.string.repository_says, visibleText(name), words)
+
+    /** What a row says of the setup of one of several, with a long name cut so that what runs there stays in sight: its computer names it whole. */
+    fun ofSetup(line: String, names: () -> List<String>): String {
+        for (head in listOf("Setting up ", "Setup of ")) {
+            val rest = line.removePrefix(head).takeIf { it != line } ?: continue
+            val name = names().filter { rest.startsWith(it) && rest.getOrNull(it.length) in listOf(':', ' ', null) }.maxByOrNull { it.length } ?: return line
+            return head + short(name) + rest.substring(name.length)
+        }
+        return line
+    }
 
     /** Words for an agent, which may have begun in another of them. */
     fun about(one: ProjectRepository, words: String): String = "$words\n\nThis is about the repository ${one.name}, in ${one.folder}."

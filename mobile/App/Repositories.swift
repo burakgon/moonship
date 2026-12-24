@@ -384,10 +384,16 @@ final class Repositories {
 
     /// A commit went in this one. Where it left nothing there, the next one
     /// that has something to commit is chosen; nowhere else does the choice
-    /// move by itself.
+    /// move by itself. One that went while its person was in another is told
+    /// of there.
     func committed(_ key: Data) {
-        guard round == nil, key == chosen, looks[key]?.changed == false, let next = after(key) else { return }
-        go(on: next, saying: RepositoryWords.done(.committed, [name(of: key)]))
+        guard round == nil else { return }
+        let words = RepositoryWords.done(.committed, [name(of: key)])
+        guard key == chosen else {
+            if book(chosen)?.step == nil { said = words }
+            return
+        }
+        if looks[key]?.changed == false, let next = after(key) { go(on: next, saying: words) }
     }
 
     private func go(on one: ProjectRepository, saying words: String?) {
@@ -636,6 +642,18 @@ enum RepositoryWords {
         let name = ReviewSource.visible(name)
         guard name.count > most else { return name }
         return name.prefix(most / 2) + "…" + name.suffix(most / 2 - 1)
+    }
+
+    /// What a row says of the setup of one of several, with a long name cut
+    /// so that what runs there stays in sight: its computer names it whole.
+    static func ofSetup(_ line: String, names: () -> [String]) -> String {
+        guard let head = ["Setting up ", "Setup of "].first(where: line.hasPrefix) else { return line }
+        let rest = line.dropFirst(head.count)
+        let told = names().filter { name in
+            rest.hasPrefix(name) && [":", " ", nil].contains(rest.dropFirst(name.count).first)
+        }
+        guard let name = told.max(by: { $0.count < $1.count }) else { return line }
+        return head + short(name) + rest.dropFirst(name.count)
     }
 
     /// Words with what they are for: "Commit 3 Files in web…", "Discard 3

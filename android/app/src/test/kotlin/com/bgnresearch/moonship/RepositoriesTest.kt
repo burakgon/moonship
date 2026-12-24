@@ -1,8 +1,9 @@
 package com.bgnresearch.moonship
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import com.bgnresearch.moonship.ChangesBook.Writing
 import com.bgnresearch.moonship.AppWords.Companion.says
+import com.bgnresearch.moonship.ChangesBook.Writing
+import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectRepository
@@ -169,8 +170,13 @@ class RepositoriesTest {
         answerAll()
         until { web.step == null }
         assertEquals(listOf("commit web: For web"), did)
-        // It was done where nobody looks any more: the choice stays, and does not go on to the next one after web either.
+        // It was done where nobody looks any more: the choice stays, and does not go on to the next one after web either. It is told of there.
         assertTrue(chosen == "docs" && this["server"].files.size == 1 && this["docs"].files.size == 1)
+        assertEquals("Committed in web." to "web commit edildi.", says(footLine(changes("docs"), typing = false, several)))
+        // Back in web nothing moves by itself.
+        several.press(id("web"))
+        assertEquals("web" to null, chosen to several.said)
+        several.press(id("docs"))
         holds += "push web"
         web.push()
         until { asked("push").isNotEmpty() }
@@ -329,6 +335,22 @@ class RepositoriesTest {
     }
 
     // Words.
+
+    /** Its computer names a repository whole; the row of its setup cuts a long name in its middle, as the button does, and keeps what runs there. */
+    @Test fun theSetupOfOneWithALongNameLeavesRoomForWhatRuns() {
+        fun line(said: String, say: (String) -> String) = Tab.told(Facts(1, program = "claude", app = "claude-code", status = "working", message = said),
+            Signal.Working, "Fix the list", say, ended = false, unseen = false, plan = null) {
+                RepositoryWords.ofSetup(it) { listOf("web", "customer", "customer-notifications-service") }
+            }.says.text
+        for ((said, english, turkish) in listOf(
+            Triple("Setting up customer-notifications-service: uv sync", "Setting up customer-…-service: uv sync", "customer-…-service kuruluyor: uv sync"),
+            Triple("Setup of customer-notifications-service failed", "Setup of customer-…-service failed", "customer-…-service kurulumu başarısız oldu"),
+            Triple("Setting up web: pnpm install", "Setting up web: pnpm install", "web kuruluyor: pnpm install"),
+            // Another's words, and a repository of another project.
+            Triple("Look at customer-notifications-service", "Look at customer-notifications-service", "Look at customer-notifications-service"),
+            Triple("Setup of customer-notifications-web failed", "Setup of customer-notifications-web failed", "customer-notifications-web kurulumu başarısız oldu"),
+        )) assertEquals(english to turkish, line(said) { it } to line(said, AppWords.engine::say))
+    }
 
     @Test fun namesStandAsTheListHasThem() {
         assertEquals("web", RepositoryWords.short("web"))
