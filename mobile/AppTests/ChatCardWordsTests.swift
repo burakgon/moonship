@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import Moonship
@@ -87,6 +88,22 @@ import Testing
         let field = try #require(talk.field)
         let words = try field.drawn()
         #expect(abs(words.midY - field.bounds.height / 2) < 5, "\(words) in \(field.bounds)")
+    }
+
+    @Test func aFieldTooNarrowForTheQuestionAsksInFewerWords() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        try await talk.appear()
+        _ = try await talk.ask(question())
+        let window = try #require(talk.field?.window)
+        window.frame = CGRect(x: 0, y: 0, width: 370, height: 800)
+        try await Task.sleep(for: .milliseconds(600))
+        let field = try #require(talk.field)
+        let font = UIFont.systemFont(ofSize: ChatType.text)
+        let wide = talk.feed.wanted.map { $0.size(withAttributes: [.font: font]).width }
+        try #require(wide.count == 2 && wide[0] > field.bounds.width && wide[1] < field.bounds.width, "\(wide)")
+        let words = try field.drawn()
+        #expect(abs(words.width - wide[1]) < 6, "\(words) for \(wide)")
     }
 
     @Test func whatIsWrittenUnderAQuestionIsItsAnswer() async throws {

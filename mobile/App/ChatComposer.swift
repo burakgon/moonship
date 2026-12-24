@@ -324,7 +324,7 @@ struct ChatComposer<Over: View>: View {
     }
 
     private var field: some View {
-        let question = Text(verbatim: feed.wanted ?? String(localized: "chat.field", defaultValue: "Message"))
+        let questions = feed.wanted.map { Text(verbatim: $0) }
         // Typed by hand: the conversation's draft follows a moment after.
         return TextField(
             text: Binding(
@@ -332,9 +332,9 @@ struct ChatComposer<Over: View>: View {
                 set: { if $0 != feed.draft { feed.write($0) } }
             ), selection: $selection, prompt: Text(verbatim: ""), axis: .vertical
         ) {
-            question
+            questions[0]
         }
-        .asking(text.isEmpty ? question : nil)
+        .asking(text.isEmpty ? questions : [])
         .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -1244,7 +1244,7 @@ private struct StartField: View {
                 ) {
                     question(now, asks: asks)
                 }
-                .asking(words.isEmpty ? question(now, asks: asks) : nil)
+                .asking(words.isEmpty ? [question(now, asks: asks)] : [])
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)

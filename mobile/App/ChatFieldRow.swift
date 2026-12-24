@@ -85,13 +85,19 @@ struct ChatFieldRow: Layout {
 }
 
 extension View {
-    /// What the row's field asks for while it is empty, drawn here in its one
-    /// line: the field's own stays where it stood in two lines once the page
-    /// was narrow for a moment, as while a phone is turned, half a line too
-    /// low and cut.
-    func asking(_ question: Text?) -> some View {
+    /// What the row's field asks for while it is empty, in its one line: the
+    /// first of the questions that is whole there, else the last, smaller.
+    /// Drawn here: the field's own stays where it stood in two lines once the
+    /// page was narrow for a moment, as while a phone is turned, half a line
+    /// too low and cut.
+    func asking(_ questions: [Text]) -> some View {
         background(alignment: .leading) {
-            question?.foregroundStyle(.placeholder).lineLimit(1).minimumScaleFactor(0.7).accessibilityHidden(true)
+            if !questions.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    ForEach(questions.indices, id: \.self) { questions[$0].lineLimit(1).minimumScaleFactor(0.7) }
+                }
+                .foregroundStyle(.placeholder).accessibilityHidden(true)
+            }
         }
     }
 }

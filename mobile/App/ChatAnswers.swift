@@ -10,13 +10,15 @@ extension ChatFeed {
     /// until a moment ago. One whose answer is on its way takes no more.
     var taking: ChatItem? { (asked ?? lingering).flatMap { answering.contains($0.id) ? nil : $0 } }
 
-    /// What an empty field asks for while a card takes its words: with an
-    /// approval's no what to do instead, else an answer of one's own.
-    var wanted: String? {
+    /// What an empty field asks for, the longest words first: a message, and
+    /// while a card takes its words, with an approval's no what to do
+    /// instead, else an answer of one's own.
+    var wanted: [String] {
         guard let taking, ChatAsk.takes(taking, question: given(taking).index) != nil, attached.isEmpty, extras.empty
-        else { return nil }
+        else { return [String(localized: "chat.field", defaultValue: "Message")] }
         return ChatAsk.no(taking) != nil
-            ? String(localized: "Or what should it do?") : String(localized: "Or answer in your own words")
+            ? [String(localized: "Or what should it do?")]
+            : [String(localized: "Or answer in your own words"), String(localized: "Or write your own")]
     }
 
     /// The field's words go to the card they were written for: as its no, or
