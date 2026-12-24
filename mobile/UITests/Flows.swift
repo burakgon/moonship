@@ -6007,7 +6007,7 @@ final class Flows: XCTestCase {
     private func startChat(_ words: String, answered: String? = nil) {
         let field = newWork()
         chooseWorkspaceAgent("Claude Code")
-        chooseWorkspaceAgent("Chat")
+        workspaceForm("Chat").tap()
         startWork(words, in: field)
         // A folder not yet trusted asks first; one trusted before goes on.
         let allow = element("ask-allow")
