@@ -2,7 +2,9 @@
 //! private to them. `MOONSHIP_RUNTIME_DIR` points elsewhere, as tests do.
 
 use std::ffi::OsStr;
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Debug, Clone)]
 pub struct Runtime {
@@ -57,6 +59,28 @@ impl Runtime {
     /// `again`.
     pub fn again_file(&self) -> PathBuf {
         self.dir.join("not-again")
+    }
+
+    /// Whether the disk takes no more words. How much of it is free says too
+    /// little: a Mac counts a megabyte and more that it gives to nobody.
+    pub fn is_full(&self) -> bool {
+        self.refuses(|at| std::fs::write(at, "words"))
+    }
+
+    /// Whether it takes not even a socket, as a full disk of a Mac: without
+    /// one a Keeper ends at once.
+    pub fn takes_no_socket(&self) -> bool {
+        self.refuses(|at| UnixListener::bind(at).map(drop))
+    }
+
+    /// Whether what is made here for a moment finds no room, or the folder
+    /// none, which a Mac takes away as it starts.
+    fn refuses(&self, make: impl FnOnce(&Path) -> std::io::Result<()>) -> bool {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let at = self.dir.join(format!("room-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let made = self.ensure_private().and_then(|()| make(&at));
+        let _ = std::fs::remove_file(&at);
+        made.is_err_and(|e| crate::sys::is_full(&e))
     }
 
     /// Held by whoever begins Codex's shared server anew: see `codex::login`.

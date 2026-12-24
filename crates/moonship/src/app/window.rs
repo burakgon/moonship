@@ -332,12 +332,23 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be. A Core of another
     // login that holds none gives way to one of this.
-    let mut writer = cli::connect().map_err(|e| e.to_string())?;
-    if !remote && crate::again::end_empty() {
+    let mut writer = match cli::connect() {
+        // A full disk that holds the files of the login too, as a Mac's does,
+        // takes no Keeper: the window opens without one, and says why.
+        Err(e) if !remote && crate::sys::is_full(&e) => {
+            connection.wait_for_room();
+            UnixStream::pair().map(|(ours, _)| ours)
+        }
+        writer => writer,
+    }
+    .map_err(|e| e.to_string())?;
+    if !remote && !connection.no_room() && crate::again::end_empty() {
         writer = cli::connect().map_err(|e| e.to_string())?;
     }
     if !remote {
         crate::codex::login::watch(crate::again::elsewhere().is_none());
+    }
+    if !remote && !connection.no_room() {
         let (argv, cwd, env) = cli::new_shell(&settings::current());
         let _ = cli::ask(&Request::Restore { argv, cwd, env });
         crate::bridge::renew();

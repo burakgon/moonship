@@ -5,6 +5,7 @@ use crate::{
     agents::Agent,
     bridge, cli, directory,
     models::{Choice, Model},
+    runtime::Runtime,
     settings::Settings,
     wire::{self, Reply, Request},
 };
@@ -22,8 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Less room than this on a disk takes no new file.
-const FULL: u64 = 64 << 10;
+/// How often it is looked whether a full disk has room.
+const ROOM: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Default)]
 pub struct Connection(Arc<Inner>);
@@ -46,6 +47,8 @@ struct Inner {
     host: Option<bridge::Destination>,
     keeper: OnceLock<bridge::Keeper>,
     identity_lost: Mutex<Option<Instant>>,
+    /// No Keeper could be begun as the App opened: the disk was full.
+    no_room: AtomicBool,
     single: bool,
     ready: AtomicBool,
     interruptions: AtomicU64,
@@ -182,11 +185,11 @@ impl Connection {
         }
         let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
         // One that began on a full disk could not write down which it is.
-        if crate::sys::free_bytes(&crate::runtime::Runtime::locate().dir).is_ok_and(|free| free < FULL) {
+        if Runtime::locate().is_full() {
             return Some(format!("The disk of {here} is full. Make room on it, and Moonship goes on by itself."));
         }
         let mut text = format!("Moonship lost touch with its background program on {here}. Reconnecting…");
-        if since.elapsed() > Duration::from_secs(10) {
+        if since.elapsed() > Duration::from_secs(10) && !self.no_room() {
             text.push_str(" If this stays, quit Moonship and open it again: your Terminals keep running.");
         }
         Some(text)
@@ -197,10 +200,28 @@ impl Connection {
             || self.0.keeper.get().is_some_and(|k| bridge::Keeper::current().is_ok_and(|now| now != *k))
             || self.host().is_some_and(|host| host.state() == "restarted")
     }
+    /// The disk had no room for a Keeper as the App opened. The window says
+    /// so, and `reconnect` begins one as soon as there is.
+    pub fn wait_for_room(&self) {
+        self.0.no_room.store(true, Ordering::Release);
+        *self.0.identity_lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+    }
+    pub fn no_room(&self) -> bool {
+        self.0.no_room.load(Ordering::Acquire)
+    }
     pub fn reconnect(&self, wanted: impl Fn() -> bool) -> Option<UnixStream> {
         let mut delay = Duration::from_millis(50);
         let mut attempts = 0;
         while wanted() && !self.0.retired.load(Ordering::Acquire) {
+            if self.no_room() {
+                // The tabs that wait come back with it, as when the App opens.
+                if Runtime::locate().is_full() || cli::bring_back().is_err() {
+                    std::thread::sleep(ROOM);
+                    continue;
+                }
+                bridge::renew();
+                self.0.no_room.store(false, Ordering::Release);
+            }
             let mut unverified = false;
             if let Ok(stream) = self.try_stream(false, || unverified = true) {
                 return Some(stream);

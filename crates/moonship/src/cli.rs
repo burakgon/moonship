@@ -293,6 +293,9 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
 /// Starts a Keeper, which starts a Core, in a session of its own, so that
 /// both outlive this command and the terminal it was typed in.
 fn start_keeper(runtime: &Runtime) -> io::Result<()> {
+    if runtime.takes_no_socket() {
+        return Err(io::Error::new(io::ErrorKind::StorageFull, "the disk is full, and Moonship cannot start before there is room on it"));
+    }
     runtime.ensure_private()?;
     // One begun here would have no account, and what runs in its Terminals
     // neither: the next of a login that goes on starts one there.

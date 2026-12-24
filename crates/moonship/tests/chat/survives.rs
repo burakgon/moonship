@@ -416,7 +416,7 @@ exec unshare --user --map-user="$user" --map-group="$group" "$@""#;
             let at = Disk::place();
             let image = at.with_extension("dmg");
             let hdiutil = |args: &[&str], at: &[&std::path::Path]| assert!(Command::new("hdiutil").args(args).args(at).status().unwrap().success());
-            hdiutil(&["create", "-size", "6m", "-fs", "HFS+", "-volname", "small", "-quiet"], &[&image]);
+            hdiutil(&["create", "-size", "12m", "-fs", "APFS", "-volname", "small", "-quiet"], &[&image]);
             hdiutil(&["attach", "-nobrowse", "-quiet", "-mountpoint"], &[&at, &image]);
             let disk = Disk(at);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| test(&disk)));
@@ -426,16 +426,21 @@ exec unshare --user --map-user="$user" --map-group="$group" "$@""#;
         }
     }
 
-    /// Takes all the room there is, to the last byte.
+    /// Takes all the room there is, to the last byte, and that for new files:
+    /// a Mac still makes some where an old one gets no more.
     fn fill(&self) {
-        let mut filler = std::fs::File::options().create(true).append(true).open(self.0.join("filler")).unwrap();
-        for size in [1 << 16, 1 << 12, 64, 1] {
-            while filler.write_all(&vec![b'x'; size]).is_ok() {}
+        let folder = self.0.join("filler");
+        std::fs::create_dir(&folder).unwrap();
+        for file in 0..1000 {
+            let Ok(mut filler) = std::fs::File::create(folder.join(file.to_string())) else { break };
+            for size in [1 << 16, 1 << 12, 64, 1] {
+                while filler.write_all(&vec![b'x'; size]).is_ok() {}
+            }
         }
     }
 
     fn make_room(&self) {
-        std::fs::remove_file(self.0.join("filler")).unwrap();
+        std::fs::remove_dir_all(self.0.join("filler")).unwrap();
     }
 
     /// A Moonship in `folder` of this disk.
@@ -490,7 +495,7 @@ fn a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word() {
         // again and again: the Keeper writes that down, where nothing can be.
         hears("two");
         for _ in 0..3 {
-            ms.crash_core();
+            kill_the_engine(&ms);
         }
         hears("three");
         let screen = ms.ok(&["read", &shell]);
@@ -515,6 +520,20 @@ fn a_full_disk_ends_no_program_and_costs_neither_the_layout_nor_a_word() {
         app.ask("resize 1280 800");
         shows(&mut app, "the chat with the words in its field", |scene| scene.contains("before it was full") && field_of(scene) == Some("kept and more!"));
     });
+}
+
+/// Kills the Core, and waits for the next: known as its Keeper's child, as on
+/// a full disk of a Mac none can write down its number.
+fn kill_the_engine(ms: &Moonship) {
+    let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap();
+    let engine = || {
+        let all = String::from_utf8(Command::new("ps").args(["-axww", "-o", "ppid=,pid=,args="]).output().unwrap().stdout).unwrap();
+        let mut words = all.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
+        words.find(|words| words[0] == keeper.trim() && words.last() == Some(&"core")).map(|words| words[1].to_owned())
+    };
+    let killed = engine().unwrap();
+    assert!(Command::new("kill").args(["-9", &killed]).status().unwrap().success());
+    wait("another engine", || wanted(engine().is_some_and(|engine| engine != killed), String::new));
 }
 
 /// Many a person restarts a computer whose disk is full. Linux keeps the
