@@ -86,10 +86,13 @@ private fun PullRow(fleet: Fleet, one: WatchedPull, named: Boolean) {
         .semantics(mergeDescendants = true) {}.testTag("pulls-row-" + called.removePrefix("#")).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Glyph(G.GitPullRequest, tint = tone, size = 18.dp)
+        val stands: @Composable () -> Unit = { Text(words, color = tone, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(called + " " + visibleText(ws.name), color = ink.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(where, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Beside large words the name would have no room left.
+            if (largeText) stands()
         }
-        Text(words, color = tone, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        if (!largeText) stands()
     }
 }

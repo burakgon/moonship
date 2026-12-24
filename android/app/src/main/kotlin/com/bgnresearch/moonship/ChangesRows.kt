@@ -382,7 +382,8 @@ internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settli
                 outcome()
             }
         }
-        if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = ChangesRow.words, end = Measure.margin, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
+        if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = ChangesRow.words, end = Measure.margin, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(Measure.gap), verticalArrangement = Arrangement.spacedBy(Measure.gap)) {
             for ((words, how) in ways) SideWay(words, "settle-$how-$tag", enabled && !settling) { settle(how) }
         }
     }
