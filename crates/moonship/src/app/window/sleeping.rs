@@ -291,6 +291,18 @@ impl Viewer {
         asleep.or_else(|| self.failure_top().filter(|_| front))
     }
 
+    /// How far down `card` goes and lies on no bar at the foot of a Pane,
+    /// `gap` over what it would lie on.
+    pub(super) fn over_bars(&self, card: Rect, gap: i32) -> i32 {
+        let above = |pane: &Pane| {
+            let (x, wide, foot) = (pane.at.0 as i32, pane.room.0 as i32, pane.at.1 as i32 + pane.room.1 as i32);
+            let top = self.bar_top(pane)?;
+            let meets = card.x < x + wide && x < card.x + card.width && card.y < foot + gap && top < card.y + card.height + gap;
+            meets.then_some(top - gap - card.height)
+        };
+        self.panes.iter().filter_map(above).min().unwrap_or(card.y)
+    }
+
     /// Whether a bar's arc turns, where no row and no tab shows one.
     pub(super) fn sleeping_turns(&self) -> bool {
         self.panes.iter().any(|pane| self.sleeper(pane).is_some_and(|(phase, _)| phase == Phase::Waking))

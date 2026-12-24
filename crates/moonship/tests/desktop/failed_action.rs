@@ -56,6 +56,24 @@ fn an_action_runs_again_by_a_press_on_its_button_and_not_by_words_chosen_down_to
     until(|| runs(&host) == 2);
 }
 
+/// A notice stands over the bar, whose buttons can be pressed all the while.
+#[test]
+fn a_notice_does_not_lie_on_the_bar() {
+    let host = Client::new();
+    let mut app = failed(&host);
+    let editor = super::closing::shell(&host, "Editor");
+    host.ok(&["focus", "2"]);
+    app.ask("resize 1000 700");
+    see(&mut app, &format!("\nbutton {editor}.close "));
+    see(&mut app, "\nfailure-bar ");
+    app.click(&format!("button {editor}.close"));
+    see(&mut app, "\ntoast 0 ");
+    let (notice, bar) = (app.place_of("toast 0"), app.place_of("failure-bar"));
+    assert!(notice[1] + notice[3] < bar[1], "{notice:?} {bar:?}");
+    app.click("failure-button again");
+    until(|| runs(&host) == 2);
+}
+
 /// A page over the Terminal has the presses where the bar is under it.
 #[test]
 fn a_press_on_a_page_over_the_bar_runs_nothing_again() {

@@ -306,8 +306,9 @@ impl Viewer {
 
     /// Where each toast stands: the newest at the bottom right, over the
     /// bar at the window's bottom, whose words it would hide, and over the
-    /// field of a chat that reaches there, whose Send it would lie on; the
-    /// older over it.
+    /// field of a chat that reaches there, whose Send it would lie on, or
+    /// the bar of an agent asleep or an action that failed, whose buttons
+    /// it would; the older over it.
     fn toast_rects(&self) -> Vec<Rect> {
         let scale = self.glyphs.scale;
         let px = |n: f64| (n * scale).round() as i32;
@@ -326,7 +327,7 @@ impl Viewer {
                 y -= high;
                 let r = Rect { x: w - px(16.) - wide, y, width: wide, height: high };
                 if chats {
-                    y = self.talks.over_feet(r, px(8.)).max(px(16.));
+                    y = self.talks.over_feet(r, px(8.)).min(self.over_bars(r, px(8.))).max(px(16.));
                 }
                 let r = Rect { y, ..r };
                 y -= px(8.);

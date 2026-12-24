@@ -274,6 +274,21 @@ fn every_sleeping_pane_is_faded_with_one_bar() {
     assert!(!app.scene().contains("\nsleeping-"), "{}", app.scene());
 }
 
+/// The notice of what was just put to sleep stands over its bar, whose Wake
+/// can be pressed all the while.
+#[test]
+fn a_notice_does_not_lie_on_the_bar() {
+    let host = computer();
+    let login = agent(&host, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let mut app = window(&host, 1000, 700);
+    put(&mut app, &host, &login);
+    rest_on_notice(&mut app);
+    let (notice, bar) = (app.place_of("toast 0"), app.place_of(&format!("sleeping-bar {login}")));
+    assert!(notice[1] + notice[3] < bar[1], "{notice:?} {bar:?}");
+    app.click(&format!("sleeping-button {login}"));
+    until(|| !app.scene().contains("\nsleeping-") && toasts(&mut app).is_empty());
+}
+
 /// What is typed at a sleeper goes nowhere, and lights the words that say
 /// what wakes it; a look, a click and the wheel wake nothing. Return wakes
 /// it once, and is not typed there, nor is a second one right after.
