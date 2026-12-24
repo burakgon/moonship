@@ -310,9 +310,19 @@ fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
     assert!(ship.app.scene().lines().any(|line| line.starts_with("menu-row ") && line.ends_with(" danger Discard Changes…")), "{}", ship.app.scene());
     ship.app.choose("Copy Path");
     assert!(ship.app.ask("pasteboard").contains("/Orbit/README.md"));
+    // It has the keys from then on, also where a message was being written.
+    ship.app.click("ship message");
+    ship.app.ask("commit Say it");
     ship.app.right_click("ship-file 0");
     ship.app.choose("Open File");
     ship.see("\nfile-tab README.md ");
+    let all = |ship: &mut Ship| {
+        ship.app.ask("select-all");
+        ship.app.ask("copy").trim_end().to_owned()
+    };
+    until(|| all(&mut ship) == "ok two\\n");
+    ship.app.ask("commit three");
+    assert_eq!((all(&mut ship).as_str(), ship.message().as_str()), ("ok three", "Say it"));
     // One that is gone can only be compared and brought back: it is
     // nowhere to be shown, and nothing is lost.
     assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Stage", "Copy Relative Path", "Copy Path", "Restore File…"]);

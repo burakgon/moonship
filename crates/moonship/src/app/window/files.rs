@@ -46,6 +46,8 @@ impl Viewer {
 
     fn open_within(&mut self, view: View, at: sidebar::Stand, path: String, line: usize, within: Option<Within>) {
         self.unveil();
+        // It has the keys from now, and no message in the panel.
+        self.shipping.let_go();
         if self.return_to_file(view, &at.folder, &path, line, within.as_ref()) {
             return;
         }
