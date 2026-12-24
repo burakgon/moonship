@@ -313,18 +313,84 @@ struct FoundFiles: Sendable {
 }
 
 /// The names of a project's files, to look for one by its name or its path.
+/// Where the project has several repositories they are those of each, in the
+/// order the computer lists them.
 struct ProjectNames: Sendable {
-    let id = UUID()
-    let files: ProjectFiles
-    let index: ProjectSearch
+    /// Files the computer lists together: those of the Terminal's folder, or
+    /// of a repository.
+    struct Part: Sendable {
+        let files: ProjectFiles
+        /// Which of several repositories; none for the only one, and for a
+        /// folder they lie in.
+        let repository: ProjectRepository?
+        /// Where its files begin among all of them.
+        fileprivate(set) var first = 0
 
-    /// A row for one of them, and where in the project it is.
-    func row(_ i: Int) -> FolderRow {
-        let path = files.paths[i]
-        let folder = (path as NSString).deletingLastPathComponent
-        return FolderRow(
-            path: FolderPath.join(files.root, path), kind: .file,
-            place: folder.isEmpty ? FolderPath.name(files.root) : folder)
+        /// A path in it as it is shown and looked for, after the name of its
+        /// repository.
+        func shown(_ path: String) -> String { repository.map { $0.name + "/" + path } ?? path }
+
+        /// The same as an agent finds it, from the folder it started in.
+        func near(_ path: String) -> String { repository?.path(path) ?? path }
+
+        /// A row for a file in it, and where in the project that is.
+        func row(_ path: String) -> FolderRow {
+            let folder = (path as NSString).deletingLastPathComponent
+            let place = [repository?.name ?? "", folder].filter { !$0.isEmpty }.joined(separator: "/")
+            return FolderRow(
+                path: FolderPath.join(files.root, path), kind: .file,
+                place: place.isEmpty ? FolderPath.name(files.root) : place)
+        }
+    }
+
+    let id = UUID()
+    /// What was listed for the Terminal's folder.
+    let own: ProjectFiles
+    let parts: [Part]
+    let index: ProjectSearch
+    /// The repositories they were asked for.
+    fileprivate let among: [ProjectID]
+
+    /// `rest`: what was listed of the other `repositories`.
+    @concurrent static func build(
+        _ own: ProjectFiles, _ rest: [Part] = [], among repositories: [ProjectRepository], recent: RecentProjectFiles
+    ) async throws -> Self {
+        let here = repositories.first { SourceFile.same($0.folder, own.root) }
+        var parts = [Part(files: own, repository: here)]
+        for part in rest where !parts.contains(where: { SourceFile.same($0.files.root, part.files.root) }) {
+            parts.append(part)
+        }
+        // A folder without Git comes after the repositories in it.
+        let place = { (part: Part) in repositories.firstIndex { $0.id == part.repository?.id } ?? repositories.count }
+        parts = parts.enumerated().sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }
+            .map(\.element)
+        var first = 0
+        for i in parts.indices {
+            parts[i].first = first
+            first += parts[i].files.paths.count
+        }
+        let index = try await ProjectSearch.build(
+            parts.map { .init(name: $0.repository?.name, paths: $0.files.paths) },
+            recent: recent.latest(in: parts.map(\.files.key)))
+        return Self(own: own, parts: parts, index: index, among: repositories.map(\.id))
+    }
+
+    /// A file by its place among all of them: the part it is in, and its
+    /// path there.
+    func file(_ i: Int) -> (part: Part, path: String)? {
+        guard let part = parts.last(where: { $0.first <= i }), i - part.first < part.files.paths.count else {
+            return nil
+        }
+        return (part, part.files.paths[i - part.first])
+    }
+
+    /// A row for a file by its place among all of them.
+    func row(_ i: Int) -> FolderRow? { file(i).map { $0.part.row($0.path) } }
+
+    /// The same by its whole path: of two around it, in the inner one.
+    func file(at whole: String) -> (part: Part, path: String)? {
+        parts.compactMap { part in FolderPath.from(part.files.root, whole).map { (part, $0) } }
+            .max { $0.0.files.root.utf8.count < $1.0.files.root.utf8.count }
     }
 }
 
@@ -345,6 +411,9 @@ final class FilesModel {
     /// Why the project's names are not there.
     private(set) var namesTrouble: ProjectFileIssue?
     @ObservationIgnored private var naming: (branch: Data?, task: Task<ProjectNames, any Error>)?
+    /// The files of the other repositories, which come after those of the
+    /// Terminal's folder.
+    @ObservationIgnored private var others: Task<Void, Never>?
     /// What Git says of each changed file, by its whole path.
     private(set) var letters = [Data: Character]()
     /// When the project was last read whole: its names and Git's letters.
@@ -425,20 +494,25 @@ final class FilesModel {
     func readLetters() async {
         guard let terminal, let host, host.canInteract else { return }
         let folder = here
-        let repository: Repository?
+        var repositories = [Repository]()
         if host.directDestination != nil || host.profile.mode == .moonship, let bridge = host.bridge {
-            repository = try? await bridge.repository(terminal: terminal.id, in: folder)
-        } else {
-            repository = try? await host.ssh?.repository(in: folder)
+            if let own = try? await bridge.repository(terminal: terminal.id, in: folder) { repositories.append(own) }
+            // Of the others only those with changes: one look at all tells them.
+            let several = host.projects.repositories(of: terminal, on: host)
+            await several?.looked()
+            for one in several?.all ?? [] where several?.looks[one.id.key]?.changed == true {
+                guard !repositories.contains(where: { SourceFile.same($0.root, one.folder) }) else { continue }
+                if let read = try? await bridge.repository(of: one.id) { repositories.append(read) }
+            }
+        } else if let own = try? await host.ssh?.repository(in: folder) {
+            repositories.append(own)
         }
-        guard !Task.isCancelled else { return }
-        guard let repository else {
-            if host.canInteract { letters = [:] }
-            return
-        }
+        guard !Task.isCancelled, !repositories.isEmpty || host.canInteract else { return }
         letters = Dictionary(
-            repository.changes.map {
-                (Data(FolderPath.join(repository.root, $0.path).utf8), ChangedFile([$0], lines: nil).code)
+            repositories.flatMap { repository in
+                repository.changes.map {
+                    (Data(FolderPath.join(repository.root, $0.path).utf8), ChangedFile([$0], lines: nil).code)
+                }
             }, uniquingKeysWith: { first, _ in first })
     }
 
@@ -450,14 +524,18 @@ final class FilesModel {
         else { throw ProjectFileIssue.offline }
         let branch = terminal.workspaceBranch
         if let naming, naming.branch == branch { return try await naming.task.value }
-        if !fresh, let names, names.files.matches(bridge.greeting, terminal: terminal.id, folder: terminal.facts.folder) {
-            return names
-        }
         let folder = terminal.facts.folder
+        let repositories = host.repositories(of: terminal)
+        let known = names.flatMap { names in
+            names.own.matches(bridge.greeting, terminal: terminal.id, folder: folder)
+                && names.among == repositories.map(\.id) ? names : nil
+        }
+        if !fresh, let known { return known }
+        // What was listed of the others stays until they are listed anew.
+        let rest = known?.parts.filter { !SourceFile.same($0.files.root, known?.own.root ?? "") } ?? []
         let task = Task { [recent = terminal.recentFiles] in
-            let files = try await bridge.projectFiles(terminal: terminal.id, in: folder)
-            return ProjectNames(
-                files: files, index: try await ProjectSearch.build(files.paths, recent: recent.paths(in: files.key)))
+            let own = try await bridge.projectFiles(terminal: terminal.id, in: folder)
+            return try await ProjectNames.build(own, rest, among: repositories, recent: recent)
         }
         naming = (branch, task)
         defer { if naming?.task == task { naming = nil } }
@@ -465,15 +543,42 @@ final class FilesModel {
             let names = try await task.value
             self.names = names
             namesTrouble = nil
+            readOthers(repositories, beside: names, over: bridge)
             return names
         } catch {
             // Another project's names say nothing here; with no answer at all
             // the last ones still do.
-            if host.canInteract, names?.files.matches(bridge.greeting, terminal: terminal.id, folder: folder) != true {
+            if host.canInteract, names?.own.matches(bridge.greeting, terminal: terminal.id, folder: folder) != true {
                 names = nil
             }
             namesTrouble = error as? ProjectFileIssue
             throw error
+        }
+    }
+
+    /// Lists the files of the other repositories, a few at once, and then
+    /// shows them all together. One that cannot be listed is left out.
+    private func readOthers(_ repositories: [ProjectRepository], beside names: ProjectNames, over bridge: Bridge) {
+        others?.cancel()
+        let rest = repositories.filter { !$0.isMissing && !SourceFile.same($0.folder, names.own.root) }
+        guard !rest.isEmpty, let terminal else { return }
+        others = Task { [recent = terminal.recentFiles] in
+            var parts = [ProjectNames.Part]()
+            await withTaskGroup(of: ProjectNames.Part?.self) { group in
+                for (i, one) in rest.enumerated() {
+                    if i >= 4, let part = await group.next() ?? nil { parts.append(part) }
+                    group.addTask {
+                        guard let files = try? await bridge.projectFiles(of: one.id) else { return nil }
+                        return ProjectNames.Part(files: files, repository: one)
+                    }
+                }
+                for await part in group { if let part { parts.append(part) } }
+            }
+            guard !Task.isCancelled,
+                let all = try? await ProjectNames.build(names.own, parts, among: repositories, recent: recent),
+                !Task.isCancelled, self.names?.id == names.id
+            else { return }
+            self.names = all
         }
     }
 
@@ -490,7 +595,7 @@ final class FilesModel {
             let seen = Set(now.rows.map(\.id))
             let next = now.paths[now.taken...].prefix(FoundFiles.page)
             now.taken += next.count
-            now.rows += next.map(names.row).filter { !seen.contains($0.id) }
+            now.rows += next.compactMap(names.row).filter { !seen.contains($0.id) }
             return now
         }
         var found = FoundFiles(query: query, reading: listing.reading, names: names?.id, line: asked.line)
@@ -502,7 +607,7 @@ final class FilesModel {
             found.paths = paths
             let first = paths.prefix(FoundFiles.page)
             found.taken = first.count
-            found.rows += first.map(names.row).filter { !seen.contains($0.id) }
+            found.rows += first.compactMap(names.row).filter { !seen.contains($0.id) }
         }
         return Task.isCancelled ? nil : found
     }
@@ -510,18 +615,16 @@ final class FilesModel {
     /// The files opened last: of this project, then those that are in none.
     var recent: [FolderRow] {
         guard let terminal, let host else { return [] }
-        func row(_ path: String, in root: String) -> FolderRow {
-            let folder = (path as NSString).deletingLastPathComponent
-            let place = root.isEmpty ? host.abbreviate(folder) : folder.isEmpty ? FolderPath.name(root) : folder
-            return FolderRow(path: root.isEmpty ? path : FolderPath.join(root, path), kind: .file, place: place)
+        let parts = names?.parts ?? []
+        let near = terminal.recentFiles.latest(in: parts.map(\.files.key)).compactMap { at, path -> FolderRow? in
+            let path = String(decoding: path, as: UTF8.self)
+            return parts[at].files.contains(path) ? parts[at].row(path) : nil
         }
-        let near: [FolderRow] =
-            names.map { names in
-                terminal.recentFiles.paths(in: names.files.key).map { String(decoding: $0, as: UTF8.self) }
-                    .filter(names.files.contains).map { row($0, in: names.files.root) }
-            } ?? []
-        let far = terminal.recentFiles.paths(in: Data()).map { row(String(decoding: $0, as: UTF8.self), in: "") }
-            .filter { $0.path.hasPrefix("/") }
+        let far = terminal.recentFiles.paths(in: Data()).map { String(decoding: $0, as: UTF8.self) }
+            .filter { $0.hasPrefix("/") }
+            .map { path in
+                FolderRow(path: path, kind: .file, place: host.abbreviate((path as NSString).deletingLastPathComponent))
+            }
         return Array((near + far).prefix(6))
     }
 
@@ -640,13 +743,13 @@ final class FilesModel {
     /// be read that way.
     private func inProject(_ row: FolderRow, _ terminal: Terminal, _ host: Computer) async throws -> ProjectDraft? {
         for fresh in [false, true] {
-            guard let names = try? await project(fresh: fresh) else { return nil }
-            try Task.checkCancellation()
-            guard let path = FolderPath.from(names.files.root, row.path) else { return nil }
+            guard let (files, path) = try await files(around: row.path, fresh: fresh, terminal, host) else {
+                return nil
+            }
             // One made since the names were read is listed the next time.
-            guard names.files.contains(path) else { continue }
+            guard files.contains(path) else { continue }
             do {
-                return try await host.read(path, in: names.files, of: terminal)
+                return try await host.read(path, in: files, of: terminal)
             } catch ProjectFileIssue.changed {
                 continue
             } catch is ProjectFileIssue {
@@ -654,6 +757,24 @@ final class FilesModel {
             }
         }
         return nil
+    }
+
+    /// The project's files that one is among, and its path there: of the
+    /// Terminal's folder, or of the inner one of the repositories around it.
+    private func files(
+        around whole: String, fresh: Bool, _ terminal: Terminal, _ host: Computer
+    ) async throws -> (files: ProjectFiles, path: String)? {
+        guard let names = try? await project(fresh: fresh) else { return nil }
+        try Task.checkCancellation()
+        let known = names.file(at: whole)
+        let around = host.repositories(of: terminal).filter { !$0.isMissing && FolderPath.holds($0.folder, whole) }
+            .max { $0.folder.utf8.count < $1.folder.utf8.count }
+        guard let around, !SourceFile.same(around.folder, names.own.root),
+            fresh || known?.part.repository?.id != around.id
+        else { return known.map { ($0.part.files, $0.path) } }
+        guard let files = try? await host.bridge?.projectFiles(of: around.id) else { return nil }
+        try Task.checkCancellation()
+        return FolderPath.from(files.root, whole).map { (files, $0) }
     }
 
     /// Goes to a path that was typed whole: a folder, or a file. There, the
@@ -889,9 +1010,9 @@ final class FilesModel {
         let path = FolderPath.join(listing.path, name)
         let shelf = FileShelf.of(host)
         if let draft = shelf.draft(at: path) { return self.show(draft, line: nil, show) }
-        let root = names.map(\.files.root)
-        let inside = root.flatMap { FolderPath.from($0, path) }
-        let draft = shelf.one(ProjectDraft(.new(inside ?? path), root: inside == nil ? "" : root ?? ""))
+        // Of the project, or of the inner one of the repositories around it.
+        let around = names?.file(at: path)
+        let draft = shelf.one(ProjectDraft(.new(around?.path ?? path), root: around?.part.files.root ?? ""))
         shelf.note(draft)
         self.show(draft, line: nil, show)
     }
@@ -902,7 +1023,7 @@ final class FilesModel {
         for listing in listings.values where SourceFile.same(listing.path, folder) {
             Task { await read(listing) }
         }
-        if let names, FolderPath.from(names.files.root, path).map({ !names.files.contains($0) }) == true {
+        if let around = names?.file(at: path), !around.part.files.contains(around.path) {
             Task { try? await project(fresh: true) }
         }
         Task { await readLetters() }

@@ -232,7 +232,11 @@ struct FolderPage: View {
     @ViewBuilder private var folder: some View {
         let drafts = fleet.openPages.first == route ? waiting : listing.unlisted(shelf.drafts, hidden: files.hidden)
         let recent = !listing.searching ? [] : files.recent.filter { row in !drafts.contains { SourceFile.same($0.whole, row.path) } }
-        let rows = listing.shown(hidden: files.hidden)
+        let repositories = repositories
+        // Those that lie in this folder stand above it.
+        let rows = listing.shown(hidden: files.hidden).filter { row in
+            row.kind != .folder || !repositories.contains { SourceFile.same($0.folder, row.path) }
+        }
         if !drafts.isEmpty {
             Section {
                 heading("On this device", first: true)
@@ -245,9 +249,15 @@ struct FolderPage: View {
                 ForEach(recent) { row($0, named: "recent-file-") }
             }
         }
+        if !repositories.isEmpty {
+            Section {
+                heading("Repositories", first: drafts.isEmpty && recent.isEmpty)
+                ForEach(repositories) { repositoryRow($0) }
+            }
+        }
         Section {
-            if !drafts.isEmpty || !recent.isEmpty { heading("In this folder") }
-            if listing.trouble != nil || rows.isEmpty {
+            if !drafts.isEmpty || !recent.isEmpty || !repositories.isEmpty { heading("In this folder") }
+            if listing.trouble != nil || rows.isEmpty, repositories.isEmpty || listing.rows?.isEmpty != false {
                 state
             } else {
                 ForEach(rows) { file in
@@ -257,6 +267,31 @@ struct FolderPage: View {
                 }
             }
         }
+    }
+
+    /// The other repositories of the project, over the folder Files opens
+    /// with, as long as that is in one of them or holds them.
+    private var repositories: [ProjectRepository] {
+        guard fleet.openPages.first == route else { return [] }
+        let all = host.repositories(of: terminal).filter { !$0.isMissing }
+        let place = host.projects.row(for: terminal.id)?.folder
+        let near = (all.map(\.folder) + [place].compactMap { $0 }).contains { FolderPath.holds($0, listing.path) }
+        return near ? all.filter { !SourceFile.same($0.folder, listing.path) } : []
+    }
+
+    private func repositoryRow(_ one: ProjectRepository) -> some View {
+        let row = FolderRow(path: one.folder, kind: .folder)
+        let several = host.projects.repositories(of: terminal, on: host)
+        return Button {
+            tap(row)
+        } label: {
+            FolderRowLabel(
+                symbol: "folder", name: ReviewSource.visible(one.name), detail: "",
+                changed: several?.looks[one.id.key]?.changed == true, opens: true)
+        }
+        .modifier(FolderRowLook(id: "file-repository-" + one.name))
+        .disabled(!reachable(row))
+        .contextMenu { menu(row) }
     }
 
     /// The name of a group of rows, over them: a row too, which passes under
@@ -365,7 +400,7 @@ struct FolderPage: View {
 
     private func identifier(_ file: FolderRow, _ start: String?) -> String {
         if file.kind == .folder { return "file-folder-" + file.name }
-        let path = files.names.flatMap { FolderPath.from($0.files.root, file.path) } ?? file.name
+        let path = files.names?.file(at: file.path).map { $0.part.shown($0.path) } ?? file.name
         return (start ?? "project-file-") + path
     }
 
@@ -441,7 +476,7 @@ struct FolderPage: View {
     private func insert(_ path: String) {
         if terminal.showsChatView {
             let feed = terminal.chatFeed()
-            let near = files.names.flatMap { FolderPath.from($0.files.root, path) } ?? path
+            let near = files.names?.file(at: path).map { $0.part.near($0.path) } ?? path
             let space = feed.draft.isEmpty || feed.draft.last?.isWhitespace == true ? "" : " "
             feed.draft += space + "@" + near + " "
             feed.typed()
@@ -602,6 +637,8 @@ struct FolderRowLabel: View {
     let name: String
     let detail: String
     var letter: Character?
+    /// A repository with changes.
+    var changed = false
     var opens = false
     var busy = false
     @Environment(\.dynamicTypeSize) private var size
@@ -629,12 +666,24 @@ struct FolderRowLabel: View {
                         .foregroundStyle(new ? Ink.added : letter == "D" ? Ink.removed : Ink.secondary)
                         .accessibilityLabel(new ? Text("New") : Text("Changed"))
                 }
+                if changed { ChangesDot() }
                 if opens { WaySign() }
             }
         }
         // A folder's row is as tall as a touch asks, with nothing under its name.
         .frame(minHeight: 36).contentShape(.rect)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A repository that has changes, in the lists of its files.
+struct ChangesDot: View {
+    static var words: String { String(localized: "Changed") }
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 7
+
+    var body: some View {
+        Circle().fill(Ink.secondary).frame(width: min(size, 12), height: min(size, 12))
+            .accessibilityLabel(Text(verbatim: Self.words))
     }
 }
 

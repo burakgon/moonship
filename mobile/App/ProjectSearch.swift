@@ -30,30 +30,45 @@ struct RecentProjectFiles {
         if opened.count > 96 { opened.removeLast() }
     }
 
-    func paths(in key: Data) -> [Data] {
-        Array(opened.lazy.filter { $0.0 == key }.prefix(12).map(\.1))
+    func paths(in key: Data) -> [Data] { latest(in: [key]).map(\.path) }
+
+    /// The latest of several projects together: which of the `keys` each is
+    /// in, and its path there.
+    func latest(in keys: [Data]) -> [(at: Int, path: Data)] {
+        Array(opened.lazy.compactMap { one in keys.firstIndex(of: one.0).map { (at: $0, path: one.1) } }.prefix(12))
     }
 }
 
 /// Build the folded index once per listing. No network calls as the user
 /// types, no copies of file contents and no path comparisons on the UI thread.
 struct ProjectSearch: Sendable {
+    /// Files that are looked for together: those of one repository, whose
+    /// name stands before each path where there are several.
+    struct Group: Sendable {
+        var name: String?
+        let paths: [String]
+    }
+
     private struct Name: Sendable {
         let path: String
+        /// Where the path in its repository begins.
+        let start: String.Index
         let base: String.Index
         let depth: Int
         let recent: Int
 
-        init(_ original: String, recent: Int) {
-            let folded = CommandSearch.normalize(original)
+        /// `head` is the folded name of its repository with a slash.
+        init(_ original: String, after head: String, recent: Int) {
+            let folded = head + CommandSearch.normalize(original)
             path = folded
+            start = folded.utf8.index(folded.startIndex, offsetBy: head.utf8.count)
             base = folded.utf8.lastIndex(of: 47).map { folded.utf8.index(after: $0) } ?? folded.startIndex
             depth = folded.utf8.count(where: { $0 == 47 })
             self.recent = recent
         }
 
         func score(_ term: String, initials: [Unicode.Scalar]) -> (Int, Int)? {
-            if path == term { return (0, 0) }
+            if path == term || start != path.startIndex && path[start...] == term { return (0, 0) }
             let name = path[base...]
             if name == term { return (1, 0) }
             if name.hasPrefix(term) { return (2, name.utf8.count - term.utf8.count) }
@@ -82,17 +97,28 @@ struct ProjectSearch: Sendable {
     private let ordered: [Int]
 
     @concurrent static func build(_ paths: [String], recent: [Data]) async throws -> Self {
+        try await build([Group(paths: paths)], recent: recent.map { (0, $0) })
+    }
+
+    /// `recent`: which group each file opened last is in, and its path there.
+    @concurrent static func build(_ groups: [Group], recent: [(at: Int, path: Data)]) async throws -> Self {
+        let count = groups.reduce(0) { $0 + $1.paths.count }
         var names: [Name] = []
-        names.reserveCapacity(paths.count)
+        names.reserveCapacity(count)
         var recents: [Int] = []
         var rest: [Int] = []
-        rest.reserveCapacity(paths.count)
-        let lookup = Dictionary(recent.enumerated().map { i, key in (key, i) }, uniquingKeysWith: min)
-        for (i, path) in paths.enumerated() {
-            if i % 256 == 0 { try Task.checkCancellation() }
-            let rank = lookup.isEmpty ? nil : lookup[Data(path.utf8)]
-            names.append(Name(path, recent: rank ?? 12))
-            if rank != nil { recents.append(i) } else { rest.append(i) }
+        rest.reserveCapacity(count)
+        for (at, group) in groups.enumerated() {
+            let head = group.name.map { CommandSearch.normalize($0) + "/" } ?? ""
+            let ranks = recent.enumerated().filter { $0.element.at == at }.map { ($0.element.path, $0.offset) }
+            let lookup = Dictionary(ranks, uniquingKeysWith: min)
+            for path in group.paths {
+                let i = names.count
+                if i % 256 == 0 { try Task.checkCancellation() }
+                let rank = lookup.isEmpty ? nil : lookup[Data(path.utf8)]
+                names.append(Name(path, after: head, recent: rank ?? 12))
+                if rank != nil { recents.append(i) } else { rest.append(i) }
+            }
         }
         recents.sort { names[$0].recent < names[$1].recent }
         return Self(index: names, ordered: recents + rest)

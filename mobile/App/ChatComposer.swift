@@ -659,8 +659,24 @@ struct ChatComposer<Over: View>: View {
             // is offered until then, and where the list does not come.
             let found = try? await bridge.projectFiles(terminal: terminal.id, in: hello.folder)
         {
-            let paths = await ChatFiles.of(found.paths)
-            if feed.hello?.chat == hello.chat { feed.paths = paths }
+            var paths = found.paths
+            // Then those of the project's other repositories, each by its
+            // path from the folder the agent works in. Until they are here
+            // its own are offered, or what was offered before.
+            let others = host.repositories(of: terminal).filter {
+                !$0.isMissing && !SourceFile.same($0.folder, found.root)
+            }
+            if others.isEmpty || feed.paths == nil {
+                let own = await ChatFiles.of(paths)
+                if feed.hello?.chat == hello.chat { feed.paths = own }
+            }
+            for one in others {
+                guard let more = try? await bridge.projectFiles(of: one.id) else { continue }
+                paths += more.paths.map(one.path)
+            }
+            guard !others.isEmpty else { return }
+            let all = await ChatFiles.of(paths)
+            if feed.hello?.chat == hello.chat { feed.paths = all }
         }
     }
 

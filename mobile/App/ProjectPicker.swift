@@ -65,10 +65,15 @@ private struct WorkingFile: View {
             await shelf.open(for: host.profile)
             let whole = FolderPath.join(target.root, target.path)
             if let kept = shelf.draft(at: whole) { return show(kept) }
-            guard folder.utf8.elementsEqual(target.folder.utf8) else { throw ProjectFileIssue.changed }
             guard host.has(terminal), let bridge = host.bridge else { throw ProjectFileIssue.offline }
-            let files = try await bridge.projectFiles(terminal: terminal.id, in: folder)
-            guard files.root.utf8.elementsEqual(target.root.utf8) else { throw ProjectFileIssue.changed }
+            let files: ProjectFiles
+            if let repository = target.repository {
+                files = try await bridge.projectFiles(of: repository)
+            } else {
+                guard folder.utf8.elementsEqual(target.folder.utf8) else { throw ProjectFileIssue.changed }
+                files = try await bridge.projectFiles(terminal: terminal.id, in: folder)
+                guard files.root.utf8.elementsEqual(target.root.utf8) else { throw ProjectFileIssue.changed }
+            }
             do {
                 let value = try await host.read(target.path, in: files, of: terminal)
                 if !Task.isCancelled { show(value) }
@@ -104,11 +109,13 @@ private struct ProjectColumn: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            heading(files.names?.files.root ?? terminal.facts.folder)
+            heading
             if let names = files.names {
                 field
                 ProjectOutline(
-                    paths: names.files.paths, matches: results, filtering: !query.isEmpty,
+                    names: names, repositories: host.repositories(of: terminal), marked: marked,
+                    first: host.projects.repositories(of: terminal, on: host)?.chosen, matches: results,
+                    filtering: !query.isEmpty,
                     missed: searched == query && !query.isEmpty && results.isEmpty ? query : nil,
                     drafts: query.isEmpty ? drafts : [], open: { open($0, in: names) }, resume: { present($0, line: nil) }
                 )
@@ -169,13 +176,27 @@ private struct ProjectColumn: View {
     /// Those of this project first.
     private var drafts: [ProjectDraft] {
         let drafts = FileShelf.of(host).drafts
-        let near = drafts.filter { FolderPath.holds(files.names?.files.root ?? terminal.facts.folder, $0.whole) }
+        let roots = files.names?.parts.map(\.files.root) ?? [terminal.facts.folder]
+        let near = drafts.filter { draft in roots.contains { FolderPath.holds($0, draft.whole) } }
         return near + drafts.filter { draft in !near.contains { $0 === draft } }
     }
 
-    private func heading(_ folder: String) -> some View {
+    /// Those of several repositories with changes.
+    private var marked: Set<Data> {
+        let several = host.projects.repositories(of: terminal, on: host)
+        return Set(several?.looks.filter(\.value.changed).keys.map(\.self) ?? [])
+    }
+
+    /// The folder's name; that of the project where it has several repositories.
+    private var title: String {
+        let row = host.projects.row(for: terminal.id)
+        if let row, row.workspace?.repos.count ?? 0 > 1 { return host.projects.projectName(row) }
+        return ((files.names?.own.root ?? terminal.facts.folder) as NSString).lastPathComponent
+    }
+
+    private var heading: some View {
         HStack(spacing: 0) {
-            Text(verbatim: ReviewSource.visible((folder as NSString).lastPathComponent))
+            Text(verbatim: ReviewSource.visible(title))
                 .font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
                 .padding(.leading, 12)
             Spacer(minLength: 0)
@@ -232,6 +253,7 @@ private struct ProjectColumn: View {
     private func read() async {
         reading = true
         defer { reading = false }
+        host.projects.repositories(of: terminal, on: host)?.look()
         _ = try? await files.project(fresh: true)
     }
 
@@ -251,13 +273,13 @@ private struct ProjectColumn: View {
     }
 
     private func open(_ i: Int, in names: ProjectNames) {
-        guard !opening, names.files.paths.indices.contains(i), searched == query else { return }
+        guard !opening, let (part, path) = names.file(i), searched == query else { return }
         let line = ProjectQuery(query).line
         opening = true
         action = Task {
             defer { if !Task.isCancelled { opening = false } }
             do {
-                let value = try await host.read(names.files.paths[i], in: names.files, of: terminal)
+                let value = try await host.read(path, in: part.files, of: terminal)
                 if !Task.isCancelled { present(value, line: line) }
             } catch {
                 if !Task.isCancelled { notice = ProjectCopy.message(error) }
@@ -266,16 +288,44 @@ private struct ProjectColumn: View {
     }
 }
 
+/// What was read of a project's files tells how it was asked for.
+protocol ProjectAnswer {
+    func matches(_ greeting: Greeting?, terminal: TerminalID, folder: String) -> Bool
+    func matches(_ greeting: Greeting?, of id: ProjectID) -> Bool
+}
+extension ProjectFiles: ProjectAnswer {}
+extension ProjectDocument: ProjectAnswer {}
+
 extension Computer {
     /// Whether a terminal is still its own, and can be worked with.
     func has(_ terminal: Terminal) -> Bool { canInteract && terminals[terminal.id] === terminal }
 
-    /// Throws when a project's files are no longer those of the terminal.
-    func check(_ files: ProjectFiles, of terminal: Terminal) throws {
-        guard has(terminal) else { throw ProjectFileIssue.offline }
-        guard files.matches(bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder) else {
-            throw ProjectFileIssue.changed
+    /// The repositories of the project a terminal is in, where it has several.
+    func repositories(of terminal: Terminal) -> [ProjectRepository] {
+        let all = projects.row(for: terminal.id)?.workspace?.repos ?? []
+        return all.count > 1 ? all : []
+    }
+
+    /// What files of a terminal's project are on: its own branch, or that of
+    /// the repository they were read in by its id.
+    struct Stand: Equatable { let branch: Data? }
+
+    /// Nothing once they are no longer the terminal's.
+    func stand(of read: some ProjectAnswer, at terminal: Terminal) -> Stand? {
+        let greeting = bridge?.greeting
+        if read.matches(greeting, terminal: terminal.id, folder: terminal.facts.folder) {
+            return Stand(branch: terminal.workspaceBranch)
         }
+        let all = projects.row(for: terminal.id)?.workspace?.repos ?? []
+        return all.first { read.matches(greeting, of: $0.id) }.map { Stand(branch: Data($0.branch.utf8)) }
+    }
+
+    /// Throws when a project's files are no longer those of the terminal.
+    @discardableResult
+    func check(_ files: ProjectFiles, of terminal: Terminal) throws -> Stand {
+        guard has(terminal) else { throw ProjectFileIssue.offline }
+        guard let stand = stand(of: files, at: terminal) else { throw ProjectFileIssue.changed }
+        return stand
     }
 
     /// A file of a terminal's project, or what is being written in it.
@@ -283,14 +333,12 @@ extension Computer {
         let shelf = FileShelf.of(self)
         await shelf.open(for: profile)
         if let draft = shelf.draft(at: FolderPath.join(files.root, path)) { return draft }
-        try check(files, of: terminal)
+        let stand = try check(files, of: terminal)
         guard let bridge else { throw ProjectFileIssue.offline }
-        let branch = terminal.workspaceBranch
         let file = try await bridge.openFile(path, in: files)
         try Task.checkCancellation()
-        try check(files, of: terminal)
-        guard branch == terminal.workspaceBranch else { throw ProjectFileIssue.changed }
-        return shelf.one(ProjectDraft(SourceFile(file, branch: branch), root: files.root))
+        guard try check(files, of: terminal) == stand else { throw ProjectFileIssue.changed }
+        return shelf.one(ProjectDraft(SourceFile(file, branch: stand.branch), root: files.root))
     }
 }
 
@@ -324,9 +372,16 @@ private struct DraftRows: View {
 }
 
 /// Show the visible part of the outline only. Search uses exactly the same
-/// paths, ranking and line-number handling as Files.
+/// paths, ranking and line-number handling as Files. Where the project has
+/// several repositories they are its first rows, each a folder that opens by
+/// itself.
 private struct ProjectOutline: View {
-    let paths: [String]
+    let names: ProjectNames
+    let repositories: [ProjectRepository]
+    /// Those with changes.
+    let marked: Set<Data>
+    /// The one that stands open at first.
+    let first: Data?
     let matches: [Int]
     let filtering: Bool
     /// What was looked for in vain, once the search is through.
@@ -339,11 +394,14 @@ private struct ProjectOutline: View {
         let path: String
         let depth: Int
         let file: Int?
+        /// The name of the repository that this row is.
+        var repository: String?
         var id: Data { Data(path.utf8) }
     }
     private struct Key: Equatable {
         let expanded: Set<Data>
-        let paths: [String]
+        let names: UUID
+        let repositories: [ProjectID]
     }
     @State private var expanded = Set<Data>()
     @State private var rows = [Entry]()
@@ -353,7 +411,7 @@ private struct ProjectOutline: View {
             if !drafts.isEmpty { DraftRows(drafts: drafts, resume: resume) }
             if filtering {
                 ForEach(matches, id: \.self) { i in
-                    if paths.indices.contains(i) { entry(Entry(path: paths[i], depth: 0, file: i)) }
+                    if let (part, path) = names.file(i) { entry(Entry(path: part.shown(path), depth: 0, file: i)) }
                 }
             } else {
                 ForEach(rows) { row in entry(row) }
@@ -362,14 +420,19 @@ private struct ProjectOutline: View {
         .listStyle(.plain).scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 40)
         .overlay {
-            if paths.isEmpty, drafts.isEmpty {
+            if names.parts.allSatisfy(\.files.paths.isEmpty), repositories.isEmpty, drafts.isEmpty {
                 ContentUnavailableView("No project files", systemImage: "folder")
             } else if let missed {
                 ContentUnavailableView.search(text: missed)
             }
         }
-        .task(id: Key(expanded: expanded, paths: paths)) {
-            let result = await Self.outline(paths, expanded: expanded)
+        .onAppear {
+            if expanded.isEmpty, let one = repositories.first(where: { $0.id.key == first }) {
+                expanded = [Data(one.name.utf8)]
+            }
+        }
+        .task(id: Key(expanded: expanded, names: names.id, repositories: repositories.map(\.id))) {
+            let result = await Self.outline(names, repositories, expanded: expanded)
             if !Task.isCancelled { rows = result }
         }
     }
@@ -377,7 +440,10 @@ private struct ProjectOutline: View {
     private func entry(_ row: Entry) -> some View {
         let folder = row.file == nil
         let showing = expanded.contains(row.id)
-        let label = ReviewSource.visible(filtering ? row.path : (row.path as NSString).lastPathComponent)
+        let whole = filtering || row.repository != nil
+        let label = ReviewSource.visible(whole ? row.path : (row.path as NSString).lastPathComponent)
+        let one = row.repository.flatMap { name in repositories.first { $0.name == name } }
+        let changed = one.map { marked.contains($0.id.key) } == true
         return Button {
             if let index = row.file {
                 open(index)
@@ -394,20 +460,50 @@ private struct ProjectOutline: View {
                 }
                 Image(systemName: folder ? "folder" : FolderRow(path: row.path, kind: .file).symbol)
                     .font(.subheadline).foregroundStyle(.secondary).frame(width: 16)
-                Text(verbatim: label).font(.subheadline).lineLimit(1).truncationMode(.middle)
+                Text(verbatim: label).font(.subheadline.weight(one == nil ? .regular : .medium)).lineLimit(1)
+                    .truncationMode(.middle)
+                if changed {
+                    Spacer(minLength: 4)
+                    ChangesDot().padding(.trailing, 6)
+                }
             }
             .padding(.leading, CGFloat(min(5, row.depth)) * 13)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityLabel(Text(verbatim: changed ? label + ", " + ChangesDot.words : label))
         .accessibilityValue(folder ? Text(showing ? "Expanded" : "Collapsed") : Text(verbatim: ""))
         .accessibilityIdentifier((folder ? "inspector-folder-" : "inspector-file-") + row.path)
         .listRowSeparator(.hidden).listRowBackground(Color.clear)
         .listRowInsets(.init(top: 0, leading: 10, bottom: 0, trailing: 8))
     }
 
-    @concurrent private static func outline(_ paths: [String], expanded: Set<Data>) async -> [Entry] {
+    /// The rows in sight: those of each repository under its name, which is
+    /// there before its files are listed, and last those that are in none.
+    @concurrent private static func outline(
+        _ names: ProjectNames, _ repositories: [ProjectRepository], expanded: Set<Data>
+    ) async -> [Entry] {
+        var result = [Entry]()
+        for one in repositories where !one.isMissing {
+            let row = Entry(path: one.name, depth: 0, file: nil, repository: one.name)
+            result.append(row)
+            guard expanded.contains(row.id), let part = names.parts.first(where: { $0.repository?.id == one.id })
+            else { continue }
+            result += outline(part.files.paths, in: one.name, from: part.first, expanded: expanded)
+        }
+        for part in names.parts where part.repository == nil {
+            result += outline(part.files.paths, in: nil, from: part.first, expanded: expanded)
+        }
+        return result
+    }
+
+    /// Those of files listed together: `first` is the place of the first
+    /// among all of them.
+    nonisolated private static func outline(
+        _ paths: [String], in repository: String?, from first: Int, expanded: Set<Data>
+    ) -> [Entry] {
+        let top = repository.map { $0 + "/" } ?? ""
+        let above = repository == nil ? 0 : 1
         var result = [Entry]()
         var seen = Set<Data>()
         // The Bridge sorts paths bytewise. Keep each folder's files
@@ -421,7 +517,7 @@ private struct ProjectOutline: View {
             var start = path.startIndex
             var depth = 0
             while let slash = path[start...].firstIndex(of: "/") {
-                let folder = Entry(path: String(path[..<slash]), depth: depth, file: nil)
+                let folder = Entry(path: top + path[..<slash], depth: above + depth, file: nil)
                 if seen.insert(folder.id).inserted {
                     finish(below: depth)
                     result.append(folder)
@@ -433,7 +529,7 @@ private struct ProjectOutline: View {
             if !path[start...].contains("/") {
                 finish(below: depth)
                 while pending.count <= depth { pending.append([]) }
-                pending[depth].append(Entry(path: path, depth: depth, file: i))
+                pending[depth].append(Entry(path: top + path, depth: above + depth, file: first + i))
             }
         }
         finish(below: -1)

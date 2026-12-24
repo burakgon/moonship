@@ -91,7 +91,13 @@ extension Computer {
     /// line. `folder`: where the conversation is.
     func open(_ link: ChatLink, from folder: String, in terminal: Terminal) async throws {
         guard has(terminal), let bridge else { throw ProjectFileIssue.offline }
-        let files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
+        // Of several repositories of the project it is in the inner one.
+        let around = repositories(of: terminal).filter { !$0.isMissing && link.inside($0.folder, from: folder) != nil }
+            .max { $0.folder.utf8.count < $1.folder.utf8.count }
+        var files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
+        if let around, !SourceFile.same(around.folder, files.root) {
+            files = try await bridge.projectFiles(of: around.id)
+        }
         try check(files, of: terminal)
         guard let path = link.inside(files.root, from: folder) else { throw ChatLinkElsewhere() }
         let file = try await read(path, in: files, of: terminal)

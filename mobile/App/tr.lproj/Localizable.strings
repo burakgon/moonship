@@ -611,6 +611,7 @@
 "Push %@?" = "%@ gönderilsin mi?";
 "Pushed %@." = "%@ gönderildi.";
 "Hooks run on %@ before anything goes to a remote." = "Uzak depolara bir şey gitmeden önce %@ üzerinde kancalar çalışır.";
+"Repositories" = "Depolar";
 
 "You said, %@" = "Siz dediniz ki: %@";
 "%@ said, %@" = "%1$@ dedi ki: %2$@";

@@ -167,8 +167,7 @@ struct SourceGone: LocalizedError {
     func holds(_ file: SourceFile) -> Bool {
         switch file.hand {
         case .project(let document, let branch):
-            host.has(terminal) && branch == terminal.workspaceBranch
-                && document.matches(host.bridge?.greeting, terminal: terminal.id, folder: terminal.facts.folder)
+            host.has(terminal) && host.stand(of: document, at: terminal) == .init(branch: branch)
         case .remote(let revision, _): host.fileSession.map { revision.matches($0) } ?? false
         case .kept: false
         case .none: true
@@ -187,20 +186,26 @@ struct SourceGone: LocalizedError {
         }
     }
 
-    /// The file through the project of the Terminal's folder; nothing where
-    /// that is another project, or lists the file no more.
+    /// The file through the project of the Terminal's folder, or through the
+    /// repository of it that the file is in; nothing where that is another
+    /// project, or lists the file no more.
     private func inProject(_ draft: ProjectDraft) async throws -> SourceFile? {
         guard !draft.root.isEmpty, host.has(terminal), host.profile.mode == .moonship, let bridge = host.bridge
         else { return nil }
-        let branch = terminal.workspaceBranch
         do {
-            if case .project(let document, _) = draft.file.hand, holds(draft.file) {
+            if case .project(let document, let branch) = draft.file.hand, holds(draft.file) {
                 do {
                     return SourceFile(try await bridge.checkFile(document), branch: branch)
                 } catch let issue as ProjectFileIssue where issue == .changed {}
             }
-            let files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
+            // In another repository of the project than the Terminal's folder.
+            let beside = host.repositories(of: terminal).first { SourceFile.same($0.folder, draft.root) }
+            let files =
+                if let beside { try await bridge.projectFiles(of: beside.id) } else {
+                    try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
+                }
             guard SourceFile.same(files.root, draft.root), files.contains(draft.file.path) else { return nil }
+            let branch = host.stand(of: files, at: terminal)?.branch
             return SourceFile(try await bridge.openFile(draft.file.path, in: files), branch: branch)
         } catch let issue as ProjectFileIssue where issue != .busy && issue != .offline {
             return nil

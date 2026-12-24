@@ -206,11 +206,16 @@ final class Repositories {
         }
     }
 
+    /// Returns once all were looked at.
+    func looked() async {
+        look()
+        while let looking { await looking.value }
+    }
+
     /// Reads all of them anew, as a person asks for it.
     func refresh() async {
-        look()
         for one in all where one.id.key == chosen || isOpen(one.id.key) { read(one) }
-        while let looking { await looking.value }
+        await looked()
         await book(chosen)?.settled()
     }
 
