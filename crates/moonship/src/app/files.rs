@@ -291,7 +291,8 @@ pub struct Files {
     last_body: Option<Rect>,
     /// What the button that gives chosen lines to an agent says.
     pub asks: String,
-    /// The name of the project the file is in, where it is known.
+    /// The name of the project the file is in, or of its repository where
+    /// the project has several, where it is known.
     pub project: Option<String>,
     /// The note being written, what the head says of the notes and when
     /// the window told it, the resolved notes shown whole, and the text the

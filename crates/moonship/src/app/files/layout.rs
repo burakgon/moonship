@@ -745,6 +745,9 @@ impl Files {
             "editor"
         };
         let mut out = format!("files {} {} {mode} {:?}\n", self.id, b.panel, self.dialog);
+        if let Some(path) = self.path() {
+            let _ = writeln!(out, "files-where {}", self.crumb(path, i32::MAX, s).join(" / "));
+        }
         if let Some((question, _)) = &self.question {
             let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root);
             let _ = writeln!(out, "file-destination {} {} {}", visible(self.connection.name()), visible(root), visible(self.path().unwrap_or("")));

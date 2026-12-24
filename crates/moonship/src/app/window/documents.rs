@@ -284,7 +284,13 @@ impl Viewer {
             view.request_frame();
         }
         let asks = self.files.as_ref().map(|file| self.ask_label(file.id));
-        let project = self.files.as_ref().and_then(|file| Some(self.bar.as_ref()?.projects.workspace(file.id)?.project.clone()));
+        // Over a file stands the name it is found under in the list of files:
+        // that of its project, or of its repository where there are several.
+        let project = self.files.as_ref().and_then(|file| {
+            let bar = self.bar.as_ref()?;
+            let repository = bar.repository_at(&file.stand()).map(str::to_owned);
+            repository.or_else(|| Some(bar.projects.workspace(file.id)?.project.clone()))
+        });
         if let Some(file) = &mut self.files {
             file.project = project;
             file.tab_close = self.bar.as_ref().and_then(|bar| bar.close_document(file.tab));

@@ -214,9 +214,11 @@ fn files_of_one_name_are_told_apart_by_their_repositories() {
     both.app.menu_of("ship-file 0");
     both.app.choose("Open File");
     until(|| labels(&mut both.app) == ["README.md"]);
+    see(&mut both.app, "\nfiles-where web / README.md\n");
     both.app.menu_of("ship-file 1.0");
     both.app.choose("Open File");
     until(|| labels(&mut both.app) == ["web/README.md", "server/README.md"]);
+    see(&mut both.app, "\nfiles-where server / README.md\n");
     both.app.ask("command 21");
     until(|| both.app.ask("copy").contains("of server"));
 }
