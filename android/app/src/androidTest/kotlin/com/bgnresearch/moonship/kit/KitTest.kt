@@ -1166,9 +1166,10 @@ internal class KitTest {
             WindowCompat.getInsetsController(ui.activity.window, ui.activity.window.decorView).hide(WindowInsetsCompat.Type.ime())
         }
         val came = List(6) {
-            assertTrue("the keyboard stays", within(10_000) { keys() == null })
-            settle()
+            // While the one before moves out it is out of the list of windows for a moment, and in it again.
+            assertTrue("the keyboard stays", within(10_000) { keys() == null && run { settle(); keys() == null } })
             ui.runOnUiThread { open = true }
+            assertTrue("nothing came to the front", within(10_000) { !ui.activity.hasWindowFocus() })
             within(10_000) { keys() != null }.also {
                 val said = saidOfKeyboard()
                 assertTrue("the window came with $said", said == null || "STATE_VISIBLE" in said)
