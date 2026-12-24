@@ -2,6 +2,8 @@
 //! what a program does once is the main one's to do, whichever of them is in
 //! front, and each has what the others are told.
 use super::*;
+#[path = "own_window/pictures.rs"]
+mod pictures;
 #[path = "own_window/roads.rs"]
 mod roads;
 #[path = "own_window/seen.rs"]

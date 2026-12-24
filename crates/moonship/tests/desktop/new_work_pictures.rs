@@ -9,18 +9,26 @@ use super::starting::{
 use super::*;
 
 /// Where they go and which are asked for: all, or those whose name has one
-/// of the words of `PAGE_ONLY`.
-struct Pictures {
+/// of the words asked for.
+pub(super) struct Pictures {
     folder: std::path::PathBuf,
     only: Option<String>,
 }
 
 impl Pictures {
-    fn wants(&self, name: &str) -> bool {
+    /// Those `OF_ONLY` names, into the folder that `OF_PICTURES` does.
+    pub(super) fn asked(of: &str) -> Self {
+        let named = format!("{of}_PICTURES");
+        let folder = std::env::var(&named).unwrap_or_else(|_| panic!("{named}")).into();
+        std::fs::create_dir_all(&folder).unwrap();
+        Self { folder, only: std::env::var(format!("{of}_ONLY")).ok() }
+    }
+
+    pub(super) fn wants(&self, name: &str) -> bool {
         self.only.as_ref().is_none_or(|only| only.split(',').any(|word| name.contains(word)))
     }
 
-    fn take(&self, app: &mut App, name: &str) {
+    pub(super) fn take(&self, app: &mut App, name: &str) {
         if !self.wants(name) {
             return;
         }
@@ -69,9 +77,7 @@ fn page(app: &mut App) {
 #[test]
 #[ignore]
 fn pictures_of_the_page_of_new_work() {
-    let folder = std::env::var("PAGE_PICTURES").expect("PAGE_PICTURES");
-    let pictures = Pictures { folder: folder.into(), only: std::env::var("PAGE_ONLY").ok() };
-    std::fs::create_dir_all(&pictures.folder).unwrap();
+    let pictures = Pictures::asked("PAGE");
     // As it is first seen, and what a press on each part of it brings.
     let host = Client::new();
     let mut app = window(&host);
