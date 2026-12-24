@@ -106,14 +106,24 @@ fn versions(ms: &Moonship, args: &[&str]) -> String {
     ok(ms, &[&["agents", "versions"], args].concat())
 }
 
+/// The second it is, as a reading tells the time.
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// A line of JSON without the time it was read at, and that time.
+fn parted(line: &str) -> (&str, u64) {
+    let (before, read) = line.rsplit_once(",\"read\":").unwrap_or_else(|| panic!("{line}"));
+    (before, read.strip_suffix('}').unwrap().parse().unwrap())
+}
+
 /// Each line of JSON without the time it was read at, which is checked to
 /// be within the last minutes.
 fn unread(told: &str) -> Vec<String> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let now = now();
     told.lines()
         .map(|line| {
-            let (before, read) = line.rsplit_once(",\"read\":").unwrap_or_else(|| panic!("{line}"));
-            let read: u64 = read.strip_suffix('}').unwrap().parse().unwrap();
+            let (before, read) = parted(line);
             assert!(now.abs_diff(read) < 600, "{line}");
             format!("{before}}}")
         })
@@ -139,6 +149,7 @@ fn each_agent_is_told_with_the_newest_its_way_of_installing_brings_and_the_comma
     let host = "antigravity-cli-auto-updater-974169037036.us-central1.run.app";
 
     let told = versions(&ms, &["--json"]);
+    let looked = now();
     assert_eq!(
         unread(&told),
         [
@@ -168,11 +179,17 @@ fn each_agent_is_told_with_the_newest_its_way_of_installing_brings_and_the_comma
     std::fs::remove_dir_all(ms.dir.join("releases/releases.openai.com")).unwrap();
     assert_eq!(unread(&versions(&ms, &["--json", "codex", "claude"])), unread(&told)[..2].to_vec().into_iter().rev().collect::<Vec<_>>());
     assert_eq!(runs(&ms).len(), 5);
-    // Asked anew, an address that does not answer keeps what it told
-    // before, and its time.
+    // Asked anew, in a later second, an address that does not answer keeps
+    // what it told before, and its time: that of the first look, though the
+    // program's version is read now. The first tells the older of the two,
+    // which may be the second before.
+    while now() == looked {
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let codex = versions(&ms, &["--json", "--fresh", "codex"]);
     assert_eq!(unread(&codex), unread(&told)[1..2]);
-    assert_eq!(codex.rsplit_once("\"read\":").unwrap().1, told.lines().nth(1).unwrap().rsplit_once("\"read\":").unwrap().1.to_owned() + "\n");
+    let first = parted(told.lines().nth(1).unwrap()).1;
+    assert!((first..=looked).contains(&parted(codex.trim_end()).1), "looked in {looked}: {told}{codex}");
     // One that answers now is asked, also anew.
     antigravity(&ms, r#"{"version":"1.6.1","url":"https://storage.googleapis.com/x","sha512":"x"}"#);
     assert_eq!(
