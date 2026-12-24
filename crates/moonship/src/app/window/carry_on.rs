@@ -288,15 +288,14 @@ impl Viewer {
         }
     }
 
-    /// Where it is drawn: as the notice of a Terminal on its way is, over
-    /// the bottom of the main area, as wide as its words.
+    /// Where it is drawn: as the notice of a Terminal on its way is, at the
+    /// foot of the work, as wide as its words.
     fn fall_area(&self, words: &str) -> Rect {
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
         let main = self.main_workspace();
         let wide = (Style::Tab.wide(words) * self.glyphs.scale).ceil() as i32 + px(34. + 12. + 28. + 8.);
         let width = wide.min(main.width - px(24.)).max(0);
-        let height = px(34.);
-        Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height }
+        self.at_foot(width, px(34.))
     }
 
     pub(super) fn draw_fall(&self, marks: &mut Vec<Mark<'_>>) {

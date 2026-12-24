@@ -298,6 +298,8 @@ pub struct Talk {
     pub(super) line_dropped: std::cell::Cell<bool>,
     /// Where the cards were drawn last: their column and their foot.
     pub(super) cards_place: Option<(Rect, i32)>,
+    /// The field as it was drawn last, with all that stands over it.
+    pub foot: Option<Rect>,
     /// The approval asked for whole, having come cut, and the one whose
     /// whole came: what it still lacks past 4 MB is not to be had.
     whole_asked: Option<String>,
@@ -496,6 +498,7 @@ impl Talk {
             code_room: std::cell::Cell::new(None),
             line_dropped: std::cell::Cell::new(false),
             cards_place: None,
+            foot: None,
             whole_asked: None,
             whole_got: None,
             opened: feed::Opened::default(),
@@ -1497,6 +1500,7 @@ impl Talk {
         self.spin = spin;
         // What stands over the field, where that is drawn at all.
         self.notices_said.clear();
+        self.foot = None;
         self.pictures.begin();
         self.plans.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));

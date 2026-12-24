@@ -61,6 +61,22 @@ impl Viewer {
         })
     }
 
+    /// Whether nothing of the window's own lies over the work, and so over
+    /// its chats.
+    fn chats_in_sight(&self) -> bool {
+        !self.starting.writing() && self.changes.is_none() && self.files.is_none() && !self.page_in_front()
+    }
+
+    /// Where a card this wide and high says something over the work: in its
+    /// middle at the foot, and over the field of a chat that has that place.
+    pub(super) fn at_foot(&self, width: i32, height: i32) -> Rect {
+        let px = |n: f64| (self.glyphs.scale * n).round() as i32;
+        let main = self.main_workspace();
+        let card = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
+        let y = if self.chats_in_sight() { self.talks.over_feet(card, px(8.)).max(main.y) } else { card.y };
+        Rect { y, ..card }
+    }
+
     /// Hands it to the chats, each of which says it in its sentence.
     pub(super) fn tell_chats_of_link(&self) {
         let word = self.lost_word().map(|(says, button)| (if says.ends_with('…') { says } else { says + "." }, button));
@@ -69,9 +85,8 @@ impl Viewer {
 
     fn link_word(&self) -> Option<Word> {
         // The card of the computers says it too, and is enough. So is a chat
-        // that says it, where nothing lies over the chat.
-        let over_work = self.starting.writing() || self.changes.is_some() || self.files.is_some() || self.page_in_front();
-        if self.opening() || self.computers.is_some() || !over_work && self.talks.said_away() {
+        // that says it.
+        if self.opening() || self.computers.is_some() || self.chats_in_sight() && self.talks.said_away() {
             return None;
         }
         let (says, label) = self.lost_word()?;
@@ -84,7 +99,7 @@ impl Viewer {
         // In a narrow window the words go on to the next line, as a toast's do.
         let lines = lines_of(&says, Style::Tab, width - px(48.) - button, LINES, self.glyphs.scale);
         let height = px(38.) + px(LINE) * (lines.len().max(1) as i32 - 1);
-        let card = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
+        let card = self.at_foot(width, height);
         let button = away.then(|| Rect { x: card.x + card.width - button, y: card.y + (height - px(28.)) / 2, width: button - px(5.), height: px(28.) });
         Some(Word { card, button, label, says, lines })
     }

@@ -166,6 +166,8 @@ pub(crate) struct Talks {
     held: Option<u32>,
     /// A chat drawn last says that its computer does not answer.
     said_away: std::cell::Cell<bool>,
+    /// The field of each chat drawn last, with all that stands over it.
+    feet: RefCell<Vec<crate::app::sidebar::Rect>>,
 }
 
 /// Why words handed to a chat did not go into its field (`Talks::paste_now`):
@@ -1110,6 +1112,7 @@ impl Talks {
                 if talk.says_away() {
                     self.said_away.set(true);
                 }
+                self.feet.borrow_mut().extend(talk.foot);
                 talk.older(&frame);
                 if talk.focused {
                     caret = talk.caret;
@@ -1120,9 +1123,11 @@ impl Talks {
     }
 
     /// What is said of a computer while it does not answer, with the button
-    /// that leads back to it: each of its chats says it over its field.
+    /// that leads back to it: each of its chats says it over its field. Told
+    /// each time before they are drawn.
     pub fn away(&self, route: &Connection, word: Option<&(String, Option<&'static str>)>) {
         self.said_away.set(false);
+        self.feet.borrow_mut().clear();
         for talk in self.talks.borrow_mut().iter_mut() {
             talk.away = word.filter(|_| talk.route.same(route)).cloned();
         }
@@ -1131,6 +1136,13 @@ impl Talks {
     /// Whether a chat as it was drawn last said it.
     pub fn said_away(&self) -> bool {
         self.said_away.get()
+    }
+
+    /// How far down `card` goes and lies over no field of the chats as they
+    /// were drawn last, `gap` over what it would lie on.
+    pub fn over_feet(&self, card: crate::app::sidebar::Rect, gap: i32) -> i32 {
+        let meets = |foot: &&crate::app::sidebar::Rect| card.x < foot.x + foot.width && foot.x < card.x + card.width && card.y < foot.y + foot.height + gap && foot.y < card.y + card.height + gap;
+        self.feet.borrow().iter().filter(meets).map(|foot| foot.y - gap - card.height).min().unwrap_or(card.y)
     }
 
     /// The card of each chat that asks, again, over the Panes faded for not

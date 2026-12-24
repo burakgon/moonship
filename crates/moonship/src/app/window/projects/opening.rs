@@ -843,8 +843,7 @@ impl Viewer {
         let main = self.main_workspace();
         let wide = (Style::Tab.wide(&self.opening_says().0) * self.glyphs.scale).ceil() as i32 + px(84.);
         let width = wide.min(main.width - px(24.)).max(0);
-        let height = px(34.);
-        Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height }
+        self.at_foot(width, px(34.))
     }
 
     pub(in super::super) fn describe_opening(&self, rows: &mut String) {
@@ -871,7 +870,7 @@ impl Viewer {
         let width = (main.width - px(24.)).min(px(610.)).max(0);
         let lines = crate::app::tasks_page::lines_of(text, Style::Tab, width - px(24.), 8, scale);
         let height = px(16.) + px(18.) * lines.len() as i32;
-        let area = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
+        let area = self.at_foot(width, height);
         card::small(area, 10., scale, &self.theme, marks);
         let mut p = Paint { marks, scale };
         for (i, line) in lines.iter().enumerate() {

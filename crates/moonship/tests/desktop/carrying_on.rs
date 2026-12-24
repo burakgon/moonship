@@ -98,6 +98,46 @@ fn from_plus_the_fallback_starts_with_the_model_chosen_for_that_start() {
     says(&mut app);
 }
 
+/// It is said until it is put away: at the foot of a chat it lay over the
+/// model, the mode and Send all that time.
+#[test]
+fn what_is_said_of_a_fallback_that_started_as_a_chat_lies_over_nothing_of_its_field() {
+    let host = Client::new();
+    two(&host);
+    install_in(&host, "chat", include_str!("../chat/claude.pl"));
+    let plan = std::fs::read_to_string(host.0.join("plan")).unwrap();
+    // Asked for its plan it is the one before; else it is a chat.
+    let chats = format!("case \" $* \" in *' --no-session-persistence '*) ;; *) exec '{}' \"$@\";; esac\n[ \"$1\" = -p ] ||", host.0.join("chat").display());
+    install_in(&host, "plan", &plan.replacen("[ \"$1\" = -p ] ||", &chats, 1));
+    let orbit = host.0.join("Orbit").canonicalize().unwrap();
+    std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();
+    std::fs::write(host.0.join("config/settings"), "new-work-agent = claude@work\n").unwrap();
+    let mut app = window(&host, true);
+    until(|| app.scene().contains("\nfoot-can-work local.claude@personal "));
+    until(|| app.new_tab().iter().any(|row| row == "Claude Code · Work"));
+    app.click("picker-open-as chat");
+    until(|| app.scene().lines().any(|line| line.starts_with("picker-open-as chat ") && line.ends_with(" chosen")));
+    app.pick("Claude Code · Work");
+    see(&mut app, "\ntalk-composer ");
+    says(&mut app);
+    app.ask("commit hello");
+    send_key(&mut app, RETURN, 0);
+    until(|| app.scene().contains("\ntalk-text "));
+    app.still();
+    for size in ["1280 800", "700 500"] {
+        app.ask(&format!("resize {size}"));
+        app.still();
+        let scene = app.scene();
+        let place = |of: &str, skip: usize| -> [i32; 4] {
+            let line = scene.lines().find_map(|line| line.strip_prefix(of)).unwrap_or_else(|| panic!("no {of}: {scene}"));
+            let all: Vec<i32> = line.split(' ').skip(skip).take(4).map(|n| n.parse().unwrap()).collect();
+            all.try_into().unwrap()
+        };
+        let (said, field) = (place("profiles fallen ", 1), place("talk-composer ", 1));
+        assert!(said[1] > 0 && said[1] + said[3] < field[1], "{size}: {said:?} {field:?}");
+    }
+}
+
 /// Notes for a new agent go to the account new work starts with, which the
 /// menu names, and not to the agent's own.
 #[test]
