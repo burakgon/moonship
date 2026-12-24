@@ -617,9 +617,8 @@ fn a_new_branch_is_made_in_every_repository_that_is_ticked() {
     // Each has a list of its own to start from.
     app.click("new-from-of 1");
     see(app, "picker card ");
-    until(|| app.scene().contains(" topic"));
     app.ask("commit topic");
-    app.ask(starting::RETURN);
+    app.pick("topic");
     until(|| starting::place(app) == "New Branch | Named after your task, from main in web, topic in server");
     app.ask(starting::ESCAPE);
     app.ask("commit Keep the login");
@@ -634,6 +633,30 @@ fn a_new_branch_is_made_in_every_repository_that_is_ticked() {
     app.choose("New Workspace from Here…");
     see(app, "new-workspace page ");
     until(|| starting::place(app) == "New Branch | Named after your task, from ms/keep-the-login, in web and server");
+}
+
+/// Each says its name and the branch it starts from as wholly in a narrow
+/// window as in a wide one, there under the label of them all, and the page
+/// scrolls down to the foot of the card and no further.
+#[test]
+fn a_narrow_window_has_room_for_each_repository_and_where_it_starts() {
+    let mut both = Both::with(|host, _, _| install_in(host, ".local/bin/claude", starting::AGENT));
+    let app = &mut both.app;
+    starting::new_card(app);
+    starting::options(app);
+    until(|| details(app).len() >= 5);
+    let places = |app: &mut App| ["new-options page ", "new-tick 1 ", "new-from-of 1 "].map(|what| rect_of(&app.scene(), what));
+    let [card, tick, from] = places(app);
+    assert!(tick[0] > card[0] + 200, "beside the label: {card:?} {tick:?}");
+    app.ask("resize 640 700");
+    app.ask("wheel 900 300 -80");
+    app.still();
+    let [narrow, under, starts] = places(app);
+    assert!(narrow[2] < card[2] && under[0] < narrow[0] + 40, "under the label: {narrow:?} {under:?}");
+    assert_eq!(starts[2], from[2], "as wide as it was");
+    let floor = rect_of(&app.scene(), "card window ");
+    let below = floor[1] + floor[3] - narrow[1] - narrow[3];
+    assert!((24..=40).contains(&below), "{below} under the card's foot");
 }
 
 /// Work goes into the project's own repository alone once the other's tick

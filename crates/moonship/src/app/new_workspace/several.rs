@@ -347,6 +347,12 @@ impl Several {
         self.ones.get_mut(self.open?)
     }
 
+    /// What the list of all one can start from says while nothing is typed
+    /// in it. It stands over the names, so it says whose they are.
+    pub fn searches(&self) -> Option<String> {
+        self.ones.get(self.open?).map(|one| format!("Search branches, pull requests, commits in {}", one.shown()))
+    }
+
     /// Those that are ticked.
     pub fn taking(&self) -> impl Iterator<Item = &One> {
         self.ones.iter().filter(|one| one.ticked)
@@ -551,6 +557,10 @@ pub(super) mod tests {
         each.ones[1].place = Place::From("main".into(), "Local branch".into());
         assert_eq!(ways(&each), ["main, in web and server", "main, in 2 repositories", "main"]);
         assert_eq!(each.stuck(), None);
+        // The list it is chosen in says whose branches these are.
+        assert_eq!(each.searches(), None);
+        each.open = Some(1);
+        assert_eq!(each.searches().as_deref(), Some("Search branches, pull requests, commits in server"));
     }
 
     /// The project's own row of the folder without Git: the list and what is

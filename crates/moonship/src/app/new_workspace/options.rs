@@ -214,6 +214,9 @@ const PAD: f64 = 12.;
 const RULE: f64 = 9.;
 /// A line of what runs first in several repositories.
 const SAID: f64 = 17.;
+/// The least room at the right of their label for the names of repositories
+/// and where each starts: with less they stand under it, as wide as the card.
+const BESIDE: f64 = 260.;
 
 /// Where what is typed goes in a field of the card.
 pub(super) fn inside(r: Rect, scale: f64) -> Rect {
@@ -575,7 +578,9 @@ impl NewWorkspace {
         let heads: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| matches!(e, Entry::Head(_))).map(|(n, _)| n).collect();
         let layout = list.lay_out(room.size, room.scale, (entries.len(), self.entries("").len()), None).with_heads(heads);
         let now = now();
-        Some(list.draw(&layout, theme, "Search branches, pull requests, commits", "No branch, pull request or commit has that name", None, |at| Self::item(&entries[at], now), marks))
+        let hint = self.several.as_ref().and_then(Several::searches);
+        let hint = hint.as_deref().unwrap_or("Search branches, pull requests, commits");
+        Some(list.draw(&layout, theme, hint, "No branch, pull request or commit has that name", None, |at| Self::item(&entries[at], now), marks))
     }
 
     pub(super) fn describe_from(&self, room: Room) -> Option<String> {
@@ -622,8 +627,9 @@ impl NewWorkspace {
             // them goes down by as much.
             Some(several) => {
                 let r = row(&mut opts, "Repositories");
-                let (rows, high) = Rows::lay(several, r, self.rows_scrolled, scale);
-                row_y += high - r.height;
+                let at = if r.width < px(BESIDE) { Rect { x, y: r.y + r.height, width, ..r } } else { r };
+                let (rows, high) = Rows::lay(several, at, self.rows_scrolled, scale);
+                row_y += at.y + high - r.y - r.height;
                 opts.rows = Some(rows);
             }
             None => opts.from = Some(row(&mut opts, "Start From")),

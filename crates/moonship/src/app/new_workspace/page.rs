@@ -163,7 +163,8 @@ impl NewWorkspace {
         // moves nothing: the page scrolls as far as its foot where it goes
         // further.
         let unfolded = self.unfolded();
-        let details_high = if unfolded { f64::from(self.lay_options(Rect::default(), 0, scale).1) / scale } else { 0. };
+        let details_wide = px(CARD_WIDE).min(area.width - 2 * px(MARGIN)).max(0);
+        let details_high = if unfolded { f64::from(self.lay_options(Rect { width: details_wide, ..Rect::default() }, 0, scale).1) / scale } else { 0. };
         let reach = if unfolded { LEAD + LEAD_GAP + card_high + CARD_GAP + details_high } else { 0. };
         let most = px((top + total.max(reach) + MARGIN - high).max(0.));
         let shift = px(self.scrolled).clamp(0, most);
@@ -188,9 +189,8 @@ impl NewWorkspace {
         let foot = card.rect.y + card.rect.height;
         // The details hang from the card's right end, in the main area.
         let options = unfolded.then(|| {
-            let width = px(CARD_WIDE).min(area.width - 2 * px(MARGIN)).max(0);
-            let x = (card.rect.x + card.rect.width - width).max(area.x + px(MARGIN));
-            self.lay_options(Rect { x, y: 0, width, height: 0 }, foot + px(CARD_GAP), scale).0
+            let x = (card.rect.x + card.rect.width - details_wide).max(area.x + px(MARGIN));
+            self.lay_options(Rect { x, y: 0, width: details_wide, height: 0 }, foot + px(CARD_GAP), scale).0
         });
         let menu = self.composer.menu.as_ref().map(|menu| self.lay_menu(menu, &card, area, scale));
         let note = note.map(|lines| (Rect { x: column.x + px(4.), y: foot + px(NOTE_GAP), width: column.width - px(8.), height: px(NOTE * lines.len() as f64) }, lines));
