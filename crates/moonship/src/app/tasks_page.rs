@@ -1670,7 +1670,7 @@ impl TasksPage {
                 choices.into_iter().map(|c| (c.name, c.value, c.holds)).collect()
             }
             S::Where => vec![
-                (if plain_folder(section, &form.project) { IN_FOLDER } else { NEW_WORKSPACE }.into(), "new".into(), form.new_workspace),
+                (if in_folder(section, form) { IN_FOLDER } else { NEW_WORKSPACE }.into(), "new".into(), form.new_workspace),
                 (IN_CONVERSATION.into(), "conversation".into(), !form.new_workspace),
             ],
             S::Project => section.map(|s| s.projects.iter().map(|(root, name, _)| (name.clone(), root.clone(), *root == form.project)).collect()).unwrap_or_default(),
@@ -2547,7 +2547,7 @@ impl TasksPage {
         if self.sections.len() > 1 && form.editing.is_none() {
             choose(S::Computer, section.map_or(String::new(), |s| s.title.clone()), p(260.), &mut y, &mut l.parts);
         }
-        let plain = form.new_workspace && plain_folder(section, &form.project);
+        let plain = form.new_workspace && in_folder(section, form);
         let where_words = if plain {
             IN_FOLDER
         } else if form.new_workspace {
@@ -3203,9 +3203,17 @@ fn face(f: F) -> Style {
 /// Said of a task whose runs work in a folder not in Git.
 const NOT_IN_GIT: &str = "This folder is not in Git: each run works on your only copy.";
 
-/// Whether a project's folder is known to be in no Git repository.
-fn plain_folder(section: Option<&Section>, root: &str) -> bool {
-    section.and_then(|s| s.projects.iter().find(|(r, ..)| r == root)).is_some_and(|(.., git)| !git)
+/// Whether the runs of the task in `form` work in its project's folder
+/// itself, which is in no Git repository and holds none. A task that is there
+/// goes on as its runs did, whatever was cloned into that folder since: its
+/// computer tells.
+fn in_folder(section: Option<&Section>, form: &Form) -> bool {
+    let task = form.editing.as_ref().and_then(|id| section?.task(id));
+    let same = |place: &J| place.str("kind") == Some("new") && place.str("folder") == Some(form.project.as_str());
+    match task.filter(|task| task.get("place").is_some_and(same)) {
+        Some(task) => task.flag("notInGit"),
+        None => section.and_then(|s| s.projects.iter().find(|(root, ..)| *root == form.project)).is_some_and(|(.., git)| !git),
+    }
 }
 
 
@@ -3633,6 +3641,29 @@ mod tests {
 
     fn center(r: Rect) -> (f64, f64) {
         (f64::from(r.x + r.width / 2), f64::from(r.y + r.height / 2))
+    }
+
+    /// Its project's folder is in no Git repository and holds some by now: a
+    /// new task has a branch in each, and one of before goes on in the folder.
+    #[test]
+    fn the_form_of_a_task_says_where_its_runs_work_and_not_where_a_new_ones_would() {
+        let mut page = page(r#"{"tasks":[
+            {"id":"t1","name":"Journal","notInGit":true,"place":{"kind":"new","folder":"/p/notes"}},
+            {"id":"t2","name":"Talk","notInGit":true,"place":{"kind":"conversation","agent":"claude","id":"c","folder":"/p/notes"}}]}"#);
+        page.sections[0].projects = vec![("/p/notes".into(), "notes".into(), true), ("/p/plain".into(), "plain".into(), false)];
+        let section = &page.sections[0];
+        let says = |form: &Form| in_folder(Some(section), form);
+        let mut form = Form::of(0, section.task("t1").unwrap(), "2026-12-25");
+        assert!(says(&form));
+        // Given another project, it is as a new one there.
+        form.project = "/p/plain".into();
+        assert!(says(&form));
+        (form.editing, form.project) = (None, "/p/notes".into());
+        assert!(!says(&form));
+        // What was told of one in a conversation is not of the folder.
+        let mut form = Form::of(0, section.task("t2").unwrap(), "2026-12-25");
+        (form.new_workspace, form.project) = (true, "/p/notes".into());
+        assert!(!says(&form));
     }
 
     #[test]

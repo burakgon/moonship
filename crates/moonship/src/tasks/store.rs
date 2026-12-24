@@ -150,6 +150,11 @@ pub struct Task {
     pub model: String,
     pub effort: String,
     pub place: Place,
+    /// Whether a run gets a branch in every repository its project holds,
+    /// where the project's folder itself is in no Git: it held some when the
+    /// task was given it. Without this a run works in that folder, though
+    /// somebody cloned one into it since, as a task made before 0.42 does.
+    pub branches: bool,
     pub when: When,
     /// A command that must end with 0 for a run to start; empty for none.
     pub check: String,
@@ -185,6 +190,7 @@ impl Task {
             model: String::new(),
             effort: String::new(),
             place: Place::New { folder: String::new(), branch: String::new() },
+            branches: false,
             when: When::Days { days: super::schedule::WEEKDAYS, at: super::schedule::Clock { hour: 9, minute: 0 } },
             check: String::new(),
             limit: 30,
@@ -232,6 +238,9 @@ impl Task {
         j.set("model", self.model.as_str());
         j.set("effort", self.effort.as_str());
         j.set("place", place);
+        if self.branches {
+            j.set("branches", true);
+        }
         j.set("when", self.when.line());
         j.set("check", self.check.as_str());
         j.set("limit", u64::from(self.limit));
@@ -288,6 +297,7 @@ impl Task {
             profile: text("profile").unwrap_or_default(),
             model: mine("model"),
             effort: mine("effort"),
+            branches: own && j.flag("branches"),
             place,
             when,
             check: text("check").unwrap_or_default(),
@@ -317,8 +327,8 @@ impl Task {
     }
 }
 
-const KNOWN: [&str; 23] = [
-    "id", "name", "words", "files", "profile", "model", "effort", "place", "when", "check", "limit", "overlap", "catchUp", "may", "on", "made", "changed", "by", "claimed", "queued", "now", "next", "last",
+const KNOWN: [&str; 24] = [
+    "id", "name", "words", "files", "profile", "model", "effort", "place", "branches", "when", "check", "limit", "overlap", "catchUp", "may", "on", "made", "changed", "by", "claimed", "queued", "now", "next", "last",
 ];
 
 /// Where the tasks are: `tasks` beside Restore's file.

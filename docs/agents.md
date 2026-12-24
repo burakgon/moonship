@@ -144,7 +144,7 @@ home = ~/.config/moonship/homes/claude-work
 
 In a [project with several repositories](projects.md#several-repositories-in-one-project) every agent has all of them, in a chat and in a terminal: a new one, one you resume or fork, and one you ask a side question. Moonship tells it once which there are and where, that each has its own branch and commits, and to read a repository’s own instructions before it changes that one. In a project of one repository nothing is told and nothing is added.
 
-A chat asks once for all the folders you have not trusted yet, and names them.
+A chat asks once for all the folders you have not trusted yet, and names them. Repositories inside the folder it starts in are in the yes for that folder.
 
 One that you add to the project while an agent has its conversation is there for it from your next message on, and the chat says so above it: “server was added. Claude Code has it from the next message on.” An agent in a terminal keeps the folders it was started with. Start Claude Code or Antigravity again to give it the new one, or type `/add-dir ../server`. Codex gets it with the next message you send from its chat; resumed in a terminal it keeps the folders its conversation has. Pi and OpenCode work in any folder: tell them where it is.
 

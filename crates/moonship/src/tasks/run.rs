@@ -437,7 +437,9 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
             if let Some(why) = super::barred(&profile, task.may) {
                 return Err(why);
             }
-            create(task, folder, branch, agent.and_then(|a| start_mode(a, task.may)))?
+            let (terminal, without) = create(task, folder, branch, agent.and_then(|a| start_mode(a, task.may)))?;
+            also(&mut run.fell, &without);
+            terminal
         }
         Place::Conversation { agent, id, .. } => resume(agent, id)?,
     };
@@ -550,8 +552,9 @@ fn check(task: &str, line: &str, folder: &str) -> Result<(), String> {
 }
 
 /// A new workspace of the project in `folder`, from `branch`, with the
-/// task's agent as a chat and nothing said yet: its Terminal.
-fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result<u32, String> {
+/// task's agent as a chat and nothing said yet: its Terminal, and what was
+/// said of its making, such as the repository that has no part in it.
+fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result<(u32, String), String> {
     let ask = |args: &[&str]| -> Result<J, String> {
         let stream = crate::cli::connect().map_err(|_| "Moonship does not answer on this computer.")?;
         let text = crate::projects::run(stream, false, args)?;
@@ -574,13 +577,13 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
     if let Some(mode) = mode {
         chosen.extend(["--mode", mode]);
     }
-    let terminal = |made: J| made.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32).ok_or_else(|| "The workspace was made, but its Terminal did not open.".to_owned());
-    // A folder that is no Git repository, and holds none, has no branches: a
+    let made = |said: J| said.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| (n as u32, said.str("warning").unwrap_or_default().to_owned())).ok_or_else(|| "The workspace was made, but its Terminal did not open.".to_owned());
+    // Where the task works in a folder that is in no Git repository, a
     // workspace that shares its files, as the New Work page makes there.
-    if project.is_some_and(|w| !w.flag("git") && w.arr("repositories").is_empty()) {
+    if super::in_folder(task, folder, &super::without_git(&list)) {
         let mut args = vec!["share", id.as_str(), name.as_str()];
         args.extend(&chosen);
-        return terminal(ask(&args)?);
+        return made(ask(&args)?);
     }
     // From the branch its form names, else from the project's usual one,
     // which `create` starts from where none is said.
@@ -603,7 +606,7 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
         match ask(&args) {
             // Of several repositories one that has the branch is named.
             Err(why) if why.contains("already exists") || why.contains(" already. Write another name") => tried = format!("{name} ({n})"),
-            made => return terminal(made?),
+            said => return made(said?),
         }
     }
     Err("Nine workspaces of this task's runs of this minute still stand: delete some first.".into())

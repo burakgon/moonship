@@ -426,6 +426,11 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
         let all = list.arr("workspaces");
         let root = all.iter().find(|w| w.str("root") == Some(folder.as_str())).or_else(|| all.iter().find(|w| w.str("folder") == Some(folder.as_str()))).and_then(|w| w.str("root"));
         let folder = root.ok_or_else(|| format!("{folder} is not a project here. Add it in the App or with moonship projects add."))?.to_owned();
+        // Where its runs work is settled with its project: a change of
+        // anything else leaves it.
+        if !matches!(&task.place, Place::New { folder: held, .. } if *held == folder) {
+            task.branches = without_git(&list).contains(&(folder.clone(), true));
+        }
         let keep = match &task.place {
             Place::New { branch, .. } => branch.clone(),
             Place::Conversation { .. } => String::new(),
@@ -439,7 +444,7 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
         if let Some(option) = own.first() {
             return Err(format!("A task in a conversation runs with what that conversation has, so {option} is for a task with a workspace of its own."));
         }
-        (task.model, task.effort, task.may) = (String::new(), String::new(), May::Ask);
+        (task.model, task.effort, task.may, task.branches) = (String::new(), String::new(), May::Ask, false);
     }
     if task.words.trim().is_empty() {
         return Err("Say what the agent is to do: --words TEXT.".into());
@@ -687,15 +692,28 @@ pub fn list(core: &mut UnixStream, now: i64) -> String {
     j.text()
 }
 
-/// The projects of this computer whose folder is in no Git repository and
-/// holds none, as its Core tells: a run there makes no worktree of its own.
-fn plain(core: &mut UnixStream) -> Vec<String> {
-    let Some(list) = core.try_clone().ok().and_then(|stream| crate::projects::run(stream, false, &["list"]).ok()).and_then(|text| J::parse(&text)) else { return Vec::new() };
-    list.arr("workspaces").iter().filter(|w| w.str("root").is_some() && w.str("root") == w.str("folder") && !w.flag("git") && w.arr("repositories").is_empty()).filter_map(|w| w.str("root")).map(str::to_owned).collect()
+/// The projects of this computer whose folder is in no Git repository, as its
+/// Core tells, each with whether it holds some.
+fn plain(core: &mut UnixStream) -> Vec<(String, bool)> {
+    let list = core.try_clone().ok().and_then(|stream| crate::projects::run(stream, false, &["list"]).ok()).and_then(|text| J::parse(&text));
+    list.as_ref().map_or_else(Vec::new, without_git)
+}
+
+/// Those of them in `projects list`.
+fn without_git(list: &J) -> Vec<(String, bool)> {
+    let own = |w: &&J| w.str("root").is_some() && w.str("root") == w.str("folder") && !w.flag("git");
+    list.arr("workspaces").iter().filter(own).filter_map(|w| Some((w.str("root")?.to_owned(), !w.arr("repositories").is_empty()))).collect()
+}
+
+/// Whether the runs of a task for the project in `folder` work in that folder
+/// itself: it is in no Git repository, and holds none in which the task is to
+/// make its branches.
+fn in_folder(task: &Task, folder: &str, plain: &[(String, bool)]) -> bool {
+    plain.iter().any(|(root, holds)| root == folder && !(task.branches && *holds))
 }
 
 /// A task as it is told: as kept, and its times in words of this computer.
-fn told(task: &Task, now: i64, plain: &[String]) -> J {
+fn told(task: &Task, now: i64, plain: &[(String, bool)]) -> J {
     let mut j = task.json();
     let next = task.next(&Local);
     j.set("next", next.map_or(J::Null, |t| J::from(t as f64)));
@@ -729,7 +747,7 @@ fn told(task: &Task, now: i64, plain: &[String]) -> J {
     j.set("edited", edited(task));
     // Its runs work on the only copy there is, as the run finds it.
     if let Place::New { folder, .. } = &task.place
-        && plain.contains(folder)
+        && in_folder(task, folder, plain)
     {
         j.set("notInGit", true);
     }

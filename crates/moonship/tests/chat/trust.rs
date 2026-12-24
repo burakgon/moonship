@@ -373,7 +373,7 @@ fn one_card_asks_for_every_folder_not_trusted() {
 #[test]
 fn a_project_without_git_is_asked_about_once_for_all_its_workspaces() {
     let ms = untrusted();
-    let [api, web] = ["api", "web"].map(|name| repository(&ms.dir.join("folder/acme").join(name)));
+    let [api, _] = ["api", "web"].map(|name| repository(&ms.dir.join("folder/acme").join(name)));
     let acme = api.parent().unwrap().to_owned();
     std::fs::write(acme.join("notes.txt"), "Beside them\n").unwrap();
     project(&ms, &acme, &[]);
@@ -381,8 +381,8 @@ fn a_project_without_git_is_asked_about_once_for_all_its_workspaces() {
     let made = |name: &str| workspace(&ms, &id, name, &[]).1;
     // The card names what the yes is kept for, as in a worktree.
     let (_, mut client, first) = chat_in(&ms, &made("One"), Some("first words"));
-    let all = asked(&mut client, &first, "Do you trust these folders?");
-    assert!(all.contains(&format!(r#""folders":["{}","{}","{}"]"#, acme.display(), api.display(), web.display())), "{all}");
+    let all = asked(&mut client, &first, "Do you trust this folder?");
+    assert!(all.contains(&format!(r#""what":"{}""#, acme.display())) && !all.contains(r#""folders""#), "{all}");
     client.say(&format!(r#"{{"key":"yes","do":"answer","ask":"{}","choice":"trust"}}"#, field(&all, "id").unwrap()));
     client.until(|l| l.contains("You said: first words"));
     let two = made("Two");

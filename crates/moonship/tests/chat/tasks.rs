@@ -493,6 +493,12 @@ fn a_run_s_own_workspace_is_deleted_only_where_it_holds_nothing_of_its_own_and_n
     }
 }
 
+/// The person said yes to Claude Code in these folders, and in no other.
+fn trusted(ms: &Moonship, folders: &[&std::path::Path]) {
+    let yes: Vec<String> = folders.iter().map(|folder| format!(r#"{folder:?}:{{"hasTrustDialogAccepted":true}}"#)).collect();
+    std::fs::write(ms.dir.join("home/.claude.json"), format!(r#"{{"projects":{{{}}}}}"#, yes.join(","))).unwrap();
+}
+
 /// A project of `web` with `server` beside it, which a person added.
 #[test]
 fn a_run_in_several_repositories_has_a_branch_in_each_and_counts_the_files_of_all() {
@@ -604,6 +610,88 @@ fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspa
         let run = ended(&ms, &task);
         assert_eq!((place.exists(), run.contains("It changed nothing, so its workspace was deleted.")), (!at.is_empty(), at.is_empty()), "{at}: {run}");
     }
+}
+
+/// The repository's drive is away at night: the run goes without it, and its
+/// row says so.
+#[test]
+fn a_run_says_which_repository_it_went_without() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let (web, server) = (folder.join("web"), folder.join("server"));
+    for at in [&web, &server] {
+        repository(at);
+    }
+    let root = web.to_str().unwrap();
+    trusted(&ms, &[&web, &server]);
+    ms.ok(&["projects", "add", root]);
+    ms.ok(&["projects", "repositories", root, "add", server.to_str().unwrap()]);
+    let task = field(&ms.ok(&["tasks", "add", "Both", "--when", "daily 03:00", "--words", "Fix it", "--project", root, "--may", "edits"]), "id").unwrap();
+    std::fs::rename(&server, folder.join("away")).unwrap();
+    ms.ok(&["tasks", "run", &task]);
+    let run = ended(&ms, &task);
+    let without = "No branch was made in server. Its folder is not there.";
+    assert!(run.contains(r#""end":"done""#) && run.contains(&format!(r#""fell":"{without}""#)), "{run}");
+    assert!(run.contains(&format!(r#""why":"{without} It changed nothing, so its workspace was deleted.""#)), "{run}");
+}
+
+/// Its runs keep a journal in a folder without Git. Then somebody clones a
+/// repository into that folder, or Moonship begins to find those that lie
+/// there: they go on in the folder. A task made from then on has a branch in
+/// each repository.
+#[test]
+fn a_task_in_a_folder_without_git_goes_on_there_though_it_holds_a_repository_by_now() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let notes = ms.dir.join("folder").canonicalize().unwrap().join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("journal.md"), "Monday\n").unwrap();
+    let blog = notes.join("blog");
+    let made = ms.dir.join("home").canonicalize().unwrap().join("Moonship Workspaces");
+    std::fs::create_dir_all(&made).unwrap();
+    // The person said yes to the folder their task is for, and to no other.
+    trusted(&ms, &[&notes]);
+    let root = notes.to_str().unwrap();
+    ms.ok(&["projects", "add", root]);
+    let add = |name: &str| field(&ms.ok(&["tasks", "add", name, "--when", "daily 03:00", "--words", "wait", "--project", root, "--may", "edits"]), "id").unwrap();
+    let task = add("Journal");
+    repository(&blog);
+    ms.ok(&["projects", "repositories", root]);
+    let told = |id: &str| {
+        let list = ms.ok(&["tasks", "list"]);
+        list.split(&format!(r#""id":"{id}""#)).nth(1).unwrap_or_else(|| panic!("{list}")).split(r#""id":""#).next().unwrap().to_owned()
+    };
+    assert!(told(&task).contains(r#""notInGit":true"#), "{}", told(&task));
+    // A change of its words, as the form sends it, is none of its place.
+    ms.ok(&["tasks", "edit", &task, "--words", "wait", "--project", root]);
+    assert!(told(&task).contains(r#""notInGit":true"#), "{}", told(&task));
+
+    let run = |task: &str, turns: usize| {
+        ms.ok(&["tasks", "run", task]);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while log(&ms).matches("turn wait").count() < turns {
+            assert!(Instant::now() < deadline, "{}\n{}", log(&ms), newest(&ms, task));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let workspace = field(&newest(&ms, task), "workspace").unwrap();
+        let list = ms.ok(&["projects", "list"]);
+        let row = list.split(r#"{"id":""#).find(|w| w.starts_with(&format!("{workspace}\""))).unwrap_or_else(|| panic!("{list}"));
+        let at = field(row, "folder").unwrap();
+        ms.ok(&["tasks", "stop", task]);
+        ended(&ms, task);
+        at
+    };
+    assert_eq!(run(&task, 1), root);
+    assert_eq!(std::fs::read_dir(&made).unwrap().count(), 0, "no workspace of its own");
+
+    trusted(&ms, &[&notes, &blog, &made]);
+    let new = add("Posts");
+    assert!(!told(&new).contains("notInGit"), "{}", told(&new));
+    let at = run(&new, 2);
+    assert!(at.starts_with(made.to_str().unwrap()), "{at}");
+    // The one before goes on as it was.
+    assert!(told(&task).contains(r#""notInGit":true"#), "{}", told(&task));
 }
 
 #[test]

@@ -324,7 +324,8 @@ once more. People answer it, as any approval. OpenCode and the agents over ACP b
 alone, and Pi's chat asks nothing.
 
 In a project with several repositories an agent starts with all of them, so each needs a yes: one for a repository is
-for no other, not for one inside it either. One card asks for all that none covers yet. For one folder it is the card
+for no other. What lies in the folder it starts in it has by that, as its own program does, and the yes for that folder
+is enough: so in a folder without Git that holds them all. One card asks for all that none covers yet. For one folder it is the card
 above, and `what` names that one, which may be another than the chat's: then the no says "Claude Code was not started.
 The folder server is not trusted." For more it has `"title":"Do you trust these folders?"` and
 `"folders":["/…/web","/…/server"]`, each as `what` names one, and `what` has them all, one after the other with ", "
