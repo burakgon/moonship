@@ -9,10 +9,12 @@ use std::time::{Duration, Instant};
 
 const USE_SLEEP: &str = "use sleep <id>... [--anyway] or sleep --quiet";
 const USE_WAKE: &str = "use wake <id>...";
+const OLDER: &str = "The Moonship on that computer is older and puts no agent to sleep: update it, or reconnect it if you have.";
 
 /// Asks the computer these commands are for.
 fn ask(words: &[&str]) -> Result<String, String> {
-    projects::run(cli::connect().map_err(|e| e.to_string())?, bridge::selected().is_some(), words)
+    let there = bridge::selected().is_some();
+    projects::run(cli::connect().map_err(|e| e.to_string())?, there, words).map_err(|reason| if there && reason == projects::UNKNOWN { OLDER.into() } else { reason })
 }
 
 /// The Terminals named, as the words between Moonship's parts have them.
@@ -76,10 +78,11 @@ pub fn wake(args: &[&str]) -> Result<(), String> {
 /// Whether text can be typed into Terminal `id`: where its agent sleeps, or
 /// has not come back yet, it would reach nobody.
 pub fn awake(id: u32) -> Result<(), String> {
-    match cli::ask(&Request::Status) {
-        Ok(Reply::Agents { agents }) => agents.iter().find(|agent| agent.id == id && agent.status == "asleep").map_or(Ok(()), |agent| Err(refusal(Agent::offered(&agent.app).map_or("The agent", Agent::title), id))),
-        _ => Ok(()),
-    }
+    let Ok(Reply::Agents { agents }) = cli::ask(&Request::Status) else { return Ok(()) };
+    let Some(agent) = agents.iter().find(|agent| agent.id == id && agent.status == "asleep") else { return Ok(()) };
+    let why = refusal(Agent::offered(&agent.app).map_or("The agent", Agent::title), id);
+    // What wakes it from here, where it is another computer's.
+    Err(bridge::selected().map_or(why.clone(), |there| why.replace("moonship wake", &format!("moonship --on {} wake", there.name))))
 }
 
 /// How long the Core may be away, as while another version takes over, or not

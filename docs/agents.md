@@ -175,7 +175,7 @@ An agent that has nothing to do holds its memory for as long as its tab is open,
 | Put every quiet one to sleep but the one in front | **Put Quiet Agents to Sleep** in the File menu, or in the menu of a computer |
 | Wake one | Return in its terminal, **Wake** in the bar there, in its menu or in its chat, or a message to it, also from your phone or with `moonship chat send 7 "Go on"` |
 | Wake those you just put to sleep | **Undo**, beside the words that say how much memory is free again |
-| Do it from a shell | `moonship sleep 7 9`, `moonship sleep --quiet`, `moonship wake 7` |
+| Do it from a shell | `moonship sleep 7 9`, `moonship sleep --quiet`, `moonship wake 7`. For a computer you connected, `moonship --on studio sleep 7` |
 
 A moon marks an agent that sleeps, in the list, on its tab and in its terminal, and its row keeps what it said last. An answer you have not looked at keeps its green check until you do. You can scroll its last screen, search it and copy from it, and read its whole conversation as a chat. **asleep** in Search finds it, and leads there without waking it; **Resume a Conversation…** goes there and wakes it. Give both commands of the File menu a key in Keyboard Shortcuts… if you like.
 

@@ -485,6 +485,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     // An agent is put to sleep and woken on its own computer, by who asks
     // there.
     if matches!(args, ["sleep" | "wake", ..]) && !remote {
+        ready(&stream, Some(Duration::from_secs(10))).map_err(|_| UNREACHED)?;
         return crate::asleep::serve(&mut stream, args);
     }
     if let ["actions", folder, change @ ..] = args {

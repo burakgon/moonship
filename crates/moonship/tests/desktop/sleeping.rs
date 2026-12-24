@@ -741,6 +741,35 @@ fn a_computer_updated_while_it_is_connected_says_to_reconnect_it_and_no_agent_th
     assert!(pair.there.ok(&["read", &id]).contains(NOTHING_TYPED));
 }
 
+/// From a shell, for a computer that was connected: by the numbers it has.
+#[test]
+fn a_shell_puts_an_agent_of_another_computer_to_sleep_and_wakes_it() {
+    let pair = Pair::new();
+    furnish(&pair.there);
+    let id = agent(&pair.there, "Orbit", "Fix the login", "Fixed the login test.", "");
+    // All that are quiet are all but the one looked at there.
+    pair.there.ok(&["focus", pair.there.ok(&["open", "--", "cat"]).trim()]);
+    let asleep = || pair.there.ok(&["status"]).contains("asleep");
+    let on = |args: &[&str]| pair.run(&[&["--on", "studio"], args].concat());
+    assert!(on(&["sleep", &id]).starts_with(&format!("Terminal {id} is asleep.\n")));
+    assert!(asleep());
+    let refused = pair.here.run(&["--on", "studio", "write", &id, "hello\r"]);
+    let why = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(!refused.status.success() && why.contains(&format!("Codex in Terminal {id} is asleep: moonship --on studio wake {id}.")), "{why}");
+    assert_eq!(on(&["wake", &id]), "");
+    until(|| !asleep() && pair.there.ok(&["read", &id]).contains(NOTHING_TYPED));
+    until(|| on(&["sleep", "--quiet"]).starts_with(&format!("Terminal {id} is asleep.\n")));
+    // There is none of this number, on either.
+    let gone = pair.here.run(&["--on", "studio", "wake", "77"]);
+    assert!(!gone.status.success() && String::from_utf8_lossy(&gone.stderr).contains("no terminal 77"), "{gone:?}");
+    // One of before 0.40 knows neither.
+    let earlier = Pair::earlier("0.37");
+    for word in ["sleep", "wake"] {
+        let said = earlier.here.run(&["--on", "studio", word, "1"]);
+        assert!(!said.status.success() && String::from_utf8_lossy(&said.stderr).contains("The Moonship on that computer is older and puts no agent to sleep: update it, or reconnect it if you have."), "{said:?}");
+    }
+}
+
 /// Asked to go on with a conversation that sleeps, its tab comes in front and
 /// it wakes: nothing starts twice. Found in Search it is gone to, as any tab.
 #[test]

@@ -140,6 +140,8 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "sidebar"
             | "profiles"
             | "mcp"
+            | "sleep"
+            | "wake"
             | "usage"
             | "tasks"
             | "join"
