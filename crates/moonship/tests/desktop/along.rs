@@ -927,6 +927,46 @@ fn a_round_trip_leaves_the_window_as_it_was() {
     within(&mut app, own, |app| see(app, &format!("\nzoomed {one} ")));
 }
 
+/// Where what was in front has gone to a window of its own, one looks at what
+/// was in front before it, and not at the next of the list: also at the file
+/// that was open there.
+#[test]
+fn where_the_one_in_front_went_what_was_there_before_is_in_front() {
+    let host = Client::new();
+    let there = ["Atlas", "Borealis", "Comet", "Delta"].map(|name| terminal_in(&host, name, "Shell"));
+    std::fs::write(host.0.join("Atlas/notes.txt"), "Original\n").unwrap();
+    let mut app = main_window(&host, &there[0]);
+    app.ask("focus in");
+    open_file(&mut app, "notes.txt");
+    app.back_to("local.Comet");
+    see(&mut app, &format!("\npane {} ", there[2]));
+    assert!(!app.scene().contains("\nfiles-lines "));
+    open(&mut app, &workspace(&host, "Comet"));
+    until(|| app.row("local.Atlas").is_some_and(|row| row.front));
+    see(&mut app, "\nfiles-lines ");
+    assert_eq!(text(&mut app), "Original");
+}
+
+/// A name that is written as its tab goes to another window is the new one:
+/// the field for it stays with neither.
+#[test]
+fn a_name_that_is_being_written_is_kept_as_its_tab_goes() {
+    let host = Client::new();
+    let there = terminal_in(&host, "Orbit", "Shell");
+    terminal_in(&host, "Atlas", "Notes");
+    let mut app = main_window(&host, &there);
+    app.ask("focus in");
+    app.ask("command 44");
+    see(&mut app, "\nrename card ");
+    app.ask("commit Logs");
+    let own = open(&mut app, &workspace(&host, "Orbit"));
+    assert!(!app.scene().contains("\nrename card "), "{}", app.scene());
+    within(&mut app, own, |app| {
+        until(|| app.scene().lines().any(|line| line.starts_with(&format!("tab {there} ")) && line.ends_with(" Logs")));
+        assert!(!app.scene().contains("\nrename card "), "{}", app.scene());
+    });
+}
+
 /// What comes back to a window that shows nothing is in front there, as it was
 /// in the one that closed.
 #[test]

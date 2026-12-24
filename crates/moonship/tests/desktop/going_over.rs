@@ -59,8 +59,9 @@ fn reads(app: &mut App, name: &str) -> String {
 
 /// Every window goes over to the Keeper that follows one that was killed,
 /// each to the tab it had in front, though that has another number now. What
-/// was written there and not saved is there still, and what happened is said
-/// once: in the window the person has before them.
+/// was written there and not saved is there still, a search among what is gone
+/// is not, and what happened is said once: in the window the person has before
+/// them.
 #[test]
 fn a_window_of_its_own_goes_on_with_the_tab_it_had_and_what_was_written_as_another_keeper_follows() {
     let host = Client::new();
@@ -82,6 +83,10 @@ fn a_window_of_its_own_goes_on_with_the_tab_it_had_and_what_was_written_as_anoth
     app.click(&format!("tab {beside}"));
     works(&mut app, &host, "Notes", "here");
     keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| {
+        app.ask("go-to-terminal");
+        see(app, "\nsearch everything ");
+    });
 
     kill_keeper(&host);
     let mut told = false;
@@ -92,6 +97,7 @@ fn a_window_of_its_own_goes_on_with_the_tab_it_had_and_what_was_written_as_anoth
             scene.contains(CARD)
         });
         assert!(told, "nothing said what went on");
+        assert!(!app.scene().contains("\nsearch everything "), "{}", app.scene());
         app.click("ended ok");
         works(app, &host, "Server", "after");
         assert_eq!(reads(app, "notes.txt"), "not saved");
