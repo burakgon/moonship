@@ -834,9 +834,15 @@ fn a_turn_that_begins_just_as_codexs_server_is_begun_anew_goes_on_to_its_end() {
     until(|| shared.commands().len() == 2);
     std::thread::sleep(Duration::from_millis(2000));
     assert_eq!((shared.pid(), shared.commands()), (before, vec!["start".to_owned(), "restart".to_owned()]));
+    // The first that starts the next takes too long, and is cut.
+    let slow = shared.home.client.0.join("codex-slow");
+    std::fs::write(&slow, "").unwrap();
     std::fs::write(shared.file("stand-in-end"), "").unwrap();
+    until(|| shared.commands().len() == 3);
+    std::fs::remove_file(slow).unwrap();
     until(|| shared.pid() != before && runs(shared.pid()));
-    assert_eq!(shared.commands(), ["start", "restart", "start"]);
+    let commands = shared.commands();
+    assert!(commands[..2] == ["start", "restart"] && commands[2..].iter().all(|what| what == "start"), "{commands:?}");
     let kept = shared.kept();
     assert!(kept.matches(r#""status":"completed""#).count() >= 2 && !kept.contains("interrupted"), "{kept}");
 }

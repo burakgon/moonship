@@ -131,8 +131,12 @@ impl Servers {
         }
         match (listening(&home), made) {
             (None, _) => {
-                if let Some(marks) = self.ending.remove(&home) {
-                    run(daemon(marked(codex(), &marks), "start"));
+                // A start that took too long may have begun one or not: the
+                // next look tells, and starts it once more if there is none.
+                if let Some(marks) = self.ending.remove(&home)
+                    && run(daemon(marked(codex(), &marks), "start")).is_none()
+                {
+                    self.ending.insert(home, marks);
                 }
             }
             (Some((_, pid)), Some(made)) if !login::another(pid) => {
