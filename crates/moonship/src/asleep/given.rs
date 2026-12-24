@@ -69,12 +69,15 @@ const CLAUDE: Options = &[
 
 const CODEX: Options = &[
     (&["--config", "-c", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "--local-provider", "--profile", "-p"], One, Again),
-    (&["--cd", "-C", "--add-dir"], One, Again),
+    (&["--cd", "-C"], One, Again),
     (&["--strict-config", "--cloud", "--oss", "--search", "--no-alt-screen", "--no-daemon", "--dangerously-bypass-hook-trust"], Nothing, Again),
     (&["--last", "--all", "--include-non-interactive"], Nothing, Left),
     (&["--image", "-i"], Many, Left),
     // Given once more they would stand over what was chosen in it since.
     (&["--model", "-m", "--sandbox", "-s", "--ask-for-approval", "-a"], One, Left),
+    // Kept with the conversation; with a server of its own Codex does not even
+    // open one again where it is told of a folder.
+    (&["--add-dir"], One, Left),
     (&["--yolo", "--dangerously-bypass-approvals-and-sandbox", "--approve-for-me"], Nothing, Left),
 ];
 
@@ -302,7 +305,8 @@ mod tests {
     #[test]
     fn a_codex_comes_back_without_what_it_keeps_itself_its_permissions_among_it() {
         assert_eq!(of(Agent::Codex, "codex --yolo --search fix"), is("--search", ""));
-        assert_eq!(of(Agent::Codex, "codex --dangerously-bypass-approvals-and-sandbox --add-dir ../lib"), is("--add-dir ../lib", ""));
+        assert_eq!(of(Agent::Codex, "codex --dangerously-bypass-approvals-and-sandbox --add-dir ../lib"), is("", ""));
+        assert_eq!(of(Agent::Codex, "codex --no-daemon --add-dir=/w/lib --add-dir ../web --search"), is("--no-daemon --search", ""));
         assert_eq!(of(Agent::Codex, "codex -s danger-full-access -a never --approve-for-me -p wide"), is("-p wide", ""));
         assert_eq!(of(Agent::Codex, "codex -c sandbox_mode=x -c approval_policy=never -capprovals_reviewer=x -c default_permissions=x --config tui.theme=dark"), is("--config tui.theme=dark", ""));
         let spaced = ["codex", "-c", "sandbox_mode = \"danger-full-access\"", "--search"].map(str::to_owned);
