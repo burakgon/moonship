@@ -5068,10 +5068,10 @@ final class Flows: XCTestCase {
         // The app goes into the workspace when it is there.
         let tab = app.buttons.matching(
             NSPredicate(
-                format: "identifier BEGINSWITH 'workspace-tab-' AND label BEGINSWITH 'check-the-flaky-retry-test'"))
+                format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS 'Check the flaky retry test'"))
         XCTAssertTrue(tab.firstMatch.waitForExistence(timeout: 25), app.debugDescription)
         capture("Started", fold: false)
-        // In the list it is called as it was written.
+        // There and in the list it is called as it was written.
         showList()
         XCTAssertTrue(
             app.buttons["workspace-row-Check the flaky retry test"].firstMatch.waitForExistence(timeout: 10),
