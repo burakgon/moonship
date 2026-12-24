@@ -683,24 +683,8 @@ fn pictures_of_a_turn_in_several() {
     let pictures = Pictures::new();
     for trusts in [true, false] {
         let host = Client::new();
-        install_in(&host, ".local/bin/claude", include_str!("../chat/claude.pl"));
-        std::fs::create_dir_all(host.0.join(".local/state")).unwrap();
-        std::os::unix::fs::symlink(host.0.join("state"), host.0.join(".local/state/moonship")).unwrap();
-        let folders: Vec<PathBuf> = ["web", "server"].map(|name| {
-            let folder = repository(&host, name);
-            std::fs::write(folder.join("notes.txt"), "as committed\n").unwrap();
-            git_in(&folder, &host.0, &["add", "-A"]);
-            git_in(&folder, &host.0, &["commit", "-q", "-m", "Notes"]);
-            folder.canonicalize().unwrap()
-        }).into();
-        if trusts {
-            let trusted: Vec<String> = folders.iter().map(|folder| format!(r#""{}":{{"hasTrustDialogAccepted":true}}"#, folder.display())).collect();
-            std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{}}}}}"#, trusted.join(","))).unwrap();
-        }
-        host.ok(&["projects", "add", folders[0].to_str().unwrap()]);
-        host.ok(&["projects", "repositories", folders[0].to_str().unwrap(), "add", folders[1].to_str().unwrap()]);
-        let chat = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", "claude"]).current_dir(&folders[0]).output().unwrap();
-        assert!(chat.status.success(), "{chat:?}");
+        let folders = chats_of_both(&host, trusts);
+        chat_in(&host, &folders[0]);
         let mut app = talking::open(&host);
         app.ask("focus in");
         see(&mut app, "\ntalk-composer ");
@@ -713,11 +697,118 @@ fn pictures_of_a_turn_in_several() {
         }
         see(&mut app, " 3 files in web and server +3 −2\n");
         pictures.take(&mut app, "turn", &SIZES);
-        let message = app.scene().lines().find(|line| line.starts_with("talk-said ")).unwrap().split(' ').nth(1).unwrap().to_owned();
-        let [x, y, width, height] = rect_of(&app.scene(), &format!("talk-said {message} "));
-        app.ask(&format!("mouse move 0 {} {}", x + width / 2, y + height / 2));
-        app.click(&format!("talk-under {message}/edit"));
+        edit_from(&mut app, 0);
         see(&mut app, "\ntakeback helpers-off ");
-        pictures.take(&mut app, "turn-back", &USUAL);
+        pictures.take(&mut app, "turn-back", &SIZES);
     }
+}
+
+/// A chat goes back where another agent worked in one of the repositories
+/// meanwhile: under the turn, in the question before it and in the note after.
+#[test]
+#[ignore]
+fn pictures_of_what_goes_back_in_several() {
+    let pictures = Pictures::new();
+    let host = Client::new();
+    let folders = chats_of_both(&host, true);
+    let [own, theirs] = [0, 1].map(|at| chat_in(&host, &folders[at]));
+    let mut app = talking::open(&host);
+    app.ask("focus in");
+    let says = |app: &mut App, terminal: &str, words: &str| {
+        app.click(&format!("agent local.{terminal}"));
+        see(app, "\ntalk-composer ");
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        app.ask(&format!("commit {words}"));
+        app.ask(starting::RETURN);
+    };
+    says(&mut app, &own, "writes notes.txt one, ../server/notes.txt one");
+    see(&mut app, " 2 files in web and server ");
+    says(&mut app, &own, "wait here");
+    see(&mut app, "\ntalk-dock stop ");
+    says(&mut app, &theirs, "writes notes.txt theirs, more.txt theirs");
+    see(&mut app, "\ntalk-changes ");
+    app.click(&format!("agent local.{own}"));
+    see(&mut app, "\ntalk-dock stop ");
+    app.click("talk-dock stop");
+    until(|| !app.scene().contains("\ntalk-dock stop "));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    pictures.take(&mut app, "back-turns", &USUAL);
+    for (at, name) in ["back-first", "back-second"].into_iter().enumerate() {
+        edit_from(&mut app, at);
+        see(&mut app, "\ntakeback helpers-off ");
+        pictures.take(&mut app, name, &USUAL);
+        if at == 0 {
+            app.click("takeback cancel");
+            until(|| !app.scene().contains("\ntakeback "));
+        }
+    }
+    app.click("takeback helpers-off");
+    see(&mut app, "\ntakeback helpers-on ");
+    app.click("takeback keep");
+    see(&mut app, "\ntalk-note-button back-");
+    pictures.take(&mut app, "back-note", &USUAL);
+}
+
+/// web and server as one project of an agent that is played, which trusts
+/// them or not.
+fn chats_of_both(host: &Client, trusts: bool) -> Vec<PathBuf> {
+    install_in(host, ".local/bin/claude", include_str!("../chat/claude.pl"));
+    std::fs::create_dir_all(host.0.join(".local/state")).unwrap();
+    std::os::unix::fs::symlink(host.0.join("state"), host.0.join(".local/state/moonship")).unwrap();
+    let folders: Vec<PathBuf> = ["web", "server"].map(|name| {
+        let folder = repository(host, name);
+        std::fs::write(folder.join("notes.txt"), "as committed\n").unwrap();
+        git_in(&folder, &host.0, &["add", "-A"]);
+        git_in(&folder, &host.0, &["commit", "-q", "-m", "Notes"]);
+        folder.canonicalize().unwrap()
+    }).into();
+    if trusts {
+        let trusted: Vec<String> = folders.iter().map(|folder| format!(r#""{}":{{"hasTrustDialogAccepted":true}}"#, folder.display())).collect();
+        std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{{}}}}}"#, trusted.join(","))).unwrap();
+    }
+    host.ok(&["projects", "add", folders[0].to_str().unwrap()]);
+    host.ok(&["projects", "repositories", folders[0].to_str().unwrap(), "add", folders[1].to_str().unwrap()]);
+    folders
+}
+
+/// A chat in this folder: its Terminal.
+fn chat_in(host: &Client, folder: &Path) -> String {
+    let chat = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--agent", "claude"]).current_dir(folder).output().unwrap();
+    assert!(chat.status.success(), "{chat:?}");
+    String::from_utf8(chat.stdout).unwrap().trim().to_owned()
+}
+
+/// Presses "Edit from Here" of one of the person's messages, the first is 0.
+#[track_caller]
+fn edit_from(app: &mut App, at: usize) {
+    let scene = app.scene();
+    let message = scene.lines().filter(|line| line.starts_with("talk-said ")).nth(at).unwrap_or_else(|| panic!("no message {at} in {scene}")).split(' ').nth(1).unwrap().to_owned();
+    let [x, y, width, height] = rect_of(&scene, &format!("talk-said {message} "));
+    app.ask(&format!("mouse move 0 {} {}", x + width / 2, y + height / 2));
+    app.click(&format!("talk-under {message}/edit"));
+}
+
+/// A repository that is taken out with a file open that is typed in and a
+/// reply that is not sent, and is put back.
+#[test]
+#[ignore]
+fn pictures_of_a_repository_that_is_out_and_back() {
+    let pictures = Pictures::new();
+    let (mut both, _) = Both::with_words_in_server();
+    pictures.take(&mut both.app, "out-1-open", &USUAL);
+    both.open_its_page();
+    both.app.click("button projects-take-out-server");
+    see(&mut both.app, "A reply not sent on #8.");
+    both.app.click("button projects-take-out-server");
+    until(|| !closing::toasts(&mut both.app).is_empty());
+    both.app.ask(starting::ESCAPE);
+    until(|| !both.app.scene().contains("\nprojects page "));
+    pictures.take(&mut both.app, "out-2-out", &USUAL);
+    closing::press_offer(&mut both.app);
+    see(&mut both.app, "\nfile-tab server/notes.txt ");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    pictures.take(&mut both.app, "out-3-back", &USUAL);
+    both.app.click("file-tab server/notes.txt");
+    see(&mut both.app, "\nfiles-lines ");
+    pictures.take(&mut both.app, "out-4-file", &USUAL);
 }
