@@ -130,6 +130,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         create a worktree and open its first tab
   rename ID NAME                        change the workspace name, keeping folder and branch
   ship ID [--refresh]                   show the next step, optionally checking GitHub
+  ship ID --repositories                what waits in each repository of a workspace,
+                                        without asking a server; every command that
+                                        takes ID here takes a repository's id too
   commit ID                             preview what is staged, what is not and a message
   commit ID KEY MESSAGE [-- PATH...]    commit what is staged, or exactly these files
   push ID [KEY [replace [LEASE]]]       preview a push or confirm with its key;

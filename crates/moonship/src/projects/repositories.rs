@@ -23,7 +23,7 @@ use std::path::{Component, Path, PathBuf};
 
 mod finding;
 pub(crate) use finding::start;
-pub(super) use finding::{LOOK, USAGE, after_saving, answer, beneath, look_in, none_in, older_there, once};
+pub(super) use finding::{LOOK, USAGE, after_saving, answer, beneath, look_in, none_in, of_id, older_there, once};
 
 const VERSION: u8 = 1;
 /// How many a project has beside its own, and a work.
@@ -504,7 +504,6 @@ impl Of {
     /// The same read. An agent starts in the project's own repository; where
     /// the first is another, the project's folder has no Git, and it starts
     /// above them all.
-    #[allow(dead_code)]
     pub fn read(lines: &str) -> Option<Self> {
         let mut lines = lines.split('\n');
         let (root, place) = (lines.next().filter(|root| path_ok(root))?, lines.next().filter(|place| place.is_empty() || path_ok(place))?);

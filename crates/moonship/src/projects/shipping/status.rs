@@ -158,6 +158,12 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         p.branch.clone_from(&paused.branch);
     }
     let (step, why) = if git { step(&p, &paused, next, reason) } else { ("none", PLAIN.to_owned()) };
+    // A piece of work is done once it is in every repository it has.
+    let open = if next == "delete" { super::super::repositories::of_id(core, id).ok().and_then(|of| super::light::open_beside(&of, folder)) } else { None };
+    let (next, step, why) = match open {
+        Some(open) => ("view", "view", open),
+        None => (next, step, why),
+    };
     // Since 0.29's last round: no Continue where Git would not go on. A
     // rebase that still runs commands goes on in Terminal, where they run
     // as long as they take; at a command or a `break`, what is changed is

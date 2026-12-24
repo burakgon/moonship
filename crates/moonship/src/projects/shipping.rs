@@ -7,6 +7,7 @@ use crate::wire::Writer;
 use std::os::unix::net::UnixStream;
 
 mod form;
+pub(super) mod light;
 /// The form's answer where its branch is not on GitHub yet (0.31: the
 /// form offers to push it first).
 pub(crate) use form::FIRST as UNPUSHED;
@@ -40,6 +41,9 @@ fn message(result: String) -> String {
 
 pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
     let [action, id, rest @ ..] = args else { return Err(super::UNKNOWN.into()) };
+    if matches!((*action, rest), ("ship", ["--repositories"])) {
+        return light::read(&mut core, id);
+    }
     // A repository is made around all that a folder without Git holds; any
     // other step is of the repository `id` names, or of the row's first.
     let mut folder = if *action == "init" { super::saved_place(&mut core, id)? } else { super::saved_folder(&mut core, id)? };

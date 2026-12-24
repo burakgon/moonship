@@ -4,8 +4,8 @@
 //! Core's own loop; the Core looks once more at the one it is to keep.
 use super::super::checkout::{describe, submodule_of};
 use super::super::tools::expand;
-use super::super::{Route, UNKNOWN, asked, exchange, saved_place, valid_id};
-use super::{UNTICKED, named, now, path_ok};
+use super::super::{Route, UNKNOWN, asked, exchange, saved_folder, saved_place, setup_root, valid_id};
+use super::{Of, UNTICKED, named, now, path_ok};
 use crate::json::quoted;
 use crate::review::workspaces::home;
 use std::os::unix::net::UnixStream;
@@ -200,6 +200,19 @@ pub(in crate::projects) fn older_there(route: Route, args: &[&str], why: String)
         return why;
     }
     update(crate::bridge::selected().map_or("that computer", |there| &there.name))
+}
+
+/// The repositories of the row or the repository `id`, as this computer's
+/// Core has them. One of before has one for each row.
+pub(in crate::projects) fn of_id(core: &mut UnixStream, id: &str) -> Result<Of, String> {
+    match exchange(core, false, &["repositories-of", id]) {
+        Err(why) if why == UNKNOWN => {
+            let folder = saved_folder(core, id)?;
+            let root = setup_root(&folder)?;
+            Ok(Of::new(root.clone(), &folder, String::new(), Some((id, &root)), Vec::new()))
+        }
+        told => Of::read(&told?).ok_or_else(|| super::super::UPDATE.into()),
+    }
 }
 
 #[cfg(test)]

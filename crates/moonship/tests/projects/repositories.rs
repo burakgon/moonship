@@ -798,6 +798,175 @@ fn every_git_verb_takes_a_repositorys_id() {
     assert!(host.fails(&["projects", "ship", &id]).contains("no longer saved"));
 }
 
+/// Notes what the watcher saw of the pull request of `branch`, as it keeps
+/// it for the repository of this id.
+fn seen(host: &Host, id: &str, repo: &str, branch: &str, number: u32, state: &str, head: &str) {
+    let note = format!(
+        r#"{{"version":1,"repo":"{repo}","branch":"{branch}","number":{number},"title":"Fix","url":"https://github.com/{repo}/pull/{number}","state":"{state}","checks":"running","failed":[],"conflict":false,"review":"","open":0,"head":"{head}","said":[],"seen":1,"watch":true,"told":[],"event":1,"what":"","news":"","streak":0}}"#
+    );
+    write(&host.0.join(format!("state/restore.projects.{id}.pull")), note.as_bytes());
+}
+
+/// The light read of a row, each repository by its name.
+fn light(host: &Host, row: &str) -> BTreeMap<String, String> {
+    let told = host.ok(&["projects", "ship", row, "--repositories"]);
+    let (_, all) = told.split_once(r#""repositories":["#).unwrap_or_else(|| panic!("{told}"));
+    let (all, _) = all.split_once(r#"],"found":["#).unwrap_or_else(|| panic!("{told}"));
+    all.split(r#"{"id":""#).skip(1).map(|one| (field(one, "name").to_owned(), format!(r#"{{"id":"{one}"#).trim_end_matches(',').to_owned())).collect()
+}
+
+/// It says of each what `ship` with its id says, and asks nobody but Git.
+#[test]
+fn one_light_read_tells_every_repository_and_asks_no_server() {
+    let host = Host::new();
+    for program in ["gh", "ssh"] {
+        host.install(&format!("bin/{program}"), "#!/bin/sh\necho \"$0 $*\" >> \"$HOME/asked-a-server\"\nexit 1\n");
+    }
+    let web = repository(&host, "web", "main");
+    let row = add(&host, &web);
+    let mut ids = BTreeMap::new();
+    for name in ["clean", "edited", "ahead", "merging", "unborn", "gone"] {
+        let folder = if name == "unborn" {
+            let folder = host.0.join(name);
+            std::fs::create_dir(&folder).unwrap();
+            git(&folder, &["init", "--quiet", "-b", "main"]);
+            folder
+        } else {
+            repository(&host, name, "main")
+        };
+        ids.insert(name, field(&of(&host, &web, &["add", folder.to_str().unwrap()]), "added").to_owned());
+    }
+    let at = |name: &str| host.0.join(name);
+    std::fs::write(at("edited").join("notes"), "one\ntwo\n").unwrap();
+    std::fs::write(at("edited").join("taken"), "one\n").unwrap();
+    git(&at("edited"), &["add", "taken"]);
+    git(&at("ahead"), &["remote", "add", "origin", "git@github.com:acme/ahead.git"]);
+    git(&at("ahead"), &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&at("ahead"), &["switch", "--quiet", "-c", "fix"]);
+    git(&at("ahead"), &["commit", "--quiet", "--allow-empty", "-m", "Fix"]);
+    seen(&host, &ids["ahead"], "acme/ahead", "fix", 8, "open", "0123456789abcdef");
+    // A merge that waits for a file to be settled.
+    std::fs::write(at("merging").join("one"), "main\n").unwrap();
+    git(&at("merging"), &["add", "."]);
+    git(&at("merging"), &["commit", "--quiet", "-m", "Main"]);
+    git(&at("merging"), &["switch", "--quiet", "-c", "other", "HEAD~1"]);
+    std::fs::write(at("merging").join("one"), "other\n").unwrap();
+    git(&at("merging"), &["add", "."]);
+    git(&at("merging"), &["commit", "--quiet", "-m", "Other"]);
+    assert!(!Command::new("/usr/bin/git").env_clear().env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").current_dir(at("merging")).args(["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "--quiet", "main"]).output().unwrap().status.success());
+    std::fs::remove_dir_all(at("gone")).unwrap();
+    let told = light(&host, &row);
+    assert_eq!(told.len(), 7);
+    let is = |name: &str, words: &str| assert!(told[name].contains(words), "{name}: {}", told[name]);
+    is("web", &format!(r#""id":"{row}","name":"web","at":".","#));
+    is("clean", r#""branch":"main","files":0,"staged":0,"added":0,"removed":0,"complete":true,"ahead":0,"behind":0,"conflicts":0,"paused":"","pull":null,"left":false,"problem":"""#);
+    is("edited", r#""at":"../edited""#);
+    is("edited", r#""files":2,"staged":1,"added":3,"removed":0"#);
+    is("edited", r#""left":true"#);
+    is("ahead", r#""branch":"fix","files":0"#);
+    is("ahead", r#""ahead":1,"behind":0,"conflicts":0,"paused":"","pull":{"number":8,"state":"open","checks":"running","url":"https://github.com/acme/ahead/pull/8"},"left":true"#);
+    // A file in conflict is staged as little as it is committed.
+    is("merging", r#""files":1,"staged":0"#);
+    is("merging", r#""conflicts":1,"paused":"merge","pull":null,"left":true"#);
+    is("unborn", r#""branch":"main","files":0"#);
+    is("unborn", r#""left":false"#);
+    is("gone", r#""left":false,"problem":"Its folder is not there."}"#);
+    // The same numbers as each tells whole.
+    for (name, id) in ids.iter().filter(|(name, _)| **name != "gone") {
+        let whole = host.ok(&["projects", "ship", id]);
+        for key in ["files", "added", "removed", "ahead", "behind"] {
+            // Without a remote nothing waits to be pushed.
+            let there = if key == "ahead" && whole.contains(r#""remoteless":true"#) { 0 } else { integer(&whole, key) };
+            assert_eq!(integer(&told[*name], key), there, "{name} {key}: {whole}");
+        }
+        assert_eq!(field(&told[*name], "branch"), field(&whole, "branch"), "{name}");
+    }
+    assert!(!host.0.join("asked-a-server").exists(), "{}", std::fs::read_to_string(host.0.join("asked-a-server")).unwrap_or_default());
+    // Of a project with one it is that one, by its row's id.
+    let alone = repository(&host, "alone", "main");
+    let id = add(&host, &alone);
+    let told = host.ok(&["projects", "ship", &id, "--repositories"]);
+    assert_eq!((told.matches(r#""name":"#).count(), field(&told, "id")), (1, id.as_str()), "{told}");
+    // What else stands in the project's folder is told with its own row.
+    let engine = repository(&host, "alone/engine", "main");
+    let told = host.ok(&["projects", "ship", &id, "--repositories"]);
+    assert!(told.ends_with(&format!(r#""found":["{}"]}}"#, engine.display())), "{told}");
+}
+
+/// The three shapes' light reads, as the phones' tests have them.
+#[test]
+fn a_light_read_is_in_the_form_the_phones_tests_have() {
+    let (_, changes) = TOLD.split_once("\"changes\": {").unwrap();
+    let keys = |text: &str| {
+        let mut all: Vec<String> = text.split(r#"":"#).filter_map(|part| part.rsplit_once('"').map(|(_, key)| key.to_owned())).collect();
+        all.dedup();
+        all
+    };
+    let (_, host) = shapes().remove(0);
+    let list = host.ok(&["projects", "list"]);
+    let told = host.ok(&["projects", "ship", &id_of(&list, &host.0.join("web")), "--repositories"]);
+    let one = changes.split(r#"{"id":""#).find(|one| one.contains(r#""pull":null"#)).unwrap();
+    let ours = told.split(r#"{"id":""#).nth(1).unwrap();
+    let until_end = |one: &str| keys(one.split_once('}').unwrap().0);
+    assert_eq!(until_end(ours), until_end(one), "{told}");
+}
+
+#[test]
+fn a_step_to_delete_waits_for_every_repository() {
+    let host = Host::new();
+    let (web, server, ui) = (repository(&host, "web", "main"), repository(&host, "server", "main"), repository(&host, "ui", "main"));
+    let place = host.0.join("Moonship Workspaces/web-0000/fix");
+    std::fs::create_dir_all(&place).unwrap();
+    for (source, name) in [(&web, "web"), (&server, "server"), (&ui, "ui")] {
+        git(source, &["remote", "add", "origin", &format!("git@github.com:team/{name}.git")]);
+        git(source, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(source, &["worktree", "add", "--quiet", "-b", "ms/fix", place.join(name).to_str().unwrap()]);
+        git(source, &["config", "branch.ms/fix.moonshipStart", &told_by(source, &["rev-parse", "main"])]);
+        git(source, &["config", "branch.ms/fix.moonshipBase", "main"]);
+    }
+    let at = |name: &str| place.join(name);
+    add(&host, &web);
+    let row = add(&host, &at("web"));
+    Kept {
+        projects: vec![(&web, vec![(id(1), &server, 0), (id(2), &ui, 0)])],
+        works: vec![(&row, &web, &place, vec![(id(3), &at("server"), &server), (id(4), &at("ui"), &ui)])],
+    }
+    .keep(&host);
+    // The first one's pull request is merged, as GitHub says.
+    git(&at("web"), &["commit", "--quiet", "--allow-empty", "-m", "Fix"]);
+    let (tip, base) = (told_by(&at("web"), &["rev-parse", "HEAD"]), told_by(&web, &["rev-parse", "main"]));
+    git(&at("web"), &["update-ref", "refs/remotes/origin/ms/fix", "HEAD"]);
+    host.install("bin/gh", include_str!("ship-gh"));
+    std::fs::write(
+        host.0.join("reply"),
+        format!(
+            r#"{{"data":{{"repository":{{"id":"R_1","nameWithOwner":"team/web","viewerPermission":"WRITE","defaultBranchRef":{{"name":"main","target":{{"oid":"{base}"}}}},"base":{{"name":"main","target":{{"oid":"{base}"}}}},"head":{{"name":"ms/fix","target":{{"oid":"{tip}"}}}},"pullRequestTemplates":[],"pullRequests":{{"nodes":[{{"number":12,"url":"https://github.com/team/web/pull/12","title":"Fix","isCrossRepository":false,"headRefName":"ms/fix","headRefOid":"{tip}","baseRefName":"main","state":"MERGED","isDraft":false,"commits":{{"nodes":[{{"commit":{{"oid":"{tip}","statusCheckRollup":{{"state":"SUCCESS"}}}}}}]}}}}],"pageInfo":{{"hasNextPage":false}}}}}}}}}}"#
+        ),
+    )
+    .unwrap();
+    let step = || {
+        let told = host.ok(&["projects", "ship", &row, "--refresh"]);
+        (field(&told, "next").to_owned(), field(&told, "step").to_owned(), field(&told, "why").to_owned())
+    };
+    let is = |next: &str, why: &str| (next.to_owned(), next.to_owned(), why.to_owned());
+    // The others were not touched: nothing waits in them.
+    assert_eq!(step(), is("delete", ""));
+    std::fs::write(at("server").join("new"), "one\n").unwrap();
+    assert_eq!(step(), is("view", "server is still open."));
+    git(&at("ui"), &["commit", "--quiet", "--allow-empty", "-m", "Ui"]);
+    assert_eq!(step(), is("view", "server and ui are still open."));
+    // Committed, then merged with its pull request: it is done.
+    git(&at("server"), &["add", "."]);
+    git(&at("server"), &["commit", "--quiet", "-m", "New"]);
+    assert_eq!(step(), is("view", "server and ui are still open."));
+    seen(&host, &id(3), "team/server", "ms/fix", 8, "merged", &told_by(&at("server"), &["rev-parse", "HEAD"]));
+    assert_eq!(step(), is("view", "ui is still open."));
+    // In the branch it began from, without one.
+    git(&ui, &["merge", "--quiet", "ms/fix"]);
+    git(&ui, &["update-ref", "refs/remotes/origin/main", "main"]);
+    assert_eq!(step(), is("delete", ""));
+}
+
 #[test]
 fn make_it_a_git_repository_is_refused_around_others() {
     let host = Host::new();
