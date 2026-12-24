@@ -435,7 +435,9 @@ private struct PausedWire: Decodable {
         let took, kind: String?
         let undo: Bool?
     }
-    private enum Key: String, CodingKey { case operation, onto, branch, at, of, conflicts, unresolved, kinds, settled }
+    private enum Key: String, CodingKey {
+        case operation, onto, branch, at, of, conflicts, unresolved, marked, kinds, settled
+    }
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -453,15 +455,22 @@ private struct PausedWire: Decodable {
         let kinds = ((try? c.decodeIfPresent(Lossy<String>.self, forKey: .kinds)) ?? nil)?.items ?? []
         var byPath = [String: String]()
         for (path, kind) in zip(conflicts, kinds) { byPath[path] = kind }
-        let settled = (((try? c.decodeIfPresent(Lossy<Settled>.self, forKey: .settled)) ?? nil)?.items ?? []).prefix(2000)
+        let unresolved = paths(.unresolved)
+        let told = ((try? c.decodeIfPresent(Lossy<Settled>.self, forKey: .settled)) ?? nil)?.items ?? []
+        var settled = told.prefix(2000).map {
+            ShipStatus.Paused.Settled(path: $0.path, took: $0.took ?? "edited", kind: $0.kind ?? "", undo: $0.undo ?? false)
+        }
+        // One resolved by hand is still in conflict for Git. A computer that
+        // tells which files hold Git's markers puts them back into it.
+        let known = Set(unresolved + settled.map(\.path))
+        settled += conflicts.filter { !known.contains($0) }.map {
+            ShipStatus.Paused.Settled(path: $0, took: "edited", kind: byPath[$0] ?? "", undo: c.contains(.marked))
+        }
         paused = ShipStatus.Paused(
             operation: operation, onto: text(.onto), branch: text(.branch),
             at: max(0, ((try? c.decodeIfPresent(Int.self, forKey: .at)) ?? nil) ?? 0),
             of: max(0, ((try? c.decodeIfPresent(Int.self, forKey: .of)) ?? nil) ?? 0),
-            conflicts: conflicts, unresolved: paths(.unresolved), kinds: byPath,
-            settled: settled.map {
-                ShipStatus.Paused.Settled(path: $0.path, took: $0.took ?? "edited", kind: $0.kind ?? "", undo: $0.undo ?? false)
-            })
+            conflicts: conflicts, unresolved: unresolved, kinds: byPath, settled: settled)
     }
 }
 

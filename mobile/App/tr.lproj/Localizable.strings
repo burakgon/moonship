@@ -678,6 +678,9 @@
 "Use %@" = "%@ Sunucusunu Kullan";
 "Keep the File" = "Dosya Kalsın";
 "Resolved" = "Çözüldü";
+"Undo the resolution of “%@”?" = "“%@” dosyasındaki çözüm geri alınsın mı?";
+"Git’s markers come back, and what was written in it to resolve the conflict is lost." = "Git’in işaretleri geri gelir, çakışmayı çözmek için dosyaya yazılanlar silinir.";
+"Undo Resolution" = "Çözümü Geri Al";
 "Took %@" = "%@ kalıyor";
 "Hand to an Agent" = "Ajana Ver";
 "Hand to Claude Code" = "Claude Code’a Ver";

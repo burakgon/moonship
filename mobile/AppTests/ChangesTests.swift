@@ -903,6 +903,10 @@ struct DiffLandingTests {
         // Each stands where it stood, and its row says what was taken.
         let paused = try #require(book.ship?.paused)
         #expect(Onward.files(paused) == ["a.rs", "b.rs", "c.rs"] && paused.unresolved == ["c.rs"] && book.result == nil)
+        // A side that was taken is given back unasked: nothing anybody wrote is lost by it.
+        book.settle("a.rs", "undo")
+        #expect(book.question == nil && book.settling.map(\.how) == ["undo"])
+        try await there.until { book.step == nil && book.settling.isEmpty }
     }
 
     @Test func anAnswerIsTakenWhileThePageIsStillRead() async throws {

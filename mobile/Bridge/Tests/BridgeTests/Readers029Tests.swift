@@ -438,6 +438,12 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(p.operation == "merge" && p.conflicts == ["a.rs", "b.rs"] && p.unresolved == ["a.rs"])
         #expect(p.kinds["b.rs"] == "deleted-by-us" && p.settled.map(\.path) == ["b.rs"] && p.settled[0].undo)
         #expect(paused.keptStash == "abc123")
+        // One resolved by hand is among the settled ones; its markers come back
+        // on a computer that tells which files hold them.
+        for (marked, undo) in [("", false), (#","marked":["a.rs"]"#, true)] {
+            let hand = try status(#","paused":{"operation":"merge","conflicts":["a.rs","c.rs"],"unresolved":["a.rs"],"kinds":["both-changed","both-added"]"# + marked + "}")
+            #expect(hand.paused?.settled == [.init(path: "c.rs", took: "edited", kind: "both-added", undo: undo)])
+        }
         // A step, an operation or a kept stash it does not know is none.
         let later = try status(#","step":"teleport","paused":{"operation":"octopus"},"kept":{"to":"x"}"#)
         #expect(later.step == "" && later.paused == nil && later.keptStash == nil && later.next == .commit)

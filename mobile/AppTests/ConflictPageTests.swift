@@ -17,7 +17,7 @@ final class ConflictPageTests: XCTestCase {
     ) async throws -> Stage {
         func list(_ rows: [String]) -> String { rows.map { #""\#($0)""# }.joined(separator: ",") }
         let paused =
-            #"{"operation":"merge","onto":"main","branch":"topic","conflicts":[\#(list(files))],"unresolved":[\#(list(open))],"kinds":[\#(list(kinds ?? files.map { _ in "both-changed" }))]}"#
+            #"{"operation":"merge","onto":"main","branch":"topic","conflicts":[\#(list(files))],"unresolved":[\#(list(open))],"kinds":[\#(list(kinds ?? files.map { _ in "both-changed" }))],"marked":[\#(list(open))]}"#
         let terminals = [1] + beside.indices.map { TerminalID($0 + 2) }
         let stage = try await Stage([
             "list": { _ in
@@ -75,6 +75,19 @@ final class ConflictPageTests: XCTestCase {
         let resolved = String(localized: "Resolved")
         try await stage.until("It does not say so") { stage.label("conflict-open-rows.ml")?.contains(resolved) == true }
         XCTAssertFalse(try XCTUnwrap(stage.label("conflict-open-ring.ml")).contains(resolved))
+        // Undo there puts the markers back, once it is told what is lost; one that stands is
+        // settled by a side.
+        XCTAssertFalse(stage.takes("conflict-undo-ring.ml"))
+        stage.computer.answers["resolve"] = { _ in #"{"version":1,"key":"k"}"# }
+        try await stage.press("conflict-undo-rows.ml")
+        let title = String(localized: "Undo the resolution of “\("rows.ml")”?")
+        var asked: UIAlertController? { stage.over as? UIAlertController }
+        try await stage.until("It does not ask first") { asked?.title == title && asked?.isBeingPresented == false }
+        XCTAssertTrue(stage.computer.asked("resolve").isEmpty)
+        try await stage.answer(try XCTUnwrap(asked), String(localized: "Undo Resolution"))
+        try await stage.until("Nothing is asked to be taken back") {
+            stage.computer.asked("resolve").contains { $0.suffix(2) == ["undo", "rows.ml"] }
+        }
         try await stage.press("conflict-open-rows.ml")
         try await stage.until("The file does not open") { stage.area(self.marked) != nil }
     }

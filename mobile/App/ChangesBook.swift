@@ -890,9 +890,21 @@ final class ChangesBook {
     }
 
     /// Settles a file in conflict with one side, or takes that back. Several
-    /// pressed one after another are settled in that order.
-    func settle(_ path: String, _ how: String) {
+    /// pressed one after another are settled in that order. One that was
+    /// resolved by hand is asked about before it goes back: what was written
+    /// in it is lost.
+    func settle(_ path: String, _ how: String, sure: Bool = false) {
         guard ready, step == nil || step == .settling, !settling.contains(where: { $0.path == path }) else { return }
+        if !sure, how == "undo", ship?.paused?.conflicts.contains(path) == true {
+            let name = ReviewSource.visible((path as NSString).lastPathComponent)
+            question = ChangesQuestion(
+                title: String(localized: "Undo the resolution of “\(name)”?"),
+                message: String(
+                    localized: "Git’s markers come back, and what was written in it to resolve the conflict is lost."),
+                button: String(localized: "Undo Resolution"), destructive: true
+            ) { [self] in settle(path, how, sure: true) }
+            return
+        }
         settling.append((path, how))
         if step == nil { settleNext() }
     }
