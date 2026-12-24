@@ -2062,7 +2062,7 @@ fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
                 .collect()
         }
         Body::Bubble { actions, .. } => {
-            let mut at = -4.;
+            let mut at = -super::under::ASIDE;
             let top = (row.height.min(39.) - feed::FOOT) / 2.;
             actions
                 .iter()

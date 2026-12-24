@@ -42,9 +42,11 @@ pub const REPLY: &str = "reply";
 /// Of a plan that takes notes: the one deleted last is there again.
 const NOTE_BACK: &str = "note-back";
 
-/// How wide a button of a sign alone is, and the room between two.
+/// How wide a button of a sign alone is, and the room between two, and
+/// between a message and the button beside it.
 pub const SIGN: f64 = 28.;
 pub const GAP: f64 = 2.;
+pub const ASIDE: f64 = 4.;
 
 impl Action {
     /// How wide its button is, in points.
@@ -74,8 +76,24 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
 /// The row of actions in `room` points: as signs alone where their words do
 /// not go there, each named by its tip then; none where those do not either.
 pub fn fitting(actions: &[Action], room: f64) -> Option<Vec<Action>> {
-    let signs = || actions.iter().map(|a| Action { tip: a.title().to_owned(), words: None, ..a.clone() }).collect();
-    [actions.to_vec()].into_iter().chain(std::iter::once_with(signs)).find(|row| width(row) <= room)
+    [actions.to_vec()].into_iter().chain(std::iter::once_with(|| signs(actions))).find(|row| width(row) <= room)
+}
+
+/// The actions beside a message with `room` points at its left: such a row,
+/// or as many of the signs as go there, those nearest the message first. Its
+/// menu has them all.
+pub fn beside(actions: &[Action], room: f64) -> Vec<Action> {
+    fitting(actions, room).unwrap_or_else(|| {
+        let mut row = signs(actions);
+        while !row.is_empty() && width(&row) > room {
+            row.pop();
+        }
+        row
+    })
+}
+
+fn signs(actions: &[Action]) -> Vec<Action> {
+    actions.iter().map(|a| Action { tip: a.title().to_owned(), words: None, ..a.clone() }).collect()
 }
 
 /// How wide a row of actions is, in points.

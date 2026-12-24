@@ -1284,7 +1284,9 @@ impl<'a> Builder<'a> {
                 let long = laid.height > LONG_SAID;
                 let whole = self.opened.whole.contains(&item.id);
                 let high = if long && !whole { FOLDED_SAID } else { laid.height };
-                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said), held, refused }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                // What can be done with it stands at its left.
+                let actions = under::beside(&under::actions(self.c, item, Under::Said), width - bubble - under::ASIDE);
+                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions, held, refused }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
                 self.laid_by(Lay::Said(most));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
@@ -1989,6 +1991,31 @@ mod tests {
         }
         // On one line with words and with signs; and on two and three.
         assert!([(1, true), (1, false), (2, true), (3, true)].iter().all(|shape| seen.contains(shape)), "{seen:?}");
+    }
+
+    /// Beside a message Copy, Reply and Edit from Here stay in the column,
+    /// where a press finds them: with their words while there is room, else
+    /// as signs, and in the narrowest as many as go there.
+    #[test]
+    fn what_can_be_done_with_a_message_stays_in_the_column_however_long_it_is() {
+        let shown = |words: &str, width: f64| {
+            let mut c = conversation(&[&DONE.replacen(r#""text":"Go""#, &format!(r#""text":"{words}""#), 1)]);
+            c.apply(&J::parse(r#"{"n":2,"state":{"can":["rewind"]}}"#).unwrap());
+            let built = build(&c, &mut Cache::default(), &Opened::default(), width, 0.);
+            let row = built.rows.iter().find(|row| matches!(row.body, Body::Bubble { .. })).unwrap();
+            let Body::Bubble { actions, .. } = &row.body else { unreachable!() };
+            assert!(actions.is_empty() || under::width(actions) + under::ASIDE <= row.x, "{width}: {} beside {}", under::width(actions), row.x);
+            (actions.iter().map(|a| a.title().to_owned()).collect::<Vec<_>>(), actions.iter().all(|a| a.words.is_some()))
+        };
+        let long = "Write both files again and keep what they had, as the next step needs it. ".repeat(4);
+        let all = ["Copy", "Reply", "Edit from Here"].map(str::to_owned).to_vec();
+        for width in (120..900).step_by(7).map(f64::from) {
+            shown(&long, width);
+            shown("Go", width);
+        }
+        assert_eq!(shown("Go", 630.), (all.clone(), true));
+        assert_eq!(shown(&long, 630.), (all.clone(), false));
+        assert_eq!(shown(&long, 400.), (all[..2].to_vec(), false));
     }
 
     #[test]
