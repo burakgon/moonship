@@ -84,7 +84,7 @@ impl Issue {
             Self::Conflict => "Changed on disk",
             Self::Unknown => "Save unconfirmed",
             Self::Busy => "Project busy",
-            Self::Offline => "Computer offline",
+            Self::Offline => "Not connected",
             Self::Update => "Check host version",
             Self::Protected => "Can’t save safely",
             Self::Mixed => "Mixed line endings",
@@ -100,7 +100,7 @@ impl Issue {
     pub fn unlisted(self) -> &'static str {
         match self {
             Self::ProjectSize => "There are too many files here to list",
-            Self::Offline => "This computer is offline",
+            Self::Offline => "This computer is not connected",
             Self::Update => "This computer could not list its files: update Moonship there",
             Self::Busy => "This project is busy",
             Self::Slow => "Reading this folder took too long",
@@ -122,7 +122,7 @@ impl Issue {
             }
             Self::Unknown => "Save not confirmed. Check the file before trying again.",
             Self::Busy => "The project is busy. Try again in a moment.",
-            Self::Offline => "The computer isn’t available. Check the connection and try again.",
+            Self::Offline => "This computer is not connected. Connect it and try again.",
             Self::Update => {
                 "Couldn’t open files. Check the connection and the Moonship version on this computer."
             }

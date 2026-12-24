@@ -344,7 +344,7 @@ mod tests {
         for (issue, words) in [
             (Issue::Gone, "closed.txt is no longer in this project."),
             (Issue::Access, "closed.txt could not be read. | Check its permissions."),
-            (Issue::Offline, "The computer isn’t available. | Check the connection and try again."),
+            (Issue::Offline, "This computer is not connected. | Connect it and try again."),
         ] {
             files.issue = Some(issue);
             assert_eq!(said(&files, 920), (words.to_owned(), Some(true), vec!["Cancel", "Try Again"]));
