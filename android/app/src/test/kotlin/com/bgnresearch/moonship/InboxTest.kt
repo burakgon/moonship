@@ -221,13 +221,15 @@ class InboxTest {
         assertEquals("server #8 Fix" to Goes.Page(eight), rows(of = InboxComputer.Place("web", "Fix", repositories = mapOf("web" to web)))[0].let { it.title to it.goes })
     }
 
-    /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. */
+    /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. Its computer may say the name. */
     @Test fun theOnlyRepositoryOfAFolderHasItsOwnNote() {
-        val told = news(notice(4, "checks", "Checks failed", """"workspace":"row","link":"$pull7"""", at = 1500))
-        fun row(checks: String) = computer(told, workspaces = mapOf("row" to InboxComputer.Place("acme", "acme", repositories = mapOf("web" to "one"))),
-            pulls = mapOf("one" to PullNote(7, "open", checks, false))).single()
-        assertTrue(row("failing").waits && !row("passing").waits)
-        assertEquals("#7 acme" to Goes.Pull("row", 7, pull7, "one"), row("failing").let { it.title to it.goes })
+        for (said in listOf("Checks failed", "web: Checks failed")) {
+            val told = news(notice(4, "checks", said, """"workspace":"row","link":"$pull7"""", at = 1500))
+            fun row(checks: String) = computer(told, workspaces = mapOf("row" to InboxComputer.Place("acme", "acme", repositories = mapOf("web" to "one"))),
+                pulls = mapOf("one" to PullNote(7, "open", checks, false))).single()
+            assertTrue(row("failing").waits && !row("passing").waits)
+            assertEquals(listOf("#7 acme", "Checks failed", Goes.Pull("row", 7, pull7, "one")), row("failing").let { listOf(it.title, it.line.text, it.goes) })
+        }
     }
 
     /** A row has one mark, however many repositories have a request: of the one that needs a look first. */

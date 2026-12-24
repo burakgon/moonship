@@ -103,7 +103,7 @@ internal fun Fleet.newBranch(host: Computer, item: WorkspaceInfo) {
     val draft = draft(host, item)
     val ticks = if (draft.row == null) null else StartTicks.of(item, host.projects.listing)
     draft.ticks = ticks
-    draft.place = if (draft.row == null || ticks != null || item.branch.isEmpty()) StartPlace.Main else StartPlace.From(item.branch)
+    draft.place = if (draft.row == null || ticks != null || item.on.isEmpty()) StartPlace.Main else StartPlace.From(item.on)
     present(draft, keyboard = true, host)
 }
 

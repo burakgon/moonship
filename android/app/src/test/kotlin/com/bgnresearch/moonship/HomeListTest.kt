@@ -71,6 +71,18 @@ class HomeListTest {
         assertEquals(listOf("orbit", "Fix the list", "snoozed 1", "atlas", "Limits"), putAway(rows(), put, now, hideDone = true).words())
     }
 
+    /** A folder without Git is on the branch that all of its repositories are on, and is found by that of each. */
+    @Test fun aFolderThatHoldsRepositoriesHasTheirBranch() {
+        val (acme, fix) = Examples.list(Examples.repositories("lists", "inside a folder")).workspaces
+        fun rows(own: WorkspaceInfo, query: String = "") = listRows(listOf(own, fix), Sidebar(emptyList()), emptyMap(), emptySet(), query)
+        fun heading(own: WorkspaceInfo) = rows(own).filterIsInstance<ProjectRow>().single()
+        assertEquals("main", heading(acme).branch)
+        val apart = acme.copy(repositories = acme.repositories.mapIndexed { at, one -> if (at == 0) one.copy(branch = "next") else one })
+        assertEquals("", heading(apart).branch)
+        for (branch in listOf("next", "main", "ms/fix")) assertEquals(branch, listOf("acme", "task fix"), rows(apart, branch).words())
+        assertTrue(rows(apart, "develop").isEmpty())
+    }
+
     @Test fun aSwipedRowIsWhereTheFingerIsAndGoesOutOneWayOnly() {
         fun row(vararg moves: Float) = RowSlide().apply {
             width = 400f

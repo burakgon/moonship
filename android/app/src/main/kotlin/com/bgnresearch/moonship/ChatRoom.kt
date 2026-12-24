@@ -55,8 +55,8 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     fun pageOf(turn: ChatItem, files: String, session: Session): Panel? {
         val number = items.count { it.kind == "turn" && it.at <= turn.at }.coerceAtLeast(1)
         fun of(part: ChatTurnPart): ChatTurn? = if (part.began == null || part.ended == null) null else ChatTurn(part.began, part.ended, number, files)
-        val change = turn.changed
-        if (change.within.isEmpty()) return of(turn.parts.first())?.let { ReviewPage(session, turn = it) }
+        // One that names no repository is of the folder the chat works in.
+        if (turn.parts.all { it.name.isEmpty() }) return of(turn.parts.first())?.let { ReviewPage(session, turn = it) }
         val turns = turnParts(turn, session.repositories).orEmpty().mapNotNull { (one, part) -> of(part)?.let { one to it } }
         return when (turns.size) {
             0 -> null

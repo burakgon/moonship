@@ -69,6 +69,14 @@ extension NewWorkRules {
         }
     }
 
+    /// Leaves the rows of a folder without Git one repository.
+    private static let webAlone: (inout [[String: Any]]) -> Void = { rows in
+        for at in rows.indices {
+            let all = rows[at]["repositories"] as? [[String: Any]]
+            rows[at]["repositories"] = all?.filter { $0["name"] as? String == "web" }
+        }
+    }
+
     /// One whose first commit is not made.
     private static let unborn: (inout [String: Any]) -> Void = { one in
         (one["from"], one["here"], one["ticked"]) = (nil, nil, false)
@@ -402,6 +410,11 @@ extension NewWorkRules {
         #expect(StartTicks(goingOnFrom: one.source, in: one.source) == nil)
         one.fleet.startBranch(from: one.source, on: one.host)
         #expect(one.fleet.startDraft.ticks == nil && one.fleet.startDraft.place == .main)
+        // Nor does a folder without Git that holds one: the next one starts
+        // from the branch that is checked out in it.
+        let sketch = try page("inside a folder", row: 1, Self.webAlone)
+        sketch.fleet.startBranch(from: sketch.source, on: sketch.host)
+        #expect(sketch.fleet.startDraft.ticks == nil && sketch.fleet.startDraft.place == .from("ms/fix"))
         // On no branch it goes on from its commit.
         let off = try page(row: 1) { rows in
             var all = rows[1]["repositories"] as? [[String: Any]] ?? []
@@ -483,6 +496,10 @@ extension NewWorkRules {
             #expect(now.halves[0].says == .words(PlaceWords.folder(.branch("half-done"), changed: 0)))
             #expect(now.order?.ask.ticks == nil && now.order?.place == .main)
         }
+        // So has a folder without Git that holds one: it is on that one's
+        // branch.
+        let acme = try self.page("inside a folder", Self.webAlone)
+        #expect(StartNow(acme.fleet).halves[0].says == .words(PlaceWords.folder(.branch("main"), changed: nil)))
         // One of several that is told alone is one.
         let page = try page()
         let alone = try read(on: page) { told in

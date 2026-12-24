@@ -47,8 +47,11 @@ internal val ChatItem.parts: List<ChatTurnPart> get() {
 }
 
 internal val ChatItem.changed: ChatTurnChange get() {
-    val parts = parts.filter { (it.files ?: 0) > 0 }
-    return ChatTurnChange(parts.sumOf { it.files ?: 0 }, parts.sumOf { it.added }, parts.sumOf { it.removed }, parts.map { it.name }.filter { it.isNotEmpty() })
+    val all = parts
+    val changed = all.filter { (it.files ?: 0) > 0 }
+    // The only one goes without its name.
+    val within = if (all.size > 1) changed.map { it.name }.filter { it.isNotEmpty() } else emptyList()
+    return ChatTurnChange(changed.sumOf { it.files ?: 0 }, changed.sumOf { it.added }, changed.sumOf { it.removed }, within)
 }
 
 /** What becomes of the files of each repository as [message] and all after it go: each goes back to where the first of the turns that go began, among those

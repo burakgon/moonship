@@ -53,6 +53,28 @@ import Testing
         #expect(api.near("src/api.rs") == "api/src/api.rs")
     }
 
+    /// The only repository in such a folder has its files there too, by their
+    /// way from the folder, and its changed ones are marked.
+    @Test func theOnlyRepositoryInAFolderIsAFolderOfIt() async throws {
+        let there = try await ToldRepositories("inside a folder", row: 1, only: ["web"]) {
+            $0[0].files = [("src/web.rs", false)]
+        }
+        defer { there.stop() }
+        let fix = "/home/dev/Moonship Workspaces/acme-0000/fix"
+        let names = try await names(there, 2)
+        #expect(names.parts.map { $0.repository?.name } == ["web", nil])
+        let row = try #require(try await found("web.rs", names).first)
+        #expect(row.path == fix + "/web/src/web.rs" && row.place == "web/src")
+        #expect(names.parts[0].near("src/web.rs") == "web/src/web.rs")
+        #expect(try await found("notes.md", names).first?.path == fix + "/notes.md")
+        // A link in a chat that began above it leads into it.
+        try await there.host.open(try #require(ChatLink("web/src/web.rs:1")), from: fix, in: there.terminal)
+        #expect(there.terminal.projectDrafts.first?.file.path == "src/web.rs")
+        there.computer.conflicts = []
+        await there.terminal.files.readLetters()
+        #expect(there.terminal.files.letters[Data((fix + "/web/src/web.rs").utf8)] == "M")
+    }
+
     /// Of a repository inside another a file is the inner one's: it is read
     /// and saved there. One whose folder is gone is left out.
     @Test func aFileBelongsToTheInnerOfTwo() async throws {

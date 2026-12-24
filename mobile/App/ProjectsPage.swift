@@ -140,8 +140,8 @@ private struct ProjectLine: View {
 
     private var name: String { ReviewSource.visible(host.projects.projectName(group)) }
     private var kind: String {
-        guard primary.isGit else { return String(localized: "Folder") }
-        return primary.branch.isEmpty ? "Git" : "Git · " + ReviewSource.visible(primary.branch)
+        guard primary.holdsGit else { return String(localized: "Folder") }
+        return primary.on.isEmpty ? "Git" : "Git · " + ReviewSource.visible(primary.on)
     }
 
     var body: some View {

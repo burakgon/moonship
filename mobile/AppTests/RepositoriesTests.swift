@@ -93,6 +93,37 @@ import Testing
         }
     }
 
+    /// The only one in a folder without Git is not named to a person. The
+    /// computer reads it by its id, for a Terminal there stands above it, and
+    /// an agent is told which one is meant.
+    @Test func theOnlyOneInAFolderIsNamedToAgentsAlone() async throws {
+        let there = try await ToldRepositories("inside a folder", row: 1, only: ["web"]) {
+            $0[0].files = [("src/web.rs", false)]
+            $0[0].look["pull"] = [
+                "number": 12, "state": "open", "checks": "passing", "url": "https://github.com/acme/web/pull/12",
+            ]
+        }
+        defer { there.stop() }
+        let (host, web) = (there.host, there.key("web"))
+        #expect(host.projects.repositories(of: there.terminal, on: host) == nil && host.projects.called(web) == nil)
+        let row = try #require(host.projects.row(for: 1)?.workspace)
+        #expect(row.on == "ms/fix" && !row.isGit)
+        // What the closed panel and the row's menu say of it is what is seen there.
+        #expect(host.projects.files(of: row, on: host) == nil && host.projects.request(of: row, on: host) == nil)
+        host.projects.look(at: row, on: host)
+        try await there.computer.until { host.projects.ships[web] != nil }
+        #expect(there.computer.asked("ship").allSatisfy { Data($0[1].utf8) == web && !$0.contains("--repositories") })
+        #expect(host.projects.files(of: row, on: host) == 1)
+        let request = try #require(host.projects.request(of: row, on: host))
+        #expect(request.number == 12 && request.repository == nil)
+        #expect(host.projects.looks(of: row, on: host)[web]?.changed == true)
+        let book = host.projects.changes(of: there.terminal, on: host)
+        #expect(book.named("Commit") == "Commit")
+        #expect(
+            book.about("Fix it")
+                == "Fix it\n\nThis is about the repository web, in /home/dev/Moonship Workspaces/acme-0000/fix/web.")
+    }
+
     /// More without changes than three stand in one row; the chosen one is
     /// never among them, nor one that has something else to say.
     @Test func manyWithoutChangesStandTogether() async throws {

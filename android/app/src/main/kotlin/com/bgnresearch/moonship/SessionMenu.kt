@@ -101,7 +101,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     val document = session.document
     return SessionOffers(
         file = document != null, chat = document == null && room != null, named = !session.raw,
-        changed = host.projects.active?.let { changedWords(host.ships.looksOf(it)) },
+        changed = host.projects.active?.let { changedWords(host.ships.looksOf(it).values) },
         files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.of), watched = host.board.pulls[it.of] != null) } },
         screens = host.canReadVideo,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
@@ -115,7 +115,7 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
 /** What changed in the workspace, in all its repositories together, as short as it can be said: the conflicts first, for Git waits for them, else the
  * lines. */
 @Composable
-private fun changedWords(looks: List<RepositoryLook>): String? {
+private fun changedWords(looks: Collection<RepositoryLook>): String? {
     val conflicts = looks.sumOf { it.conflicts }
     val added = looks.sumOf { it.added }
     val removed = looks.sumOf { it.removed }

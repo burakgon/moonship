@@ -290,10 +290,10 @@ final class ChangesBook {
     var asks: Bool { question != nil || issue != nil || refused || proposing }
     /// Words with its name, where there are several: "Discard 3 files in web?".
     func named(_ words: String) -> String { name.map { RepositoryWords.step(words, in: $0) } ?? words }
-    /// Words for an agent, which may have begun in another of them.
+    /// Words for an agent, which may have begun in another of them, or above
+    /// the only one.
     func about(_ words: String) -> String {
-        guard name != nil, let one = host?.projects.repository(key) else { return words }
-        return RepositoryWords.about(one, words)
+        host?.projects.repository(key).map { RepositoryWords.about($0, words) } ?? words
     }
     var ship: ShipStatus? { host?.projects.ships[key] ?? last }
     var ready: Bool { host?.canInteract == true }

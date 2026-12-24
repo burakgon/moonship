@@ -24,6 +24,16 @@ import Testing
         let one = try Told.turn("unkept")
         #expect(one.changed == ChatTurnChange(files: 1, added: 2, removed: 0, within: ["web"]))
         #expect(["1 file in web", "web: 1 dosya"].contains(button(one)))
+        // The only repository in a folder without Git says which it is, and
+        // is not named.
+        let alone = try #require(
+            ChatItem(json: [
+                "id": "t", "kind": "turn", "files": 4, "add": 2, "del": 1,
+                "checkpoint": ["id": "3", "name": "web", "folder": "/w/web"],
+            ]))
+        #expect(alone.parts.map(\.name) == ["web"])
+        #expect(alone.changed == ChatTurnChange(files: 4, added: 2, removed: 1, within: []))
+        #expect(["4 files", "4 dosya"].contains(button(alone)))
     }
 
     /// Three have no room for their names: how many there are stands there.

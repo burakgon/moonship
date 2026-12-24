@@ -410,7 +410,7 @@ final class FilesModel {
     private(set) var names: ProjectNames?
     /// Why the project's names are not there.
     private(set) var namesTrouble: ProjectFileIssue?
-    @ObservationIgnored private var naming: (branch: Data?, task: Task<ProjectNames, any Error>)?
+    @ObservationIgnored private var naming: (branches: [String]?, task: Task<ProjectNames, any Error>)?
     /// The files of the other repositories, which come after those of the
     /// Terminal's folder.
     @ObservationIgnored private var others: Task<Void, Never>?
@@ -497,11 +497,14 @@ final class FilesModel {
         var repositories = [Repository]()
         if host.directDestination != nil || host.profile.mode == .moonship, let bridge = host.bridge {
             if let own = try? await bridge.repository(terminal: terminal.id, in: folder) { repositories.append(own) }
-            // Of the others only those with changes: one look at all tells them.
+            // Of several others only those with changes: one look at all
+            // tells them.
             let several = host.projects.repositories(of: terminal, on: host)
             await several?.looked()
-            for one in several?.all ?? [] where several?.looks[one.id.key]?.changed == true {
-                guard !repositories.contains(where: { SourceFile.same($0.root, one.folder) }) else { continue }
+            for one in host.repositories(of: terminal) where !one.isMissing {
+                guard several.map({ $0.looks[one.id.key]?.changed == true }) != false,
+                    !repositories.contains(where: { SourceFile.same($0.root, one.folder) })
+                else { continue }
                 if let read = try? await bridge.repository(of: one.id) { repositories.append(read) }
             }
         } else if let own = try? await host.ssh?.repository(in: folder) {
@@ -522,8 +525,8 @@ final class FilesModel {
     func project(fresh: Bool = false) async throws -> ProjectNames {
         guard let terminal, let host, host.has(terminal), host.profile.mode == .moonship, let bridge = host.bridge
         else { throw ProjectFileIssue.offline }
-        let branch = terminal.workspaceBranch
-        if let naming, naming.branch == branch { return try await naming.task.value }
+        let branches = terminal.workspaceBranches
+        if let naming, naming.branches == branches { return try await naming.task.value }
         let folder = terminal.facts.folder
         let repositories = host.repositories(of: terminal)
         let known = names.flatMap { names in
@@ -537,7 +540,7 @@ final class FilesModel {
             let own = try await bridge.projectFiles(terminal: terminal.id, in: folder)
             return try await ProjectNames.build(own, rest, among: repositories, recent: recent)
         }
-        naming = (branch, task)
+        naming = (branches, task)
         defer { if naming?.task == task { naming = nil } }
         do {
             let names = try await task.value

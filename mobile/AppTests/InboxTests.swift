@@ -326,13 +326,13 @@ extension Refusal {
 
     /// The only repository in a folder without Git is not named, and its
     /// request has a note by an id of its own.
-    @Test func theOnlyRepositoryOfAFolderHasItsOwnNote() throws {
+    /// Its computer may say the name.
+    @Test(arguments: ["Checks failed", "web: Checks failed"])
+    func theOnlyRepositoryOfAFolderHasItsOwnNote(_ said: String) throws {
         let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", "beside")).utf8))
         let web = list.workspaces[0].repos[0].id
         var mac = try computer(
-            notice(
-                4, "checks", "Checks failed",
-                #""workspace":"row","link":"https://github.com/acme/web/pull/7""#, at: 1500))
+            notice(4, "checks", said, #""workspace":"row","link":"https://github.com/acme/web/pull/7""#, at: 1500))
         mac.workspaces = ["row": ("acme", "acme")]
         mac.repositories = ["row": ["web": web]]
         func row(_ checks: String) throws -> InboxRow {
@@ -342,7 +342,7 @@ extension Refusal {
         }
         #expect(try row("failing").waits && !row("passing").waits)
         let failing = try row("failing")
-        #expect(failing.title == "#7 acme")
+        #expect(failing.title == "#7 acme" && failing.line == "Checks failed")
         #expect(
             failing.goes
                 == .pull(workspace: "row", repository: nil, page: URL(string: "https://github.com/acme/web/pull/7")))

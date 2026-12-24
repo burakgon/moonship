@@ -52,6 +52,10 @@ class ChatTurnPartsTest {
         assertEquals(ChatTurnChange(1, 2, 0, listOf("web")), one.changed)
         assertEquals("1 file in web" to "web: 1 dosya", button(one))
         assertEquals("1 file" to "1 dosya", button(one, named = false))
+        // The only repository in a folder without Git says which it is, and is not named.
+        val alone = turnOf("""{"id":"t","kind":"turn","files":4,"add":2,"del":1,"checkpoint":{"id":"3","name":"web","folder":"/w/web"}}""")
+        assertEquals("web" to ChatTurnChange(4, 2, 1), alone.parts.single().name to alone.changed)
+        assertEquals("4 files" to "4 dosya", button(alone))
     }
 
     /** Three have no room for their names: how many there are stands there. */

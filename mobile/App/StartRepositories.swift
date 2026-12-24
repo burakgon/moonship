@@ -27,7 +27,7 @@ struct StartTicks: Codable, Hashable {
     /// the work was made before there were others. nil where the project has
     /// one.
     init?(goingOnFrom item: ProjectWorkspace, in project: ProjectWorkspace?) {
-        guard let all = project?.repos, !all.isEmpty else { return nil }
+        guard let all = project?.repos, all.count > 1 else { return nil }
         let has = item.repos.isEmpty ? [(item.root, item.branch)] : item.repos.map { ($0.source, $0.branch) }
         for one in all {
             guard let branch = has.first(where: { $0.0.utf8.elementsEqual(one.source.utf8) })?.1 else { continue }

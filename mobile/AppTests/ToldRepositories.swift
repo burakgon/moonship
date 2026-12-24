@@ -70,12 +70,13 @@ enum Told {
 
     typealias Answers = [String: ([String]) -> String?]
 
-    /// `row`: which row of the list the Terminal is in, and `more` the names
-    /// of others that are in it too. `change` makes the computer's look at
-    /// them another one before it is told. `make`: the computer that answers
-    /// so, as that of a `Stage`.
+    /// `row`: which row of the list the Terminal is in, `only` the names of
+    /// those that are left in it, and `more` those of others that are in it
+    /// too. `change` makes the computer's look at them another one before it
+    /// is told. `make`: the computer that answers so, as that of a `Stage`.
     init(
-        _ name: String, row at: Int, more: [String] = [], _ change: (inout [Repository]) -> Void = { _ in },
+        _ name: String, row at: Int, only: [String]? = nil, more: [String] = [],
+        _ change: (inout [Repository]) -> Void = { _ in },
         make: (Answers) async throws -> ScriptedComputer = { try await ScriptedComputer($0) }
     ) async throws {
         var list = try Told.repositories("lists", name)
@@ -85,12 +86,15 @@ enum Told {
             let (id, folder) = (String(format: "%032x", 0xa0 + i), "/home/dev/" + name)
             return ["id": id, "name": name, "at": "../" + name, "folder": folder, "source": folder, "branch": "main"]
         }
+        func left(_ all: Any?) -> [[String: Any]] {
+            (all as? [[String: Any]] ?? []).filter { only?.contains($0["name"] as? String ?? "") != false }
+        }
         rows[at]["terminals"] = [1]
-        rows[at]["repositories"] = (rows[at]["repositories"] as? [[String: Any]] ?? []) + others
+        rows[at]["repositories"] = left(rows[at]["repositories"]) + others
         list["workspaces"] = rows
         row = try #require(rows[at]["id"] as? String)
         try #require(changes["workspace"] as? String == row)
-        repositories = try (#require(changes["repositories"] as? [[String: Any]]) + others).map { look in
+        repositories = (left(changes["repositories"]) + others).map { look in
             let count = look["files"] as? Int ?? 0
             let staged = look["staged"] as? Int ?? 0
             return Repository(

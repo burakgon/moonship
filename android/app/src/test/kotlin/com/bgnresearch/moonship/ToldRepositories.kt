@@ -17,6 +17,13 @@ internal object Examples {
     /** One of [part] ("lists", "changes", "works") by its [name]. */
     fun repositories(part: String, name: String) = JSONObject(repositories.getJSONObject(part).getJSONObject(name).toString())
 
+    /** The rows of the folder without Git, which hold one repository each: web. */
+    fun folderOfOne() = list(repositories("lists", "inside a folder").also { list ->
+        for (whole in listOfNotNull(list, list.optJSONObject("workspaceCatalog"))) whole.getJSONArray("workspaces").let { rows ->
+            for (at in 0 until rows.length()) rows.getJSONObject(at).getJSONArray("repositories").remove(0)
+        }
+    }).workspaces
+
     /** An item of a chat whose project has several, by its [name], as its program says it. */
     fun said(name: String) = JSONObject(turns.getJSONObject(name).toString())
     fun words(name: String): String = turns.getString(name)

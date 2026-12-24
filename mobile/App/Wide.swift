@@ -76,9 +76,7 @@ struct WidePanel: View {
 
     /// How many files are changed, in all repositories where there are several.
     private var files: Int {
-        guard let item = host.projects.row(for: terminal.id)?.workspace else { return 0 }
-        return host.projects.repositories(of: item.id.key, on: host)?.files ?? host.projects.ships[item.id.key]?.files
-            ?? 0
+        host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.files(of: $0, on: host) } ?? 0
     }
 
     private var request: (number: Int, repository: Data?)? {

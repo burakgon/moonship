@@ -7,7 +7,10 @@ import com.bgnresearch.moonship.bridge.Facts
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -87,6 +90,24 @@ class RepositoriesTest {
             assertNull(book.name)
             assertEquals("Fix it", book.about("Fix it"))
         }
+    }
+
+    /** The only one in a folder without Git is not named to a person. An agent is told which one is meant: it may have begun above it. */
+    @Test fun theOnlyOneInAFolderIsNamedToAgentsAlone() = runBlocking<Unit> {
+        val item = Examples.folderOfOne()[1]
+        val web = item.repositories.single()
+        assertFalse(item.hasSeveral)
+        val job = Job(coroutineContext[Job])
+        val desk = object : ChangesComputer(CoroutineScope(coroutineContext + job), mutableMapOf(), WorkWords()) {
+            override val rows = listOf(item)
+        }
+        val book = desk.book(web.id)
+        // It is read by its id: a Terminal in the folder above it has no changes of its own to tell.
+        assertEquals(web, book.repository)
+        assertNull(book.name)
+        assertEquals("Fix it\n\nThis is about the repository web, in /home/dev/Moonship Workspaces/acme-0000/fix/web.", book.about("Fix it"))
+        assertNull(desk.book(item.id).repository)
+        job.cancel()
     }
 
     /** More without changes than three stand in one row; the chosen one is never among them, nor one that has something else to say. */

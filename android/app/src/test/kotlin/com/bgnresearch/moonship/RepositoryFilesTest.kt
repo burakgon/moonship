@@ -79,6 +79,15 @@ class RepositoryFilesTest {
         assertEquals(listOf("api/README.md", "api/src/api.rs", "web/README.md", "web/src/web.rs", "notes.md"), parts.flatMap { it.near })
     }
 
+    /** The only repository in such a folder has its files there too, by their way from the folder. */
+    @Test fun theOnlyRepositoryInAFolderIsAFolderOfIt() = runBlocking {
+        row("inside a folder", 1)
+        val parts = Examples.folderOfOne()[1].files()
+        assertEquals(listOf("web/src/web.rs"), parts.found("web.rs"))
+        assertEquals(listOf("notes.md"), parts.found("notes"))
+        assertEquals(listOf("web/README.md", "web/src/web.rs", "notes.md"), parts.flatMap { it.near })
+    }
+
     /** With one repository nothing stands before a path. */
     @Test fun theOnlyRepositoryIsNotNamed() = runBlocking {
         val row = Examples.list(Examples.repositories("lists", "one")).workspaces.first()

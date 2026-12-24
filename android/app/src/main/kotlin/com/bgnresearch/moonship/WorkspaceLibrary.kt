@@ -150,7 +150,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
         if (query.isEmpty() || row.matches(query)) row.terminals else row.terminals.filter { matchesSession(it, query) }
 
     private fun WorkspaceInfo.matches(value: String) = project.contains(value, true) || name.contains(value, true) ||
-        folder.contains(value, true) || branch.contains(value, true)
+        folder.contains(value, true) || branches.any { it.contains(value, true) }
 
     private fun matchesSession(id: Int, value: String): Boolean {
         val session = host.sessions[id] ?: return false

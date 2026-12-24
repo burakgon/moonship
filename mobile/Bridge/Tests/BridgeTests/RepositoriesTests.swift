@@ -90,6 +90,30 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         }
     }
 
+    /// It is on the branch that its repositories are on, as long as that is
+    /// one, and is found by that of each.
+    @Test func aFolderWithoutGitIsOnTheBranchOfItsRepositories() throws {
+        #expect(try list("beside").workspaces.map(\.on) == ["main", "ms/fix"])
+        #expect(try list("inside a folder").workspaces.map(\.on) == ["main", "ms/fix"])
+        // One without any Git is on none.
+        #expect(try list("one").workspaces.map(\.on) == ["main", ""])
+        func apart(missing: Bool) throws -> ProjectWorkspace {
+            try list("inside a folder") { list in
+                var rows = list["workspaces"] as? [[String: Any]] ?? []
+                var repos = rows[0]["repositories"] as? [[String: Any]] ?? []
+                repos[0].merge(["branch": "next", "missing": missing]) { $1 }
+                rows[0]["repositories"] = repos
+                list["workspaces"] = rows
+            }.workspaces[0]
+        }
+        let two = try apart(missing: false)
+        #expect(two.on.isEmpty && two.branches == ["next", "main"])
+        #expect(try apart(missing: true).on == "main")
+        // The work's own says it for the others beside it.
+        #expect(try list("beside").workspaces[0].branches == ["main", "develop"])
+        #expect(try list("one").workspaces[0].branches == ["main"])
+    }
+
     @Test func aRepositoryWhoseFolderIsGoneIsStillNamed() throws {
         let repos = try list("inside a repository").workspaces[0].repos
         #expect(repos.map(\.name) == ["app", "engine", "site"] && repos.map(\.isMissing) == [false, false, true])

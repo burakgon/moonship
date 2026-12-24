@@ -42,6 +42,16 @@ public struct ProjectWorkspace: Identifiable, Decodable, Sendable, Equatable {
     /// It is in Git, or is a folder without it that holds repositories: there
     /// is something to commit, and branches to start.
     public var holdsGit: Bool { isGit || !repos.isEmpty }
+    /// The branch it is on: its own, and in a folder without Git the one that
+    /// all of its repositories are on, but for those whose folder is gone.
+    /// Empty once they are on others.
+    public var on: String {
+        let there = repos.filter { !$0.isMissing }
+        guard !isGit, let first = there.first, there.allSatisfy({ $0.branch == first.branch }) else { return branch }
+        return first.branch
+    }
+    /// Every branch that something of it is on, to find it by.
+    public var branches: [String] { repos.isEmpty ? [branch] : repos.map(\.branch) }
     /// Other workspaces use the same folder, and so the same files.
     public var sharesFolder: Bool { shared == true }
     /// On the row of a project's own folder (0.27): what the project was

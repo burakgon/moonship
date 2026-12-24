@@ -533,8 +533,9 @@ struct InboxComputer {
         let workspace = workspaces[notice.workspace]
         let titled = ReviewSource.visible(note?.title ?? "")
         let called = titled.isEmpty ? workspace?.name ?? notice.about : titled
-        let name = [repository.map(ReviewSource.visible), number.map { "#\($0)" }, called]
-            .compactMap(\.self).filter { !$0.isEmpty }
+        // The only one goes without its name.
+        let named = one != nil && there.count == 1 ? nil : repository.map(ReviewSource.visible)
+        let name = [named, number.map { "#\($0)" }, called].compactMap(\.self).filter { !$0.isEmpty }
         let project = workspace?.project ?? ""
         // Of a workspace, or of a repository in it, that is no more: its page
         // of the web is what is left.
@@ -549,7 +550,7 @@ struct InboxComputer {
             gone
                 ? notice.page.map(InboxRow.Goes.page) ?? .gone
                 : .pull(
-                    workspace: notice.workspace, repository: repository == nil ? nil : one?.key, page: notice.page))
+                    workspace: notice.workspace, repository: there.count == 1 ? nil : one?.key, page: notice.page))
     }
 
     /// A task's news that left no tab. One an agent made, or that switched

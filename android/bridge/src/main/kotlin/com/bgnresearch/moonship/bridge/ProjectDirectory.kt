@@ -35,6 +35,13 @@ data class WorkspaceInfo(
     /** Work here has something to do with Git: its folder is a repository, or holds some. */
     val hasGit get() = git || repositories.isNotEmpty()
 
+    /** The branch it is on: its own, and in a folder without Git the one that all of its repositories are on, but for those whose folder is gone. Empty once they
+     * are on others. */
+    val on: String get() = if (git) branch else repositories.filterNot { it.missing }.map { it.branch }.distinct().singleOrNull() ?: branch
+
+    /** Every branch that something of it is on, to find it by. */
+    val branches: List<String> get() = if (repositories.isEmpty()) listOf(branch) else repositories.map { it.branch }
+
     /** One of its [repositories] as a workspace of its own, for what is done in that one alone: with its id, its folder and its branch, and with the
      * Terminals of the row, whose agents work in all of them. That of the row's own folder is the row itself. */
     fun alone(repository: ProjectRepository): WorkspaceInfo = if (repository.id == id) this else copy(

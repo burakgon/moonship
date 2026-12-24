@@ -203,10 +203,11 @@ private fun FileList(
                 it.name.contains(page.query, ignoreCase = true)
         }
     }
-    // Where Files opens, the project's other repositories come first; those that lie in this folder stand there alone.
-    val repositories = if (search || folder?.path != page.initial) emptyList() else page.terminal?.repositories.orEmpty().filter { it.folder != page.initial }
+    // Where Files opens, the project's other repositories come first; those that lie in this folder stand there alone. The only one is a folder of it as any.
+    val several = page.terminal?.let { page.host.projects.listing.workspace(it.id) }?.let { page.host.ships.repositories(it.id) }
+    val repositories = if (several == null || search || folder?.path != page.initial) emptyList() else
+        page.terminal.repositories.filter { it.folder != page.initial }
     val apart = repositories.mapTo(HashSet()) { it.folder }
-    val several = page.terminal?.takeIf { repositories.isNotEmpty() }?.let { page.host.projects.listing.workspace(it.id) }?.let { page.host.ships.repositories(it.id) }
     LaunchedEffect(several) { several?.look() }
     val here = if (apart.isEmpty()) entries else entries.filter { it.path !in apart }
     val list = rememberLazyListState()

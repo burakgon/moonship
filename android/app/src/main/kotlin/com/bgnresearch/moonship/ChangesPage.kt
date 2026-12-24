@@ -76,8 +76,8 @@ internal class ChangesPage(val session: Session) : TaskPanel() {
         alone = host.ships.changes(session)
         val several = several
         val now = book
-        // Of several the computer tells each one's by its id.
-        if (several != null) now.reading = null else if (now.reading?.session !== session) now.reading = FolderReading(session)
+        // Where the row names its repositories the computer tells each one's by its id.
+        if (now.repository != null) now.reading = null else if (now.reading?.session !== session) now.reading = FolderReading(session)
         if (!opened) now.open()
         if (several !== arrived) several?.arrive(this) else several?.back(this)
         arrived = several

@@ -272,8 +272,8 @@ struct FolderPage: View {
     /// The other repositories of the project, over the folder Files opens
     /// with, as long as that is in one of them or holds them.
     private var repositories: [ProjectRepository] {
-        guard fleet.openPages.first == route else { return [] }
-        let all = host.repositories(of: terminal).filter { !$0.isMissing }
+        let several = host.projects.repositories(of: terminal, on: host)
+        guard fleet.openPages.first == route, let all = several?.all.filter({ !$0.isMissing }) else { return [] }
         let place = host.projects.row(for: terminal.id)?.folder
         let near = (all.map(\.folder) + [place].compactMap { $0 }).contains { FolderPath.holds($0, listing.path) }
         return near ? all.filter { !SourceFile.same($0.folder, listing.path) } : []

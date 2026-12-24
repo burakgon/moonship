@@ -24,7 +24,7 @@ final class Projects {
         var id: Data { workspace?.id.key ?? Data(folder.utf8) }
         var terminals: [TerminalID]
         var project: String { workspace?.project ?? (folder as NSString).lastPathComponent }
-        var branch: String { workspace?.branch ?? "" }
+        var branch: String { workspace?.on ?? "" }
     }
 
     /// Keep the order supplied by this computer, including interleaved projects.
@@ -302,9 +302,24 @@ final class Projects {
     /// repository, where it has several.
     func request(of row: ProjectWorkspace, on host: Computer) -> (number: Int, repository: Data?)? {
         guard let several = repositories(of: row.id.key, on: host) else {
-            return ships[row.id.key]?.pr.map { ($0.number, nil) }
+            return ships[stands(for: row.id.key, on: host)]?.pr.map { ($0.number, nil) }
         }
         return several.pull.map { ($0.number, Data($0.workspace.utf8)) }
+    }
+
+    /// How many files are changed in a row, in all of its repositories
+    /// together; nil where nothing was read there yet.
+    func files(of row: ProjectWorkspace, on host: Computer) -> Int? {
+        repositories(of: row.id.key, on: host)?.files ?? ships[stands(for: row.id.key, on: host)]?.files
+    }
+
+    /// What was seen last of each repository of a row that names them, by
+    /// its key.
+    func looks(of row: ProjectWorkspace, on host: Computer) -> [Data: RepositoryLook] {
+        if let several = repositories(of: row.id.key, on: host) { return several.looks }
+        return row.repos.reduce(into: [:]) { looks, one in
+            looks[one.id.key] = ships[one.id.key].map { RepositoryLook($0, of: one.id) }
+        }
     }
 
     /// Those that one belongs to, where a page showed them.
@@ -545,6 +560,10 @@ extension Terminal {
     var workspaceBranch: Data? {
         host?.projects.row(for: id)?.workspace.map { Data($0.branch.utf8) }
     }
+
+    /// The branches of all repositories of its workspace: another one checked
+    /// out in any of them brings other files.
+    var workspaceBranches: [String]? { host?.projects.row(for: id)?.workspace?.branches }
 }
 
 extension Fleet {

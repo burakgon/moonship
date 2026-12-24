@@ -201,9 +201,10 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
      * Git of its own. */
     fun stands(row: WorkspaceInfo): String = repositories(row.id)?.chosen ?: row.repositories.firstOrNull()?.id ?: row.id
 
-    /** What was seen last of all that is in a row: of each of its repositories, or of the only one. */
-    fun looksOf(row: WorkspaceInfo): List<RepositoryLook> = repositories(row.id)?.let { several -> several.all.mapNotNull { several.looks[it.id] } }
-        ?: listOfNotNull(answers[stands(row)]?.let { RepositoryLook.of(it) })
+    /** What was seen last of all that is in a row, by their ids: of each of its repositories, or of the only one. */
+    fun looksOf(row: WorkspaceInfo): Map<String, RepositoryLook> = repositories(row.id)?.let { several ->
+        several.all.mapNotNull { one -> several.looks[one.id]?.let { one.id to it } }.toMap()
+    } ?: stands(row).let { id -> answers[id]?.let { mapOf(id to RepositoryLook.of(it)) }.orEmpty() }
 
     /** The computer told its list. */
     fun listed() = several.values.toList().forEach(Repositories::listed)

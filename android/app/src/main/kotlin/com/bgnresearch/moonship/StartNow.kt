@@ -205,7 +205,7 @@ internal class StartNow(
     private val head: Head? get() {
         val home = home ?: return null
         val first = branches?.takeIf { it.source == home.id }?.bases?.firstOrNull()
-            ?: return home.branch.ifEmpty { home.repositories.singleOrNull()?.branch.orEmpty() }.ifEmpty { null }?.let(Head::Branch)
+            ?: return home.on.ifEmpty { null }?.let(Head::Branch)
         return first.head
     }
 
@@ -224,7 +224,7 @@ internal class StartNow(
         val there = there ?: return emptyList()
         val source = source ?: return emptyList()
         row?.let { row ->
-            val says = say.busy(there.atWork(row.folder))?.let(StartHalf.Says::Busy) ?: StartHalf.Says.Plain(say.work(visibleText(row.branch)))
+            val says = say.busy(there.atWork(row.folder))?.let(StartHalf.Says::Busy) ?: StartHalf.Says.Plain(say.work(visibleText(row.on)))
             return listOf(StartHalf(StartHalf.Kind.Work, visibleText(row.name), says))
         }
         val busy = workers.let { (who, within) -> say.busy(who, within) }

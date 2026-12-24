@@ -48,12 +48,14 @@ extension ChatItem {
     }
 
     var changed: ChatTurnChange {
-        parts.reduce(into: ChatTurnChange()) { sum, part in
+        let parts = parts
+        return parts.reduce(into: ChatTurnChange()) { sum, part in
             guard let files = part.files, files > 0 else { return }
             sum.files += files
             sum.added += part.added
             sum.removed += part.removed
-            if !part.name.isEmpty { sum.within.append(part.name) }
+            // The only one goes without its name.
+            if parts.count > 1, !part.name.isEmpty { sum.within.append(part.name) }
         }
     }
 }

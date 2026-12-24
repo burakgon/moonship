@@ -40,8 +40,8 @@ internal class ReviewPage(
         else -> listOf("notes", terminal)
     }
 
-    /** The name of that repository. */
-    val within get() = repository?.name?.let(::visibleText)
+    /** The name of that repository, where the workspace has several. */
+    val within get() = repository?.let { host.ships.row(it.id)?.called(it.id) }
 
     private val beside = repository?.beside(host.ships)
 

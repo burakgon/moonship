@@ -28,7 +28,7 @@ internal data class StartTicks(
         /** Each goes on from the branch that the work [item] has there. The project's own goes on from it too where the work was made before there were others. Null where
          * the project has one. */
         fun of(item: WorkspaceInfo, listing: ProjectListing): StartTicks? {
-            val all = listing.primary(item.root)?.repositories.orEmpty().ifEmpty { return null }
+            val all = listing.primary(item.root)?.takeIf { it.hasSeveral }?.repositories ?: return null
             val has = if (item.repositories.isEmpty()) mapOf(item.root to item.branch) else item.repositories.associate { it.source to it.branch }
             return StartTicks(from = all.mapNotNull { one -> has[one.source]?.let { one.id to it.ifEmpty { HEAD } } }.toMap())
         }

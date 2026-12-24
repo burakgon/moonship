@@ -285,7 +285,7 @@ internal sealed class Row(val key: String, val depth: Int) {
 internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val sum: Sum?, val under: List<Row> = emptyList(),
     val saved: Boolean = entry.workspace.id.isNotEmpty()) : Row(key, 0) {
     val name get() = entry.workspace.project
-    val branch get() = if (entry.own) entry.workspace.branch else ""
+    val branch get() = if (entry.own) entry.workspace.on else ""
     /** A press on it opens its page, and starts nothing. */
     val leads: Leads get() = Leads.Page(entry.workspace)
     /** It is in no group and comes right after a group's rows: a line over it ends the group, or it would stand there as one of it ([putAway] says it). */
@@ -514,7 +514,7 @@ private fun block(of: Block, folded: Boolean, query: String, rows: MutableList<R
 }
 
 private fun WorkspaceInfo.found(query: String) = name.contains(query, true) || folder.contains(query, true) ||
-    branch.contains(query, true) || project.contains(query, true)
+    branches.any { it.contains(query, true) } || project.contains(query, true)
 
 private fun Agent.found(query: String) = name.contains(query, true) || line.text.contains(query, true) ||
     made?.contains(query, true) == true || sleeps(query)

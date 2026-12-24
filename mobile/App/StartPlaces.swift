@@ -339,8 +339,7 @@ extension StartNow {
     var head: Head? {
         guard let home else { return nil }
         if let read = branches, read.source == home.id.key, let first = read.bases.first { return Head(first) }
-        let branch = home.branch.nilIfEmpty ?? (home.repos.count == 1 ? home.repos[0].branch.nilIfEmpty : nil)
-        return branch.map(Head.branch)
+        return home.on.nilIfEmpty.map(Head.branch)
     }
 
     /// The same in each of several repositories that is there, by its name.
@@ -376,9 +375,9 @@ extension StartNow {
             let busy = PlaceWords.busy(listing.atWork(in: row.folder))
             return [
                 StartHalf(
-                    kind: .work, symbol: row.branch.isEmpty ? "folder" : "arrow.triangle.branch",
+                    kind: .work, symbol: row.on.isEmpty ? "folder" : "arrow.triangle.branch",
                     title: ReviewSource.visible(row.name),
-                    says: busy.map(StartHalf.Says.busy) ?? .words(PlaceWords.work(on: ReviewSource.visible(row.branch))))
+                    says: busy.map(StartHalf.Says.busy) ?? .words(PlaceWords.work(on: ReviewSource.visible(row.on))))
             ]
         }
         let there = workers

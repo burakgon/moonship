@@ -285,7 +285,7 @@ private fun Beginning(room: ChatRoom, session: Session) {
     val host = room.host
     val workspace = host.projects.listing.workspace(session.id)
     val folder = room.hello?.folder?.ifEmpty { null } ?: session.workspaceFolder
-    val place = listOf(workspace?.project?.ifEmpty { null } ?: folder.trimEnd('/').substringAfterLast('/'), workspace?.branch.orEmpty()).filter { it.isNotEmpty() }
+    val place = listOf(workspace?.project?.ifEmpty { null } ?: folder.trimEnd('/').substringAfterLast('/'), workspace?.on.orEmpty()).filter { it.isNotEmpty() }
     val model = modelWords(room.state)
     Layout(listOf({ AgentTile(ChatStart.agent(host.facts[room.terminal], room.hello?.agent), 52.dp) }, {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {

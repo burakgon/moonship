@@ -114,7 +114,7 @@ private struct ProjectColumn: View {
                 field
                 ProjectOutline(
                     names: names, repositories: host.repositories(of: terminal), marked: marked,
-                    first: host.projects.repositories(of: terminal, on: host)?.chosen, matches: results,
+                    first: first, matches: results,
                     filtering: !query.isEmpty,
                     missed: searched == query && !query.isEmpty && results.isEmpty ? query : nil,
                     drafts: query.isEmpty ? drafts : [], open: { open($0, in: names) }, resume: { present($0, line: nil) }
@@ -151,7 +151,10 @@ private struct ProjectColumn: View {
         // A checkout can change beneath the same terminal, and the terminal
         // go to another folder: the names are read again, the search and
         // the drafts stay.
-        .task(id: Where(branch: terminal.workspaceBranch, folder: terminal.facts.folder, online: host.has(terminal))) {
+        .task(
+            id: Where(
+                branches: terminal.workspaceBranches, folder: terminal.facts.folder, online: host.has(terminal))
+        ) {
             await FileShelf.of(host).open(for: host.profile)
             await read()
         }
@@ -163,7 +166,7 @@ private struct ProjectColumn: View {
     }
 
     private struct Where: Equatable {
-        let branch: Data?
+        let branches: [String]?
         let folder: String
         let online: Bool
     }
@@ -181,16 +184,22 @@ private struct ProjectColumn: View {
         return near + drafts.filter { draft in !near.contains { $0 === draft } }
     }
 
-    /// Those of several repositories with changes.
+    /// The repositories with changes.
     private var marked: Set<Data> {
-        let several = host.projects.repositories(of: terminal, on: host)
-        return Set(several?.looks.filter(\.value.changed).keys.map(\.self) ?? [])
+        guard let row = host.projects.row(for: terminal.id)?.workspace else { return [] }
+        return Set(host.projects.looks(of: row, on: host).filter(\.value.changed).keys)
     }
 
-    /// The folder's name; that of the project where it has several repositories.
+    /// The one that stands open at first.
+    private var first: Data? {
+        host.projects.repositories(of: terminal, on: host)?.chosen ?? host.repositories(of: terminal).first?.id.key
+    }
+
+    /// The folder's name; that of the project where its repositories stand
+    /// in it by theirs.
     private var title: String {
         let row = host.projects.row(for: terminal.id)
-        if let row, row.workspace?.repos.count ?? 0 > 1 { return host.projects.projectName(row) }
+        if let row, row.workspace?.repos.isEmpty == false { return host.projects.projectName(row) }
         return ((files.names?.own.root ?? terminal.facts.folder) as NSString).lastPathComponent
     }
 
@@ -300,10 +309,11 @@ extension Computer {
     /// Whether a terminal is still its own, and can be worked with.
     func has(_ terminal: Terminal) -> Bool { canInteract && terminals[terminal.id] === terminal }
 
-    /// The repositories of the project a terminal is in, where it has several.
+    /// The repositories that the files of a terminal's project go by: each of
+    /// several, and the one that lies in a folder without Git. None where the
+    /// terminal's folder is all there is.
     func repositories(of terminal: Terminal) -> [ProjectRepository] {
-        let all = projects.row(for: terminal.id)?.workspace?.repos ?? []
-        return all.count > 1 ? all : []
+        projects.row(for: terminal.id)?.workspace?.repos ?? []
     }
 
     /// What files of a terminal's project are on: its own branch, or that of

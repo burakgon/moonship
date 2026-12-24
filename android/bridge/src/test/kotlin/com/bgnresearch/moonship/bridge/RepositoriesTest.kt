@@ -60,6 +60,23 @@ class RepositoriesTest {
         }
     }
 
+    /** It is on the branch that its repositories are on, as long as that is one, and is found by that of each. */
+    @Test fun aFolderWithoutGitIsOnTheBranchOfItsRepositories() {
+        assertEquals(listOf("main", "ms/fix"), list("beside").workspaces.map { it.on })
+        assertEquals(listOf("main", "ms/fix"), list("inside a folder").workspaces.map { it.on })
+        // One without any Git is on none.
+        assertEquals(listOf("main", ""), list("one").workspaces.map { it.on })
+        fun api(name: String, value: Any) = list("inside a folder") { all ->
+            for (whole in listOfNotNull(all, all.optJSONObject("workspaceCatalog")))
+                whole.getJSONArray("workspaces").getJSONObject(0).getJSONArray("repositories").getJSONObject(0).put("branch", "next").put(name, value)
+        }.workspaces[0]
+        assertEquals("" to listOf("next", "main"), api("missing", false).let { it.on to it.branches })
+        assertEquals("main", api("missing", true).on)
+        // The work's own says it for the others beside it.
+        assertEquals(listOf("main", "develop"), list("beside").workspaces[0].branches)
+        assertEquals(listOf("main"), list("one").workspaces[0].branches)
+    }
+
     @Test fun aRepositoryWhoseFolderIsGoneIsStillNamed() {
         val repositories = list("inside a repository").workspaces[0].repositories
         assertEquals(listOf("app" to false, "engine" to false, "site" to true), repositories.map { it.name to it.missing })

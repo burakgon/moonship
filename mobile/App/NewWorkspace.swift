@@ -1297,7 +1297,7 @@ extension Fleet {
         let row = startDraft.row
         let ticks = row.flatMap { StartTicks(goingOnFrom: $0, in: host.projects.group(of: $0.root)?.primary) }
         startDraft.ticks = ticks
-        startDraft.place = row == nil || ticks != nil || item.branch.isEmpty ? .main : .from(item.branch)
+        startDraft.place = row == nil || ticks != nil || item.on.isEmpty ? .main : .from(item.on)
         openNewWork()
     }
 

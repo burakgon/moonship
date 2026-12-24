@@ -141,11 +141,12 @@ internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceIns
     val folder = inspector.root
     val workspace = host.projects.listing.workspace(terminal.id)
     val repositories = terminal.repositories
-    val several = if (repositories.isEmpty() || workspace == null) null else host.ships.repositories(workspace.id)
+    val several = workspace?.let { host.ships.repositories(it.id) }
+    val changed = workspace?.let(host.ships::looksOf).orEmpty()
     // The one Changes is about stands open at first.
-    LaunchedEffect(several) {
+    LaunchedEffect(several, repositories.isEmpty()) {
         several?.looked()
-        if (several != null) inspector.begin(several.chosen)
+        (several?.chosen ?: repositories.firstOrNull()?.id)?.let(inspector::begin)
     }
     val rows = if (repositories.isEmpty()) fileRows(host, inspector, folder) else repositoryRows(host, inspector, repositories)
     val root = rows.first().browser
@@ -176,7 +177,7 @@ internal fun PanelFiles(fleet: Fleet, terminal: Session, inspector: WorkspaceIns
             val file = row.file
             val top = row.top?.folder ?: folder
             if (browser == null) row.top?.let { one ->
-                RepositoryFolder(one, inspector.isOpen(one), several?.looks?.get(one.id)?.changed == true) { inspector.toggle(one) }
+                RepositoryFolder(one, inspector.isOpen(one), changed[one.id]?.changed == true) { inspector.toggle(one) }
             } else if (file == null) {
                 if (browser === root) ContextRow(G.FolderOpen, folder.substringAfterLast('/').ifBlank { "/" }) {
                     root.forTerminal(terminal)?.let { fleet.open(it) }

@@ -18,9 +18,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-/** The repositories of the project a Terminal is in, where it has several. One whose folder is gone has no files. */
+/** The repositories that the files of a Terminal's project go by: each of several, and the one that lies in a folder without Git. None where the Terminal's folder is
+ * all there is. One whose folder is gone has no files. */
 internal val Session.repositories: List<ProjectRepository>
-    get() = host.projects.listing.workspace(id)?.takeIf { it.hasSeveral }?.repositories.orEmpty().filterNot { it.missing }
+    get() = host.projects.listing.workspace(id)?.repositories.orEmpty().filterNot { it.missing }
 
 /** Says of a repository that it has changes, where its files are listed. */
 @Composable

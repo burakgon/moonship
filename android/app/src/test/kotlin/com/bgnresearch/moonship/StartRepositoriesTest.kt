@@ -211,6 +211,10 @@ class StartRepositoriesTest {
         assertEquals(StartTicks(from = mapOf(id(1) to "ms/fix")), StartTicks.of(fix.copy(repositories = emptyList()), beside))
         val one = Examples.list(Examples.repositories("lists", "one"))
         assertNull(StartTicks.of(one.workspaces[0].copy(folder = "/w/trees/fix"), one))
+        // Nor does a folder without Git that holds one: its branch says where the next one starts.
+        val (acme, sketch) = Examples.folderOfOne()
+        assertNull(StartTicks.of(sketch, folder.with(workspaces = listOf(acme, sketch))))
+        assertEquals("ms/fix", sketch.on)
         // On no branch it goes on from its commit.
         val off = fix.copy(repositories = fix.repositories.mapIndexed { at, one -> if (at == 0) one else one.copy(branch = "") })
         assertEquals(HEAD, StartTicks.of(off, beside)!!.from[id(2)])
@@ -267,6 +271,9 @@ class StartRepositoriesTest {
             assertEquals(StartHalf.Says.Plain("On half-done, in your own files"), halves(now)["Project Folder"])
             assertNull(now.order()!!.ask.ticks)
         }
+        val acme = Examples.folderOfOne()[0]
+        val now = StartNow(there(folder.with(workspaces = listOf(acme))), draft(acme, StartPlace.Folder), null)
+        assertEquals(StartHalf.Says.Plain("On main, in your own files"), halves(now)["Project Folder"])
         // One of several that is told alone is one.
         assertNull(StartNow(there(), draft(), read { all -> all.put("repositories", JSONArray().put(all.getJSONArray("repositories").get(0))) }).several)
     }

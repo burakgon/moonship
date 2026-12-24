@@ -284,16 +284,16 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** The others of its row with it, where there are several. */
     private val several: Repositories? get() = desk.several(id)
 
-    /** The repository itself, where its row has several. */
-    val repository: ProjectRepository? get() = desk.row(id)?.takeIf { it.hasSeveral }?.repositories?.firstOrNull { it.id == id }
+    /** The repository itself, where its row names them: the computer reads it by its id, wherever the Terminal in front is. */
+    val repository: ProjectRepository? get() = desk.row(id)?.repositories?.firstOrNull { it.id == id }
 
     /** Its name, where its row has several repositories: then all that is said of it and asked says that name. */
-    val name: String? get() = repository?.name?.let(::visibleText)
+    val name: String? get() = desk.row(id)?.called(id)
 
     /** Something is asked or told over the page, and waits for a person. */
     val asks: Boolean get() = question != null || issue != null || refused || proposing
 
-    /** Words for an agent, which may have begun in another of them. */
+    /** Words for an agent, which may have begun in another of them, or above the only one. */
     fun about(words: String): String = repository?.let { RepositoryWords.about(it, words) } ?: words
     val ship: ShipStatus? get() = desk.ship(id)
     val ready: Boolean get() = desk.ready

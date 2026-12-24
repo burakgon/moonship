@@ -411,7 +411,7 @@ enum WorkspaceState: Int, Comparable {
             (name, aside) = plain
         } else if let item {
             name = own ? project : ReviewSource.visible(item.name)
-            aside = own ? ReviewSource.visible(item.branch) : project
+            aside = own ? ReviewSource.visible(item.on) : project
         } else {
             (name, aside) = (project, "")
         }
@@ -480,6 +480,8 @@ struct ListEntry: Identifiable {
     let name: String
     /// Its branch, or the project it belongs to.
     let aside: String
+    /// The branches of all its repositories, to find it by.
+    var branches: String { row.workspace?.branches.joined(separator: " ") ?? "" }
     let letters: String
     let hue: Int
     /// It is the project's own folder, which the project's heading stands
@@ -757,7 +759,8 @@ struct ListPage {
             let head = entries[first]
             // A project is found by where it is, too: its computer, its
             // group, its branch and its folder.
-            let place = [computer, head.group?.name ?? "", head.own ? head.aside : "", head.root].joined(separator: " ")
+            let place = [computer, head.group?.name ?? "", head.own ? head.branches : "", head.root]
+                .joined(separator: " ")
             let whole = search.score(head.project, place) != nil
             var shown = [ListRow]()
             for at in first..<end {
@@ -765,7 +768,7 @@ struct ListPage {
                 let all = Self.rows(of: entry, at)
                 let named =
                     !entry.own
-                    && search.score(entry.name, "\(computer) \(entry.aside) \(entry.row.branch) \(entry.row.folder)")
+                    && search.score(entry.name, "\(computer) \(entry.aside) \(entry.branches) \(entry.row.folder)")
                         != nil
                 // A Terminal without a row of its own is found by its workspace's.
                 let rowless = entry.row.terminals.contains { id in
