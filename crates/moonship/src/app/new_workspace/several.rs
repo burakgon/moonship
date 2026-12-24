@@ -6,7 +6,7 @@
 use super::options::Lists;
 use super::place::{Starts, grouped};
 use super::*;
-use crate::app::page::names;
+use crate::app::{page::names, projects::GONE};
 
 /// A repository of a project, as the list tells it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -346,6 +346,11 @@ impl Several {
         Some(if here.name == "HEAD" { format!("commit {}", here.short) } else { visible(said(here)) })
     }
 
+    /// Whether the folder of one was found gone as its branches were read.
+    pub fn gone(&self, id: &str) -> bool {
+        self.ones.iter().any(|one| one.of.id == id && one.why.as_deref() == Some(GONE))
+    }
+
     /// The one whose Start From is open.
     pub fn opened(&self) -> Option<&One> {
         self.ones.get(self.open?)
@@ -568,6 +573,19 @@ pub(super) mod tests {
         assert_eq!(each.searches(), None);
         each.open = Some(1);
         assert_eq!(each.searches().as_deref(), Some("Search branches, pull requests, commits in server"));
+    }
+
+    /// The computer finds a folder gone as it reads where a branch can start,
+    /// before the list tells it.
+    #[test]
+    fn one_whose_folder_is_gone_is_known_from_the_starting_points() {
+        let mut each = several("bases", &source("beside", 0), false);
+        let id = |n: usize| format!("{n:032}");
+        assert!(!each.gone(&id(1)) && !each.gone(&id(2)));
+        each.ones[1].why = Some("Make the first commit there to start branches.".into());
+        assert!(!each.gone(&id(2)));
+        each.ones[1].why = Some(GONE.into());
+        assert_eq!([each.gone(&id(1)), each.gone(&id(2))], [false, true]);
     }
 
     /// The project's own row of the folder without Git: the list and what is

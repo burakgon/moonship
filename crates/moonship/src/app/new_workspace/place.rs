@@ -239,7 +239,9 @@ impl NewWorkspace {
         // they are a checkout's beside it.
         let read = source.own.is_none();
         if source.each.len() > 1 {
-            let there = source.each.iter().filter(|one| !one.missing);
+            // The list may not have it yet that a folder is gone.
+            let gone = |one: &Each| self.several.as_ref().is_some_and(|several| several.gone(&one.id));
+            let there = source.each.iter().filter(|one| !one.missing && !gone(one));
             let on: Vec<(String, String)> = there.map(|one| (self.several.as_ref().filter(|_| read).and_then(|several| several.on(&one.id)).unwrap_or_else(|| visible(&one.branch)), visible(&one.name))).collect();
             let away = self.connection.remote().then(|| (self.computer(), visible(&source.project)));
             let count = on.len();

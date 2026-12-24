@@ -2419,6 +2419,20 @@ mod tests {
         halves.iter().map(|(of, holds, title, says)| (word(of), *holds, (*title).to_owned(), (*says).to_owned())).collect()
     }
 
+    /// Its computer finds a folder gone as it reads where a branch can start,
+    /// maybe before the list has it: nobody works in that one's files.
+    #[test]
+    fn the_projects_folder_does_not_name_a_repository_that_is_gone() {
+        let source = several::tests::source("beside", 0);
+        let mut card = card(true, true);
+        card.several = Some(several::tests::several("bases", &source, true));
+        let before = card.folder_says(&source, true);
+        assert!(before.contains("web") && before.contains("server"), "{before}");
+        card.several.as_mut().unwrap().ones[1].why = Some(crate::app::projects::GONE.into());
+        let after = card.folder_says(&source, true);
+        assert!(after.contains("web") && !after.contains("server"), "{after}");
+    }
+
     fn noted(card: &NewWorkspace) -> Option<(String, bool)> {
         card.note(&bar()).map(|note| (note.says, note.wrong))
     }
