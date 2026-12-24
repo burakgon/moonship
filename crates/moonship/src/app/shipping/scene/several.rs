@@ -671,7 +671,9 @@ impl Head<'_> {
             words.push("No changes".into());
         }
         words.extend(other.map(|branch| format!("on {branch}")));
-        words.extend(brief.waiting().map(|(words, _)| words));
+        // As it is drawn: what is being done, in the place of what it waits
+        // for.
+        words.extend(brief.waiting().filter(|_| self.doing.is_none()).map(|(words, _)| words));
         words.extend(brief.pull.as_ref().map(|pull| format!("#{} {}", pull.number, pull.words())));
         let (added, removed) = brief.lines;
         if brief.complete {

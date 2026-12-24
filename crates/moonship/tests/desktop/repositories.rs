@@ -310,8 +310,13 @@ fn a_commit_in_both_stops_at_the_first_refusal_and_says_so() {
     see(&mut both.app, "\nship allow ");
     // As the button, it takes no press just as its name is another.
     std::thread::sleep(std::time::Duration::from_millis(600));
+    // What would run is shown first, and the yes is to that one.
     both.app.click("ship allow");
-    see(&mut both.app, "\nship programs-allowed ");
+    see(&mut both.app, "\nship question ");
+    let scene = both.app.scene();
+    assert!(scene.contains(" confirm Git hooks and helpers of server\n") && scene.contains(" until you allow them for server; "), "{scene}");
+    both.app.click("ship confirm");
+    both.says("programs-allowed Allowed for server.");
     std::thread::sleep(std::time::Duration::from_millis(600));
     both.app.click("ship-box 0");
     both.app.click("ship-box 1");
@@ -344,11 +349,14 @@ fn files_are_ticked_in_the_other_while_one_commits() {
         install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n");
     });
     see(&mut both.app, "\nship allow ");
-    both.app.click("ship allow");
-    see(&mut both.app, "\nship programs-allowed ");
     both.app.click("ship-box 0");
     both.write_message("Say two");
+    // A commit asks as well, for the one that it goes to.
     both.press("Commit 1 File in web");
+    see(&mut both.app, "\nship question ");
+    let scene = both.app.scene();
+    assert!(scene.contains(" Run this repository’s hooks for this commit in web?\n") && scene.contains("they run at each commit in web until"), "{scene}");
+    both.app.click("ship confirm");
     both.says("busy Committing…");
     both.app.click("ship-box 1.1");
     both.says("next Commit 1 File in server");

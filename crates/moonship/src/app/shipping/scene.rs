@@ -699,8 +699,11 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
     // What the repository's own settings run, a person allowed: they can
     // take it back here.
     if state.programs_allowed {
-        let kept = "Moonship runs this repository’s own Git hooks as Git does.";
-        y = offer(d, area, y, ("Allowed for this repository.", "programs-allowed"), (Action::Disallow, "Ask Again", "stop-allowing"), kept);
+        let (said, kept) = match d.name() {
+            Some(name) => (format!("Allowed for {name}."), format!("Moonship runs {name}’s own Git hooks as Git does.")),
+            None => ("Allowed for this repository.".into(), "Moonship runs this repository’s own Git hooks as Git does.".into()),
+        };
+        y = offer(d, area, y, (&said, "programs-allowed"), (Action::Disallow, "Ask Again", "stop-allowing"), &kept);
     }
     y
 }
@@ -1311,10 +1314,10 @@ pub fn banner_names(programs: &Programs) -> (bool, Vec<String>) {
 }
 
 /// What the notice over the changes says while a repository's own programs
-/// wait for the Allow: few words, to be read whole beside Allow and
-/// Details…, which says each of them whole, as a commit's question names
-/// them. Of several repositories it says whose they are, in fewer words
-/// where there is no room for all.
+/// wait for the Allow: few words, to be read whole beside its buttons, one
+/// of which says each of them whole, as a commit's question names them. Of
+/// several repositories it says whose they are, in fewer words where there
+/// is no room for all.
 fn programs_words(programs: &Programs, name: Option<&str>) -> Vec<String> {
     let what = if banner_names(programs).0 { "Git hooks" } else { "programs" };
     match name {
@@ -1325,18 +1328,23 @@ fn programs_words(programs: &Programs, name: Option<&str>) -> Vec<String> {
 
 /// The one notice over the changes where a repository's own programs wait
 /// for the Allow: one line in its box, with Allow and Details…, which says
-/// each of them whole. Where it ends.
+/// each of them whole. With several repositories Allow… alone: it says them
+/// too, and is answered by the name of the one it is for, which has the room
+/// in the line. Where it ends.
 fn programs_notice(d: &mut Draft<'_>, area: Rect, programs: &Programs) -> i32 {
     use crate::app::page::{self, Notice, Part, Tone};
-    const BUTTONS: [&str; 2] = ["Allow", "Details…"];
+    const ONE: [(&str, &str, Action); 2] = [("Allow", "allow", Action::Allow), ("Details…", "details", Action::Details)];
+    const SEVERAL: [(&str, &str, Action); 1] = [("Allow…", "allow", Action::Details)];
+    let name = d.name().map(short);
+    let buttons = if name.is_some() { &SEVERAL[..] } else { &ONE[..] };
+    let labels: Vec<&str> = buttons.iter().map(|(label, ..)| *label).collect();
     let rect = Rect { x: area.x + d.px(12.), y: area.y + d.px(6.), width: area.width - d.px(24.), height: d.px(page::NOTICE) };
-    let all = programs_words(programs, d.name().map(short).as_deref());
-    let of = |words: &str| page::notice_at(rect, &Notice { tone: Tone::Warn, icon: None, words, buttons: &BUTTONS, boxed: true }, d.p.scale);
+    let all = programs_words(programs, name.as_deref());
+    let of = |words: &str| page::notice_at(rect, &Notice { tone: Tone::Warn, icon: None, words, buttons: &labels, boxed: true }, d.p.scale);
     let words = all.iter().find(|words| of(words).shown == **words).or(all.last()).map_or("", String::as_str);
-    let notice = Notice { tone: Tone::Warn, icon: None, words, buttons: &BUTTONS, boxed: true };
+    let notice = Notice { tone: Tone::Warn, icon: None, words, buttons: &labels, boxed: true };
     let laid = of(words);
-    let actions = [Action::Allow, Action::Details];
-    let hover = actions.iter().position(|&action| d.over(action)).map(Part::NoticeButton);
+    let hover = buttons.iter().position(|&(.., action)| d.over(action)).map(Part::NoticeButton);
     let lit = page::Lit { hover, ..page::Lit::default() };
     let mut said = Vec::new();
     page::notice(&mut d.p, &laid, &notice, lit, d.theme, &mut |part, at, _| said.push((part, at)));
@@ -1344,8 +1352,9 @@ fn programs_notice(d: &mut Draft<'_>, area: Rect, programs: &Programs) -> i32 {
     d.say(format_args!("ship banner"), rect, &laid.shown);
     for (part, at) in said {
         if let Part::NoticeButton(i) = part {
-            d.say(format_args!("ship {}", if i == 0 { "allow" } else { "details" }), at, BUTTONS[i]);
-            d.hit(actions[i], at);
+            let (label, what, action) = buttons[i];
+            d.say(format_args!("ship {what}"), at, label);
+            d.hit(action, at);
         }
     }
     rect.y + rect.height + d.px(4.)

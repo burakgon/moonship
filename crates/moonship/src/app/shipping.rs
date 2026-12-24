@@ -1904,6 +1904,7 @@ impl Shipping {
         }
         self.forget_said();
         let of = self.chosen().unwrap_or_default().to_owned();
+        let name = self.name_of(&of);
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         (work.trouble, work.refused, work.notice) = (None, None, None);
         if step != Step::Discard {
@@ -1934,7 +1935,8 @@ impl Shipping {
                     let named = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
                     let lines = vec![(false, format!("Committing here runs this repository’s own {what}{named}. They can run any program."))];
                     let mut asked = asking(Asked::AllowCommit { hash: programs.hash.clone(), push, open }, format!("Run this repository’s {what} for this commit?"), lines, "Allow and Commit");
-                    asked.lines.push((false, "Allowed, they run at each commit of this project until you stop it in the panel.".into()));
+                    let whose = name.as_deref().map_or_else(|| "of this project".to_owned(), |name| format!("in {name}"));
+                    asked.lines.push((false, format!("Allowed, they run at each commit {whose} until you stop it in the panel.")));
                     return Outcome::Ask(asked);
                 }
                 self.commit(view, push, open)
