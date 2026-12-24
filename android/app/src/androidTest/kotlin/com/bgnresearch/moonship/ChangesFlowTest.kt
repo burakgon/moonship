@@ -184,7 +184,7 @@ internal class ChangesFlowTest : Tour() {
         assertFalse(exists("settle-undo-$torn"))
     }
 
-    /** A press on a file in conflict opens it as it is, with Git's markers. With these taken out and saved its row says so, and it opens still. */
+    /** A press on a file in conflict opens it as it is, with Git's markers. With these taken out and saved its row says so, it opens still, and Undo is there. */
     @Test fun aFileInConflictOpensAndIsSettledByHand() {
         begin()
         val book = changesOf("Resolve the conflicts")
@@ -211,10 +211,21 @@ internal class ChangesFlowTest : Tour() {
         waitFor("it is no longer in conflict", 20_000) { book.ship?.paused?.unresolved?.isEmpty() == true }
         val resolved = context.getString(R.string.changes_resolved)
         ui.waitUntil(5_000) { ui.onAllNodes(hasTestTag("conflict-open-$torn") and hasText(resolved)).fetchSemanticsNodes().isNotEmpty() }
-        assertFalse(exists("settle-undo-$torn"))
         shot("conflict-resolved", 500)
         val again = opened()
         assertEquals(mine, ui.runOnUiThread { again.editor!!.draft.body })
+        back()
+        wait("changes")
+        // Undo takes away what was written there: it asks first, and then Git's markers are in the file again.
+        wait("settle-undo-$torn")
+        tap("settle-undo-$torn")
+        wait("git-confirm")
+        shot("conflict-undo-asked", 500)
+        assertTrue(ui.runOnUiThread { book.ship?.paused?.unresolved?.isEmpty() == true })
+        tap("git-confirm")
+        waitFor("it is in conflict again", 20_000) { book.ship?.paused?.unresolved == listOf(torn) }
+        val undone = opened()
+        assertTrue(ui.runOnUiThread { undone.editor!!.draft.body }.let { "<<<<<<<" in it && ">>>>>>>" in it })
         back()
         wait("changes")
     }
