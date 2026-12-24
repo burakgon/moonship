@@ -350,14 +350,18 @@ impl Group {
     }
 
     /// The same of any rows, by their places. Asleep only where every agent
-    /// there is.
+    /// there is. What was archived has no row and is not among them: once
+    /// its agent asks something, it is back.
     fn sum_of(&self, rows: impl Iterator<Item = usize>) -> Sum {
         let mut sum = Sum { agents: 0, state: State::Asleep, inferred: false, wants: None };
         let mut told = false;
-        for (at, entry) in rows.filter_map(|at| Some((at, self.rows.get(at)?))) {
-            sum.agents += entry.agents.len();
-            let agents = entry.agents.iter().map(|agent| (agent.terminal, agent.state, agent.inferred));
-            let helpers = entry.helpers.iter().map(|helper| (helper.terminal, helper.state, helper.inferred));
+        let listed = |put: Option<Placed>| put.is_none_or(|mark| mark.put != Put::Archived);
+        for (at, entry) in rows.filter_map(|at| Some((at, self.rows.get(at)?))).filter(|(_, entry)| listed(entry.put)) {
+            let agents = entry.agents.iter().filter(|agent| listed(agent.put));
+            sum.agents += agents.clone().count();
+            let agents = agents.map(|agent| (agent.terminal, agent.state, agent.inferred));
+            let left = |under: Option<u32>| entry.agents.iter().any(|agent| Some(agent.terminal) == under && !listed(agent.put));
+            let helpers = entry.helpers.iter().filter(|helper| !left(helper.under)).map(|helper| (helper.terminal, helper.state, helper.inferred));
             for (terminal, state, inferred) in agents.chain(helpers) {
                 told = true;
                 if state > sum.state {

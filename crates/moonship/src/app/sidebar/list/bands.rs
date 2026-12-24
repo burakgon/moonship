@@ -379,6 +379,33 @@ pub(super) mod tests {
         assert_eq!(stands(&mut bar), "lumen a4 a5 orbit a1 w:Flaky_test WORK:blue,folded,1,quiet kite a6");
     }
 
+    /// It said that one was at work under it, and the group opened showed
+    /// nobody who was.
+    #[test]
+    fn a_folded_heading_counts_nobody_who_was_archived() {
+        use crate::rows::{Mark as Placed, Row, Told, Why};
+        let mut bar = grouped(&[("Work", &["orbit", "lumen"])]);
+        let ids = ["/code/orbit", "/code/lumen", "/code/atlas", "/code/kite"];
+        bar.projects.workspaces.sort_by_key(|ws| ids.iter().position(|root| *root == ws.root));
+        bar.projects.index();
+        agent(&mut bar, 2, "working", "Reading");
+        agent(&mut bar, 5, "working", "Reading");
+        bar.fold_project("local", "id-Work");
+        assert_eq!(stands(&mut bar), "WORK:blue,folded,4,working atlas a3 kite a6");
+        let flaky = bar.projects.workspaces.iter().find(|ws| ws.name == "Flaky test").unwrap().id.clone();
+        let archived = |rows: &[Row]| Told { marks: rows.iter().map(|row| (row.clone(), Placed { put: Put::Archived, at: 100, why: Why::Person })).collect(), ..Told::default() };
+        bar.sidebar.list = archived(&[Row::Workspace(flaky.clone())]);
+        assert_eq!(stands(&mut bar), "WORK:blue,folded,3,working atlas a3 kite a6");
+        // An agent in a project's own folder is a row of its own.
+        bar.sidebar.list = archived(&[Row::Workspace(flaky), Row::Terminal(5)]);
+        assert_eq!(stands(&mut bar), "WORK:blue,folded,2,quiet atlas a3 kite a6");
+        // So does the heading of a folded project.
+        bar.fold_project("local", "id-Work");
+        bar.fold_project("local", "/code/lumen");
+        see(&mut bar);
+        assert_eq!(bar.list.groups[0].sum(2).agents, 1);
+    }
+
     #[test]
     fn a_group_with_nothing_to_show_has_no_heading() {
         use crate::app::sidebar::tidy::{Filter, Seeing};
