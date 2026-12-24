@@ -62,6 +62,6 @@
     <string name="file_drop">İncelemek için bir dosya bırakın</string>
     <string name="picture_zoom_in">Yakınlaştır</string>
     <string name="picture_zoom_out">Uzaklaştır</string>
-    <string name="desktop_collapsed">Daraltılmış</string>
-    <string name="desktop_expanded">Genişletilmiş</string>
+    <string name="desktop_collapsed">Daraltıldı</string>
+    <string name="desktop_expanded">Genişletildi</string>
 </resources>

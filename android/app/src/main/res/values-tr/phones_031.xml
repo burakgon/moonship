@@ -78,7 +78,7 @@
     <string name="pull_line_words">Bu satıra yorum</string>
     <string name="pull_line_add">İncelemeye Ekle</string>
     <string name="pull_line_now">Şimdi Yorum Yap</string>
-    <string name="pull_line_n">satır %1$d</string>
+    <string name="pull_line_n">%1$d. satır</string>
     <string name="pull_reply_hint">Yanıt…</string>
     <string name="pull_reply">Yanıtla</string>
     <!-- The task form in the drawn order (0.31). -->

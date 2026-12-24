@@ -20,7 +20,7 @@
     <string name="terminal_left">Sol Ok</string>
     <string name="terminal_right">Sağ Ok</string>
     <string name="terminal_erase">Geri Sil</string>
-    <string name="terminal_enter">Enter</string>
+    <string name="terminal_enter">Return</string>
     <string name="terminal_tab">Sekme</string>
     <string name="terminal_escape">Escape</string>
     <string name="clipboard_empty">Panoda metin yok.</string>

@@ -4,7 +4,7 @@
     <string name="done">Bitti</string>
     <string name="ok">Tamam</string>
     <string name="continue_action">Sürdür</string>
-    <string name="next">İleri</string>
+    <string name="next">Sonraki</string>
     <string name="back">Geri</string>
     <string name="previous">Önceki</string>
     <string name="settings">Ayarlar</string>
@@ -57,7 +57,7 @@
     <string name="working">Çalışıyor</string>
     <string name="error">Hata</string>
     <string name="idle">Boşta</string>
-    <string name="finished">Tamamlandı</string>
+    <string name="finished">Bitti</string>
     <string name="diagnostics">Tanılama</string>
     <string name="failure_invalid">Veri okunamadı. Bilgisayarı kontrol edip yeniden deneyin.</string>
     <string name="failure_incompatible">Moonship Bridge başlatılamadı. Bu bilgisayardaki kurulumu kontrol edin.</string>

@@ -16,7 +16,7 @@
         <item quantity="other">%1$d dosya</item>
     </plurals>
     <string name="start_starting">Başlatılıyor…</string>
-    <string name="start_dismiss">Kaldır</string>
+    <string name="start_dismiss">Kapat</string>
     <string name="delete_title">“%1$s” silinsin mi?</string>
     <string name="remove_title">“%1$s” listeden kaldırılsın mı?</string>
     <string name="delete_looking">Orada ne olduğuna bakılıyor…</string>
@@ -54,8 +54,8 @@
         <item quantity="other">Önce %1$d sekmesini kapatın ya da %2$s bilgisayarındaki Moonship’i güncelleyin.</item>
     </plurals>
     <plurals name="delete_stash">
-        <item quantity="one">Commit edilmemiş 1 dosya Git\'in stash\'inde saklanır.</item>
-        <item quantity="other">Commit edilmemiş %1$d dosya Git\'in stash\'inde saklanır.</item>
+        <item quantity="one">Commit edilmemiş 1 dosya Git’in stash’inde saklanır.</item>
+        <item quantity="other">Commit edilmemiş %1$d dosya Git’in stash’inde saklanır.</item>
     </plurals>
     <plurals name="delete_tabs">
         <item quantity="one">Sekmesi kapanır.</item>

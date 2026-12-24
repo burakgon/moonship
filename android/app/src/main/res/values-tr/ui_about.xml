@@ -4,7 +4,7 @@
     <string name="about_agent">Ajan</string>
     <string name="about_folder">Klasör</string>
     <string name="about_tokens">%1$s / %2$s token</string>
-    <string name="about_used">Harcanan</string>
+    <string name="about_used">Kullanılan</string>
     <string name="about_cached">%1$s önbellekte</string>
     <string name="about_cost">Maliyet</string>
     <string name="about_running">Çalışanlar · %1$d</string>

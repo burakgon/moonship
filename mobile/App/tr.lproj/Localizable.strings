@@ -24,12 +24,12 @@
 "Backspace" = "Geri Sil";
 "Below" = "Altına";
 "Block" = "Blok";
-"Box" = "Dikdörtgen";
+"Box" = "Çerçeve";
 "Browser" = "Tarayıcı";
 "Can’t open files over Direct. Check the connection and update Moonship on the computer." = "Dosyalar Direct üzerinden açılamıyor. Bağlantıyı kontrol edin ve bilgisayardaki Moonship’i güncelleyin.";
 "Check Git and folder access, then refresh Changes." = "Git’i ve klasör erişimini kontrol edip Değişiklikler’i yenileyin.";
 "No Git repository in this Terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
-"Resolve the merge conflict before staging this file." = "Dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
+"Resolve the merge conflict before staging this file." = "Bu dosyayı hazırlamadan önce birleştirme çakışmasını çözün.";
 "Tap for separate keys or drag to repeat." = "Tuşları ayrı görmek için dokunun, tekrarlamak için sürükleyin.";
 "Terminal folder changed. Reopen Changes from the Terminal." = "Terminal’in klasörü değişti. Değişiklikler’i Terminal’den yeniden açın.";
 "Cancel" = "Vazgeç";
@@ -154,7 +154,7 @@
 "Lines" = "Satırlar";
 "Live" = "Canlı";
 "Live Output" = "Canlı Çıktıya Dön";
-"Ln %@, Col %@" = "Sat %@, Süt %@";
+"Ln %@, Col %@" = "Satır %@, Sütun %@";
 "Lock Moonship" = "Moonship’i Kilitle";
 "Locked" = "Kilitli";
 "Mark Up" = "İşaretle";
@@ -268,7 +268,7 @@
 "Simulators" = "Simülatörler";
 "Size %lld pt" = "Boyut %lld pt";
 "Space" = "Boşluk";
-"Staged" = "Hazır";
+"Staged" = "Hazırda";
 "Starting…" = "Başlatılıyor…";
 "Stop" = "Durdur";
 "Stopped" = "Durduruldu";
@@ -343,7 +343,7 @@
 "Saved addresses changed. Review the computer again." = "Kayıtlı adresler değişti. Bilgisayarı yeniden gözden geçir.";
 "Discard" = "Sil";
 "Select lines within one change." = "Aynı değişiklik içindeki satırları seçin.";
-"These notes won’t fit in one draft. Shorten them or start a second review." = "Bu notlar tek bir taslağa sığmıyor. Notları kısaltın veya ayrı bir taslak oluşturun.";
+"These notes won’t fit in one draft. Shorten them or start a second review." = "Bu notlar tek taslağa sığmıyor. Notları kısaltın veya ikinci bir inceleme başlatın.";
 "No commits yet. Make the first commit to see history." = "Henüz commit yok. Geçmişi görmek için ilk commit’i oluşturun.";
 "The branch or commit moved. Choose it again in History." = "Dal veya commit değişti. Geçmiş’ten tekrar seçin.";
 "These branches have no shared history. Choose another branch." = "Bu dalların ortak geçmişi yok. Başka bir dal seçin.";
@@ -369,7 +369,7 @@
 "There are too many workspaces to display." = "Tüm çalışma alanları tek seferde gösterilemiyor.";
 "This agent is no longer installed. Choose another." = "Bu ajan artık yüklü değil. Başka bir ajan seçin.";
 "This branch or folder already exists. Try another name." = "Bu dal veya klasör zaten var. Başka bir ad deneyin.";
-"This folder moved or was removed. Choose another folder." = "Klasör taşındı veya silindi. Başka bir klasör seçin.";
+"This folder moved or was removed. Choose another folder." = "Bu klasör taşındı veya silindi. Başka bir klasör seçin.";
 "Update Moonship on the computer to use Workspaces." = "Çalışma alanlarını kullanmak için bilgisayardaki Moonship’i güncelleyin.";
 "Use a short name with letters or numbers." = "Harf veya rakam içeren kısa bir ad kullanın.";
 "The conversation changed. Review the latest message before sending." = "Sohbet değişti. Göndermeden önce son mesajı gözden geçirin.";
@@ -406,11 +406,11 @@
 "Screen update timed out" = "Ekran güncellemesi gecikti";
 "Screen update failed" = "Ekran güncellenemedi";
 "Screen restored" = "Ekran geri geldi";
-"Screen refresh requested" = "Ekran yenileme istendi";
-"Requesting Terminal list again" = "Terminal listesi yeniden istendi";
+"Screen refresh requested" = "Ekranı yenileme isteği gönderildi";
+"Requesting Terminal list again" = "Terminal listesi yeniden isteniyor";
 "Scroll response timed out" = "Kaydırma yanıtı gecikti";
-"Input response timed out" = "Tuş yanıtı gecikti";
-"Input confirmation lost" = "Tuş onayı alınamadı";
+"Input response timed out" = "Girdi yanıtı gecikti";
+"Input confirmation lost" = "Girdi onayı alınamadı";
 "Typing resumed" = "Yazmaya devam edildi";
 "Add Project" = "Proje Ekle";
 "Folder on computer" = "Bilgisayardaki klasör";
@@ -424,7 +424,7 @@
 "Merged" = "Birleştirildi";
 "Open on GitHub" = "GitHub’da Aç";
 "Reply" = "Yanıtla";
-"Remove %@?" = "“%@” kaldırılsın mı?";
+"Remove %@?" = "%@ kaldırılsın mı?";
 "What’s New" = "Yenilikler";
 "Unread · %@" = "Okunmamış · %@";
 "#%@ is open already." = "#%@ zaten açık.";
@@ -1068,7 +1068,7 @@
 "Something was said in it already." = "Orada zaten bir şey söylendi.";
 
 /* 0.31 wave 2: the tabs, the chat as drawn, the key bar, the third column, Changes, the pull request and the words pass */
-"%lld of %lld viewed" = "%lld / %lld görüldü";
+"%lld of %lld viewed" = "%2$lld dosyadan %1$lld tanesi görüldü";
 "About" = "Hakkında";
 "Added to your review." = "İncelemenize eklendi.";
 "Amend Last Commit" = "Son Commit’i Düzelt";
@@ -1185,7 +1185,7 @@
 "Waiting Message" = "Sıradaki Mesaj";
 "%@  %@ %lld" = "%1$@  %2$@ %3$lld";
 "%@ / %@ tokens" = "%@ / %@ token";
-"about.used" = "Harcanan";
+"about.used" = "Kullanılan";
 "Cost" = "Maliyet";
 "Running · %lld" = "Çalışanlar · %lld";
 "To-dos · %lld/%lld" = "Yapılacaklar · %lld/%lld";
@@ -1686,7 +1686,7 @@
 "No open pull requests" = "Açık pull request yok";
 "No projects" = "Proje yok";
 "None open" = "Açık olan yok";
-"Not saved" = "Kayıtlı değil";
+"Not saved" = "Kaydedilmedi";
 "Not allowed in the phone’s settings" = "Telefonun ayarlarında izin yok";
 "Not connected" = "Bağlı değil";
 "Not paired" = "Eşlenmedi";

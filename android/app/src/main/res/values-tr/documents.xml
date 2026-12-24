@@ -16,7 +16,7 @@
     <string name="doc_large">Satır sonları dahil metin en fazla 512 KB olabilir.</string>
     <string name="doc_project_size">Listelenecek çok fazla dosya var. Projenin yok sayma kurallarını denetleyin.</string>
     <string name="doc_access">Dosya veya klasör okunamıyor. Erişimi denetleyip yenileyin.</string>
-    <string name="doc_conflict">Bilgisayardaki dosya değişti. Kaydetmeden önce taslağınızla karşılaştırın.</string>
+    <string name="doc_conflict">Dosya bilgisayarda değişti. Kaydetmeden önce taslağınızla karşılaştırın.</string>
     <string name="doc_unknown">Kayıt doğrulanmadı. Yeniden kaydetmeden önce bilgisayardaki kopyayı denetleyin.</string>
     <string name="doc_busy">Proje meşgul. Biraz sonra yeniden deneyin.</string>
     <string name="doc_update">Proje dosyaları açılamıyor. Bağlantıyı denetleyin ve bu bilgisayardaki Moonship’i güncelleyin.</string>
@@ -58,7 +58,7 @@
     <string name="doc_range">Satır Seç</string>
     <string name="doc_first">İlk satır</string>
     <string name="doc_last">Son satır</string>
-    <string name="doc_lines">%1$d–%2$d. satırlar</string>
+    <string name="doc_lines">Satır %1$d–%2$d</string>
     <string name="doc_range_hint">1 ile %1$d arasında bir satır numarası girin. Satır seçmek için metnin yanındaki numaralara dokunun veya sürükleyin.</string>
     <string name="doc_goto">Satıra Git</string>
     <string name="doc_range_set">Seç</string>

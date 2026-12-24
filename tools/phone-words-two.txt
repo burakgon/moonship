@@ -1,0 +1,18 @@
+# English that both phones say and that rightly has two kinds of Turkish: ENGLISH | why.
+# tools/phone-words.py names every other one, and each of these that has one Turkish by now.
+
+Done | a state is "Bitti", the rows that are done are "Bitenler"
+Working | a state is "Çalışıyor", the rows that work are "Çalışanlar"
+Waiting for you | a state is "Yanıtınızı bekliyor", the heading of those rows "Sizi bekleyenler"
+Open | what a press does is "Aç", a state is "Açık"
+Start | what a press does is "Başlat", the first end of an arrow is "Başlangıç"
+End | the key is "Son", the other end of an arrow is "Bitiş"
+Home | the key is "Baş", the account's own folder is "Ev"
+Insert | the key is "Insert", what a press does is "Satıra Koy"
+Thinking | an agent that thinks is "Düşünüyor", how much it does is "Düşünme"
+Types | the kinds of sub-agents are "Türler", the types that code is checked for are "Tipler", as in "Tip denetimi"
+Open %s | a computer that is opened, and a link
+from %s | beside a new branch the name has its ending behind it, in a sentence it is a "dal"
+%s at %s | one day, and one of each week: "Pazartesi günleri 09:00"
+in each new workspace | begins the sentence on the iPhone, stands inside it on Android
+before a workspace is deleted | begins the sentence on the iPhone, stands inside it on Android

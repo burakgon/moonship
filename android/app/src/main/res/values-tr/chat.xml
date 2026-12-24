@@ -47,8 +47,8 @@
         <item quantity="other">%1$d kez aradı</item>
     </plurals>
     <plurals name="chat_run_edit">
-        <item quantity="one">%1$d dosyayı düzenledi</item>
-        <item quantity="other">%1$d dosyayı düzenledi</item>
+        <item quantity="one">%1$d dosya düzenledi</item>
+        <item quantity="other">%1$d dosya düzenledi</item>
     </plurals>
     <plurals name="chat_run_run">
         <item quantity="one">%1$d komut çalıştırdı</item>

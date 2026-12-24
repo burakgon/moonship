@@ -13,17 +13,27 @@ What no phone is told stands in tools/phone-words.txt: files that speak to a
 program, an agent or the window alone, and single sentences. Not read here:
 words that begin small, which are parts of a sentence or an old protocol's,
 and one word alone.
+
+The phones' own sentences are compared as well: what both say in the same
+English is the same in Turkish, on both and wherever it stands. Those that
+are rightly two stand in tools/phone-words-two.txt, each with why.
 """
 
+from collections import defaultdict
 from pathlib import Path
+import plistlib
 import re
 import sys
+import xml.etree.ElementTree as XML
 
 HERE = Path(__file__).resolve().parents[1]
 SOURCE = HERE / "crates/moonship/src"
 ANDROID = HERE / "android/app/src/main/res/raw/engine_words.tsv"
 IPHONE = HERE / "mobile/App/tr.lproj/Engine.strings"
 SILENT = HERE / "tools/phone-words.txt"
+TWO = HERE / "tools/phone-words-two.txt"
+OWN_ANDROID = HERE / "android/app/src/main/res"
+OWN_IPHONE = HERE / "mobile/App"
 
 RAW = re.compile(r'(?:b|c)?r(#*)"')
 LETTER = re.compile(r"'(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'")
@@ -204,6 +214,75 @@ def unsaid():
                         yield f"{name}:{source.count(chr(10), 0, at) + 1}: {sentence}"
 
 
+def unquoted(text):
+    return re.sub(r"\\(.)", lambda sign: {"n": "\n", "t": "\t"}.get(sign[1], sign[1]), text)
+
+
+def places(text):
+    """A sentence with its places numbered, as each phone writes them its own way: %1$s, %2$d; %@, %lld."""
+    count = iter(range(1, 99))
+    return re.sub(r"%(?:(\d+)\$)?(?:@|s|d|ld|lld)", lambda place: "{%s}" % (place[1] or next(count)), text)
+
+
+def own_android():
+    """What the Android app says itself: English, and its Turkish with the names it has them under."""
+    def table(folder):
+        rows = {}
+        for path in sorted((OWN_ANDROID / folder).glob("*.xml")):
+            for row in XML.parse(path).getroot():
+                for form in row if row.tag == "plurals" else [row] if row.tag == "string" else []:
+                    text = re.sub(r"\s+", " ", "".join(form.itertext()).strip())
+                    if form.get("quantity") == "one":
+                        text = text.replace("%1$d", "1")  # as the iPhone writes a single one
+                    rows[row.get("name"), form.get("quantity")] = places(unquoted(text))
+        return rows
+
+    english, turkish = table("values"), table("values-tr")
+    said = defaultdict(lambda: defaultdict(set))
+    for name in english.keys() & turkish.keys():
+        said[english[name]][turkish[name]].add("Android " + name[0])
+    return said
+
+
+def own_iphone():
+    """The same of the iPhone app. A key of its own ("about.used") has its English in the source."""
+    source = "\n".join(path.read_text(encoding="utf-8") for path in sorted(OWN_IPHONE.rglob("*.swift")))
+    named = {key: re.sub(r"\\\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", "%@", english)
+             for key, english in re.findall(r'"([a-z][^"\s]*(?: %[^"]*)?)",\s*defaultValue:\s*"((?:[^"\\]|\\.)*)"', source)}
+    said = defaultdict(lambda: defaultdict(set))
+    rows = re.findall(r'^"((?:[^"\\]|\\.)*)" = "((?:[^"\\]|\\.)*)";$', (OWN_IPHONE / "tr.lproj/Localizable.strings").read_text(encoding="utf-8"), re.M)
+    for key, turkish in rows:
+        said[places(unquoted(named.get(key, key)))][places(unquoted(turkish))].add(f"iPhone {key!r}")
+    # What a phone and an iPad say each their own way.
+    english, turkish = (plistlib.loads((OWN_IPHONE / f"{tongue}.lproj/Localizable.stringsdict").read_bytes()) for tongue in ("en", "tr"))
+    for key in english.keys() & turkish.keys():
+        if ours := english[key].get("NSStringDeviceSpecificRuleType"):
+            said[places(ours["iphone"])][places(turkish[key]["NSStringDeviceSpecificRuleType"]["iphone"])].add(f"iPhone {key!r}")
+    return said
+
+
+def two():
+    """English that rightly has more than one Turkish: "ENGLISH | why"."""
+    rows = (line.rpartition(" | ") for line in TWO.read_text(encoding="utf-8").split("\n") if line and not line.startswith("#"))
+    return {places(english): why for english, _, why in rows}
+
+
+def differing():
+    """Each English both phones say that has more than one Turkish, and what in the list has one alone by now."""
+    ours, theirs, left = own_android(), own_iphone(), two()
+    for english in sorted(ours.keys() & theirs.keys()):
+        said = defaultdict(set)
+        for phone in (ours, theirs):
+            for turkish, where in phone[english].items():
+                said[turkish] |= where
+        if len(said) > 1 and english not in left:
+            yield english + "".join(f"\n      {turkish}  ({', '.join(sorted(where)[:3])})" for turkish, where in sorted(said.items()))
+        elif len(said) < 2 and english in left:
+            yield f"{english}\n      has one Turkish now: take its line out of {TWO.name}"
+    for english in sorted(left.keys() - (ours.keys() & theirs.keys())):
+        yield f"{english}\n      is not said by both phones: take its line out of {TWO.name}"
+
+
 def main():
     ours, theirs = android(), iphone()
     apart = [key for key in {**ours, **theirs} if ours.get(key) != theirs.get(key)]
@@ -215,9 +294,14 @@ def main():
         print("A phone in Turkish would say these in English. Give each a row in both tables, or a line in")
         print(f"{SILENT.relative_to(HERE)} where no phone is told it:")
         print("\n".join("  " + line for line in missing))
-    if apart or missing:
+    own = list(differing())
+    if own:
+        print("The same English has more than one Turkish. Choose one for both phones, or give it a line in")
+        print(f"{TWO.relative_to(HERE)} with why it is rightly two:")
+        print("\n".join("  " + line for line in own))
+    if apart or missing or own:
         raise SystemExit(1)
-    print(f"Turkish • {len(ours)} rows, the same on both phones, and none missing")
+    print(f"Turkish • {len(ours)} rows, the same on both phones, and none missing; their own sentences alike")
 
 
 if __name__ == "__main__":
