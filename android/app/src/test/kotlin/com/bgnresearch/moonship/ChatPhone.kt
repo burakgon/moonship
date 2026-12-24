@@ -27,7 +27,7 @@ internal class ChatPhone(scope: CoroutineScope, files: File, val store: KeptWord
     /** Why requests that were neither a message nor an answer did not go. */
     val refused = ArrayList<String>()
     val writing: ChatWriting = ChatWriting(line, keep, "Ada's phone", follows, scope, { asks.taking }, { asks.written() }, { it.startsWith("/bench") },
-        { away, why -> val card = away.card; if (card != null) asks.answered(card, why) else if (why != null) refused += why }, { "It was not sent." }, clock,
+        { away, why -> val card = away.card; if (card != null) asks.answered(card, why, away.request.optString("words")) else if (why != null) refused += why }, { "It was not sent." }, clock,
         pause = PAUSE, lull = LULL)
     val asks: ChatAsking = ChatAsking(line, keep, writing, scope, { "It was not sent." }, clock)
     /** What the program in its Terminal is had to show. */

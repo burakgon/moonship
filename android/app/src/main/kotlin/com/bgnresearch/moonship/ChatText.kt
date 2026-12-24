@@ -137,21 +137,27 @@ internal fun languageName(lang: String): String = when (lang.lowercase()) {
     else -> lang
 }
 
-/** A chat's Markdown, block by block (the shared rules in [ChatMarkdown]). */
+/** A chat's Markdown, block by block (the shared rules in [ChatMarkdown]); of a plan, with their [places] in its text. */
 @Composable
 internal fun ChatMarkdownView(
     blocks: List<MdBlock>,
     link: (String) -> Unit,
     modifier: Modifier = Modifier,
     color: Color = ink.text,
+    places: List<MdPlace> = emptyList(),
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        for (block in blocks) Block(block, link, color)
+        blocks.forEachIndexed { at, block ->
+            val place = places.getOrNull(at)
+            // One that holds others leaves it to them.
+            if (place == null || block is MdBlock.Quote || block is MdBlock.Listing) Block(block, link, color, place)
+            else PlanBlock(place.lines) { Block(block, link, color) }
+        }
     }
 }
 
 @Composable
-private fun Block(block: MdBlock, link: (String) -> Unit, color: Color) {
+private fun Block(block: MdBlock, link: (String) -> Unit, color: Color, place: MdPlace? = null) {
     when (block) {
         is MdBlock.Paragraph -> MdText(spans(block.spans, link), style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line), color = color)
         is MdBlock.Heading -> MdText(
@@ -165,7 +171,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color) {
             ChatMarkdownView(block.blocks, link, Modifier.drawBehind {
                 val wide = 3.dp.toPx()
                 drawRoundRect(bar, Offset(if (layoutDirection == LayoutDirection.Ltr) 0f else size.width - wide, 0f), Size(wide, size.height), CornerRadius(2.dp.toPx()))
-            }.padding(start = 15.dp), ink.muted)
+            }.padding(start = 15.dp), ink.muted, place?.blocks.orEmpty())
         }
         is MdBlock.Listing -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val style = TextStyle(fontSize = ChatSizes.text, lineHeight = ChatSizes.line)
@@ -181,7 +187,7 @@ private fun Block(block: MdBlock, link: (String) -> Unit, color: Color) {
                     }
                     Text(mark, Modifier.widthIn(min = wide).padding(end = 6.dp), color = if (item.check == true) ink.good else ink.muted,
                         style = style, textAlign = TextAlign.End)
-                    ChatMarkdownView(item.blocks, link, Modifier.weight(1f), color)
+                    ChatMarkdownView(item.blocks, link, Modifier.weight(1f), color, place?.items?.getOrNull(index)?.blocks.orEmpty())
                 }
             }
         }

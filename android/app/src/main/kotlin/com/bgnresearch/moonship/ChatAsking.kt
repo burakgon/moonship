@@ -100,6 +100,8 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     val answering = mutableStateSetOf<String>().apply { addAll(writing.cardsAway) }
     private val giving = HashMap<String, Job>()
     private var checking: Job? = null
+    /** The notes on the lines of its plans: they go with the answer to the card that asks about one. */
+    val plans = ChatPlans(line, keep, writing, scope, { it in answering }, clock)
 
     /** The card that the words begun now are for. The answer to a question is all that was written for it: what is written while that is on its
      * way is no part of it any more. */
@@ -122,6 +124,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     fun told(change: ChatChange) {
         if (change.draft) line.draft?.let(writing::heard)
         follow()
+        plans.follow()
         if (change.ready) writing.ready()
         writing.follow()
     }
@@ -169,6 +172,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
     fun rest() {
         checking?.cancel()
         checking = null
+        plans.rest()
     }
 
     /** The conversation is over, or this phone leaves it, and no question of it comes back. One's own words for it are in the field, also those
@@ -181,6 +185,7 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         }
         giving.clear()
         keeper.end(field)
+        plans.end()
         card = null
         turned()
     }
@@ -212,22 +217,21 @@ internal class ChatAsking(private val line: ChatLine, keep: ChatKeep, private va
         }
     }
 
-    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. */
+    /** The answer [choice] to an approval; [words] are the field's, begun under it, and go with its no. The notes on the plan it asks about go with any. */
     fun answer(card: ChatItem, choice: String, words: String? = null) {
-        if (!answering.add(card.id)) return
+        if (card.id in answering) return
+        val told = plans.message(card, words) ?: return notTaken.set(card.id, ChatPlans.TOO_MUCH)
+        answering.add(card.id)
         notTaken.remove(card.id)
-        if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", words), card.id)
-        scope.launch {
-            val why = ask { line.answer(card.id, choice) }
-            answering.remove(card.id)
-            if (why != null) refuse(card.id, why)
-        }
+        if (words != null) return writing.give(JSONObject().put("do", "answer").put("ask", card.id).put("choice", choice).put("words", told), card.id)
+        scope.launch { answered(card.id, ask { line.answer(card.id, choice, told) }, told) }
     }
 
-    /** The chat answered to the no of [card] that went with words of the field: refused, they are there again. */
-    fun answered(card: String, why: String?) {
-        if (why != null) refuse(card, why)
+    /** The chat answered to what was given for [card] with [words]: where it refused, those of the field are there again. */
+    fun answered(card: String, why: String?, words: String) {
         answering.remove(card)
+        if (why != null) refuse(card, why) else plans.went(words, card)
+        plans.follow()
     }
 
     /** [choice] of the question in front is pressed. The only one of a question is its answer in place of words of one's own: those in the

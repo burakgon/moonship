@@ -273,8 +273,9 @@ private fun WaitState(words: String, tint: Color, tag: String) = Row(Modifier.he
     NameText(words, color = tint, style = Type.second)
 }
 
+/** What can be done at once about words that wait, by its name beside or under them. */
 @Composable
-private fun WaitAction(words: String, tag: String, quiet: Boolean = false, press: () -> Unit) =
+internal fun WaitAction(words: String, tag: String, quiet: Boolean = false, press: () -> Unit) =
     Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(Measure.corner)).clickable(role = Role.Button, onClick = press).testTag(tag)
         .padding(horizontal = ACTION, vertical = 6.dp), contentAlignment = Alignment.Center) {
         Text(words, color = if (quiet) ink.muted else Brand.word, style = Type.second.copy(fontWeight = FontWeight.SemiBold))

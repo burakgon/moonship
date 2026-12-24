@@ -185,6 +185,10 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
     var questions: JSONObject?
         get() = one("questions") { it }
         set(value) = put("questions", value)
+    /** What was noted on the plans of this chat. */
+    var plans: PlanBook
+        get() = one("plans", PlanBook::of) ?: PlanBook()
+        set(value) = put("plans", value.takeUnless { it == PlanBook() }?.json())
     /** The file a picture is being taken into, until it is here: the camera may end the app, or turn the phone, meanwhile. */
     var shot: File?
         get() = store["shot.$id"]?.let(::File)
@@ -208,13 +212,18 @@ internal class ChatKeep(private val store: ChatStore, computer: String, chat: St
 
     companion object {
         /** By which names what a person wrote is kept, */
-        private val WORDS = listOf("draft", "beside", "editing", "away", "outbox", "questions")
+        private val WORDS = listOf("draft", "beside", "editing", "away", "outbox", "questions", "plans")
         /** and what is known of it. */
         private val BESIDE = listOf("agreed", "synced", "told", "run", "shot")
 
         /** The chats in which something was said in this [run] of [computer] that has not gone. */
         fun said(store: ChatStore, computer: String, run: String): List<String> =
             "run.$computer.".let { prefix -> store.names(prefix).filter { store[it] == run }.map { it.removePrefix(prefix) } }
+
+        /** The [computer] was removed: what is kept of its chats goes with it. */
+        fun forget(store: ChatStore, computer: String) {
+            for (name in WORDS + BESIDE) for (kept in store.names("$name.$computer.")) store[kept] = null
+        }
 
         fun of(context: Context, computer: String, chat: String, run: String?) = ChatKeep(ChatPreferences(context), computer, chat,
             File(context.filesDir, "chat-outbox/" + chat.map { if (it.isLetterOrDigit() || it == '-') it else '_' }.joinToString("")), run)

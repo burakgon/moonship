@@ -33,10 +33,10 @@ internal class CloseIntent(val target: Target) {
     }
 }
 
-/** Words or files in one of its fields, or messages that wait in its chat, which nobody has yet: they go with the tab. */
+/** Words or files in one of its fields, messages that wait in its chat, or notes on a plan there, which nobody has yet: they go with the tab. */
 internal val Session.holdsWords: Boolean get() {
     val room = host.chat(id) ?: host.talk(id)
-    return draft.isNotBlank() || room != null && (room.writing.unsaid || room.waiting.isNotEmpty())
+    return draft.isNotBlank() || room != null && (room.writing.unsaid || room.waiting.isNotEmpty() || room.asks.plans.book.holdsWords)
 }
 
 internal fun Session.unwrittenFiles(untitled: String): Set<String> = buildSet {

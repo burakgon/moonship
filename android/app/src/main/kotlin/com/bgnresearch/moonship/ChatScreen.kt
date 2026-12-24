@@ -151,6 +151,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
     room.looking?.let { ChatLook(room, it) { room.looking = null } }
     RewindQuestion(room)
     SetUpQuestion(room)
+    PlanNoteSheet(state.fleet, room)
     // Where its plan ran out in the middle of the work, the other one is told to go on with it.
     if (room.continuing) ContinuePicker(room, null, room.app(R.string.going_go_on_words).takeIf { room.hindrance == Hindrance.Plan }) { room.continuing = false }
 }
@@ -231,7 +232,7 @@ internal fun ChatRowView(
 ) {
     when (row) {
         is ChatRow.Said -> Said(room, row.item) { state.fleet.repeatAsTask(room, row.item.text) }
-        is ChatRow.Words -> Words(row, link)
+        is ChatRow.Words -> Words(room, state.fleet, row, link)
         is ChatRow.Fold -> TurnRow(room, row)
         is ChatRow.Step -> StepRow(room, session, state, row.item, row.depth)
         is ChatRow.Thought -> ThoughtRow(room, row.item, row.depth)
@@ -304,12 +305,15 @@ private fun Sent(room: ChatRoom, item: ChatItem, words: String, tint: Color, why
 
 /** What the agent said. A sub-agent's words stand where its work does. */
 @Composable
-private fun Words(row: ChatRow.Words, link: (String) -> Unit) {
+private fun Words(room: ChatRoom, fleet: Fleet, row: ChatRow.Words, link: (String) -> Unit) {
     val item = row.item
-    val blocks = remember(item.text, item.open) { readCached(item.text, item.open) }
     // Where work between two texts is out of sight the second stands further down than a paragraph does.
     Column(Modifier.within(row.depth).padding(top = if (row.apart) 21.dp else 5.dp, bottom = 5.dp)) {
-        SelectionContainer { ChatMarkdownView(blocks, link, Modifier.fillMaxWidth().testTag("words-${item.id}")) }
+        val whole = Modifier.fillMaxWidth().testTag("words-${item.id}")
+        SelectionContainer {
+            if (item.json.opt("plan") == true) PlanWords(room, fleet, item, whole, link)
+            else ChatMarkdownView(remember(item.text, item.open) { readCached(item.text, item.open) }, link, whole)
+        }
         if (item.json.opt("cut") == true) Text(t(R.string.chat_cut_whole), Modifier.padding(top = 4.dp), color = ink.muted, style = Type.second)
     }
 }

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notes on the lines of a plan: under them, in their sheet, and on the card that asks whether to start on it. -->
+    <string name="plan_add_note">Add Note</string>
+    <string name="plan_save_note">Save Note</string>
+    <string name="plan_note_about">What should the agent know about this?</string>
+    <string name="plan_line">Line %1$s</string>
+    <string name="plan_lines">Lines %1$s–%2$s</string>
+    <string name="plan_most_lines">Choose at most 400 lines for a note.</string>
+    <string name="plan_too_much">That is too much for one message. Shorten a note or choose fewer lines.</string>
+    <!-- "Your note · line 4 · not sent". -->
+    <string name="plan_your_note">Your note</string>
+    <string name="plan_on_line">line %1$s</string>
+    <string name="plan_on_lines">lines %1$s–%2$s</string>
+    <string name="plan_not_sent">not sent</string>
+    <string name="plan_sent">sent %1$s</string>
+    <string name="plan_moved">moved to the field</string>
+    <string name="plan_note_removed">The note was removed.</string>
+    <plurals name="plan_notes_go">
+        <item quantity="one">%d note goes with your answer</item>
+        <item quantity="other">%d notes go with your answer</item>
+    </plurals>
+    <plurals name="plan_keep_planning">
+        <item quantity="one">Keep Planning with %d Note</item>
+        <item quantity="other">Keep Planning with %d Notes</item>
+    </plurals>
+    <!-- Over the field: who, as "MacBook". -->
+    <string name="plan_answered_first">%1$s answered it already. What you wrote for it is in the field.</string>
+</resources>

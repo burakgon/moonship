@@ -32,14 +32,16 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** What a chat's field says over its words. */
-internal enum class FieldNote(@param:StringRes val words: Int) {
+/** What a chat's field says over its words, with who it speaks of. */
+internal sealed class FieldNote(@param:StringRes val words: Int, val who: String? = null) {
     /** A question went and left there what was written for it. */
-    Question(R.string.chat_question_moved),
+    data object Question : FieldNote(R.string.chat_question_moved)
+    /** Somebody was first with an answer: what was written to go with one is there. */
+    data class Answered(val by: String) : FieldNote(R.string.plan_answered_first, by)
     /** The Terminal goes on with another conversation: the words were written for the one before. */
-    Before(R.string.foot_from_before),
+    data object Before : FieldNote(R.string.foot_from_before)
     /** What was just said waits for the answer to the card over the field. */
-    Queued(R.string.foot_waits_turn),
+    data object Queued : FieldNote(R.string.foot_waits_turn)
 }
 
 /** What a person writes in a chat until the chat has it: the field's words with the files and quotes that go with them, a waiting
@@ -96,6 +98,8 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     var note by mutableStateOf<FieldNote?>(null)
     /** Why something asked of the chat from here was refused, in its words. */
     var problem by mutableStateOf<String?>(null)
+    /** Told once no waiting message is changed in the field any more, and what stood there before is there again. */
+    var onFree: () -> Unit = {}
     /** Bumps where the field is to have the keyboard; each is answered once, by whatever screen shows the field then. */
     var calls by mutableIntStateOf(0)
         private set
@@ -644,6 +648,7 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
         editing = null
         keep.editing = null
         put(before)
+        onFree()
     }
 
     /** Leaves the waiting message as it was, at its place. Where the agent was stopped meanwhile it would begin again with it, so there it

@@ -369,7 +369,7 @@ private fun WorkLine(room: ChatRoom, working: Boolean, going: List<ChatItem>, mo
 @Composable
 private fun FootNotes(room: ChatRoom, modifier: Modifier) {
     val writing = room.writing
-    writing.note?.let { FootNote(t(it.words), ink.warning, "chat-field-note", modifier) { writing.note = null } }
+    writing.note?.let { FootNote(t(it.words, *listOfNotNull(it.who?.let(::visibleText)).toTypedArray()), ink.warning, "chat-field-note", modifier) { writing.note = null } }
     writing.problem?.let { why ->
         FootNote(saidSentences(why), ink.danger, "chat-problem", modifier) { writing.problem = null }
         // Its word stands where theirs begin.

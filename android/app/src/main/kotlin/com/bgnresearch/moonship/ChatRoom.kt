@@ -136,7 +136,7 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     /** What the chat said to words that went with a card's no, or with a request of their own: refused, they are in the field again. */
     private fun answered(away: ChatAway, why: String?) {
         val card = away.card
-        if (card == null) problem = why else asks.answered(card, why)
+        if (card == null) problem = why else asks.answered(card, why, away.request.optString("words"))
     }
 
     /** What the agent said to an action of one of its notes, by the note's id. */

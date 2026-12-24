@@ -152,6 +152,7 @@ class MoonshipApp : Application() {
         val existing = records.value ?: return
         drafts.forget(id)
         WorkShelf.of(this).forget(id)
+        ChatKeep.forget(ChatPreferences(this), id)
         save(existing.filter { it.id != id })
     }
 

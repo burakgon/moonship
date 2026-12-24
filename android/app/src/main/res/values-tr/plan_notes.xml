@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plan_add_note">Not Ekle</string>
+    <string name="plan_save_note">Notu Kaydet</string>
+    <string name="plan_note_about">Ajan bununla ilgili ne bilmeli?</string>
+    <string name="plan_line">Satır %1$s</string>
+    <string name="plan_lines">Satır %1$s–%2$s</string>
+    <string name="plan_most_lines">Bir not için en çok 400 satır seçin.</string>
+    <string name="plan_too_much">Bu, tek mesaj için çok fazla. Bir notu kısaltın ya da daha az satır seçin.</string>
+    <string name="plan_your_note">Notunuz</string>
+    <string name="plan_on_line">%1$s. satır</string>
+    <string name="plan_on_lines">%1$s–%2$s. satırlar</string>
+    <string name="plan_not_sent">gönderilmedi</string>
+    <string name="plan_sent">gönderildi, %1$s</string>
+    <string name="plan_moved">alana taşındı</string>
+    <string name="plan_note_removed">Not kaldırıldı.</string>
+    <plurals name="plan_notes_go">
+        <item quantity="one">%d not yanıtınızla gider</item>
+        <item quantity="other">%d not yanıtınızla gider</item>
+    </plurals>
+    <plurals name="plan_keep_planning">
+        <item quantity="one">%d Notla Plana Devam Et</item>
+        <item quantity="other">%d Notla Plana Devam Et</item>
+    </plurals>
+    <string name="plan_answered_first">%1$s zaten yanıtladı. Onun için yazdıklarınız alanda.</string>
+</resources>

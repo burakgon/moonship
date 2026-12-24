@@ -156,9 +156,16 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     fun refuse(id: String) { if (ready && asks.takesPress) asks.answer(card, id, room.instead) }
     val main = ask.main
     val no = ask.no
-    Keyed(keys, enter = null, command = main?.takeIf { !folded }?.let { { allow(it.optString("id")) } })
     val plan = asked.plan
     val steps = if (plan) room.stepsPlanned(json) else 0
+    // The notes on its plan that wait: they go with any answer, and what they are for is another plan. With any, its no leads.
+    val notes = if (no == null) 0 else asks.plans.waiting(card)
+    val noted = if (notes == 0) null else pluralStringResource(R.plurals.plan_keep_planning, notes, notes)
+    Keyed(keys, enter = null, command = when {
+        folded -> null
+        no != null && noted != null -> ({ refuse(no.optString("id")) })
+        else -> main?.let { { allow(it.optString("id")) } }
+    })
     val alone = main == null && no == null && ask.others.isEmpty()
     // The rest of it is on its way.
     val coming = asks.cut && !asks.missed
@@ -174,13 +181,20 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
             Refused(asks.notTaken[card.id], card.id)
             if (asks.missed) CardNote(t(R.string.card_not_fetched), Modifier.testTag("allow-missed-${card.id}"))
             else if (json.optBoolean("cut") && !asks.cut) CardNote(t(R.string.chat_cut_whole))
+            if (notes > 0) NotesGo(notes)
             when {
-                // One press each way, one above the other: the blue one first, and to keep planning last.
+                // One press each way, one above the other: the blue one first, and to keep planning last, but where there are notes for that.
                 stacked -> {
-                    if (main != null) MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
+                    if (no != null && noted != null) MainAnswer(noted, tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
+                    if (main != null) {
+                        if (noted == null) MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
+                        else PlainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready) { allow(main.optString("id")) }
+                    }
                     for (choice in ask.others) PlainAnswer(name(choice), tag = "standing-${choice.optString("id")}", enabled = ready) { other(choice) }
-                    if (no != null) PlainAnswer(name(no), tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
+                    if (no != null && noted == null) PlainAnswer(name(no), tag = "deny-${card.id}", enabled = ready) { refuse(no.optString("id")) }
                 }
+                main != null && no != null && noted != null -> AnswerPair(name(main), noted, { allow(main.optString("id")) }, { refuse(no.optString("id")) },
+                    plainEnabled = ready, mainEnabled = ready, plainTag = "allow-main-${card.id}", mainTag = "deny-${card.id}")
                 main != null && no != null -> AnswerPair(name(no), name(main), { refuse(no.optString("id")) }, { allow(main.optString("id")) },
                     plainEnabled = ready, mainEnabled = ready, busy = coming, plainTag = "deny-${card.id}", mainTag = "allow-main-${card.id}")
                 main != null -> MainAnswer(name(main), tag = "allow-main-${card.id}", enabled = ready, busy = coming) { allow(main.optString("id")) }
@@ -195,6 +209,13 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
         }, content = if (!body) null else ({
             AskedBody(asked, title.takeIf { head != it }, list, end, card.id, { scope.launch { toItsEnd() } }) { asks.saw(card) }
         }))
+}
+
+/** How many notes on its plan go with an answer, over its answers. */
+@Composable
+private fun NotesGo(count: Int) = Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.testTag("ask-notes"), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+    Glyph(G.MessageSquareText, tint = ink.muted, size = 16.dp.grown())
+    NameText(pluralStringResource(R.plurals.plan_notes_go, count, count), Modifier.weight(1f), ink.muted, Type.second)
 }
 
 /** What Return does here for as long as this stands. */
@@ -231,7 +252,11 @@ private fun StandingAnswer(words: String, tag: String, enabled: Boolean, press: 
 @Composable
 internal fun Refused(why: String?, card: String) {
     if (why == null) return
-    CardNote(if (why == QuestionKeeper.LINGERS) t(R.string.chat_question_lingers) else said(why), Modifier.testTag("refused-$card"))
+    CardNote(when (why) {
+        QuestionKeeper.LINGERS -> t(R.string.chat_question_lingers)
+        ChatPlans.TOO_MUCH -> t(R.string.plan_too_much)
+        else -> said(why)
+    }, Modifier.testTag("refused-$card"))
 }
 
 @Composable
@@ -259,7 +284,7 @@ internal class Asked(
     /** The last part of the folder an agent asks to be trusted in. */
     val folder: String?,
     val what: String?, val lines: List<AskedLine>, val change: Boolean, val why: String?, val partial: String?,
-    /** It asks whether to start on a plan: its no keeps planning, as every agent calls it. */
+    /** It asks whether to start on a plan: it names the text it asks about. One of an older program does not, and is told by its no, which keeps planning. */
     val plan: Boolean) {
     val added = lines.count { it.tone == Tone.Added && !it.more }
     val removed = lines.count { it.tone == Tone.Removed && !it.more }
@@ -276,7 +301,7 @@ internal class Asked(
             return Asked(file, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
                 what?.takeUnless { file != null && file in it },
                 inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, words("why"), words("partial"),
-                (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
+                json.opt("plan") is String || (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
         }
     }
 }
@@ -309,7 +334,8 @@ private fun inPieces(lines: List<AskedLine>): List<AskedLine> = if (lines.none {
 
 /** The steps of the plan an approval asks about, as they are numbered in its words. */
 private fun ChatRoom.stepsPlanned(ask: JSONObject): Int {
-    val planned = ask.optString("step").ifEmpty { null }?.let { step -> items.firstOrNull { it.id == "planned-$step" } }
+    val planned = (ask.opt("plan") as? String)?.let { plan -> items.firstOrNull { it.id == plan } }
+        ?: ask.optString("step").ifEmpty { null }?.let { step -> items.firstOrNull { it.id == "planned-$step" } }
         ?: items.lastOrNull { it.id.startsWith("planned-") }
     return planned?.text.orEmpty().lineSequence().count { NUMBERED.containsMatchIn(it) }
 }

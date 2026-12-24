@@ -29,17 +29,37 @@ internal sealed interface MdBlock {
     data class Table(val align: List<String>, val head: List<List<MdSpan>>, val rows: List<List<List<MdSpan>>>) : MdBlock
 }
 
+/** On which lines of the text a block was written, or an item of a list: the first and the last, counted from 1 in the whole text, wherever it is.
+ * A blank line is no block's, and one at an item's end not the item's. */
+internal data class MdPlace(
+    val from: Int,
+    val to: Int,
+    /** Those of the blocks in a quote, or in an item. */
+    val blocks: List<MdPlace> = emptyList(),
+    /** Those of a list's items. */
+    val items: List<MdPlace> = emptyList(),
+) {
+    val lines get() = from..to
+}
+
 internal object ChatMarkdown {
     /** [open]: the text still streams, so its end is read as what it will most likely be. */
-    fun read(markdown: String, open: Boolean = false): List<MdBlock> {
-        val lines = markdown.split('\n').map { it.removeSuffix("\r") }.toMutableList()
+    fun read(markdown: String, open: Boolean = false): List<MdBlock> = placed(markdown, open).first
+
+    /** The lines of a text, as they are counted and quoted. */
+    fun lines(markdown: String): List<String> = markdown.split('\n').map { it.removeSuffix("\r") }
+
+    /** Its blocks, and for each of them its place in the text. */
+    fun placed(markdown: String, open: Boolean = false): Pair<List<MdBlock>, List<MdPlace>> {
+        val lines = lines(markdown).toMutableList()
         if (lines.isNotEmpty() && lines.last().isEmpty()) lines.removeAt(lines.lastIndex)
         if (open && lines.isNotEmpty()) {
             // A mark of a fence, list, rule or emphasis being typed is not drawn yet.
             val last = lines.last().trim()
             if (last.length in 1..2 && last.all { it in "`~-*_+=" }) lines.removeAt(lines.lastIndex)
         }
-        return Blocks(lines, open, 0).read()
+        val all = Blocks(lines, open, 0)
+        return all.read() to all.places
     }
 
     /** Quotes and lists nest at most this deep together, spans too: a deeper mark is text. */
@@ -88,8 +108,8 @@ private val ADDRESS = Regex("[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]+")
 private const val MOST_GIVEN = 10_000
 
 /** Blocks of [lines]; when [open], only the end of the last one is open. [depth]
- * quotes and lists hold them; at the deepest their marks are text. */
-private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int) {
+ * quotes and lists hold them; at the deepest their marks are text. So many lines of the text are [above] these. */
+private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int, private val above: Int = 0) {
     private val nests = depth < ChatMarkdown.DEEPEST
     private val n = lines.size
     private val out = ArrayList<MdBlock>()
@@ -99,10 +119,18 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
         while (i < n) {
             val line = lines[i]
             if (ChatMarkdown.blank(line)) { i++; continue }
-            i = block(i)
+            inside = null
+            val next = block(i)
+            places.add(inside ?: MdPlace(above + i + 1, above + next))
+            i = next
         }
         return out
     }
+
+    /** Where each of them was written. */
+    val places = ArrayList<MdPlace>()
+    /** The place of the one that is read, where that holds others. */
+    private var inside: MdPlace? = null
 
     private fun isLastLine(i: Int) = open && i == n - 1
 
@@ -207,7 +235,9 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
             inner.add(if (rest.startsWith(" ")) rest.substring(1) else if (rest.startsWith("\t")) ChatMarkdown.dedent(rest, 1) else rest)
             j++
         }
-        out.add(MdBlock.Quote(Blocks(inner, open && j == n, depth + 1).read()))
+        val held = Blocks(inner, open && j == n, depth + 1, above + start)
+        out.add(MdBlock.Quote(held.read()))
+        inside = MdPlace(above + start + 1, above + j, held.places)
         return j
     }
 
@@ -287,6 +317,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
 
     private fun list(start: Int, first: Mark): Int {
         val items = ArrayList<MdBlock.Item>()
+        val placed = ArrayList<MdPlace>()
         var mark = first
         var i = start
         while (true) {
@@ -323,7 +354,9 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
                 break
             }
             val last = j >= n
-            items.add(MdBlock.Item(mark.check, Blocks(own, open && last, depth + 1).read()))
+            val held = Blocks(own, open && last, depth + 1, above + i)
+            items.add(MdBlock.Item(mark.check, held.read()))
+            placed.add(MdPlace(above + i + 1, above + i + own.size, held.places))
             // The list goes on, past blank lines too, while the next mark is of the same kind.
             if (j < n) {
                 val next = mark(lines[j])
@@ -335,6 +368,7 @@ private class Blocks(val lines: List<String>, val open: Boolean, val depth: Int)
             }
             // Blank lines that ended the list belong to nothing.
             out.add(MdBlock.Listing(first.ordered, first.number, items))
+            inside = MdPlace(above + start + 1, placed.last().to, items = placed)
             return j
         }
     }

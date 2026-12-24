@@ -37,11 +37,13 @@ import com.bgnresearch.moonship.shortWindow
 import com.bgnresearch.moonship.t
 import kotlinx.coroutines.launch
 
-/** A sheet as high as the window whatever it holds, for a list that is searched: nothing in it moves while it reads and while words are typed. [about] stands under its
- * [title]. What it holds can put it away as its ✕ does. */
+/** A sheet as high as the window whatever it holds, for a list that is searched or lines that are chosen from: nothing in it moves while it reads and while words
+ * are typed. [about] stands under its [title], and at the [end] of its head what else can be done with it. What it holds can put it away as its ✕ does; that does
+ * what [cross] says first, where putting it away otherwise is not the same. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun WholeSheet(title: String, leave: () -> Unit, tag: String, about: String? = null, content: @Composable ColumnScope.(go: () -> Unit) -> Unit) {
+internal fun WholeSheet(title: String, leave: () -> Unit, tag: String, about: String? = null, cross: () -> Unit = {}, end: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.(go: () -> Unit) -> Unit) {
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
     var going by remember { mutableStateOf(false) }
@@ -59,11 +61,12 @@ internal fun WholeSheet(title: String, leave: () -> Unit, tag: String, about: St
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
             Row(Modifier.yields().fillMaxWidth().heightIn(min = if (shortWindow()) Measure.target else Measure.head).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                HeadControl(G.X, t(R.string.close), tag = "$tag-close") { go() }
+                HeadControl(G.X, t(R.string.close), tag = "$tag-close") { cross(); go() }
                 Column(Modifier.weight(1f).padding(horizontal = 4.dp).semantics(mergeDescendants = true) { heading() }) {
                     NameText(title, style = Type.title, maxLines = 2)
                     if (about != null) NameText(about, color = ink.muted, style = Type.second, maxLines = 1)
                 }
+                end?.invoke()
             }
             content(::go)
         }
