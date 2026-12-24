@@ -49,9 +49,12 @@ struct ProjectRemoval: Equatable {
         } else if !tabs.isEmpty {
             lines.append(String(localized: "\(tabs.count) tabs close: \(names)."))
         }
+        let items = rows.compactMap { host.projects.row(of: $0)?.workspace }
         if rows.count > 1 {
-            let items = rows.compactMap { host.projects.row(of: $0)?.workspace }
-            let names = items.map { $0.isProject ? host.projects.projectName(for: $0) : $0.name }
+            // The first stands for the project: more work in its folder goes by its own name.
+            let names = items.map {
+                $0.isProject && $0.id.word == rows[0] ? host.projects.projectName(for: $0) : $0.name
+            }
             lines.append(
                 String(localized: "\(rows.count) rows leave the list: \(Self.listed(names, of: rows.count))."))
         } else {
@@ -64,7 +67,7 @@ struct ProjectRemoval: Equatable {
             lines.append(String(localized: "Its settings here go."))
         }
         lines.append(
-            rows.count > 1
+            Set(items.map(\.folder)).count > 1
                 ? String(localized: "Its folders and everything in them stay where they are.")
                 : String(localized: "The folder and everything in it stay where they are."))
         return lines

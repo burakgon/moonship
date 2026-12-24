@@ -8,10 +8,10 @@ import XCTest
 
 /// What the question names before a project is taken out of Moonship.
 @MainActor @Suite struct RemovalWords {
-    /// orbit, with a branch's workspace beside it, on a computer of three tabs and more.
-    private func computer() throws -> Computer {
+    /// orbit, with a branch's workspace beside it and what is `more`, on a computer of three tabs and more.
+    private func computer(_ more: (String, String, String, String)...) throws -> Computer {
         let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
-        let rows = [("o", "orbit", "/orbit", "1,2,3"), ("f", "Fix login", "/w/fix", "4,5,6,7")].map {
+        let rows = ([("o", "orbit", "/orbit", "1,2,3"), ("f", "Fix login", "/w/fix", "4,5,6,7")] + more).map {
             #"{"id":"\#($0.0)","root":"/orbit","project":"orbit","name":"\#($0.1)","folder":"\#($0.2)","branch":"main","terminals":[\#($0.3)],"git":true}"#
         }
         host.projects.take(
@@ -68,6 +68,19 @@ import XCTest
         // What only a newer computer knows is no word for a person.
         let newer = said(ProjectRemoval(root: "/orbit", key: "k", rows: ["o"], settings: ["fleet-rules"]), on: host)
         #expect(newer.contains(String(localized: "Its settings here go.")) && !newer.contains("fleet"))
+    }
+
+    /// More work in the project's own folder goes by the name it was given,
+    /// and its folder is the one that stays.
+    @Test func eachRowInTheProjectsFolderGoesByItsOwnName() throws {
+        let host = try computer(("r", "Read the log", "/orbit", ""))
+        let lines = ProjectRemoval(root: "/orbit", key: "k", rows: ["o", "r"]).lines(on: host, called: "studio")
+        let two = String(localized: "\("orbit") and \("Read the log")")
+        #expect(
+            lines == [
+                String(localized: "\(2) rows leave the list: \(two)."),
+                String(localized: "The folder and everything in it stay where they are."),
+            ])
     }
 
     @Test func whoStillWorksAndWhatWasNotSentStandFirst() throws {
