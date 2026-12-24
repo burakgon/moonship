@@ -99,6 +99,8 @@ mod readable;
 mod pull_page;
 #[path = "repositories.rs"]
 mod repositories;
+#[path = "repositories_pictures.rs"]
+mod repositories_pictures;
 #[path = "resuming.rs"]
 mod resuming;
 #[path = "return_to_work.rs"]

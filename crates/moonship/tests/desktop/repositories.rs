@@ -11,15 +11,15 @@ const RETURN: &str = "key down 24 100000 0d 0d 0d";
 
 /// `web`, with a shell in it, and `server` beside it in one project: each on
 /// a branch of its own, with a server in a folder.
-struct Both {
-    app: App,
+pub(super) struct Both {
+    pub(super) app: App,
     host: Client,
     web: PathBuf,
     server: PathBuf,
 }
 
 impl Both {
-    fn with(prepare: impl FnOnce(&Client, &Path, &Path)) -> Self {
+    pub(super) fn with(prepare: impl FnOnce(&Client, &Path, &Path)) -> Self {
         let host = Client::new();
         // Nothing looks at a pull request but what the test does.
         std::fs::create_dir_all(host.0.join("config")).unwrap();
@@ -97,7 +97,7 @@ esac
 
 /// A pull request for each from its branch `topic`, as they were last seen:
 /// web's checks passed, one of server's failed.
-fn at_github(host: &Client, web: &Path, server: &Path) {
+pub(super) fn at_github(host: &Client, web: &Path, server: &Path) {
     use std::os::unix::fs::PermissionsExt;
     install_in(host, "gh", GH);
     let list = host.ok(&["projects", "list"]);
@@ -693,7 +693,7 @@ fn a_tick_that_was_taken_off_stays_off_for_the_projects_next_work() {
 }
 
 /// Where the worktrees of a piece of work stand, by the name its branch has.
-fn work_of(host: &Client, label: &str) -> PathBuf {
+pub(super) fn work_of(host: &Client, label: &str) -> PathBuf {
     let place = host.0.join("Moonship Workspaces");
     let projects = std::fs::read_dir(&place).unwrap_or_else(|why| panic!("{}: {why}", place.display()));
     let mut works = projects.flatten().map(|project| project.path().join(label)).filter(|work| work.is_dir());
