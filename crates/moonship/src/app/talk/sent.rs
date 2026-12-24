@@ -334,6 +334,49 @@ mod tests {
             }
         }
 
+        /// Return comes before the field has heard back the words it told
+        /// others a moment ago: they are gone, and the program tells them
+        /// still.
+        #[test]
+        fn words_that_went_do_not_come_back_as_their_own_draft() {
+            let folder = Folder::new("echo");
+            let talk = &mut chat();
+            talk.composer = folder.composer();
+            hears(talk, &[r#"{"state":{"can":["draft"]}}"#.into()]);
+            let mut time = 0;
+            // What the program tells on of a draft, and then answers.
+            let mut told = |talk: &mut Talk, text: &str, key: &str| {
+                time += 1;
+                hears(talk, &[format!(r#"{{"draft":{{"text":"{text}","at":{time}}}}}"#)]);
+                talk.heard_draft();
+                if !key.is_empty() {
+                    hears(talk, &[format!(r#"{{"re":"{key}","ok":true}}"#)]);
+                    talk.heard_draft();
+                }
+            };
+            talk.composer.set("Use 2 threads");
+            talk.composer.keep();
+            talk.say_draft(true);
+            assert!(talk.send(false));
+            let keys: Vec<(String, String)> = talk.asked.iter().map(|(key, request)| (request.str("do").unwrap().to_owned(), key.clone())).collect();
+            let [(_, first), (_, message), (_, emptied)] = &keys[..] else { panic!("{keys:?}") };
+            assert_eq!(keys.iter().map(|(what, _)| what.as_str()).collect::<Vec<_>>(), ["draft", "send", "draft"]);
+            told(talk, "Use 2 threads", first);
+            assert_eq!(talk.composer.text(), "");
+            hears(talk, &[format!(r#"{{"re":"{message}","ok":true,"id":"i2"}}"#)]);
+            // What is typed on meanwhile stands alone.
+            talk.composer.set("2");
+            told(talk, "", emptied);
+            assert_eq!(talk.composer.text(), "2");
+            // Told and answered, it gives way to what another device writes.
+            talk.composer.keep();
+            talk.say_draft(true);
+            let key = asked(talk).0.to_owned();
+            told(talk, "2", &key);
+            told(talk, "From the phone", "");
+            assert_eq!((talk.composer.text(), talk.asked.len()), ("From the phone", 0));
+        }
+
         #[test]
         fn words_the_field_holds_by_then_do_not_stand_in_it_twice() {
             let folder = Folder::new("twice");

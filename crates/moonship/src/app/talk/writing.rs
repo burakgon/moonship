@@ -1449,6 +1449,13 @@ impl Talk {
         if !self.conv.drafts_new || !self.conv.ready {
             return;
         }
+        // One this field told is not answered yet: what is heard until then
+        // can be the one it told before, as words sent since, and is no news.
+        // The answer comes after the program told it on, and the last one it
+        // told by then counts.
+        if self.asked.iter().any(|(_, request)| request.str("do") == Some("draft")) {
+            return;
+        }
         self.conv.drafts_new = false;
         // What 0.28 left is weighed once no waiting message is being
         // changed: words of another device never stand in the field with
