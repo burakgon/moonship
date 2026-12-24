@@ -212,8 +212,8 @@ fn slept_words(name: &str, slept: usize, freed: u64, awake: usize) -> String {
 
 fn awake_words(awake: usize) -> String {
     match awake {
-        1 => "1 stays awake, or something would be lost.".into(),
-        many => format!("{many} stay awake, or something would be lost."),
+        1 => "1 stays awake, because something would be lost.".into(),
+        many => format!("{many} stay awake, because something would be lost."),
     }
 }
 
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn what_came_of_it_is_told_in_one_sentence_or_two() {
         assert_eq!(slept_words("Fix the login", 1, 640 << 20, 0), "“Fix the login” is asleep. About 640 MB is free again.");
-        assert_eq!(slept_words("", 9, (1 << 30) / 10 * 18, 3), "9 agents are asleep. About 1.8 GB is free again. 3 stay awake, or something would be lost.");
-        assert_eq!(slept_words("Fix the login", 1, 0, 1), "“Fix the login” is asleep. 1 stays awake, or something would be lost.");
+        assert_eq!(slept_words("", 9, (1 << 30) / 10 * 18, 3), "9 agents are asleep. About 1.8 GB is free again. 3 stay awake, because something would be lost.");
+        assert_eq!(slept_words("Fix the login", 1, 0, 1), "“Fix the login” is asleep. 1 stays awake, because something would be lost.");
     }
 }

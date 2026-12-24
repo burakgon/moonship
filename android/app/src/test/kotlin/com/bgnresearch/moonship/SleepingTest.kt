@@ -90,10 +90,10 @@ class SleepingTest {
         assertEquals(Triple("3 agents are asleep. About 1.8 GB is free again.", "3 ajan uykuda. Yaklaşık 1,8 GB boşaldı.", listOf(1, 2, 3)),
             came(SleepTold(mapOf(1 to 600 * mb, 2 to 640 * mb, 3 to 603 * mb), emptyMap(), emptyMap()), alone = false))
         // Of several one may be all that sleeps: it is told by its name.
-        assertEquals(Triple("“Fix the login” is asleep. 2 stay awake, or something would be lost.",
-            "“Fix the login” uykuda. 2 ajan uyanık kaldı: yoksa bir şey kaybolurdu.", listOf(1)),
+        assertEquals(Triple("“Fix the login” is asleep. 2 stay awake, because something would be lost.",
+            "“Fix the login” uykuda. 2 ajan uyanık kaldı: uyutulursa bir şey kaybolur.", listOf(1)),
             came(SleepTold(mapOf(1 to 0L), mapOf(2 to lost, 3 to lost), mapOf(4 to "Working")), alone = false))
-        assertEquals(Triple("1 stays awake, or something would be lost.", "1 ajan uyanık kaldı: yoksa bir şey kaybolurdu.", emptyList<Int>()),
+        assertEquals(Triple("1 stays awake, because something would be lost.", "1 ajan uyanık kaldı: uyutulursa bir şey kaybolur.", emptyList<Int>()),
             came(SleepTold(emptyMap(), mapOf(2 to lost), emptyMap()), alone = false))
         assertEquals("No quiet agent here can be put to sleep." to "Burada uykuya alınabilecek boşta bir ajan yok.",
             came(SleepTold(emptyMap(), emptyMap(), mapOf(4 to "Working")), alone = false).let { it.first to it.second })

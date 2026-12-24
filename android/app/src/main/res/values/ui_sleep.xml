@@ -31,8 +31,8 @@
     </plurals>
     <string name="sleep_freed">About %1$s is free again.</string>
     <plurals name="sleep_stay">
-        <item quantity="one">%1$d stays awake, or something would be lost.</item>
-        <item quantity="other">%1$d stay awake, or something would be lost.</item>
+        <item quantity="one">%1$d stays awake, because something would be lost.</item>
+        <item quantity="other">%1$d stay awake, because something would be lost.</item>
     </plurals>
     <string name="sleep_nobody">No quiet agent here can be put to sleep.</string>
     <string name="sleep_putting">Putting “%1$s” to sleep…</string>

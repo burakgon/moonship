@@ -150,8 +150,8 @@ struct SleepNews: Equatable {
         let stay: String? =
             switch count {
             case 0: nil
-            case 1: String(localized: "1 stays awake, or something would be lost.")
-            default: String(localized: "\(count) stay awake, or something would be lost.")
+            case 1: String(localized: "1 stays awake, because something would be lost.")
+            default: String(localized: "\(count) stay awake, because something would be lost.")
             }
         guard let first = slept.first else {
             if alone, let why = told.stays.values.first {

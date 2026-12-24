@@ -2157,8 +2157,8 @@
 "“%@” is asleep." = "“%@” uykuda.";
 "%lld agents are asleep." = "%lld ajan uykuda.";
 "About %@ is free again." = "Yaklaşık %@ boşaldı.";
-"1 stays awake, or something would be lost." = "1 ajan uyanık kaldı: yoksa bir şey kaybolurdu.";
-"%lld stay awake, or something would be lost." = "%lld ajan uyanık kaldı: yoksa bir şey kaybolurdu.";
+"1 stays awake, because something would be lost." = "1 ajan uyanık kaldı: uyutulursa bir şey kaybolur.";
+"%lld stay awake, because something would be lost." = "%lld ajan uyanık kaldı: uyutulursa bir şey kaybolur.";
 "No quiet agent here can be put to sleep." = "Burada uykuya alınabilecek boşta bir ajan yok.";
 "Putting “%@” to sleep…" = "“%@” uykuya alınıyor…";
 "Putting %lld agents to sleep…" = "%lld ajan uykuya alınıyor…";

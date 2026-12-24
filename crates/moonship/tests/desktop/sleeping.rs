@@ -485,7 +485,7 @@ fn a_workspace_and_chosen_rows_sleep_at_one_press_and_undo_wakes_them() {
     until(|| [&login, &guide, &server].iter().all(|id| agent_row(&mut app, &format!("local.{id}")).is_some()));
     app.menu_of("workspace local.Orbit");
     app.choose("Put to Sleep");
-    until(|| toasts(&mut app) == ["2 agents are asleep. 1 stays awake, or something would be lost. | Undo"]);
+    until(|| toasts(&mut app) == ["2 agents are asleep. 1 stays awake, because something would be lost. | Undo"]);
     assert!(!app.scene().contains("\nsleep card "), "{}", app.scene());
     until(|| sleeping(&mut app) == [true, true, false, false]);
     press_offer(&mut app);

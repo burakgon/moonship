@@ -617,7 +617,7 @@ fn one_that_tells_no_status_is_not_ended_while_it_works() {
     let before = log(&ms).len();
     let plain = Claude::found(&ms, ms.open(&["claude"]), before);
     plain.says("the first words");
-    let asks = format!("Terminal {} stays awake, or something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n", plain.id);
+    let asks = format!("Terminal {} stays awake, because something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n", plain.id);
     assert_eq!(ms.ok(&["sleep", "--quiet"]), asks);
     assert_eq!(plain.sleep(&[]), (false, format!("{asks}With --anyway it is put to sleep all the same.\n")));
     // Nor is one whose screen moves, whatever stands there.
@@ -759,7 +759,7 @@ fn several_at_once_lose_nothing_and_say_who_stays() {
     until("the words", || wanted(typed.screen().contains("❯ half a thought"), || typed.screen()));
     works.does("status working", "told");
     ms.ok(&["focus", &front.id]);
-    let lost = format!("Terminal {} stays awake, or something would be lost:\n  What you typed in “Terminal {}” and did not send is lost.\n", typed.id, typed.id);
+    let lost = format!("Terminal {} stays awake, because something would be lost:\n  What you typed in “Terminal {}” and did not send is lost.\n", typed.id, typed.id);
     let said = ms.ok(&["sleep", "--quiet"]);
     let asleep: String = [quiet, last].iter().map(|agent| format!("Terminal {} is asleep.\n", agent.id)).collect();
     assert!(said.starts_with(&asleep) && said.ends_with(&lost) && !said.contains("cannot sleep"), "{said}");
@@ -1334,7 +1334,7 @@ fn a_command_a_codex_left_at_its_shared_server_is_named_and_ends_with_it() {
     let ms = shared_codex();
     let (id, session) = codex_begins(&ms, &[], "behind pnpm dev", "");
     // It draws no field as it shares that server.
-    let asked = format!("Terminal {id} stays awake, or something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n  pnpm is still running, and ends.\nWith --anyway it is put to sleep all the same.\n");
+    let asked = format!("Terminal {id} stays awake, because something would be lost:\n  Moonship cannot see whether something is typed there and not sent.\n  pnpm is still running, and ends.\nWith --anyway it is put to sleep all the same.\n");
     until("its command named", || { let said = ms.run(&["sleep", &id]).stdout; let said = String::from_utf8_lossy(&said).into_owned(); wanted(said == asked, || format!("{said}\n{}\n{}", ms.ok(&["read", &id]), codex_log(&ms))) });
     assert!(!codex_log(&ms).contains("thread/backgroundTerminals/clean"));
     ms.ok(&["sleep", &id, "--anyway"]);

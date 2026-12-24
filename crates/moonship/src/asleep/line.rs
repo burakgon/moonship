@@ -47,7 +47,7 @@ fn words(told: &Told, quiet: bool) -> String {
     let mut lines: Vec<String> = told.slept.iter().map(|(id, _)| format!("Terminal {id} is asleep.")).collect();
     lines.extend(memory(told.slept.iter().map(|(_, freed)| freed).sum()).map(|memory| format!("About {memory} is free again.")));
     for (id, lost) in &told.asks {
-        lines.push(format!("Terminal {id} stays awake, or something would be lost:"));
+        lines.push(format!("Terminal {id} stays awake, because something would be lost:"));
         lines.extend(lost.iter().map(|lost| format!("  {}", lost.line(&format!("Terminal {id}")))));
     }
     if !told.asks.is_empty() && !quiet {
@@ -117,7 +117,7 @@ mod tests {
     fn what_came_of_it_is_said_of_each_terminal_and_of_all_at_once_only_what_matters() {
         let told = Told { slept: vec![(7, 640 << 20), (9, 0)], asks: vec![(11, vec![Lost::Typed, Lost::Loop])], stays: vec![(12, WORKING.into()), (13, NO_ROOM.into())] };
         let slept = "Terminal 7 is asleep.\nTerminal 9 is asleep.\nAbout 640 MB is free again.\n";
-        let asks = "Terminal 11 stays awake, or something would be lost:\n  What you typed in “Terminal 11” and did not send is lost.\n  Its loop ends. Type /loop again once it is awake.\n";
+        let asks = "Terminal 11 stays awake, because something would be lost:\n  What you typed in “Terminal 11” and did not send is lost.\n  Its loop ends. Type /loop again once it is awake.\n";
         let full = "Terminal 13 stays awake. There is no room to keep its screen.";
         assert_eq!(words(&told, false), format!("{slept}{asks}With --anyway it is put to sleep all the same.\nTerminal 12 stays awake. It is working.\n{full}"));
         assert_eq!(words(&told, true), format!("{slept}{asks}{full}"));

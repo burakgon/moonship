@@ -31,8 +31,8 @@
     </plurals>
     <string name="sleep_freed">Yaklaşık %1$s boşaldı.</string>
     <plurals name="sleep_stay">
-        <item quantity="one">%1$d ajan uyanık kaldı: yoksa bir şey kaybolurdu.</item>
-        <item quantity="other">%1$d ajan uyanık kaldı: yoksa bir şey kaybolurdu.</item>
+        <item quantity="one">%1$d ajan uyanık kaldı: uyutulursa bir şey kaybolur.</item>
+        <item quantity="other">%1$d ajan uyanık kaldı: uyutulursa bir şey kaybolur.</item>
     </plurals>
     <string name="sleep_nobody">Burada uykuya alınabilecek boşta bir ajan yok.</string>
     <string name="sleep_putting">“%1$s” uykuya alınıyor…</string>

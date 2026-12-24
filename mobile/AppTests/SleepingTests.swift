@@ -138,7 +138,7 @@ import Testing
         let asks = { (id: Int) in #"{"id":\#(id),"lost":[{"kind":"typed"}]}"# }
         let name = String(localized: "“\("Fix the login")” is asleep.")
         let free = { (memory: String) in String(localized: "About \(memory) is free again.") }
-        let stay = String(localized: "1 stays awake, or something would be lost.")
+        let stay = String(localized: "1 stays awake, because something would be lost.")
         let one = try news(told(slept), true)
         #expect(one.said == name + " " + free("640 MB") && one.undo == [1])
         let memory = try #require(SleepNews.memory(671_088_640 + 1_258_291_200))
@@ -151,7 +151,7 @@ import Testing
         #expect(try news(told("", asks(2)), false).said == stay)
         #expect(
             try news(told("", [asks(2), asks(3)].joined(separator: ",")), false).said
-                == String(localized: "\(2) stay awake, or something would be lost."))
+                == String(localized: "\(2) stay awake, because something would be lost."))
         #expect(try news(told(), false).said == String(localized: "No quiet agent here can be put to sleep."))
         // One alone says why, as a sentence.
         let why = { (words: String) in try news(told("", "", #"{"id":1,"why":"\#(words)"}"#), true).said }
@@ -227,7 +227,7 @@ import Testing
         computer.release()
         try await computer.until { !told.said.isEmpty }
         #expect(fleet.losing == nil)
-        #expect(told.said == [String(localized: "1 stays awake, or something would be lost.")] && told.undo == nil)
+        #expect(told.said == [String(localized: "1 stays awake, because something would be lost.")] && told.undo == nil)
     }
 
     @Test func thatTheyArePutToSleepIsSaidOnlyWhereItTakesAMomentAndGoesWithTheAnswer() async throws {
