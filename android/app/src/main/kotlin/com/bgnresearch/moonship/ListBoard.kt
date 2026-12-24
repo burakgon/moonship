@@ -55,6 +55,19 @@ internal class ListBoard(private val host: Computer) {
     fun wake(row: ListRow) = act(host.app.getString(R.string.list_not_done), null) { restore(row) }
     fun archive(workspace: String) = act(host.app.getString(R.string.home_said_archived), { restore(ListRow(workspace = workspace)) }) { archive(workspace) }
     fun restore(row: ListRow) = act(host.app.getString(R.string.home_said_restored), null) { restore(row) }
+    /** Puts the project in the folder [root] before the others for every device of its computer, or takes that back. The list shows where it went. */
+    fun pinProject(root: String, on: Boolean) = act("", null) { arranges { pin(root, on) } }
+    /** Takes a project out of the lists of every device with all that is in it, or brings it back. */
+    fun archiveProject(root: String) = act(host.app.getString(R.string.home_said_archived), { arranges { archive(root, false) } }) { arranges { archive(root, true) } }
+    fun restoreProject(root: String) = act(host.app.getString(R.string.home_said_restored), null) { arranges { archive(root, false) } }
+
+    /** The list is read anew, whether that was done or not. */
+    private suspend fun arranges(change: suspend ProjectDirectory.() -> Unit) = try {
+        ProjectDirectory(host::request).change()
+    } finally {
+        host.scope.launch { host.projects.refresh(explicit = true) }
+    }
+
     fun mute(row: ListRow, on: Boolean) = act(host.app.getString(if (on) R.string.list_muted else R.string.list_unmuted), { mute(row, !on) }) { mute(row, on) }
 
     /** What the watcher last saw of each workspace's pull request (`projects pulls`); asked with the list's revision. */
@@ -160,14 +173,22 @@ private val Row.signal: Signal?
 
 private val Row.entry: Entry?
     get() = when (this) {
+        is ProjectRow -> entry
         is TaskRow -> entry
         is AgentRow -> entry
         is HelperRow -> entry
         else -> null
     }
 
-/** A folded line at a project's foot: its rows marked Done, or snoozed, with how many; a press opens it. */
-internal class AwayRow(key: String, val root: String, val kind: String, val count: Int, val open: Boolean) : Row(key, 0)
+/** A folded line at a project's foot: its rows marked Done, or snoozed, with how many; a press opens it. At the end of the list it is that of the computer's
+ * archived projects. */
+internal class AwayRow(key: String, val kind: String, val count: Int, val open: Boolean) : Row(key, 0)
+
+/** By what the line of the archived projects is opened. */
+internal const val ARCHIVED = "archived"
+
+/** Its project was taken out of the list with all that is in it. */
+internal val Row.archived get() = entry?.stand?.archived == true
 
 /** Where [row] is put away at [now]; a sleep whose time is over holds no more. */
 internal fun ListMarks.put(row: ListRow, now: Long): ListMark.Put? = marks[row]?.takeIf { it.put != ListMark.Put.Snoozed || it.until > now }?.put
@@ -182,12 +203,12 @@ internal fun List<Row>.marked(marks: ListMarks?, now: Long): List<Row> = onEach 
  * What is archived is out; what is snoozed or Done waits folded at its project's foot, where [open] opens it. A filter shows what it
  * names and nothing that was put away: what needs the person (it asks, it failed; a question that sleeps too), what works, what was
  * looked at since [startOfDay], or the archived ones. A project has no heading then without a row that is shown. [hideDone] leaves the
- * Done line out, [hideEmpty] workspaces without agents. Nothing changes where there are no marks and all is shown. */
+ * Done line out, [hideEmpty] workspaces without agents. A project that was archived itself is one of those that wait under one line at the
+ * end of the list. */
 internal fun putAway(
     rows: List<Row>, marks: ListMarks?, now: Long, filter: String = "all", hideDone: Boolean = false, hideEmpty: Boolean = false,
     open: (String) -> Boolean = { false }, startOfDay: Long = 0,
 ): List<Row> {
-    if (marks == null && filter == "all" && !hideEmpty) return rows
     fun shows(row: Row): Boolean = when {
         hideEmpty && row.entry?.let { !it.own && it.agents.isEmpty() } == true -> false
         filter == "archived" -> row.put == ListMark.Put.Archived
@@ -202,6 +223,7 @@ internal fun putAway(
         else -> true
     }
     val out = ArrayList<Row>(rows.size)
+    val gone = ArrayList<Row>()
     var at = 0
     while (at < rows.size) {
         val heading = rows[at] as? ProjectRow
@@ -210,14 +232,20 @@ internal fun putAway(
         while (end < rows.size && rows[end] !is ProjectRow) end++
         val under = (if (heading.sum != null) heading.under else rows.subList(at + 1, end)).marked(marks, now)
         at = end
-        val shown = under.filterTo(HashSet(), ::shows)
+        if (heading.archived && filter != "archived") {
+            if (filter != "all") continue
+            gone += heading
+            if (heading.sum == null) gone += under
+            continue
+        }
+        val shown = if (heading.archived) under.toHashSet() else under.filterTo(HashSet(), ::shows)
         if (filter != "all") {
             // What a row stands under comes with it: the agent a Helper hangs from, the name of a task. That name alone says nothing.
             for (row in under) if (row is HelperRow && row in shown) under.firstOrNull { it is AgentRow && it.agent.terminal == row.helper.under }?.let(shown::add)
             for (row in under) if (row is TaskRow) {
                 if (under.any { it !== row && it.entry === row.entry && it in shown }) shown += row else if (row.entry.spreads) shown -= row
             }
-            if (shown.isEmpty()) continue
+            if (shown.isEmpty() && !heading.archived) continue
         }
         out += heading
         if (heading.sum != null) continue
@@ -229,9 +257,11 @@ internal fun putAway(
             if (away.isEmpty() || put == ListMark.Put.Done && hideDone) continue
             val opened = open("$kind/$root")
             // As many as were put away: a task once, however many agents it has.
-            out += AwayRow("$kind/$root", root, kind, away.mapNotNull { it.listRow() }.distinct().size, opened)
+            out += AwayRow("$kind/$root", kind, away.mapNotNull { it.listRow() }.distinct().size, opened)
             if (opened) out += away
         }
     }
-    return out
+    if (gone.isEmpty()) return out
+    out += AwayRow(ARCHIVED, ARCHIVED, gone.count { it is ProjectRow }, open(ARCHIVED))
+    return if (open(ARCHIVED)) out + gone else out
 }

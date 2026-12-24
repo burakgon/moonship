@@ -206,6 +206,15 @@ class HomeListTest {
         assertNull(ListFoot.note)
     }
 
+    @Test fun whatTheListShowsByItselfIsNotSaid() {
+        acts(Reply.Text("{\"done\":true}")).act("", null) { archive("w2") }
+        assertEquals(1, sent.size)
+        assertNull(ListFoot.note)
+        // Why it was not done is said all the same.
+        acts(Reply.Failed("That workspace is gone.")).act("", null) { archive("w2") }
+        assertEquals("That workspace is gone.", ListFoot.note?.words)
+    }
+
     @Test fun whatWasRefusedIsSaidInTheComputersWords() {
         var ended: Boolean? = null
         acts(Reply.Failed("It asks you. Answer it, or snooze it.")).act("Marked as done.", { restore(ListRow(terminal = 3)) }, { ended = it }) { done(ListRow(terminal = 3)) }

@@ -89,6 +89,33 @@ class ProjectDirectoryTest {
         assertEquals(listOf("one", "two", "three"), rows.map { it.id })
     }
 
+    /** How a person arranged the list stands on its rows, for every device alike: a computer of before tells none of it, and what is no yes, no or whole
+     * number is none, and never the end of the list. */
+    @Test fun whatIsPinnedOrArchivedAndWhenItWasAddedIsReadWhereItReads() = runBlocking {
+        val plain = ProjectDirectory { Reply.Text(listing) }.list()!!
+        assertTrue(!plain.arranges && plain.workspaces.none { it.pinned || it.archived || it.added != null })
+        val arranged = listing.replace("\"bots\":[]", "\"projectOrder\":true")
+            .replace("\"stage\":\"doing\"", "\"pinned\":true,\"added\":3")
+            .replace("\"stage\":\"review\"", "\"archived\":true,\"pinned\":0,\"added\":-1")
+            .replace("\"stage\":\"todo\"", "\"archived\":\"yes\",\"added\":\"soon\"")
+        val list = ProjectDirectory { Reply.Text(arranged) }.list()!!
+        assertTrue(list.arranges && list.with(emptyList()).arranges)
+        assertEquals(listOf(true, false, false), list.workspaces.map { it.pinned })
+        assertEquals(listOf(false, true, false), list.workspaces.map { it.archived })
+        assertEquals(listOf(3, -1, null), list.workspaces.map { it.added })
+        assertFalse(ProjectDirectory { Reply.Text(arranged.replace("\"projectOrder\":true", "\"projectOrder\":1")) }.list()!!.arranges)
+    }
+
+    @Test fun aProjectIsPinnedAndArchivedAmongItsSettings() = runBlocking {
+        val asked = mutableListOf<Request>()
+        val client = ProjectDirectory { asked += it; Reply.Text("""{"version":1}""") }
+        client.pin("/work/Işık", true)
+        client.archive("/work/Işık", true)
+        client.archive("/work/Işık", false)
+        val words = listOf(listOf("pinned", "on"), listOf("archived", "on"), listOf("archived", "off"))
+        assertEquals(words.map { Request.projects(arrayOf("settings", "/work/Işık", *it.toTypedArray())).frame.toList() }, asked.map { it.frame.toList() })
+    }
+
     @Test fun anOldComputerCanSendRetiredValuesWithoutHidingAnyWorkspace() = runBlocking {
         val client = ProjectDirectory { Reply.Text(listing.replace("review", "archived").replace("team/isik#42", "old")) }
         assertEquals(listOf("one", "two", "three"), client.list()!!.workspaces.map { it.id })

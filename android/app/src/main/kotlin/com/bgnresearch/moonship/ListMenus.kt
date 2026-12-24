@@ -52,15 +52,43 @@ private fun Computer.changes(ws: WorkspaceInfo) = interactive && projects.availa
 
 /** A workspace as a thing of its own: whether it stands first, its name, whether it may ring. */
 private fun MenuRows.keepRows(page: ListPage, host: Computer, ws: WorkspaceInfo, muting: ListRow?) = group {
-    val pinned = ws.terminals.filter { it in host.sidebar.pins }
-    val pins = pinned.ifEmpty { listOfNotNull(host.projects.destination(ws)?.id) }
-    if (pins.isNotEmpty()) item(t(if (pinned.isNotEmpty()) R.string.home_unpin else R.string.pin), if (pinned.isNotEmpty()) G.PinOff else G.Pin, "row-pin") {
-        for (id in pins) if (id in host.sessions) host.perform(Request.pin(id, pinned.isEmpty()))
+    pinRow(this, host, ws, project = null)
+    renameRow(this, page, host, ws)
+    if (muting != null) muteRow(this, host, muting)
+}
+
+/** A project in the lists of all devices of its computer: whether it stands first, whether it was taken out with all that is in it, and the name of its own
+ * folder, where that is there. A computer that keeps no more than its pinned Terminals has none of the second. */
+private fun MenuRows.projectRows(page: ListPage, host: Computer, row: ProjectRow) = group {
+    val ws = row.entry.workspace
+    val stand = row.entry.stand
+    val keeps = host.projects.listing.arranges && ws.id.isNotEmpty()
+    if (row.entry.own || keeps) pinRow(this, host, ws.takeIf { row.entry.own }, project = if (keeps) ws.root else null, stand.pinned)
+    if (stand.archived) item(t(R.string.list_restore), G.RotateCcw, "project-restore") { host.board.restoreProject(ws.root) }
+    else if (keeps) item(t(R.string.home_archive), G.Archive, "project-archive") { host.board.archiveProject(ws.root) }
+    if (row.entry.own) renameRow(this, page, host, ws)
+}
+
+/** What puts a row before the others: the [project] itself, where its computer keeps that, else a Terminal that is open in [ws]. All that puts it there goes at
+ * once. */
+private fun MenuRows.pinRow(group: MenuGroup, host: Computer, ws: WorkspaceInfo?, project: String?, lifted: Boolean = false) {
+    val pinned = ws?.terminals.orEmpty().filter { it in host.sidebar.pins }
+    fun pin(ids: List<Int>, on: Boolean) { for (id in ids) if (id in host.sessions) host.perform(Request.pin(id, on)) }
+    if (lifted || pinned.isNotEmpty()) return group.item(t(R.string.home_unpin), G.PinOff, "row-pin") {
+        if (lifted && project != null) host.board.pinProject(project, false)
+        pin(pinned, false)
     }
-    if (host.changes(ws) && host.projects.listing.workspaceTasks) item(t(R.string.home_rename), G.Pencil, "row-rename") {
+    val open = if (project == null) listOfNotNull(ws?.let(host.projects::destination)?.id) else emptyList()
+    if (project != null || open.isNotEmpty()) group.item(t(R.string.pin), G.Pin, "row-pin") {
+        if (project != null) host.board.pinProject(project, true)
+        pin(open, true)
+    }
+}
+
+private fun MenuRows.renameRow(group: MenuGroup, page: ListPage, host: Computer, ws: WorkspaceInfo) {
+    if (host.changes(ws) && host.projects.listing.workspaceTasks) group.item(t(R.string.home_rename), G.Pencil, "row-rename") {
         ListFoot.renaming = Renaming(page.fleet.spot, host, workspace = ws)
     }
-    if (muting != null) muteRow(this, host, muting)
 }
 
 /** Whether a row may ring, last in its [group] of the menu. */
@@ -105,7 +133,7 @@ internal fun headingRows(page: ListPage, host: Computer, row: ProjectRow, fold: 
     if (!host.interactive) return null
     val ws = row.entry.workspace
     return {
-        if (row.entry.own) keepRows(page, host, ws, null)
+        projectRows(page, host, row)
         if (row.entry.own) startRows(page, host, ws)
         else group {
             if (host.changes(ws)) item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { page.fleet.newBranch(host, ws) }

@@ -20,11 +20,12 @@ import androidx.compose.ui.unit.sp
 import com.bgnresearch.moonship.bridge.AgentProgram
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 
-/** A colour for each project that stays with its name, the next free one where two would look the same. */
+/** A colour for each project that stays with its name, the next free one where two would look the same. They are given in the order in which the projects were
+ * added: one that is moved in the list keeps its own. */
 internal fun hues(all: List<WorkspaceInfo>): Map<String, Int> {
     val taken = mutableListOf<Int>()
     val roots = linkedMapOf<String, String>()
-    for (row in all) roots.getOrPut(row.root) { row.project }
+    for ((_, row) in all.withIndex().sortedBy { (at, row) -> row.added ?: at }) roots.getOrPut(row.root) { row.project }
     val chosen = all.mapNotNull { row -> row.color?.let { row.root to it } }.toMap()
     // As the window: each project's own by its name, the next free where two would look the same; the colour a project chose
     // (0.29) in its place.

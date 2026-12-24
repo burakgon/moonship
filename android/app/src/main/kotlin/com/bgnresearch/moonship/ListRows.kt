@@ -148,6 +148,18 @@ internal class Agent(
 internal class Helper(val terminal: Int, val maker: AgentProgram?, val under: Int?, val name: String, val line: Said, val signal: Signal,
     val made: String? = maker?.label)
 
+/** Where a project stands in its computer's list, as a person put it there from any device. */
+internal class Stand(
+    /** It is pinned itself, or a Terminal in it is: it stands before the others, by the order of those Terminals where it has any. */
+    val top: Top? = null,
+    /** It is pinned itself, also where a Terminal is what puts it in its place. */
+    val pinned: Boolean = false,
+    /** It was taken out of the list with all that is in it. */
+    val archived: Boolean = false,
+) {
+    enum class Top { Pinned, Terminal }
+}
+
 /** A workspace as the list shows it. */
 internal class Entry(
     val workspace: WorkspaceInfo,
@@ -162,6 +174,8 @@ internal class Entry(
     val signal: Signal = Signal.None,
     val line: Said = Said(),
     val since: Long? = null,
+    /** Where its project stands. */
+    val stand: Stand = Stand(),
 ) {
     val name get() = if (own) workspace.project else workspace.name
     /** Nothing is open in the project's own folder: its heading steps back. */
@@ -274,17 +288,20 @@ internal fun listRows(
 ): List<Row> {
     val order = sidebar.ordered.withIndex().associate { (at, id) -> id to at }
     val open = workspaces.associateWith { ws -> ws.terminals.filter { it in order && it in tabs }.sortedBy { order[it] } }
+    /** The first of a workspace's pinned Terminals, by its place in the Sidebar. */
+    fun pin(ws: WorkspaceInfo) = ws.terminals.filter { it in sidebar.pins }.minOfOrNull { order[it] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+    val stands = stands(workspaces, ::pin)
     // A Helper stands under its opener, wherever the computer counts it.
     val inTabs = open.values.flatten().toSet()
     fun opened(id: Int) = generateSequence(sidebar.parents[id]) { sidebar.parents[it] }.any { it in inTabs }
     val entries = mutableListOf<Entry>()
-    for (ws in groups(workspaces, sidebar, order)) {
+    for (ws in inOrder(workspaces, stands, ::pin)) {
         val mine = open.getValue(ws).filterNot(::opened)
         // What the computer did not place in a workspace is there only for its Terminals.
         if (ws.id.isEmpty() && mine.isEmpty()) continue
         // One folder stands for its project: any other is a row under it.
         val own = own(ws) && entries.lastOrNull()?.workspace?.root != ws.root
-        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id], titles)
+        entries += entry(ws, hues[ws.root] ?: 0, own, mine, tabs, sidebar, front, last[ws.id], titles, stands.getValue(ws.root))
     }
     val rows = mutableListOf<Row>()
     var at = 0
@@ -310,21 +327,23 @@ internal fun listRows(
     return rows
 }
 
-/** The workspaces of each project together, in the computer's order, its own folder first, what holds a pinned Terminal
- * before the rest; projects with a pinned Terminal first. */
-private fun groups(workspaces: List<WorkspaceInfo>, sidebar: Sidebar, order: Map<Int, Int>): List<WorkspaceInfo> {
-    val roots = linkedMapOf<String, MutableList<WorkspaceInfo>>()
-    for (ws in workspaces) roots.getOrPut(ws.root) { mutableListOf() }.add(ws)
-    fun pinned(ws: WorkspaceInfo) = ws.terminals.filter { it in sidebar.pins }.minOfOrNull { order[it] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
-    val sorted = roots.values.map { all -> all.sortedWith(compareBy({ !own(it) }, ::pinned)) }
-    return (if (sidebar.pins.isEmpty()) sorted else sorted.sortedBy { all -> all.minOf(::pinned) }).flatten()
+/** The workspaces of each project together, in the computer's order, its own folder first, what holds a pinned Terminal before the rest. Pinned projects come
+ * first, then those with a pinned Terminal, then the rest as the computer gave them. */
+private fun inOrder(workspaces: List<WorkspaceInfo>, stands: Map<String, Stand>, pin: (WorkspaceInfo) -> Int): List<WorkspaceInfo> =
+    workspaces.groupBy { it.root }.entries.sortedWith(compareBy({ (root, _) -> !stands.getValue(root).pinned }, { (_, all) -> all.minOf(pin) }))
+        .flatMap { (_, all) -> all.sortedWith(compareBy({ !own(it) }, pin)) }
+
+/** Where each project stands, by its folder. */
+private fun stands(workspaces: List<WorkspaceInfo>, pin: (WorkspaceInfo) -> Int): Map<String, Stand> = workspaces.groupBy { it.root }.mapValues { (_, all) ->
+    val pinned = all.any { it.pinned }
+    Stand(if (all.any { pin(it) != Int.MAX_VALUE }) Stand.Top.Terminal else if (pinned) Stand.Top.Pinned else null, pinned, all.any { it.archived })
 }
 
 /** Whether a workspace is its project's own folder. */
 private fun own(ws: WorkspaceInfo) = ws.folder == ws.root || ws.name == ws.project
 
 private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, tabs: Map<Int, Tab>, sidebar: Sidebar, front: Int?, used: Int?,
-    titles: Map<Int, String>): Entry {
+    titles: Map<Int, String>, stand: Stand): Entry {
     // Where its maker's name would be, a Terminal started through another profile says that profile's title.
     fun made(tab: Tab) = tab.maker?.let { titles[tab.id] ?: it.label }
     fun name(tab: Tab) = if (tab.name == tab.maker?.label) made(tab) ?: tab.name else tab.name
@@ -354,7 +373,7 @@ private fun entry(ws: WorkspaceInfo, hue: Int, own: Boolean, open: List<Int>, ta
     }
     return Entry(ws, hue, own, agents, helpers, speaker?.id, speaker?.signal ?: Signal.None,
         speaker?.says?.takeUnless { it.isEmpty } ?: Said(abbreviate(ws.folder)),
-        speaker?.takeIf { it.followed }?.let { sidebar.since[it.id] })
+        speaker?.takeIf { it.followed }?.let { sidebar.since[it.id] }, stand)
 }
 
 /** A project's heading and what stands under it. */
@@ -367,7 +386,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
             val shared = all.filter { it !== agent }.maxOfOrNull { alike(agent.name, it.name) } ?: 0
             Agent(agent.terminal, agent.maker, agent.name, shared, agent.line, agent.since, agent.signal, agent.made)
         }
-        Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since)
+        Entry(entry.workspace, entry.hue, entry.own, agents, entry.helpers, entry.speaker, entry.signal, entry.line, entry.since, entry.stand)
     }
     val first = block.first()
     val folds = block.size > 1 || starts.isNotEmpty() || block.any { !it.own || it.spreads || it.helpers.isNotEmpty() }

@@ -21,6 +21,13 @@ data class WorkspaceInfo(
     val color: Int? = null,
     /** The letters or the emoji its project chose for its tile (0.29), up to two; "" for its name's letters. */
     val mark: String = "",
+    /** Its project stands before the others in every list of its computer. */
+    val pinned: Boolean = false,
+    /** Its project was taken out of the lists, with all that is in it. */
+    val archived: Boolean = false,
+    /** Its place in the order in which the computer's workspaces were added, which it keeps wherever the list has it; none until something there was moved: they
+     * are listed in that order then. */
+    val added: Int? = null,
 ) {
     companion object {
         /** The project settings' colours, in the window's order (`projects::settings::COLORS`). */
@@ -91,10 +98,12 @@ class ProjectListing(
     val lastStart: LastStart? = null,
     /** It keeps what is said of a project as a whole, its actions and settings, and takes one out of its list as a whole too. */
     val actions: Boolean = false,
+    /** It keeps the order a person gives its list, and tells every device of it at once, as of a project that is pinned or archived. */
+    val arranges: Boolean = false,
 ) {
     /** The same list with other rows or profiles: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
-        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions)
+        workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -215,6 +224,15 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
         call(*listOfNotNull("remove", removal.root, removal.key).toTypedArray()) { count("removed") }
     }
 
+    /** Puts the project in the folder [root] before the others in every list of the computer, or takes that back. */
+    suspend fun pin(root: String, on: Boolean) = holds(root, "pinned", on)
+
+    /** Takes a project out of those lists with all that is in it, or brings it back. Nothing of it closes. */
+    suspend fun archive(root: String, on: Boolean) = holds(root, "archived", on)
+
+    /** Both are settings of the project. */
+    private suspend fun holds(root: String, what: String, on: Boolean) { answer("settings", root, what, if (on) "on" else "off") }
+
     /** The conversations the computer's agents keep, newest first. Only read. */
     suspend fun conversations(): List<Conversation> = call("conversations") { conversations() }
 
@@ -283,6 +301,7 @@ private fun JSONObject.rows(): ProjectListing {
                 enabled("shared"), enabled("deletable"), LastStart.of(opt("lastStart")),
                 (opt("color") as? String)?.let { WorkspaceInfo.COLORS.indexOf(it) }?.takeIf { it >= 0 },
                 WorkspaceInfo.markOf(opt("mark") as? String ?: ""),
+                opt("pinned") == true, opt("archived") == true, opt("added") as? Int,
             )
         }
     }
@@ -290,7 +309,7 @@ private fun JSONObject.rows(): ProjectListing {
     return ProjectListing(workspaces, programs("agents"), enabled("sharedWorkspaces"), tasks,
         if (tasks) programs("taskAgents") else emptyList(), if (has("chatAgents")) programs("chatAgents") else emptyList(),
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
-        LastStart.of(opt("lastStart")), enabled("actions"))
+        LastStart.of(opt("lastStart")), enabled("actions"), opt("projectOrder") == true)
 }
 
 private fun JSONObject.programs(field: String): List<String> {

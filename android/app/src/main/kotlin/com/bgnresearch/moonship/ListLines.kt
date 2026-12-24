@@ -320,7 +320,7 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
     val wants = sign?.wants?.takeIf { host.interactive }
     Box(Modifier.padding(top = if (first) 0.dp else ListSize.between)) {
         RowFrame(page, host.id + "/" + row.key, if (entry.own) "workspace-" + ws.id.ifBlank { ws.folder } else "project-" + ws.project, told,
-            lit = lit(page, host, row), faded = if (gone) AWAY else 1f, title = true,
+            lit = lit(page, host, row), faded = faded(row, gone), title = true,
             state = if (folds) t(if (sum != null) R.string.home_folded else R.string.home_unfolded) else null,
             press = press, menu = headingRows(page, host, row, if (folds) fold else null),
             end = if (!folds) null else ({
@@ -475,17 +475,25 @@ private fun ShellLine(page: ListPage, host: Computer, row: ShellRow, gone: Boole
         RowWords(ListType.name, { laid -> RowName(row.name, 0, ink.text, laid) }, end = { StatusGlyph(Status.of(row.signal), size = 20.dp.grown()) })
     }
 
-/** "Snoozed 2" or "Done 3" at a project's foot: a press shows them there, or folds them away again. */
+/** "Snoozed 2" or "Done 3" at a project's foot, and "Archived 3" at the end of the list: a press shows them there, or folds them away again. */
 @Composable
 private fun AwayLine(page: ListPage, host: Computer, row: AwayRow) {
-    val words = t(if (row.kind == "done") R.string.home_done else R.string.home_snoozed)
-    RowFrame(page, host.id + "/" + row.key, "away-${row.kind}", "$words, ${row.count}", state = t(if (row.open) R.string.home_unfolded else R.string.home_folded),
-        press = { host.board.open[row.key] = !row.open }, mark = { Glyph(if (row.kind == "done") G.CircleCheck else G.Moon, tint = ink.muted, size = 17.dp) }) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(words, color = ink.muted, style = ListType.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.count.toString(), color = ink.quiet, style = ListType.line.copy(fontFeatureSettings = "tnum"), maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            Glyph(if (row.open) G.ChevronDown else G.ChevronRight, tint = ink.quiet, size = 18.dp.grown())
+    val (sign, name) = when (row.kind) {
+        "done" -> G.CircleCheck to R.string.home_done
+        ARCHIVED -> G.Archive to R.string.home_archived
+        else -> G.Moon to R.string.home_snoozed
+    }
+    val words = t(name)
+    // That of the whole computer stands apart from its last project.
+    Box(Modifier.padding(top = if (row.kind == ARCHIVED) ListSize.between / 2 else 0.dp)) {
+        RowFrame(page, host.id + "/" + row.key, "away-${row.kind}", "$words, ${row.count}", state = t(if (row.open) R.string.home_unfolded else R.string.home_folded),
+            press = { host.board.open[row.key] = !row.open }, mark = { Glyph(sign, tint = ink.muted, size = 17.dp) }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(words, color = ink.muted, style = ListType.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.count.toString(), color = ink.quiet, style = ListType.line.copy(fontFeatureSettings = "tnum"), maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                Glyph(if (row.open) G.ChevronDown else G.ChevronRight, tint = ink.quiet, size = 18.dp.grown())
+            }
         }
     }
 }
@@ -543,7 +551,7 @@ private fun restore(host: Computer, row: TaskRow, searching: Boolean): (@Composa
 internal const val AWAY = .6f
 private const val PUT = .7f
 
-private fun faded(row: Row, gone: Boolean) = if (gone) AWAY else if (row.put != null) PUT else 1f
+private fun faded(row: Row, gone: Boolean) = if (gone) AWAY else if (row.put != null || row.archived) PUT else 1f
 
 private fun ListPage.show(host: Computer, terminal: Int) {
     if (!host.interactive) return connect(host)

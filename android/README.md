@@ -28,6 +28,8 @@ Search is at the top, under the computer's name. Beside the name are **Filter**,
 
 A project's own row has **Remove from Moonship…**, and so has the **…** beside it in **More** › **Projects**. The question names the tabs that close, what was written there and not sent, who still works there and the rows and settings that go; its folders stay as they are. If something changes meanwhile, it is asked anew.
 
+Touch and hold a project's name: **Pin to Top** puts it above the others, and **Archive** takes it out of the list into **Archived** at its end, where it has **Restore**. The computer keeps both for every window and phone.
+
 The menu of a computer, at its name, has **New Work…**, **Open Folder…**, **Resume a Conversation…**, **Disconnect** and its settings. An offline computer says so, with **Connect** beside it or at the foot.
 
 Beside **Agents** are three more places. **Notifications** has what waits for you first, then what happened, newest first. **Tasks** has the scheduled ones; a task's page has its runs, each with what its agent said last. **More** has pull requests, projects, computers, settings and **Usage**, every limit of each account's plan and when it starts anew.
