@@ -542,8 +542,9 @@ pub struct Bar {
     /// What is told of the changes while the panel is closed.
     pub pill: Option<super::shipping::Pill>,
     /// The workspace in front whose Git waits in the middle of a merge, a
-    /// rebase or a conflict, and the word its row says that in.
-    pub held: Option<(String, String)>,
+    /// rebase or a conflict, the word its row says that in, and in which
+    /// color of a status.
+    held: Option<(String, String, usize)>,
     pub projects: super::projects::Projects,
     tabs: tabs::Strip,
     documents: Vec<documents::Document>,
@@ -3682,6 +3683,25 @@ mod tests {
         bar.measure(&mut glyphs(1.0));
         let at_one = bar.wide(Style::Tab, "moonship");
         assert!((at_one * 2 - at_two).abs() <= 2, "{at_one} pixels at one, {at_two} at two");
+    }
+
+    /// A word with wide letters lost its end where its room was guessed.
+    #[test]
+    fn what_git_waits_on_stands_whole_in_its_row_and_in_the_color_the_panel_has_for_it() {
+        use super::super::shipping::Pill;
+        let theme = Theme::named("dark").unwrap();
+        let mut bar = window(&[1], (1100, 700));
+        let row = bar.projects.workspaces[0].id.clone();
+        for (waits, word, ink) in [(Pill::Held(0, "Merging"), "Merging", 2), (Pill::Held(2, "Merging"), "2 conflicts", 4)] {
+            let (said, of) = waits.waits().unwrap();
+            assert_eq!((said.as_str(), of), (word, ink));
+            assert!(bar.hold(Some((row.clone(), said, of))));
+            let mut glyphs = glyphs(1.0);
+            bar.measure(&mut glyphs);
+            let whole = glyphs.width(word, Style::Note).ceil() as u16;
+            assert!(bar.marks(&theme).iter().any(|mark| matches!(mark, Mark::Label { text, width, color, .. } if text == word && *width > whole && *color == theme.chrome.status[ink])));
+        }
+        assert!(bar.hold(None) && !bar.hold(None));
     }
 
     #[test]

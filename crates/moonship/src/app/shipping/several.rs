@@ -1358,17 +1358,6 @@ impl Shipping {
         (files > 0).then_some(if told { Pill::Lines(lines.0, lines.1) } else { Pill::Files(files) })
     }
 
-    /// The word of a row with several where Git waits in one of them.
-    pub(super) fn held_of_all(&self, several: &Several) -> Option<(String, String)> {
-        let briefs: Vec<Brief> = self.briefs(several).into_iter().flatten().filter(|brief| brief.paused.is_some()).collect();
-        let word = match briefs.iter().map(|brief| brief.conflicts).sum::<usize>() {
-            0 => briefs.first()?.paused?.doing().to_owned(),
-            1 => "1 conflict".to_owned(),
-            count => format!("{count} conflicts"),
-        };
-        Some((several.row.clone(), word))
-    }
-
     /// Something happened in the row in front that no pulse tells.
     pub(super) fn look_at_all(&mut self) {
         if let Some(several) = self.several_mut() {

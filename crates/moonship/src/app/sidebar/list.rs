@@ -596,8 +596,9 @@ struct Said<'a> {
     muted: bool,
     /// The pointer is over it: its buttons stand at its end.
     quick: bool,
-    /// What Git waits on in its folder, as "2 conflicts", or nothing.
-    held: &'a str,
+    /// What Git waits on in its folder, as "2 conflicts", and in which color
+    /// of a status, or nothing.
+    held: Option<(&'a str, usize)>,
     /// The other window it is in, where the row says so.
     elsewhere: Option<&'static str>,
 }
@@ -2063,7 +2064,7 @@ impl Bar {
                 // An agent of a task is put away with it.
                 let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), agent.muted) } else { (None, false) };
                 let quick = over && entry.own && self.list.row_of(place.kind).is_some();
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, stopped: self.stopped(agent.terminal), hue: self.profile_hue(agent.terminal), put, muted, quick, held: "", elsewhere: None };
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, stopped: self.stopped(agent.terminal), hue: self.profile_hue(agent.terminal), put, muted, quick, held: None, elsewhere: None };
                 self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Shelf(group, first) => {
@@ -2206,10 +2207,9 @@ impl Bar {
                 end -= width + p.px(8.);
             }
         }
-        let held = if entry.own { self.held_in(&entry.workspace) } else { "" };
-        if !held.is_empty() {
+        if let Some((held, ink)) = self.held_in(&entry.workspace).filter(|_| entry.own) {
             let width = self.wide(Style::Note, held) + 1;
-            p.text(Rect { x: end - width, width, ..r }, held, Style::Note, Align::Start, c.status[4]);
+            p.text(Rect { x: end - width, width, ..r }, held, Style::Note, Align::Start, c.status[ink]);
             end -= width + p.px(8.);
         }
         let room = if entry.project_windowed { self.beside_words(windowed::OWN, (Style::Name, entry.heading(), entry.shared), end - x, p.px(buttons - rests)) } else { end - x };
@@ -2302,9 +2302,9 @@ impl Bar {
             end = rest;
         }
         let taken = rest - end;
-        if !said.held.is_empty() {
-            let width = self.wide(Style::Note, said.held) + 1;
-            p.text(Rect { x: end - width, width, ..upper }, said.held, Style::Note, Align::Start, c.status[4]);
+        if let Some((held, ink)) = said.held {
+            let width = self.wide(Style::Note, held) + 1;
+            p.text(Rect { x: end - width, width, ..upper }, held, Style::Note, Align::Start, c.status[ink]);
             end -= width + p.px(8.);
         }
         // Of a copy of its own, beside those in the project's folder; and
@@ -2334,8 +2334,17 @@ impl Bar {
     }
 
     /// What Git waits on in a workspace's folder, as its row says it.
-    fn held_in(&self, workspace: &str) -> &str {
-        self.held.as_ref().filter(|(id, _)| id == workspace).map_or("", |(_, word)| word.as_str())
+    fn held_in(&self, workspace: &str) -> Option<(&str, usize)> {
+        self.held.as_ref().filter(|(id, ..)| id == workspace).map(|(_, word, ink)| (word.as_str(), *ink))
+    }
+
+    /// Says in its row what Git waits on in a workspace, or in none any
+    /// more: whether that changes what shows.
+    pub fn hold(&mut self, held: Option<(String, String, usize)>) -> bool {
+        let changes = self.held != held;
+        self.held = held;
+        self.measured &= !changes;
+        changes
     }
 
     /// The agents at work in a workspace, by name.
@@ -2467,7 +2476,7 @@ impl Bar {
             });
             let bands = group.bands.iter().map(|band| (Style::Name, band.name.as_str()));
             std::iter::once((Style::Section, group.title())).chain(bands).chain(names)
-        }).chain(temp::TEXTS).chain(tidy::TEXTS).chain(windowed::TEXTS)
+        }).chain(self.held.iter().map(|(_, word, _)| (Style::Note, word.as_str()))).chain(temp::TEXTS).chain(tidy::TEXTS).chain(windowed::TEXTS)
     }
 
     /// Whether an arc turns in the list. One that nobody sees, scrolled away
@@ -2571,8 +2580,7 @@ impl Bar {
                     let front = if group.name == self.list.active && self.holds_front(entry) { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
-                    let held = self.held_in(&entry.workspace);
-                    if !held.is_empty() {
+                    if let Some((held, _)) = self.held_in(&entry.workspace) {
                         let _ = writeln!(out, "workspace-held {}.{name} {rect} {held}", group.name);
                     }
                 }

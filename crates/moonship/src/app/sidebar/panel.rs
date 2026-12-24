@@ -248,17 +248,15 @@ impl Bar {
     /// The parts of the pill that stands for the panel while it is closed,
     /// each with the number of its color among the Statuses'.
     fn pill_parts(&self) -> Vec<(String, Option<usize>)> {
-        match self.pill.filter(|_| self.panel().is_none()) {
-            Some(Pill::Lines(added, removed)) => {
+        let Some(pill) = self.pill.filter(|_| self.panel().is_none()) else { return vec![] };
+        match pill {
+            Pill::Lines(added, removed) => {
                 let parts = [('+', added, 3), ('−', removed, 4)];
                 parts.into_iter().filter(|(_, count, _)| *count > 0).map(|(sign, count, ink)| (format!("{sign}{count}"), Some(ink))).collect()
             }
-            Some(Pill::Files(1)) => vec![("1 file".into(), None)],
-            Some(Pill::Files(count)) => vec![(format!("{count} files"), None)],
-            Some(Pill::Held(1, _)) => vec![("1 conflict".into(), Some(4))],
-            Some(Pill::Held(0, doing)) => vec![(doing.into(), Some(2))],
-            Some(Pill::Held(count, _)) => vec![(format!("{count} conflicts"), Some(4))],
-            None => vec![],
+            Pill::Files(1) => vec![("1 file".into(), None)],
+            Pill::Files(count) => vec![(format!("{count} files"), None)],
+            Pill::Held(..) => pill.waits().into_iter().map(|(word, ink)| (word, Some(ink))).collect(),
         }
     }
 

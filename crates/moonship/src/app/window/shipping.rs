@@ -166,10 +166,7 @@ impl Viewer {
             view.request_frame();
         }
         let held = self.shipping.held();
-        if let Some(bar) = &mut self.bar
-            && bar.held != held
-        {
-            bar.held = held;
+        if self.bar.as_mut().is_some_and(|bar| bar.hold(held)) {
             view.request_frame();
         }
     }

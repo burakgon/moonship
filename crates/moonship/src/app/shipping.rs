@@ -1497,6 +1497,19 @@ pub enum Pill {
     Held(usize, &'static str),
 }
 
+impl Pill {
+    /// What Git waits on, in a word, and which color of a status that has
+    /// wherever it is said: files in conflict, else what it does.
+    pub fn waits(self) -> Option<(String, usize)> {
+        match self {
+            Pill::Held(0, doing) => Some((doing.to_owned(), 2)),
+            Pill::Held(1, _) => Some(("1 conflict".to_owned(), 4)),
+            Pill::Held(count, _) => Some((format!("{count} conflicts"), 4)),
+            Pill::Lines(..) | Pill::Files(_) => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Shipping {
     /// The one in front comes first, if there is one: of a row with several
@@ -1981,20 +1994,11 @@ impl Shipping {
         Some(if told { Pill::Lines(state.lines.0, state.lines.1) } else { Pill::Files(state.files.len()) })
     }
 
-    /// The workspace in front whose Git waits, and the word for its row:
-    /// the files in conflict, or what it does.
-    pub fn held(&self) -> Option<(String, String)> {
-        if let Some(several) = self.several() {
-            return self.held_of_all(several);
-        }
-        let work = self.work()?;
-        let paused = work.state.as_ref()?.paused.as_ref()?;
-        let word = match paused.unresolved.len() {
-            0 => paused.operation.doing().to_owned(),
-            1 => "1 conflict".to_owned(),
-            count => format!("{count} conflicts"),
-        };
-        Some((work.row.clone(), word))
+    /// The workspace in front whose Git waits, and what its row says of it
+    /// in which color.
+    pub fn held(&self) -> Option<(String, String, usize)> {
+        let (word, ink) = self.pill()?.waits()?;
+        Some((self.work()?.row.clone(), word, ink))
     }
 
     /// The files of workspace `id` of `connection` changed where no pulse
