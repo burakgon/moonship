@@ -368,7 +368,7 @@ private struct BranchesOf: View {
 
 /// A repository with its tick, which a press on its name turns, and at its
 /// end the branch it starts from, which opens all it has.
-private struct RepositoryTick: View {
+struct RepositoryTick: View {
     let one: StartSeveral.One
     /// What keeps the tick as it is; nil: a press turns it.
     let why: String?

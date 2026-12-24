@@ -634,6 +634,42 @@ extension NewWorkRules {
                 == "server deposundaki o dal artık yok. Başlamak için başka bir dal seçin.")
     }
 
+    /// A tick, the name beside it and the branch it starts from have their
+    /// place at every size of the text, on the narrowest phone too: one line
+    /// where there is room for both, else the branch under the name.
+    @Test func aTickHasItsPlaceAtEverySize() throws {
+        let page = try page()
+        func one(_ name: String, from base: String) throws -> StartSeveral.One {
+            let now = try read(on: page) { told in
+                var all = told["repositories"] as? [[String: Any]] ?? []
+                let from = (all[1]["from"] as? [String: Any] ?? [:]).merging(["name": base]) { $1 }
+                (all[1]["name"], all[1]["from"], all[1]["here"]) = (name, from, from)
+                told["repositories"] = all
+            }
+            return try #require(now.several?.ones[1])
+        }
+        func size(_ type: DynamicTypeSize, _ width: CGFloat, _ one: StartSeveral.One, _ why: String?) -> CGSize {
+            UIHostingController(rootView: RepositoryTick(one: one, why: why, turn: {}, open: {}).dynamicTypeSize(type))
+                .sizeThatFits(in: CGSize(width: width, height: 10_000))
+        }
+        let short = try one("server", from: "main")
+        let long = try one("customer-notifications-service", from: "feature/a-branch-of-its-own")
+        for width in [320.0, 402, 820] {
+            for type in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+                for one in [short, long] {
+                    #expect(size(type, width, one, nil).width <= width, "\(one.name) in \(width) at \(type)")
+                    // What keeps the tick as it is takes a line of its own.
+                    let why = size(type, width, one, "The project’s own").height
+                    #expect(why > size(type, width, one, nil).height, "\(one.name) in \(width) at \(type)")
+                }
+            }
+            #expect(size(.large, width, short, nil).height == Measure.target)
+        }
+        // Beside each other they had no room.
+        #expect(size(.large, 320, long, nil).height > 1.5 * Measure.target)
+        #expect(size(.accessibility5, 320, long, nil).height > size(.accessibility5, 820, short, nil).height)
+    }
+
     /// The branches are read with the page, by one question, and again as the
     /// project gets another repository.
     @Test func theBranchesAreReadAgainAsTheProjectGetsAnother() async throws {
