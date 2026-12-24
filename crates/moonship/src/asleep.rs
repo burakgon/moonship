@@ -62,6 +62,7 @@ pub fn why_awake(why: &str) -> &str {
         STOPPED => "It is stopped with Ctrl-Z.",
         LATER => "It goes on by itself later.",
         HELPER => "It has a Helper.",
+        ON_ITS_WAY => "It is waking.",
         why => why,
     }
 }
@@ -115,7 +116,8 @@ pub fn not_installed(agent: &str) -> String {
 /// What is told of a sleeper as its message, which a window or a phone of
 /// before shows as what the agent said last.
 pub const PRESS_RETURN: &str = "Asleep · Press Return to wake it";
-/// The same while it wakes, and where it did not.
+/// The same while it wakes, which is why it is not put to sleep then, too;
+/// and where it did not.
 pub const ON_ITS_WAY: &str = "Waking…";
 
 pub fn not_woken(why: &str) -> String {

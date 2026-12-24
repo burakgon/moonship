@@ -149,6 +149,11 @@ impl Sleeper {
         matches!(self.state, State::Called | State::Started)
     }
 
+    /// Whether it is to be awake, and is not known to be in its conversation.
+    pub fn on_its_way(&self) -> bool {
+        self.wakes() || self.state == State::Drawn
+    }
+
     /// Writes the record as it is now.
     pub fn write(&self) -> std::io::Result<()> {
         restore::write(&self.file(RECORD).ok_or(std::io::ErrorKind::NotFound)?, self.json().text().as_bytes())

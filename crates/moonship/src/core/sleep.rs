@@ -255,11 +255,14 @@ impl Core {
     /// to be put to sleep now, or all that who asks has to look at first.
     pub(super) fn sleep_look(&mut self, id: &str) -> Result<String, String> {
         let Ok(id) = self.named(id) else { return Ok(J::obj().with("why", asleep::NOT_ONE).text()) };
-        if self.terminals.get(&id).is_some_and(|t| t.asleep().is_some()) {
-            return Ok(J::obj().with("asleep", true).text());
+        if self.terminals.get(&id).is_some_and(|t| t.asleep().is_none()) {
+            self.check_left(id);
+            self.find_untold(id);
         }
-        self.check_left(id);
-        self.find_untold(id);
+        if let Some(sleeper) = self.terminals.get(&id).and_then(|t| t.rest.sleeper.as_deref()) {
+            let told = J::obj();
+            return Ok(if sleeper.on_its_way() { told.with("why", asleep::ON_ITS_WAY) } else { told.with("asleep", true) }.text());
+        }
         let way = match self.stands(id) {
             Stands::Never => return Ok(J::obj().with("why", asleep::NOT_ONE).text()),
             Stands::Not(why) => return Ok(J::obj().with("why", why).text()),

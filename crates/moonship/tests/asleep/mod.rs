@@ -534,6 +534,21 @@ fn a_second_return_starts_it_once_and_is_not_typed() {
     until("the empty line", || wanted(log(&ms).iter().any(|line| line == "empty"), || log(&ms).join("\n")));
 }
 
+/// A press in a window and one on a phone, or two windows: each hears that it
+/// sleeps, and the files are of one sleeper.
+#[test]
+fn who_puts_it_to_sleep_as_another_does_hears_that_it_sleeps() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    for turn in 2..5 {
+        let said = std::thread::scope(|scope| [(); 3].map(|()| scope.spawn(|| claude.sleep(&[]))).map(|press| press.join().unwrap()));
+        assert!(said.iter().all(|(slept, said)| *slept && said.starts_with(&format!("Terminal {} is asleep.\n", claude.id))), "{said:?}");
+        until("what the others kept to be gone", || wanted(files(&ms).len() == 3, || format!("{:?}", files(&ms))));
+        claude.wakes(turn);
+        claude.rests();
+    }
+}
+
 #[test]
 fn waking_waits_until_the_old_program_is_gone() {
     let ms = person();
@@ -963,6 +978,29 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
     claude.says("after all");
 }
 
+/// A window shows an agent on its way awake from the press on, until it hears
+/// how that went: every try is told of, to every window, also one that failed
+/// at once and for the reason of the one before.
+#[test]
+fn each_try_that_fails_is_told_as_the_first_was() {
+    let ms = person_of_several();
+    let orbit = ms.dir.join("home/orbit");
+    let claude = Claude::opened(&ms, ms.command(&["open", "--", "claude"]).current_dir(&orbit));
+    claude.falls_asleep();
+    std::fs::rename(&orbit, ms.dir.join("away")).unwrap();
+    let mut windows = [(); 2].map(|()| Wire::follows(&ms));
+    windows.iter_mut().for_each(|window| _ = window.told_of(&claude.id));
+    for _ in 0..3 {
+        Wire::new(&ms).projects(&["wake-now", &claude.id]).unwrap();
+        for window in &mut windows {
+            until("what came of it", || {
+                let told = window.told_of(&claude.id);
+                wanted(told.last().is_some_and(|told| (told.sleep, told.says.as_str()) == (4, "Its folder is no longer there.")), || format!("{told:?}"))
+            });
+        }
+    }
+}
+
 /// Who follows an agent for its chat is never told that there is none: that
 /// would end the page of it for good.
 #[test]
@@ -1160,6 +1198,8 @@ fn one_on_its_way_awake_gets_there_through_a_crash_and_an_update() {
         let before = log(&ms).len();
         assert_eq!(Wire::new(&ms).types(&claude.id, b"\r"), 3);
         claude.tells("idle", "Waking…", 3, "");
+        // It is not put to sleep then, and nobody is told that it sleeps.
+        assert_eq!(claude.sleep(&[]), (false, format!("Terminal {} stays awake. It is waking.\n", claude.id)));
         next(update);
         claude.tells("idle", "Waking…", 3, "");
         assert!(claude.screen().contains("told"), "{}", claude.screen());

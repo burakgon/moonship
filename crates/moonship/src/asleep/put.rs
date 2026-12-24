@@ -117,6 +117,8 @@ fn one(core: &mut UnixStream, id: u32, knowing: &[&str]) -> Came {
             None => Ok(Came::Sleeps(0)),
         });
         match came {
+            // Somebody else pressed at the same moment, and was first.
+            Ok(Came::Asks(_)) | Err(_) if matches!(look(core, id, knowing), Ok(None)) => return Came::Sleeps(0),
             Ok(came) => return came,
             // It was quiet when it was looked at first.
             Err(why) if why == BEGAN || turn > 0 && passes(&why) => {}
