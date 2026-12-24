@@ -13,6 +13,7 @@ mod list;
 mod held;
 mod sleep;
 mod sleeper;
+pub use sleeper::home_beside;
 mod who;
 use crate::agents::Agent;
 use crate::antigravity;

@@ -29,6 +29,9 @@ pub struct Given {
     pub waits: &'static str,
     /// The process in a Terminal that was given them as it started.
     pub pid: Option<sys::Pid>,
+    /// Of an agent that sleeps, which has none: the variables that say where
+    /// it keeps its own, each as it had it.
+    pub home: Vec<(String, Option<String>)>,
     /// It takes only servers that are a command.
     pub commands: bool,
     /// It has the same ones for as long as its conversation goes on: it can
@@ -112,10 +115,13 @@ impl Of {
     fn own(&self) -> Vec<(String, &'static str)> {
         let command = crate::profiles::program(self.agent).map(|program| crate::agents::command(&program));
         let environment = command.as_ref().map(given::environment);
-        let variables = |name: &str| match (self.given.pid, &environment) {
-            // As its process in the Terminal has it.
-            (Some(pid), _) => sys::variable(pid, name),
-            (None, environment) => environment.as_ref()?(name),
+        let variables = |name: &str| match self.given.pid {
+            // As its process in the Terminal has it, or had it.
+            Some(pid) => sys::variable(pid, name),
+            None => match self.given.home.iter().find(|(known, _)| known == name) {
+                Some((_, value)) => value.as_ref().map(OsString::from),
+                None => environment.as_ref()?(name),
+            },
         };
         let names = |folder: Option<&Path>| own::had(self.agent, folder, &variables).into_iter().filter(|theirs| !theirs.is_moonships()).map(|theirs| theirs.name).collect::<Vec<_>>();
         let person = names(None);

@@ -212,3 +212,42 @@ fn a_pi_in_its_terminal_has_what_it_was_started_with() {
     list(&ms, &[SEARCH]);
     assert_eq!(rows(&mut client), ["github until start", "search from start"]);
 }
+
+/// One that sleeps has no process that tells whose account it is of. What it
+/// has itself is that account's all the same, and it is given the list as it
+/// is once it wakes.
+#[test]
+fn an_agent_asleep_has_the_servers_of_its_own_account() {
+    let ms = agents();
+    let own = |home: &str, name: &str| {
+        std::fs::create_dir_all(ms.dir.join(home)).unwrap();
+        std::fs::write(ms.dir.join(home).join(".claude.json"), format!(r#"{{"mcpServers":{{"{name}":{{"command":"theirs"}}}}}}"#)).unwrap();
+    };
+    own("home", "Usual");
+    own("homes/work", "Theirs");
+    list(&ms, &[GITHUB]);
+    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {}\n", ms.dir.join("homes/work").display())).unwrap();
+    std::fs::write(ms.dir.join("home/boxed"), "").unwrap();
+    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    let id = ms.open(&["claude@work"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|row| row.contains("? for shortcuts")));
+    ms.ok(&["write", &id, "begun in the terminal\r"]);
+    super::joined::talks(&ms, &id);
+    let (mut client, first) = Client::reach(&ms, &id);
+    client.told(&first, |line| line.contains("Terminal answer to: begun in the terminal\""));
+    let theirs = |client: &mut Client| {
+        let told = client.ask(LOOK);
+        assert!(told.contains(r#"{"name":"Theirs","where":"user"}"#) && !told.contains("Usual"), "{told}");
+    };
+    assert_eq!(rows(&mut client), ["github"]);
+    theirs(&mut client);
+    ms.ok(&["sleep", &id]);
+    client.until(|line| line.contains(r#""of":"asleep""#));
+    assert_eq!(rows(&mut client), ["github from start"]);
+    theirs(&mut client);
+    list(&ms, &[SEARCH]);
+    ms.ok(&["wake", &id]);
+    client.until(|line| line.contains(r#""gone":["asleep""#));
+    assert_eq!(rows(&mut client), ["search"]);
+    theirs(&mut client);
+}

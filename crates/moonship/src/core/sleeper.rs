@@ -274,6 +274,13 @@ pub(super) fn all() -> Vec<Sleeper> {
     records.filter_map(|path| Sleeper::read(&sys::small_text(&path, LARGEST)?).filter(|told| told.file(RECORD).as_deref() == Some(&path))).collect()
 }
 
+/// The variables that say where an agent keeps its own, each as it had it, by
+/// the file its conversation is kept in while it sleeps: none once it is back.
+pub fn home_beside(conversation: &Path) -> Vec<(String, Option<String>)> {
+    let record = sys::small_text(&conversation.with_extension(RECORD), LARGEST);
+    record.and_then(|text| Sleeper::read(&text)).map(|sleeper| sleeper.home).unwrap_or_default()
+}
+
 fn ending(path: &Path) -> Option<&str> {
     path.extension()?.to_str()
 }

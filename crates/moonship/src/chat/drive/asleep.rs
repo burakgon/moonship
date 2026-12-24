@@ -9,11 +9,12 @@
 use super::watch::{EVERY, SLOWEST, Told, Watch, worked};
 use super::{Back, Driver, Event, Message, Recorder, open, pi, prompt};
 use crate::asleep::{ASKS, NOT_KEPT, TALK_NOT_WOKEN, TALK_WAKING};
+use crate::chat::holds::servers::Given;
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::fd::RawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub mod whole;
@@ -78,6 +79,8 @@ pub struct Asleep {
     agent: String,
     name: String,
     session: String,
+    /// Where its conversation is kept while it sleeps.
+    file: PathBuf,
     events: Vec<Event>,
     /// The state as the follower told it, which holds again once the agent
     /// is awake.
@@ -128,6 +131,7 @@ impl Asleep {
             agent: told.agent.clone(),
             name: name.to_owned(),
             session: told.session.clone(),
+            file: PathBuf::new(),
             events: Vec::new(),
             state: J::obj(),
             kept: HashMap::new(),
@@ -202,6 +206,7 @@ impl Asleep {
 
     /// The Core says it sleeps, wakes or did not wake.
     fn sleeps(&mut self, told: &Told, now: Instant) {
+        self.file = PathBuf::from(&told.kind);
         match told.status.as_str() {
             TALK_WAKING => {
                 if !matches!(self.phase, Phase::Waking(_)) {
@@ -532,9 +537,12 @@ impl Driver for Asleep {
     }
 
     /// One that sleeps has no MCP servers, and is given them as the list is
-    /// when it wakes.
-    fn given(&self) -> crate::chat::holds::servers::Given {
-        self.inner().map(|inner| inner.given()).unwrap_or_default()
+    /// when it wakes. Those of its own are its account's.
+    fn given(&self) -> Given {
+        match self.inner() {
+            Some(inner) => inner.given(),
+            None => Given { home: crate::core::home_beside(&self.file), ..Given::default() },
+        }
     }
 
     fn outdated(&mut self) -> bool {
@@ -747,8 +755,8 @@ mod tests {
         fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
             Ok(())
         }
-        fn given(&self) -> crate::chat::holds::servers::Given {
-            crate::chat::holds::servers::Given { pid: Some(41), ..Default::default() }
+        fn given(&self) -> Given {
+            Given { pid: Some(41), ..Default::default() }
         }
         fn outdated(&mut self) -> bool {
             true
