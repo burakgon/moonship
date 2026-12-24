@@ -8,6 +8,7 @@
 
 use super::super::process::MARK;
 use crate::chat::drive::Gate;
+use crate::chat::js::J;
 use crate::codex::apart::Apart;
 use crate::projects::variables;
 use std::path::PathBuf;
@@ -39,6 +40,8 @@ pub struct Own {
     /// `daemon start` under way: where the server listens, or why it does
     /// not.
     coming: Option<Receiver<Result<PathBuf, String>>>,
+    /// What panels asked before it was found, each by its key.
+    pub asked: Vec<(String, String, J)>,
     /// Where it listened when it was found last.
     pub path: Option<PathBuf>,
     /// The person's Codex is signed in to no account.
@@ -57,7 +60,7 @@ pub struct Own {
 impl Own {
     pub fn new(chat: &str, folder: &str, chosen: Chosen) -> Own {
         let gate = Gate::new(crate::chat::trust::Agent::Codex, "Codex", folder, crate::chat::trust::codex_config());
-        Own { chat: chat.to_owned(), gate, chosen, coming: None, path: None, signin: false, beside: false, away: None, unnamed: false }
+        Own { chat: chat.to_owned(), gate, chosen, coming: None, asked: Vec::new(), path: None, signin: false, beside: false, away: None, unnamed: false }
     }
 
     /// Starts looking for the server, unless that is under way: on a

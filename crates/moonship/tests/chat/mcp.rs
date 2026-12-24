@@ -2,6 +2,7 @@
 //! chat, of the list on its computer: with an agent that tells how its
 //! servers stand, and with one that does not.
 use super::claude::{claude_chat, quiet, send};
+use super::own::{self, stand_in};
 use super::servers::{chat, list};
 use super::*;
 
@@ -73,6 +74,33 @@ fn a_pasted_address_connects_the_server_in_a_chat_with_claude_code() {
     assert!(told.contains(r#""url":"https://login.example/authorize?"#) && told.contains(r#""waits":true,"finish":true"#), "{told}");
     let told = client.ask(r#"{"do":"mcp","server":"linear","act":"finish","address":"http://localhost:9/callback?code=c0de&state=s1"}"#);
     assert!(told.contains(r#""name":"linear","state":"on""#) && told.contains(r#""name":"wiki","state":"signin""#), "{told}");
+}
+
+/// The panel is opened as a chat with Codex begins: what it asks waits for
+/// Codex's server, which starts only then, and says why where none does.
+#[test]
+fn what_a_panel_asks_while_codexs_server_starts_is_answered_once_it_is_there() {
+    let ms = agents();
+    stand_in(&ms);
+    for with in ["codex-mcp", "codex-slow"] {
+        std::fs::write(ms.dir.join("home").join(with), "").unwrap();
+    }
+    let (_, mut client, _) = own::chat(&ms, &[]);
+    let told = client.ask(LOOK);
+    assert!(told.contains(r#""name":"linear","state":"signin""#), "{told}");
+
+    let ms = agents();
+    stand_in(&ms);
+    std::fs::write(ms.dir.join("home/codex-down"), "").unwrap();
+    let (_, mut client, _) = own::chat(&ms, &[]);
+    for _ in 0..2 {
+        let told = client.ask(LOOK);
+        assert!(told.contains("Codex’s server did not start. Start Codex as a Terminal."), "{told}");
+    }
+    // It is looked for anew by the next.
+    std::fs::remove_file(ms.dir.join("home/codex-down")).unwrap();
+    std::fs::write(ms.dir.join("home/codex-mcp"), "").unwrap();
+    assert!(client.ask(LOOK).contains(r#""name":"linear","state":"signin""#));
 }
 
 const GITHUB: &str = r#"{"name":"github","command":["npx","server-github"],"revision":1}"#;

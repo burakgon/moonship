@@ -38,6 +38,21 @@ impl SignIn {
 impl Joined {
     /// A request of the chat's panels.
     pub(super) fn panel_asks(&mut self, key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        // One whose server is not found yet: that is looked for, as for a
+        // message, and what is asked waits for it.
+        if self.away.is_none()
+            && self.socket.is_none()
+            && let Some(own) = self.own_mut()
+        {
+            if !own.gate.open() {
+                return Err("Codex has not started here: its folder is not trusted yet.".into());
+            }
+            own.find();
+            if own.finding() {
+                own.asked.push((key.to_owned(), what.to_owned(), request.clone()));
+                return Ok(None);
+            }
+        }
         if self.away.is_some() || self.socket.is_none() {
             return Err(GONE.into());
         }

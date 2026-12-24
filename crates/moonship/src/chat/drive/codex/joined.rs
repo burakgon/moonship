@@ -1664,13 +1664,23 @@ impl Joined {
     fn found(&mut self, now: Instant) {
         let Some(found) = self.own_mut().and_then(Own::found) else { return };
         let away = self.away.is_some();
-        match found.and_then(|_| self.join()) {
-            Ok(()) => {}
-            Err(_) if away => self.lost(now),
+        let none = match found.and_then(|_| self.join()) {
+            Ok(()) => None,
+            Err(_) if away => {
+                self.lost(now);
+                Some(GONE.to_owned())
+            }
             Err(why) => {
                 self.socket = None;
                 let why = if why == GONE { own::DOWN.to_owned() } else { why };
                 self.events.extend(self.out.refuse(&why));
+                Some(why)
+            }
+        };
+        for (key, what, request) in self.own_mut().map(|own| std::mem::take(&mut own.asked)).unwrap_or_default() {
+            let answer = none.clone().map_or_else(|| self.panel_asks(&key, &what, &request), Err);
+            if let Some(answer) = answer.transpose() {
+                self.events.push(Event::Answer(key, answer.map_err(Into::into)));
             }
         }
     }
