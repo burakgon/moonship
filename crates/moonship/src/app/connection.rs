@@ -1,6 +1,8 @@
 //! A window may have several live Sidebars. Each subscription, reader
 //! and writer holds its own immutable destination for its whole lifetime.
 //! Switching which one is visible never redirects work already in flight.
+//! All windows onto a computer have one way to it: what begins in one goes
+//! on in another, and also once the first is closed.
 use crate::{
     agents::Agent,
     bridge, cli, directory,
@@ -17,7 +19,7 @@ use std::{
     net::Shutdown,
     os::unix::net::UnixStream,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -76,9 +78,28 @@ struct Inner {
     failed: Mutex<HashMap<String, u64>>,
     /// The same of each profile's version.
     versions: Mutex<HashMap<String, Versioned>>,
-    reader: Mutex<Option<UnixStream>>,
+    /// The windows that hear its Sidebar.
+    lines: Mutex<Vec<Hearing>>,
     /// Since when its Sidebar has been lost, after it was heard once.
     lost: Mutex<Option<Instant>>,
+}
+
+/// How one window hears the Sidebar of a computer.
+struct Hearing {
+    line: u64,
+    waker: Waker,
+    /// The stream it is told on, and whether it was told there yet.
+    reader: Option<UnixStream>,
+    heard: bool,
+}
+
+/// What a window hears a computer's Sidebar by. The way to the computer goes
+/// on without it, for the other windows and for what was begun in this one.
+#[derive(Clone)]
+pub struct Line {
+    pub route: Connection,
+    pub waker: Waker,
+    number: u64,
 }
 
 /// A profile's version as read last, and how it is being asked.
@@ -250,10 +271,21 @@ impl Connection {
         }
         None
     }
-    pub fn track(&self, stream: &UnixStream) -> bool {
-        let mut reader = self.0.reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        *reader = stream.try_clone().ok();
-        !self.0.retired.load(Ordering::Acquire)
+    /// Another window hears its Sidebar from now on: `waker` is that one's.
+    pub fn line(&self, waker: &Waker) -> Line {
+        let mut lines = self.lines();
+        let number = lines.last().map_or(1, |last| last.line + 1);
+        lines.push(Hearing { line: number, waker: waker.clone(), reader: None, heard: false });
+        Line { route: self.clone(), number, waker: waker.clone() }
+    }
+    fn lines(&self) -> MutexGuard<'_, Vec<Hearing>> {
+        self.0.lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    /// Something came that was asked of it once for all its windows, by the
+    /// window of `asked`.
+    fn wake(&self, asked: &Waker) {
+        asked.wake();
+        self.lines().iter().for_each(|line| line.waker.wake());
     }
     pub fn retired(&self) -> bool {
         self.0.retired.load(Ordering::Acquire)
@@ -261,7 +293,7 @@ impl Connection {
     pub fn retire(&self) {
         self.0.retired.store(true, Ordering::Release);
         self.0.ready.store(false, Ordering::Release);
-        if let Some(reader) = self.0.reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+        for reader in self.lines().iter_mut().filter_map(|line| line.reader.take()) {
             let _ = reader.shutdown(Shutdown::Both);
         }
     }
@@ -269,16 +301,19 @@ impl Connection {
         self.0.interruptions.load(Ordering::Acquire)
     }
     pub fn follow(&self, ready: bool) {
+        self.heard(ready, !ready);
+    }
+    /// Whether its Sidebar is heard now, and whether a stream of it broke.
+    fn heard(&self, now: bool, broke: bool) {
         let mut lost = self.0.lost.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        *lost = if ready { None } else { Some(lost.unwrap_or_else(Instant::now)) };
+        *lost = if now { None } else { Some(lost.unwrap_or_else(Instant::now)) };
         drop(lost);
-        if ready {
+        if now {
             self.0.synced.store(true, Ordering::Release);
-            self.0.ready.store(true, Ordering::Release);
-        } else {
-            self.0.ready.store(false, Ordering::Release);
+        }
+        self.0.ready.store(now, Ordering::Release);
+        if broke {
             self.0.interruptions.fetch_add(1, Ordering::AcqRel);
-            self.0.reader.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         }
     }
     pub fn screen_ready(&self, ready: bool) {
@@ -340,7 +375,7 @@ impl Connection {
                     // Asked again with the next card.
                     None => drop(route.0.models.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&agent)),
                 }
-                waker.wake();
+                route.wake(&waker);
             });
         }
     }
@@ -449,7 +484,7 @@ impl Connection {
                     let again = std::mem::take(&mut reading.2);
                     reading.1 = again;
                     drop(readings);
-                    waker.wake();
+                    route.wake(&waker);
                     if !again {
                         break;
                     }
@@ -539,7 +574,7 @@ impl Connection {
                     let again = version.again.take();
                     version.asking = again.is_some();
                     drop(versions);
-                    waker.wake();
+                    route.wake(&waker);
                     match again {
                         Some(anew) => fresh = anew,
                         None => break,
@@ -633,5 +668,83 @@ impl Connection {
         } else {
             agent.program().is_some()
         }
+    }
+}
+
+impl Line {
+    /// Hears on `stream` from now on: whether anyone still listens.
+    pub fn track(&self, stream: &UnixStream) -> bool {
+        let mut lines = self.route.lines();
+        let Some(line) = lines.iter_mut().find(|line| line.line == self.number) else { return false };
+        line.reader = stream.try_clone().ok();
+        !self.route.retired()
+    }
+    /// The Sidebar was told on its stream, or that broke. The computer
+    /// answers for as long as one window hears it.
+    pub fn follow(&self, ready: bool) {
+        let mut lines = self.route.lines();
+        let Some(line) = lines.iter_mut().find(|line| line.line == self.number) else { return };
+        line.heard = ready;
+        if !ready {
+            line.reader = None;
+        }
+        self.route.heard(lines.iter().any(|line| line.heard), !ready);
+    }
+    /// The next stream to hear it on, once there is one: none when nobody
+    /// listens any more.
+    pub fn reconnect(&self) -> Option<UnixStream> {
+        self.route.reconnect(|| self.route.lines().iter().any(|line| line.line == self.number))
+    }
+    /// Its window closes. That is no interruption: what goes on over the way
+    /// to the computer does.
+    pub fn end(&self) {
+        let mut lines = self.route.lines();
+        let gone: Vec<Hearing> = lines.extract_if(.., |line| line.line == self.number).collect();
+        for line in gone {
+            if line.heard && !lines.iter().any(|line| line.heard) {
+                self.route.heard(false, false);
+            }
+            if let Some(reader) = line.reader {
+                let _ = reader.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+
+    /// Two windows onto one computer have one way to it. One that closes
+    /// hears nothing more, and what goes on over that way does not hear of
+    /// it.
+    #[test]
+    fn a_window_that_closes_ends_its_own_line_and_not_the_way_to_the_computer() {
+        let route = Connection::new(None, false);
+        let (first, second) = (route.line(&Waker::default()), route.line(&Waker::default()));
+        let streams = [&first, &second].map(|line| {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            assert!(line.track(&ours));
+            line.follow(true);
+            theirs
+        });
+        assert!(!route.stale());
+        second.end();
+        assert_eq!((&streams[1]).read(&mut [0]).unwrap(), 0, "it hears on");
+        assert!(second.reconnect().is_none() && !second.track(&streams[1]));
+        second.follow(false);
+        assert!(!route.stale() && !route.retired());
+        assert_eq!(route.interruptions(), 0);
+        // The other one's breaks: the computer is away.
+        first.follow(false);
+        assert!(route.stale());
+        assert_eq!(route.interruptions(), 1);
+        // One line of two is enough for it to answer.
+        let third = route.line(&Waker::default());
+        third.follow(true);
+        assert!(!route.stale());
+        first.follow(false);
+        assert!(!route.stale());
     }
 }

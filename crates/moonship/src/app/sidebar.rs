@@ -32,8 +32,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use desktop::window::Waker;
-
 use super::alerts::Heard;
 use super::card::{Paint, filled, tint};
 use super::glyphs::{Glyphs, Style};
@@ -374,25 +372,25 @@ fn lock(told: &Shared) -> MutexGuard<'_, Told> {
 /// Hears the Sidebar for as long as the App runs, waking the window each
 /// time something is told; from the next Core too, when this one crashes
 /// or hands off, which tells it all again.
-pub fn follow(told: &Shared, waker: &Waker, route: &super::connection::Connection, restore: bool) {
+pub fn follow(told: &Shared, line: &super::connection::Line, restore: bool) {
     // A fresh route already awaits its first sidebar. Counting the start
     // as a disconnect would discard input queued before this thread ran.
-    let mut next = route.stream(false).ok().or_else(||route.reconnect(||true));
+    let mut next = line.route.stream(false).ok().or_else(|| line.reconnect());
     // Order Restore and Sidebar on one connection. GPU setup and opening
     // the initial window do not have to wait for a preliminary round trip.
-    if restore && route.remote()
+    if restore && line.route.remote()
         && let Some(s) = &mut next
     {
         let _ = wire::send(s, &Request::Restore { argv: vec![], cwd: String::new(), env: vec![] }.encode());
     }
     while let Some(mut stream) = next.take() {
-        if !route.track(&stream) { return; }
+        if !line.track(&stream) { return; }
         if wire::send(&mut stream, &Request::Sidebar.encode()).is_ok() {
             while let Ok(message) = wire::receive(&mut stream, wire::MAX_FRAME) {
                 let mut told = lock(told);
                 match Reply::decode(&message) {
                     Some(Reply::Sidebar(sidebar)) => {
-                        route.follow(true);
+                        line.follow(true);
                         // What a Terminal that is gone was, goes with it.
                         told.facts.retain(|&id, _| sidebar.contains(id));
                         told.sidebar = sidebar.by_clock(crate::core::seconds());
@@ -406,12 +404,12 @@ pub fn follow(told: &Shared, waker: &Waker, route: &super::connection::Connectio
                 }
                 told.changed = true;
                 drop(told);
-                waker.wake();
+                line.waker.wake();
             }
         }
-        route.follow(false);
-        waker.wake();
-        next = route.reconnect(|| true);
+        line.follow(false);
+        line.waker.wake();
+        next = line.reconnect();
     }
 }
 

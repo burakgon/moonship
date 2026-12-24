@@ -8,6 +8,7 @@
 //! has the list of everything, and does what is done once in the program.
 //! Each tells here what one sees in it, and hears here what another has to
 //! tell it.
+use super::connection::Line;
 use super::sidebar::Holds;
 use crate::notifications::Read;
 use crate::settings::Settings;
@@ -111,8 +112,9 @@ struct Known {
     /// How the control channel calls it.
     number: u32,
     view: View,
-    /// None of the first, which who opened it has.
-    window: Option<Window>,
+    /// The window of one of its own, and what it hears its computer by:
+    /// none of the first, which who opened it has.
+    window: Option<(Window, Line)>,
     /// The computer it shows.
     computer: String,
     holds: Holds,
@@ -151,7 +153,7 @@ thread_local! {
 }
 
 impl Register {
-    fn add(&mut self, view: View, window: Option<Window>, computer: &str, holds: Holds) -> u32 {
+    fn add(&mut self, view: View, window: Option<(Window, Line)>, computer: &str, holds: Holds) -> u32 {
         self.came += 1;
         self.open.push(Known { number: self.came, view, window, computer: computer.to_owned(), holds, shows: Vec::new(), visible: None, words: Vec::new() });
         self.came
@@ -172,8 +174,9 @@ pub fn begin(app: App, view: View, settings: Settings, secure: bool) {
 
 /// Another window is open, with what it holds of a computer: the others,
 /// which do not have that any more, are woken. Its number.
-pub fn add(window: Window, computer: &str, holds: Holds) -> u32 {
-    let number = REGISTER.with_borrow_mut(|register| register.add(window.view(), Some(window), computer, holds));
+pub fn add(window: Window, line: Line, holds: Holds) -> u32 {
+    let (view, computer) = (window.view(), line.route.name().to_owned());
+    let number = REGISTER.with_borrow_mut(|register| register.add(view, Some((window, line)), &computer, holds));
     wake_all();
     number
 }
@@ -182,11 +185,14 @@ pub fn add(window: Window, computer: &str, holds: Holds) -> u32 {
 /// it held. It closes in the middle of an event of its own, so the main one
 /// takes it down as it wakes ([`closed`]).
 pub fn close(view: View) {
-    REGISTER.with_borrow_mut(|register| {
+    let gone = REGISTER.with_borrow_mut(|register| {
         register.keys = register.keys.filter(|front| *front != view);
         let gone = register.open.extract_if(.., |known| known.view == view && known.window.is_some());
+        let before = register.closed.len();
         register.closed.extend(gone);
+        register.closed[before..].iter().filter_map(|known| known.window.as_ref()).map(|(_, line)| line.clone()).collect::<Vec<_>>()
     });
+    gone.iter().for_each(Line::end);
     wake_all();
 }
 
@@ -194,7 +200,7 @@ pub fn close(view: View) {
 /// as the caller lets go of them.
 pub fn closed() -> Vec<(Window, String, Holds)> {
     let gone = REGISTER.with_borrow_mut(|register| std::mem::take(&mut register.closed));
-    gone.into_iter().filter_map(|known| Some((known.window?, known.computer, known.holds))).collect()
+    gone.into_iter().filter_map(|known| Some((known.window?.0, known.computer, known.holds))).collect()
 }
 
 /// The program ends, and with it the windows that are open yet.

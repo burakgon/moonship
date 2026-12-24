@@ -398,8 +398,8 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
             eprintln!("moonship: browser control unavailable: {reason}");
         }
     }
-    let follower = waker.clone();
-    std::thread::spawn(move || sidebar::follow(&told, &follower, &connection, true));
+    let line = connection.line(&waker);
+    std::thread::spawn(move || sidebar::follow(&told, &line, true));
     if control {
         if mode == Mode::WindowInput {
             window.show();
@@ -714,7 +714,7 @@ fn open(
             .view()
             .use_private_pasteboard(&format!("com.bgnresearch.moonship.test.{}.{nonce}", std::process::id()))?;
     }
-    let waker = window.view().waker();
+    let waker = window.view().own_waker();
     if let Some(slot) = notify_slot {
         match notify::Center::start(BUNDLE_ID, waker.clone()) {
             Ok(center) => {
@@ -734,7 +734,8 @@ fn open(
         let woken = waker.clone();
         let _ = std::thread::Builder::new().name("core-forward".into()).spawn(move || forward::ask(&forwarded, &woken));
     }
-    let replies = waker.clone();
+    // An answer can be for what goes on in another window by then.
+    let replies = window.view().waker();
     std::thread::spawn(move || write(writer, &queue, connection.remote(), || connection.reconnect(|| true), || replies.wake()));
     if let Some((path, seen)) = watched {
         let saved = waker.clone();
@@ -3730,7 +3731,7 @@ impl Viewer {
                         pane.follow();
                     }
                     pane.restore_reading(bar.take_reading(id));
-                    let waker = view.waker();
+                    let waker = view.own_waker();
                     std::thread::spawn(move || pane::read(stream, id, &live, &waker));
                     self.panes.push(pane);
                 }

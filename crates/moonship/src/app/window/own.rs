@@ -141,7 +141,7 @@ impl Viewer {
         if windows::held(self.connection.name()).contains(&holds) {
             return Err("it has a window of its own".into());
         }
-        let connection = Connection::new(self.connection.host().cloned(), false);
+        let connection = self.connection.clone();
         let writer = connection.stream(false).map_err(|e| e.to_string())?;
         let told = sidebar::Shared::default();
         let mut bar = Bar::new(told.clone()).holding(holds.clone());
@@ -152,8 +152,9 @@ impl Viewer {
         if !self.control {
             window.show();
         }
-        let number = windows::add(window, connection.name(), holds);
-        std::thread::spawn(move || sidebar::follow(&told, &waker, &connection, false));
+        let line = connection.line(&waker);
+        let number = windows::add(window, line.clone(), holds);
+        std::thread::spawn(move || sidebar::follow(&told, &line, false));
         Ok(number)
     }
 
@@ -169,7 +170,6 @@ impl Viewer {
         self.key = false;
         self.hold_keys();
         self.tell_focus(view);
-        self.connection.retire();
         view.release_private_pasteboard();
         windows::close(view);
     }

@@ -121,9 +121,8 @@ impl Parked {
         let told = sidebar::Shared::default();
         let mut bar = Bar::new(told.clone());
         bar.away = connection.remote();
-        let route = connection.clone();
-        let waker = view.waker();
-        std::thread::spawn(move || sidebar::follow(&told, &waker, &route, false));
+        let line = connection.line(&view.own_waker());
+        std::thread::spawn(move || sidebar::follow(&told, &line, false));
         let route = connection.clone();
         let replies = view.waker();
         std::thread::spawn(move || write(writer, &queue, route.remote(), || route.reconnect(|| true), || replies.wake()));
