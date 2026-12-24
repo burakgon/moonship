@@ -767,6 +767,32 @@ fn a_commit_in_both_says_which_it_passed_by_and_why() {
     assert!(both.message().contains("In both"), "{}", both.message());
 }
 
+/// Where Git began to wait in one of them meanwhile, as in a merge that an
+/// agent began, a commit in several stops there and says so as that one's row
+/// does. The message is there for the next of those that are left.
+#[test]
+fn a_commit_in_several_stops_where_a_merge_began_meanwhile() {
+    let mut both = Both::with_all_staged(|host, web, _| {
+        let docs = repository(host, "docs");
+        git_in(&docs, &host.0, &["switch", "-q", "-c", "topic"]);
+        std::fs::write(docs.join("README.md"), "two\n").unwrap();
+        git_in(&docs, &host.0, &["add", "README.md"]);
+        host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", docs.to_str().unwrap()]);
+        install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\ngit -C ../server rev-parse HEAD > ../server/.git/MERGE_HEAD\n");
+    });
+    both.allow("web");
+    both.write_message("In all");
+    both.choose("Commit 4 Files in 3 Repositories");
+    both.says("said Committed in web. server and docs were not committed: Merging in server.");
+    both.is_chosen("server");
+    both.says("continue Continue Merge in server");
+    assert_eq!(both.last(), ["In all", "Start"]);
+    both.app.click("ship-repository 2");
+    both.is_chosen("docs");
+    both.says("next Commit 1 File in docs");
+    assert!(both.message().contains("In all"), "{}", both.message());
+}
+
 /// A push in both that asks before it goes in the second says over its
 /// question what was pushed, and no more once that is answered.
 #[test]

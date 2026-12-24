@@ -399,14 +399,19 @@ impl Round {
     /// Begins its commit or its push, by what was read of it just now.
     fn begin(&mut self, view: View, work: &mut Work, name: &str) -> Next {
         let Some(state) = work.state.as_ref().filter(|_| work.unread.is_none()) else { return Next::Stops(None) };
-        let why = match &state.paused {
-            Some(paused) => Some(format!("a {} waits there", paused.operation.word())),
-            None if self.push => (state.ahead == 0).then(|| "nothing is left to push there".to_owned()),
-            None => (state.staged() == 0).then(|| "nothing is staged there any more".to_owned()),
+        // Where Git waits by now, as in a merge that an agent began, it is
+        // said as its row in the list says it.
+        if state.paused.is_some() || state.files.iter().any(|row| row.status == 'U') {
+            let words = Brief::of(state, None).waiting().map(|(words, _)| words);
+            return Next::Stops(words.map(|words| if self.left.len() == 1 { words } else { format!("{words} in {name}") }));
+        }
+        let why = match self.push {
+            true => (state.ahead == 0).then_some("nothing is left to push there"),
+            false => (state.staged() == 0).then_some("nothing is staged there any more"),
         };
         let waits = state.programs.is_some();
         if let Some(why) = why {
-            return Next::Passes(why);
+            return Next::Passes(why.to_owned());
         }
         if self.push {
             work.plan = None;
@@ -449,10 +454,11 @@ impl Round {
         self.passed.iter().any(|((of, _), _)| of == id)
     }
 
-    /// The message that did not go to all is in one field at the end, the one
-    /// in sight: that of `holds`, which stopped it, or which was passed by and
-    /// is the next to commit in. It is not that one's own, and no other has
-    /// it, so that it is corrected in one place.
+    /// The message that did not go to all is in one field at the end: that of
+    /// `holds`, which stopped it, or is the next that is left where Git waits
+    /// in that one, or was passed by and is the next to commit in. It is not
+    /// that one's own, and no other has it, so that it is corrected in one
+    /// place.
     fn leaves<'a>(&self, works: impl Iterator<Item = &'a mut Work>, holds: Option<&str>) {
         if self.message.is_empty() {
             return;
@@ -1159,7 +1165,7 @@ impl Shipping {
         let amended = std::iter::once(&from).chain(&all.ids).find(|id| !all.push && self.work_of(id).is_some_and(Work::amends)).cloned();
         self.forget_said();
         if let Some(id) = amended {
-            self.turn_to(&id, Instant::now());
+            self.show_next(&id, Instant::now());
             self.keys = self.work_mut().is_some_and(Work::waits_for_amend);
             return;
         }
@@ -1246,19 +1252,21 @@ impl Shipping {
             several.after(&chosen.id).filter(|_| bare && !round.push)
         });
         let next = next.flatten();
-        let holds = stopped.as_ref().map(|(id, _)| id).or(next.as_ref().filter(|id| round.passes(id)));
-        round.leaves(self.works.iter_mut().filter(|work| several.is(&work.connection, &work.row)), holds.map(String::as_str));
-        match (stopped, next) {
-            // The one that refused is chosen, with what it said and its
-            // message as it was.
-            (Some((id, _)), _) if front => self.turn_to(&id, now),
-            (Some((id, _)), _) => several.turn(&id),
-            (None, Some(next)) if front => self.show_next(&next, now),
-            (None, Some(next)) => {
-                several.turn(&next);
-                several.stand = Stand::Shows(next);
+        // Where Git waits there is no message to write: that is for the next
+        // of those that are left.
+        let paused = |id: &str| self.works.iter().any(|work| work.id == id && work.state.as_ref().is_some_and(|state| state.paused.is_some()));
+        let of = stopped.as_ref().map(|(id, _)| round.left.iter().map(|(left, _)| left).find(|left| !paused(left)).unwrap_or(id));
+        let holds = of.or(next.as_ref().filter(|id| round.passes(id))).cloned();
+        round.leaves(self.works.iter_mut().filter(|work| several.is(&work.connection, &work.row)), holds.as_deref());
+        // The one that stopped it is chosen, with what it said and its message
+        // as it was; else the next that has files.
+        match stopped.map(|(id, _)| id).or(next) {
+            Some(id) if front => self.show_next(&id, now),
+            Some(id) => {
+                several.turn(&id);
+                several.stand = Stand::Shows(id);
             }
-            (None, None) => {}
+            None => {}
         }
         (self.several[at].said, self.several[at].tells) = (Some(said).filter(|said| !said.is_empty()), !front);
         front

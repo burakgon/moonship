@@ -136,7 +136,8 @@ at a diff does not. The last steps under the arrow are for all of them, such as
 **Commit 4 Files in web and server**. The message in sight goes to each, and
 what you wrote for one alone is there again after; left empty, the agent writes
 one for each. It goes on while you are in another workspace, stops at the first
-that refuses, and says which went.
+that refuses, or where Git began to wait meanwhile, as in a merge, and says
+which went and which did not.
 
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and
