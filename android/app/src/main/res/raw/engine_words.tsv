@@ -1558,6 +1558,44 @@ Its arguments say no servers	Argümanları sunucu kullanılmamasını söylüyor
 Your organization manages its servers	Sunucularını kuruluşunuz yönetiyor
 It reads servers only from a list of its own, and MCP Servers has not asked you yet whether yours go there	Sunucuları yalnızca kendi listesinden okur ve MCP Sunucuları, sizinkiler oraya eklensin mi diye henüz sormadı
 Its list could not be changed: Moonship may not write to it.	Listesi değiştirilemedi: Moonship’in oraya yazma izni yok.
+Its list could not be changed: Moonship may not read it.	Listesi değiştirilemedi: Moonship’in onu okuma izni yok.
+Its list could not be changed: it is not text.	Listesi değiştirilemedi: metin değil.
+Its list could not be changed: it does not read as TOML.	Listesi değiştirilemedi: TOML olarak okunamıyor.
+Its list could not be changed: it does not read as JSON.	Listesi değiştirilemedi: JSON olarak okunamıyor.
+Its list could not be changed: it holds something else than settings.	Listesi değiştirilemedi: içinde ayarlardan başka bir şey var.
+Its list could not be changed: its mcpServers are something else than servers by their names.	Listesi değiştirilemedi: mcpServers bölümünde adlarıyla yazılmış sunuculardan başka bir şey var.
+Its list could not be changed: it has a comment or a comma too many, which plain JSON has not.	Listesi değiştirilemedi: düz JSON’da olmayan bir açıklama ya da fazladan bir virgül içeriyor.
+Its list could not be changed: it has the line ends of Windows, which Codex would change throughout.	Listesi değiştirilemedi: satır sonları Windows’unki gibi ve Codex hepsini değiştirirdi.
+Its list could not be changed: its servers stand in one pair of braces, which Codex itself would break.	Listesi değiştirilemedi: sunucuları tek bir süslü parantez çiftinin içinde ve Codex bunu bozardı.
+Its list could not be changed: it is a link that leads nowhere.	Listesi değiştirilemedi: hiçbir yere götürmeyen bir bağlantı.
+Its list could not be changed: it was changed at that very moment.	Listesi değiştirilemedi: tam o anda başka bir değişiklik yapıldı.
+Its list could not be changed: Codex itself cannot read it.	Listesi değiştirilemedi: Codex’in kendisi de onu okuyamıyor.
+Its list could not be changed: Codex did not answer.	Listesi değiştirilemedi: Codex yanıt vermedi.
+Its list could not be changed: Codex did not take the change.	Listesi değiştirilemedi: Codex değişikliği kabul etmedi.
+Its list could not be changed: Codex would have changed more of it than its servers, so it is as it was.	Listesi değiştirilemedi: Codex sunucularından fazlasını değiştirecekti, bu yüzden olduğu gibi bırakıldı.
+Its list could not be changed: Moonship has no folder to ask Codex from.	Listesi değiştirilemedi: Moonship’in Codex’i başlatacağı bir klasör yok.
+Its list could not be changed: macOS runs Moonship from a copy until Moonship.app is in Applications.	Listesi değiştirilemedi: Moonship.app Uygulamalar klasörüne taşınana kadar macOS onu bir kopyadan çalıştırıyor.
+%s could not be changed: Moonship may not read it.	%s değiştirilemedi: Moonship’in onu okuma izni yok.
+%s could not be changed: Moonship may not write to it.	%s değiştirilemedi: Moonship’in oraya yazma izni yok.
+%s could not be changed: it is not text.	%s değiştirilemedi: metin değil.
+%s could not be changed: it does not read as TOML.	%s değiştirilemedi: TOML olarak okunamıyor.
+%s could not be changed: it does not read as JSON.	%s değiştirilemedi: JSON olarak okunamıyor.
+%s could not be changed: it holds something else than settings.	%s değiştirilemedi: içinde ayarlardan başka bir şey var.
+%s could not be changed: its mcpServers are something else than servers by their names.	%s değiştirilemedi: mcpServers bölümünde adlarıyla yazılmış sunuculardan başka bir şey var.
+%s could not be changed: it has a comment or a comma too many, which plain JSON has not.	%s değiştirilemedi: düz JSON’da olmayan bir açıklama ya da fazladan bir virgül içeriyor.
+%s could not be changed: it has the line ends of Windows, which Codex would change throughout.	%s değiştirilemedi: satır sonları Windows’unki gibi ve Codex hepsini değiştirirdi.
+%s could not be changed: its servers stand in one pair of braces, which Codex itself would break.	%s değiştirilemedi: sunucuları tek bir süslü parantez çiftinin içinde ve Codex bunu bozardı.
+%s could not be changed: it is a link that leads nowhere.	%s değiştirilemedi: hiçbir yere götürmeyen bir bağlantı.
+%s could not be changed: it was changed at that very moment.	%s değiştirilemedi: tam o anda başka bir değişiklik yapıldı.
+%s could not be changed: Codex itself cannot read it.	%s değiştirilemedi: Codex’in kendisi de onu okuyamıyor.
+%s could not be changed: Codex did not answer.	%s değiştirilemedi: Codex yanıt vermedi.
+%s could not be changed: Codex did not take the change.	%s değiştirilemedi: Codex değişikliği kabul etmedi.
+%s could not be changed: Codex would have changed more of it than its servers, so it is as it was.	%s değiştirilemedi: Codex sunucularından fazlasını değiştirecekti, bu yüzden olduğu gibi bırakıldı.
+%s could not be changed: Moonship has no folder to ask Codex from.	%s değiştirilemedi: Moonship’in Codex’i başlatacağı bir klasör yok.
+%s could not be changed: macOS runs Moonship from a copy until Moonship.app is in Applications.	%s değiştirilemedi: Moonship.app Uygulamalar klasörüne taşınana kadar macOS onu bir kopyadan çalıştırıyor.
+%1$s has a “%2$s” of its own, which Codex would mix with this one	%1$s projesinin kendi “%2$s” sunucusu var ve Codex ikisini karıştırırdı
+The variable %s is not set.	%s değişkeni tanımlı değil.
+The value of %s is one line.	%s değeri tek satır olmalı.
 Update %s to give it this server	Bu sunucuyu alması için %s güncellenmeli
 Moonship could not read your MCP servers in %1$s: %2$s. It changes none of them until that file reads again.	Moonship MCP sunucularınızı okuyamadı (%1$s): %2$s. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 It did not take them, and says why in this chat	Onları kabul etmedi; nedenini bu sohbette söylüyor
