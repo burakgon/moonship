@@ -544,6 +544,8 @@ pub struct Pane {
     /// Its card is at the foot, as it would lie over what it found at the
     /// top.
     low: Cell<bool>,
+    /// Where its rows were as they were drawn last.
+    rows: Cell<Option<renderer::Grid>>,
     /// Its chat is shown in place of its Terminal: its find bar looks in
     /// the chat, and the Core is not asked.
     pub talk: bool,
@@ -825,6 +827,7 @@ impl Pane {
             finding: None,
             lit: Vec::new(),
             low: Cell::new(false),
+            rows: Cell::new(None),
             talk: false,
             asleep: false,
             copy: None,
@@ -1300,6 +1303,7 @@ impl Pane {
         let composing = if self.finding.is_some() || self.copying() { ("", 0) } else { composing };
         let found = self.found_cells(live);
         let grid = self.grid(shown);
+        self.rows.set(Some(grid));
         renderer::View {
             id: self.id,
             connection,
@@ -1563,6 +1567,13 @@ impl Pane {
 
     fn grid(&self, screen: &vt::Screen) -> renderer::Grid {
         renderer::Grid::fit(self.at, self.room, self.cell, screen.size())
+    }
+
+    /// What is left in sight of the row that `bar`, over the Pane's foot,
+    /// cuts in half: it is covered as well, so that whole rows end there.
+    pub fn half_row(&self, bar: Rect) -> Option<Rect> {
+        let top = self.rows.get()?.whole_over(bar.y);
+        (top < bar.y).then(|| Rect { y: top, height: bar.y - top, ..bar })
     }
 
     fn mouse_position(&self, x: f64, y: f64) -> (u16, u16, u32, u32) {

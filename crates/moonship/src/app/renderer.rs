@@ -231,6 +231,13 @@ impl Grid {
         self.edge(1, row)
     }
 
+    /// Where the row begins that something laid over all from `y` down would
+    /// cut in half; `y` itself where it cuts none.
+    pub fn whole_over(self, y: i32) -> i32 {
+        let row = usize::from(self.cell_at(0., f64::from(y - 1)).1);
+        if self.y(row + 1) <= y { y } else { self.y(row).min(y) }
+    }
+
     fn zoom(self, cell: (usize, usize)) -> f32 {
         self.cell[1] / cell.1 as f32
     }
@@ -1023,6 +1030,19 @@ mod grid_tests {
                 grid.pixel_at(5000.0, 5000.0, (9, 18)),
                 (u32::from(size.0) * 9 - 1, u32::from(size.1) * 18 - 1)
             );
+        }
+    }
+
+    #[test]
+    fn what_lies_over_the_foot_leaves_whole_rows_above_it() {
+        for (room, size) in [((410, 501), (45, 27)), ((385, 712), (164, 57)), ((340, 216), (80, 24))] {
+            let grid = Grid::fit((13, 17), room, (9, 18), size);
+            let tops: Vec<i32> = (0..=usize::from(size.1)).map(|row| grid.y(row)).collect();
+            for y in 0..17 + room.1 as i32 {
+                let from = grid.whole_over(y);
+                let cut = tops.windows(2).find(|row| row[0] < y && y < row[1]);
+                assert_eq!(from, cut.map_or(y, |row| row[0]), "{room:?} y={y}");
+            }
         }
     }
 

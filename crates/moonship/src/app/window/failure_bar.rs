@@ -184,6 +184,9 @@ impl Viewer {
         let c = &theme.chrome;
         let mut p = Paint { marks: over, scale: self.glyphs.scale };
         let bad = theme.status_label("error");
+        if let Some(half) = self.panes.get(self.focused).and_then(|pane| pane.half_row(at.bar)) {
+            p.fill(half, 0., tint(theme.background, 0xff));
+        }
         p.fill(at.bar, 0., tint(theme.plane(1), 0xff));
         p.fill(Rect { height: p.px(1.).max(1), ..at.bar }, 0., tint(bad, 0x80));
         let x = at.bar.x + p.px(14.);

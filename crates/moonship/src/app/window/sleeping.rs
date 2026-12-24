@@ -318,6 +318,9 @@ impl Viewer {
             let failed = phase == Phase::NotWoken;
             let bad = theme.status_label("error");
             let lit = self.sleeping.lit.is_some_and(|(of, since)| of == id && since.elapsed() < LIT);
+            if let Some(half) = self.panes.iter().find(|pane| pane.id == id).and_then(|pane| pane.half_row(at.bar)) {
+                p.fill(half, 0., tint(theme.background, 0xff));
+            }
             p.fill(at.bar, 0., tint(theme.plane(1), 0xff));
             if lit {
                 p.fill(at.bar, 0., theme.over());
