@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 use desktop::graphics::Target;
 use desktop::window::{Dropped, Event, MenuItem, MouseKind, OptionKey, View, Window, choose_in_dock, dock_titles, open_with_app, reopen_app};
 
-use super::{APP, DEVICE, Heard, MENUS, closes_in, letter, new_tab, open, open_to, until};
+use super::{APP, DEVICE, Heard, MENUS, NEW_TAB, closes_in, letter, new_tab, open, open_to, until};
 
 pub const CASES: &[(&str, fn())] = &[
     ("what_gtk_tells_is_for_the_window_it_is_told_of", what_gtk_tells_is_for_the_window_it_is_told_of),
     ("a_menu_is_answered_by_its_window", a_menu_is_answered_by_its_window),
+    ("the_menu_is_made_as_it_opens", the_menu_is_made_as_it_opens),
     ("a_window_closes_in_the_middle_of_what_gtk_tells_it", a_window_closes_in_the_middle_of_what_gtk_tells_it),
     ("a_window_that_went_answers_with_nothing", a_window_that_went_answers_with_nothing),
     ("the_first_window_has_what_the_app_has_once", the_first_window_has_what_the_app_has_once),
@@ -71,6 +72,11 @@ gtk!(
     g_source_remove(source: u32) -> i32;
     g_type_name(kind: usize) -> *const c_char;
     g_object_unref(object: Ptr);
+    g_menu_model_get_n_items(menu: Ptr) -> i32;
+    g_menu_model_get_item_link(menu: Ptr, at: i32, link: *const c_char) -> Ptr;
+    g_menu_model_get_item_attribute_value(menu: Ptr, at: i32, attribute: *const c_char, kind: Ptr) -> Ptr;
+    g_variant_get_string(value: Ptr, length: *mut usize) -> *const c_char;
+    g_variant_unref(value: Ptr);
     g_object_notify(object: Ptr, property: *const c_char);
     g_object_class_find_property(class: Ptr, name: *const c_char) -> Ptr;
     g_object_get_property(object: Ptr, name: *const c_char, value: *mut Value);
@@ -98,6 +104,7 @@ gtk!(
     gtk_widget_get_clipboard(widget: Ptr) -> Ptr;
     gtk_widget_observe_controllers(widget: Ptr) -> Ptr;
     gtk_widget_activate_action_variant(widget: Ptr, name: *const c_char, argument: Ptr) -> i32;
+    gtk_popover_menu_get_menu_model(menu: Ptr) -> Ptr;
     gtk_widget_paintable_new(widget: Ptr) -> Ptr;
     gtk_snapshot_new() -> Ptr;
     gtk_snapshot_free_to_node(snapshot: Ptr) -> Ptr;
@@ -319,6 +326,7 @@ fn a_menu_is_answered_by_its_window() {
     let windows = [open("one", &heard), open("other", &heard)];
     for window in &windows {
         window.view().set_menus(MENUS).unwrap();
+        window.view().open_main_menu();
         window.view().pop_up_menu_at(rows(), 20., 20.);
     }
     for (title, still) in [("one", "other"), ("other", "one"), ("one", "other")] {
@@ -326,6 +334,53 @@ fn a_menu_is_answered_by_its_window() {
         assert_eq!(heard.of(title), ["command(7)", "command(-2147483648)", "command(2147483647)"]);
         assert_eq!(heard.of(still), [""; 0]);
     }
+}
+
+/// What the rows of a menu say, those of its sections and pages among them.
+fn labels(menu: Ptr) -> Vec<String> {
+    let mut all = Vec::new();
+    // SAFETY: a live menu; what is asked of it is given with a reference.
+    unsafe {
+        for at in 0..g_menu_model_get_n_items(menu) {
+            let label = g_menu_model_get_item_attribute_value(menu, at, c"label".as_ptr(), null_mut());
+            if !label.is_null() {
+                all.push(CStr::from_ptr(g_variant_get_string(label, null_mut())).to_string_lossy().into_owned());
+                g_variant_unref(label);
+            }
+            for link in [c"section", c"submenu"] {
+                let linked = g_menu_model_get_item_link(menu, at, link.as_ptr());
+                if !linked.is_null() {
+                    all.extend(labels(linked));
+                    g_object_unref(linked);
+                }
+            }
+        }
+    }
+    all
+}
+
+/// GTK keeps for good what it makes of a menu, so that there is none until it
+/// is asked for, however often what it is to say has changed before.
+fn the_menu_is_made_as_it_opens() {
+    let heard = Heard::default();
+    let one = open("one", &heard);
+    let view = one.view();
+    // SAFETY: a live menu, as each is in turn.
+    let menus = || parts("one", "GtkPopoverMenu").into_iter().map(|menu| labels(unsafe { gtk_popover_menu_get_menu_model(menu) })).collect::<Vec<_>>();
+    view.set_menus(MENUS).unwrap();
+    for title in ["New Work", "New Page"] {
+        view.retitle(NEW_TAB, title).unwrap();
+    }
+    view.check(NEW_TAB, true).unwrap();
+    assert_eq!(menus(), [[""; 0]; 0]);
+    view.open_main_menu();
+    assert_eq!(menus(), [["New Page"]]);
+    // What changes under it is there the next time.
+    view.retitle(NEW_TAB, "New Work").unwrap();
+    assert_eq!(menus(), [["New Page"]]);
+    view.open_main_menu();
+    view.open_main_menu();
+    assert_eq!(menus(), [["New Work"]]);
 }
 
 fn a_window_closes_in_the_middle_of_what_gtk_tells_it() {
@@ -351,6 +406,7 @@ fn a_window_closes_in_the_middle_of_what_gtk_tells_it() {
     let menu = |action: &'static str| {
         move |window: View| {
             window.set_menus(MENUS).unwrap();
+            window.open_main_menu();
             window.pop_up_menu_at(rows(), 20., 20.);
             choose("one", action);
         }

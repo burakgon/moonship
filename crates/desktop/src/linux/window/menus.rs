@@ -625,12 +625,13 @@ unsafe fn append(section: Ptr, group: Ptr, added: &mut HashSet<String>, scope: &
     }
 }
 
+/// Makes the primary menu anew, where what it says has changed since: as it
+/// opens, and not at each change. There are many more of those, and GTK keeps
+/// for good what it makes of a menu's pages.
 fn rebuild_gtk_menu(s: &State) {
-    if menu_visible(s) {
-        s.menu_dirty.set(true);
+    if !s.menu_dirty.replace(false) {
         return;
     }
-    s.menu_dirty.set(false);
     let menus = s.menus.borrow().clone();
     if menus.is_empty() {
         return;
@@ -713,7 +714,7 @@ fn rebuild_gtk_menu(s: &State) {
 
 pub(super) fn sync_fullscreen() {
     if let Some(s) = current() {
-        rebuild_gtk_menu(&s);
+        s.menu_dirty.set(true);
     }
 }
 
@@ -734,12 +735,16 @@ fn close_others() {
 
 pub(super) fn open_main_menu() {
     let Some(s) = current() else { return };
+    let open = menu_visible(&s);
+    if !open {
+        rebuild_gtk_menu(&s);
+    }
     let pop = s.main_popover.get();
     if s.menu_model.get().is_null() || pop.is_null() {
         return;
     }
     unsafe {
-        if gtk_widget_get_visible(pop) != 0 {
+        if open {
             gtk_popover_popdown(pop);
         } else {
             close_others();
@@ -772,10 +777,6 @@ pub(super) unsafe fn uninstall(s: &State) {
 
 extern "C" fn main_popover_closed(_: Ptr, window: Ptr) {
     let Some(_here) = Here::of(window) else { return };
-    let s = state();
-    if s.menu_dirty.get() {
-        rebuild_gtk_menu(&s);
-    }
     // GTK restores the popover's anchor after emitting closed. Move
     // focus on the next main-loop iteration so F10/Escape always
     // gives the keyboard back to the terminal.
@@ -812,13 +813,12 @@ extern "C" fn menu_action_activated(_: Ptr, _: Ptr, chosen: Ptr) {
 
 impl View {
     /// Local Chromium tabs and the updater belong to the desktop installation.
-    /// Rebuild when the user moves between computers, even if the menu is open.
     pub fn set_desktop_commands(self, local: bool, updater: bool) {
         let Some((_here, s)) = self.enter() else { return };
         let browser = local && super::browser::available();
         let browser_changed = s.browser_commands.replace(browser) != browser;
         if s.update_command.replace(updater) != updater || browser_changed {
-            rebuild_gtk_menu(&s);
+            s.menu_dirty.set(true);
         }
     }
     /// Gives the window its menus. What it says of their items holds in the
@@ -826,7 +826,7 @@ impl View {
     pub fn set_menus(self, menus: &[Menu]) -> Result<(), String> {
         let Some((_here, s)) = self.enter() else { return closed() };
         s.menus.replace(menus.iter().map(|menu| (menu.title, menu.items)).collect());
-        rebuild_gtk_menu(&s);
+        s.menu_dirty.set(true);
         Ok(())
     }
     pub fn menus(self) -> Result<String, String> {
@@ -883,7 +883,7 @@ impl View {
         let made = title_made(&s, tag).ok_or("no such menu item")?;
         let known = s.titles.borrow_mut().insert(tag, title.into());
         if known.as_deref().unwrap_or(made) != title {
-            rebuild_gtk_menu(&s);
+            s.menu_dirty.set(true);
         }
         Ok(())
     }
@@ -904,7 +904,7 @@ impl View {
             s.hidden.borrow_mut().remove(&tag)
         };
         if changed {
-            rebuild_gtk_menu(&s);
+            s.menu_dirty.set(true);
         }
         Ok(())
     }
@@ -916,13 +916,8 @@ impl View {
         } else {
             s.checked.borrow_mut().remove(&tag)
         };
-        let group = s.action_group.get();
-        if changed && !group.is_null() {
-            let act_name = name(&command_action_name(tag));
-            let exists = unsafe { !g_action_map_lookup_action(group, act_name.as_ptr()).is_null() };
-            if exists {
-                rebuild_gtk_menu(&s);
-            }
+        if changed {
+            s.menu_dirty.set(true);
         }
         Ok(())
     }

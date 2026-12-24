@@ -91,7 +91,6 @@ library!(c"libgtk-4.so.1",
     g_simple_action_new(name:*const c_char,parameter_type:Ptr) -> Ptr;
     g_simple_action_new_stateful(name:*const c_char,parameter_type:Ptr,state:Ptr) -> Ptr;
     g_action_map_add_action(map:Ptr,action:Ptr);
-    g_action_map_lookup_action(map:Ptr,name:*const c_char) -> Ptr;
     g_variant_new_string(s:*const c_char) -> Ptr;
     g_variant_new_boolean(b:i32) -> Ptr;
     g_object_unref(o:Ptr);
@@ -171,6 +170,7 @@ struct State {
     menu_at: Cell<[i32; 4]>,
     menu_model: Cell<Ptr>,
     action_group: Cell<Ptr>,
+    /// What the primary menu says changed since it was made.
     menu_dirty: Cell<bool>,
     browser_commands: Cell<bool>,
     update_command: Cell<bool>,
