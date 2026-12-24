@@ -62,6 +62,12 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
                 fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
         }
         Group {
+            Detail(t(R.string.release_sleep), Modifier.testTag("release-sleep"),
+                subtitle = t(R.string.release_sleep_hint), icon = icon(G.Moon))
+            Rule(inset)
+            Detail(t(R.string.release_servers), Modifier.testTag("release-servers"),
+                subtitle = t(R.string.release_servers_hint), icon = icon(G.Plug))
+            Rule(inset)
             Detail(t(R.string.release_ran), Modifier.testTag("release-ran"),
                 subtitle = t(R.string.release_ran_hint), icon = icon(G.CircleCheck))
             Rule(inset)
@@ -76,12 +82,6 @@ internal fun ReleaseNotes(load: suspend () -> PublicRelease? = { ReleaseFeed.loa
             Rule(inset)
             Detail(t(R.string.release_notes), Modifier.testTag("release-notes"),
                 subtitle = t(R.string.release_notes_hint), icon = icon(G.ListChecks))
-            Rule(inset)
-            Detail(t(R.string.release_said), Modifier.testTag("release-said"),
-                subtitle = t(R.string.release_said_hint), icon = icon(G.TextSearch))
-            Rule(inset)
-            Detail(t(R.string.release_drawn), Modifier.testTag("release-drawn"),
-                subtitle = t(R.string.release_drawn_hint), icon = icon(G.Network))
             Rule(inset)
             Detail(t(R.string.release_preview), Modifier.testTag("release-preview"),
                 subtitle = t(R.string.release_github_hint), icon = icon(G.BookOpen),

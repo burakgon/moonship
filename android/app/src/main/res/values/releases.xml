@@ -11,7 +11,11 @@
     <string name="release_ahead">The GitHub release is newer than your installed %1$s build.</string>
     <string name="release_equal">The version number matches your installed %1$s build.</string>
     <string name="release_behind">Your installed %1$s build is newer than the GitHub release.</string>
-    <string name="release_computer">What ran needs Moonship 0.39 on the computer too. Groups, going back and notes need 0.38.</string>
+    <string name="release_computer">Sleep and MCP servers need Moonship 0.40 on the computer too, what ran needs 0.39, and groups, going back and notes 0.38.</string>
+    <string name="release_sleep">An agent can sleep</string>
+    <string name="release_sleep_hint">Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it.</string>
+    <string name="release_servers">One list of MCP servers</string>
+    <string name="release_servers_hint">Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools.</string>
     <string name="release_ran">Did the tests really pass?</string>
     <string name="release_ran_hint">Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed.</string>
     <string name="release_scroll">Text stays under your finger</string>
@@ -22,8 +26,4 @@
     <string name="release_back_hint">Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back.</string>
     <string name="release_notes">Notes on a plan</string>
     <string name="release_notes_hint">Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along.</string>
-    <string name="release_said">Find what was said</string>
-    <string name="release_said_hint">Resume a Conversation looks into the conversations too, not only at their titles.</string>
-    <string name="release_drawn">Diagrams and formulas</string>
-    <string name="release_drawn_hint">They are drawn in the answer. Tap a diagram to see it large and to share it.</string>
 </resources>

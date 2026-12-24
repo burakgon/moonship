@@ -23,6 +23,16 @@ struct NewsPage: View {
             }
             Section {
                 NewRow(
+                    sign: "moon.zzz", name: "An agent can sleep",
+                    detail:
+                        "Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it."
+                )
+                NewRow(
+                    sign: "puzzlepiece.extension", name: "One list of MCP servers",
+                    detail:
+                        "Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools."
+                )
+                NewRow(
                     sign: "checkmark.circle", name: "Did the tests really pass?",
                     detail:
                         "Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed."
@@ -47,15 +57,10 @@ struct NewsPage: View {
                     detail:
                         "Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along."
                 )
-                NewRow(
-                    sign: "text.magnifyingglass", name: "Find what was said",
-                    detail: "Resume a Conversation looks into the conversations too, not only at their titles.")
-                NewRow(
-                    sign: "flowchart", name: "Diagrams and formulas",
-                    detail: "They are drawn in the answer. Tap a diagram to see it large and to share it.")
             } footer: {
                 Text(
-                    "What ran needs Moonship 0.39 on the computer too. Groups, going back and notes need 0.38.")
+                    "Sleep and MCP servers need Moonship 0.40 on the computer too, what ran needs 0.39, and groups, going back and notes 0.38."
+                )
             }
             Section {
                 NavigationLink("Release Notes", value: MoreRoute.notes)

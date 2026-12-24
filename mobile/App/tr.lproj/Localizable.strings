@@ -2047,7 +2047,11 @@
 "Keep Planning with %lld Notes" = "%lld Notla Plana Devam Et";
 "%@ answered it already. What you wrote for it is in the field." = "%@ zaten yanıtladı. Onun için yazdıklarınız alanda.";
 
-/* What is new in 0.38 and 0.39, on the page of that name */
+/* What is new since 0.38, on the page of that name */
+"An agent can sleep" = "Ajanlar uyuyabilir";
+"Put to Sleep in a row’s menu ends its program and frees its memory. Its conversation stays, and your next message wakes it." = "Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.";
+"One list of MCP servers" = "Tek bir MCP sunucusu listesi";
+"Write a server down once on the computer, and every agent has it. A chat’s page About shows them and their tools." = "Sunucuyu bilgisayarda bir kez yazın, her ajan kullansın. Sohbetin Hakkında sayfası sunucuları ve araçlarını gösterir.";
 "Did the tests really pass?" = "Testler gerçekten geçti mi?";
 "Under an answer stands what ran and how it ended, whatever the agent says of it. Tap it to read what each run printed." = "Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.";
 "Text stays under your finger" = "Metin parmağınızın altında kalır";
@@ -2058,11 +2062,7 @@
 "Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back." = "Buradan Düzenle, Terminal’de çalışan Claude Code, Codex ve Pi’nin sohbetinde de var. Geri Al her şeyi geri getirir.";
 "Notes on a plan" = "Plana notlar";
 "Tap a line of a plan that waits for you and say what should change. Your answer takes the notes along." = "Sizi bekleyen bir planın satırına dokunup neyin değişmesi gerektiğini yazın. Yanıtınız notları da götürür.";
-"Find what was said" = "Söylenenleri bulun";
-"Resume a Conversation looks into the conversations too, not only at their titles." = "Konuşmayı Sürdür, başlıkların yanında konuşmaların içinde de arar.";
-"Diagrams and formulas" = "Diyagramlar ve formüller";
-"They are drawn in the answer. Tap a diagram to see it large and to share it." = "Yanıtın içinde çizilirler. Büyük görmek ve paylaşmak için diyagrama dokunun.";
-"What ran needs Moonship 0.39 on the computer too. Groups, going back and notes need 0.38." = "Neyin çalıştığını görmek için bilgisayarda da Moonship 0.39 gerekir; gruplar, geri dönme ve notlar için 0.38 yeter.";
+"Sleep and MCP servers need Moonship 0.40 on the computer too, what ran needs 0.39, and groups, going back and notes 0.38." = "Uyku ve MCP sunucuları için bilgisayarda da Moonship 0.40 gerekir; neyin çalıştığını görmek için 0.39, gruplar, geri dönme ve notlar için 0.38 yeter.";
 
 /* What ran in a turn: the button under its answer, and the sheet that opens, a row for each run */
 "What Ran" = "Neler Çalıştı";

@@ -11,7 +11,11 @@
     <string name="release_ahead">GitHub’daki sürüm, yüklü %1$s sürümünden daha yeni.</string>
     <string name="release_equal">Sürüm numarası yüklü %1$s ile aynı.</string>
     <string name="release_behind">Yüklü %1$s sürümü, GitHub’daki sürümden daha yeni.</string>
-    <string name="release_computer">Neyin çalıştığını görmek için bilgisayarda da Moonship 0.39 gerekir; gruplar, geri dönme ve notlar için 0.38 yeter.</string>
+    <string name="release_computer">Uyku ve MCP sunucuları için bilgisayarda da Moonship 0.40 gerekir; neyin çalıştığını görmek için 0.39, gruplar, geri dönme ve notlar için 0.38 yeter.</string>
+    <string name="release_sleep">Ajanlar uyuyabilir</string>
+    <string name="release_sleep_hint">Satırın menüsündeki Uykuya Al, programını kapatıp belleğini boşaltır. Konuşması durur, bir sonraki mesajınız onu uyandırır.</string>
+    <string name="release_servers">Tek bir MCP sunucusu listesi</string>
+    <string name="release_servers_hint">Sunucuyu bilgisayarda bir kez yazın, her ajan kullansın. Sohbetin Hakkında sayfası sunucuları ve araçlarını gösterir.</string>
     <string name="release_ran">Testler gerçekten geçti mi?</string>
     <string name="release_ran_hint">Ajan ne derse desin, yanıtın altında neyin çalıştığı ve nasıl bittiği yazar. Dokunup her birinin çıktısını okuyun.</string>
     <string name="release_scroll">Metin parmağınızın altında kalır</string>
@@ -22,8 +26,4 @@
     <string name="release_back_hint">Buradan Düzenle, Terminal’de çalışan Claude Code, Codex ve Pi’nin sohbetinde de var. Geri Al her şeyi geri getirir.</string>
     <string name="release_notes">Plana notlar</string>
     <string name="release_notes_hint">Sizi bekleyen bir planın satırına dokunup neyin değişmesi gerektiğini yazın. Yanıtınız notları da götürür.</string>
-    <string name="release_said">Söylenenleri bulun</string>
-    <string name="release_said_hint">Konuşmayı Sürdür, başlıkların yanında konuşmaların içinde de arar.</string>
-    <string name="release_drawn">Diyagramlar ve formüller</string>
-    <string name="release_drawn_hint">Yanıtın içinde çizilirler. Büyük görmek ve paylaşmak için diyagrama dokunun.</string>
 </resources>
