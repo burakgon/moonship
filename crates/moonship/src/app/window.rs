@@ -4110,7 +4110,9 @@ impl Viewer {
             if let Some(thumb) = pane.thumb(live, started) {
                 let [r, g, b] = self.theme.foreground;
                 let alpha = (f64::from(SCROLLER_ALPHA) * thumb.opacity).round() as u8;
-                over.push(Mark::Rect { x: thumb.x, y: thumb.y, width: thumb.width, height: thumb.height, radius: thumb.width / 2, color: [r, g, b, alpha] });
+                // A bar over the Terminal's foot covers what is under it.
+                let height = self.bar_top(pane).map_or(thumb.height, |top| thumb.height.min((top - thumb.y).max(0) as u16));
+                over.push(Mark::Rect { x: thumb.x, y: thumb.y, width: thumb.width, height, radius: thumb.width / 2, color: [r, g, b, alpha] });
                 fading = true;
             }
         }
