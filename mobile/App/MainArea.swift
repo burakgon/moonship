@@ -729,7 +729,7 @@ struct PaneView: View {
             }
             WorkControls(terminal: terminal, full: host.fullScreen)
             if let notice {
-                NoticeLine(Text(verbatim: notice.text), undo: nil)
+                NoticeLine(Text(verbatim: notice.text), undoID: "session-undo", undo: notice.undo)
                     .padding(Measure.margin)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }

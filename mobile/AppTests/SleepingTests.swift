@@ -1,5 +1,6 @@
 import SwiftUI
 import Testing
+import XCTest
 
 @testable import Moonship
 @testable import MoonshipBridge
@@ -7,7 +8,7 @@ import Testing
 /// Agents asleep, as the phone offers it, asks before it, tells what came of
 /// it and wakes them again.
 @MainActor @Suite(.serialized) struct AgentsAsleep {
-    private static func agent(_ id: TerminalID, _ sleep: Sleep, _ says: String = "") -> Facts {
+    fileprivate static func agent(_ id: TerminalID, _ sleep: Sleep, _ says: String = "") -> Facts {
         var facts = Facts(id: id)
         (facts.title, facts.program, facts.app, facts.status) = ("Fix the login", "claude", "claude", "idle")
         (facts.sleep, facts.sleepSays) = (sleep, says)
@@ -31,7 +32,7 @@ import Testing
         }
     }
 
-    private static let one = #"{"slept":[{"id":1,"freed":671088640}],"asks":[],"stays":[]}"#
+    fileprivate static let one = #"{"slept":[{"id":1,"freed":671088640}],"asks":[],"stays":[]}"#
 
     /// A computer with an agent in its Terminal 1, in a window.
     private func computer(_ answers: [String: ([String]) -> String?]) async throws -> (ScriptedComputer, Fleet) {
@@ -566,5 +567,27 @@ import Testing
         try await talk.until {
             talk.shows("chat-queue-now-0") && talk.reads(turn) && talk.shows("chat-queue-send-all")
         }
+    }
+}
+
+/// In the window, where the Terminal of an agent is in front.
+@MainActor final class SleepOverATerminalTests: XCTestCase {
+    /// That it sleeps is taken back there as in a chat and in the list.
+    func testThatOneSleepsIsTakenBackThere() async throws {
+        let stage = try await Stage(["sleep": { _ in AgentsAsleep.one }, "wake": { _ in #"{"waking":[1]}"# }])
+        defer { stage.close() }
+        let (fleet, host, terminal) = (stage.fleet, stage.host, stage.computer.terminal)
+        host.facts[1] = AgentsAsleep.agent(1, .can)
+        fleet.compactColumn = .detail
+        try await stage.until("No Terminal is in sight") { stage.canvas != nil }
+        host.sleeping.put([1], alone: true, in: fleet, say: fleet.sleepVoice(in: terminal))
+        try await stage.until("That it sleeps is not said") { fleet.said(in: terminal)?.undo != nil }
+        host.facts[1] = AgentsAsleep.agent(1, .asleep)
+        host.sleeping.heard()
+        try await stage.press("session-undo")
+        try await stage.until("Its computer is not asked to wake it") { !stage.computer.asked("wake").isEmpty }
+        XCTAssertEqual(stage.computer.asked("wake"), [["wake", "1"]])
+        XCTAssertEqual(host.facts[1]?.sleep, .waking)
+        XCTAssertNil(fleet.said(in: terminal))
     }
 }
