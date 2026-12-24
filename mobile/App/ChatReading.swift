@@ -146,6 +146,8 @@ extension ChatFeed {
     var tellsKinds: Bool { state?.can.contains("context") == true }
     /// It tells how full the conversation is, with what fills it or without.
     var tellsContext: Bool { tellsKinds || state?.can.contains("room") == true }
+    /// It has MCP servers to show, whether it tells how each stands or not.
+    var tellsServers: Bool { state?.can.contains("mcp") == true || state?.can.contains("servers") == true }
 }
 
 /// What the agent has under way, on the plane above the field while it
@@ -336,7 +338,7 @@ struct ChatAboutPage: View {
                         NavigationLink(value: WorkRoute(.agents, terminal, on: host)) { Text("Sub-agents") }
                             .accessibilityIdentifier("chat-about-agents")
                     }
-                    if can.contains("mcp") {
+                    if feed.tellsServers {
                         NavigationLink {
                             ChatPanelLook(feed: feed, panel: .mcp)
                                 .navigationTitle(Text("MCP Servers")).navigationBarTitleDisplayMode(.inline)
@@ -402,7 +404,7 @@ struct ChatAboutPage: View {
             }
         }
         .task {
-            guard can.contains("mcp") else { return }
+            guard feed.tellsServers else { return }
             let told = try? await feed.session.request(["do": "look", "at": "mcp"])
             servers = told?["servers"]?.array?.count
         }

@@ -86,13 +86,16 @@ LOOKS = {
     },
     "mcp": {
         "servers": [
-            {"name": "github", "state": "ready", "where": "Project", "version": "1.8.0", "can": ["toggle", "reconnect"],
+            {"name": "github", "state": "on", "where": "dynamic", "list": True, "version": "1.8.0",
+             "can": ["toggle", "reconnect"],
              "tools": [{"name": "list_pulls", "about": "Lists a repository's pull requests."},
                        {"name": "read_checks", "about": "Reads the checks of a commit."}]},
-            {"name": "browser", "state": "failed", "where": "User", "why": "It exited at start: port 9222 is taken.",
+            {"name": "browser", "state": "failed", "where": "user", "why": "It exited at start: port 9222 is taken.",
              "can": ["toggle", "reconnect"], "tools": []},
-            {"name": "notes", "state": "off", "where": "Project", "can": ["toggle"], "tools": []},
-        ]
+            {"name": "notes", "state": "off", "where": "project", "can": ["toggle"], "tools": []},
+        ],
+        # Of the person's list, and in this chat with its next message.
+        "soon": [{"name": "postgres", "where": "dynamic", "list": True, "from": "message"}],
     },
 }
 

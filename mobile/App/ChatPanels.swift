@@ -37,7 +37,7 @@ enum ChatPanel: String, Identifiable, CaseIterable {
             case .status: can.contains("status")
             case .context: feed.tellsContext
             case .agents: can.contains("agents")
-            case .mcp: can.contains("mcp")
+            case .mcp: feed.tellsServers
             case .todos: feed.items.contains { $0.kind == "plan" } || ["claude", "codex"].contains(feed.hello?.agent ?? "")
             }
         }
@@ -146,65 +146,82 @@ struct ChatPanelLook: View {
     // MARK: MCP servers
 
     @ViewBuilder private func servers(_ told: ChatValue) -> some View {
-        let list = (told["servers"]?.array ?? []).prefix(100)
-        if list.isEmpty {
-            Text("No MCP servers are set up for this conversation.").foregroundStyle(Ink.secondary)
+        let servers = ChatServers(told, of: feed.agentName)
+        if servers.all.isEmpty {
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("No MCP servers are set up for this conversation.")
+                    if servers.listed { Text("Add one in MCP Servers, on a computer.").font(.footnote) }
+                }
+                .foregroundStyle(Ink.secondary)
+            }
         }
-        ForEach(Array(list.enumerated()), id: \.offset) { _, server in
-            let name = server["name"]?.string ?? ""
-            let state = server["state"]?.string ?? ""
-            let can = Set((server["can"]?.array ?? []).compactMap(\.string))
+        ForEach(servers.all) { server in
+            let name = server.name
             Section {
                 HStack(spacing: 10) {
-                    Circle().fill(Self.ink(state)).frame(width: 9, height: 9)
+                    if let ink = server.ink { Circle().fill(ink).frame(width: 9, height: 9) }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: name).font(.body.weight(.medium))
-                        Text(verbatim: [Self.words(state), server["where"]?.string.map(Self.whereWords)]
-                            .compactMap { $0 }.joined(separator: " · "))
-                            .font(.footnote).foregroundStyle(Ink.secondary)
-                        if state == "failed", let why = server["why"]?.string {
-                            Text(verbatim: why).font(.footnote).foregroundStyle(Ink.failedText).lineLimit(3)
+                        if !server.line.isEmpty {
+                            Text(verbatim: server.line).font(.footnote).foregroundStyle(Ink.secondary)
+                        }
+                        if let why = server.why {
+                            Text(verbatim: why).font(.footnote)
+                                .foregroundStyle(server.state == "failed" ? Ink.failedText : Ink.secondary).lineLimit(3)
                         }
                     }
                     Spacer(minLength: 6)
                     if busy.contains(name) { ProgressView().controlSize(.small) }
                 }
                 .accessibilityElement(children: .combine)
-                if can.contains("toggle") {
+                .accessibilityIdentifier("mcp-server-" + name)
+                if server.can.contains("toggle") {
                     Toggle(
                         "Use \(name)",
-                        isOn: Binding(get: { state != "off" }, set: { act(name, $0 ? "on" : "off") })
+                        isOn: Binding(get: { server.state != "off" }, set: { act(name, $0 ? "on" : "off") })
                     )
                     .toggleStyle(GreenSwitch())
                     .disabled(busy.contains(name))
                     .accessibilityIdentifier("mcp-toggle-" + name)
                 }
-                if can.contains("reconnect") && state != "off" {
+                if server.can.contains("reconnect") && server.state != "off" {
                     Button(feed.hello?.agent == "codex" ? "Read Again" : "Reconnect") { act(name, "reconnect") }
                         .disabled(busy.contains(name))
                 }
-                if state == "signin" {
+                if server.state == "signin" {
                     Text("Sign in to \(name) in the window: the browser it opens is on the computer.")
                         .font(.footnote).foregroundStyle(Ink.secondary)
                 }
-                let tools = (server["tools"]?.array ?? []).prefix(80)
+                let tools = server.tools
                 if !tools.isEmpty {
                     let open = shown.contains(name)
                     let opens = Binding(
                         get: { open }, set: { if $0 { shown.insert(name) } else { shown.remove(name) } })
                     FoldRow(open: opens) { Text(tools.count == 1 ? "1 tool" : "\(tools.count) tools") }
                     if open {
-                        ForEach(Array(tools.enumerated()), id: \.offset) { _, tool in
+                        ForEach(Array(tools.prefix(80).enumerated()), id: \.offset) { _, tool in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(verbatim: tool["name"]?.string ?? "").font(.callout.monospaced())
-                                if let about = tool["about"]?.string, !about.isEmpty {
-                                    Text(verbatim: about).font(.footnote).foregroundStyle(Ink.secondary).lineLimit(3)
+                                Text(verbatim: tool.name).font(.callout.monospaced())
+                                if !tool.about.isEmpty {
+                                    Text(verbatim: tool.about).font(.footnote).foregroundStyle(Ink.secondary)
+                                        .lineLimit(3)
                                 }
                             }
                         }
                     }
                 }
+            } header: {
+                if server.id == 0, let count = servers.count { CardTitle(Text(verbatim: count)) }
             }
+        }
+        if !servers.notes.isEmpty {
+            Section {
+                ForEach(servers.notes, id: \.self) { note in
+                    Text(verbatim: note).font(.footnote).foregroundStyle(Ink.secondary)
+                }
+            }
+            .accessibilityIdentifier("mcp-notes")
         }
     }
 
@@ -218,40 +235,6 @@ struct ChatPanelLook: View {
             } catch ChatFailure.refused(let words) {
                 problem = words
             } catch {}
-        }
-    }
-
-    static func words(_ state: String) -> String {
-        switch state {
-        case "on": String(localized: "Connected")
-        case "signin": String(localized: "Needs you to sign in")
-        case "starting": String(localized: "Starting")
-        case "off": String(localized: "Turned off")
-        case "ready": String(localized: "Starts when it is used")
-        default: String(localized: "Failed")
-        }
-    }
-
-    static func ink(_ state: String) -> Color {
-        switch state {
-        case "on": Ink.done
-        case "signin": Ink.waitingText
-        case "starting": Ink.working
-        case "off", "ready": Ink.tertiary
-        default: Ink.failed
-        }
-    }
-
-    static func whereWords(_ place: String) -> String {
-        switch place {
-        case "user": String(localized: "Yours")
-        case "project": String(localized: "This project")
-        case "local": String(localized: "Yours, in this project")
-        case "plugin": String(localized: "A plugin")
-        case "managed", "enterprise": String(localized: "Your organization")
-        case "claudeai": String(localized: "Claude.ai")
-        case "dynamic": String(localized: "Given at start")
-        default: place
         }
     }
 
@@ -338,5 +321,140 @@ struct ChatSheets: ViewModifier {
                 let page: WorkPage = sheet == .panel(.agents) ? .agents : .about(ChatAboutPart(sheet))
                 fleet.open(page, of: terminal.id, on: host)
             }
+    }
+}
+
+/// The MCP servers of a chat's agent, as its computer tells them: with how
+/// each stands where the agent says so, and those of the person's list there
+/// that the chat has not yet beside them.
+struct ChatServers {
+    struct Server: Identifiable {
+        let id: Int
+        let name: String
+        /// How it stands; none where nothing tells that.
+        let state: String?
+        /// Its circle: none where the agent tells no state of any.
+        let ink: Color?
+        /// How it stands, where it is from, and since or until when the chat
+        /// has it: "Connected · Your list".
+        let line: String
+        /// Why it failed, or why the chat is not given it.
+        let why: String?
+        let can: Set<String>
+        let tools: [(name: String, about: String)]
+    }
+
+    let all: [Server]
+    /// How many of its servers are connected; how many there are where the
+    /// agent does not tell that.
+    let count: String?
+    /// The computer has a list for every agent, where one can be added.
+    let listed: Bool
+    /// What is said under them.
+    let notes: [String]
+
+    init(_ told: ChatValue, of agent: String) {
+        let has = Array((told["servers"]?.array ?? []).prefix(100))
+        let soon = (told["soon"]?.array ?? []).prefix(100)
+        let tells = told["tells"]?.string
+        all = (has + soon).enumerated().map { Server($0.offset, $0.element, stands: tells == nil) }
+        listed = tells != nil || told["soon"] != nil
+        if has.isEmpty {
+            count = nil
+        } else if tells == nil {
+            let on = has.filter { $0["state"]?.string == "on" }.count
+            count = String(localized: "\(on) of \(has.count) connected")
+        } else {
+            count = has.count == 1 ? String(localized: "1 server") : String(localized: "\(has.count) servers")
+        }
+        var notes = [String]()
+        if let problem = told["problem"]?.string { notes.append(ChatWords.sentences(problem)) }
+        // What is wrong with it is mended there: a phone reads the list only.
+        if (has + soon).contains(where: { $0["list"]?.bool == true && $0["why"]?.string != nil }) {
+            notes.append(String(localized: "Try or change one of your list in MCP Servers, on a computer."))
+        }
+        if let why = told["none"]?.string {
+            notes.append(String(localized: "\(agent) has none of your list.") + " " + ChatWords.local(why) + ".")
+        }
+        if told["commands"]?.bool == true {
+            notes.append(String(localized: "\(agent) takes only servers that are a command."))
+        }
+        if let tells, !has.isEmpty {
+            let words =
+                switch tells {
+                case "": String(localized: "\(agent) does not tell a chat whether they are connected.")
+                case "/mcps": String(localized: "\(agent) tells its state in its own /mcps, in its Terminal.")
+                default: String(localized: "\(agent) tells its state in its own /mcp, in its Terminal.")
+                }
+            notes.append(words)
+        }
+        self.notes = notes
+    }
+}
+
+extension ChatServers.Server {
+    /// `stands`: the agent tells how its servers stand.
+    init(_ at: Int, _ told: ChatValue, stands: Bool) {
+        id = at
+        name = told["name"]?.string ?? ""
+        let state = told["state"]?.string ?? (stands && told["list"]?.bool != true ? "" : nil)
+        self.state = state
+        // One the chat has not yet is as quiet as one that is off.
+        ink = state.map(Self.ink) ?? (stands ? Ink.tertiary : nil)
+        let place = told["list"]?.bool == true ? String(localized: "Your list") : told["where"]?.string.map(Self.place)
+        let when = Self.when(told["from"]?.string, told["until"]?.string)
+        line = (state == nil ? [when, place] : [state.map(Self.words), place, when])
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        why = told["why"]?.string.flatMap { state == nil || state == "failed" ? ChatWords.local($0) : nil }
+        can = Set((told["can"]?.array ?? []).compactMap(\.string))
+        tools = (told["tools"]?.array ?? []).map { ($0["name"]?.string ?? "", $0["about"]?.string ?? "") }
+    }
+
+    private static func words(_ state: String) -> String {
+        switch state {
+        case "on": String(localized: "Connected")
+        case "signin": String(localized: "Needs you to sign in")
+        case "starting": String(localized: "Starting")
+        case "off": String(localized: "Turned off")
+        case "ready": String(localized: "Starts when it is used")
+        default: String(localized: "Failed")
+        }
+    }
+
+    private static func ink(_ state: String) -> Color {
+        switch state {
+        case "on": Ink.done
+        case "signin": Ink.waitingText
+        case "starting": Ink.working
+        case "off", "ready": Ink.tertiary
+        default: Ink.failed
+        }
+    }
+
+    private static func place(_ word: String) -> String {
+        switch word {
+        case "user": String(localized: "Yours")
+        case "project": String(localized: "This project")
+        case "local": String(localized: "Yours, in this project")
+        case "plugin": String(localized: "A plugin")
+        case "managed", "enterprise": String(localized: "Your organization")
+        case "claudeai": String(localized: "Claude.ai")
+        case "dynamic": String(localized: "Given at start")
+        default: word
+        }
+    }
+
+    /// From when the chat has it as it is in the list, or until when it has
+    /// one that left the list.
+    private static func when(_ from: String?, _ until: String?) -> String? {
+        switch (from, until) {
+        case ("start", _): String(localized: "Once Moonship starts it again")
+        case ("chat", _): String(localized: "In a new chat")
+        case (.some, _): String(localized: "From your next message")
+        case (_, "start"): String(localized: "Until it is started again")
+        case (_, "chat"): String(localized: "For as long as this chat goes on")
+        case (_, .some): String(localized: "Until your next message")
+        default: nil
+        }
     }
 }

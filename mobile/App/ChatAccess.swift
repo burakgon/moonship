@@ -311,7 +311,7 @@ struct ChatSlash: Identifiable, Equatable {
         add(
             "/agents", String(localized: "Sub-agents: the ones at work, and the types it may start"),
             .panel(.agents), can.contains("agents"))
-        add("/mcp", String(localized: "MCP servers, their tools, and turning one off"), .panel(.mcp), can.contains("mcp"))
+        add("/mcp", String(localized: "MCP servers, their tools, and turning one off"), .panel(.mcp), feed.tellsServers)
         add("/todos", String(localized: "The to-do list of this conversation"), .panel(.todos), ["claude", "codex"].contains(agent))
         add("/cost", String(localized: "What this conversation used, with its status"), .panel(.context), can.contains("status"))
         add("/usage", String(localized: "How much of the plan is left, with its status"), .panel(.status), can.contains("status"))

@@ -6398,6 +6398,40 @@ final class Flows: XCTestCase {
         capture("What it may do, one shut", fold: false)
     }
 
+    /// The MCP servers of a chat say which are of the person's list, why one
+    /// failed and which it has with the next message (MS_TEST_CHAT_PLAY=round).
+    func testTheServersOfAChatSayWhichAreOfThePersonsList() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "round" else {
+            throw XCTSkip("Play the chats of 0.29 in the fixture (MS_TEST_CHAT_PLAY=round).")
+        }
+        try start()
+        openPlayed("Waiting")
+        XCTAssertTrue(typeInChat("/mcp"), app.debugDescription)
+        button("chat-send").tap()
+        // They are a row of About's, one page further.
+        let about = element("chat-about-mcp")
+        XCTAssertTrue(about.waitForExistence(timeout: 10), app.debugDescription)
+        capture("About, at the servers", fold: false)
+        about.tap()
+        XCTAssertTrue(element("mcp-server-github").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("1 of 3 connected").exists, app.debugDescription)
+        capture("The servers of a chat", fold: false)
+        for (name, words) in [
+            ("github", ["Connected", "Your list"]),
+            ("browser", ["Failed", "Yours", "It exited at start: port 9222 is taken."]),
+            ("notes", ["Turned off", "This project"]),
+            ("postgres", ["From your next message", "Your list"]),
+        ] {
+            let row = element("mcp-server-" + name)
+            for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+            for said in words { XCTAssertTrue(row.label.contains(said), row.debugDescription) }
+        }
+        // What the chat has not yet is turned neither off nor on there.
+        XCTAssertTrue(element("mcp-toggle-notes").exists, app.debugDescription)
+        XCTAssertFalse(element("mcp-toggle-postgres").exists, app.debugDescription)
+        capture("The servers of a chat, their end", fold: false)
+    }
+
     /// Notes on the lines of a plan go with the answer to it, stand under it
     /// as sent, and the next plan has none (MS_TEST_CHAT_PLAY=plan).
     func testNotesOnTheLinesOfAPlanGoWithItsAnswer() throws {

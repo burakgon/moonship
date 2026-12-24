@@ -117,6 +117,85 @@ import Testing
         #expect(talk.reads(part("48K", 18)))
     }
 
+    // MARK: MCP servers
+
+    private func servers(_ told: String, of agent: String) throws -> ChatServers {
+        ChatServers(ChatValue(try JSONSerialization.jsonObject(with: Data("{\(told)}".utf8))), of: agent)
+    }
+
+    /// An agent that tells a chat nothing of its servers has them shown all
+    /// the same: without a circle and a state, and with where to look.
+    @Test func everyAgentHasItsServersAndOneThatTellsNoStateSaysWhereToLook() async throws {
+        let talk = try await chat((id: "pi", name: "Pi"), can: ["servers"])
+        defer { talk.end() }
+        #expect(ChatPanel.offered(talk.feed).contains(.mcp))
+        #expect(ChatSlash.typed("/mcp", feed: talk.feed)?.0.run == .panel(.mcp))
+        talk.answers["look"] =
+            #""servers":[{"name":"github","where":"dynamic","list":true,"tools":[{"name":"get_issue"}]},{"name":"postgres","where":"dynamic","list":true,"from":"message"},{"name":"wiki","where":"user"}],"tells":"/mcp""#
+        try await talk.show(ChatPanelLook(feed: talk.feed, panel: .mcp))
+        try await talk.until { talk.reads(words("\(3) servers")) }
+        #expect(talk.reads(words("Your list")) && talk.reads(words("Yours")) && talk.reads(words("1 tool")))
+        #expect(talk.reads(words("From your next message") + " · " + words("Your list")))
+        #expect(talk.reads(words("\("Pi") tells its state in its own /mcp, in its Terminal.")))
+        #expect(!talk.reads(words("Failed")))
+    }
+
+    /// One of the person's list says so beside its state, and what the chat
+    /// has not yet of it stands under the agent's own.
+    @Test func aServerOfTheListIsToldFromTheAgentsOwn() throws {
+        let told = try servers(
+            #""servers":[{"name":"github","state":"on","where":"dynamic","list":true},{"name":"jira","state":"on","where":"user"},{"name":"notion","state":"on","where":"dynamic","list":true,"until":"message"},{"name":"moonship","state":"failed","where":"dynamic","why":"It ended at once."}],"soon":[{"name":"docs","where":"dynamic","list":true,"from":"message"},{"name":"slow","where":"dynamic","list":true,"why":"No answer within a minute."}]"#,
+            of: "Claude Code")
+        let on = words("Connected")
+        let list = words("Your list")
+        #expect(
+            told.all.map(\.line) == [
+                on + " · " + list, on + " · " + words("Yours"),
+                on + " · " + list + " · " + words("Until your next message"),
+                words("Failed") + " · " + words("Given at start"), words("From your next message") + " · " + list, list,
+            ])
+        #expect(told.all.map { $0.why != nil } == [false, false, false, true, false, true])
+        #expect(told.all.allSatisfy { $0.ink != nil } && told.listed)
+        // What is wrong with one of the list is mended on a computer; with one
+        // of the agent's own it is not.
+        #expect(told.notes == [words("Try or change one of your list in MCP Servers, on a computer.")])
+        let own = try servers(
+            #""servers":[{"name":"jira","state":"failed","where":"user","why":"It ended at once."}],"soon":[]"#,
+            of: "Claude Code")
+        #expect(own.notes.isEmpty)
+        #expect(told.count == words("\(3) of \(4) connected"))
+    }
+
+    /// Why one has none, or not all, is said under them; an empty panel says
+    /// where one is added, where the computer has a list to add it to.
+    @Test func whatAnAgentIsNotGivenIsSaidUnderItsServers() throws {
+        let qwen = try servers(#""servers":[],"tells":"","none":"Its arguments turn servers off""#, of: "Qwen Code")
+        #expect(
+            qwen.notes == [
+                words("\("Qwen Code") has none of your list.") + " " + ChatWords.local("Its arguments turn servers off")
+                    + "."
+            ])
+        #expect(qwen.all.isEmpty && qwen.count == nil && qwen.listed)
+        let gemini = try servers(
+            #""servers":[{"name":"github","where":"dynamic","list":true},{"name":"docs","list":true,"from":"chat"},{"name":"old","list":true,"until":"chat"}],"tells":"","commands":true"#,
+            of: "Gemini CLI")
+        #expect(
+            gemini.notes == [
+                words("\("Gemini CLI") takes only servers that are a command."),
+                words("\("Gemini CLI") does not tell a chat whether they are connected."),
+            ])
+        #expect(gemini.count == words("\(3) servers") && gemini.all[0].ink == nil)
+        // It takes no conversation up again: what changed is for another one.
+        let list = " · " + words("Your list")
+        #expect(
+            gemini.all.map(\.line) == [
+                words("Your list"), words("In a new chat") + list, words("For as long as this chat goes on") + list,
+            ])
+        // An earlier Moonship there has no list, and says no more than it did.
+        let earlier = try servers(#""servers":[{"name":"docs","state":"ready"}]"#, of: "Codex")
+        #expect(!earlier.listed && earlier.notes.isEmpty && earlier.all[0].line == words("Starts when it is used"))
+    }
+
     // MARK: Sub-agents at work
 
     private func helper(_ id: String, _ what: String, _ more: [String: Any] = [:]) -> [String: Any] {
