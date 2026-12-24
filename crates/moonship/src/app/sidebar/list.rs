@@ -1395,8 +1395,8 @@ impl Bar {
     }
 
     /// The list's box ends above all that stays under it: the bar of the
-    /// rows chosen, the notice, then the rule over the named rows and the
-    /// foot's line (0.30). No row is ever drawn below it.
+    /// rows chosen, the notice, then the named rows and the foot's line
+    /// (0.30). No row is ever drawn below it.
     pub(super) fn list_bottom(&self) -> i32 {
         let notice = if self.notice().is_some() { 38. } else { 0. };
         let chosen = if self.list.picked.is_empty() { 0. } else { super::tidy::CHOSEN };
@@ -1715,7 +1715,8 @@ impl Bar {
         if reveal
             && let Some(row) = places.iter().filter(|place| !matches!(place.kind, Kind::Band(..))).find(lit).or_else(|| places.iter().find(lit))
         {
-            let (start, end) = (row.rect.y - top, row.rect.y + row.rect.height + px(8.) - bottom);
+            let fade = self.fade();
+            let (start, end) = (row.rect.y - top - fade, row.rect.y + row.rect.height + fade - bottom);
             self.list.scroll = self.list.scroll.max(f64::from(end)).min(f64::from(start));
         }
         self.list.scroll = self.list.scroll.clamp(0., self.list.most);
@@ -2953,28 +2954,58 @@ mod tests {
         assert_eq!(drawn(&bar), (false, 2));
     }
 
-    /// The box of a list that goes on ends with a line. Where nothing stands
-    /// between it and what is fixed below, the rule over that is this line.
+    /// Sixty projects, each with a shell, in a window that shows fewer.
+    fn long_list() -> Bar {
+        let rows: Vec<(String, [u32; 1])> = (1..=60).map(|n| (format!("p{n}"), [n])).collect();
+        let rows: Vec<(&str, &str, &str, &str, &[u32])> = rows.iter().map(|(name, id)| (name.as_str(), "", name.as_str(), "main", &id[..])).collect();
+        listing(&rows)
+    }
+
+    /// A list that goes on fades out at that end of its box, from all of the
+    /// window's colour at the end itself to nothing, whatever stands beyond
+    /// it, and no line is drawn there. An end it does not go on past has
+    /// neither.
     #[test]
-    fn a_list_that_goes_on_ends_in_one_line_over_what_stands_under_it() {
-        let names: Vec<String> = (0..60).map(|n| format!("p{n}")).collect();
-        let rows: Vec<(&str, &str, &str, &str, &[u32])> = names.iter().map(|name| (name.as_str(), "", name.as_str(), "main", &[][..])).collect();
-        let mut bar = listing(&rows);
+    fn a_list_that_goes_on_fades_out_at_its_ends_and_no_line_cuts_it() {
         let theme = Theme::named("dark").unwrap();
-        let mut lines = |used: [bool; 2], unread: bool| {
+        let mut bar = long_list();
+        for (used, unread) in [([false, false], false), ([true, true], false), ([true, true], true)] {
             (bar.named.used, bar.list.unread) = (used, unread);
             shown(&mut bar);
-            assert!(bar.list.goes_on().1);
-            let mut marks = vec![];
-            bar.list_marks(&theme, &mut marks);
-            let (rule, end) = (bar.rule(), bar.list_bottom());
-            let long = |mark: &&Mark| matches!(mark, Mark::Rect { x, y, width, height, .. } if (*x, i32::from(*width), i32::from(*height)) == (rule.x, rule.width, rule.height) && *y >= end - rule.height);
-            marks.iter().filter(long).count()
-        };
-        for used in [[false, false], [false, true], [true, true]] {
-            assert_eq!(lines(used, false), 1, "{used:?}");
-            // What's New stands between the two.
-            assert_eq!(lines(used, true), 2, "{used:?}");
+            let (top, bottom, fade) = (bar.list_top(), bar.list_bottom(), bar.fade());
+            assert!(fade >= 20);
+            for scroll in [0., bar.list.most / 2., bar.list.most] {
+                bar.list.scroll = scroll;
+                bar.lay_out_list();
+                let mut marks = vec![];
+                bar.list_marks(&theme, &mut marks);
+                let lines = marks.iter().filter_map(|mark| if let Mark::Rect { y, width, height: 1 | 2, color, .. } = mark { (i32::from(*width) > bar.side() / 2).then_some((*y, *color)) } else { None });
+                let long: Vec<(i32, [u8; 4])> = lines.collect();
+                assert!(long.iter().all(|(_, ink)| ink[..3] == theme.chrome.window[..]), "{used:?} {unread} {scroll}: {long:?}");
+                let end = |rows: Vec<i32>, goes_on: bool| {
+                    let inks: Vec<u8> = rows.iter().filter_map(|row| long.iter().find(|(y, _)| y == row)).map(|(_, ink)| ink[3]).collect();
+                    assert_eq!(inks.len(), if goes_on { rows.len() } else { 0 }, "{used:?} {unread} {scroll}");
+                    assert!(!goes_on || inks[0] >= 250 && inks[inks.len() - 1] <= 5 && inks.windows(2).all(|two| two[0] >= two[1]), "{inks:?}");
+                };
+                end((top..top + fade).collect(), scroll > 0.);
+                end((bottom - fade..bottom).rev().collect(), scroll < bar.list.most);
+            }
+        }
+    }
+
+    /// The row gone to stands clear of where the list fades out.
+    #[test]
+    fn a_row_brought_into_sight_is_not_under_the_fade() {
+        let mut bar = long_list();
+        shown(&mut bar);
+        assert!(bar.list.most > 1000.);
+        for id in [30, 31, 45, 44, 10, 60, 1] {
+            bar.look_at(id);
+            shown(&mut bar);
+            let row = bar.list.places.iter().find(|place| bar.in_front(place.kind)).unwrap().rect;
+            let (above, below) = bar.list.goes_on();
+            let clear = |goes_on: bool| if goes_on { bar.fade() } else { 0 };
+            assert!(row.y >= bar.list_top() + clear(above) && row.y + row.height <= bar.list_bottom() - clear(below), "{id}: {row:?}");
         }
     }
 

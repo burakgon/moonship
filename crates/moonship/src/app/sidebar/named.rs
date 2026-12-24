@@ -1,20 +1,23 @@
-//! What stands under the list, fixed (0.30): a one-point rule, then the
-//! named rows, Pull Requests and Scheduled Tasks, each an icon and its name
-//! with what its number means in words at its right; then the foot's line,
-//! Settings with its gear at the left and the computer in front at the
-//! right. A named row stands from the first use of its page on, until the
-//! person hides it; before that the page is in the menu bar's Go and in
-//! Search. The bell stands in the head. Nothing of the list is ever drawn
-//! under any of them: the list has its box, and ends above them.
+//! What stands under the list, fixed (0.30): the named rows, Pull Requests
+//! and Scheduled Tasks, each an icon and its name with what its number means
+//! in words at its right; then the foot's line, Settings with its gear at
+//! the left and the computer in front at the right. A named row stands from
+//! the first use of its page on, until the person hides it; before that the
+//! page is in the menu bar's Go and in Search. The bell stands in the head.
+//! Nothing of the list is ever drawn under any of them: the list has its
+//! box, ends above them, and fades out there where it goes on.
 use super::list::Action;
 use super::*;
 use crate::app::menus::Command;
 
 /// The height of a named row, of the foot's line, and the air between the
-/// rule and what stands above and under it, in points.
+/// first of them and the list, in points.
 const ROW: f64 = 28.;
 const FOOT: f64 = 36.;
 const AIR: f64 = 6.;
+/// How far from an end that the list goes on past its rows fade out, in
+/// points. One that is brought into sight stands clear of it.
+pub(super) const FADE: f64 = 24.;
 /// A window lower than this, in points, keeps the list's room: its named
 /// rows give way, as the menu bar and Search still reach their pages. The
 /// foot's line never does.
@@ -246,18 +249,14 @@ impl Bar {
             .collect()
     }
 
-    /// Where the rule stands, a point high, under all that is over it.
-    pub(super) fn rule(&self) -> Rect {
-        let below = self.named_rows().first().map_or(self.foot_line().y, |(r, _)| r.y);
-        let y = below - self.px(AIR / 2.);
-        Rect { x: self.px(10.), y, width: self.side() - self.px(20.), height: self.px(1.).max(1) }
-    }
-
-    /// What stays fixed under the list starts here: the rule with its air.
-    /// The list of a window of its own has none of it, and ends where the
-    /// card beside it does.
+    /// What stays fixed under the list starts here, with its air. The list
+    /// of a window of its own has none of it, and ends where the card beside
+    /// it does.
     pub(super) fn fixed_top(&self) -> i32 {
-        if self.whole() { self.rule().y - self.px(AIR / 2.) } else { self.above() - self.px(size::EDGE) }
+        if !self.whole() {
+            return self.above() - self.px(size::EDGE);
+        }
+        self.named_rows().first().map_or(self.foot_line().y, |(r, _)| r.y) - self.px(AIR)
     }
 
     /// Settings, with its gear and its word, at the foot's start; the
@@ -404,41 +403,27 @@ impl Bar {
         }
     }
 
-    /// The rule over what is fixed, and the line and fade at an end of the
-    /// list where it goes on past its box.
+    /// How far the rows fade out at an end that the list goes on past: less
+    /// in a box so low that a row could not be read between the two.
+    pub(super) fn fade(&self) -> i32 {
+        self.px(FADE).min((self.list_bottom() - self.list_top()) / 3)
+    }
+
+    /// The rows of a list that goes on past an end of its box fade out
+    /// there, into the window's colour: no line cuts them (0.41).
     pub(super) fn box_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-        let c = &theme.chrome;
+        let [r, g, b] = theme.chrome.window;
         let (top, bottom) = (self.list_top(), self.list_bottom());
-        let (x, width) = (0, self.side() - self.px(1.));
-        let line = self.px(1.).max(1);
-        let fade = self.px(16.);
-        let [r, g, b] = c.window;
-        // A short fade of the window's colour from the end inward: the
-        // rows go on behind it.
-        let steps = 8;
-        let mut fading = |from: i32, down: bool| {
-            for step in 0..steps {
-                let alpha = (255 * (steps - step) / (steps + 1)) as u8;
-                let y = if down { from + fade * step / steps } else { from - fade * (step + 1) / steps };
-                marks.push(filled(Rect { x, y, width, height: (fade / steps).max(1) }, 0., self.scale, [r, g, b, alpha]));
-            }
-        };
         let (above, below) = self.list.goes_on();
-        if above {
-            fading(top + line, true);
-        }
-        if below {
-            fading(bottom - line, false);
-        }
-        if above {
-            marks.push(filled(Rect { x: self.px(10.), y: top, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
-        }
-        // The rule is that line itself where nothing stands between the two.
-        if below && bottom < self.fixed_top() {
-            marks.push(filled(Rect { x: self.px(10.), y: bottom - line, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
-        }
-        if self.whole() {
-            marks.push(filled(self.rule(), 0., self.scale, c.edge));
+        let (width, fade) = (self.side() - self.px(1.), self.fade());
+        for row in 0..fade {
+            // Slow at both of its ends, so that neither is an edge to be
+            // seen.
+            let at = (f64::from(row) + 0.5) / f64::from(fade);
+            let ink = [r, g, b, (255. * (1. - at * at * (3. - 2. * at))).round() as u8];
+            for y in [above.then_some(top + row), below.then_some(bottom - 1 - row)].into_iter().flatten() {
+                marks.push(filled(Rect { x: 0, y, width, height: 1 }, 0., self.scale, ink));
+            }
         }
     }
 

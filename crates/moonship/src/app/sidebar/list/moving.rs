@@ -147,9 +147,9 @@ impl Bar {
     /// stands.
     pub fn show_thing(&mut self, computer: &str, thing: &Thing) {
         let Some(r) = self.thing_rect(computer, thing) else { return };
-        let air = self.px(8.);
-        let over = self.list_top() - r.y;
-        let under = r.y + r.height + air - self.list_bottom();
+        let fade = self.fade();
+        let over = self.list_top() + fade - r.y;
+        let under = r.y + r.height + fade - self.list_bottom();
         let by = if over > 0 { -over } else { under.max(0) };
         if by != 0 {
             self.list.scroll = (self.list.scroll + f64::from(by)).clamp(0., self.list.most);

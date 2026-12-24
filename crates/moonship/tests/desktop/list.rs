@@ -554,6 +554,48 @@ fn a_long_list_shows_the_row_gone_to_and_turns_with_the_wheel() {
     see(&mut app, "\npane 1 ");
 }
 
+/// Pictures of a list longer than its window, at its top, on the way and at
+/// its end, into the folder that `LIST_PICTURES` names.
+#[test]
+#[ignore]
+fn pictures_of_a_list_that_goes_on() {
+    let pictures = super::new_work_pictures::Pictures::asked("LIST");
+    let host = Client::new();
+    for name in ["Orbit", "Atlas", "Comet", "Harbour", "Lantern", "Meadow", "Nova", "Prairie", "Quarry", "River", "Summit", "Tundra", "Umbra", "Valley", "Willow", "Zephyr"] {
+        terminal_in(&host, name, "Shell");
+    }
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1100 640");
+    until(|| rows(&mut app).len() == 16 && app.scene().contains("\npane 1 "));
+    let short = |app: &mut App| {
+        app.ask("resize 1100 1300");
+        app.ask("mouse move 0 1600 1200");
+        pictures.take(app, "list-whole");
+        app.ask("resize 1100 640");
+        app.ask("mouse move 0 1600 900");
+    };
+    pictures.take(&mut app, "list-top");
+    let [x, y, w, h] = rect_of(&app.scene(), "button search ");
+    let wheel = |app: &mut App, lines: i32| {
+        app.ask(&format!("wheel {} {} {lines}", x + w / 2, y + h + 60));
+        app.ask("mouse move 0 1600 900");
+    };
+    for (name, lines) in [("list-on-the-way", -1), ("list-further", -1), ("list-end", -40)] {
+        wheel(&mut app, lines);
+        pictures.take(&mut app, name);
+    }
+    short(&mut app);
+    // With its named rows, and in a very low window.
+    for command in ["command 121", "command 400"] {
+        app.ask(command);
+    }
+    pictures.take(&mut app, "list-named");
+    wheel(&mut app, 6);
+    pictures.take(&mut app, "list-named-on-the-way");
+    app.ask("resize 1100 330");
+    pictures.take(&mut app, "list-low");
+}
+
 #[test]
 fn a_row_says_what_a_shell_was_named_and_else_where_it_is() {
     let host = Client::new();
