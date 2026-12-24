@@ -1593,7 +1593,7 @@ Its list could not be changed: macOS runs Moonship from a copy until Moonship.ap
 %s could not be changed: Codex would have changed more of it than its servers, so it is as it was.	%s değiştirilemedi: Codex sunucularından fazlasını değiştirecekti, bu yüzden olduğu gibi bırakıldı.
 %s could not be changed: Moonship has no folder to ask Codex from.	%s değiştirilemedi: Moonship’in Codex’i başlatacağı bir klasör yok.
 %s could not be changed: macOS runs Moonship from a copy until Moonship.app is in Applications.	%s değiştirilemedi: Moonship.app Uygulamalar klasörüne taşınana kadar macOS onu bir kopyadan çalıştırıyor.
-%1$s has a “%2$s” of its own, which Codex would mix with this one	%1$s projesinin kendi “%2$s” sunucusu var ve Codex ikisini karıştırırdı
+The project %1$s has a “%2$s” of its own, which Codex would mix with this one	%1$s projesinin kendi “%2$s” sunucusu var ve Codex ikisini karıştırırdı
 The variable %s is not set.	%s değişkeni tanımlı değil.
 The value of %s is one line.	%s değeri tek satır olmalı.
 Update %s to give it this server	Bu sunucuyu alması için %s güncellenmeli

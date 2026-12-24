@@ -251,7 +251,7 @@ impl Around {
             return ours.antigravity(server).map_err(|why| Cannot { why, fixed: false });
         }
         if let Some((project, _)) = self.projects.iter().find(|(_, entries)| own::codex_clashes(entries, server)) {
-            return Err(Cannot { why: format!("{project} has a “{}” of its own, which Codex would mix with this one", server.name), fixed: true });
+            return Err(Cannot { why: format!("The project {project} has a “{}” of its own, which Codex would mix with this one", server.name), fixed: true });
         }
         if self.old && server.is_address() && !server.values.is_empty() {
             return Err(Cannot { why: "Update Codex to give it this server".into(), fixed: true });

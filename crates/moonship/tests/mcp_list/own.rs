@@ -180,7 +180,7 @@ fn a_server_that_codex_would_mix_with_a_projects_stays_out() {
     std::fs::write(&file, &trusts).unwrap();
     list(&ms, &[MEMORY]);
     let said = fails(&ms, &["mcp", "on", "memory", "codex", "--allow"]);
-    assert_eq!(said, "moonship: memory is switched in your list. Codex: web has a “memory” of its own, which Codex would mix with this one\n");
+    assert_eq!(said, "moonship: memory is switched in your list. Codex: The project web has a “memory” of its own, which Codex would mix with this one\n");
     assert_eq!(text(&file), trusts);
     // Once that project has none it goes in.
     std::fs::remove_file(theirs).unwrap();

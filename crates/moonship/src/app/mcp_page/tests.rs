@@ -9,6 +9,9 @@ const FIRST: &str = include_str!("../../../tests/data/mcp/first.json");
 const FIRST_FOUND: &str = include_str!("../../../tests/data/mcp/first-found.json");
 const UNREADABLE: &str = include_str!("../../../tests/data/mcp/unreadable.json");
 
+/// Why Codex does not get a server that a project of a person has as well.
+const KEPT: &str = "The project web has a “github” of its own, which Codex would mix with this one";
+
 fn page_of(computers: &[(&str, &str, &str)]) -> McpPage {
     let computers = computers.iter().map(|(name, title, told)| Computer::trial(name, title, Told::parse(told).expect("a list"))).collect();
     McpPage { computers, ..McpPage::default() }
@@ -305,16 +308,18 @@ fn a_row_names_no_agent_that_was_not_given_the_server() {
 /// answered: nothing stands open there when it is shown again.
 #[test]
 fn a_value_that_comes_late_for_its_eye_stays_dotted() {
-    let another = |page: &mut McpPage| {
-        page.computers[0].choose(Pick::Found("claude".into(), "browser".into()), &Waker::default());
-        show(page, server("search"));
-    };
-    let ways: [(&str, bool, &dyn Fn(&mut McpPage)); 3] = [("it is there still", true, &|_| {}), ("another section", false, &|page| page.leave(&Waker::default())), ("another server", false, &another)];
-    for (way, opens, leave) in ways {
+    for (way, opens) in [("it is there still", true), ("another section", false), ("another server", false)] {
         let mut page = every_state();
         show(&mut page, server("search"));
         let answer = page.computers[0].asks_for("SEARCH_API_KEY");
-        leave(&mut page);
+        match way {
+            "another section" => page.leave(&Waker::default()),
+            "another server" => {
+                page.computers[0].choose(Pick::Found("claude".into(), "browser".into()), &Waker::default());
+                show(&mut page, server("search"));
+            }
+            _ => {}
+        }
         let _ = answer.send(Ok(r#"{"version":1,"name":"SEARCH_API_KEY","value":"sk-made-up-0001"}"#.into()));
         page.poll(&Waker::default());
         let row = &page.fields().unwrap().rows[0];
@@ -437,6 +442,27 @@ fn an_agents_row_says_what_there_is_to_do_before_where_it_is() {
     // What a switch cannot do has none.
     let laid = page.lay_out((1600, 1400), 1.);
     assert!(laid.rect(&Spot::Use("codex".into())).is_none() && laid.rect(&Spot::Use("claude".into())).is_some());
+}
+
+/// Why Codex does not get a server is said whole in up to two lines, and
+/// else by what comes first, the whole in the tip.
+#[test]
+fn a_reason_that_is_long_for_its_line_is_said_shorter() {
+    let mut page = every_state();
+    show(&mut page, server("github"));
+    let told = page.computers[0].told.as_mut().unwrap();
+    let github = told.servers.iter_mut().find(|server| server.name == "github").unwrap();
+    let codex = github.used.iter_mut().find(|used| used.agent == "codex").unwrap();
+    (codex.on, codex.fixed, codex.why) = (false, true, KEPT.into());
+    sizes(|size, scale, place, called| {
+        page.inside = Some(place);
+        let laid = page.lay_out(size, scale);
+        stands_right(&laid, called);
+        let says = said(&laid).replace('\n', " ");
+        let whole = size.0 as f64 / scale >= 700.;
+        assert!(says.contains("The project web has a “github” of its own"), "{called}: {says}");
+        assert_eq!((says.contains(KEPT), laid.tips.iter().any(|(.., tip)| tip == KEPT)), (whole, !whole), "{called}: {says}");
+    });
 }
 
 /// A switch that is off, of an agent that still has the server: its own list
@@ -645,7 +671,7 @@ fn removing_says_who_loses_it() {
     let told = page.computers[0].told.as_mut().unwrap();
     let github = told.servers.iter_mut().find(|server| server.name == "github").unwrap();
     github.used.retain(|used| used.agent == "codex");
-    (github.used[0].on, github.used[0].fixed, github.used[0].why) = (false, true, "web has a “github” of its own, which Codex would mix with this one".into());
+    (github.used[0].on, github.used[0].fixed, github.used[0].why) = (false, true, KEPT.into());
     assert_eq!(page.removal("local", "github").expect("a question").lines[1].1, "Codex loses it from your next message on.");
 }
 

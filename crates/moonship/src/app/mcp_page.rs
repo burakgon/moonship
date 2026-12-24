@@ -523,6 +523,8 @@ impl Col<'_> {
 /// What an agent's row says beside its name, and what stands at its end.
 struct AgentSays {
     line: String,
+    /// What it says where the whole would take more than two lines.
+    brief: Option<String>,
     ink: Ink,
     tip: String,
     /// The switch, where there is one, and whether it is on.
@@ -1469,7 +1471,7 @@ impl McpPage {
         let beside = right - px(scale::SWITCH.0 + 10.) - line_x >= px(LINE);
         for agent in &told.agents {
             let Some(used) = server.used.iter().find(|used| used.agent == agent.id) else { continue };
-            let says = self.agent_says(computer, told, server, agent, used);
+            let mut says = self.agent_says(computer, told, server, agent, used);
             let mut end = right - if says.switch.is_some() { px(scale::SWITCH.0 + 10.) } else { 0 };
             let button = says.button.clone().map(|(spot, words)| (spot, words, look::button_wide(words, false, scale)));
             let x = if beside { line_x } else { name_x };
@@ -1485,7 +1487,13 @@ impl McpPage {
                     end -= px(10.);
                 }
             }
-            let lines = wrapped(Style::Message, &says.line, (end - x).max(px(40.)), scale);
+            let mut lines = wrapped(Style::Message, &says.line, (end - x).max(px(40.)), scale);
+            if lines.len() > 2
+                && let Some(brief) = says.brief.take()
+            {
+                lines = wrapped(Style::Message, &brief, (end - x).max(px(40.)), scale);
+                says.tip = std::mem::take(&mut says.line);
+            }
             let high = px(16.) * lines.len() as i32;
             let row = if beside { px(USED).max(high + px(14.)) } else { px(USED).max(px(18.) + high + px(12.)) };
             let y = col.y;
@@ -1557,7 +1565,7 @@ impl McpPage {
 
     /// What an agent's row says: what there is to do before where it is.
     fn agent_says(&self, computer: &Computer, told: &Told, server: &told::Server, agent: &told::Agent, used: &told::Used) -> AgentSays {
-        let says = |line: &str, ink: Ink| AgentSays { line: line.to_owned(), ink, tip: String::new(), switch: None, button: None };
+        let says = |line: &str, ink: Ink| AgentSays { line: line.to_owned(), brief: None, ink, tip: String::new(), switch: None, button: None };
         if !agent.why.is_empty() {
             return says(&agent.why, Ink::Third);
         }
@@ -1565,7 +1573,8 @@ impl McpPage {
             return AgentSays { tip: format!("Remove it in {}, and it gets the one from your list.", agent.title), ..says(&format!("Uses its own “{}”", used.theirs), Ink::Third) };
         }
         if used.fixed {
-            return says(&used.why, Ink::Third);
+            // What would come of it stands after the reason itself.
+            return AgentSays { brief: used.why.rsplit_once(", which ").map(|(why, _)| why.to_owned()), ..says(&used.why, Ink::Third) };
         }
         let (on, pending) = computer.switched(&server.name, used);
         let switched = |line: &str, ink: Ink| AgentSays { switch: Some(on), ..says(line, ink) };
