@@ -493,6 +493,12 @@ fn a_deletion_that_was_interrupted_is_undone_or_finished() {
     let (parent, name) = (task.folder.parent().unwrap(), task.folder.file_name().unwrap().to_str().unwrap());
     let aside = parent.join(format!(".deleting-{name}"));
     git(&task.repo, &["worktree", "move", task.folder.to_str().unwrap(), aside.to_str().unwrap()]);
+    // Something else was put in its place since.
+    std::fs::create_dir(&task.folder).unwrap();
+    std::fs::write(task.folder.join("report.md"), "Found it\n").unwrap();
+    let why = task.host.fails(&["projects", "delete", &task.id]);
+    assert!(why.contains(&format!("A deletion that was cut off left its files at {}. There are others at {} by now", aside.display(), task.folder.display())), "{why}");
+    std::fs::remove_file(task.folder.join("report.md")).unwrap();
     // It stopped before the work in it was kept.
     let seen = task.look();
     assert_eq!(integer(&seen, "uncommitted"), 1, "{seen}");

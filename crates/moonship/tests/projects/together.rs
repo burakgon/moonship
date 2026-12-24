@@ -47,6 +47,20 @@ impl Two {
         id_of(&self.host.ok(&["projects", "list"]), &self.place(label).join("web"))
     }
 
+    /// Deletes `row` until its turn comes in `repository`, which another has,
+    /// and `there` is so: it ends in that moment, as when the power goes.
+    #[track_caller]
+    fn cut_off(&self, row: &str, repository: &Path, there: impl Fn() -> bool) {
+        let seen = self.host.ok(&["projects", "delete", row]);
+        let turn = fs::File::open(repository.join(".git")).unwrap();
+        turn.lock().unwrap();
+        let mut worker = self.host.command(&["projects", "delete", row, field(&seen, "key")]).spawn().unwrap();
+        until(|| there() || worker.try_wait().unwrap().is_some());
+        worker.kill().unwrap();
+        worker.wait().unwrap();
+        assert!(there());
+    }
+
     /// Neither has anything of a work: one worktree and one branch each, and
     /// no folder.
     #[track_caller]
@@ -1061,6 +1075,78 @@ fn a_deletion_that_stops_halfway_keeps_its_row() {
     two.host.ok(&["projects", "delete", &row, field(&seen, "key")]);
     assert!(!place.exists());
     assert!(!two.host.ok(&["projects", "list"]).contains(&row));
+}
+
+/// One that ends after it set all aside and before the first is deleted
+/// leaves a work whose folders are away, as one worktree's is.
+#[test]
+fn what_a_deletion_that_was_cut_off_set_aside_comes_back_or_is_named() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let (web, server) = (place.join("web"), place.join("server"));
+    for folder in [&web, &server] {
+        fs::write(folder.join("draft"), "half\n").unwrap();
+    }
+    let beside = || {
+        let mut names: Vec<String> = fs::read_dir(place.parent().unwrap()).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    };
+    let sign: String = sha256("server")[..4].iter().map(|b| format!("{b:02x}")).collect();
+    two.cut_off(&row, &two.server, || beside().contains(&".deleting-fix-login.kept".to_owned()));
+    assert_eq!((web.exists(), server.exists(), beside().len()), (false, false, 4), "{:?}", beside());
+    assert!(self::row(&two.host.ok(&["projects", "list"]), &web).contains(r#""missing":true"#));
+    two.host.fails(&["projects", "open", &row]);
+
+    // An agent that was told of it wrote there meanwhile: neither goes into
+    // the other.
+    let name = beside().into_iter().find(|name| name.starts_with(&format!(".deleting-fix-login.{sign}."))).unwrap();
+    let aside = place.with_file_name(name);
+    fs::create_dir_all(&server).unwrap();
+    fs::write(server.join("report.md"), "Found it\n").unwrap();
+    for _ in 0..2 {
+        let why = format!("server: A deletion that was cut off left its files at {}. There are others at {} by now: move those away first.", aside.display(), server.display());
+        assert_eq!(why_not(&two.host, &["projects", "delete", &row]), why);
+        assert_eq!(fs::read_dir(&server).unwrap().count(), 1);
+        assert!(aside.join(".git").is_file());
+    }
+    fs::remove_file(server.join("report.md")).unwrap();
+    // The Finder looked at it.
+    fs::write(server.join(".DS_Store"), "its own").unwrap();
+    let seen = two.host.ok(&["projects", "delete", &row]);
+    assert!(seen.contains(r#""uncommitted":2"#) && seen.contains(r#""loose":[]"#), "{seen}");
+    for folder in [&web, &server] {
+        assert_eq!(fs::read_to_string(folder.join("draft")).unwrap(), "half\n");
+    }
+    assert_eq!(beside(), ["fix-login"]);
+    two.host.ok(&["projects", "delete", &row, field(&seen, "key")]);
+    until(|| beside().is_empty());
+}
+
+#[test]
+fn what_a_deletion_kept_before_it_was_cut_off_is_told_by_the_next() {
+    let two = Two::new();
+    two.create("Fix login", &[]);
+    let (place, row) = (two.place("fix-login"), two.work("fix-login"));
+    let (web, server) = (place.join("web"), place.join("server"));
+    git(&server, &["commit", "--quiet", "--allow-empty", "-m", "An hour of work"]);
+    for folder in [&web, &server] {
+        fs::write(folder.join("draft"), "half\n").unwrap();
+    }
+    two.cut_off(&row, &two.web, || says(&two.server, &["worktree", "list", "--porcelain"]).matches("worktree ").count() == 1);
+    let seen = two.host.ok(&["projects", "delete", &row]);
+    assert!(seen.contains(r#""uncommitted":1"#) && !seen.contains(r#""name":"server""#), "{seen}");
+    assert_eq!(fs::read_to_string(web.join("draft")).unwrap(), "half\n");
+    let gone = two.host.ok(&["projects", "delete", &row, field(&seen, "key")]);
+    let (whole, parts) = gone.split_once(r#""repositories":["#).unwrap();
+    let kept: Vec<_> = parts.split("},{").map(|one| [field(one, "name"), field(one, "branch")]).collect();
+    assert_eq!(kept, [["web", ""], ["server", "ms/fix-login"]], "{gone}");
+    assert_eq!(parts.matches(r#""stash":"Moonship workspace \"Fix login\""#).count(), 2, "{gone}");
+    assert!(whole.contains(r#""branch":"ms/fix-login""#), "{gone}");
+    assert_eq!((stashed(&two.web), stashed(&two.server)), (vec!["draft".to_owned()], vec!["draft".to_owned()]));
+    assert!(!two.host.ok(&["projects", "list"]).contains(&row));
+    until(|| fs::read_dir(place.parent().unwrap()).unwrap().next().is_none());
 }
 
 /// What Git says of the inner one in the outer one's folder differs: it is

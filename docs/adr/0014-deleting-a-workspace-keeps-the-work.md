@@ -27,7 +27,7 @@ Once the Terminals are closed, Git moves the folder beside its place, where noth
 
 - The stash of a repository collects entries named after deleted workspaces. The newest comes first, so a bare `git stash pop` brings back the last one. The user drops them.
 - A branch merged by squashing stays if its remote copy is gone, because its commits are nowhere else. Moonship says so and doesn't ask GitHub.
-- If the computer stops halfway, the folder is under a hidden name beside its place. While there was still work to keep, Git knows it there and the next look at that workspace puts it back. After that only its files are left, and the next deletion in the project removes them. The card of a missing folder can be deleted like any other.
+- If the computer stops halfway, the folder is under a hidden name beside its place. While there was still work to keep, Git knows it there and the next look at that workspace puts it back. Where something else was put in its place meanwhile, neither is touched, and the refusal names both folders. After that only its files are left, and the next deletion in the project removes them. The card of a missing folder can be deleted like any other.
 - Git only removes a worktree with submodules by force, so such a workspace is still deleted by hand.
 
 ## Recovering an interrupted stash

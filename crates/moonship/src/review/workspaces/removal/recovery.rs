@@ -2,7 +2,7 @@
 //! any files, give this deletion a random name in both places. There is
 //! no interval after a successful push in which we still need to write
 //! down which entry it made.
-use super::{Result, UNREADABLE, shift, stash, sys, visible};
+use super::{Result, UNREADABLE, leftover, shift, stash, sys, visible};
 use crate::review::history;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -98,9 +98,12 @@ impl Waiting {
     }
 
     pub fn back(&self, from: &Path, folder: &Path) -> Result<()> {
+        // Git would move it into a folder that is there.
+        if !vacant(folder) {
+            let [here, there] = [&self.dir, folder].map(|at| visible(at.as_os_str()));
+            return Err(format!("A deletion that was cut off left its files at {here}. There are others at {there} by now: move those away first."));
+        }
         let restored = self.restore();
-        // An empty folder may keep its place in a repository around it.
-        let _ = fs::remove_dir(folder);
         if let Some(parent) = folder.parent() {
             let _ = fs::create_dir_all(parent);
         }
@@ -111,11 +114,25 @@ impl Waiting {
     }
 }
 
+/// Whether nothing stands at `folder`. An empty folder may keep a place in a
+/// repository around it: it goes, with what the system and tools leave in any
+/// folder that somebody looks at.
+fn vacant(folder: &Path) -> bool {
+    if folder.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        let names: Vec<_> = fs::read_dir(folder).into_iter().flatten().flatten().collect();
+        let left = |entry: &fs::DirEntry| entry.file_type().is_ok_and(|kind| kind.is_file()) && leftover(&entry.path()) && entry.path().extension().is_none_or(|end| end != "log");
+        if names.iter().all(left) {
+            names.iter().for_each(|entry| drop(fs::remove_file(entry.path())));
+            let _ = fs::remove_dir(folder);
+        }
+    }
+    folder.symlink_metadata().is_err()
+}
+
 /// Puts a worktree back that a deletion set aside and did not finish. Of
 /// several in one `work` an outer one is asked for before those inside it.
 pub(crate) fn recover(folder: &Path, work: Option<&Path>) -> Result<()> {
-    let empty = || fs::read_dir(folder).is_ok_and(|mut names| names.next().is_none());
-    if folder.symlink_metadata().is_ok() && !(work.is_some() && empty()) {
+    if folder.join(".git").symlink_metadata().is_ok() {
         return Ok(());
     }
     let Some(waiting) = Waiting::find(folder, work)? else { return Ok(()) };
@@ -124,7 +141,7 @@ pub(crate) fn recover(folder: &Path, work: Option<&Path>) -> Result<()> {
     if !sys::try_lock(&dir).unwrap_or(false)
         || !sys::document::read(&dir, ".git").is_ok_and(|file| file.metadata().is_ok_and(|m| m.is_file()))
     {
-        return Err(CHECK.into());
+        return Err(format!("{CHECK} The folder is at {}.", visible(waiting.dir.as_os_str())));
     }
     waiting.back(&waiting.dir, folder)
 }

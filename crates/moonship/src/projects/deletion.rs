@@ -120,8 +120,10 @@ struct Part {
     /// Its place among them, as the project lists them.
     at: usize,
     folder: String,
-    /// Others of the same work that stand inside this one.
+    /// Others of the same work that stand inside this one, and whether this
+    /// one stands inside another.
     inner: Vec<PathBuf>,
+    inside: bool,
     plan: removal::Plan,
     merged: Option<String>,
 }
@@ -129,8 +131,8 @@ struct Part {
 impl Part {
     /// `folder` as the deletion would take it, in `work` where it has others
     /// beside it.
-    fn look(at: usize, [id, name, folder]: [&str; 3], inner: Vec<PathBuf>, work: Option<&Path>) -> Result<Self, String> {
-        let mut part = Self { id: id.to_owned(), name: name.to_owned(), at, folder: folder.to_owned(), inner, plan: removal::Plan::default(), merged: None };
+    fn look(at: usize, [id, name, folder]: [&str; 3], (inner, inside): (Vec<PathBuf>, bool), work: Option<&Path>) -> Result<Self, String> {
+        let mut part = Self { id: id.to_owned(), name: name.to_owned(), at, folder: folder.to_owned(), inner, inside, plan: removal::Plan::default(), merged: None };
         let mut plan = part.going(work, |going| removal::plan(&going)).map_err(|why| part.said(why))?;
         // A merge learned between preview and confirmation must never
         // turn "keep the branch" into "delete it" without another look.
@@ -144,7 +146,7 @@ impl Part {
 
     fn going<A>(&self, work: Option<&Path>, then: impl FnOnce(Going<'_>) -> A) -> A {
         let inner: Vec<&Path> = self.inner.iter().map(PathBuf::as_path).collect();
-        then(Going { folder: &self.folder, work, inner: &inner, lost: &self.plan.lost })
+        then(Going { folder: &self.folder, work, inner: &inner, inside: self.inside, lost: &self.plan.lost })
     }
 
     /// `why` of this one, by its name among several.
@@ -159,6 +161,57 @@ impl Part {
             quoted(&self.id), quoted(&self.name), quoted(&self.folder), self.plan.uncommitted, quoted(&self.plan.branch), self.plan.commits,
         )
     }
+}
+
+/// A repository of a work that went, and what was kept of it in Git.
+struct Gone {
+    id: String,
+    name: String,
+    at: usize,
+    kept: removal::Kept,
+}
+
+/// What the deletion of a work of several keeps of each repository: written
+/// beside the work's folder before the first of them goes, and there until
+/// the row is gone. Of one that stopped halfway the next tells it.
+struct Notes {
+    file: PathBuf,
+    /// The row's id. Another work may stand in the same place later.
+    row: String,
+    /// Those that went before.
+    gone: Vec<Gone>,
+}
+
+impl Notes {
+    /// None where the row is no work of several.
+    fn read(row: &str, of: &Of) -> Option<Self> {
+        let work = Path::new(&of.place);
+        let file = work.with_file_name(format!(".deleting-{}.kept", work.file_name()?.to_str()?));
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let told: Vec<&str> = text.split('\0').collect();
+        let (told, _) = told.strip_prefix(&[row]).unwrap_or_default().as_chunks::<3>();
+        let gone = of.repositories.iter().enumerate().filter(|(_, one)| away(&one.folder)).filter_map(|(at, one)| {
+            let [_, stash, branch] = told.iter().find(|[id, ..]| *id == one.id)?;
+            let branch = if removal::there(Path::new(&one.source), branch) { *branch } else { "" };
+            Some(Gone { id: one.id.clone(), name: one.name.clone(), at, kept: removal::Kept { stash: (*stash).to_owned(), branch: branch.to_owned() } })
+        });
+        Some(Self { gone: gone.collect(), file, row: row.to_owned() })
+    }
+
+    /// With what is kept of these, which go next.
+    fn write(&self, next: &[[&str; 3]]) {
+        let before = self.gone.iter().map(|one| [one.id.as_str(), &one.kept.stash, &one.kept.branch]);
+        let all: Vec<[&str; 3]> = before.chain(next.iter().copied()).collect();
+        // Without it a deletion that stops halfway tells less, and does the
+        // same.
+        let _ = if all.is_empty() { std::fs::remove_file(&self.file) } else { std::fs::write(&self.file, [&[self.row.as_str()], all.as_flattened()].concat().join("\0")) };
+    }
+}
+
+/// Whether no worktree stands at `folder`: a person took it away, or a
+/// deletion did.
+fn away(folder: &str) -> bool {
+    Path::new(folder).join(".git").symlink_metadata().is_err()
 }
 
 /// As many names as a card can show, and how many more there are.
@@ -208,14 +261,14 @@ impl Whole {
     /// Nothing goes unless all of it can.
     fn plan(id: &str, facts: &Facts, of: &Of) -> Result<Self, String> {
         if of.place.is_empty() {
-            return Ok(Self { parts: vec![Part::look(0, [id, "", &facts.folder], Vec::new(), None)?], ..Self::default() });
+            return Ok(Self { parts: vec![Part::look(0, [id, "", &facts.folder], (Vec::new(), false), None)?], ..Self::default() });
         }
         let mut there = Vec::new();
         for (at, one) in of.repositories.iter().enumerate() {
             // One that a person took away is no more to be deleted. What is
             // in its place by now is looked at as anything else in the
             // work's folder.
-            if Path::new(&one.folder).join(".git").symlink_metadata().is_err() {
+            if away(&one.folder) {
                 continue;
             }
             if !worktree_of(&one.folder, &one.source) {
@@ -236,9 +289,9 @@ impl Whole {
         let mut order: Vec<_> = there.iter().map(|&(at, one)| (std::cmp::Reverse(depth(&one.folder)), one.folder == facts.folder, at, one)).collect();
         order.sort_by_key(|&(depth, own, at, _)| (depth, own, at));
         let work = Path::new(&of.place);
-        let parts = each(&order, |&(_, _, at, one)| {
+        let parts = each(&order, |&(std::cmp::Reverse(depth), _, at, one)| {
             let inner = there.iter().filter(|(_, other)| inside(&other.folder, &one.folder)).map(|(_, other)| other.folder.clone().into()).collect();
-            Part::look(at, [&one.id, &one.name, &one.folder], inner, Some(work))
+            Part::look(at, [&one.id, &one.name, &one.folder], (inner, depth > 0), Some(work))
         });
         let mut whole = Self {
             parts: parts.into_iter().collect::<Result<_, _>>()?,
@@ -304,8 +357,8 @@ impl Whole {
 
     /// Deletes all of it. Every worktree is set aside first, and where one
     /// cannot be all are in their places again. Told is what was kept of
-    /// each of the parts.
-    fn delete(&self, title: &str) -> Result<Vec<removal::Kept>, String> {
+    /// each of the parts, and before the first goes `notes` have it.
+    fn delete(&self, title: &str, notes: Option<&Notes>) -> Result<Vec<removal::Kept>, String> {
         // One inside another finds that one's folder there again.
         let back = |aside: &[removal::Aside], why: String| aside.iter().rev().fold(why, |why, one| one.back(why));
         let work = self.work.as_deref();
@@ -320,11 +373,20 @@ impl Whole {
         if self.around.as_deref().is_some_and(|around| !as_seen(around)) {
             return Err(back(&aside, removal::BUSY.into()));
         }
+        let next: Vec<[&str; 3]> = self.parts.iter().zip(&aside).map(|(part, aside)| [part.id.as_str(), &aside.stash, &part.plan.branch]).collect();
+        if let Some(notes) = notes {
+            notes.write(&next);
+        }
         let mut kept = Vec::new();
         for (at, part) in self.parts.iter().enumerate() {
             match aside[at].delete(part.merged.as_deref()) {
                 Ok(one) => kept.push(one),
-                Err(why) if at == 0 => return Err(back(&aside, part.said(why))),
+                Err(why) if at == 0 => {
+                    if let Some(notes) = notes {
+                        notes.write(&[]);
+                    }
+                    return Err(back(&aside, part.said(why)));
+                }
                 Err(_) => {
                     let gone: Vec<&str> = self.parts[..at].iter().map(|part| part.name.as_str()).collect();
                     return Err(back(&aside[at..], format!("Git couldn’t delete the folder of {}. Deleted so far: {}.", part.name, gone.join(", "))));
@@ -355,6 +417,11 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     } else {
         Whole::default()
     };
+    let notes = matches!(fate, Fate::Deleted | Fate::Missing).then(|| Notes::read(id, &of)).flatten();
+    if let Some(notes) = notes.as_ref().filter(|notes| notes.gone.is_empty()) {
+        // All that was set aside is back.
+        notes.write(&[]);
+    }
     let mut seen = vec!["delete", id, fate.word(), &facts.folder, &facts.terminals];
     whole.seen(&mut seen);
     let seen: String = sys::sha256(seen.join("\0").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
@@ -394,19 +461,28 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     // connection ends.
     let groups = super::exchange(&mut core, false, &["deleting", id, fate.word(), &facts.terminals])?;
     wait(&groups);
-    let kept = whole.delete(&name)?;
+    let kept = whole.delete(&name, notes.as_ref())?;
     super::exchange(&mut core, false, &["deleted", id])?;
     merged::forget(id);
     whole.parts.iter().for_each(|part| merged::forget(&part.id));
     if fate == Fate::Deleted {
         removal::sweep(if of.place.is_empty() { &facts.folder } else { &of.place });
     }
-    let first = |of: fn(&removal::Kept) -> &String| kept.iter().map(of).find(|kept| !kept.is_empty()).map_or("", String::as_str);
-    let mut each: Vec<(&Part, &removal::Kept)> = whole.parts.iter().zip(&kept).collect();
-    each.sort_by_key(|(part, _)| part.at);
-    let each: Vec<String> = each.into_iter().map(|(part, kept)| format!(r#"{{"id":{},"name":{},"stash":{},"branch":{}}}"#, quoted(&part.id), quoted(&part.name), quoted(&kept.stash), quoted(&kept.branch))).collect();
-    let several = if whole.work.is_some() { format!(r#","repositories":[{}]"#, each.join(",")) } else { String::new() };
-    Ok(format!(r#"{{"version":1,"deleted":true,"stash":{},"branch":{}{several}}}"#, quoted(first(|kept| &kept.stash)), quoted(first(|kept| &kept.branch))))
+    let mut gone: Vec<Gone> = whole.parts.iter().zip(kept).map(|(part, kept)| Gone { id: part.id.clone(), name: part.name.clone(), at: part.at, kept }).collect();
+    if let Some(notes) = notes {
+        let _ = std::fs::remove_file(&notes.file);
+        gone.extend(notes.gone);
+    }
+    let first = |of: fn(&removal::Kept) -> &String| gone.iter().map(|one| of(&one.kept)).find(|kept| !kept.is_empty()).map_or(String::from("\"\""), |kept| quoted(kept));
+    let (stash, branch) = (first(|kept| &kept.stash), first(|kept| &kept.branch));
+    let several = if of.place.is_empty() || gone.is_empty() && whole.work.is_none() {
+        String::new()
+    } else {
+        gone.sort_by_key(|one| one.at);
+        let each: Vec<String> = gone.iter().map(|one| format!(r#"{{"id":{},"name":{},"stash":{},"branch":{}}}"#, quoted(&one.id), quoted(&one.name), quoted(&one.kept.stash), quoted(&one.kept.branch))).collect();
+        format!(r#","repositories":[{}]"#, each.join(","))
+    };
+    Ok(format!(r#"{{"version":1,"deleted":true,"stash":{stash},"branch":{branch}{several}}}"#))
 }
 
 /// A program that was told to leave may still save its work. The Keeper

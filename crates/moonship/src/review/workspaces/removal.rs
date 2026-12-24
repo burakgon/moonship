@@ -61,6 +61,8 @@ pub(crate) struct Going<'a> {
     /// Those of them that stand inside this one. Each is deleted by itself,
     /// before it.
     pub inner: &'a [&'a Path],
+    /// Whether it stands inside one of them itself.
+    pub inside: bool,
     /// What the user saw would be lost.
     pub lost: &'a [String],
 }
@@ -154,8 +156,12 @@ fn branch(dir: &Path, folder: &Path, usual: bool) -> Option<String> {
         None if usual => format!("ms/{}", folder.file_name()?.to_str()?),
         None => return None,
     };
-    let full = format!("refs/heads/{name}");
-    git(dir, &["show-ref", "--verify", "--quiet", &full], None, FAILED).is_ok().then_some(name)
+    there(dir, &name).then_some(name)
+}
+
+/// Whether the repository at `dir` has the branch `name`.
+pub(crate) fn there(dir: &Path, name: &str) -> bool {
+    git(dir, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")], None, FAILED).is_ok()
 }
 
 /// How many commits of `revision` are on no other branch, tag or remote
@@ -349,7 +355,8 @@ pub(crate) struct Aside {
     main: PathBuf,
     folder: PathBuf,
     waiting: Waiting,
-    stash: String,
+    /// The message of the stash, or nothing.
+    pub stash: String,
     alone: bool,
 }
 
@@ -361,9 +368,10 @@ pub(crate) fn aside(going: &Going<'_>, title: &str) -> Result<Aside> {
     let waiting = Waiting::new(folder, going.work)?;
     let mut aside = Aside { main: main.into(), folder: folder.into(), waiting, stash: String::new(), alone: going.alone() };
     shift(&aside.main, folder, &aside.waiting.dir).map_err(|_| PLACE)?;
-    if going.work.is_some_and(|work| folder != work && folder.starts_with(work)) {
-        // A repository around it that counts it as its own misses the
-        // folder, not what is in it.
+    if going.inside {
+        // The repository around it may count it as its own: that misses the
+        // folder, not what is in it. Any other is away, and is told so,
+        // should this end here.
         let _ = fs::DirBuilder::new().mode(0o700).create(folder);
     }
     // Nothing finds the folder by its path any more, so that what Git says
