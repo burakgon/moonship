@@ -65,6 +65,15 @@ pub(crate) fn login_variable(name: &str) -> Option<OsString> {
     LOGIN.get_or_init(probe).as_ref()?.exports.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
 }
 
+/// A variable as a Terminal opened now has it: as its shell exports it, but
+/// for those that no startup file changes.
+pub(crate) fn terminals_variable(name: &str) -> Option<OsString> {
+    match LOGIN.get_or_init(probe) {
+        Some(_) if !reserved(OsStr::new(name)) => login_variable(name),
+        _ => std::env::var_os(name),
+    }
+}
+
 /// Gives `command` all that a login shell exports, over what it has: for a
 /// program that is started by one which was given next to nothing itself.
 /// Without such a shell it finds at least the folders a Terminal looks in.

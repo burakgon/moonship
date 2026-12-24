@@ -1060,7 +1060,7 @@ fn hook_step(agent: Agent, profile: Option<String>, path: PathBuf, command: &str
 }
 
 /// Whether two paths name one file: as written, or where both lead.
-fn same(a: &Path, b: &Path) -> bool {
+pub(crate) fn same(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
@@ -1218,8 +1218,8 @@ pub struct Report {
 }
 
 /// `moonship skill setup` or `remove`, with what follows it: one line for
-/// each step, the agents it is for, skill, hook, mod or extension, what was
-/// done, and the file; then what the user is to know of it.
+/// each step, the agents it is for, skill, hook, mod, extension or servers,
+/// what was done, and the file; then what the user is to know of it.
 pub fn run(args: &[&str], setup: bool) -> Result<(), String> {
     let options = options(args, setup)?;
     let report = carry_out(&options.agents, setup, options.dry, options.force)?;
@@ -1231,11 +1231,30 @@ pub fn run(args: &[&str], setup: bool) -> Result<(), String> {
             failed.push(format!("cannot change {}: {why}", row.path.display()));
         }
     }
+    // The person's MCP servers go from the lists that Codex and Antigravity
+    // have themselves, with the leave Moonship had to put them there.
+    let mut servers = Vec::new();
+    if !setup {
+        use crate::mcp_list::written;
+        match written::take_out(if options.agents.is_empty() { &written::OWN } else { &options.agents }, options.dry) {
+            Ok(lists) => servers = lists,
+            // Which lists have any of them is not known, then.
+            Err(why) => failed.push(why),
+        }
+    }
+    for (list, why) in &servers {
+        let done = if why.is_some() { "failed" } else { Action::Remove.word(options.dry) };
+        out += &format!("{}\tservers\t{done}\t{}\n", list.agent.name(), list.file().display());
+        failed.extend(why.as_ref().map(|why| format!("cannot change {}: {why}", list.file().display())));
+    }
     if options.dry {
         out += "Nothing was changed: --dry-run tells what would be.\n";
     }
     for note in &report.notes {
         out += &format!("{note}\n");
+    }
+    if !options.dry && servers.iter().any(|(_, why)| why.is_none()) {
+        out += "Your MCP list is as it was: switch a server on for that agent again, and Moonship asks before it adds it.\n";
     }
     print!("{out}");
     if failed.is_empty() { Ok(()) } else { Err(failed.join("\nmoonship: ")) }

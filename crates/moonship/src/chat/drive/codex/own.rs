@@ -145,6 +145,9 @@ fn server() -> Result<PathBuf, String> {
         command
     };
     let mut command = codex();
+    // The person's list of MCP servers is in Codex's own before it is read.
+    let folder = std::env::current_dir().unwrap_or_default();
+    crate::mcp_list::written::before(crate::agents::Agent::Codex, &crate::mcp_list::given::environment(&command), &program, &folder);
     if let Some(home) = crate::codex::home_of(&command) {
         renew(&home, || daemon(codex(), "restart"));
     }

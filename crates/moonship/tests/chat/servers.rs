@@ -236,3 +236,34 @@ fn an_address_goes_only_to_an_agent_that_takes_one() {
         assert_eq!(given.contains("linear"), takes, "{given}");
     }
 }
+
+/// Codex reads its own list as the server that its conversations share
+/// starts: what is new in the person's stands there by then.
+#[test]
+fn codexs_server_finds_the_list_as_it_is_when_it_starts() {
+    let ms = agents();
+    let (bin, home) = (ms.dir.join("bin"), ms.dir.join("home"));
+    write_program(&bin.join("codex-list"), include_bytes!("../mcp_list/codex.pl"));
+    write_program(&bin.join("codex-shared"), include_bytes!("shared.pl"));
+    // One program of its own for each: the list as its server found it is
+    // kept.
+    let codex = r#"#!/bin/sh
+case "$*" in
+  "app-server daemon start") cp "$HOME/.codex/config.toml" "$HOME/at-start.toml"; exec "$0-shared" "$@" ;;
+  --version | "app-server" | "app-server --"*) exec "$0-list" "$@" ;;
+  *) exec "$0-shared" "$@" ;;
+esac
+"#;
+    write_program(&bin.join("codex"), codex.as_bytes());
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::write(home.join(".codex/config.toml"), "# Mine\n").unwrap();
+    list(&ms, &[MEMORY]);
+    ms.ok(&["mcp", "on", "memory", "codex", "--allow"]);
+    let file = ms.dir.join("config/mcp-servers");
+    std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replace("\"revision\": 3", "\"revision\": 4")).unwrap();
+    let mut client = chat(&ms, "codex", "codex", codex);
+    send(&mut client, "hello codex");
+    client.until(|line| line.contains("You said: hello codex"));
+    let found = std::fs::read_to_string(home.join("at-start.toml")).unwrap();
+    assert!(found.starts_with("# Mine\n\n[mcp_servers.memory]\n") && found.contains(r#""run", "memory", "4", "--login""#), "{found}");
+}

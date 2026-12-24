@@ -204,6 +204,7 @@ fn command(turn: &Turn) -> Result<Command, String> {
         }
     }
     if q.agent == "codex" {
+        crate::mcp_list::given::none_to_codex(&mut command);
         command.arg("-");
     }
     Ok(command)

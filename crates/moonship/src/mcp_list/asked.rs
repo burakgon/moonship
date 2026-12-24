@@ -4,9 +4,13 @@
 //! Core, on a thread, since agents' own lists are read for it and a try takes
 //! seconds: by the App for its own computer, at a Bridge's end for another.
 
+use super::own::{self, Listed, Theirs};
 use super::told::{self, Told};
-use super::{List, Runs, Server, client, paste, signing};
+use super::written::{self, Place};
+use super::{List, Runs, Server, client, given, paste, signing};
 use crate::chat::js::J;
+use crate::profiles::Profile;
+use crate::projects::tools::tilde;
 use std::path::Path;
 
 /// What a computer tells with its profiles since it keeps such a list, by
@@ -39,44 +43,73 @@ pub fn asked_at(path: &Path, words: &[&str]) -> Result<String, String> {
                 list.found(&server.name, server.revision, tried);
                 Ok(())
             })?;
-            answer(path, &["list"], &Here::look())
+            answer(path, &["list"], &Here::look(path))
         }
         ["signin" | "signed" | "finish", ..] => signing::asked(words),
-        _ => answer(path, words, &Here::look()),
+        _ => {
+            let here = Here::look(path);
+            // What a person changed in an agent's own list is seen here, and
+            // what was in the way there may be gone.
+            if words == ["list"] {
+                written::settle(path, &here.places, None, false);
+            }
+            answer(path, words, &here)
+        }
     }
 }
 
-/// What of a computer its list is told beside: the agents installed there.
+/// What of a computer its list is told beside.
 #[derive(Clone, Debug, Default)]
 pub struct Here {
+    /// The agents installed there.
     pub agents: Vec<told::Agent>,
+    /// The lists of their own that Moonship may write into.
+    pub places: Vec<Place>,
+    /// Every list there that is not the person's.
+    pub lists: Vec<Listed>,
 }
 
 impl Here {
-    /// This computer as it is now. Reads files, starts nothing.
-    pub fn look() -> Here {
-        let profiles = crate::profiles::read();
-        let agents = crate::profiles::installed()
+    /// This computer as it is now, for the list in the file at `path`. Reads
+    /// files, starts nothing.
+    pub fn look(path: &Path) -> Here {
+        let (installed, profiles) = (crate::profiles::installed(), crate::profiles::read());
+        let places = written::places(&installed, &profiles, &super::read_at(path).unwrap_or_default());
+        let lists = own::everywhere(&installed, &profiles);
+        let agents = installed
             .into_iter()
-            .map(|agent| told::Agent {
-                id: agent.name().to_owned(),
-                title: agent.title().to_owned(),
-                how: how(agent),
-                own: None,
-                files: Vec::new(),
-                signs: signs(agent),
-                profiles: profiles.offered(&[agent]).into_iter().map(|profile| (profile.id(), profile.name)).collect(),
-                why: String::new(),
+            .map(|agent| {
+                let mut offered = profiles.offered(&[agent]);
+                let words = |profile: &Profile| crate::settings::words(&profile.arguments).unwrap_or_default();
+                let barred: Vec<&str> = offered.iter().map(|profile| given::barred(agent, &words(profile))).collect();
+                let why = if barred.contains(&"") { "" } else { barred.first().copied().unwrap_or_default() };
+                // Each sign-in once: those of one folder have one.
+                let mut homes = Vec::new();
+                offered.retain(|profile| {
+                    let home = profile.keeps();
+                    let new = !homes.contains(&home);
+                    homes.push(home);
+                    new
+                });
+                told::Agent {
+                    id: agent.name().to_owned(),
+                    title: agent.title().to_owned(),
+                    how: how(agent),
+                    own: None,
+                    files: places.iter().filter(|place| place.agent == agent && !place.left).map(|place| tilde(&place.file())).collect(),
+                    signs: signs(agent),
+                    profiles: offered.into_iter().map(|profile| (profile.id(), profile.name)).collect(),
+                    why: why.to_owned(),
+                }
             })
             .collect();
-        Here { agents }
+        Here { agents, places, lists }
     }
 }
 
 /// How `agent` comes to have a server of the list.
 pub fn how(agent: crate::agents::Agent) -> told::How {
-    use crate::agents::Agent;
-    if matches!(agent, Agent::Codex | Agent::Antigravity) { told::How::Own } else { told::How::Start }
+    if written::OWN.contains(&agent) { told::How::Own } else { told::How::Start }
 }
 
 /// Where `agent` signs in to a server.
@@ -139,7 +172,21 @@ pub fn answer(path: &Path, words: &[&str], here: &Here) -> Result<String, String
             }
             change(&mut |list| list.answer(id, *yes == "yes", named))?;
         }
+        ["take", id, name] => {
+            let theirs = here.lists.iter().find(|list| list.id == *id).map(Listed::servers).unwrap_or_default();
+            let gone = || format!("There is no “{name}” there any more.");
+            let theirs = theirs.into_iter().find(|theirs| theirs.name == *name).ok_or_else(gone)?;
+            if !theirs.cannot.is_empty() {
+                return Err(format!("Moonship cannot keep all of it: {}.", theirs.cannot));
+            }
+            let server = theirs.server.ok_or_else(gone)?;
+            change(&mut |list| list.add(server.clone()))?;
+            added.push(server.name);
+        }
         _ => return Err(UNKNOWN.into()),
+    }
+    if words != ["list"] {
+        written::settle(path, &here.places, None, true);
     }
     Ok(Told { added, ..tell(path, here) }.json())
 }
@@ -152,23 +199,73 @@ pub fn tell(path: &Path, here: &Here) -> Told {
         Err(problem) => (List::default(), problem),
     };
     let agents: Vec<told::Agent> = here.agents.iter().map(|agent| told::Agent { own: list.own.get(&agent.id).copied(), ..agent.clone() }).collect();
-    let servers = list.servers.iter().map(|server| server_told(&list, server, &agents)).collect();
-    Told { agents, servers, found: Vec::new(), file: crate::projects::tools::tilde(path), problem, added: Vec::new() }
+    // What the agents have themselves: what Moonship wrote there is not
+    // theirs.
+    let ours = |of: &Listed, theirs: &Theirs| list.written.iter().any(|entry| of.is_of(&entry.agent) && entry.name == theirs.name && entry.digest == theirs.digest);
+    let theirs: Vec<(&Listed, Vec<Theirs>)> = here.lists.iter().map(|of| (of, of.servers().into_iter().filter(|theirs| !ours(of, theirs)).collect())).collect();
+    let servers = list.servers.iter().map(|server| server_told(server, used(path, &list, server, here, &theirs))).collect();
+    // One that is out of the list and still in an agent's.
+    let place = |entry: &super::Written| here.places.iter().find(|place| place.is(&entry.agent, Path::new(&entry.home)));
+    let why = |entry: &super::Written| list.refused.iter().find(|row| (&row.agent, &row.home, &row.name) == (&entry.agent, &entry.home, &entry.name)).map(|row| &row.why);
+    let left = list.written.iter().filter(|entry| list.of(&entry.name).is_none()).filter_map(|entry| Some((entry, place(entry)?, why(entry)?)));
+    let note = left.map(|(entry, place, why)| format!("{} is out of your list, but still in {}: {why}.", entry.name, tilde(&place.file()))).collect::<Vec<_>>().join(" ");
+    Told { found: if problem.is_empty() { found(&list, &theirs) } else { Vec::new() }, agents, servers, file: tilde(path), problem, added: Vec::new(), note }
 }
 
-fn server_told(list: &List, server: &Server, agents: &[told::Agent]) -> told::Server {
+/// How each agent stands to `server`.
+fn used(path: &Path, list: &List, server: &Server, here: &Here, theirs: &[(&Listed, Vec<Theirs>)]) -> Vec<told::Used> {
+    let of = |agent: &told::Agent| {
+        // Its own wins where it has one in each of its homes: with one in
+        // some of them the others have the person's.
+        let own: Option<Vec<&Theirs>> = theirs.iter().filter(|(of, _)| of.is_of(&agent.id)).map(|(_, theirs)| theirs.iter().find(|theirs| theirs.is(server))).collect();
+        let theirs = own.and_then(|own| Some(own.first()?.name.clone())).unwrap_or_default();
+        let refused = list.refused.iter().find(|row| row.agent == agent.id && row.name == server.name);
+        let on = agent.why.is_empty() && theirs.is_empty() && refused.is_none_or(|row| !row.fixed) && list.gives(server, &agent.id, agent.how == told::How::Own);
+        let written = list.written.iter().any(|entry| entry.agent == agent.id && entry.name == server.name && !entry.digest.is_empty());
+        let mut used = told::Used { agent: agent.id.clone(), on, theirs, written, ..told::Used::default() };
+        used.signed = agent.profiles.iter().filter_map(|(id, _)| Some((id.clone(), *server.signed.get(id)?))).collect();
+        if let Some(row) = refused {
+            let of_agent = || here.places.iter().filter(|place| place.agent.name() == agent.id);
+            let place = of_agent().find(|place| place.is(&row.agent, Path::new(&row.home)));
+            used.fixed = row.fixed;
+            used.why = match place {
+                _ if row.due.is_empty() => row.why.clone(),
+                // Which of several is told by its file.
+                Some(place) if of_agent().count() > 1 => format!("{} could not be changed: {}.", tilde(&place.file()), row.why),
+                _ => format!("Its list could not be changed: {}.", row.why),
+            };
+            if on && !row.due.is_empty() {
+                used.copy = place.filter(|place| !place.left).map(|place| place.by_hand(server, path)).unwrap_or_default();
+            }
+        }
+        used
+    };
+    here.agents.iter().map(of).collect()
+}
+
+/// What the agents have and `list` has not, by its name or its address: one
+/// that several have alike is there once.
+fn found(list: &List, theirs: &[(&Listed, Vec<Theirs>)]) -> Vec<told::Found> {
+    let mut found: Vec<(told::Found, Server)> = Vec::new();
+    for (of, theirs) in theirs.iter().flat_map(|(of, all)| all.iter().map(move |theirs| (of, theirs))) {
+        let Some(server) = theirs.server.as_ref().filter(|_| !theirs.is_moonships() && !list.servers.iter().any(|known| theirs.is(known))) else { continue };
+        let whose = (of.id.clone(), of.title.clone());
+        match found.iter_mut().find(|(row, known)| own::same_name(&row.name, &theirs.name) && known.runs == server.runs && known.values == server.values) {
+            Some((row, _)) if row.of.contains(&whose) => {}
+            Some((row, _)) => row.of.push(whose),
+            None => {
+                let names = server.values.iter().map(|(name, _)| name.clone()).collect();
+                let row = told::Found { name: theirs.name.clone(), of: vec![whose], address: server.is_address(), shown: server.shown(), names, cannot: theirs.cannot.to_owned() };
+                found.push((row, server.clone()));
+            }
+        }
+    }
+    found.into_iter().map(|(row, _)| row).collect()
+}
+
+fn server_told(server: &Server, used: Vec<told::Used>) -> told::Server {
     let tried = server.tried.as_ref();
     let text = |of: fn(&super::Tried) -> &String| tried.map(of).cloned().unwrap_or_default();
-    let used = agents
-        .iter()
-        .map(|agent| told::Used {
-            agent: agent.id.clone(),
-            on: list.gives(server, &agent.id, agent.how == told::How::Own),
-            written: list.written.iter().any(|entry| entry.agent == agent.id && entry.name == server.name),
-            signed: agent.profiles.iter().filter_map(|(id, _)| Some((id.clone(), *server.signed.get(id)?))).collect(),
-            ..told::Used::default()
-        })
-        .collect();
     told::Server {
         name: server.name.clone(),
         address: server.is_address(),

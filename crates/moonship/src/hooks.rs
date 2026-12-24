@@ -162,13 +162,7 @@ pub(crate) fn without_event(text: &str, event: &str, command: &str) -> Result<Op
             level -= 1;
         }
         let (container, index) = levels[level];
-        let at = children(container);
-        let cut = match (at.len(), index) {
-            (1, _) => container.start + 1..container.end - 1,
-            (n, i) if i + 1 == n => at[i - 1].1..at[i].1,
-            (_, i) => at[i].0..at[i + 1].0,
-        };
-        text.replace_range(cut, "");
+        text.replace_range(place(container, index), "");
         changed = true;
     }
 }
@@ -192,9 +186,20 @@ pub(crate) fn ours<'a>(root: &'a json::Value, event: &str, command: &str) -> Opt
     })
 }
 
+/// The bytes that go with a child of `container`, the one at `index`, so that
+/// the others stand as if it had never been there.
+pub(crate) fn place(container: &json::Value, index: usize) -> std::ops::Range<usize> {
+    let at = children(container);
+    match (at.len(), index) {
+        (1, _) => container.start + 1..container.end - 1,
+        (n, i) if i + 1 == n => at[i - 1].1..at[i].1,
+        (_, i) => at[i].0..at[i + 1].0,
+    }
+}
+
 /// Where each child of an array or an object starts and ends: a member
 /// from its name to the end of its value.
-fn children(container: &json::Value) -> Vec<(usize, usize)> {
+pub(crate) fn children(container: &json::Value) -> Vec<(usize, usize)> {
     match &container.kind {
         json::Kind::Array(elements) => elements.iter().map(|element| (element.start, element.end)).collect(),
         json::Kind::Object(members) => members.iter().map(|member| (member.start, member.value.end)).collect(),
@@ -205,7 +210,7 @@ fn children(container: &json::Value) -> Vec<(usize, usize)> {
 /// `text` with a child added after the last of `container`'s, on a line of
 /// its own, indented as the children before it are, written by `render`
 /// for that indentation.
-fn appended(text: &str, container: &json::Value, unit: &str, render: impl Fn(&str) -> String) -> String {
+pub(crate) fn appended(text: &str, container: &json::Value, unit: &str, render: impl Fn(&str) -> String) -> String {
     let outer = indentation(text, container.start);
     let mut text = text.to_owned();
     match children(container).last() {
@@ -223,14 +228,14 @@ fn appended(text: &str, container: &json::Value, unit: &str, render: impl Fn(&st
 }
 
 /// The spaces and tabs that begin the line holding byte `at`.
-fn indentation(text: &str, at: usize) -> &str {
+pub(crate) fn indentation(text: &str, at: usize) -> &str {
     let line = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
     let rest = &text[line..];
     &rest[..rest.len() - rest.trim_start_matches([' ', '\t']).len()]
 }
 
 /// One level of the file's indentation: that of its first indented line.
-fn unit(text: &str) -> String {
+pub(crate) fn unit(text: &str) -> String {
     let first = text.lines().map(|line| indentation(line, line.len())).find(|indent| !indent.is_empty());
     first.unwrap_or("  ").to_owned()
 }

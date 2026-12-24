@@ -10,7 +10,7 @@
 //! same address is not given a second time.
 
 use super::own::{self, Theirs, Variables};
-use super::{List, Runs, Server, run};
+use super::{List, Runs, Server, run, written};
 use crate::agents::Agent;
 use crate::chat::js::J;
 use std::ffi::{OsStr, OsString};
@@ -37,6 +37,21 @@ impl Ours {
         let program = crate::beside::own().ok().and_then(Path::to_str).unwrap_or("moonship").to_owned();
         let list = Some(path).filter(|path| path.is_absolute() && Some(*path) != super::usual().as_deref());
         Ours { program, list: list.map(|path| path.to_string_lossy().into_owned()) }
+    }
+
+    /// The same by the Moonship that `entry` in an agent's own list names,
+    /// for as long as that is there.
+    pub fn as_in(&self, entry: &J) -> Option<Ours> {
+        let program = entry.str("command").map(str::to_owned).or_else(|| crate::settings::words(entry.str("http_headers_helper")?)?.into_iter().next())?;
+        let path = Path::new(&program);
+        let there = path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("moonship")) && crate::sys::executable(path);
+        there.then(|| Ours { program, list: self.list.clone() })
+    }
+
+    /// Whether it lies where macOS runs a program it is still wary of: in a
+    /// copy, which goes with it.
+    pub fn is_for_a_moment(&self) -> bool {
+        self.program.contains("/AppTranslocation/")
     }
 
     #[cfg(test)]
@@ -95,7 +110,7 @@ impl Ours {
             Runs::Command(_) => Ok(self.codex(server)),
             Runs::Address(address) => {
                 let entry = J::obj().with("serverUrl", address);
-                let headers = run::filled_values(server)?;
+                let headers = run::values_to_keep(server)?;
                 Ok(if headers.is_empty() { entry } else { entry.with("headers", J::Obj(headers.into_iter().map(|(name, value)| (name, J::from(value))).collect())) })
             }
         }
@@ -120,7 +135,7 @@ fn words(words: Vec<String>) -> J {
 }
 
 /// A word of a shell's line.
-fn quoted(word: &str) -> String {
+pub(super) fn quoted(word: &str) -> String {
     let plain = |c: u8| c.is_ascii_alphanumeric() || b"-_./".contains(&c);
     if !word.is_empty() && word.bytes().all(plain) { word.to_owned() } else { format!("'{}'", word.replace('\'', r"'\''")) }
 }
@@ -226,9 +241,14 @@ pub fn to_a_terminal(command: &mut Command, agent: Agent, folder: &Path, words: 
             }
             Ok(Vec::new())
         }
-        // Those that read a list of their own, and those Moonship has as a
-        // chat alone.
-        Agent::Codex | Agent::Antigravity | Agent::Acp(_) => Ok(Vec::new()),
+        // They read them from a list of their own, which is brought up to
+        // the person's first.
+        Agent::Codex | Agent::Antigravity => {
+            written::before(agent, &environment(command), Path::new(command.get_program()), folder);
+            Ok(Vec::new())
+        }
+        // Moonship has those as a chat alone.
+        Agent::Acp(_) => Ok(Vec::new()),
     }
 }
 
@@ -304,6 +324,7 @@ pub fn to_pis_chat(folder: &Path) -> J {
 /// wrote there, by which a chat knows that something has changed.
 pub fn to_an_acp_chat(agent: Agent, folder: &Path, addresses: bool) -> J {
     if agent == Agent::Antigravity {
+        written::before(agent, &|name| std::env::var_os(name), Path::new(agent.name()), folder);
         let entry = |entry: super::Written| J::obj().with("name", entry.name).with("digest", entry.digest);
         return or_none(standing(agent).into_iter().map(|(written, _)| entry(written)).collect(), J::Arr);
     }
@@ -317,6 +338,17 @@ pub fn to_an_acp_chat(agent: Agent, folder: &Path, addresses: bool) -> J {
         Runs::Address(_) => None,
     };
     or_none(to_a_chat(agent, folder).iter().filter_map(entry).collect(), J::Arr)
+}
+
+/// Has a Codex that `command` runs for a question of Moonship's own start
+/// none of the person's list: each is off for this run. The person's own
+/// servers there are as they were.
+pub fn none_to_codex(command: &mut Command) {
+    // Only those that stand in its list now: at any other name Codex ends.
+    let names = written::in_codex(&environment(command));
+    for name in names {
+        command.arg("-c").arg(format!("mcp_servers.{name}.enabled=false"));
+    }
 }
 
 /// What Moonship wrote into `agent`'s own list, each with its server.

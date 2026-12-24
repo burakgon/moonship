@@ -1373,7 +1373,7 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         // Since 0.29: what a project always starts with, told or set. An
         // earlier Moonship refuses these words.
         ["always", rest @ ..] => return always(rest),
-        // Since 0.40: where the list of MCP servers is, and with `access`
+        // Where the list of MCP servers is, and with `access`
         // whether who asks may change it, by the table beside `who`, which
         // refused a program before this. The list itself is answered beside
         // the Core (`mcp_list::asked`): agents' own files are read for it, and

@@ -47,6 +47,7 @@ fn here() -> Here {
             agent("codex", "Codex", How::Own, Signs::Here, &[("codex", "")]),
             agent("pi", "Pi", How::Start, Signs::There("/mcp".into()), &[("pi", "")]),
         ],
+        ..Here::default()
     }
 }
 
@@ -171,6 +172,8 @@ fn a_change_touches_what_it_names_and_a_paste_goes_in_whole_or_not_at_all() {
         (r#"{"name":"a/b","command":["a"]}"#, "A name has letters, digits, - and _ only."),
         (r#"{"name":"a","command":[]}"#, "A command begins with its program."),
         (r#"{"name":"a","url":"ftp://a.example"}"#, "An address begins with https://, or with http://, and names a host."),
+        (r#"{"name":"a","url":"https://a.example/mcp?key=${KEY}"}"#, "An address is taken as it is, so it holds no variable: a key goes into a header."),
+        (r#"{"name":"a","url":"https://{env:HOST}/mcp"}"#, "An address is taken as it is, so it holds no variable: a key goes into a header."),
         (r#"{"name":"a","command":["a"],"variables":{"MOONSHIP_TERMINAL":"1"}}"#, "MOONSHIP_TERMINAL is Moonship's own"),
         (r#"{"name":"a","url":"https://a.example","headers":{"X":"a\nb"}}"#, "The value of X is one line."),
     ] {
@@ -228,7 +231,7 @@ fn a_command_is_shown_by_its_program_and_its_package_and_never_by_what_may_be_a_
 }
 
 #[test]
-fn a_no_is_remembered_and_a_yes_is_for_the_servers_it_was_asked_of() {
+fn a_no_is_remembered_and_a_press_asks_again() {
     let kept = Kept::new("own");
     let path = kept.put(&LIST.replace(r#""own":{"codex":"yes","agy":"no"},"#, ""));
     let told = |words: &[&str]| Told::parse(&answer(&path, words, &here()).unwrap()).unwrap();
@@ -238,6 +241,13 @@ fn a_no_is_remembered_and_a_yes_is_for_the_servers_it_was_asked_of() {
     assert_eq!((first.agent("codex").unwrap().own, on(&first, "linear"), on(&first, "github")), (None, false, false));
     let no = told(&["allow", "codex", "no"]);
     assert_eq!((no.agent("codex").unwrap().own, on(&no, "linear")), (Some(false), false));
+    // It stays a no with a new server, and with a switch that says on: the
+    // page asks where that is pressed, and only its card is a yes.
+    for words in [&["add", r#"{"name":"later","command":["later"]}"#][..], &["use", "linear", "codex", "off"], &["use", "linear", "codex", "on"]] {
+        let still = told(words);
+        assert_eq!((still.agent("codex").unwrap().own, on(&still, "linear")), (Some(false), false), "{words:?}");
+    }
+    told(&["remove", "later"]);
     // One switch: the other server stays off.
     let one = told(&["allow", "codex", "yes", "linear"]);
     assert_eq!((one.agent("codex").unwrap().own, on(&one, "linear"), on(&one, "github")), (Some(true), true, false));
@@ -248,6 +258,55 @@ fn a_no_is_remembered_and_a_yes_is_for_the_servers_it_was_asked_of() {
     // An agent that is given them as it starts is never asked about.
     assert_eq!(answer(&path, &["allow", "claude", "yes"], &here()).unwrap_err(), asked::UNKNOWN);
     assert_eq!(answer(&path, &["use", "github", "gemini", "on"], &here()).unwrap_err(), "gemini is no agent on this computer.");
+}
+
+/// What the agents have themselves is told and may be taken into the list; it
+/// is never changed, and nothing there is started.
+#[test]
+fn what_an_agent_has_itself_is_found_and_taken_over_with_its_values() {
+    let kept = Kept::new("found");
+    let path = kept.put(LIST);
+    let file = |name: &str, text: &str| {
+        std::fs::write(kept.0.join(name), text).unwrap();
+        kept.0.join(name)
+    };
+    let claudes = r#"{"mcpServers":{"Linear":{"command":"mine"},"tickets":{"type":"http","url":"https://tickets.example/v1/secret-one/mcp","headers":{"Authorization":"Bearer secret-two"}},"old":{"type":"sse","url":"https://old.example/sse"},"moonship":{"command":"moonship","args":["mcp"]}}}"#;
+    let codexs = "[mcp_servers.tickets]\nurl = \"https://tickets.example/v1/secret-one/mcp\"\nhttp_headers = { Authorization = \"Bearer secret-two\" }\n\n[mcp_servers.build]\ncommand = \"build\"\nargs = [\"--key\", \"secret-three\"]\nenv = { TOKEN = \"secret-four\" }\n";
+    let (claude, codex) = (file("claude.json", claudes), file("config.toml", codexs));
+    let here = Here { lists: vec![own::Listed::test("claude", "Claude Code", &claude), own::Listed::test("claude@work", "Claude Code · Work", &kept.0.join("none.json")), own::Listed::test("codex", "Codex", &codex)], ..here() };
+    let text = answer(&path, &["list"], &here).unwrap();
+    // Neither a value nor an address as it is.
+    assert!(!text.contains("secret-"), "{text}");
+    let told = Told::parse(&text).unwrap();
+    let rows: Vec<String> = told.found.iter().map(|row| format!("{} {} {} {} {}", row.name, row.shown, row.names.join(","), row.of.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join("+"), row.cannot)).collect();
+    // One that two have alike is there once; one the list has is not there.
+    assert_eq!(rows, ["tickets tickets.example Authorization claude+codex ", "old old.example  claude it speaks SSE", "build build TOKEN codex "]);
+    // An agent that has it itself in one of its homes alone is given the
+    // person's in the other.
+    let used = |told: &Told, server: &str, agent: &str| told.server(server).unwrap().used.iter().find(|used| used.agent == agent).unwrap().clone();
+    assert_eq!((used(&told, "linear", "claude").theirs, used(&told, "linear", "claude").on), (String::new(), true));
+    let one = Here { lists: here.lists[..1].to_vec(), ..here.clone() };
+    let theirs = used(&Told::parse(&answer(&path, &["list"], &one).unwrap()).unwrap(), "linear", "claude");
+    assert_eq!((theirs.theirs.as_str(), theirs.on), ("Linear", false));
+    // Taken over it is in the list whole, and no longer found.
+    let ask = |words: &[&str]| answer(&path, words, &here);
+    let told = Told::parse(&ask(&["take", "codex", "build"]).unwrap()).unwrap();
+    assert_eq!((told.added.as_slice(), told.found.len()), (&["build".to_owned()][..], 2));
+    let list = read_at(&path).unwrap();
+    let build = list.of("build").unwrap();
+    assert_eq!((&build.runs, build.values.as_slice()), (&Runs::Command(vec!["build".into(), "--key".into(), "secret-three".into()]), &[("TOKEN".to_owned(), "secret-four".to_owned())][..]));
+    ask(&["take", "claude", "tickets"]).unwrap();
+    assert_eq!(read_at(&path).unwrap().of("tickets").unwrap().values, [("Authorization".to_owned(), "Bearer secret-two".to_owned())]);
+    let before = kept.text();
+    for (words, why) in [
+        (["take", "claude", "old"], "Moonship cannot keep all of it: it speaks SSE."),
+        (["take", "claude", "gone"], "There is no “gone” there any more."),
+        (["take", "gemini", "old"], "There is no “old” there any more."),
+        (["take", "claude", "Linear"], "There is a “linear” in your list already."),
+    ] {
+        assert_eq!(ask(&words).unwrap_err(), why);
+    }
+    assert_eq!((kept.text(), std::fs::read_to_string(claude).unwrap().as_str(), std::fs::read_to_string(codex).unwrap().as_str()), (before, claudes, codexs));
 }
 
 #[test]

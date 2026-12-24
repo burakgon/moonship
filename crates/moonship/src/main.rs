@@ -261,7 +261,9 @@ fn main() -> ExitCode {
         ["skill", "refresh"] => {
             #[cfg(target_os = "linux")]
             update::settle();
-            agents::refresh()
+            let done = agents::refresh();
+            mcp_list::written::freshen();
+            done
         }
         ["skill", "status"] => agents::status(),
         ["skill", "show"] => {

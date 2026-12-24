@@ -24,6 +24,9 @@ pub struct Told {
     pub problem: String,
     /// The names of the servers this answer's request put into the list.
     pub added: Vec<String>,
+    /// What is still to be known of a server that is no longer in the list,
+    /// in whole sentences: that an agent keeps it. Empty nearly always.
+    pub note: String,
 }
 
 /// How an agent comes to have a server.
@@ -292,7 +295,8 @@ impl Told {
             .iter()
             .map(|found| J::obj().with("name", &found.name).with("in", pairs(&found.of, "title")).with("kind", kind(found.address)).with("shown", &found.shown).with("names", words(&found.names)).with("cannot", &found.cannot))
             .collect::<Vec<_>>();
-        J::obj().with("version", 1u64).with("agents", agents).with("servers", servers).with("found", found).with("file", &self.file).with("problem", &self.problem).with("added", words(&self.added)).text()
+        let told = J::obj().with("version", 1u64).with("agents", agents).with("servers", servers).with("found", found).with("file", &self.file).with("problem", &self.problem).with("added", words(&self.added));
+        if self.note.is_empty() { told } else { told.with("note", &self.note) }.text()
     }
 
     /// What a computer told; none where that is no such answer. A word it
@@ -367,6 +371,7 @@ impl Told {
             file: text(&told, "file"),
             problem: text(&told, "problem"),
             added: words(&told, "added"),
+            note: text(&told, "note"),
         })
     }
 }

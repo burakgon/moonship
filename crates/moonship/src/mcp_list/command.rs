@@ -32,10 +32,15 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         ["list"] => print!("{}", lines(&told(&["list"])?)),
         ["list", "--json"] => println!("{}", ask(&["list"])?),
         ["add", rest @ ..] => add(rest)?,
-        ["remove", name] => drop(told(&["remove", name])?),
+        ["remove", name] => {
+            let told = told(&["remove", name])?;
+            if !told.note.is_empty() {
+                eprintln!("moonship: {}", told.note);
+            }
+        }
         ["on", name, agent] => on(name, agent, false)?,
         ["on", name, agent, "--allow"] => on(name, agent, true)?,
-        ["off", name, agent] => drop(told(&["use", name, agent, "off"])?),
+        ["off", name, agent] => change(&["use", name, agent, "off"], name, agent)?,
         ["try", name] => {
             let told = told(&["try", name])?;
             let server = told.server(name).ok_or("That server is gone.")?;
@@ -80,6 +85,17 @@ fn told(words: &[&str]) -> Result<Told, String> {
     Told::parse(&ask(words)?).ok_or_else(|| "That computer's Moonship answered something else.".into())
 }
 
+/// Asks for `words`, which change whether `agent` has the server `name`, and
+/// says why a list of the agent's own could not be brought to that.
+fn change(words: &[&str], name: &str, agent: &str) -> Result<(), String> {
+    let told = told(words)?;
+    let why = told.server(name).and_then(|server| server.used.iter().find(|used| used.agent == agent)).map(|used| used.why.as_str());
+    match (why.filter(|why| !why.is_empty()), told.agent(agent)) {
+        (Some(why), Some(agent)) => Err(format!("{name} is switched in your list. {}: {why}", agent.title)),
+        _ => Ok(()),
+    }
+}
+
 fn add(args: &[&str]) -> Result<(), String> {
     let (name, rest) = match args {
         ["--name", name, rest @ ..] => (Some(*name), rest),
@@ -116,12 +132,12 @@ fn on(name: &str, agent: &str, allow: bool) -> Result<(), String> {
     let now = told(&["list"])?;
     let known = now.agent(agent).ok_or_else(|| format!("{agent} is no agent on this computer."))?;
     if known.how != How::Own || known.own == Some(true) {
-        return told(&["use", name, agent, "on"]).map(drop);
+        return change(&["use", name, agent, "on"], name, agent);
     }
     if !allow {
         return Err(format!("{} reads servers only from a list of its own. Moonship adds its entry and changes nothing else there: {}. It then has it outside Moonship, too. Say --allow to add it.", known.title, known.files.join(", ")));
     }
-    told(&["allow", agent, "yes", name]).map(drop)
+    change(&["allow", agent, "yes", name], name, agent)
 }
 
 /// What stands first of a server, in words.

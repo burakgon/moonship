@@ -4,6 +4,7 @@
 //! a file goes through the agent itself, or touches no byte but its own.
 
 use crate::chat::js::J;
+use std::ops::Range;
 
 /// How deep the values of a file may lie in each other.
 const DEPTH: usize = 32;
@@ -53,7 +54,36 @@ pub fn json(text: &str) -> Option<J> {
 /// TOML, whole or not at all. Dates, and numbers that are none in JSON, are
 /// their text.
 pub fn toml(text: &str) -> Option<J> {
-    let mut reader = Toml { rest: text.trim_start_matches('\u{feff}') };
+    walked(text, |_, _, _| ())
+}
+
+/// What TOML says beside the tables of `mcp_servers` that `names` name, each
+/// line of it that is not empty: a comment stands beside them wherever it is.
+pub fn toml_beside(text: &str, names: &[&str]) -> Option<Vec<String>> {
+    let mut theirs = Vec::new();
+    walked(text, |path, at, comments| {
+        if matches!(path, [servers, name, ..] if servers == "mcp_servers" && names.contains(&name.as_str())) {
+            theirs.push((at, comments.join("\n")));
+        }
+    })?;
+    let mut rest = text.to_owned();
+    for (at, comments) in theirs.into_iter().rev() {
+        rest.replace_range(at, &comments);
+    }
+    Some(rest.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect())
+}
+
+/// Whether TOML has all of `mcp_servers` in one pair of braces.
+pub fn toml_in_braces(text: &str) -> bool {
+    let mut braces = false;
+    walked(text, |path, at, _| braces |= path == ["mcp_servers"] && !text[at].starts_with('['));
+    braces
+}
+
+/// Reads TOML, and tells of each header and each key with its value the whole
+/// name, where it stands, and the comments within it.
+fn walked(text: &str, mut each: impl FnMut(&[String], Range<usize>, &[&str])) -> Option<J> {
+    let mut reader = Toml { rest: text.trim_start_matches('\u{feff}'), comments: Vec::new() };
     let mut root = J::obj();
     let mut table: Vec<String> = Vec::new();
     loop {
@@ -61,6 +91,8 @@ pub fn toml(text: &str) -> Option<J> {
         if reader.rest.is_empty() {
             return Some(root);
         }
+        let start = text.len() - reader.rest.len();
+        reader.comments.clear();
         if reader.eat("[") {
             let one_of_many = reader.eat("[");
             table = reader.key()?;
@@ -73,11 +105,13 @@ pub fn toml(text: &str) -> Option<J> {
                 let J::Arr(all) = place else { return None };
                 all.push(J::obj());
             }
+            each(&table, start..text.len() - reader.rest.len(), &reader.comments);
         } else {
             let key = reader.key()?;
             reader.eat("=").then_some(())?;
             let value = reader.value(0)?;
             put(down(&mut root, &table)?, &key, value)?;
+            each(&[table.as_slice(), &key].concat(), start..text.len() - reader.rest.len(), &reader.comments);
         }
         reader.line_ends()?;
     }
@@ -113,6 +147,8 @@ fn put(table: &mut J, key: &[String], value: J) -> Option<()> {
 
 struct Toml<'a> {
     rest: &'a str,
+    /// Those it went over since this was emptied.
+    comments: Vec<&'a str>,
 }
 
 impl Toml<'_> {
@@ -133,7 +169,9 @@ impl Toml<'_> {
             if !self.rest.starts_with('#') {
                 return;
             }
-            self.rest = self.rest.split_once('\n').map_or("", |(_, rest)| rest);
+            let (comment, rest) = self.rest.split_once('\n').unwrap_or((self.rest, ""));
+            self.comments.push(comment);
+            self.rest = rest;
         }
     }
 
@@ -311,6 +349,19 @@ mod tests {
         }
         assert_eq!(toml("a = \"\"\"x\"\"\"\"\"").unwrap().text(), r#"{"a":"x\"\""}"#);
         assert!(toml(&format!("a = {}", "[".repeat(5000))).is_none());
+    }
+
+    #[test]
+    fn what_stands_beside_a_server_is_told_with_every_comment() {
+        let text = "\u{feff}# mine\nmodel = \"gpt-6\"\n\n[mcp_servers.a] # of a\ncommand = \"x\" # why\n# in a\nargs = [\n  \"-y\", # in its words\n]\n[mcp_servers.a.env]\nKEY = \"1\"\n\n[mcp_servers.b]\nurl = \"u\"\n# the end";
+        let beside = |names: &[&str]| toml_beside(text, names).unwrap().join("|");
+        assert_eq!(beside(&["a"]), "\u{feff}# mine|model = \"gpt-6\"|# of a|# why|# in a|# in its words|[mcp_servers.b]|url = \"u\"|# the end");
+        assert_eq!(beside(&["b", "c"]), beside(&[]).replace("[mcp_servers.b]|url = \"u\"|", ""));
+        assert_eq!(toml_beside("a = ", &[]), None);
+        assert_eq!(toml_beside("mcp_servers.a.url = 'x'\n[mcp_servers]\nb = { url = 'y' }", &["a", "b"]).unwrap(), ["[mcp_servers]"]);
+        for (text, braces) in [("mcp_servers = { a = { url = 'x' } }", true), ("[x]\nmcp_servers = {}", false), (text, false), ("[mcp_servers]\na = { url = 'x' }", false)] {
+            assert_eq!(toml_in_braces(text), braces, "{text}");
+        }
     }
 
     #[test]

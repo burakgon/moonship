@@ -15,18 +15,41 @@ const TITLE: &str = "Codex";
 
 /// A server of Codex's, as Moonship speaks with it: JSON-RPC, a message at a
 /// time.
-enum Server {
-    /// The one a person's Codex shares, on its socket, and what it said that
-    /// is not read yet.
-    Shared(Socket, VecDeque<String>),
+pub(crate) enum Server {
+    /// The one a person's Codex shares, on its socket, what it said that is
+    /// not read yet, and how much of that there may be.
+    Shared(Socket, VecDeque<String>, usize),
     /// One of its own, on stdio.
     Own(Run),
 }
 
 impl Server {
+    /// The one that shares the home of `command`, a Codex, where that runs,
+    /// else one that `command` starts in a folder made in `parent`: greeted.
+    /// It may say `most` bytes: a server of its own in all, the shared one at
+    /// a time.
+    pub(crate) fn open(mut command: Command, parent: &Path, most: usize, until: Instant, limit: Duration) -> Result<Server, Problem> {
+        let shared = crate::codex::home_of(&command).and_then(|home| crate::codex::socket(&home.join(crate::codex::SOCKET)));
+        // A socket that no server holds any more is as none.
+        let mut server = match shared.and_then(|path| Socket::connect(&path).ok()) {
+            Some(socket) => Server::Shared(socket, VecDeque::new(), most),
+            None => {
+                command.arg("app-server");
+                Server::Own(Run::start(command, parent, true)?.most(most))
+            }
+        };
+        let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
+        let hello = J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true));
+        if server.ask(1, "initialize", Some(hello), until, limit)?.is_err() {
+            return Err(Problem::Failed(format!("{TITLE}'s server did not take Moonship as a client.")));
+        }
+        server.say(&J::obj().with("method", "initialized"));
+        Ok(server)
+    }
+
     fn say(&mut self, message: &J) {
         match self {
-            Server::Shared(socket, _) => {
+            Server::Shared(socket, ..) => {
                 socket.say(&message.text());
             }
             Server::Own(run) => {
@@ -35,21 +58,18 @@ impl Server {
         }
     }
 
-    /// The next message it says, until `until`.
-    fn next(&mut self, until: Instant, limit: Duration) -> Result<J, Problem> {
+    /// The next message it says; none where it says none until `until`.
+    pub(crate) fn heard(&mut self, until: Instant, limit: Duration) -> Result<Option<J>, Problem> {
         loop {
             let line = match self {
-                Server::Shared(socket, heard) => {
+                Server::Shared(socket, heard, most) => {
                     // As much as from a server of its own, at most.
-                    if socket.held() > super::ANSWER_MOST || heard.iter().map(String::len).sum::<usize>() > super::ANSWER_MOST {
+                    if socket.held() > *most || heard.iter().map(String::len).sum::<usize>() > *most {
                         return Err(super::stopped(TITLE, super::Stop::Much, limit));
                     }
                     if heard.is_empty() {
                         if socket.gone() {
                             return Err(Problem::Failed(format!("{TITLE}'s server went away before it answered.")));
-                        }
-                        if Instant::now() >= until {
-                            return Err(super::stopped(TITLE, super::Stop::Late, limit));
                         }
                         // Waits a moment for something to read.
                         let mut lines = socket.whole();
@@ -60,24 +80,31 @@ impl Server {
                     }
                     match heard.pop_front() {
                         Some(line) => line,
+                        None if Instant::now() >= until => return Ok(None),
                         None => continue,
                     }
                 }
                 Server::Own(run) => match run.line(until) {
                     Ok(line) => line,
+                    Err(super::Stop::Late) => return Ok(None),
                     // One older than its server knows no such command.
                     Err(super::Stop::Ended) if run.errors().contains("unrecognized subcommand") => return Err(Problem::Unsupported),
                     Err(stop) => return Err(super::stopped(TITLE, stop, limit)),
                 },
             };
             if let Some(message) = J::parse_agent(&line) {
-                return Ok(message);
+                return Ok(Some(message));
             }
         }
     }
 
+    /// The next message it says, until `until`.
+    fn next(&mut self, until: Instant, limit: Duration) -> Result<J, Problem> {
+        self.heard(until, limit)?.ok_or_else(|| super::stopped(TITLE, super::Stop::Late, limit))
+    }
+
     /// Asks, and waits for the answer: its result, or its error.
-    fn ask(&mut self, id: u64, method: &str, params: Option<J>, until: Instant, limit: Duration) -> Result<Result<J, J>, Problem> {
+    pub(crate) fn ask(&mut self, id: u64, method: &str, params: Option<J>, until: Instant, limit: Duration) -> Result<Result<J, J>, Problem> {
         self.ask_keeping(id, method, params, until, limit, None)
     }
 
@@ -108,23 +135,9 @@ impl Server {
     }
 }
 
-pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
+pub(super) fn read(command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
     let until = Instant::now() + limit;
-    let shared = crate::codex::home_of(&command).and_then(|home| crate::codex::socket(&home.join(crate::codex::SOCKET)));
-    // A socket that no server holds any more is as none.
-    let mut server = match shared.and_then(|path| Socket::connect(&path).ok()) {
-        Some(socket) => Server::Shared(socket, VecDeque::new()),
-        None => {
-            command.arg("app-server");
-            Server::Own(Run::start(command, parent, true)?.most(super::ANSWER_MOST))
-        }
-    };
-    let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
-    let hello = J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true));
-    if server.ask(1, "initialize", Some(hello), until, limit)?.is_err() {
-        return Err(Problem::Failed(format!("{TITLE}'s server did not take Moonship as a client.")));
-    }
-    server.say(&J::obj().with("method", "initialized"));
+    let mut server = Server::open(command, parent, super::ANSWER_MOST, until, limit)?;
     // Who is signed in, as its server tells it, without a refresh: asked
     // first, and kept only where it answers before the limits.
     server.say(&J::obj().with("id", 4u64).with("method", "account/read").with("params", J::obj().with("refreshToken", false)));

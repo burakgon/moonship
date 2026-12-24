@@ -888,6 +888,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_agent_changes_no_server_and_reads_no_value() {
+        let asks = |words: &[&str]| Request::Profiles { words: words.iter().map(|word| (*word).to_owned()).collect() };
+        // The list itself has no value in it, nor has where it is.
+        for words in [&["mcp", "list"][..], &["mcp-place"]] {
+            assert_eq!(for_program(&asks(words), Who::Program(Some(3))), Ok(None), "{words:?}");
+        }
+        // Whatever starts a server, changes one, or tells what it is given,
+        // also of a word that a later Moonship knows.
+        for words in [
+            &["mcp-access"][..], &["mcp"], &["mcp", "list", "more"], &["mcp", "entry", "linear"], &["mcp", "value", "linear", "Authorization"], &["mcp", "add", "{}"], &["mcp", "set", "linear", "1", "{}"],
+            &["mcp", "remove", "linear"], &["mcp", "use", "linear", "codex", "on"], &["mcp", "allow", "codex", "yes"], &["mcp", "take", "claude", "linear"], &["mcp", "try", "linear"],
+            &["mcp", "signin", "linear", "claude"], &["mcp", "signed", "linear", "claude"], &["mcp", "finish", "1", "x"], &["mcp", "later"],
+        ] {
+            for who in [Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen] {
+                assert!(for_program(&asks(words), who).is_err_and(|why| why.contains("change your MCP servers")), "{words:?}");
+            }
+        }
+    }
+
     // A program in a Terminal hears with no model and downloads none, over
     // a bridge as here: only a person, from the window or a phone, does.
     #[test]

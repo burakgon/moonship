@@ -16,12 +16,13 @@ pub mod asked;
 pub mod client;
 pub mod command;
 pub mod given;
-mod own;
+pub mod own;
 pub mod paste;
 mod read;
 pub mod run;
 pub mod signing;
 pub mod told;
+pub mod written;
 
 use crate::chat::js::J;
 use std::collections::BTreeMap;
@@ -136,6 +137,23 @@ pub struct Written {
     pub digest: String,
 }
 
+/// What an agent's own list could not be given, or not be rid of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub agent: String,
+    pub home: String,
+    /// The server's.
+    pub name: String,
+    /// Why, in whole words; of a list that cannot be changed what is in the
+    /// way of that, as “Moonship may not write to it”.
+    pub why: String,
+    /// Whether a person can do nothing about it with the switch.
+    pub fixed: bool,
+    /// What was to be done, to a list in which state: at a start it is not
+    /// tried again while that is so. Empty where the list is not to blame.
+    pub due: String,
+}
+
 /// The list, and what was answered and written for the agents that read
 /// servers only from a list of their own.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,6 +163,7 @@ pub struct List {
     /// where nobody was asked.
     pub own: BTreeMap<String, bool>,
     pub written: Vec<Written>,
+    pub refused: Vec<Refused>,
     /// What a later Moonship wrote beside them.
     other: Vec<(String, J)>,
 }
@@ -415,7 +434,11 @@ impl List {
             let text = |key: &str| entry.str(key).map(str::to_owned).ok_or("an entry it wrote does not read");
             list.written.push(Written { agent: text("agent")?, home: text("home")?, name: text("name")?, revision: entry.num("revision").ok_or("an entry it wrote does not read")? as u32, digest: text("digest")? });
         }
-        list.other = value.members().iter().filter(|(name, _)| !["mcp", "servers", "own", "written"].contains(&name.as_str())).cloned().collect();
+        for row in value.arr("refused") {
+            let text = |key: &str| row.str(key).unwrap_or_default().to_owned();
+            list.refused.push(Refused { agent: text("agent"), home: text("home"), name: text("name"), why: text("why"), fixed: row.flag("fixed"), due: text("due") });
+        }
+        list.other = value.members().iter().filter(|(name, _)| !["mcp", "servers", "own", "written", "refused"].contains(&name.as_str())).cloned().collect();
         Ok(list)
     }
 
@@ -425,6 +448,10 @@ impl List {
         let mut list = J::obj().with("mcp", VERSION).with("servers", self.servers.iter().map(Server::json).collect::<Vec<_>>());
         list.set("own", J::Obj(self.own.iter().map(|(agent, yes)| (agent.clone(), J::from(if *yes { "yes" } else { "no" }))).collect()));
         list.set("written", written);
+        if !self.refused.is_empty() {
+            let refused = self.refused.iter().map(|row| J::obj().with("agent", &row.agent).with("home", &row.home).with("name", &row.name).with("why", &row.why).with("fixed", row.fixed).with("due", &row.due)).collect::<Vec<_>>();
+            list.set("refused", refused);
+        }
         for (name, value) in &self.other {
             list.set(name, value.clone());
         }
@@ -440,6 +467,11 @@ impl List {
     /// only a list of its own (`own`), once a person said yes to that.
     pub fn gives(&self, server: &Server, agent: &str, own: bool) -> bool {
         server.is_on(agent) && (!own || self.own.get(agent) == Some(&true))
+    }
+
+    /// Whether anything of it is, or was, for the own list of `agent`.
+    pub fn reaches(&self, agent: &str) -> bool {
+        self.own.get(agent) == Some(&true) || self.written.iter().map(|entry| &entry.agent).chain(self.refused.iter().map(|row| &row.agent)).any(|known| known == agent)
     }
 
     fn of_mut(&mut self, name: &str) -> Result<&mut Server, String> {
@@ -477,7 +509,8 @@ impl List {
             if server.runs != known.runs || server.values != known.values {
                 server.tried = None;
             }
-            if server.runs != known.runs {
+            // An agent keeps a sign-in by the server's name.
+            if server.runs != known.runs || server.name != known.name {
                 server.signed.clear();
             }
         }
@@ -568,6 +601,10 @@ pub fn changed_elsewhere(name: &str) -> String {
 fn check_address(address: &str) -> Result<(), String> {
     if address.len() > LONGEST || address.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("An address is one word, as https://mcp.linear.app/mcp.".into());
+    }
+    // One agent would fill it in and the next would not.
+    if address.contains("${") || address.contains("{env:") {
+        return Err("An address is taken as it is, so it holds no variable: a key goes into a header.".into());
     }
     match host(address) {
         Some(_) => Ok(()),

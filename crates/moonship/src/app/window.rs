@@ -325,6 +325,10 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
+    if !control && !remote {
+        // Codex is asked for that, and a login shell: nothing waits for it.
+        std::thread::spawn(crate::mcp_list::written::freshen);
+    }
     // Before a Core leaves the first files of a new user: whether this is
     // a person's first start, which shows the Welcome page.
     welcome::first_start(super::welcome::state::at_start(control, remote));

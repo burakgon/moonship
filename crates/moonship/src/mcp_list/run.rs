@@ -188,11 +188,18 @@ fn script(words: &[String]) -> Option<usize> {
 /// that takes them only as they are.
 pub fn filled_values(server: &Server) -> Result<Vec<(String, String)>, String> {
     let around = Around { login: Cell::new(false) };
-    server.values.iter().map(|(name, text)| Ok((name.clone(), header(name, text, &around)?))).collect()
+    server.values.iter().map(|(name, text)| Ok((name.clone(), header(name, text, &|name| around.variable(name))?))).collect()
 }
 
-fn header(name: &str, text: &str, around: &Around) -> Result<String, String> {
-    let filled = filled(text, &|name| Ok(around.named(name)))?;
+/// The same for a file that keeps them: by the variables of a login shell
+/// alone, so that it says the same whichever Moonship wrote it, in whatever
+/// project.
+pub fn values_to_keep(server: &Server) -> Result<Vec<(String, String)>, String> {
+    server.values.iter().map(|(name, text)| Ok((name.clone(), header(name, text, &environment::login_variable)?))).collect()
+}
+
+fn header(name: &str, text: &str, variable: &dyn Fn(&str) -> Option<OsString>) -> Result<String, String> {
+    let filled = filled(text, &|name| Ok(variable(name).map_or(Named::Unset, Named::Is)))?;
     filled.into_string().ok().filter(|value| !value.contains(['\r', '\n', '\0'])).ok_or_else(|| format!("The value of {name} is one line."))
 }
 
@@ -204,9 +211,9 @@ fn headers(server: &Server, one: Option<&str>, around: &Around) -> Result<String
     match one {
         Some(one) => {
             let (name, text) = server.values.iter().find(|(known, _)| known.eq_ignore_ascii_case(one)).ok_or_else(|| format!("{} has no {one}.", server.name))?;
-            header(name, text, around)
+            header(name, text, &|name| around.variable(name))
         }
-        None => Ok(J::Obj(server.values.iter().map(|(name, text)| Ok((name.clone(), J::from(header(name, text, around)?)))).collect::<Result<_, String>>()?).text()),
+        None => Ok(J::Obj(server.values.iter().map(|(name, text)| Ok((name.clone(), J::from(header(name, text, &|name| around.variable(name))?)))).collect::<Result<_, String>>()?).text()),
     }
 }
 

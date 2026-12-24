@@ -5,8 +5,9 @@
 //! what stands there is offered to the person's list.
 
 use super::{Runs, Server, read};
-use crate::agents::Agent;
+use crate::agents::{Agent, OFFERED, environment};
 use crate::chat::js::J;
+use crate::profiles::Profiles;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,8 @@ pub struct Theirs {
     pub server: Option<Server>,
     /// What of it that list cannot keep, as “it speaks SSE”; empty for most.
     pub cannot: &'static str,
+    /// Of its entry, by which Moonship knows its own.
+    pub digest: String,
 }
 
 /// How a file has its servers.
@@ -110,6 +113,55 @@ pub fn had(agent: Agent, folder: Option<&Path>, variables: Variables) -> Vec<The
     all
 }
 
+/// A list that is not the person's here: whose it is, and the files it is in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    /// An agent's id or a profile's, or the word for a program that is no
+    /// agent here.
+    pub id: String,
+    pub title: String,
+    files: Vec<(PathBuf, Shape)>,
+}
+
+impl Listed {
+    /// What stands there now.
+    pub fn servers(&self) -> Vec<Theirs> {
+        self.files.iter().filter_map(|(path, shape)| Some(servers(&file(path, *shape)?, *shape))).flatten().collect()
+    }
+
+    #[cfg(test)]
+    pub fn test(id: &str, title: &str, file: &Path) -> Listed {
+        let shape = if id == "codex" { Shape::Codex } else { Shape::Servers };
+        Listed { id: id.into(), title: title.into(), files: vec![(file.to_owned(), shape)] }
+    }
+
+    /// Whether it is one of the agent called `agent`, through any profile.
+    pub fn is_of(&self, agent: &str) -> bool {
+        self.id.split('@').next() == Some(agent)
+    }
+}
+
+/// The lists on this computer: of each of the `installed` agents in each of
+/// the folders its `profiles` have it keep its own in, the usual one first;
+/// and of others that have servers, which are read alike.
+pub fn everywhere(installed: &[Agent], profiles: &Profiles) -> Vec<Listed> {
+    let mut all: Vec<Listed> = Vec::new();
+    let agents: Vec<Agent> = OFFERED.into_iter().filter(|agent| matches!(agent, Agent::Acp(_)) || installed.contains(agent)).collect();
+    for profile in profiles.offered(&agents) {
+        let own = profile.variables();
+        let variables = |name: &str| own.iter().rev().find(|(known, _)| known == name).map(|(_, value)| OsString::from(value)).or_else(|| environment::terminals_variable(name));
+        let files = lists(profile.agent, None, &variables);
+        if !files.is_empty() && !all.iter().any(|known| known.is_of(profile.agent.name()) && known.files == files) {
+            all.push(Listed { id: profile.id(), title: profile.title(), files });
+        }
+    }
+    let app = if cfg!(target_os = "macos") { "Library/Application Support/Claude" } else { ".config/Claude" };
+    let others = [("cursor", "Cursor", PathBuf::from(".cursor/mcp.json")), ("claude-app", "the Claude app", Path::new(app).join("claude_desktop_config.json"))];
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute());
+    all.extend(home.iter().flat_map(|home| others.iter().map(|(id, title, file)| Listed { id: (*id).into(), title: (*title).into(), files: vec![(home.join(file), Shape::Servers)] })));
+    all
+}
+
 /// The files `agent` reads its servers from.
 fn lists(agent: Agent, folder: Option<&Path>, variables: Variables) -> Vec<(PathBuf, Shape)> {
     let named = |name: &str| variables(name).filter(|value| !value.is_empty()).map(PathBuf::from);
@@ -132,7 +184,9 @@ fn lists(agent: Agent, folder: Option<&Path>, variables: Variables) -> Vec<(Path
             projects = up(".codex/config.toml");
         }
         Agent::Pi => {
-            all.push((at("PI_CODING_AGENT_DIR", ".pi/agent").map(|dir| dir.join("mcp.json")), shape));
+            // It takes ~ in its variable as the home folder.
+            let whole = |dir: PathBuf| dir.strip_prefix("~").ok().and_then(|rest| Some(home.as_ref()?.join(rest))).unwrap_or(dir);
+            all.push((at("PI_CODING_AGENT_DIR", ".pi/agent").map(|dir| whole(dir).join("mcp.json")), shape));
             projects.extend(folder.map(|folder| folder.join(".pi/mcp.json")));
         }
         Agent::OpenCode => {
@@ -173,8 +227,9 @@ fn project(folder: &Path) -> Vec<&Path> {
     folder.ancestors().take(top + 1).collect()
 }
 
-/// In the folder Codex keeps its own in.
+/// In the folder Codex keeps its own in, and in Antigravity's.
 pub const CODEX_FILE: &str = "config.toml";
+pub const ANTIGRAVITY_FILE: &str = "mcp_config.json";
 
 pub fn codex_home(variables: Variables) -> Option<PathBuf> {
     let named = |name: &str| variables(name).filter(|value| !value.is_empty()).map(PathBuf::from);
@@ -182,7 +237,7 @@ pub fn codex_home(variables: Variables) -> Option<PathBuf> {
 }
 
 pub fn antigravity_file(variables: Variables) -> Option<PathBuf> {
-    Some(PathBuf::from(variables("HOME").filter(|home| !home.is_empty())?).join(".gemini/config/mcp_config.json"))
+    Some(PathBuf::from(variables("HOME").filter(|home| !home.is_empty())?).join(".gemini/config").join(ANTIGRAVITY_FILE))
 }
 
 fn file(path: &Path, shape: Shape) -> Option<J> {
@@ -250,7 +305,8 @@ pub fn codex_trusts(home: &Path) -> Vec<PathBuf> {
 }
 
 /// An entry as the person's list would have it.
-fn theirs(name: &str, entry: &J) -> Theirs {
+pub(super) fn theirs(name: &str, entry: &J) -> Theirs {
+    let digest = super::written::digest(entry);
     let one = |keys: &[&str]| keys.iter().find_map(|key| entry.str(key)).filter(|text| !text.is_empty()).map(str::to_owned);
     let words = |key: &str| entry.arr(key).iter().filter_map(J::as_str).map(str::to_owned).collect::<Vec<_>>();
     // OpenCode has the program and its words in one list.
@@ -263,7 +319,7 @@ fn theirs(name: &str, entry: &J) -> Theirs {
     let runs = match address.clone() {
         _ if is_command => Runs::Command(command.iter().map(|word| said(word)).collect()),
         Some(address) => Runs::Address(said(&address)),
-        None => return Theirs { name: name.to_owned(), server: None, cannot: if entry.get("tcp").is_some() { SOCKET } else { "" } },
+        None => return Theirs { name: name.to_owned(), server: None, cannot: if entry.get("tcp").is_some() { SOCKET } else { "" }, digest },
     };
     let mut server = Server::new(&plain_name(name), runs);
     let mut values: Vec<(String, String)> = Vec::new();
@@ -284,7 +340,7 @@ fn theirs(name: &str, entry: &J) -> Theirs {
     let cannot = cannot(entry, &command, address.as_deref().filter(|_| !is_command), &values);
     server.values = values.into_iter().map(|(name, value)| (name, said(&value))).collect();
     let cannot = if cannot.is_empty() && server.check().is_err() { if super::check_name(&server.name).is_err() { "its name is one it does not take" } else { "a value of it is one it does not take" } } else { cannot };
-    Theirs { name: name.to_owned(), server: Some(server), cannot }
+    Theirs { name: name.to_owned(), server: Some(server), cannot, digest }
 }
 
 const SSE: &str = "it speaks SSE";

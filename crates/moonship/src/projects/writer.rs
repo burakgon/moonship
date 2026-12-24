@@ -268,7 +268,9 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
         }
         Agent::Codex => {
             let last = last.to_str().ok_or("This computer's folder for Moonship has a name Codex cannot take.")?;
-            command.args(["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "-c", "model_reasoning_effort=\"low\"", "-c", "features.hooks=false", "--output-last-message", last, "-"]);
+            command.args(["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never", "-c", "model_reasoning_effort=\"low\"", "-c", "features.hooks=false", "--output-last-message", last]);
+            crate::mcp_list::given::none_to_codex(&mut command);
+            command.arg("-");
         }
         Agent::Pi => {
             command.args(["-p", "--mode", "json", "--no-session", "--no-extensions", "--no-mcp", "--no-approve", "--tools", "read"]);

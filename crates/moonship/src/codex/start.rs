@@ -216,7 +216,7 @@ fn said_to_start(home: &Path) -> Option<bool> {
 /// Whether the Codex that `command` runs is of `version` or later, as its
 /// program says, kept while its file stays the same. One that tells none is
 /// taken for a new one, and so is one built from its source.
-fn since(command: &Command, version: &str) -> bool {
+pub(crate) fn since(command: &Command, version: &str) -> bool {
     let program = PathBuf::from(command.get_program());
     let runtime = Runtime::locate();
     let ask = || {
