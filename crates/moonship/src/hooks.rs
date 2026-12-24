@@ -112,11 +112,14 @@ pub fn write(file: &Path, text: Option<String>, private: bool) -> Result<(), Str
     let temporary = file.with_file_name(format!(".{}.moonship", name.to_string_lossy()));
     let _ = std::fs::remove_file(&temporary);
     let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode.unwrap_or(0o666)).open(&temporary).map_err(failed)?;
-    out.write_all(text.as_bytes()).and_then(|()| out.sync_all()).map_err(failed)?;
-    if let Some(mode) = mode {
-        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode)).map_err(failed)?;
-    }
-    std::fs::rename(&temporary, file).map_err(failed)
+    let written = out.write_all(text.as_bytes()).and_then(|()| out.sync_all());
+    let written = written.and_then(|()| mode.map_or(Ok(()), |mode| std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(mode))));
+    written.and_then(|()| std::fs::rename(&temporary, file)).map_err(|error| {
+        // What it holds may be a person's key: none of it stays beside the
+        // file on a disk that is full.
+        let _ = std::fs::remove_file(&temporary);
+        failed(error)
+    })
 }
 
 /// How long another program may take from the moment it opens a file until it
@@ -358,6 +361,33 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("moonship-hooks-{:016x}", u64::from_le_bytes(seed)));
         std::fs::create_dir(&folder).unwrap();
         folder
+    }
+
+    /// A person's key may be in what was to be written.
+    #[test]
+    fn a_write_that_fails_leaves_nothing_beside_the_file() {
+        const NAME: &str = "hooks::tests::a_write_that_fails_leaves_nothing_beside_the_file";
+        let text = "value-one ".repeat(10_000);
+        if let Some(file) = std::env::var_os("MOONSHIP_TEST_FULL").map(PathBuf::from) {
+            assert!(write(&file, Some(text.clone()), true).is_err() && replace(&file, Some("before"), &text, 0o600).is_err());
+            assert!(replace(&file.with_file_name("new.json"), None, &text, 0o600).is_err());
+            return;
+        }
+        let folder = folder();
+        let file = folder.join("list.json");
+        std::fs::write(&file, "before").unwrap();
+        // No file grows over some kilobytes, as on a disk that is full.
+        let limited = "trap '' XFSZ; ulimit -f 16; exec \"$0\" --exact \"$1\"";
+        let out = std::process::Command::new("/bin/sh").args(["-c", limited]).arg(std::env::current_exe().unwrap()).arg(NAME).env("MOONSHIP_TEST_FULL", &file).output().unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name()).collect::<Vec<_>>(), ["list.json"]);
+        // Nor where the last step fails: nothing takes the place of a folder.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(write(&file, Some(text), true).is_err());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// How another program saves a file: by one of its own in its place, or by
