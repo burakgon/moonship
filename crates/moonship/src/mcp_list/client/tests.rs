@@ -307,6 +307,8 @@ fn a_program_that_fails_says_why_and_no_key() {
     assert_eq!((tried.answered, tried.why.as_str(), tried.said.as_str()), (Answered::Failed, "It ended at once.", "Error: no key like •••••••• in notes"));
     // Nor where it answers: a tool may say what it is connected with.
     assert_eq!(names(&program("tells", SHORT).0), [("look", "Looks with ••••••••.")]);
+    // Nor is anything there for a terminal, also where it speaks as Moonship.
+    assert_eq!(program("says it in colour", SHORT).0.why, "No moon here.");
     let (tried, asked, _) = program("refuses", SHORT);
     assert_eq!((tried.why.as_str(), tried.said.as_str()), ("It answered with an error.", "Set MOON_KEY first"));
     // Once in the talk that began with the newer way, once in one of its own.
@@ -345,6 +347,9 @@ fn a_sign_in_is_no_failure() {
     let tried_at = |served: &Served, place: &str, values: &[(&str, &str)]| tried(&server(served.address(place), values), SHORT, None);
     assert_eq!(tried_at(&plain, "/mcp", &[]).answered, Answered::SignIn);
     assert_eq!(tried_at(&plain, "/mcp", &[("X-Api-Key", "abcd1234")]).why, "The server refused the token.");
+    // Nor is the beginning of a key where its words are cut.
+    let wordy = Served::new(|_| Reply::json(401, &format!(r#"{{"message":"{}lin_ofTheShell99 is not known"}}"#, "word ".repeat(59))));
+    assert_eq!(tried_at(&wordy, "/mcp", &[("Authorization", "Bearer $SHELL_KEY")]).said, format!("{}…", "word ".repeat(59)));
     // One that greets anybody, and asks as its tools are wanted.
     let later = Served::new(|asked| if asked.method() == "tools/list" { Reply::json(401, "") } else { older(asked) });
     assert_eq!(tried_at(&later, "/mcp", &[]).answered, Answered::SignIn);
@@ -371,6 +376,11 @@ fn an_address_that_is_no_servers_says_what_it_is() {
     assert_eq!(why(&signed, "/v1/sse", &[]), SSE);
     let newest = Served::new(|asked| Reply::json(400, &format!(r#"{{"jsonrpc":"2.0","id":{},"error":{{"code":-32022,"message":"No","data":{{"supported":["2027-03-01"]}}}}}}"#, asked.message.num("id").unwrap_or_default())));
     assert_eq!(why(&newest, "/mcp", &[]), "It speaks a newer MCP than this Moonship: update Moonship.");
+    // Where it leads is said without what is for a terminal, and no more of
+    // it than a person reads.
+    let leads = Served::new(|_| Reply::new(302, "text/plain", "").with("Location", &format!("/\u{1b}]0;Not_yours\u{7}\u{1b}[2Jnew\u{8}/{}", "x".repeat(5000))));
+    let said = why(&leads, "/mcp", &[]);
+    assert!(said.starts_with(&format!("The address leads elsewhere, to 127.0.0.1:{}/new/xxx", leads.port)) && said.chars().count() == 300 && !said.chars().any(char::is_control), "{said:?}");
     // One that nobody listens at.
     let gone = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap().local_addr().unwrap().port();
     let tried = tried(&server(Runs::Address(format!("http://127.0.0.1:{gone}/mcp?key=abcd1234")), &[]), SHORT, None);

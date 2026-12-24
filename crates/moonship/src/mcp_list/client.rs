@@ -38,6 +38,11 @@ const CAPABILITY_MISSING: i64 = -32021;
 const HEADERS_DIFFER: i64 = -32020;
 /// How much is read of a server in one try.
 const MOST_READ: usize = 16 << 20;
+/// How much is looked at of one text of that: more than is ever told of it
+/// and the longest value of a list together, so that where it is cut no part
+/// of a key can be left.
+const ENOUGH: usize = 20_000;
+const MOST_WHY: usize = 300;
 
 const REFUSED: &str = "The server refused the token.";
 const TOO_MUCH: &str = "It sent more than Moonship reads.";
@@ -99,9 +104,9 @@ fn variable(name: &str) -> Option<String> {
     environment::login_variable(name).or_else(|| std::env::var_os(name)).and_then(|value| value.into_string().ok())
 }
 
-/// `text`, which `server` or an agent said, without a key in it.
+/// `text`, which `server` or an agent said, in one line without a key in it.
 pub fn without_keys(server: &Server, text: &str) -> String {
-    Secrets::of(server, &variable).dotted(text)
+    Secrets::of(server, &variable).dotted(&line(text))
 }
 
 fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
@@ -125,7 +130,7 @@ fn tried_within(server: &Server, around: &Around, within: Within) -> Tried {
             tried.tools = found.tools.into_iter().map(|tool| Tool { about: secrets.dotted(&tool.about), ..tool }).collect();
         }
         Err(Over::SignIn) => tried.answered = Answered::SignIn,
-        Err(Over::Failed { why, said }) => (tried.answered, tried.why, tried.said) = (Answered::Failed, secrets.dotted(&why), secrets.dotted(&said)),
+        Err(Over::Failed { why, said }) => (tried.answered, tried.why, tried.said) = (Answered::Failed, super::cut(&secrets.dotted(&why), MOST_WHY).to_owned(), secrets.dotted(&said)),
     }
     tried
 }
@@ -153,8 +158,13 @@ impl Over {
         Over::with(why, "")
     }
 
+    /// Of `why`, too, a part may be the server's own words: where it leads,
+    /// or the last line of what was started for it.
     fn with(why: impl Into<String>, said: &str) -> Over {
-        Over::Failed { why: why.into(), said: crate::review::ship::refusal_plain(said).trim().to_owned() }
+        // The end of what it says itself says why.
+        let from = said.len().saturating_sub(ENOUGH);
+        let from = (from..said.len()).find(|at| said.is_char_boundary(*at)).unwrap_or_default();
+        Over::Failed { why: line(&why.into()), said: crate::review::ship::refusal_plain(&said[from..]).trim().to_owned() }
     }
 }
 
@@ -277,9 +287,9 @@ fn found(way: &mut dyn Way, it: &J, version: Option<&str>, until: Instant, param
 }
 
 /// `text` with nothing in it that a terminal or a line would take for more
-/// than a letter.
+/// than a letter, and no more of it than anybody is told.
 fn line(text: &str) -> String {
-    crate::review::ship::refusal_plain(text).replace(['\n', '\t'], " ")
+    crate::review::ship::refusal_plain(super::cut(text, ENOUGH)).replace(['\n', '\t'], " ")
 }
 
 /// The error a message holds.

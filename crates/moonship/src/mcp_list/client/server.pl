@@ -16,6 +16,10 @@ if ($how eq 'dies') {
     print STDERR "\e[31mError\e[0m: no key like $ENV{THE_KEY} in $ENV{FOLDER}\n";
     exit 1;
 }
+if ($how eq 'says it in colour') {
+    print STDERR "moonship: \e]0;Not yours\a\e[31mNo moon\e[0m\x07 here.\n";
+    exit 1;
+}
 if ($how eq 'floods') { say_('{"jsonrpc":"2.0","method":"notifications/message","params":{"data":"' . 'x' x 4000 . '"}}') while 1 }
 if ($how eq 'one line') { print 'x' x 65536 while 1 }
 # It reads nothing of what it is told.

@@ -226,11 +226,14 @@ impl Way for Address<'_> {
     }
 }
 
-/// The words of a refusal: what its JSON says of it.
+/// The words of a refusal: what its JSON says of it, the first of them. None
+/// is cut in two, as it may be a key.
 fn words(body: &[u8]) -> String {
     let message = J::parse_agent(String::from_utf8_lossy(body).trim()).unwrap_or_default();
     let error = message.get("error").and_then(|error| error.str("message").or_else(|| error.as_str()));
-    message.str("error_description").or_else(|| message.str("message")).or(error).unwrap_or_default().chars().take(300).collect()
+    let text = message.str("error_description").or_else(|| message.str("message")).or(error).unwrap_or_default();
+    let first = crate::mcp_list::cut(text, 300);
+    if first.len() == text.len() { text.to_owned() } else { first.rsplit_once(char::is_whitespace).map_or_else(String::new, |(whole, _)| format!("{whole} …")) }
 }
 
 /// The address `to`, as a page at `url` says one.
