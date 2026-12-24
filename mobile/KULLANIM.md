@@ -8,7 +8,7 @@ ve İngilizce kullanılabilir.
 
 <p>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="İki bilgisayarın çalışma alanları, bir ajan bekliyor"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="Sekmeleri, terminali ve tuş çubuğuyla bir çalışma alanı"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="Sekmeleri, Terminal’i ve tuş çubuğuyla bir çalışma alanı"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Sıradaki adımı söyleyen düğmeyle Değişiklikler"></picture>
 </p>
 
@@ -86,7 +86,7 @@ gelir.
 ya da oturumunun **…** menüsünde çıkan **Uykuya Al** programını bitirir;
 sekmesi, soluk duran son ekranı ve konuşması kalır. Satırında bir ay, yanında
 “Uykuda” ile son sözü durur. Bakmak ya da dokunmak onu uyandırmaz.
-**Uyandır**, terminalinde Return ya da sohbetine yazdığınız bir mesaj onu aynı
+**Uyandır**, Terminal’inde Return ya da sohbetine yazdığınız bir mesaj onu aynı
 konuşmada, kaldığı yerden geri getirir. Moonship yalnızca bir şey kaybolacaksa
 önce sorar: yazıp göndermediğiniz sözler, çalışır durumda bıraktığı bir komut
 ya da bir döngü. Bir çalışma alanının menüsündeki Uykuya Al oradaki ajanları,
@@ -99,7 +99,7 @@ başka bir şeydir: satır bir süre için kalkar, ajan ise çalışmayı sürd�
 ## Ajanı yanıtlama
 
 Bekleyen, hata veren ya da biten satıra dokunun: çalışma alanı o ajanın
-sekmesinde açılır. Öbür satırlar son kullandığınız sekmeye döner. Terminale
+sekmesinde açılır. Öbür satırlar son kullandığınız sekmeye döner. Terminal’e
 yazın ya da altındaki tuşları kullanın: önce Yaz…, Fotoğraf…, Dosya… ve
 Yapıştır’ı açan **+**, sonra esc, tab, ctrl; gerisi kaydırınca gelir. ctrl’ye
 iki kez dokunmak onu kilitler. Oklar, hep görünen tek bir tuştadır:
@@ -119,7 +119,7 @@ de hatırladığı **Sohbet** ya da **Terminal** seçimi ve planının bütün
 sınırları. Profiller bir bilgisayarda, **Agents**’ta eklenir ve değiştirilir.
 **Konuşmayı Sürdür…** o bilgisayardaki ajanların sakladığı konuşmaları, önce
 bu projeninkileri, üstünde bir aramayla listeler: dokununca konuşma, ajanı
-yapabiliyorsa sohbet olarak sürer; uzun basınca bir terminalde açılır. İki
+yapabiliyorsa sohbet olarak sürer; uzun basınca bir Terminal’de açılır. İki
 harften sonra başlıkların altında **Konuşmalarda söylenenler** gelir: sözün
 geçtiği her satır, kimin söylediği ve hangi konuşmada olduğu. Aramayı
 bilgisayar yapar.
@@ -139,7 +139,7 @@ sayfasını gösterir.
 
 ## Sohbet
 
-Sohbet olarak çalışan bir ajan telefonda terminal istemez: yanıtları
+Sohbet olarak çalışan bir ajan telefonda Terminal istemez: yanıtları
 metindir, biten bir turun adımları da dokununca açılan tek satırdır. Bir şey
 sorduğunda kart komutun veya değişikliğin tamamını gösterir; **İzin Ver**,
 sonunu gördükten sonra çalışır. Alana yazın, **+** ile fotoğraf ve dosya
@@ -170,9 +170,9 @@ alanda durur.
 Son mesajınızın yanındaki kalem ya da basılı tuttuğunuz başka bir
 mesajınızdaki **Buradan Düzenle**, konuşmayı o mesajın öncesine döndürür ve
 sözlerini alana koyar. Yeni bir şey gönderene kadar sohbetteki **Geri Al**
-hepsini geri getirir. Kendi terminalinde çalışan bir ajan da bunu yapar ve
-terminalinde görünür. Yapamadığında alanın üstündeki satır nedenini söyler,
-yanında terminaline götüren bir düğme olur.
+hepsini geri getirir. Kendi Terminal’inde çalışan bir ajan da bunu yapar ve
+Terminal’inde görünür. Yapamadığında alanın üstündeki satır nedenini söyler,
+yanında Terminal’ine götüren bir düğme olur.
 
 **Bağlam**, sohbetin Eylemler menüsündeki Paneller’den ya da `/context` ile
 açılır: bunu bildiren her ajanda konuşmanın ne kadar dolu olduğunu, ajan
@@ -196,7 +196,7 @@ resim olarak durur; telefonda çizilir, bağlantı gerekmez. Diyagrama ya da
 **Paylaş** ile gönderilir; **Metni Göster** metnini getirir. Çizilemeyen metin
 olarak kalır ve nedenini söyler.
 
-Yeni iş, ajanını sohbet olarak başlatır. Terminalini isterseniz ajanın
+Yeni iş, ajanını sohbet olarak başlatır. Terminal’ini isterseniz ajanın
 yanındaki **Terminal**’i seçin; iş başlayınca telefon bunu hatırlar.
 Sekmelerin **+** düğmesinde bu seçim **Seçeneklerle Aç…**
 içindedir. Alanın ya da tuşların yanındaki yuvarlak düğme, katlanır bir
@@ -209,7 +209,7 @@ biçiminde sürdürür; kabukta elle açtığınız bir konuşmayı da. Ajan
 Listede bir projenin adı onun sayfasını açar; **+** da içinde olduğunuz
 projeninkini. Sayfanın başlığı projedir: dokununca başka birini seçer veya bir
 klasör açarsınız. **Açık**, projenin klasöründe açık olan ve listede satırı
-bulunmayan terminalleri, **Sürdür** son konuşmaları gösterir. Birine dokunup
+bulunmayan Terminalleri, **Sürdür** son konuşmaları gösterir. Birine dokunup
 sürdürün ya da ne yapılacağını yazıp gönderin.
 
 Alanın üstünde işin nereye gideceği görünür. **Proje Klasörü** oradaki
@@ -276,7 +276,7 @@ Tarayıcı, bilgisayarda çalışan geliştirme sunucularını listeler; birini 
 onu bir tünelle telefona getirir. Satırını kaydırınca çıkan **Tüneli Kapat**
 bunu bitirir ve sayfalarını kapatır.
 
-**Ekranlar** (bir Terminalin **…** menüsünde) bilgisayarın ekranlarını,
+**Ekranlar** (bir Terminal’in **…** menüsünde) bilgisayarın ekranlarını,
 pencerelerini, tarayıcı sayfalarını ve simülatörlerini listeler; her biri
 Direct üzerinden canlı görünür.
 
@@ -290,8 +290,8 @@ denetler: denetimi en son alan. Denetim, görüntü kesilince ve uygulamadan
 ## Geniş ekranlar ve klavye
 
 iPad’de veya açık bir katlanır telefonda liste solda kalır, sekmeler ve
-terminal tek bir kartta durur. Yer olduğunda **Değişiklikler**, **Pull
-Request**, **Hakkında** ve **Dosyalar** sağda durur; olmadığında terminalin
+Terminal tek bir kartta durur. Yer olduğunda **Değişiklikler**, **Pull
+Request**, **Hakkında** ve **Dosyalar** sağda durur; olmadığında Terminal’in
 yerine açılır. Kitap duruşunda her yarı menteşenin kendi tarafında kalır.
 Klavyeyle: ⌘N yeni iş, ⌘T yeni sekme, ⌘W sekmeyi kapat, ⌘P ara,
 ⌘J sıradaki bekleyen ajan, ⌘F bul, ⌘1–9 ve ⇧⌘[ ⇧⌘] sekmeler, ⌥⌘G

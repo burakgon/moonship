@@ -7,7 +7,7 @@ changed, ship it and start the next thing. English and Turkish are included.
 
 <p>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/list-dark.png"><img src="Pictures/list-light.png" width="250" alt="Workspaces of two computers, one agent waiting"></picture>
-<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="A workspace with its tabs, terminal and key bar"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/workspace-dark.png"><img src="Pictures/workspace-light.png" width="250" alt="A workspace with its tabs, Terminal and key bar"></picture>
 <picture><source media="(prefers-color-scheme: dark)" srcset="Pictures/changes-dark.png"><img src="Pictures/changes-light.png" width="250" alt="Changes with the button that names the next step"></picture>
 </p>
 
@@ -79,7 +79,7 @@ An agent that is done holds its memory for as long as its tab is open. **Put
 to Sleep**, under a long press of its row or in the **…** of its session, ends
 its program and keeps the rest: its tab, its last screen, which stands dimmed,
 and its conversation. Its row has a moon, and “Asleep” with what it last said.
-Neither a look nor a tap wakes it. **Wake**, Return in its terminal or a
+Neither a look nor a tap wakes it. **Wake**, Return in its Terminal or a
 message in its chat brings it back in the same conversation, where it was.
 Where it does not wake its row says why, and your message stays in the chat to
 be sent again. Moonship asks first only where something would be lost: words
@@ -93,7 +93,7 @@ and its agent works on. **Bring Back Now** brings that row back.
 ## Answer an agent
 
 Tap a row that waits, failed or is done: the workspace opens at that agent's
-tab. Any other row goes back to the tab you used last. Type in the terminal
+tab. Any other row goes back to the tab you used last. Type in the Terminal
 or use the keys under it: **+** for Compose, Photo, File and Paste, then esc,
 tab, ctrl and more by scrolling. Tap ctrl twice to lock it. The
 arrows are one key that is always in sight: drag it any way to move, further
@@ -112,7 +112,7 @@ computer's: the agent, its model and effort for this start, **Chat** or
 its plan. A profile is made and changed in **Agents**, on a computer.
 **Resume a Conversation…** lists what the agents on that computer keep, this
 project's first, with a search over it: a tap goes on with one, as a chat
-where its agent can be one, and a long press opens it in a terminal. From two
+where its agent can be one, and a long press opens it in a Terminal. From two
 letters on, **Said in conversations** stands under the titles, with each line
 that has the words, who said it and where. The computer does the searching.
 
@@ -131,7 +131,7 @@ computer, and **Open** shows its page.
 
 ## Chat
 
-An agent that runs as a chat needs no terminal on the phone: its answers
+An agent that runs as a chat needs no Terminal on the phone: its answers
 are text, and a finished turn's steps one line that opens on a tap. When it
 asks, the card shows the whole command or change, and **Allow** works once
 you have seen its end. Write in the field and send photos and files with
@@ -160,8 +160,8 @@ the plan was answered elsewhere first, what you wrote stands in the field.
 The pencil beside your last message, or **Edit from Here** where you hold any
 other, goes back to before it and puts its words into the field. **Undo** in
 the chat brings everything back until you send something. An agent in its own
-terminal does this too, and its terminal shows it. Where it cannot, a line
-over the field says why, with a button to its terminal.
+Terminal does this too, and its Terminal shows it. Where it cannot, a line
+over the field says why, with a button to its Terminal.
 
 **Context**, among the Panels in a chat's Actions or by `/context`, says how
 full the conversation is for every agent that tells it, and what fills it
@@ -195,7 +195,7 @@ typed in a shell. It asks first while the agent works.
 
 A project's name in the list opens its page, and so does **+** for the
 project you are in. The page's title is the project: tap it for another one,
-or to open a folder. **Open** holds the terminals open in the project's
+or to open a folder. **Open** holds the Terminals open in the project's
 folder that have no row in the list, **Resume** its last conversations. Tap
 one to go on there, or write what should be done and send it.
 
@@ -279,9 +279,9 @@ you leave the app; nothing stays pressed on the Mac.
 ## Wide screens and keyboards
 
 On an iPad or an open foldable, the list stays at the left, and tabs and
-terminal sit in one card. Where there is room, **Changes**, **Pull
+Terminal sit in one card. Where there is room, **Changes**, **Pull
 Request**, **About** and **Files** stand at the right; elsewhere they open in
-the terminal's place. In book posture each half keeps to its side of the
+the Terminal's place. In book posture each half keeps to its side of the
 fold. With a keyboard: ⌘N new work, ⌘T new tab, ⌘W close tab, ⌘P
 search, ⌘J next waiting agent, ⌘F find, ⌘1–9 and ⇧⌘[ ⇧⌘] for tabs, ⌥⌘G
 Changes, ⇧⌘C copy mode. In a chat ⌘Return sends, and Return begins a new
