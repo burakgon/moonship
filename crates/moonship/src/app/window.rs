@@ -4506,7 +4506,7 @@ impl Viewer {
 
     /// Quits, and all windows with this one. The next start has them again.
     fn quit(&mut self, view: View) {
-        windows::ends();
+        windows::keep_now();
         for other in windows::others(view) {
             windows::have(other, |other, view| other.wind_up(view));
         }

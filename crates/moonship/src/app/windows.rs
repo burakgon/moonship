@@ -748,9 +748,6 @@ struct OnDisk {
     text: String,
     /// Since when they stand otherwise.
     changed: Option<Instant>,
-    /// The program is about to end, which closes them all: the disk keeps
-    /// them as they were.
-    ends: bool,
 }
 
 /// They are kept so long after a change: several come together.
@@ -771,7 +768,7 @@ impl Register {
 /// The main one does, at each wake.
 pub fn keep(view: View) {
     let since = REGISTER.with_borrow_mut(|register| {
-        if register.kept.ends || register.kept.place.is_none() || register.to_keep() == register.kept.text {
+        if register.kept.place.is_none() || register.to_keep() == register.kept.text {
             register.kept.changed = None;
             return None;
         }
@@ -786,12 +783,13 @@ pub fn keep(view: View) {
     }
 }
 
-/// Keeps them as they stand now.
-fn keep_now() {
+/// Keeps them as they stand now: a moment after a change, and as the program
+/// is about to end.
+pub fn keep_now() {
     let kept = REGISTER.with_borrow_mut(|register| {
         register.kept.changed = None;
         let text = register.to_keep();
-        let place = register.kept.place.as_ref().filter(|_| !register.kept.ends && text != register.kept.text)?.0.clone();
+        let place = register.kept.place.as_ref().filter(|_| text != register.kept.text)?.0.clone();
         register.kept.text.clone_from(&text);
         Some((place, text))
     });
@@ -800,13 +798,6 @@ fn keep_now() {
     {
         eprintln!("moonship: cannot keep which windows are open: {e}");
     }
-}
-
-/// The program is about to end. The windows that are open now are there
-/// again at its next start, whatever is told of them from here on.
-pub fn ends() {
-    keep_now();
-    REGISTER.with_borrow_mut(|register| register.kept.ends = true);
 }
 
 /// The windows that were open as Moonship was closed are to be there again:

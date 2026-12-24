@@ -1,7 +1,9 @@
 //! How windows of their own come and go: what shows while one opens and
 //! where none can, the main one closed while others are open, Quit for all
 //! of them at once, and all of them there again at the next start.
+use super::super::along::text;
 use super::super::closing::toasts;
+use super::super::computers::both;
 use super::roads::{Press, in_front};
 use super::seen::{orbit_and_atlas, workspace};
 use super::*;
@@ -372,6 +374,41 @@ fn a_quit_asked_for_in_an_own_window_names_a_server_half_written_in_the_main_one
     assert!(kept.contains("--quiet"), "{kept}");
 }
 
+/// A quit asked for outside Moonship, as from the Dock or by a Mac that is
+/// shut down, is asked about in the window one has in sight, also while the
+/// main one is out of it. Where there is nothing to ask it is done at once.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_quit_asked_for_outside_the_windows_is_asked_about_in_the_one_in_sight() {
+    let host = Client::new();
+    let (mut app, _) = orbit_and_atlas(&host);
+    std::fs::write(host.0.join("Orbit/notes.txt"), "Original\n").unwrap();
+    app.ask("windows on");
+    let own = open(&mut app, &project(&host, "Orbit"));
+    within(&mut app, own, |app| write_in_a_file(app, "New"));
+    for away in [false, true] {
+        if away {
+            keys_to(&mut app, Some(1));
+            app.ask(CLOSE);
+            until(|| windows(&mut app)[0].contains(" away "));
+        }
+        keys_to(&mut app, Some(own));
+        app.ask("native-quit");
+        within(&mut app, own, |app| see(app, "\nfile savethen "));
+        assert!(!app.scene().contains("\nfile savethen "), "{}", app.scene());
+        within(&mut app, own, |app| app.click("file cancel"));
+        until(|| !within(&mut app, own, App::scene).contains("\nfile savethen "));
+        assert_eq!(numbers(&mut app), [1, own]);
+    }
+    app.ask("native-quit");
+    within(&mut app, own, |app| see(app, "\nfile savethen "));
+    ends(app, own, "click-on file savethen");
+    assert_eq!(std::fs::read_to_string(host.0.join("Orbit/notes.txt")).unwrap().trim(), "New");
+    let mut app = starts(&host);
+    stand(&mut app, 2);
+    ends(app, 1, "native-quit");
+}
+
 /// The windows that were open are there again, each as it stood, with what
 /// was in front in it. The main one is in front of them, and none takes the
 /// keys. One that was closed stays closed, also where Moonship ended by
@@ -537,6 +574,11 @@ fn what_a_window_has_opens_in_the_main_one_again() {
 
     let orbit = open(&mut app, &project(&host, "Orbit"));
     until(|| within(&mut app, orbit, unsaved));
+    // Whatever that one shows by then.
+    within(&mut app, orbit, |app| {
+        app.click("workspace local.Draw");
+        until(|| !app.scene().contains("\nfiles-lines "));
+    });
     app.click("workspace local.Atlas");
     keys_to(&mut app, Some(1));
     app.right_click("workspace local.Search");
@@ -587,6 +629,33 @@ fn a_window_of_another_computer_comes_back_once_that_answers() {
     until(|| numbers(&mut app) == [1]);
     until(|| toasts(&mut app).contains(&"“Atlas” is gone. Its window closed.".to_owned()));
     until(|| kept(host).is_empty());
+}
+
+/// A window whose computer is away closes like any other. What was written
+/// there and not saved is in the main one once that is connected again.
+#[test]
+fn what_was_written_in_a_window_that_closes_while_its_computer_is_away_is_not_lost() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    std::fs::write(pair.there.0.join("Orbit/notes.txt"), "Original\n").unwrap();
+    app.back_to("studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    let own = open(&mut app, &project(&pair.there, "Orbit"));
+    within(&mut app, own, |app| write_in_a_file(app, "not saved"));
+    app.back_to("local.Atlas");
+    see(&mut app, "active-computer local ");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    within(&mut app, own, |app| {
+        see(app, " studio is not connected\n");
+        shut(app);
+    });
+    until(|| numbers(&mut app) == [1]);
+    pair.run(&["bridge", "connect", "studio"]);
+    app.back_to("studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    app.click("file-tab notes.txt");
+    until(|| unsaved(&mut app));
+    assert_eq!(text(&mut app), "not saved");
 }
 
 /// A window that closed leaves nothing running and nothing open: neither a
