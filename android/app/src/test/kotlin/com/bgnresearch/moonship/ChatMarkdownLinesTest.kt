@@ -39,8 +39,6 @@ class ChatMarkdownLinesTest {
         val all = cases.getJSONArray("lines").objects(Int.MAX_VALUE)
         assertTrue(all.size >= 15)
         for (case in all) {
-            // Of a formula only where those are drawn.
-            if (case.optBoolean("drawn") && ChatMarkdown.read("$\$a$$").single() is MdBlock.Paragraph) continue
             val md = case.getString("md")
             val (blocks, places) = ChatMarkdown.placed(md)
             assertEquals(ChatMarkdown.read(md), blocks)
