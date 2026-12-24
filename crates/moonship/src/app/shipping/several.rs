@@ -410,6 +410,10 @@ impl Round {
             work.run(view, Some(Doing::Push), |connection, id| push(connection, id, None));
             return self.follows(work);
         }
+        // Its own words are of the last commit: that is not to be made again.
+        if work.waits_for_amend() {
+            return Next::Stops(None);
+        }
         if waits {
             // The notice over its changes has Allow.
             let who = if self.left.len() == 1 { "it" } else { name };
@@ -1108,12 +1112,19 @@ impl Shipping {
     }
 
     /// Begins a step in several repositories. The message in sight goes to
-    /// each that has no words of its own.
+    /// each that has no words of its own. An amend that is open in one of
+    /// them comes first: it is chosen, and nothing is committed anywhere.
     pub fn begin_all(&mut self, view: View, all: All) {
         view.request_frame();
         let Some(several) = self.several().filter(|several| several.round.is_none() && !several.lost) else { return };
         let left: VecDeque<(String, String)> = all.ids.iter().map(|id| (id.clone(), several.name(id))).collect();
+        let amended = all.ids.iter().find(|id| !all.push && self.work_of(id).is_some_and(Work::amends));
         self.forget_said();
+        if let Some(id) = amended {
+            self.turn_to(id, Instant::now());
+            self.keys = self.work_mut().is_some_and(Work::waits_for_amend);
+            return;
+        }
         let form = self.work().and_then(|work| work.form.as_ref()).filter(|form| !form.amend && !all.push);
         let message = form.map(|form| form.text.field.value.trim().to_owned()).unwrap_or_default();
         for id in &all.ids {

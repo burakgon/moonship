@@ -507,6 +507,11 @@ impl Work {
         self.job.as_ref().and_then(|job| job.what)
     }
 
+    /// Whether the last commit is amended here, and not the next one made.
+    fn amends(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.amend)
+    }
+
     fn looking(&self, look: Look) -> bool {
         self.readings[look as usize].is_some()
     }
@@ -587,8 +592,7 @@ impl Work {
         // Nothing to commit any more: the form has nothing to offer. Nor
         // where Git waits in the middle of something: its files are settled
         // first, and what was written is there again after.
-        let amends = self.form.as_ref().is_some_and(|form| form.amend);
-        if (state.files.is_empty() && !amends || state.paused.is_some()) && self.doing().is_none() {
+        if (state.files.is_empty() && !self.amends() || state.paused.is_some()) && self.doing().is_none() {
             self.put_away();
         }
         // The message is always open where there is something to commit
@@ -1046,8 +1050,7 @@ impl Work {
         if self.offline() || self.doing().is_some() {
             return false;
         }
-        let amending = self.form.as_ref().is_some_and(|form| form.amend);
-        let branch = self.state.as_ref().filter(|state| !amending && state.on_default_branch() && self.branch_first()).map(|state| self.new_branch(state));
+        let branch = self.state.as_ref().filter(|state| !self.amends() && state.on_default_branch() && self.branch_first()).map(|state| self.new_branch(state));
         let (Some(form), Some(state)) = (&mut self.form, &self.state) else { return false };
         if !form.ready(&state.files) {
             return false;
@@ -1085,6 +1088,14 @@ impl Work {
             commit(connection, id, key, &place, &message, &files, amend, push_too, branch.as_deref())
         });
         false
+    }
+
+    /// Whether an amend is open, which comes before the next commit: under
+    /// it that is said then.
+    fn waits_for_amend(&mut self) -> bool {
+        let Some(form) = self.form.as_mut().filter(|form| form.amend) else { return false };
+        form.problem = Some("Finish or cancel the amend first.".into());
+        true
     }
 
     /// Words for the next commit, where there are none of its own.
@@ -1992,7 +2003,7 @@ impl Shipping {
                 self.commit(view, push, open)
             }
             Step::Amend => {
-                if work.form.as_ref().is_some_and(|form| form.amend) {
+                if work.amends() {
                     return Outcome::Stay;
                 }
                 let draft = work.form.take().and_then(Form::draft);
@@ -2563,7 +2574,7 @@ impl Shipping {
         match action {
             // Of a repository's name, which is pressed as its own.
             Action::Update | Action::Settings | Action::Quiet | Action::Choose | Action::OpenAll => {}
-            Action::Next if work.form.as_ref().is_some_and(|form| form.amend) => return self.commit(view, false, false),
+            Action::Next if work.amends() => return self.commit(view, false, false),
             Action::Next => return work.primary().map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
                 let mut list: Vec<Option<(Step, String, String)>> = state.others(work.leaves).into_iter().map(|step| step.map(|step| (step, state.says(step), state.beside(step)))).collect();
@@ -2632,7 +2643,7 @@ impl Shipping {
                 // To read first: a commit that waited for a message earlier
                 // does not go with this one.
                 work.commit_written = false;
-                work.writes_amend = work.form.as_ref().is_some_and(|form| form.amend);
+                work.writes_amend = work.amends();
                 return Outcome::Write;
             }
             Action::Cancel => self.put_away(),

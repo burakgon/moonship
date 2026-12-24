@@ -539,6 +539,43 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}' "$
     assert!(!panel.iter().any(|line| line.starts_with("said ")), "{panel:#?}");
 }
 
+/// An amend that was left open comes first, in whichever of them it is: a
+/// commit in both makes none then and rewrites none. The amend is in sight
+/// and says why, and what was written stays.
+#[test]
+fn a_commit_in_both_waits_for_an_amend_that_is_open_in_one() {
+    for (amended, name) in [(1, "server"), (0, "web")] {
+        let mut both = Both::with_all_staged(|_, _, _| {});
+        let first = both.last();
+        both.write_message("In both");
+        if amended == 1 {
+            both.app.click("ship-repository 1");
+            both.says("next Commit 2 Files in server");
+        }
+        both.choose("Amend Last Commit…");
+        both.says(&format!("next Amend Last Commit in {name}"));
+        // Pressed in front of either.
+        both.app.click("ship-repository 0");
+        both.says(if amended == 1 { "next Commit 1 File in web" } else { "next Amend Last Commit in web" });
+        both.choose("Commit 3 Files in web and server");
+        both.says(&format!("reason {name}: Finish or cancel the amend first."));
+        both.says(&format!("next Amend Last Commit in {name}"));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(both.last(), first, "{name}");
+        both.app.ask(ESCAPE);
+        both.says(if amended == 1 { "next Commit 2 Files in server" } else { "next Commit 1 File in web" });
+        both.app.click("ship-repository 0");
+        both.says("next Commit 1 File in web");
+        assert!(both.message().contains("In both"), "{name}: {}", both.message());
+        both.choose("Commit 3 Files in web and server");
+        both.says("said Committed in web and server.");
+        assert_eq!(both.last(), ["In both", "In both"], "{name}");
+        for folder in [&both.web, &both.server] {
+            assert_eq!(git_in(folder, &both.host.0, &["log", "--format=%s"]), "In both\nStart", "{name}");
+        }
+    }
+}
+
 /// Files are ticked also in the one that commits just then, for the commit
 /// after it: the step goes on in the other all the same.
 #[test]

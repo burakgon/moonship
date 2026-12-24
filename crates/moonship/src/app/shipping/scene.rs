@@ -1487,7 +1487,7 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     }
     let rect = Rect { x: area.x + d.px(12.), y: y + d.px(10.), width: area.width - d.px(24.), height: d.px(30.) };
     // While the last commit is amended, the button says so: Return amends.
-    let amending = work.form.as_ref().is_some_and(|form| form.amend);
+    let amending = work.amends();
     // What the button has room for beside its arrow.
     let room = |more: bool| f64::from(rect.width) / d.p.scale - if more { 42. } else { 12. };
     if let Some(words) = busy {
