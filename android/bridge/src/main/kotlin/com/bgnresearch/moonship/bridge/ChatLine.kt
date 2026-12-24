@@ -116,6 +116,8 @@ class ChatState internal constructor(val json: JSONObject) {
     /** The conversation goes on in its Terminal's own program (0.19): this only shows it, and types there. */
     val follows: Boolean = json.optBoolean("follows")
     val working get() = phase in setOf("starting", "working", "asking", "compacting", "stopping")
+    /** It starts, or asks what comes before its first turn, as whether it may work in the folder: what waits waits for that, and for no turn's end. */
+    val asksFirst get() = began == null && phase in setOf("starting", "asking")
     /** The program in its Terminal cannot go back to before a message, and why; none where it can or where that is not known. */
     val back: Unable? = json.optJSONObject("back")?.let(::Unable)?.takeIf { it.why.isNotEmpty() }
     /** What a chat has the program in its Terminal show now: "back" to before a message, "undo" of that, a "new" conversation. */

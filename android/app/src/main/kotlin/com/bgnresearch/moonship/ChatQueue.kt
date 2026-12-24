@@ -175,7 +175,7 @@ private fun WaitingMessage(room: ChatRoom, row: WaitRow.Waits) {
     }) {
         WaitState(when {
             lost -> said(message.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }
-            held || room.sleeps -> t(R.string.wait_held)
+            held || room.sleeps || room.state?.asksFirst == true -> t(R.string.wait_held)
             else -> t(R.string.wait_turn)
         }, if (lost) ink.danger else ink.muted, "waiting-state-${message.id}")
         if (goes && !lost) WaitAction(t(R.string.foot_send_now), "waiting-now-${message.id}") { room.now(message.id) }

@@ -48,6 +48,29 @@ import UIKit
         #expect(when(talk) == ["after"])
     }
 
+    /// Before its first turn an agent asks whether it may work in the folder: what is written
+    /// meanwhile waits for the answer, and nobody says that a turn has to end first.
+    @Test func whatWaitsForTheFirstQuestionIsNotSaidToWaitForATurn() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        let turn = String(localized: "Sent when the turn ends")
+        let waits = String(localized: "Waits")
+        talk.begin(with: [
+            [
+                "id": "a1", "kind": "ask", "of": "approval", "state": "open", "title": "Trust this folder?",
+                "ways": [["id": "yes", "name": "Trust Folder"]],
+            ]
+        ])
+        try await talk.appear()
+        _ = try await talk.wait("Draw the ring")
+        talk.working = false
+        talk.plan(["phase": "asking"])
+        try await talk.until { talk.reads(waits) && !talk.reads(turn) }
+        // The same question within a turn: that has to end.
+        talk.begin(with: talk.items + [["id": "t1", "kind": "turn", "began": 1]])
+        try await talk.until { talk.reads(turn) }
+    }
+
     /// At the largest text when it goes is said over the whole width, and the ways to answer stand
     /// under that: beside them its words broke in their middle.
     @Test func atTheLargestTextWhatAWaitingMessageWaitsForHasTheWholeWidth() async throws {

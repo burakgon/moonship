@@ -792,9 +792,12 @@ final class ChatFeed {
 extension ChatFeed {
     /// Busy with a turn, as the desktop counts it: a running turn, or a
     /// phase that ends in one.
-    var busy: Bool {
+    var busy: Bool { works || ["asking", "starting"].contains(state?.phase ?? "") }
+
+    /// Something of it runs that ends: a turn, or what its phase names.
+    var works: Bool {
         items.contains { $0.kind == "turn" && $0["end"] == nil }
-            || ["working", "asking", "compacting", "stopping", "starting"].contains(state?.phase ?? "")
+            || ["working", "compacting", "stopping"].contains(state?.phase ?? "")
     }
 
     /// Its agent reads a message while it works.

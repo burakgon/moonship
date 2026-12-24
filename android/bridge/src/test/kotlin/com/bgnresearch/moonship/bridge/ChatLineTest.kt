@@ -355,6 +355,21 @@ class ChatGrowthTest {
         assertEquals(1, line.n)
     }
 
+    /** Before its first turn an agent starts, or asks whether it may work in the folder: what waits then waits for no turn's end. */
+    @Test fun whatIsAskedBeforeTheFirstTurnIsToldFromAQuestionWithinOne() {
+        val loop = Loop()
+        var receive: (ByteArray) -> Unit = {}
+        val line = ChatLine(4, "test", "phone")
+        line.connect { opening, got, _ -> receive = got; loop.write(opening); loop }
+        var n = 0
+        fun first(state: String): Boolean {
+            receive("""{"n":${++n},"state":{$state}}${"\n"}""".encodeToByteArray())
+            return line.state!!.asksFirst
+        }
+        assertEquals(listOf(true, true), listOf(first(""""phase":"starting""""), first(""""phase":"asking","asks":["i1"],"turn":null""")))
+        assertEquals(listOf(false, false, false), listOf(first(""""phase":"asking","turn":{"began":1}"""), first(""""phase":"working""""), first(""""phase":"quiet"""")))
+    }
+
     /** An option none of whose choices can be chosen now, and one choice that cannot, each with why; nothing of it where that is no word. */
     @Test fun whyAChoiceCannotBeMadeNowIsRead() {
         val loop = Loop()

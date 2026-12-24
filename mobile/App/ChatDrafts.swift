@@ -255,8 +255,9 @@ struct ChatQueue: View {
     /// One can go before its turn: into the turn at work, where the agent
     /// reads a message meanwhile, or past what holds the queue.
     private var goes: Bool { moves && (feed.busy && feed.steers || feed.state?.held != nil) }
-    /// One that sleeps gets it once it is awake: no turn has to end for that.
-    private var sleeps: Bool { feed.items.contains(where: ChatNote.sleeps) }
+    /// No turn has to end for what waits: its agent sleeps, or asks what comes
+    /// before its first turn, as whether it may work in the folder.
+    private var noTurn: Bool { feed.items.contains(where: ChatNote.sleeps) || feed.busy && !feed.works }
 
     /// Whether anything waits: the list gives the queue its row only then.
     static func shows(_ feed: ChatFeed) -> Bool {
@@ -282,7 +283,7 @@ struct ChatQueue: View {
             let shown = all ? queued : Array(queued.prefix(3))
             ForEach(Array(shown.enumerated()), id: \.element.id) { at, item in
                 if let editing = feed.editing, editing.moves, editing.place == at { beingChanged }
-                message(item, at: at, of: queued.count, held: held != nil || sleeps)
+                message(item, at: at, of: queued.count, held: held != nil || noTurn)
             }
             if let editing = feed.editing, !editing.moves || editing.place >= shown.count { beingChanged }
             if queued.count > 3 {
