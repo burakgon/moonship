@@ -749,7 +749,7 @@ fn pressed(code: u16, held: usize, typed: [&str; 3]) -> [String; 2] {
 pub(super) const COMMAND: usize = 1 << 20;
 pub(super) const SHIFT: usize = 1 << 17;
 pub(super) const OPTION: usize = 1 << 19;
-const CONTROL: usize = 1 << 18;
+pub(super) const CONTROL: usize = 1 << 18;
 /// ⌘ as the field takes it on this system: Ctrl on Linux.
 const PRIMARY: usize = if cfg!(target_os = "linux") { CONTROL } else { COMMAND };
 

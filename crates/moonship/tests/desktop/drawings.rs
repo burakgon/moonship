@@ -3,7 +3,7 @@
 //! them, what is said of one that is not drawn, and a helper that is slow,
 //! hangs, ends or is not there. The helper is a script.
 use super::placing::program;
-use super::talking::{composer, play, show_chat, typed, Followed};
+use super::talking::{answer_of, composer, play, press, show_chat, typed, Followed, CONTROL};
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -118,17 +118,60 @@ fn words_written_over_a_diagram_shown_large_go_in_the_field_whole() {
         app.click("talk-drawing-button x0/open-large");
         see(app, "\ntalk-look x0/0 ");
     };
+    let closed = |app: &mut App| until(|| !app.scene().contains("\ntalk-look "));
     large(&mut app);
-    for letter in ["W", "h", "y", " ", "a", " ", "C", "?"] {
+    type_keys(&mut app, "Why ");
+    closed(&mut app);
+    assert_eq!(composer(&mut app), "Why ");
+    // As an input method gives them, outside a key press.
+    large(&mut app);
+    for letter in ["a", " ", "C", "?"] {
         app.ask(&format!("commit {letter}"));
     }
-    until(|| !app.scene().contains("\ntalk-look "));
+    closed(&mut app);
     assert_eq!(composer(&mut app), "Why a C?");
-    // A space alone closes it, as Esc does, and is no word.
+    // Pasted, by the key on Linux, where no menu has it.
+    app.ask("paste  Or not?");
+    assert_eq!(composer(&mut app), "Why a C? Or not?");
     large(&mut app);
-    app.ask("commit  ");
+    if cfg!(target_os = "linux") {
+        press(&mut app, 0x9, CONTROL, ["\u{16}", "v", "V"]);
+    } else {
+        app.ask("paste  Or not?");
+    }
+    closed(&mut app);
+    assert_eq!(composer(&mut app), "Why a C? Or not? Or not?");
+    // A space alone closes it, as Esc does, and is no word; a key that types
+    // nothing is none either.
+    large(&mut app);
+    send_key(&mut app, 0x7e, 0);
+    assert!(app.scene().contains("\ntalk-look "));
+    type_keys(&mut app, " ");
+    closed(&mut app);
+    assert_eq!(composer(&mut app), "Why a C? Or not? Or not?");
+}
+
+/// A number would choose in a question that nobody sees under it: it brings
+/// that in sight, and chooses once it is.
+#[test]
+fn a_number_over_a_diagram_shown_large_answers_no_question_under_it() {
+    let host = Client::new();
+    let question = r#"{"after":0,"hold":true,"set":[{"id":"u9","kind":"user","text":"Go","files":[],"state":"sent"},{"id":"t9","kind":"turn","began":0},{"id":"q9","kind":"ask","turn":"t9","of":"choose","title":"Which way?","questions":[{"id":"q1","title":"Which way?","choices":[{"id":"left","name":"Left"},{"id":"right","name":"Right"}]}],"state":"open"}]}"#;
+    let id = play(&host, &format!("{}{question}\n", answers(&["```mermaid\nflowchart LR\n  App --> Core\n```"])));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, " flowchart painted Core");
+    see(&mut app, "\ntalk-ask q9 ");
+    app.click("talk-drawing-button x0/open-large");
+    see(&mut app, "\ntalk-look x0/0 ");
+    // The keys of a card that has just come wait a moment.
+    std::thread::sleep(Duration::from_millis(1600));
+    type_keys(&mut app, "2");
     until(|| !app.scene().contains("\ntalk-look "));
-    assert_eq!(composer(&mut app), "Why a C?");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(answer_of(&host, &id, "q9").is_none(), "{:?}", answer_of(&host, &id, "q9"));
+    type_keys(&mut app, "2");
+    until(|| answer_of(&host, &id, "q9").is_some_and(|answer| answer.contains(r#""q1":["right"]"#)));
 }
 
 /// It is as much larger as the text of the chat is, and nobody is asked for

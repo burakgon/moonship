@@ -13,9 +13,10 @@ use crate::app::{
     page::{self, Bit, Button, Head, HeadLaid, Lit, Part},
     renderer::{Align, Mark},
     sidebar::Rect,
+    text_keys,
     theme::Theme,
 };
-use desktop::window::{Event, KeyKind, MouseKind, Pointer, View};
+use desktop::window::{Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -64,6 +65,11 @@ fn with_head<R>(one: &Picture, at: usize, count: usize, then: impl FnOnce(&Head<
     let state = [Bit::new(&of), Bit::new(&sizes).tail()];
     let plain = OFFERS.map(|(_, words, _)| Button::words(words));
     then(&Head { name: &one.name, state: if count > 1 { &state } else { &state[1..] }, plain: &plain, close: true, ..Head::default() })
+}
+
+/// Whether a key pastes: Control and V, which no menu has on Linux.
+fn pastes(key: &Key) -> bool {
+    cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0 && key.base.eq_ignore_ascii_case("v")
 }
 
 fn places(frame: &Frame, one: &Picture, at: usize, count: usize) -> Places {
@@ -198,21 +204,26 @@ impl Talk {
                 ESCAPE | SPACE => self.looking = None,
                 LEFT => self.leaf(false),
                 RIGHT => self.leaf(true),
+                // It would choose in a question nobody sees under it.
+                _ if text_keys::types(k) && self.would_answer(k) => self.looking = None,
+                _ if text_keys::types(k) || pastes(k) => return self.write_on(view),
                 _ => return true,
             },
             Event::Text(text) if text == " " => self.looking = None,
             Event::Key(_) | Event::Scroll(_) | Event::Copy => return true,
-            // Words written over it go on in the field, the first letter
-            // with them, and files dropped go with the message.
-            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } => {
-                self.looking = None;
-                view.request_frame();
-                return false;
-            }
+            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } => return self.write_on(view),
             _ => return false,
         }
         view.request_frame();
         true
+    }
+
+    /// Words written over it go on in the field, the first letter with them,
+    /// and files dropped go with the message: none of it is for the picture.
+    fn write_on(&mut self, view: View) -> bool {
+        self.looking = None;
+        view.request_frame();
+        false
     }
 
     /// What the part of the head under the pointer says of itself.
