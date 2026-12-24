@@ -670,6 +670,20 @@ fn a_run_that_goes_on_past_its_turn_is_held_to_the_commands_of_meanwhile() {
 }
 
 #[test]
+fn what_stands_after_the_tests_in_their_line_is_named_where_something_changed_since_it_began() {
+    let mut t = lab("in-their-line", "pi");
+    let mut line = |n: u32, latest: fn(&Lab) -> f64| {
+        t.turn(&format!("t{n}"));
+        t.ran(&format!("s{n}"), "cargo test && cargo fmt", 0, OK);
+        let latest = latest(&t);
+        t.ends(Some(latest));
+        t.told(&format!("t{n}"))
+    };
+    assert_eq!(line(1, |_| js::now_ms() - 60_000.0), "passed tests 42");
+    assert_eq!(line(2, |t| t.ran.ended["s2"].at.unwrap()), "then tests cargo fmt");
+}
+
+#[test]
 fn the_record_of_a_long_turn_is_made_again_once_a_second_at_most() {
     let mut t = lab("long", "claude");
     t.turn("t1");

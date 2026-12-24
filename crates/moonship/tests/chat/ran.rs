@@ -3,6 +3,7 @@
 //! command where a message says `checks EXIT LINE`; what it printed is
 //! `printed` in their home, and while `changes` is there a file of the folder
 //! changes after it.
+use super::copies::goes_on;
 use super::files::{repository, terminal, told, turn_id, turn_of};
 use super::joined::talks;
 use super::*;
@@ -14,8 +15,8 @@ fn prints(ms: &Moonship, words: &str) {
     std::fs::write(ms.dir.join("home/printed"), words).unwrap();
 }
 
-/// A chat of its own with `agent`, in the folder of `repository`.
-fn chat(ms: &Moonship, agent: &str) -> Client {
+/// A chat of its own with `agent`, in the folder of `repository`, and its id.
+fn chat(ms: &Moonship, agent: &str) -> (Client, String) {
     let (program, stand_in) = match agent {
         "claude" => ("claude", super::claude::STAND_IN),
         "codex" => ("codex", include_str!("shared.pl")),
@@ -25,7 +26,8 @@ fn chat(ms: &Moonship, agent: &str) -> Client {
     write_program(&ms.dir.join("bin").join(program), stand_in.as_bytes());
     let exe = ms.dir.join("moonship");
     let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", agent]);
-    Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#).0
+    let (client, first) = Client::hello(ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    (client, field(&first.join("\n"), "chat").unwrap())
 }
 
 /// Sends `words`: the record of their turn, once it is told. An agent whose
@@ -71,16 +73,24 @@ fn what_ran_in_a_turn_of_a_chat_is_told_as_it_ends_for_every_agent() {
         let ms = agents();
         repository(&ms);
         prints(&ms, FAILED);
-        let mut client = chat(&ms, agent);
+        let (mut client, chat) = chat(&ms, agent);
         assert_eq!(record(&mut client, "checks 101 cargo test"), LINE, "{agent}");
         prints(&ms, PASSED);
         assert_eq!(record(&mut client, "checks 0 cargo test --lib"), r#"{"line":"passed","about":"tests","n":42,"runs":[{"kind":"tests","what":"cargo test --lib","how":"passed","passed":42,"exit":0}]}"#, "{agent}");
+        // One after them in their line that changed nothing.
+        assert_eq!(record(&mut client, "checks 0 cargo test && cargo fmt"), r#"{"line":"passed","about":"tests","n":42,"runs":[{"kind":"tests","what":"cargo test","how":"passed","passed":42,"exit":0}]}"#, "{agent}");
         std::fs::write(ms.dir.join("home/changes"), "").unwrap();
         let told = record(&mut client, "checks 0 cargo test -q");
         assert!(told.starts_with(r#"{"line":"stale","about":"tests","was":"passed","runs":["#) && told.contains(r#""stale":true"#), "{agent}: {told}");
         // What may be asked of the person was as the agent told it.
         let lines = client.ask_lines(r#"{"do":"page","last":40}"#).join("\n");
         assert!(!lines.contains(r#""ended":"#) && !lines.contains(r#""here":"#) && !lines.contains(r#""part":"#), "{agent}: {lines}");
+        // A chat that goes on from it says the same of each turn.
+        if agent == "claude" {
+            write_program(&ms.dir.join("bin/pi"), include_bytes!("pi.pl"));
+            let (_next, copied) = goes_on(&ms, "chat:pi", &chat, turn_id(&lines, "checks 0 cargo test -q").unwrap(), &["--as", "continue"]);
+            assert_eq!([LINE, &told], ["checks 101 cargo test", "checks 0 cargo test -q"].map(|words| ran(turn_of(&copied, words).unwrap())));
+        }
     }
 }
 
@@ -127,6 +137,6 @@ fn what_ran_in_a_turn_in_a_terminal_is_told_with_its_files() {
 fn without_a_repository_what_ran_is_told_as_the_turn_ends() {
     let ms = agents();
     prints(&ms, PASSED);
-    let mut client = chat(&ms, "claude");
+    let (mut client, _) = chat(&ms, "claude");
     assert!(record(&mut client, "checks 0 cargo test && cargo fmt").starts_with(r#"{"line":"then","about":"tests","then":"cargo fmt","runs":["#));
 }

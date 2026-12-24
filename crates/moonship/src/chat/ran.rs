@@ -48,6 +48,8 @@ pub struct Look {
 pub struct Step {
     pub item: J,
     pub part: bool,
+    /// When it began (ms), as this program saw it, and when it ended.
+    pub began: Option<f64>,
     pub ended: Option<f64>,
     pub here: Option<String>,
     pub tame: bool,
@@ -720,7 +722,7 @@ impl Seen {
             until: step.until,
             why,
             within: item.str("in").map(str::to_owned),
-            from: item.num("began").or_else(|| Some(step.ended? - item.num("ms")?)),
+            from: step.began.or_else(|| item.num("began")).or_else(|| Some(step.ended? - item.num("ms")?)),
             behind: item.flag("background"),
             abroad: part.abroad,
             scope: Scope::new(part, kind, tool),

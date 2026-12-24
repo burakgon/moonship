@@ -49,7 +49,9 @@ pub struct Notes {
     /// So are turns that have their records, which nobody could make again
     /// as they are.
     whole: bool,
-    /// How each step ended.
+    /// When each command began, where that happened now, and how each step
+    /// ended.
+    began: HashMap<String, f64>,
     ended: HashMap<String, Ended>,
     /// The folder a step or a turn began in, as its agent told it.
     here: HashMap<String, String>,
@@ -116,6 +118,7 @@ impl Notes {
 
     pub(super) fn gone(&mut self, ids: &[String]) {
         for id in ids {
+            self.began.remove(id);
             self.ended.remove(id);
             self.here.remove(id);
             self.part.remove(id);
@@ -221,6 +224,7 @@ impl Talk {
                 }
                 self.ran.due.extend(turn);
             }
+            Some("step") if new && item.str("verb") == Some("run") => self.ran.began.extend(self.ran.now().map(|now| (id.to_owned(), now))),
             Some("ask") if state(item).as_deref() == Some("answered") && (new || old.and_then(state).as_deref() == Some("open")) => self.ran.due.extend(turn),
             _ => {}
         }
@@ -337,7 +341,7 @@ impl Talk {
     fn noted(&self, item: J) -> Step {
         let id = item.str("id").unwrap_or_default();
         let ended = self.ran.ended.get(id);
-        Step { part: self.ran.part.contains(id), tame: self.ran.tame.contains(id), ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(id).cloned(), until: ended.map(|ended| ended.until), item }
+        Step { part: self.ran.part.contains(id), tame: self.ran.tame.contains(id), began: self.ran.began.get(id).copied(), ended: ended.and_then(|ended| ended.at), here: self.ran.here.get(id).cloned(), until: ended.map(|ended| ended.until), item }
     }
 
     /// The item of a turn that ended, with what ran in it.
