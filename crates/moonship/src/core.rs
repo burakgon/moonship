@@ -3525,7 +3525,7 @@ impl Terminal {
 }
 
 /// As Claude Code, Codex, Antigravity and Gemini put it.
-fn asks_for_trust(screen: &vt::Screen) -> bool {
+pub fn asks_for_trust(screen: &vt::Screen) -> bool {
     const WORDS: [&str; 3] = ["trust this folder", "trust the contents of this ", "trust the files in this "];
     screen.rows().iter().any(|row| {
         let row = row.to_lowercase();

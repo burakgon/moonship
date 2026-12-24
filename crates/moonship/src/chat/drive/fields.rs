@@ -53,6 +53,36 @@ pub fn begins(screen: &Screen, agent: Agent) -> Option<usize> {
     }
 }
 
+/// The row of the answer that is chosen by now in a list on the `screen`,
+/// which its program asks the person to choose from: a numbered one with a
+/// sign before it, the one before or after it in the same column, or in Pi's,
+/// which has no numbers, its arrow beside a row without one.
+pub fn chosen(screen: &Screen, agent: Option<Agent>) -> Option<usize> {
+    let rows = screen.rows();
+    let numbered = |text: &str| {
+        let inner = text.trim_start_matches([' ', '│', '┃']);
+        let rest = inner.trim_start_matches(['❯', '›', '>']).trim_start();
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let number: u32 = rest[..digits].parse().ok()?;
+        rest[digits..].starts_with(". ").then(|| (number, text.chars().count() - rest.chars().count(), inner.starts_with(['❯', '›', '>'])))
+    };
+    // What an answer says further stands under it, further in.
+    let next = |at: usize, column: usize, on: bool| {
+        let further = |row: &&String| row.trim().is_empty() || row.chars().take(column + 1).all(char::is_whitespace);
+        if on { rows[at + 1..].iter().find(|row| !further(row)) } else { rows[..at].iter().rev().find(|row| !further(row)) }
+    };
+    (0..rows.len()).rev().find(|&at| {
+        if let Some((number, column, true)) = numbered(&rows[at]) {
+            return [(true, number + 1), (false, number.saturating_sub(1))]
+                .iter()
+                .any(|&(on, beside)| next(at, column, on).and_then(|row| numbered(row)).is_some_and(|(n, c, sign)| (n, c, sign) == (beside, column, false)));
+        }
+        let Some(after) = (agent == Some(Agent::Pi)).then(|| rows[at].strip_prefix("→ ")).flatten() else { return false };
+        let answer = |row: Option<&String>| row.is_some_and(|row| row.starts_with("  ") && !row[2..].starts_with(' ') && !row[2..].is_empty());
+        !after.starts_with(' ') && !after.is_empty() && (answer(rows.get(at + 1)) || answer(at.checked_sub(1).and_then(|at| rows.get(at))))
+    })
+}
+
 /// Whether an answer runs, as far as the screen shows it: of an old program,
 /// or one that something keeps from telling its Status.
 pub fn busy(screen: &Screen, agent: Agent) -> bool {
@@ -196,6 +226,36 @@ mod tests {
         let mut screen = Screen::new(cols, if cols > 120 { 50 } else { 40 });
         screen.feed(&bytes);
         screen
+    }
+
+    /// A list to choose from is told from everything else a program may show
+    /// in the place of its field.
+    #[test]
+    fn a_list_to_choose_from_is_told_from_what_only_looks_like_one() {
+        let on = |rows: &str, agent: Agent| {
+            let mut screen = Screen::new(80, 24);
+            screen.feed(rows.replace('\n', "\r\n").as_bytes());
+            chosen(&screen, Some(agent))
+        };
+        for (rows, agent, at) in [
+            ("Resume?\n\n❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is", Agent::Claude, Some(2)),
+            ("Which?\n  1. The first\n     as it was\n❯ 2. The second\n     anew\n  3. Neither", Agent::Claude, Some(3)),
+            ("│ Do you want to go on?\n│ ❯ 1. Yes\n│   2. No", Agent::Claude, Some(1)),
+            ("Implement this plan?\n\n› 1. Yes, implement this plan\n  2. No, stay in Plan mode", Agent::Codex, Some(2)),
+            (" Allow bash?\n\n→ Yes\n  No", Agent::Pi, Some(2)),
+            ("direnv: loading ~/Orbit/.envrc", Agent::Claude, None),
+            ("→ Using node 24\n  as .nvmrc says", Agent::Claude, None),
+            // What was written before, and a list in an answer.
+            ("❯ Fix the build\n\n● Done.", Agent::Claude, None),
+            ("› Two things\n\n  1. The first\n  2. The second", Agent::Codex, None),
+            ("❯ 1. Only this", Agent::Claude, None),
+        ] {
+            assert_eq!(on(rows, agent), at, "{rows}");
+        }
+        assert!(chosen(&kept("agy-asks-120"), Some(Agent::Antigravity)).is_some());
+        for name in ["agy-empty-120", "agy-typed-120", "claude-worked-120", "claude-works-120", "codex-worked-120", "opencode-rests-120", "pi-worked-120"] {
+            assert_eq!(chosen(&kept(name), None), None, "{name}");
+        }
     }
 
     #[test]

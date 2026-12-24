@@ -810,9 +810,11 @@ pub(super) fn sent_to_one_that_asks(host: &Client, asks: &str) -> (App, String) 
     host.ok(&["focus", "1"]);
     see(&mut app, "\npane-keys 1 ");
     super::handing::note(&mut app, "Why this line?");
-    std::fs::write(host.0.join("first-asks"), asks).unwrap();
+    if !asks.is_empty() {
+        std::fs::write(host.0.join("first-asks"), asks).unwrap();
+    }
     app.click("notes-head send");
-    until_written(host, &id, asks.lines().next().unwrap());
+    until_written(host, &id, asks.lines().next().unwrap_or("direnv"));
     (app, id)
 }
 
@@ -834,8 +836,7 @@ fn asks_first(asks: &str) {
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!host.0.join("asked").exists() && !rows_of(&host, &id).contains("Pastedtext"), "{}", rows_of(&host, &id));
     // What was typed there leaves it the question it is.
-    let scene = app.scene();
-    assert!(scene.contains("\nopening asks "), "{scene}");
+    see(&mut app, "\nopening asks ");
     app.ask("key down 24 0 0d 0d 0d");
     app.ask("key up 24 0 0d 0d 0d");
     until_written(&host, &id, "Pasted text #1");
@@ -850,12 +851,30 @@ fn asks_first(asks: &str) {
 
 #[test]
 fn what_an_agent_asks_as_it_wakes_is_answered_before_the_words_that_woke_it() {
-    asks_first("Resume full session as-is");
+    asks_first("❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is");
 }
 
 #[test]
 fn what_an_agent_tells_that_it_asks_is_answered_before_the_words_that_woke_it() {
     asks_first("Do you trust the files in this folder?");
+}
+
+/// A line that stands there before the agent draws its field, as one of its
+/// shell's, is no question, and nobody is told to answer one.
+#[test]
+fn a_line_in_front_of_the_field_of_a_woken_agent_is_no_question() {
+    let host = computer();
+    std::fs::write(host.0.join("first-says"), "direnv: loading ~/Orbit/.envrc\n").unwrap();
+    let (mut app, id) = sent_to_one_that_asks(&host, "");
+    let mut said = Vec::new();
+    let deadline = patience();
+    while !rows_of(&host, &id).contains("Pastedtext") {
+        assert!(std::time::Instant::now() < deadline, "{}", app.scene());
+        said.extend(app.scene().lines().filter(|line| line.starts_with("opening ")).map(|line| line.splitn(7, ' ').last().unwrap().to_owned()));
+        said.dedup();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(!said.is_empty() && said.iter().all(|line| !line.contains("Answer the agent first")), "{said:?}");
 }
 
 /// A conversation as the computer tells it of an agent that sleeps in its
@@ -913,11 +932,16 @@ fn the_chat_of_a_sleeper_says_so_in_its_last_line() {
 
 /// Claude Code, the chats' stand-in, in a tab of its own, its box drawn,
 /// which answered once there. Opened again it says nothing as long as `waits`
-/// is there, and asks first what `first-asks` says.
+/// is there, stands for a while at what `first-says` says, and asks first what
+/// `first-asks` does.
 pub(super) fn claude(host: &Client) -> String {
     const AGAIN: &str = r#"
 if (grep { $_ eq '--resume' } @ARGV) {
     select undef, undef, undef, 0.05 while -e "$ENV{HOME}/waits";
+    if (open my $says, '<', "$ENV{HOME}/first-says") {
+        print <$says>;
+        select undef, undef, undef, 4;
+    }
     if (open my $asks, '<', "$ENV{HOME}/first-asks") {
         print "\e[?2004h", <$asks>, "\n";
         my $answer = <STDIN>;

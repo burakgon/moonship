@@ -1043,6 +1043,12 @@ pub fn field_stands(screen: &vt::Screen, agent: crate::agents::Agent) -> bool {
     drive::fields::stands(screen, agent)
 }
 
+/// The row of the answer chosen by now in a list that `agent` asks the person
+/// to choose from on its `screen`.
+pub fn list_stands(screen: &vt::Screen, agent: Option<crate::agents::Agent>) -> Option<usize> {
+    drive::fields::chosen(screen, agent)
+}
+
 /// The first row of the field that `agent` left on its `screen`.
 pub fn field_begins(screen: &vt::Screen, agent: crate::agents::Agent) -> Option<usize> {
     drive::fields::begins(screen, agent)

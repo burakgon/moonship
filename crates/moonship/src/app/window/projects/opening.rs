@@ -30,7 +30,10 @@ const ASKS_AFTER: Duration = Duration::from_secs(1);
 /// What an agent woken for words shows in the place of its field.
 struct Asked {
     text: String,
-    /// From when on that is a question.
+    /// It is a question: the agent's Status says so, or a list to choose from
+    /// is there. A line of its shell, or of what it loads, is none.
+    sure: bool,
+    /// From when on what is typed is for that.
     from: Instant,
     /// How much waited for its field by then: what was typed since is the
     /// answer.
@@ -142,16 +145,21 @@ impl Opening {
         self.held.len() > self.words.len()
     }
 
-    /// Whether the agent woken for its words asks the person something
-    /// before it takes them.
-    fn asks(&self) -> bool {
+    /// Whether what stands in the place of the field of the agent woken for
+    /// its words is there to stay, and what is typed goes to that.
+    fn reads(&self) -> bool {
         self.question.as_ref().is_some_and(|asked| asked.from <= Instant::now())
     }
 
-    /// What was typed since it asks, which is the answer.
+    /// Whether that asks the person something before it takes them.
+    fn asks(&self) -> bool {
+        self.reads() && self.question.as_ref().is_some_and(|asked| asked.sure)
+    }
+
+    /// What was typed since that stands there, which is the answer.
     fn answer(&mut self) -> Vec<Input> {
         match &self.question {
-            Some(asked) if self.asks() => self.held.split_off(asked.held.min(self.held.len())),
+            Some(asked) if self.reads() => self.held.split_off(asked.held.min(self.held.len())),
             _ => Vec::new(),
         }
     }
@@ -189,14 +197,20 @@ impl Opening {
             let same = self.question.as_ref().is_some_and(|asked| asked.text == text);
             if !new && !says {
                 self.question = None;
-            } else if !self.asks() && (says || !same) {
+            } else if !self.reads() && (says || !same) {
                 // One that says itself that it asks does so already. What
                 // the answer changes there leaves it the question it is.
                 let from = if says { now } else { now + ASKS_AFTER };
                 let low = live.screen.cursor().row * 2 >= rows.len();
                 let held = self.question.take().filter(|_| same).map_or(self.held.len(), |asked| asked.held);
-                self.question = Some(Asked { text, from, held, low });
+                self.question = Some(Asked { text, sure: false, from, held, low });
                 view.waker().wake_after(ASKS_AFTER + Duration::from_millis(1));
+            }
+            if let Some(asked) = &mut self.question {
+                let list = crate::chat::list_stands(&live.screen, known).is_some_and(|at| !self.slept.contains(&rows[at]));
+                // That it asks whether its folder is trusted its Status says
+                // only until the answer is begun.
+                asked.sure = says || list || crate::core::asks_for_trust(&live.screen);
             }
             return true;
         }
@@ -727,7 +741,7 @@ impl Viewer {
     /// Whether `event` goes to what the agent asks that was woken for the
     /// words on their way: what is typed there, and a press on its text.
     fn answers_question(&self, event: &Event) -> bool {
-        let Some(job) = self.project_actions.opening.as_ref().filter(|job| job.asks()) else { return false };
+        let Some(job) = self.project_actions.opening.as_ref().filter(|job| job.reads()) else { return false };
         let Some(pane) = self.panes.get(self.focused).filter(|pane| matches!(job.launch, Launch::Opened(id) if pane.id == id)) else { return false };
         match event {
             Event::Mouse(m) => {
