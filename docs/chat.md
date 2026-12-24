@@ -327,8 +327,9 @@ The folder server is not trusted." For more it has `"title":"Do you trust these 
 `"folders":["/…/web","/…/server"]`, each as `what` names one, and `what` has them all, one after the other with ", "
 between, for a client that knows of one. A client shows `folders` where the card has them. The yes is kept for exactly
 those the card named. Where the project got another repository meanwhile a card for that one follows, and so does one
-before the next message once a chat has rested and its agent starts again. Of a repository whose folder is gone nothing
-is asked, and it is not given to the agent.
+before the next message that begins a turn: a no there leaves the agent as it runs, and the note says "Claude Code did
+not get the message. The folder server is not trusted." Of a repository whose folder is gone nothing is asked, and it is
+not given to the agent.
 
 What it is given of them is read from the project each time its program starts, new, resumed, as a fork or a side
 question, and is kept nowhere else. The folders that lie neither where it starts nor below go to it as its own program
@@ -345,9 +346,23 @@ Each has its own branch and commits. Read a repository’s AGENTS.md or CLAUDE.m
 it.", in a piece of work with ports of its own with how those are shared out. Claude Code and Codex hear it from
 Moonship's hook, Pi by `--append-system-prompt`, OpenCode and every agent over ACP behind the person's next message that is no
 command of the agent's (`/init`): the item of the message has the person's words alone, and a plain note
-`repositories-…` before it says "Kimi was told: This work has several …". Of an agent that cannot be given the folders it
-says "Kimi was told where server is. It may ask before it changes files there.", with those words in `more`. The head's
-`repositories` is what was told last. Where the project has one repository nothing of this is there.
+`repositories-…` above it, in no turn, says "Kimi was told: This work has several …". Of an agent that cannot be given
+the folders it says "Kimi was told where server is. It may ask before it changes files there.", with those words in
+`more`. The head's `repositories` are the folders of all as the last message went. Where the project has one repository
+nothing of this is there.
+
+One that joins the project while a conversation goes on is the agent's from the next message that begins a turn, and a
+plain note above that message says so: "docs was added. Claude Code has it from the next message on.", of more "docs and
+api were added. Claude Code has them from the next message on." An agent whose program is given its folders or our words
+as it starts begins anew before the message, as after a rest, and goes on with the conversation: Claude Code, Pi, and the
+agents over ACP that take folders. Claude Code with work in the background goes on: it is given the files by
+`apply_flag_settings`, `{"permissions":{"additionalDirectories":[…]}}`, with the words behind the message, and their
+skills and commands as it starts next. Codex has the folders with the turn, and the words before it by
+`thread/inject_items` as a developer's message, which no client shows as anybody's; so does a Codex in a Terminal, by a
+message from its chat. An agent that takes none is told: "Kimi was told where docs is. It may ask before it changes files
+there." So is one that could not go on with the conversation, or whose sub-agents still work: that one has the folder from
+a later message on. One that left the project goes in the same way, and the chat says nothing of it; a conversation of
+Codex's keeps its folder.
 
 A scheduled task's run asks the same before its agent starts, with no card: of the
 record where the agent keeps it as the task's profile starts it (Claude Code's `.claude.json` in the profile's

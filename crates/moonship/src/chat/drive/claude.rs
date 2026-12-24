@@ -12,7 +12,7 @@ pub(super) use parity::context;
 
 use super::process::Process;
 use super::{Driver, Event, Message, plan_text};
-use crate::agents::folders::Folders;
+use crate::agents::folders::{self, Folders};
 use crate::chat::js::{self, J};
 use crate::chat::talk::Back;
 use std::collections::HashMap;
@@ -161,6 +161,11 @@ pub struct Claude {
     after_since: Option<Instant>,
     /// Whether Claude may start in its folder, and the card that asks.
     gate: super::Gate,
+    /// The project's repositories as its program was given them, our words
+    /// that it heard of them, and those that the conversation has.
+    given: Folders,
+    heard: Option<String>,
+    had: super::joins::Had,
     /// Claude runs work in the background: a command or a sub-agent.
     background: bool,
     /// How many of them are sub-agents, as the state tells.
@@ -200,8 +205,12 @@ pub struct Claude {
 
 impl Claude {
     pub fn new(chat: &str, folder: &str, session: &str, model: Option<String>, effort: Option<String>, mode: Option<String>) -> Claude {
+        let gate = super::Gate::new(crate::chat::trust::Agent::Claude, "Claude Code", folder, config_file());
         let mut claude = Claude {
-            gate: super::Gate::new(crate::chat::trust::Agent::Claude, "Claude Code", folder, config_file()),
+            had: super::joins::Had::new(gate.all()),
+            gate,
+            given: Folders::default(),
+            heard: None,
             chat: chat.to_owned(),
             folder: folder.to_owned(),
             session: session.to_owned(),
@@ -315,6 +324,11 @@ impl Claude {
         }
     }
 
+    /// What the chat's `head` says of the project's repositories.
+    pub fn knows(&mut self, head: &J) {
+        self.had.knows(head);
+    }
+
     /// Begins as a copy of another conversation, up to an answer of it,
     /// as the head says.
     pub fn forked(&mut self, fork: Option<super::back::Fork>) {
@@ -335,8 +349,45 @@ impl Claude {
 
     /// Whether it runs or may start, for what is asked of it beside a message.
     fn may_start(&mut self) -> Result<(), String> {
-        self.about();
+        if self.process.is_some() {
+            return Ok(());
+        }
+        self.gate.look();
         if self.gate.open() { Ok(()) } else { Err("Claude Code has not started here: its folder is not trusted yet.".into()) }
+    }
+
+    /// Its program has the folders it was started with. Where the project has
+    /// others now, it begins anew for the message about to go. One with work
+    /// in the background goes on: it is given their files as it runs, and
+    /// what else they hold for it as it starts next.
+    fn give_folders(&mut self) {
+        let now = self.gate.folders();
+        if !self.ready || !self.gate.open() || now.others().eq(self.given.others()) {
+            return;
+        }
+        if self.background {
+            let all = J::Arr(now.others().map(J::from).collect());
+            self.control("apply_flag_settings", J::obj().with("settings", J::obj().with("permissions", J::obj().with("additionalDirectories", all))));
+            self.given = now;
+        } else {
+            self.rest();
+        }
+    }
+
+    /// As a message that begins a turn goes: what the chat says above it of
+    /// the repositories that joined the project since the last, and our words
+    /// of all of them where its program runs on and has not heard them. A
+    /// command of its own takes what comes with it for itself: the next
+    /// message has them.
+    fn of_repositories(&mut self, message: &Message) -> Option<String> {
+        let now = self.gate.folders();
+        if let Some(news) = self.had.news(&now) {
+            let says = news.joined.joined("Claude Code");
+            self.events.extend(news.events(message.id, says, None));
+        }
+        let words = now.words().filter(|words| self.heard.as_ref() != Some(words) && !folders::commands(message.text))?;
+        self.heard = Some(words.clone());
+        Some(words)
     }
 
     /// Starts `claude` without its interface, and asks it what it is.
@@ -372,8 +423,10 @@ impl Claude {
         // chat's own word is the later one.
         command.args(profile_words());
         // The project's other repositories, which it asks nothing about
-        // here: the gate did.
-        self.gate.folders().give(crate::agents::Agent::Claude, &mut command);
+        // here: the gate did. Moonship's hook tells it of them as it starts.
+        self.given = self.gate.folders();
+        self.heard = self.given.words();
+        self.given.give(crate::agents::Agent::Claude, &mut command);
         command.args([
             "-p",
             "--input-format",
@@ -1558,7 +1611,12 @@ impl Driver for Claude {
         }
         let text = format!("{}{words}", message.text);
         // What lines run with ! printed meanwhile, as Claude Code gives it.
-        let text = self.with_ran(text);
+        let mut text = self.with_ran(text);
+        if !message.steer
+            && let Some(words) = self.of_repositories(message)
+        {
+            text += &format!("\n\n{words}");
+        }
         // Claude reads only the last text block: images first, then all the
         // words in one (orca.md, trap 1).
         content.push(J::obj().with("type", "text").with("text", text.trim_start_matches('\n')));
@@ -1597,7 +1655,7 @@ impl Driver for Claude {
             if yes {
                 self.waiting();
             } else {
-                self.events.push(Event::Set(self.gate.refused()));
+                self.events.push(Event::Set(self.gate.refused(self.process.is_some())));
                 self.events.push(Event::NotStarted);
             }
             return Ok(false);
@@ -1895,8 +1953,9 @@ impl Driver for Claude {
     }
 
     fn about(&mut self) {
-        if self.process.is_none() {
+        if !self.working {
             self.gate.look();
+            self.give_folders();
         }
     }
 

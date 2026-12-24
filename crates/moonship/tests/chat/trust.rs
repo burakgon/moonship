@@ -354,22 +354,13 @@ fn one_card_asks_for_every_folder_not_trusted() {
     client.until(|l| l.contains("You said: second words"));
     quiet(&mut client);
     assert_eq!((starts(&ms), log(&ms).matches("turn second words").count()), (1, 1), "{}", log(&ms));
-    // One that comes while Claude Code runs waits until it starts again.
+    // One that comes while Claude Code runs is asked about before the next
+    // message. A no leaves it as it runs, and says that the message did not go.
     project(&ms, std::path::Path::new(&web.to_string()), &[std::path::Path::new(&last.to_string())]);
-    client.ask(r#"{"do":"send","text":"third words","when":"now"}"#);
-    client.until(|l| l.contains("You said: third words"));
-    quiet(&mut client);
-    let pid = log(&ms).lines().rfind(|l| l.starts_with("pid ")).unwrap()[4..].to_owned();
-    assert!(Command::new("kill").arg(&pid).status().unwrap().success());
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Command::new("kill").args(["-0", &pid]).stderr(Stdio::null()).status().unwrap().success() {
-        assert!(Instant::now() < deadline, "the stand-in ends");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let lines = client.ask_lines(r#"{"do":"send","text":"fourth words","when":"now"}"#);
+    let lines = client.ask_lines(r#"{"do":"send","text":"third words","when":"now"}"#);
     let one = asked(&mut client, &lines, "Do you trust this folder?");
     assert!(one.contains(&format!(r#""what":"{last}""#)), "{one}");
     let said = client.ask_lines(&answer(&one, "deny")).join("\n");
-    assert!(said.contains("Claude Code was not started. The folder last is not trusted."), "{said}");
-    assert_eq!(starts(&ms), 1, "{}", log(&ms));
+    assert!(said.contains("Claude Code did not get the message. The folder last is not trusted.") && said.contains(r#""state":"failed""#), "{said}");
+    assert!(starts(&ms) == 1 && !log(&ms).contains("stdin ended") && !log(&ms).contains("turn third words"), "{}", log(&ms));
 }

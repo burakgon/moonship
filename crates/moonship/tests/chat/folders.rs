@@ -2,7 +2,7 @@
 //! each has all of them, in the way its program takes folders, hears of them
 //! once, and has one that joins the project with a later message.
 use super::apart::{began, open};
-use super::claude::send;
+use super::claude::{STAND_IN, log as told_claude, send};
 use super::copies::{answered, goes_on};
 use super::doors::draws;
 use super::follow::say;
@@ -37,6 +37,29 @@ fn joins(ms: &Moonship, all: &[PathBuf; 2], name: &str) -> PathBuf {
     at
 }
 
+/// The same, with a person's yes to all of them.
+fn joins_trusted(ms: &Moonship, all: &[PathBuf; 2], name: &str) -> PathBuf {
+    let at = joins(ms, all, name);
+    let those: Vec<PathBuf> = std::fs::read_dir(all[0].parent().unwrap()).unwrap().map(|entry| entry.unwrap().path()).collect();
+    trusts(ms, &those.iter().collect::<Vec<_>>());
+    at
+}
+
+/// Our words of the two, and `docs` beside them.
+fn with_docs() -> String {
+    WORDS.replace("server (../server)", "server (../server), docs (../docs)")
+}
+
+/// Whether what the chat says right above the message `words` is `note`, and
+/// that it says it once, of all that it `told`.
+#[track_caller]
+fn above(told: &str, note: &str, words: &str) {
+    let (_, after) = told.split_once(&format!(r#""tone":"plain","text":"{note}""#)).unwrap_or_else(|| panic!("never said: {note}\n{told}"));
+    let (_, next) = after.split_once(r#""kind":""#).unwrap();
+    assert!(next.starts_with("user\"") && next.contains(&format!(r#""text":"{words}","files""#)) && !next[..next.find(words).unwrap()].contains(r#""kind":""#), "{told}");
+    assert_eq!(told.matches(note).count(), 1, "{told}");
+}
+
 /// Sends `words` and waits for the end of the turn that answers with
 /// `answer`: every line of it.
 fn said(client: &mut Client, words: &str, answer: &str) -> String {
@@ -64,28 +87,86 @@ fn roots(all: &[&PathBuf]) -> String {
     format!(" runtimeWorkspaceRoots=[{}]", all.join(","))
 }
 
-/// With what the project has as its program starts, not as the chat began.
+/// With what the project has as its program starts, not as the chat began;
+/// and it begins anew for the next message once there is another.
 #[test]
 fn pi_is_told_of_every_repository_each_time_it_starts() {
     let (ms, all) = two("pi", include_str!("pi.pl"));
-    let (_, mut client, first) = chat_in(&ms, &all[0], "pi");
+    let (id, mut client, first) = chat_in(&ms, &all[0], "pi");
     let told = said(&mut client, "hello there", "You said: hello there");
     joins(&ms, &all, "docs");
+    for words in ["and now", "once more"] {
+        said(&mut client, words, &format!("You said: {words}"));
+    }
+    above(&whole(&ms, &id), "docs was added. Pi has it from the next message on.", "and now");
     let turn = told.lines().find(|line| line.contains(r#"","kind":"turn""#)).unwrap();
     let (mut copy, _) = goes_on(&ms, "chat:pi", &field(&first, "chat").unwrap(), turn_in(turn), &[]);
     answered(&mut copy, "and there");
     let log = std::fs::read_to_string(ms.dir.join("home/pi.log")).unwrap();
     let starts: Vec<&str> = log.lines().filter(|line| line.starts_with("argv ") && line.contains("--mode rpc")).collect();
-    assert!(starts[0].contains(&format!(" --append-system-prompt {WORDS} ")), "{log}");
-    let three = WORDS.replace("server (../server)", "server (../server), docs (../docs)");
-    assert!(starts.last().unwrap().contains(&format!(" --append-system-prompt {three} ")), "{log}");
+    let told = [WORDS, &with_docs(), &with_docs()].map(|words| format!(" --append-system-prompt {words} "));
+    assert!(starts.len() == 3 && starts.iter().zip(&told).all(|(start, words)| start.contains(words)), "{log}");
+}
+
+/// It is given folders as it starts: with the conversation taken up again it
+/// has the new one's instructions and skills too. While work of its own runs
+/// in the background it goes on, and has its files.
+#[test]
+fn a_repository_that_joins_has_claude_code_begin_anew_unless_its_own_work_runs() {
+    let (ms, all) = two("claude", STAND_IN);
+    let (id, mut client, _) = chat_in(&ms, &all[0], "claude");
+    said(&mut client, "hello there", "You said: hello there");
+    let docs = joins_trusted(&ms, &all, "docs");
+    for words in ["and now", "once more"] {
+        said(&mut client, words, &format!("You said: {words}"));
+    }
+    let given = |docs: &str| format!(" --add-dir={}{docs} ", all[1].display());
+    let starts = |log: &str| log.lines().filter(|line| line.starts_with("argv ") && line.contains(" -p ")).map(str::to_owned).collect::<Vec<_>>();
+    let log = told_claude(&ms);
+    let both = starts(&log);
+    assert!(both.len() == 2 && both[0].contains(&given("")) && both[1].contains(&given(&format!(" --add-dir={}", docs.display()))) && both[1].contains(" --resume "), "{log}");
+    assert!(log.contains("turn and now\n"), "Moonship's hook tells the words as it starts: {log}");
+    above(&whole(&ms, &id), "docs was added. Claude Code has it from the next message on.", "and now");
+    said(&mut client, "background", "Started it in the background.");
+    let late = joins_trusted(&ms, &all, "late");
+    said(&mut client, "and that", "You said: and that");
+    let log = told_claude(&ms);
+    let files = [&all[1], &docs, &late].map(|at| format!("\"{}\"", at.display())).join(",");
+    assert!(log.contains(&format!(r#"control apply_flag_settings {{"settings":{{"permissions":{{"additionalDirectories":[{files}]}}}},"subtype":"apply_flag_settings"}}"#)), "{log}");
+    let four = with_docs().replace("docs (../docs)", "docs (../docs), late (../late)");
+    assert!(starts(&log).len() == 2 && log.contains(&format!("turn and that\n\n{four}\n")), "{log}");
+    above(&whole(&ms, &id), "late was added. Claude Code has it from the next message on.", "and that");
+}
+
+/// A workspace may have fewer repositories than its project. Its agent has
+/// one more from the message after a person put it there.
+#[test]
+fn a_repository_that_joins_a_workspace_reaches_its_agent_with_the_next_message() {
+    let (ms, all) = two("claude", STAND_IN);
+    let told = ms.ok(&["projects", "repositories", all[0].to_str().unwrap()]);
+    let [web, server] = [&all[0], &all[1]].map(|at| {
+        let (before, _) = told.split_once(&format!(r#""folder":"{}""#, at.display())).unwrap_or_else(|| panic!("{told}"));
+        field(&before[before.rfind(r#""id":""#).unwrap()..], "id").unwrap()
+    });
+    let work = field(&ms.ok(&["projects", "create", &web, "Only web", "--repositories", &web]), "workspace").unwrap();
+    let list = ms.ok(&["projects", "list"]);
+    let own = PathBuf::from(field(list.split_once(&format!(r#""id":"{work}""#)).unwrap().1, "folder").unwrap());
+    let (id, mut client, _) = chat_in(&ms, &own, "claude");
+    said(&mut client, "hello there", "You said: hello there");
+    ms.ok(&["projects", "join", &work, &server]);
+    said(&mut client, "and now", "You said: and now");
+    let log = told_claude(&ms);
+    let starts: Vec<&str> = log.lines().filter(|line| line.starts_with("argv ") && line.contains(" -p ")).collect();
+    let folder = format!(" --add-dir={} ", own.with_file_name("server").display());
+    assert!(starts.len() == 2 && !starts[0].contains("--add-dir") && starts[1].contains(&folder), "{log}");
+    above(&whole(&ms, &id), "server was added. Claude Code has it from the next message on.", "and now");
 }
 
 #[test]
 fn codex_works_in_every_repository_of_its_project_and_asks_nothing_there() {
     let (ms, all) = two("codex", CODEX);
     std::fs::write(ms.dir.join("home/codex-folders"), "{}").unwrap();
-    let (_, mut client, first) = chat_in(&ms, &all[0], "codex");
+    let (id, mut client, first) = chat_in(&ms, &all[0], "codex");
     let notes = |at: &PathBuf| std::fs::read_to_string(at.join("notes.txt")).unwrap();
     let writes = |client: &mut Client, folder: &str, word: &str| {
         let told = said(client, &format!("writes ../{folder}/notes.txt {word}"), &format!("wrote {word}"));
@@ -111,6 +192,10 @@ fn codex_works_in_every_repository_of_its_project_and_asks_nothing_there() {
     assert!(!went.contains("Make these edits?") && notes(&docs) == "two\n", "{went}");
     let three = roots(&[&all[0], &all[1], &docs]);
     assert!(requests(&ms, "turn/start")[1].contains(&three), "{}", log(&ms));
+    // The chat says so above it, and Codex hears what it is as nobody's words.
+    above(&whole(&ms, &id), "docs was added. Codex has it from the next message on.", "writes ../docs/notes.txt two");
+    let (before, _) = log(&ms).split_once(&three).map(|(before, after)| (before.to_owned(), after.to_owned())).unwrap();
+    assert!(before.contains(&with_docs()) && before.contains(r#""role":"developer""#) && requests(&ms, "thread/inject_items").len() == 1, "{before}");
     writes(&mut client, "docs", "three");
     assert!(!requests(&ms, "turn/start")[2].contains("runtimeWorkspaceRoots"), "{}", log(&ms));
     // A copy has none but what is said, and works in all of them too.
@@ -121,6 +206,27 @@ fn codex_works_in_every_repository_of_its_project_and_asks_nothing_there() {
     // One that is opened again has them from its record, where a person may
     // have given it others: nothing is said.
     assert!(!requests(&ms, "thread/resume").iter().any(|line| line.contains("runtimeWorkspaceRoots")), "{}", log(&ms));
+}
+
+/// Its own program there goes on as it is, and takes no other folder: a
+/// message of the chat beside it gives the conversation the new one.
+#[test]
+fn a_repository_that_joins_reaches_codex_in_a_terminal_with_a_message_of_its_chat() {
+    let (ms, all) = two("codex", CODEX);
+    draws(&ms);
+    let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec codex", all[0].display())]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
+    say(&ms, &id, "hello", "• You said: hello", 1);
+    talks(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    let docs = joins(&ms, &all, "docs");
+    for words in ["and now", "once more"] {
+        said(&mut client, words, &format!("You said: {words}"));
+    }
+    let (_, first) = Client::reach(&ms, &id);
+    above(&first.join("\n"), "docs was added. Codex has it from the next message on.", "and now");
+    assert!(requests(&ms, "turn/start").iter().any(|turn| turn.contains(&roots(&[&all[0], &all[1], &docs]))), "{}", log(&ms));
+    assert_eq!(requests(&ms, "thread/inject_items").iter().filter(|words| words.contains(&with_docs())).count(), 1, "{}", log(&ms));
 }
 
 /// Given folders, Codex says no more how it is resumed: Moonship finds that
@@ -248,5 +354,20 @@ fn an_agent_over_acp_has_the_folders_it_takes_and_hears_of_them_once() {
         assert!(heard.contains(&format!("prompt /init\nprompt hello there\n\n{WORDS}\nprompt and again\n")), "{agent}: {heard}");
         assert_eq!(heard.contains(&format!("folders session/new {server}\n")), takes, "{agent}: {heard}");
         assert_eq!(heard.contains(&format!("--include-directories {server} --acp")), agent == "qwen", "{agent}: {heard}");
+        // One that joins since: a program that takes folders begins anew and
+        // goes on with the conversation, another hears where it is.
+        let docs = joins_trusted(&ms, &all, "docs");
+        let only = note.contains("may ask");
+        for words in ["and now", "once more"] {
+            said(&mut client, words, &format!("You said: {words}"));
+        }
+        let title = note.split_once(" was told").unwrap().0;
+        let says = if only { format!("{title} was told where docs is. It may ask before it changes files there.") } else { format!("docs was added. {title} has it from the next message on.") };
+        above(&whole(&ms, &id), &says, "and now");
+        let heard = std::fs::read_to_string(ms.dir.join("home/acp.log")).unwrap();
+        assert!(heard.contains(&format!("prompt and now\n\n{}\nprompt once more\n", with_docs())), "{agent}: {heard}");
+        assert_eq!(heard.matches("argv ").count(), if only { 1 } else { 2 }, "{agent}: {heard}");
+        assert_eq!(heard.contains(&format!("folders session/resume {server} {}\n", docs.display())), takes, "{agent}: {heard}");
+        assert_eq!(heard.contains(&format!("--include-directories {server} --include-directories {} --acp", docs.display())), agent == "qwen", "{agent}: {heard}");
     }
 }

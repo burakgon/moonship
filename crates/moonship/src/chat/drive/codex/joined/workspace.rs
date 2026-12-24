@@ -8,8 +8,9 @@
 //! the person's own settings add to Codex's sandbox, which the name of an
 //! access chosen here would take away.
 
-use super::{Holder, Joined};
+use super::{For, Holder, Joined};
 use crate::agents::folders::Folders;
+use crate::chat::drive::joins::Had;
 use crate::chat::js::J;
 use std::path::Path;
 
@@ -23,6 +24,9 @@ const SANDBOX: [(&str, &str); 4] = [("writable_roots", "writableRoots"), ("netwo
 
 #[derive(Debug, Default)]
 pub(super) struct Workspace {
+    /// The project's repositories that the conversation has, as its last
+    /// message went.
+    had: Had,
     /// The folders it has, as Codex told last or took with a turn.
     has: Vec<String>,
     /// Those that go with a turn Codex has not answered, by its request.
@@ -41,6 +45,44 @@ impl Joined {
         match &self.holder {
             Holder::Chat(own) => own.gate.folders(),
             Holder::Terminal { .. } => Folders::of(Path::new(&self.folder)),
+        }
+    }
+
+    /// What the chat's `head` says of the project's repositories: of one
+    /// kept nowhere, those there are now.
+    pub fn knows(&mut self, head: &J) {
+        self.workspace.had = match &self.holder {
+            Holder::Chat(own) => Had::new(own.gate.all()),
+            Holder::Terminal { .. } => Had::new(&self.repositories()),
+        };
+        self.workspace.had.knows(head);
+    }
+
+    /// As the message of `uuid` begins a turn: what the chat says above it of
+    /// the repositories that joined the project since the last. Codex tells
+    /// its model the folders that come with the turn, but not what they are:
+    /// our words of them go before it, as nobody's message.
+    pub(super) fn of_repositories(&mut self, uuid: &str) {
+        // Those that go with a message before this one are said with that.
+        if self.workspace.given.is_some() {
+            return;
+        }
+        let now = self.repositories();
+        // Codex tells its own folder too, where it tells any.
+        if !self.workspace.has.is_empty() && !self.workspace.refused {
+            let lacks: Vec<&str> = now.others().filter(|other| !self.workspace.has.iter().any(|has| has == other)).collect();
+            self.workspace.had.without(|folder| lacks.contains(&folder));
+        }
+        let Some(news) = self.workspace.had.news(&now) else { return };
+        let says = if self.workspace.refused { news.joined.told_only("Codex") } else { news.joined.joined("Codex") };
+        if says.is_some() {
+            let words = J::obj().with("type", "input_text").with("text", now.words().unwrap_or_default());
+            let message = J::obj().with("type", "message").with("role", "developer").with("content", J::Arr(vec![words]));
+            let params = self.thread().with("items", J::Arr(vec![message]));
+            self.call("thread/inject_items", params, For::Rest);
+        }
+        if let Some(message) = self.out.id(uuid) {
+            self.events.extend(news.events(&message, says, None));
         }
     }
 
@@ -75,6 +117,12 @@ impl Joined {
     /// `roots` went with the turn of `request`.
     pub(super) fn gave_roots(&mut self, request: u64, roots: Vec<String>) {
         self.workspace.given = Some((request, roots));
+    }
+
+    /// The server is joined anew: nobody tells what became of a turn that was
+    /// on its way.
+    pub(super) fn roots_unanswered(&mut self) {
+        self.workspace.given = None;
     }
 
     /// Codex took the turn of `request`, or not, and what went with it.

@@ -85,10 +85,24 @@ impl Folders {
         self.all.iter().filter(|one| one.other).map(|one| one.path.as_str())
     }
 
+    /// The folder of each.
+    pub fn paths(&self) -> Vec<String> {
+        self.all.iter().map(|one| one.path.clone()).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// Whether there is more than one.
+    pub fn several(&self) -> bool {
+        self.all.len() > 1
+    }
+
     /// Our words of them, told once in a conversation: none where there is
     /// but one.
     pub fn words(&self) -> Option<String> {
-        if self.all.len() < 2 {
+        if !self.several() {
             return None;
         }
         let all: Vec<String> = self.all.iter().map(|one| format!("{} ({})", one.name, one.way)).collect();
@@ -103,6 +117,20 @@ impl Folders {
     pub fn named(&self) -> Option<String> {
         let names: Vec<&str> = self.all.iter().filter(|one| one.other).map(|one| one.name.as_str()).collect();
         (!names.is_empty()).then(|| crate::chat::several::named(names))
+    }
+
+    /// Those that joined since there were the folders `had`.
+    pub fn since(&self, had: &[String]) -> Folders {
+        let all = self.all.iter().filter(|one| one.way != HERE && !had.contains(&one.path)).cloned().collect();
+        Folders { all, port: None }
+    }
+
+    /// What a chat says of these, which joined the project, above the message
+    /// from which on `agent` has them.
+    pub fn joined(&self, agent: &str) -> Option<String> {
+        let names: Vec<&str> = self.all.iter().map(|one| one.name.as_str()).collect();
+        let (was, them) = if names.len() == 1 { ("was", "it") } else { ("were", "them") };
+        (!names.is_empty()).then(|| format!("{} {was} added. {agent} has {them} from the next message on.", crate::chat::several::named(names)))
     }
 
     /// What a chat says of an agent that takes no folder but its own.
@@ -342,6 +370,20 @@ pub(crate) mod tests {
         for agent in ["claude", "codex", "pi"] {
             assert_eq!(behind(agent, &["--", "Fix it"]), ["--", "Fix it"], "{agent}");
         }
+    }
+
+    #[test]
+    fn a_chat_says_which_joined_since_whether_its_agent_was_given_them_or_has_them_below() {
+        let since = |folder: &str, all: &[&str], had: &[&str]| folders(folder, all).since(&had.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>());
+        let said = |folder: &str, all: &[&str], had: &[&str]| since(folder, all, had).joined("Codex");
+        assert_eq!(said("/dev/web", &["/dev/web", "/dev/server"], &["/dev/web"]).unwrap(), "server was added. Codex has it from the next message on.");
+        assert_eq!(said("/dev/web", &["/dev/web", "/dev/server", "/dev/docs", "/srv/api"], &["/dev/web"]).unwrap(), "server, docs and api were added. Codex has them from the next message on.");
+        assert_eq!(said("/dev/acme", &["/dev/acme/web", "/dev/acme/api"], &["/dev/acme/web"]).unwrap(), "api was added. Codex has it from the next message on.");
+        // Its own never joined, wherever the first of the others is.
+        assert_eq!(said("/dev/web", &["/dev/web", "/dev/server"], &["/dev/server"]), None);
+        assert!(since("/dev/web", &["/dev/web", "/dev/server"], &["/dev/web", "/dev/server"]).is_empty());
+        // Of an agent that takes no folders, of these alone.
+        assert_eq!(since("/dev/web", &["/dev/web", "/dev/server", "/dev/docs"], &["/dev/web", "/dev/server"]).told_only("Kimi").unwrap(), "Kimi was told where docs is. It may ask before it changes files there.");
     }
 
     #[test]

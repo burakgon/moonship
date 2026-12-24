@@ -296,6 +296,7 @@ impl Joined {
     pub fn open(watch: Watch, told: Told, reads: Reads) -> Result<Joined, String> {
         let mut joined = Joined::with(Holder::Terminal { watch: Box::new(watch), pid: told.pid }, &told.session, &told.folder);
         joined.reads = reads;
+        joined.knows(&J::Null);
         joined.join()?;
         Ok(joined)
     }
@@ -306,6 +307,7 @@ impl Joined {
     /// them again is not new. Nothing happens before `start`.
     pub fn own(chat: &str, folder: &str, session: &str, chosen: Chosen, known: &[J]) -> Joined {
         let mut joined = Joined::with(Holder::Chat(Box::new(Own::new(chat, folder, chosen))), session, folder);
+        joined.knows(&J::Null);
         let mut before: Option<&J> = None;
         for item in known {
             if let (Some("turn"), Some(turn), Some(user)) = (item.str("kind"), item.str("id").and_then(|id| id.strip_prefix("t-")), before.filter(|b| b.str("kind") == Some("user") && b.get("turn").is_none()).and_then(|b| b.str("id"))) {
@@ -455,6 +457,7 @@ impl Joined {
         };
         self.socket = Some(Socket::connect(&path.ok_or(GONE)?).map_err(|_| GONE)?);
         (self.pending, self.early, self.changing) = (HashMap::new(), Vec::new(), 0);
+        self.roots_unanswered();
         self.tag = crate::chat::journal_id()[..8].to_owned();
         let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
         self.exchange("initialize", J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true)), until)?;
@@ -1622,6 +1625,9 @@ impl Joined {
             return;
         }
         for going in self.out.next(self.turn.is_none(), now) {
+            if self.turn.is_none() {
+                self.of_repositories(&going.uuid);
+            }
             let mut params = self.thread().with("clientUserMessageId", going.uuid.as_str()).with("input", items::input(&going.text, &going.files, false));
             // A mode chosen that Codex has not told back goes with the turn
             // too, which it keeps for those after.
@@ -2164,7 +2170,7 @@ impl Driver for Joined {
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
         let id = ask.str("id").unwrap_or_default();
         let choice = answer.str("choice").unwrap_or_default();
-        let there = self.socket.is_some();
+        let (there, goes_on) = (self.socket.is_some(), !self.session.is_empty());
         if let Some(own) = self.own_mut()
             && let Some(yes) = own.gate.answer(id, choice)
         {
@@ -2175,7 +2181,7 @@ impl Driver for Joined {
             } else if yes {
                 self.waiting();
             } else {
-                let refused = own.gate.refused();
+                let refused = own.gate.refused(goes_on);
                 self.events.push(Event::Set(refused));
                 self.events.push(Event::NotStarted);
             }

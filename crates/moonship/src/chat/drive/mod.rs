@@ -17,6 +17,7 @@ pub mod process;
 pub mod follow;
 pub mod helper;
 pub mod join;
+pub mod joins;
 pub mod dialect;
 pub mod open;
 pub mod pi;
@@ -196,6 +197,11 @@ impl Gate {
         self.untrusted = crate::chat::trust::untrusted(self.agent, &self.folder, &places, self.config.as_deref(), &mut self.trusted);
     }
 
+    /// The project's repositories, as the last look found them.
+    pub fn all(&self) -> &Folders {
+        &self.folders
+    }
+
     /// The project's repositories that the agent may have: those of the last
     /// look, but for any that nobody said yes to.
     pub fn folders(&self) -> Folders {
@@ -255,8 +261,9 @@ impl Gate {
         Some(yes)
     }
 
-    /// What the chat says after a no.
-    pub fn refused(&self) -> J {
+    /// What the chat says after a no: of an agent that `runs` already, which
+    /// goes on without the folder, that the message did not go to it.
+    pub fn refused(&self, runs: bool) -> J {
         let own = crate::chat::trust::shown(&self.folder);
         let last = |folder: &std::path::PathBuf| folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
         let names: Vec<String> = self.named.iter().map(last).collect();
@@ -265,7 +272,8 @@ impl Gate {
             [name] => format!("The folder {name} is not trusted."),
             names => format!("The folders {} are not trusted.", crate::chat::several::named(names.iter().map(String::as_str))),
         };
-        J::obj().with("id", format!("note-untrusted-{}", self.asked)).with("kind", "note").with("tone", "bad").with("text", format!("{} was not started. {why}", self.name))
+        let what = if runs { "did not get the message" } else { "was not started" };
+        J::obj().with("id", format!("note-untrusted-{}", self.asked)).with("kind", "note").with("tone", "bad").with("text", format!("{} {what}. {why}", self.name))
     }
 }
 
@@ -301,6 +309,8 @@ pub enum Event {
     /// An item, new or whole again: the contract's shape, with `id` and
     /// `kind`; `at` and `turn` are given where the driver leaves them out.
     Set(J),
+    /// The same, right above the item with this id, and in no turn.
+    Above(J, String),
     /// Words added to an item's `text`, or output to its `out`.
     Grow { id: String, field: &'static str, text: String },
     Gone(Vec<String>),

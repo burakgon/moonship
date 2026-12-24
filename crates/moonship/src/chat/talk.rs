@@ -1419,6 +1419,10 @@ impl Talk {
                 }
                 self.put(item);
             }
+            Event::Above(item, id) => {
+                let at = self.above(&id).unwrap_or_else(|| self.new_at());
+                self.put(item.with("at", at).with("turn", J::Null));
+            }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Gone(ids) => self.remove(&ids),
             Event::Sent(id) => {
@@ -2442,7 +2446,12 @@ impl Talk {
     /// and the one there. None past the end: it goes last.
     fn place_at(&self, place: usize, except: Option<&str>) -> Option<f64> {
         let queue: Vec<String> = self.queue().into_iter().filter(|id| Some(id.as_str()) != except).collect();
-        let there = self.ids.get(queue.get(place)?).copied()?;
+        self.above(queue.get(place)?)
+    }
+
+    /// The `at` right above item `id`: between the one before it and its own.
+    fn above(&self, id: &str) -> Option<f64> {
+        let there = self.ids.get(id).copied()?;
         let at = self.entries.get(there)?.at;
         let before = there.checked_sub(1).and_then(|i| self.entries.get(i)).map_or(at - 1.0, |e| e.at);
         Some(if before < at { before + (at - before) / 2.0 } else { at })
@@ -3417,6 +3426,25 @@ mod tests {
         assert_eq!(d.sent, ["first", "third", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
+    }
+
+    /// What a message changes for its agent is told above it, though it is
+    /// known only as it goes: after all that came before, and in no turn.
+    #[test]
+    fn a_note_above_a_message_stands_between_it_and_what_came_before() {
+        let (mut t, mut d) = (talk("above"), Taker { turns: true, ..Taker::default() });
+        let note = |id: &str| request(&format!(r#"{{"id":"{id}","kind":"note","tone":"plain","text":"server was added."}}"#));
+        let mut ids = Vec::new();
+        for (key, text) in [("a", "first"), ("b", "second")] {
+            let answer = t.request(&person(), &request(&format!(r#"{{"key":"{key}","do":"send","text":"{text}"}}"#)), &mut d);
+            ids.push(J::parse(&answer).unwrap().str("id").unwrap().to_owned());
+            t.apply(Event::Above(note(&format!("n-{key}")), ids.last().unwrap().clone()), &mut d);
+            t.apply(Event::Ended("done"), &mut d);
+        }
+        t.apply(Event::Above(note("n-c"), "gone".into()), &mut d);
+        let shown: Vec<&str> = t.entries.iter().filter(|e| e.kind != "turn").map(|e| e.id.as_str()).collect();
+        assert_eq!(shown, ["n-a", &ids[0], "n-b", &ids[1], "n-c"]);
+        assert!(["n-a", "n-b", "n-c"].iter().all(|id| t.item(id).unwrap().str("turn").is_none()));
     }
 
     #[test]

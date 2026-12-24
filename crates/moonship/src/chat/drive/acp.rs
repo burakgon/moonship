@@ -86,12 +86,16 @@ pub struct Acp {
     /// far, shown where the chat has none of it yet (`replay`).
     loading: bool,
     replay: bool,
-    /// The project's repositories, as its program has them now.
+    /// The project's repositories, as its program was given them and as our
+    /// words tell of them now.
+    given: Folders,
     folders: Folders,
     /// It takes folders beside its own (`additionalDirectories`).
     takes: bool,
-    /// Our words on them that the conversation heard last.
-    heard: Option<String>,
+    /// It was not given all of those that it would take.
+    lacks: bool,
+    /// Those that the conversation has.
+    had: super::joins::Had,
     /// This run's own mark in the ids it makes: an id is never another's
     /// later, after a restart of the program either.
     nonce: String,
@@ -104,8 +108,10 @@ impl Acp {
     pub fn new(agent: &str, chat: &str, folder: &str, session: &str, model: Option<String>, mode: Option<String>) -> Acp {
         let who = Self::agent(agent).unwrap_or(Agent::Antigravity);
         let trust = if who == Agent::Antigravity { crate::chat::trust::Agent::Antigravity } else { crate::chat::trust::Agent::Other };
+        let gate = super::Gate::new(trust, who.title(), folder, None);
         Acp {
-            gate: super::Gate::new(trust, who.title(), folder, None),
+            had: super::joins::Had::new(gate.all()),
+            gate,
             who,
             chat: chat.to_owned(),
             folder: folder.to_owned(),
@@ -140,9 +146,10 @@ impl Acp {
             told: servers::Told::default(),
             loading: false,
             replay: false,
+            given: Folders::default(),
             folders: Folders::default(),
             takes: false,
-            heard: None,
+            lacks: false,
             nonce: crate::chat::journal_id().chars().take(8).collect(),
             runs: 0,
             prompts: 0,
@@ -171,10 +178,25 @@ impl Acp {
         self.replay = replay;
     }
 
-    /// What the conversation was told of the project's repositories, as the
-    /// chat keeps it.
-    pub fn knows(&mut self, words: Option<String>) {
-        self.heard = words;
+    /// What the chat's `head` says of the project's repositories.
+    pub fn knows(&mut self, head: &J) {
+        self.had.knows(head);
+    }
+
+    /// Its program has the folders it was started with. Where the project has
+    /// others now, it begins anew for the message about to go. One that could
+    /// not go on with the conversation then, or whose sub-agents still work,
+    /// is told of them alone.
+    fn give_folders(&mut self) {
+        if !self.ready || !self.gate.open() {
+            return;
+        }
+        let now = self.gate.folders();
+        let by_words = matches!(self.who, Agent::Acp(at) if crate::agents::acp::spoken(at).is_some_and(|spoken| spoken.folders.is_some()));
+        self.lacks = (self.takes || by_words) && !now.others().eq(self.given.others());
+        if !self.lacks || self.busy() || !self.rest() {
+            self.folders = now;
+        }
     }
 
     fn title(&self) -> &'static str {
@@ -200,6 +222,7 @@ impl Acp {
         // What the profile adds comes first, then what starts its ACP.
         command.args(crate::profiles::chat_words(self.who, &crate::profiles::told(self.who).words));
         self.folders = self.gate.folders();
+        (self.given, self.lacks) = (self.folders.clone(), false);
         if matches!(self.who, Agent::Acp(_)) {
             self.folders.give(self.who, &mut command);
         }
@@ -268,28 +291,22 @@ impl Acp {
         self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", tone).with("text", text)));
     }
 
-    /// The prompt of a message with our words on the project's repositories
+    /// The prompt of `message` with our words on the project's repositories
     /// behind it, as a text of their own, where the conversation has not
-    /// heard them yet; the chat says so in a note. A command of the agent's
-    /// goes as it is, and the next message has them.
-    fn with_repositories(&mut self, params: J) -> J {
+    /// heard them yet; the chat says so in a note above it. A command of the
+    /// agent's goes as it is, and the next message has them.
+    fn with_repositories(&mut self, params: J, message: &str) -> J {
         let command = params.arr("prompt").iter().any(|part| part.str("text").is_some_and(folders::commands));
-        let Some(words) = self.folders.words().filter(|words| !command && self.heard.as_ref() != Some(words)) else { return params };
-        let only = if self.takes || self.folders.given(self.who) { None } else { self.folders.told_only(self.title()) };
-        let id = self.made("repositories");
-        let mut note = J::obj().with("id", id).with("kind", "note").with("tone", "plain");
-        match only {
-            Some(only) => {
-                note.set("text", only);
-                note.set("more", words.as_str());
-            }
-            None => note.set("text", format!("{} was told: {words}", self.title())),
-        }
-        self.events.push(Event::Set(note));
-        self.events.push(Event::Head(J::obj().with("repositories", words.as_str())));
+        let Some(words) = self.folders.words().filter(|_| !command) else { return params };
+        let Some(news) = self.had.news(&self.folders) else { return params };
+        let (title, joins) = (self.title(), !news.joined.is_empty());
+        let only = (self.lacks || !self.takes && !self.folders.given(self.who)).then(|| if joins { &news.joined } else { &self.folders }.told_only(title)).flatten();
+        self.events.extend(match only.or_else(|| news.joined.joined(title)) {
+            Some(says) => news.events(message, Some(says), Some(&words)),
+            None => news.events(message, Some(format!("{title} was told: {words}")), None),
+        });
         let mut prompt = params.arr("prompt").to_vec();
         prompt.push(J::obj().with("type", "text").with("text", format!("\n\n{words}")));
-        self.heard = Some(words);
         params.with("prompt", J::Arr(prompt))
     }
 
@@ -593,7 +610,7 @@ impl Acp {
                 self.call(method, params.with("sessionId", self.session.as_str()), "session", true);
             }
             None => {
-                self.heard = None;
+                self.had.anew();
                 self.call("session/new", params, "session", true);
             }
         }
@@ -602,10 +619,11 @@ impl Acp {
     /// Its conversation is open: what was held for that goes to it.
     fn let_go(&mut self) {
         self.ready = true;
+        let message = self.prompt.as_ref().map(|(_, message, _)| message.clone()).unwrap_or_default();
         for line in std::mem::take(&mut self.held) {
             let line = match line.get("params") {
                 Some(p) => {
-                    let params = self.with_repositories(p.clone().with("sessionId", self.session.as_str()));
+                    let params = self.with_repositories(p.clone().with("sessionId", self.session.as_str()), &message);
                     line.with("params", params)
                 }
                 None => line,
@@ -1041,8 +1059,9 @@ impl Driver for Acp {
     }
 
     fn about(&mut self) {
-        if self.process.is_none() {
+        if self.prompt.is_none() && self.own.is_none() {
             self.gate.look();
+            self.give_folders();
         }
     }
 
@@ -1096,7 +1115,7 @@ impl Driver for Acp {
         let mut params = J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt));
         // Before it is ready, what waits hears of them as it goes.
         if self.ready {
-            params = self.with_repositories(params);
+            params = self.with_repositories(params, message.id);
         }
         let id = self.call("session/prompt", params, "prompt", false);
         self.prompt = Some((id, message.id.to_owned(), false));
@@ -1114,7 +1133,7 @@ impl Driver for Acp {
             if yes {
                 self.waiting();
             } else {
-                self.events.push(Event::Set(self.gate.refused()));
+                self.events.push(Event::Set(self.gate.refused(self.process.is_some())));
                 self.events.push(Event::NotStarted);
             }
             return Ok(false);

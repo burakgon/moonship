@@ -214,6 +214,10 @@ pub struct Pi {
     file: Option<PathBuf>,
     handed: Option<(Option<PathBuf>, u64)>,
     compacting: bool,
+    /// The project's repositories as Pi was told of them as it started, and
+    /// those that the conversation has.
+    told: Folders,
+    had: super::joins::Had,
     /// This run's own mark in the ids it makes.
     nonce: String,
     notes: u64,
@@ -266,9 +270,16 @@ impl Pi {
             file: None,
             handed: None,
             compacting: false,
+            told: Folders::default(),
+            had: super::joins::Had::new(&Folders::of(Path::new(folder))),
             nonce: crate::chat::journal_id().chars().take(8).collect(),
             notes: 0,
         }
+    }
+
+    /// What the chat's `head` says of the project's repositories.
+    pub fn knows(&mut self, head: &J) {
+        self.had.knows(head);
     }
 
     /// Starts Pi only once process `pid`, the Terminal's, is gone.
@@ -328,7 +339,8 @@ impl Pi {
         let servers = if self.servers_changed() { self.servers.give().clone() } else { J::Null };
         // What the profile adds comes first.
         command.args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words));
-        Folders::of(Path::new(&self.folder)).give(Agent::Pi, &mut command);
+        self.told = Folders::of(Path::new(&self.folder));
+        self.told.give(Agent::Pi, &mut command);
         command
             .args(servers.as_arr().iter().filter_map(J::as_str))
             .envs(servers.as_arr().last().and_then(J::as_str).map(|file| (crate::mcp_list::given::PIS_FILE, file)))
@@ -1110,6 +1122,14 @@ impl Driver for Pi {
         true
     }
 
+    /// Pi hears of the project's repositories as it starts: where there are
+    /// others now, it begins anew for the message about to go.
+    fn about(&mut self) {
+        if self.process.is_some() && !self.busy() && Folders::of(Path::new(&self.folder)) != self.told {
+            self.rest();
+        }
+    }
+
     fn can_go_back(&self) -> bool {
         true
     }
@@ -1284,6 +1304,10 @@ impl Driver for Pi {
             return Ok(false);
         }
         self.call(command, "prompt", false);
+        if let Some(news) = self.had.news(&self.told) {
+            let says = news.joined.joined("Pi");
+            self.events.extend(news.events(message.id, says, None));
+        }
         self.turn = true;
         self.opening = true;
         self.end = None;

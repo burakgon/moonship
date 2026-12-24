@@ -144,7 +144,9 @@ home = ~/.config/moonship/homes/claude-work
 
 In a [project with several repositories](projects.md#several-repositories-in-one-project) every agent has all of them, in a chat and in a terminal: a new one, one you resume or fork, and one you ask a side question. Moonship tells it once which there are and where, that each has its own branch and commits, and to read a repository’s own instructions before it changes that one. In a project of one repository nothing is told and nothing is added.
 
-A chat asks once for all the folders you have not trusted yet, and names them. One that you add to the project while an agent has its conversation is there for it once its program starts again, for Codex with your next message.
+A chat asks once for all the folders you have not trusted yet, and names them.
+
+One that you add to the project while an agent has its conversation is there for it from your next message on, and the chat says so above it: “server was added. Claude Code has it from the next message on.” An agent in a terminal keeps the folders it was started with. Start Claude Code or Antigravity again to give it the new one, or type `/add-dir ../server`. Codex gets it with the next message you send from its chat; resumed in a terminal it keeps the folders its conversation has. Pi and OpenCode work in any folder: tell them where it is.
 
 Under each turn stands what it changed in all of them, and those files go back together: in every repository, or in none where one of them cannot. This holds for a conversation in a terminal too.
 
@@ -155,7 +157,7 @@ Under each turn stands what it changed in all of them, and those files go back t
 | Pi, OpenCode | They work in any folder |
 | Auggie, Kimi, Cline, Droid | The same where the agent takes further folders. Where it does not, its chat says so: “Kimi was told where server is. It may ask before it changes files there.” |
 
-Claude Code in a terminal asks for itself whether you trust each of the others, with **No** chosen. A Codex you resume in a terminal keeps the folders its conversation has: one that began before the project had another repository gets it with the next message you send from its chat.
+Claude Code in a terminal asks for itself whether you trust each of the others, with **No** chosen. It asks at every start until you have opened it in that folder once and trusted it there.
 
 ### Keep them current
 

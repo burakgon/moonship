@@ -88,6 +88,51 @@ fn a_codex_that_takes_no_folders_is_not_told_them_again_and_the_chat_says_so_onc
     assert_eq!(said, ["This Codex works in one folder. It may ask before it changes files in server."]);
 }
 
+/// What the chat says above a message that begins a turn, and how often Codex
+/// is told our words for it.
+fn said_above(j: &mut Joined) -> (Vec<String>, usize) {
+    j.out.went("u-1".to_owned(), J::obj().with("id", "m-1"), false, None);
+    j.pending.clear();
+    j.of_repositories("u-1");
+    let above = |event| match event {
+        crate::chat::drive::Event::Above(note, message) if message == "m-1" => note.str("text").map(str::to_owned),
+        _ => None,
+    };
+    (std::mem::take(&mut j.events).into_iter().filter_map(above).collect(), j.pending.len())
+}
+
+#[test]
+fn a_repository_that_joined_is_said_above_the_message_that_gives_it_and_codex_hears_what_it_is() {
+    let mut j = joined(&["/dev/web"]);
+    j.knows(&J::Null);
+    assert_eq!(said_above(&mut j), (vec![], 0));
+    has(&["/dev/web", "/dev/server"]);
+    let server = (vec!["server was added. Codex has it from the next message on.".to_owned()], 1);
+    assert_eq!(said_above(&mut j), server);
+    assert_eq!(said_above(&mut j), (vec![], 0));
+    // As the conversation tells, it lacks one that was there when its chat
+    // was opened: so it is with the message, until Codex took that.
+    told(&mut j, r#"["/dev/web"]"#, PLAIN);
+    assert_eq!(said_above(&mut j), server);
+    j.gave_roots(7, j.roots());
+    assert_eq!(said_above(&mut j), (vec![], 0), "it is on its way");
+    j.answered_roots(7, false);
+    assert_eq!(said_above(&mut j), server, "it did not take it");
+    told(&mut j, r#"["/dev/web","/dev/server"]"#, PLAIN);
+    assert_eq!(said_above(&mut j), (vec![], 0));
+    // One below its own folder needs no word to its server, but to it.
+    has(&["/dev/web", "/dev/server", "/dev/web/engine"]);
+    assert_eq!(said_above(&mut j), (vec!["engine was added. Codex has it from the next message on.".to_owned()], 1));
+    // The next program of the chat's goes on from what the head has.
+    j.knows(&J::parse(r#"{"repositories":["/dev/web","/dev/server"]}"#).unwrap());
+    assert_eq!(said_above(&mut j).0, ["engine was added. Codex has it from the next message on."]);
+    // A Codex that takes no folders hears where it is.
+    has(&["/dev/web", "/dev/server", "/dev/web/engine", "/dev/docs"]);
+    j.refuses_roots("turn/start.runtimeWorkspaceRoots requires experimentalApi capability");
+    j.events.clear();
+    assert_eq!(said_above(&mut j), (vec!["Codex was told where docs is. It may ask before it changes files there.".to_owned()], 1));
+}
+
 /// What a person's own settings add to the sandbox goes along with the
 /// access they choose, and the other repositories do not: Codex has those by
 /// themselves.

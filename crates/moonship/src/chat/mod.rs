@@ -555,6 +555,7 @@ fn program(start: Start) -> Result<(), String> {
                         let _ = drive::Driver::option(&mut claude, "thinking", &js::J::from(thinking));
                     }
                     claude.forked(drive::back::Fork::of(talk.head.get("fork")));
+                    claude.knows(&talk.head);
                     Box::new(claude)
                 }
                 Some("codex") => {
@@ -564,6 +565,7 @@ fn program(start: Start) -> Result<(), String> {
                     let mut joined = drive::codex::joined::Joined::own(&talk.chat, &place, &session, chosen, &known);
                     joined.kept(talk.head.str("access").map(str::to_owned));
                     joined.forked(drive::back::Fork::of(talk.head.get("fork")), talk.head.get("from").and_then(|f| f.str("as")) == Some("side"));
+                    joined.knows(&talk.head);
                     // A turn may go on at the server, and Codex may ask:
                     // joined at once, unless a setup is to run first.
                     if !session.is_empty() || talk.head.get("setup").is_none() {
@@ -576,6 +578,7 @@ fn program(start: Start) -> Result<(), String> {
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
                     let mut pi = drive::pi::Pi::new(&talk.chat, &place, &session, chosen("model"), chosen("effort"));
                     pi.forked(&talk.head);
+                    pi.knows(&talk.head);
                     Box::new(pi)
                 }
                 Some(agent) if drive::acp::Acp::agent(agent).is_some() => {
@@ -584,7 +587,7 @@ fn program(start: Start) -> Result<(), String> {
                     let mut acp = drive::acp::Acp::new(agent, &talk.chat, &place, &session, chosen("model"), mode);
                     acp.effort(chosen("effort"));
                     acp.replays(talk.len() == 0);
-                    acp.knows(chosen("repositories"));
+                    acp.knows(&talk.head);
                     Box::new(acp)
                 }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),

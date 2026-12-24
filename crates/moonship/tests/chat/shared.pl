@@ -427,7 +427,7 @@ sub hear {
     my $not = sub { give($client, { id => $id, error => { code => $_[0], message => $_[1] } }) };
     if ($method eq 'initialize') { $client->{up} = 1; $client->{since} = $count + 1; return $ok->({ userAgent => "stand-in/0.178.0 ($params->{clientInfo}{name}; $params->{clientInfo}{version})" }) }
     if ($method eq 'initialized') { return }
-    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config runtimeWorkspaceRoots)) unless $method =~ m{^thread/(items|turns)/list$};
+    logged($method, $params->{threadId} // '', map { defined $params->{$_} ? "$_=" . (ref $params->{$_} ? $json->encode($params->{$_}) : $params->{$_}) : () } qw(lastTurnId clientUserMessageId input collaborationMode model effort turnId limit cwd approvalPolicy sandbox approvalsReviewer sandboxPolicy name config runtimeWorkspaceRoots items)) unless $method =~ m{^thread/(items|turns)/list$};
     if ($method eq 'thread/loaded/list') { return $ok->({ data => [map { $_->{id} } sort { $a->{n} <=> $b->{n} } grep { $_->{loaded} } values %threads], nextCursor => undef }) }
     if ($method eq 'model/list') {
         my @efforts = map { { reasoningEffort => $_ } } qw(low medium high);
@@ -496,6 +496,7 @@ sub hear {
     }
     if ($method eq 'thread/archive') { $t->{loaded} = 0; $t->{archived} = $yes; return $ok->({}) }
     if ($method eq 'thread/name/set') { renamed($t, $params->{name}); return $ok->({}) }
+    if ($method eq 'thread/inject_items') { return $ok->({}) }
     if ($method eq 'thread/resume') {
         $client->{joined}{ $t->{id} } = 1;
         $t->{loaded} = 1 if $draws;
