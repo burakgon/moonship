@@ -139,6 +139,8 @@ pub struct Browsers {
     pub active: Option<u32>,
     clock: u64,
     pub slots: Vec<Slot>,
+    /// Something lies over them: none is drawn.
+    pub covered: bool,
     sent: Vec<Slot>,
     scale: f64,
     dragging: bool,
@@ -668,6 +670,7 @@ impl Browsers {
             let _ = view.browser(if dragging { "drag-on" } else { "drag-off" });
             self.dragging = dragging;
         }
+        self.covered = covered;
         let slots = if covered { &[][..] } else { &self.slots };
         if self.sent == slots && (slots.is_empty() || self.scale == scale) {
             return;

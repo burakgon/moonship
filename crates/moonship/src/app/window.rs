@@ -1562,7 +1562,8 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
-        let covered = self.starting.writing() || self.tool_in_front() || self.middle_open() || self.files.is_some() || self.changes.is_some();
+        // A file or a diff beside a Terminal leaves the pages there in sight.
+        let covered = self.starting.writing() || self.tool_in_front() || self.middle_open() || self.bar.as_ref().is_some_and(Bar::file_replaces_terminal);
         if let Some(bar) = &mut self.bar {
             let behind = bar.over_card();
             bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());

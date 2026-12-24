@@ -180,7 +180,7 @@ impl Viewer {
 
     /// Opens a page beside a Terminal of this computer, in front: what lay
     /// over the card goes, and a file waits in its tab, one beside the
-    /// Terminal too, as no page is drawn beside a file.
+    /// Terminal too, so that the page has its room.
     fn open_page_at(&mut self, view: View, local: &Local, url: &str) -> Result<(), &'static str> {
         if !self.connection.same(&local.route) {
             self.visit_terminal(view, &local.route, local.anchor);

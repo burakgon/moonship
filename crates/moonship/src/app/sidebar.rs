@@ -2713,7 +2713,7 @@ impl Bar {
             }
         }
         for slot in &self.browsers.slots {
-            let _ = writeln!(text, "browser-pane {} {}", slot.page, slot.page_rect());
+            let _ = writeln!(text, "browser-pane {} {}{}", slot.page, slot.page_rect(), if self.browsers.covered { " covered" } else { "" });
             if let Some(line) = slot.header() {
                 let _ = writeln!(text, "header {} {line}", slot.key);
                 let (more, close) = self.page_buttons(line);

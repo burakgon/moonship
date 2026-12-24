@@ -306,8 +306,8 @@ fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_termina
     opened(&mut app, &[&here, NOTES], &[NOTES, &here]);
 }
 
-/// A file beside the Terminal makes way for the page too, as none is drawn
-/// beside a file: it waits in its tab.
+/// A file beside the Terminal makes way for the page too: it waits in its
+/// tab, and shows beside both once that is chosen.
 #[test]
 fn a_page_opened_from_a_terminal_takes_the_place_of_a_file_beside_it() {
     let host = Client::new();
@@ -329,9 +329,15 @@ fn a_page_opened_from_a_terminal_takes_the_place_of_a_file_beside_it() {
     until(|| app.scene().contains("\nbrowser-pane ") && !app.scene().contains("\nfile-divider right "));
     let scene = app.scene();
     assert!(scene.contains("\npane 1 ") && scene.lines().any(|line| line.starts_with("file-tab README.md ") && line.ends_with(" false false")), "{scene}");
-    // Its tab brings it back beside the Terminal.
+    // Its tab brings it back beside the Terminal, and the page stays drawn.
+    let page = |app: &mut App| app.scene().lines().find(|line| line.starts_with("browser-pane ")).map(|line| line.ends_with(" covered"));
     app.click("file-tab README.md");
     see(&mut app, "\nfile-divider right ");
+    assert_eq!(page(&mut app), Some(false), "{}", app.scene());
+    // In the Terminal's place it covers it.
+    app.dock_file(false);
+    until(|| !app.scene().contains("\nfile-divider right "));
+    until(|| page(&mut app) == Some(true));
 }
 
 #[test]
