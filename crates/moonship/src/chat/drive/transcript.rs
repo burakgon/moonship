@@ -160,9 +160,9 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 /// Words as compared: Claude keeps a message's lines, not the ends of
-/// them, nor its last line breaks.
+/// them, nor its last line breaks, and its prompt makes four spaces of a tab.
 fn same(words: &str) -> String {
-    words.replace("\r\n", "\n").replace('\r', "\n").lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
+    words.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ").lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
 /// A message as typed: Claude Code keeps what was pasted into it between
@@ -1452,6 +1452,18 @@ mod tests {
             assert_eq!(item("i4"), format!(r#"{{"id":"i4","kind":"user","text":"Sent as it worked","key":"k-i4","state":"sent","turn":"t-{}"}}"#, id(1)));
             assert_eq!(items.iter().filter(|item| item.str("text") == Some("Typed as it worked")).count(), 1);
         }
+    }
+
+    /// As Claude Code 2.1.357 writes one down that was pasted into its prompt.
+    #[test]
+    fn a_message_with_tabs_is_told_once() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        let words = "Why does this fail?\nfunc main() {\n\tif x {\n\t\treturn\n\t}\n}";
+        reader.expect(words, Vec::new(), J::obj().with("id", "i1").with("kind", "user").with("text", words).with("state", "sending"));
+        reader.line(says(1, None, &words.replace('\t', "    ").replace('\n', "\\n")).as_bytes());
+        let mut said: Vec<&str> = reader.told().filter(|id| !id.starts_with("t-")).collect();
+        said.sort_unstable();
+        assert_eq!(said, ["i1"]);
     }
 
     /// Up in the Terminal takes what waits back into the prompt, a client's
