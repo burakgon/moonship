@@ -233,6 +233,54 @@ struct ReelTests {
         #expect(motion.place == 4 && motion.rests(within: 0.001))
     }
 
+    /// A flick that ran into what looked as the end goes on once there are more rows,
+    /// and does not turn round there. So does one that has come to rest there.
+    @Test(arguments: [30, 240]) func aFlickGoesOnWhereTheEndWasNone(frames: Int) {
+        for sign: CGFloat in [1, -1] {
+            func ends(_ far: CGFloat, _ last: Bool) -> ReelMotion.Ends {
+                sign > 0
+                    ? .init(older: far, newer: -90, view: 30, first: last)
+                    : .init(older: 90, newer: -far, view: 30, last: last)
+            }
+            var motion = ReelMotion(view: 30)
+            motion.release(sign * 80, at: 1, least: 7)
+            #expect(motion.goal == sign * 40)
+            for _ in 0..<frames { motion.step(1.0 / 60, within: ends(9, true)) }
+            #expect(motion.phase == (frames > 200 ? .landing : .bouncing) && motion.goal == sign * 9)
+            var place = motion.place * sign
+            for _ in 0..<240 {
+                motion.step(1.0 / 60, within: ends(200, false))
+                #expect(motion.place * sign >= place - 0.001)
+                place = motion.place * sign
+            }
+            #expect(motion.place == sign * 40)
+        }
+    }
+
+    /// The text goes on the way that it was flung, also where the program cannot go
+    /// to every row.
+    @Test func aFlickNeverRoundsBack() {
+        for sign: CGFloat in [1, -1] {
+            var motion = ReelMotion(view: 30)
+            motion.step(1.0 / 60, within: known)
+            motion.drag(sign * 7.4)
+            motion.step(1.0 / 60, within: known)
+            motion.release(sign * 8, at: 1, least: 7) { row, way in
+                // Every tenth row only.
+                (row / 10).rounded(way == 0 ? .toNearestOrAwayFromZero : way < 0 ? .down : .up) * 10
+            }
+            #expect(motion.goal == sign * 10)
+        }
+        var motion = ReelMotion(view: 30)
+        motion.step(1.0 / 60, within: known)
+        motion.drag(12)
+        motion.step(1.0 / 60, within: known)
+        motion.release(8, at: 1, least: 7) { row, way in
+            (row / 10).rounded(way > 0 ? .up : .toNearestOrAwayFromZero) * 10
+        }
+        #expect(motion.goal == 20)
+    }
+
     // MARK: The wheel
 
     @Test func claudeCodeGetsItsNotchesApartAndOneMoreAfterATurn() {
@@ -242,13 +290,18 @@ struct ReelTests {
         #expect(wheel.notches(for: 3, view: 30, at: 1.03, exactly: false) == 0)
         #expect(wheel.notches(for: 1, view: 30, at: 1.05, exactly: true) == 1)
         #expect(wheel.went(1, at: 1.06, known: true) == true)
-        #expect(wheel.went(1, at: 1.07, known: true) == true)
+        #expect(wheel.ahead == 1)
+        #expect(wheel.went(1, at: 1.11, known: true) == true)
         #expect(!wheel.waits)
         // Closer notches go further: 1, 1, 1, 1, 2 and 2 rows.
         #expect(wheel.notches(for: 8, view: 30, at: 1.2, exactly: true) == 6)
         #expect(wheel.ahead == 8)
-        #expect(wheel.went(8, at: 1.21, known: true) == true)
-        #expect(wheel.notches(for: -1, view: 30, at: 1.3, exactly: true) == -2)
+        // It goes there in two frames, and is still to go what the first left.
+        #expect(wheel.went(6, at: 1.26, known: true) == true)
+        #expect(wheel.waits && wheel.ahead == 2)
+        #expect(wheel.went(2, at: 1.28, known: true) == true)
+        #expect(!wheel.waits)
+        #expect(wheel.notches(for: -1, view: 30, at: 1.4, exactly: true) == -2)
         // Without an answer it has no more rows that way, but it has on the other.
         wheel.expire(at: 2, after: 1)
         #expect(wheel.ended == -1 && !wheel.waits)
@@ -265,6 +318,7 @@ struct ReelTests {
         #expect(sent > 7 && sent < 40)
         // A question leaves four rows of the text: they go one by one.
         var few = ReelWheel(grows: true, stride: 1)
+        few.allow(0.01)
         #expect(few.notches(for: 9, view: 4, at: 1, exactly: false) == 2)
         #expect(few.notches(for: 8, view: 4, at: 1.05, exactly: false) == 0)
         #expect(few.went(1, at: 1.06, known: true) == true)
@@ -277,10 +331,17 @@ struct ReelTests {
         // Claude Code set to three times its own speed.
         var claude = ReelWheel(grows: true)
         #expect(claude.notches(for: 9, view: 30, at: 1, exactly: false) == 3)
-        #expect(claude.went(6, at: 1.02, known: true) == true)
-        #expect(claude.stride == 3)
+        #expect(claude.went(4, at: 1.02, known: true) == true)
+        #expect(claude.went(2, at: 1.03, known: true) == true)
+        // All three of them close together could have gone as far at twice its speed.
+        #expect(claude.stride == 2)
         claude.expire(at: 2, after: 1)
         #expect(claude.notches(for: 6, view: 30, at: 2.1, exactly: true) == 2)
+        #expect(claude.went(4, at: 2.12, known: true) == true)
+        #expect(claude.went(2, at: 2.13, known: true) == true)
+        #expect(claude.stride == 3)
+        claude.expire(at: 3, after: 1)
+        #expect(claude.notches(for: 6, view: 30, at: 3.1, exactly: true) == 2)
         #expect(claude.ahead == 6)
         // Any other: three rows for each.
         var other = ReelWheel(grows: false)
@@ -336,7 +397,8 @@ struct ReelTests {
         wheel.expire(at: 1.3, after: nil)
         #expect(!wheel.waits && !wheel.settled(at: 1.3) && wheel.ended == 0)
         #expect(wheel.went(-3, at: 1.35, known: false) == true)
-        #expect(wheel.settled(at: 1.35))
+        // It can still glide in the frame that comes next.
+        #expect(!wheel.settled(at: 1.35) && wheel.settled(at: 1.4))
         #expect(wheel.went(-1, at: 3, known: false) == false)
         // Claude Code shows that it has more: then nothing else can move it.
         #expect(wheel.went(-1, at: 3, known: true) == true)
@@ -348,6 +410,87 @@ struct ReelTests {
         let second = far.ahead
         #expect(far.went(20, at: 1.1, known: true) == true)
         #expect(far.waits && far.ahead < second)
+    }
+
+    /// A finger goes up, and down again before there is an answer. The program reads
+    /// its notches in turn: what comes first is for the way up.
+    @Test func answersBelongToTheNotchesInTheirTurn() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        wheel.allow(0.15)
+        #expect(wheel.notches(for: 4, view: 30, at: 1, exactly: true) == 5)
+        #expect(wheel.waits(against: -1) && !wheel.waits(against: 1))
+        #expect(wheel.notches(for: -6, view: 30, at: 1.1, exactly: true) == -6)
+        #expect(wheel.ahead == -2)
+        // What it still has to go for the way up is no less for the way down.
+        #expect(wheel.went(4, at: 1.16, known: true) == true)
+        #expect(wheel.ahead == -6 && !wheel.waits(against: -1))
+        #expect(wheel.went(-4, at: 1.26, known: true) == true)
+        #expect(wheel.ahead == -2)
+        #expect(wheel.went(-2, at: 1.27, known: true) == true)
+        #expect(!wheel.waits && wheel.settled(at: 1.4))
+    }
+
+    /// A program that draws slowly still goes for many notches as the next one
+    /// leaves. The rows for those do not tell how far it goes for this one.
+    @Test func rowsForOthersDoNotTellHowFarANotchGoes() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        wheel.allow(0.15)
+        #expect(wheel.notches(for: 16, view: 34, at: 1, exactly: true) == 9)
+        wheel.expire(at: 1.5, after: 1)
+        #expect(wheel.went(12, at: 1.53, known: true) == true)
+        #expect(wheel.ahead == 4)
+        #expect(wheel.notches(for: 1, view: 34, at: 1.54, exactly: true) == 1)
+        #expect(wheel.went(4, at: 1.73, known: true) == true)
+        #expect(wheel.went(1, at: 1.87, known: true) == true)
+        #expect(wheel.stride == 1 && !wheel.waits)
+    }
+
+    /// Notches that got lost do not take the answers to later ones, and leave the
+    /// room to those. A few that would only take the last of it wait for an answer.
+    @Test func notchesThatWereNeverAnsweredHoldNothingUp() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        wheel.allow(0.05)
+        #expect(wheel.notches(for: 3, view: 30, at: 1, exactly: true) == 4)
+        #expect(wheel.went(3, at: 1.06, known: true) == true)
+        #expect(wheel.notches(for: 3, view: 30, at: 1.2, exactly: true) == 3)
+        wheel.expire(at: 1.7, after: nil)
+        #expect(wheel.notches(for: 3, view: 30, at: 1.7, exactly: true) == 3)
+        #expect(wheel.went(3, at: 1.76, known: true) == true)
+        #expect(!wheel.waits && wheel.ahead == 0)
+        var low = ReelWheel(grows: true, stride: 1)
+        low.allow(0.05)
+        #expect(low.notches(for: 20, view: 12, at: 1, exactly: false) == 5)
+        low.expire(at: 1.5, after: nil)
+        #expect(low.notches(for: 20, view: 12, at: 1.5, exactly: false) == 4)
+        var far = ReelWheel(grows: true, stride: 1)
+        far.allow(0.2)
+        #expect(far.notches(for: 60, view: 20, at: 1, exactly: false) == 7)
+        #expect(far.notches(for: 60, view: 20, at: 1.05, exactly: false) == 0)
+    }
+
+    /// A program that draws slowly answers late. Where rows were seen before, an end
+    /// is not taken for granted because of that, and no more notches go there.
+    @Test func aSlowProgramHasNoEndWhereRowsWereSeen() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        wheel.allow(0.02)
+        #expect(wheel.notches(for: -3, view: 30, at: 1, exactly: true) == -4)
+        wheel.expire(at: 1.3, after: 1) { _ in true }
+        #expect(wheel.waits && wheel.ended == 0 && wheel.ahead == -3)
+        wheel.expire(at: 1.9, after: 1) { _ in true }
+        #expect(!wheel.waits && wheel.ended == 0)
+        // Its answer comes yet, and is one.
+        #expect(!wheel.settled(at: 1.35))
+        #expect(wheel.went(-3, at: 2, known: true) == true)
+        #expect(!wheel.waits && wheel.patience > 1)
+        // Nobody asks a program for ever that does not go there.
+        var last = ReelWheel(grows: true, stride: 1)
+        var (time, asked) = (1.0, 0)
+        while last.ended == 0, time < 9 {
+            asked += last.notches(for: -3, view: 30, at: time, exactly: true) == 0 ? 0 : 1
+            time += 0.05
+            last.expire(at: time, after: 1) { _ in true }
+        }
+        #expect(last.ended == -1 && asked < 8 && time < 2.1, "\(asked), \(time)")
     }
 
     /// Claude Code lays its words over the text a moment after that stands, which
@@ -433,9 +576,8 @@ struct ReelTests {
         let after = words(["title"] + table[0..<7] + ["", "prompt"])
         let moved = RowTranslation.measure(before, after, direction: 1)
         #expect(moved?.distance == 2 && moved?.rows == 1..<8)
-        // Only the way that it was asked to go, where the other cannot be.
+        // An answer from before the finger turned goes the other way.
         #expect(RowTranslation.measure(after, before, direction: 1)?.distance == -2)
-        #expect(RowTranslation.measure(after, before, direction: 1, both: false)?.distance != -2)
     }
 
     // MARK: The surface

@@ -48,6 +48,8 @@ final class ProgramScroll {
     private(set) var way = -1
     /// Whether the finger has pulled, or only holds the text.
     private var pulls = false
+    /// The farthest it had the text to newer rows.
+    private var low: CGFloat
     private var isDirty = false
     /// The finger came down while the program drew a frame: only once that is
     /// whole it is known what the drag begins with.
@@ -123,6 +125,7 @@ final class ProgramScroll {
         begins = claude && (!text.marked || text.unsure || !text.over.last)
         trusted = claude || text.area != nil
         origin = motion.place
+        low = motion.place
         self.text = text
         if let latency = terminal.host?.latency { wheel.allow(latency / 1000) }
         motion.step(0, within: reach)
@@ -160,6 +163,7 @@ final class ProgramScroll {
             (given, first) = (hauled, true)
         }
         hauling = rows
+        low = min(low, motion.wanted)
         hauled += rows
         travelled += rows
         pulls = true
@@ -167,14 +171,23 @@ final class ProgramScroll {
     }
 
     func release(speed: CGFloat, reduceMotion: Bool = false, now: TimeInterval = CACurrentMediaTime()) {
-        // The finger pulled at the end of the text, and at nothing else.
-        if begins, rose < 0, goesOn != true, motion.wanted <= origin - Self.least {
-            (stays, guessed) = (true, goesOn == nil)
-        }
+        // The finger pulled at the end of the text, or flings it away from there.
+        let end = CGFloat(text.reach.lowerBound)
+        // An answer can go on there faster than it pulls. Then it is the end where the
+        // finger came down, unless it went back up again.
+        let grew =
+            rose < 0 && !text.over.last && motion.wanted <= origin - Self.least && motion.wanted <= low + Self.least
+        let pulls = grew || motion.wanted <= end - Self.least
         // Below this, a finger that was lifted slowly would push the text on.
-        motion.release(reduceMotion ? 0 : speed / height, at: now, least: 130 / height) { [self] row in
+        motion.release(reduceMotion ? 0 : speed / height, at: now, least: 130 / height) { [self] row, way in
             let there = CGFloat(text.place) + wheel.ahead
-            return there + ((row - there) / wheel.stride).rounded() * wheel.stride
+            let steps = (row - there) / wheel.stride
+            return there + steps.rounded(way == 0 ? .toNearestOrAwayFromZero : way < 0 ? .down : .up) * wheel.stride
+        }
+        if speed > 0, (motion.phase == .coasting ? motion.goal : motion.meant ?? end) > end + 0.3 {
+            (stays, guessed) = (false, false)
+        } else if begins, pulls {
+            (stays, guessed) = (true, goesOn == nil)
         }
         travelled = 0
         pull = 0
@@ -190,6 +203,7 @@ final class ProgramScroll {
         if !wheel.waits { (hauled, given) = (0, 0) }
         landings = 0
         pulls = false
+        low = motion.wanted
         guessed = false
         follows = nil
         released = nil
@@ -244,7 +258,7 @@ final class ProgramScroll {
     private var goesOn: Bool? { claude && text.marked && !text.unsure ? text.over.last : nil }
 
     /// It comes there a moment after the text has left its end.
-    private func atBottom(_ now: TimeInterval) -> Bool { goesOn == false && now - rose > 0.1 }
+    private func atBottom(_ now: TimeInterval) -> Bool { goesOn == false && now - rose > wheel.moment }
 
     private func take(_ now: TimeInterval) {
         isDirty = false
@@ -260,13 +274,21 @@ final class ProgramScroll {
         let atBottom = atBottom(now)
         // New output has text go to newer rows where it ends: not where Claude Code
         // shows that there are more.
-        let both = goesOn != true || wheel.since(-way, now) < 0.8
-        switch text.take(rows, direction: way, both: both) {
+        let was = text.grid
+        switch text.take(rows, direction: way, turned: wheel.asks(-way)) {
         case .none:
             // Its mark went on, and the text did not.
             if differs, asks, !trusted, !answered { isMenu = true }
         case .moved(let rows):
-            if rows > 0 { rose = now }
+            if rows > 0 {
+                if rose < 0, begins || guessed, let last = text.area?.upperBound, was[last - 1].row.ground != 0 {
+                    // “Jump to bottom” can have been there already: then it was not its end.
+                    begins = false
+                    if guessed { stays = false }
+                }
+                guessed = false
+                rose = now
+            }
             // New output where the text ends is no answer.
             let shows = goesOn != nil
             let bounced = motion.phase == .bouncing
@@ -279,8 +301,8 @@ final class ProgramScroll {
                 ownMoves = answers ? 0 : ownMoves + rows
                 // It shows that the text had not ended there. Claude Code says so
                 // itself, but as long as it never did, new output looks the same.
-                if answers, !claude || text.marked {
-                    if rows < 0 { begins = false }
+                if answers, !claude || text.marked || rows < -2 {
+                    if rows < 0, text.place == text.reach.lowerBound { begins = false }
                     if guessed { (stays, guessed) = (false, false) }
                 }
             }
@@ -305,7 +327,10 @@ final class ProgramScroll {
         let stands =
             motion.phase == .landing && CGFloat(known.lowerBound) <= motion.goal
             && motion.goal <= CGFloat(known.upperBound)
-        wheel.expire(at: now, after: motion.phase == .held ? 1 : stands ? nil : 2)
+        let shown = text.place
+        wheel.expire(at: now, after: motion.phase == .held ? 1 : stands ? nil : 2) { way in
+            way > 0 ? known.upperBound > shown + 1 : known.lowerBound < shown - 1
+        }
         if let goesOn, goesOn || atBottom(now) { wheel.arrive(-1, !goesOn) }
         let before = motion.place
         motion.step(dt, within: reach)
@@ -323,8 +348,9 @@ final class ProgramScroll {
             stays = false
         }
         guard drive(terminal, now) else { return false }
+        // A late answer moves nothing that is shown where the program never gave one.
         if motion.rests(within: 0.005), motion.goal == CGFloat(text.place) || text.band == nil,
-            wheel.settled(at: now)
+            answered || trusted ? wheel.settled(at: now) : !wheel.waits
         {
             return false
         }
@@ -347,8 +373,8 @@ final class ProgramScroll {
     }
 
     /// Whether the text has no more rows that way. A program that did not scroll
-    /// at all has none on either side.
-    private func ends(_ way: Int) -> Bool { wheel.ended == way || (wheel.ended != 0 && !answered) }
+    /// at all, as far as is known, has none on either side.
+    private func ends(_ way: Int) -> Bool { wheel.ended == way || wheel.ended != 0 && !answered && !trusted }
 
     private func drive(_ terminal: Terminal, _ now: TimeInterval) -> Bool {
         let there = CGFloat(text.place) + wheel.ahead
@@ -397,14 +423,21 @@ final class ProgramScroll {
             let short = (motion.goal - CGFloat(text.place - ownMoves)) * (ownMoves < 0 ? 1 : -1)
             let tooLate = now - (released ?? now) > 4
             if tooLate, goesOn == true { stays = false }
-            if stays || ownMoves != 0 && short <= 3 && !wheel.waits {
+            // That the text ends here is certain only once those words had their time.
+            let below = goesOn == true || atBottom(now) ? goesOn : nil
+            // A coast to an end that is not in sight yet goes there as any other, but it
+            // does not call the program back from rows that came there meanwhile.
+            let runs = motion.phase == .coasting && (below ?? (motion.goal < there))
+            if stays && !runs || ownMoves != 0 && short <= 3 && !wheel.waits {
                 // The text goes on with it, as with new output at its end. Where
                 // that is one row more, the program's own screen shows it at once,
-                // and so it does if there is always another.
-                let end = CGFloat(text.place)
+                // and so it does if there is always another. Notches from before
+                // the finger came there can still take the program away: the text
+                // stays where it was seen to end.
+                let end = CGFloat(below == false ? text.place : text.reach.lowerBound)
                 motion.follow(end)
                 if motion.phase == .coasting { return true }
-                guard stays, goesOn == true else {
+                guard stays, below ?? (text.place > text.reach.lowerBound) else {
                     // It can be called back yet by what the finger did before. An
                     // end that does not go on is come back to as any other.
                     if ownMoves == 0 || wheel.since(1, now) < 0.6 { return true }

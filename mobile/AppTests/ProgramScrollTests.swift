@@ -124,13 +124,27 @@ struct ProgramScrollTests {
         /// with it, and nobody else does.
         private let every: Double
         private var line: Double
+        /// With a long conversation, or on a busy computer, it takes about so long for
+        /// a frame, now less and now more, and reads what came only between two.
+        private let cost: Double
+        private var takes: Double
+        private var dice: Dice
+        private var came = [(notches: Int, time: Double)]()
 
-        init(_ text: [String], view: Int, set: Double = 1, count: Int? = nil, every: Double = .infinity) {
+        init(
+            _ text: [String], view: Int, set: Double = 1, count: Int? = nil, every: Double = .infinity,
+            cost: Double = 0, seed: UInt64 = 1
+        ) {
             (self.set, self.every, line) = (set, every, 1 + every)
+            (self.cost, takes, dice) = (cost, cost, Dice(state: seed))
             super.init(text, view: view, count: count)
         }
 
         override func wheel(_ notches: Int, at time: Double) {
+            if cost > 0 { came.append((notches, time)) } else { read(notches, at: time) }
+        }
+
+        private func read(_ notches: Int, at time: Double) {
             let sign = notches > 0 ? -1 : 1
             for _ in 0..<abs(notches) {
                 // The first notch after a turn does nothing.
@@ -146,16 +160,27 @@ struct ProgramScrollTests {
             next = max(next, time + 0.004)
         }
 
-        private var own: Double { min(top == target ? .infinity : next, words ?? .infinity) }
+        private var own: Double {
+            guard cost > 0 else { return min(top == target ? .infinity : next, words ?? .infinity) }
+            return (top != target || words != nil ? next : came.first.map { max(next, $0.time) } ?? .infinity) + takes
+        }
         override var due: Double { min(own, line) }
 
         override func draw() {
-            if line <= own {
+            let now = own
+            if line <= now {
                 line += every
                 let follows = top == count - view && target == top
                 count = min(text.count, count + 1)
                 if follows { (top, target) = (count - view, count - view) }
                 return
+            }
+            if cost > 0 {
+                while let first = came.first, first.time <= now - takes + 1e-9 {
+                    read(first.notches, at: now - takes)
+                    came.removeFirst()
+                }
+                (next, takes) = (now, cost * (0.5 + dice.next()))
             }
             if let words, words <= next || top == target {
                 next = max(next, words)
@@ -171,7 +196,7 @@ struct ProgramScrollTests {
             } else if !laid, words == nil {
                 words = next + 0.015
             }
-            next += 0.0045
+            if cost == 0 { next += 0.0045 }
         }
 
         override var grid: [Row] {
@@ -227,6 +252,8 @@ struct ProgramScrollTests {
         var seconds: Double
         var lets = false
         var turns: Double?
+        /// Its speed from there, where that is another.
+        var returns: Double?
         /// How long it stays where it stopped, before it is lifted.
         var rests = 0.0
         /// How long after the last one was lifted it comes down.
@@ -254,6 +281,9 @@ struct ProgramScrollTests {
         /// frame, in rows.
         var astray = 0.0
         var step = 0.0
+        /// The most rows that it went back by itself after the last finger was
+        /// lifted. That it gives way beyond the rows it has is none of them.
+        var back = 0.0
         var packets = [(time: Double, notches: Int)]()
         /// When the finger came down, and how far it went, in rows.
         var began = 0.0
@@ -364,10 +394,11 @@ struct ProgramScrollTests {
     }
 
     /// One drag, 60 frames a second, and `others` while its text still goes. `trip`
-    /// is how long the way to the computer and back takes.
+    /// is how long the way to the computer and back takes. It is over soon after the
+    /// last finger was `lifted`.
     private func drag(
         _ finger: Finger, then others: [Finger] = [], _ stage: Stage, trip: Double,
-        memory: ProgramScroll.Memory? = nil
+        memory: ProgramScroll.Memory? = nil, lifted: Double = 4.8
     ) throws -> Seen {
         let (program, session) = (stage.program, stage.session)
         session.terminal.host?.latency = trip * 1000
@@ -385,7 +416,8 @@ struct ProgramScrollTests {
         var (finger, others) = (finger, others)
         // When the finger came down, and when it was lifted.
         var (down, up) = (0.0, Double?.none)
-        while seen.seconds < (up ?? down + 5) + 5 {
+        var most = -Double.infinity
+        while seen.seconds < (up ?? down + 5) + lifted + 0.2 {
             seen.seconds += 1.0 / 60
             let time = start + seen.seconds
             if let up, let next = others.first, seen.seconds > up + next.after {
@@ -412,14 +444,15 @@ struct ProgramScrollTests {
                 wheel.outputChanged(now: time)
             }
             let sign: Double = finger.turns.map { gone > $0 } == true ? -1 : 1
+            let speed = sign < 0 ? finger.returns ?? -finger.speed : finger.speed
             if gone < finger.seconds {
-                let step = finger.speed / 60 * sign
+                let step = speed / 60
                 way += step
                 wheel.move(step * Stage.row)
             } else if up == nil, gone >= finger.seconds + finger.rests {
                 up = seen.seconds
                 seen.left = Double(wheel.place - begin)
-                wheel.release(speed: finger.lets ? finger.speed * sign * Stage.row : 0, now: time)
+                wheel.release(speed: finger.lets ? speed * Stage.row : 0, now: time)
             }
             let running = session.display(wheel, at: time)
             for packet in session.pipe.received {
@@ -449,11 +482,19 @@ struct ProgramScrollTests {
             stage.look(wheel, from: top, &seen)
             seen.step = max(seen.step, Double(abs(wheel.place - place)))
             place = wheel.place
+            if up != nil, others.isEmpty {
+                let known = wheel.text.reach
+                let at =
+                    max(Double(known.lowerBound), min(Double(known.upperBound), Double(place)))
+                    * (finger.speed < 0 ? -sign : sign)
+                most = max(most, at)
+                seen.back = max(seen.back, most - at)
+            }
             if up == nil, down == 0 { seen.astray = max(seen.astray, abs(Double(place - begin) - way)) }
         }
         (seen.way, seen.pulled) = (Double(place - begin), way)
         let end = try #require(up)
-        #expect(seen.seconds < end + 4.8)
+        #expect(seen.seconds < end + lifted)
         return seen
     }
 
@@ -562,6 +603,106 @@ struct ProgramScrollTests {
                 memory = seen.memory
             }
         }
+    }
+
+    /// Who looks something up goes up and down again. What was still to come for the
+    /// way up, from a program that draws slowly or over a slow way to it, does not
+    /// have the text go up by itself, nor take it to where the program stood.
+    @Test(arguments: [0, 0.08, 0.2], [0.012, 0.15])
+    func theTextNeverGoesBackByItself(cost: Double, trip: Double) throws {
+        let up = Finger(name: "", speed: 60, seconds: 0.1, lets: true)
+        let pulls: [(first: Finger, then: [Finger])] = [
+            (up, [.init(name: "a flick down", speed: -60, seconds: 0.1, lets: true, after: 0.8)]),
+            (up, [.init(name: "slowly down", speed: -10, seconds: 0.8, after: 1.5)]),
+            (
+                .init(name: "", speed: 30, seconds: 0.4),
+                [.init(name: "as far down", speed: -30, seconds: 0.4, after: 0.4)]
+            ),
+            (
+                .init(name: "", speed: 120, seconds: 0.2, lets: true),
+                [
+                    .init(name: "", speed: -60, seconds: 0.1, lets: true, after: 0.8),
+                    .init(name: "down twice", speed: -60, seconds: 0.1, lets: true, after: 0.3),
+                ]
+            ),
+        ]
+        for seed in 1...6 {
+            let claude = Claude(Self.conversation(600, seed: UInt64(seed)), view: 33, cost: cost, seed: UInt64(seed))
+            let stage = try Stage(claude)
+            defer { stage.session.fleet.shutdown() }
+            var memory: ProgramScroll.Memory?
+            for (first, then) in pulls {
+                let seen = try drag(first, then: then, stage, trip: trip, memory: memory)
+                let name = "\(then.last?.name ?? ""), conversation \(seed)"
+                #expect(seen.wrong == 0, "\(name): \(seen.first)")
+                #expect(seen.back < 1.1, "\(name): \(seen.back) rows back")
+                memory = seen.memory
+            }
+        }
+    }
+
+    /// A program that draws slowly says only with its next frame that there is more
+    /// below. Until then whoever went up from the end is not called back to it: a
+    /// fling goes all of its way, and where a finger left the text it stays.
+    @Test(arguments: [0.012, 0.15]) func noSlowProgramCallsTheTextBackToItsEnd(trip: Double) throws {
+        let fingers: [(Finger, least: Int)] = [
+            (.init(name: "flung up", speed: 60, seconds: 0.1, lets: true), 20),
+            (.init(name: "slowly up", speed: 10, seconds: 1.2), 3),
+            (.init(name: "quickly up", speed: 40, seconds: 0.8), 3),
+        ]
+        for (seed, (finger, least)) in (1...4).flatMap({ seed in fingers.map { (UInt64(seed), $0) } }) {
+            let claude = Claude(Self.conversation(600, seed: seed), view: 33, cost: 0.35, seed: seed)
+            let stage = try Stage(claude)
+            defer { stage.session.fleet.shutdown() }
+            let seen = try drag(finger, stage, trip: trip)
+            #expect(seen.wrong == 0, "\(finger.name), \(seed): \(seen.first)")
+            #expect(seen.back < 1.5, "\(finger.name), \(seed): \(seen.back) rows back")
+            #expect(claude.top <= claude.count - claude.view - least, "\(finger.name), \(seed): \(claude.top)")
+        }
+    }
+
+    /// A program can be so late with its first answer that its text is taken to end
+    /// there. The fling goes on once the rows come.
+    @Test func aFlingGoesOnWithAVeryLateFirstAnswer() throws {
+        let claude = Claude(Self.conversation(600, seed: 1), view: 33, cost: 0.7)
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        let fling = Finger(name: "", speed: 60, seconds: 0.1, lets: true)
+        let seen = try drag(fling, stage, trip: 0.012, lifted: 9)
+        #expect(seen.wrong == 0, "\(seen.first)")
+        #expect(claude.top <= claude.count - claude.view - 12, "\(claude.top)")
+    }
+
+    /// The first answer can come once the finger has turned: it is one all the same.
+    @Test(arguments: [0.18, 0.3]) func aFingerThatTurnsBeforeTheFirstAnswerHoldsTheText(trip: Double) throws {
+        let fingers: [Finger] = [
+            .init(name: "up and down", speed: 25, seconds: 0.4, turns: 0.1),
+            .init(name: "up and flung down", speed: 60, seconds: 0.23, lets: true, turns: 0.12),
+            .init(name: "down and flung up", speed: -40, seconds: 0.25, lets: true, turns: 0.1),
+        ]
+        for finger in fingers {
+            let stage = try Stage(Claude(Self.conversation(600, seed: 9), view: 20))
+            defer { stage.session.fleet.shutdown() }
+            // Not at its end, where it could not go down.
+            stage.program.top -= 200
+            stage.feed(stage.program.grid)
+            let seen = try drag(finger, stage, trip: trip)
+            #expect(seen.wrong == 0, "\(finger.name): \(seen.wrong), \(seen.first)")
+            #expect(seen.back < 1.1, "\(finger.name): \(seen.back) rows back")
+            #expect(seen.step < 3.1, "\(finger.name): \(seen.step) rows in a frame")
+        }
+    }
+
+    /// Whoever flings the text up while it still gives way beyond its end wants to
+    /// go up, and does not stay with an answer that goes on there.
+    @Test func aFlickAwayFromBeyondTheEndLeavesIt() throws {
+        let claude = Claude(Self.conversation(900, seed: 7), view: 33, count: 300, every: 0.2)
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        let pull = Finger(name: "", speed: -6, seconds: 1, lets: true, turns: 0.97, returns: 100)
+        let seen = try drag(pull, stage, trip: 0.04)
+        #expect(seen.wrong == 0 && seen.back < 1.1, "\(seen.first), \(seen.back) rows back")
+        #expect(claude.top < claude.count - claude.view - 30, "\(claude.top) of \(claude.count)")
     }
 
     /// While Claude Code answers, its end goes on. Who comes back there stays with it.
