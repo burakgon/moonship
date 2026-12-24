@@ -135,6 +135,8 @@ final class ListMarking {
         let undo: (() -> Void)?
         /// It stands until it is taken away, not for a moment.
         var lasts = false
+        /// It says what a person does next, and stands long enough to do it.
+        var next = false
     }
     var said: Said?
 
@@ -315,7 +317,9 @@ struct ListSaid: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: said.id) {
                     guard !said.lasts else { return }
-                    try? await Task.sleep(for: said.undo == nil ? NoticeLine.shown : NoticeLine.undone)
+                    let stays =
+                        said.next ? NoticeLine.next : said.undo == nil ? NoticeLine.shown : NoticeLine.undone
+                    try? await Task.sleep(for: stays)
                     if !Task.isCancelled, marking.said?.id == said.id { withAnimation { marking.said = nil } }
                 }
         }

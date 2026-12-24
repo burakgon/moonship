@@ -1629,6 +1629,7 @@ struct WorkspaceList: View {
                             fleet.startBranch(from: item, on: host)
                         }
                     }
+                    JoinItems(host: host, item: item, marking: marking, flat: flat)
                 }
                 Section {
                     // Asked beside the row, with what goes and what stays.

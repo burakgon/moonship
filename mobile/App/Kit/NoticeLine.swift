@@ -10,6 +10,8 @@ struct NoticeLine: View {
     /// How long one stays that has an Undo, or another way on: as in the
     /// window.
     static let undone: Duration = .seconds(8)
+    /// How long one does that says what a person does next.
+    static let next: Duration = .seconds(10)
 
     let text: Text
     /// What is left of the time before it happens, from 1 to 0; no ring without it.

@@ -112,6 +112,7 @@ final class Computer: Identifiable {
     let projects = Projects()
     let conversations = ComputerConversations()
     @ObservationIgnored private(set) lazy var sleeping = SleepBook(self)
+    @ObservationIgnored private(set) lazy var joins = Joins(self)
     let unsent = UnsentMessages()
     /// What the column beside the work shows: one thing for every computer, as
     /// a person left it.
