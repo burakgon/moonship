@@ -7,7 +7,7 @@
 //! every message goes. A note at the end says how the agent stands.
 
 use super::watch::{EVERY, SLOWEST, Told, Watch, worked};
-use super::{Driver, Event, Message, open, pi, prompt};
+use super::{Back, Driver, Event, Message, Recorder, open, pi, prompt};
 use crate::asleep::{ASKS, NOT_KEPT, TALK_NOT_WOKEN, TALK_WAKING};
 use crate::chat::js::J;
 use std::collections::HashMap;
@@ -591,6 +591,79 @@ impl Driver for Asleep {
         if let Some(inner) = self.inner_mut() {
             inner.ready(fd);
         }
+    }
+
+    fn rest(&mut self) -> bool {
+        self.inner_mut().is_some_and(|inner| inner.rest())
+    }
+
+    fn keeps(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.keeps())
+    }
+
+    fn steers_anew(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.steers_anew())
+    }
+
+    fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
+        match self.inner_mut() {
+            Some(inner) => inner.reader(after),
+            None => Box::new(Vec::new),
+        }
+    }
+
+    fn tells(&self) -> Option<&'static str> {
+        self.inner()?.tells()
+    }
+
+    fn recorder(&self) -> Option<Recorder> {
+        self.inner()?.recorder()
+    }
+
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.take_up(session))
+    }
+
+    fn closed(&mut self) {
+        if let Some(inner) = self.inner_mut() {
+            inner.closed();
+        }
+    }
+
+    fn helper(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.helper())
+    }
+
+    fn take_back(&mut self, id: &str) -> Result<(), String> {
+        self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.take_back(id))
+    }
+
+    fn go_on(&mut self) -> Result<(), String> {
+        self.inner_mut().map_or(Ok(()), |inner| inner.go_on())
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.can_go_back())
+    }
+
+    fn knows_typed(&self) -> bool {
+        self.inner().is_some_and(|inner| inner.knows_typed())
+    }
+
+    fn go_back(&mut self, back: &Back) -> Result<(), String> {
+        self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.go_back(back))
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.undo_back(was))
+    }
+
+    fn slept(&mut self) -> Option<(Watch, Told)> {
+        self.inner_mut()?.slept()
+    }
+
+    fn woke(&mut self, watch: &mut Watch, told: &Told) -> Result<(), String> {
+        self.inner_mut().map_or_else(|| Err(WAKE_FIRST.into()), |inner| inner.woke(watch, told))
     }
 }
 
