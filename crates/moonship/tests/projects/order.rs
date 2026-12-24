@@ -230,6 +230,27 @@ fn a_project_whose_folder_moved_keeps_its_place_and_its_group() {
     assert_eq!(list.matches(r#","formerly":["orbit-"#).count(), 1, "{list}");
 }
 
+/// A project on its way to another folder is in every list meanwhile: the row
+/// it had goes only once the other says where it was, however long another
+/// change of the settings takes.
+#[test]
+fn a_project_whose_folder_moved_is_never_out_of_the_list() {
+    let host = Host::new();
+    let (repo, _) = host.saved_repo();
+    let there = host.0.join("Moved");
+    std::fs::rename(&repo, &there).unwrap();
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(host.0.join("state/restore.projects.settings.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut moves = host.command(&["projects", "relocate", repo.to_str().unwrap(), there.to_str().unwrap(), "--anyway"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+    let has = |folder: &std::path::Path| host.ok(&["projects", "list"]).contains(&format!(r#""folder":"{}""#, folder.display()));
+    until(|| has(&there));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(has(&repo), "{}", host.ok(&["projects", "list"]));
+    drop(lock);
+    assert!(moves.wait().unwrap().success());
+    assert!(!has(&repo) && has(&there));
+}
+
 #[test]
 fn what_the_list_shows_of_a_project_is_told_to_every_window_once_it_is_changed() {
     let (there, here) = (Host::new(), Host::new());

@@ -728,9 +728,12 @@ fn a_projects_own_window_goes_along_to_the_folder_it_moved_to() {
     git_in(&orbit, &host.0, &["worktree", "add", "-q", "-b", "fix", "../fix"]);
     git_in(&orbit, &host.0, &["worktree", "add", "-q", "-b", "draw", "../draw"]);
     host.ok(&["projects", "add", orbit.to_str().unwrap()]);
+    // Its name stays, so nothing but the folder says that it moved.
+    let holds = project(&host, "Orbit");
+    host.ok(&["projects", "settings", orbit.to_str().unwrap(), "name", "Works"]);
     let [draw, fix, notes] = [("draw", "Draw"), ("fix", "Fix"), ("Atlas", "Notes")].map(|(folder, name)| terminal_in(&host, folder, name));
     let mut app = main_window(&host, &notes);
-    let own = open(&mut app, &project(&host, "Orbit"));
+    let own = open(&mut app, &holds);
     let alone = open(&mut app, &named(&host, "draw"));
     for (window, terminal, words) in [(own, &fix, "not saved"), (alone, &draw, "nor here")] {
         keys_to(&mut app, Some(window));
@@ -776,6 +779,15 @@ fn a_projects_own_window_goes_along_to_the_folder_it_moved_to() {
     let mut app = starts(&host);
     until(|| holds(&mut app, &again));
     assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
+
+    // With nothing open in it, too, the next start is told where it is.
+    for terminal in [&fix, &draw] {
+        host.ok(&["close", terminal]);
+    }
+    until(|| windows(&mut app).iter().any(|line| line.contains(" project ") && line.ends_with(" shows")));
+    until(|| kept(&host).contains(again.to_str().unwrap()));
+    let last = moves(&again, "Last");
+    until(|| kept(&host).contains(last.to_str().unwrap()));
 }
 
 /// What is done, snoozed or archived is still there, and so is its window.

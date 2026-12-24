@@ -461,6 +461,25 @@ mod tests {
         assert_eq!(of(Some("/code/orbit"), std::slice::from_ref(&orbit)), orbit);
     }
 
+    /// The window of a project whose folder moved has what it had at once,
+    /// before it is told anew which windows are open.
+    #[test]
+    fn a_window_that_goes_along_with_its_project_lets_go_of_nothing() {
+        let mut core = core();
+        core.focus(3).unwrap();
+        let mut bar = window(&core, project("orbit"), &[project("orbit"), own("id-skip")]);
+        let before = rows(&mut bar);
+        assert!(before.contains(&"workspace fix*".to_owned()), "{before:?}");
+        for ws in bar.projects.workspaces.iter_mut().filter(|ws| ws.root == "/code/orbit") {
+            ws.root = "/work/orbit".into();
+        }
+        bar.projects.index();
+        let there = Holds::Project("/work/orbit".into());
+        bar.go_along(there.clone());
+        assert_eq!((rows(&mut bar), bar.window_holds()), (before, &there));
+        assert_eq!(["id-orbit", "id-fix", "id-skip"].map(|ws| bar.window_of(ws).clone()), [there.clone(), there, own("id-skip")]);
+    }
+
     #[test]
     fn what_shows_of_itself_stays_as_another_window_closes() {
         let orbit = project("orbit");
