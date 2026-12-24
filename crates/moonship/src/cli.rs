@@ -270,6 +270,12 @@ fn connect_to(start: bool) -> io::Result<Option<UnixStream>> {
 
 pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
     let runtime = Runtime::locate();
+    // No test of the program's parts speaks with the Moonship that a person
+    // works in on this computer.
+    #[cfg(test)]
+    if crate::runtime::account_dir().is_some_and(|theirs| crate::runtime::same_place(&theirs, &runtime.dir)) {
+        return Ok(None);
+    }
     if runtime.dir.exists() {
         runtime.ensure_private()?;
     }
