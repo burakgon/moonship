@@ -1410,7 +1410,10 @@ impl Catalog {
         // A branch named by a person (0.31) need not have it: Git then says
         // that Moonship made the branch with this very folder.
         let named = || made_with(&root, &branch, folder);
-        if root != parent || origin == folder
+        // Beside a repository that is kept bare no worktree says of which
+        // project it is: that is kept of a new one.
+        let beside = root == folder && super::checkout::worktree_of(folder, &origin);
+        if root != parent && !beside || origin == folder
             || label.is_empty() || !branch.contains(label) && !named()
             || !title.is_empty() && (!super::valid_title(title)
                 || crate::review::workspaces::slug(title) != label)
@@ -1418,7 +1421,17 @@ impl Catalog {
         {
             return Err(STALE.into());
         }
-        self.add(folder, title, false, Some(root))
+        if !beside {
+            return self.add(folder, title, false, Some(root));
+        }
+        let id = crate::consult::receipt().map_err(|_| STORAGE)?;
+        let root = self.repositories.kept().project_of(source, &origin);
+        self.repositories.alone(&id, &root, folder)?;
+        if let Err(why) = self.put(id.clone(), folder, title, false, Some(root)) {
+            self.follow();
+            return Err(why);
+        }
+        Ok(id)
     }
 
     /// A new piece of work in several repositories: its folder `place`, where

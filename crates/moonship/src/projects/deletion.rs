@@ -104,7 +104,7 @@ impl Fate {
         }
         Ok(if !folder.is_dir() {
             Self::Missing
-        } else if made && describe(&facts.folder).is_some_and(|(root, _)| root != facts.folder) {
+        } else if made && describe(&facts.folder).is_some_and(|(root, _)| root != facts.folder || of.root != facts.folder) {
             Self::Deleted
         } else {
             Self::Kept

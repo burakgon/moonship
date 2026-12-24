@@ -587,6 +587,42 @@ fn a_repository_that_is_a_worktree_of_a_bare_one_takes_part() {
     assert_eq!(says(&bare, &["branch", "--format=%(refname:short)"]), "main\nms/fix-login");
 }
 
+/// So does the project whose own folder is such a worktree: a new branch of it
+/// stands under it in the list, and goes as any other.
+#[test]
+fn a_new_branch_of_a_project_whose_repository_is_kept_bare_is_of_that_project() {
+    let host = Host::new();
+    let source = filled(&host, "code/source", "main");
+    let (bare, main) = (host.0.join("code/orbit.git"), host.0.join("code/orbit"));
+    git(&source, &["clone", "--quiet", "--bare", ".", text(&bare)]);
+    git(&bare, &["worktree", "add", "--quiet", text(&main), "main"]);
+    let project = add(&host, &main);
+    let made = |name: &str, from: &str| {
+        let before = host.ok(&["projects", "list"]);
+        host.ok(&["projects", "create", from, name]);
+        let list = host.ok(&["projects", "list"]);
+        let told = list.split(r#"{"id":""#).skip(1).find(|row| !before.contains(&row[..32])).unwrap_or_else(|| panic!("{list}")).to_owned();
+        assert_eq!(field(&told, "root"), text(&main), "{told}");
+        assert!(!told.contains(r#""repositories":["#) && !told.contains(r#""place":"/"#), "{told}");
+        (told[..32].to_owned(), PathBuf::from(field(&told, "folder")))
+    };
+    let (first, folder) = made("Fix login", &project);
+    // Also one begun from there.
+    let (second, other) = made("Next", &first);
+    assert_eq!((branch(&folder), branch(&other)), ("ms/fix-login".into(), "ms/next".into()));
+    host.ok(&["shutdown"]);
+    let list = host.ok(&["projects", "list"]);
+    assert_eq!(list.matches(&format!(r#""root":"{}""#, main.display())).count(), 3, "{list}");
+    fs::write(folder.join("draft.txt"), "half\n").unwrap();
+    for (id, at) in [(&first, &folder), (&second, &other)] {
+        let seen = host.ok(&["projects", "delete", id]);
+        host.ok(&["projects", "delete", id, field(&seen, "key")]);
+        assert!(!at.exists(), "{seen}");
+    }
+    assert_eq!(says(&bare, &["branch", "--format=%(refname:short)"]), "main");
+    assert_eq!(host.ok(&["projects", "list"]).matches(r#"{"id":""#).count(), 1);
+}
+
 /// A folder of the worktrees of one repository, which is kept bare beside
 /// them, holds no several: nothing in it is taken by itself, and a person adds
 /// one of them.
@@ -928,6 +964,29 @@ fn a_repository_cloned_beside_the_worktrees_never_goes_with_them_unsaid() {
 }
 
 #[test]
+fn a_changed_copy_is_named_also_where_the_first_worktree_is_gone() {
+    let host = Host::new();
+    let (api, _) = (filled(&host, "code/acme/api", "main"), filled(&host, "code/acme/web", "main"));
+    let acme = host.0.join("code/acme");
+    fs::write(acme.join("README.md"), "Both of them\n").unwrap();
+    let project = add(&host, &acme);
+    let told = row(&host.ok(&["projects", "list"]), &acme);
+    let ids: Vec<&str> = told.split_once(r#""repositories":["#).unwrap().1.split("},{").map(|one| field(one, "id")).collect();
+    host.ok(&["projects", "create", &project, "Fix login", "--repositories", ids[0]]);
+    let place = place(&host, &project, "fix-login");
+    let work = id_of(&host.ok(&["projects", "list"]), &place);
+    let looked = || host.ok(&["projects", "delete", &work]);
+    fs::write(place.join("README.md"), "An hour of a person's words\n").unwrap();
+    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    host.ok(&["projects", "join", &work, ids[1]]);
+    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
+    // Its person puts the first one away by hand.
+    git(&api, &["worktree", "remove", "--force", text(&place.join("api"))]);
+    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
+}
+
+#[test]
 fn what_was_written_beside_the_worktrees_is_named_whatever_its_folder_is_called() {
     let host = Host::new();
     let acme = host.0.join("code/acme");
@@ -963,29 +1022,6 @@ fn a_deletion_that_stops_halfway_keeps_its_row() {
     let (web, server) = (place.join("web"), place.join("server"));
     for folder in [&web, &server] {
         fs::write(folder.join("draft"), "half\n").unwrap();
-#[test]
-fn a_changed_copy_is_named_also_where_the_first_worktree_is_gone() {
-    let host = Host::new();
-    let (api, _) = (filled(&host, "code/acme/api", "main"), filled(&host, "code/acme/web", "main"));
-    let acme = host.0.join("code/acme");
-    fs::write(acme.join("README.md"), "Both of them\n").unwrap();
-    let project = add(&host, &acme);
-    let told = row(&host.ok(&["projects", "list"]), &acme);
-    let ids: Vec<&str> = told.split_once(r#""repositories":["#).unwrap().1.split("},{").map(|one| field(one, "id")).collect();
-    host.ok(&["projects", "create", &project, "Fix login", "--repositories", ids[0]]);
-    let place = place(&host, &project, "fix-login");
-    let work = id_of(&host.ok(&["projects", "list"]), &place);
-    let looked = || host.ok(&["projects", "delete", &work]);
-    fs::write(place.join("README.md"), "An hour of a person's words\n").unwrap();
-    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    host.ok(&["projects", "join", &work, ids[1]]);
-    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
-    // Its person puts the first one away by hand.
-    git(&api, &["worktree", "remove", "--force", text(&place.join("api"))]);
-    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
-}
-
     }
     // Another Git holds the project's own, which goes last: the first one is
     // in its place again, with what it had.

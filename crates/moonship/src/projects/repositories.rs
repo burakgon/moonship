@@ -496,8 +496,10 @@ impl KeptRow {
         if self.temp && let Some(own) = checkout::folder(Path::new(&self.folder)).to_str().filter(|own| path_ok(own)) {
             self.folder = own.to_owned();
         }
-        let others = self.others.into_iter().map(|[id, folder, source]| (id, folder, source)).collect();
+        let others: Vec<_> = self.others.into_iter().map(|[id, folder, source]| (id, folder, source)).collect();
         if let Some([root, place]) = self.work {
+            // One by itself is as any other worktree of its project.
+            let place = if place == self.folder && others.is_empty() { String::new() } else { place };
             return Of::new(root.clone(), &self.folder, place, Some((&self.id, &root)), others);
         }
         let root = describe(&self.folder).map_or_else(|| self.folder.clone(), |(root, _)| root);

@@ -70,15 +70,21 @@ impl Kept {
         Ok(id)
     }
 
+    /// A worktree of the project at `root` that has itself alone.
+    fn alone(&mut self, row: &str, root: &str, folder: &str) -> Result<(), String> {
+        if !worktree(folder, root) || self.meets(row, folder) {
+            return Err(ALONE.into());
+        }
+        self.works.push(Work { row: row.to_owned(), root: root.to_owned(), place: folder.to_owned(), parts: Vec::new() });
+        Ok(())
+    }
+
     /// One more repository for the work of `row`, whose folder is `folder`:
     /// its id. A worktree of the project at `root` that had itself alone is
     /// kept as a work from now on.
     fn join(&mut self, row: &str, folder: &str, root: &str, [id, into]: [&str; 2]) -> Result<String, String> {
         if !self.works.iter().any(|work| work.row == row) {
-            if !worktree(folder, root) || self.meets(row, folder) {
-                return Err(ALONE.into());
-            }
-            self.works.push(Work { row: row.to_owned(), root: root.to_owned(), place: folder.to_owned(), parts: Vec::new() });
+            self.alone(row, root, folder)?;
         }
         self.put(row, id, into)
     }
@@ -104,6 +110,13 @@ impl Store {
         let mut next = self.kept.clone();
         let ids = next.lay(row, root, folders, parts)?;
         self.save(next).map(|_| ids)
+    }
+
+    /// Keeps of which project a new worktree is that does not say so itself.
+    pub fn alone(&mut self, row: &str, root: &str, folder: &str) -> Result<(), String> {
+        let mut next = self.kept.clone();
+        next.alone(row, root, folder)?;
+        self.save(next).map(drop)
     }
 
     pub fn join(&mut self, row: &str, folder: &str, root: &str, one: [&str; 2]) -> Result<String, String> {
