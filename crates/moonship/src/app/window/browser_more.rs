@@ -134,7 +134,12 @@ pub(super) enum Asked {
 impl Viewer {
     /// Whether the browser here can do `word`: macOS's can, Linux's not yet.
     pub(super) fn browser_can(&mut self, view: View, word: &str) -> bool {
-        if !self.has_browser() {
+        self.has_browser() && self.browser_knows(view, word)
+    }
+
+    /// The same, whichever computer is in front.
+    fn browser_knows(&mut self, view: View, word: &str) -> bool {
+        if !self.browser_there() {
             return false;
         }
         if self.browser_more.features.is_none() {
@@ -232,14 +237,15 @@ impl Viewer {
 
     /// Asks what holds of a page beside its title.
     pub(super) fn ask_page_state(&mut self, view: View, number: u32) {
-        if !self.browser_can(view, "profiles") {
+        if !self.browser_knows(view, "profiles") {
             return;
         }
         let Ok(words) = self.browser(view, &format!("state {number}")) else { return };
-        if let Some(bar) = &mut self.bar
+        let (size, scale) = (self.size, self.glyphs.scale);
+        if let Some(bar) = self.page_bar()
             && bar.browsers.set_state(number, &words)
         {
-            bar.lay_out(self.size, self.glyphs.scale);
+            bar.lay_out(size, scale);
             view.request_frame();
         }
     }

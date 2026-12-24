@@ -377,8 +377,8 @@ impl Viewer {
                     self.closings.leaving.push((*number, Instant::now()));
                     view.waker().wake_after(PAGE_GOES + Duration::from_millis(5));
                 } else if let Some(bar) = self.fleet.bar_mut(&held.route) {
-                    // What the browser tells is heard while this computer is
-                    // in front.
+                    // There is nobody to ask while its computer is out of
+                    // sight: it does not come back.
                     bar.browsers.gone(*number);
                 }
             }

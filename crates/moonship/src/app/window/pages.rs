@@ -7,6 +7,7 @@
 //! With one, `page elsewhere` has another window for its pages, for tests of
 //! a page that goes from window to window.
 use super::*;
+use super::browser_more::news;
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
 use crate::app::browser_pane::{Dock, Place};
 use crate::app::icons::Icon;
@@ -110,9 +111,30 @@ impl Viewer {
         let Ok(title) = self.browser(view, &format!("title {number}")) else { return };
         let address = self.browser(view, &format!("address {number}")).unwrap_or_default();
         let port = self.server_port(&address);
-        if let Some(bar) = &mut self.bar {
+        if let Some(bar) = self.page_bar() {
             bar.browsers.set_title(number, &title, port);
         }
+    }
+
+    /// Takes in who works with a page, and whether it is recorded.
+    fn read_activity(&mut self, view: View, number: u32) {
+        let words = self.browser(view, &format!("activity {number}")).unwrap_or_default();
+        let mut words = words.split(' ');
+        let recording = words.next() == Some("1");
+        let agents = words.filter_map(|id| id.parse().ok()).collect();
+        let (size, scale) = (self.size, self.glyphs.scale);
+        if let Some(bar) = self.page_bar()
+            && bar.browsers.set_activity(number, agents, recording)
+        {
+            bar.lay_out(size, scale);
+            view.request_frame();
+        }
+    }
+
+    /// The list that has the pages: that of this computer, in front or not.
+    pub(super) fn page_bar(&mut self) -> Option<&mut Bar> {
+        let route = self.route_of("local")?;
+        self.bar_of(&route)
     }
 
     /// A page, or what was beside one, comes in front without a press: while
@@ -122,12 +144,12 @@ impl Viewer {
         self.select(view, key, keys);
     }
 
-    /// What the browser told of a page while another computer is in front: it
-    /// waits here until this one is again. That of an agent in a window of
-    /// its own has nothing to wait for, and one that closed goes.
+    /// What the browser told of a page while another computer is in front.
+    /// The list of this one takes it in all the same, and nothing comes in
+    /// front: a page that an agent opens has its place at once, and goes
+    /// wherever its workspace goes meanwhile.
     pub(super) fn page_told_meanwhile(&mut self, view: View, number: u32, what: u32) {
-        let Some(route) = self.route_of("local") else { return };
-        let Some(browsers) = self.bar_of(&route).map(|bar| &mut bar.browsers) else { return };
+        let Some(browsers) = self.page_bar().map(|bar| &mut bar.browsers) else { return };
         match what {
             told::CLOSED => {
                 if let Some(was) = browsers.close(number, None) {
@@ -135,8 +157,25 @@ impl Viewer {
                 }
             }
             _ if browsers.key(number).is_none() && !browsers.hides(number) => {
-                self.goes_to_its_agent(view, number);
+                // One closed a moment ago may tell something yet.
+                if self.goes_to_its_agent(view, number) || what != told::OPENED {
+                    return;
+                }
+                let Some((opener, opening)) = self.opened_by(view, number) else { return };
+                self.paint_pages(view);
+                let (size, scale) = (self.size, self.glyphs.scale);
+                if let Some(bar) = self.page_bar() {
+                    // The window may have another size since this computer
+                    // was in front, and a list that never was has none.
+                    bar.lay_out(size, scale);
+                    bar.open_page(number, opener, opening);
+                }
+                self.read_title(view, number);
+                self.ask_page_state(view, number);
             }
+            told::TITLE => self.read_title(view, number),
+            told::ACTIVITY => self.read_activity(view, number),
+            news::STATE => self.ask_page_state(view, number),
             _ => {}
         }
     }
@@ -153,6 +192,21 @@ impl Viewer {
         there.is_some_and(|there| windows::tell(there, windows::Word::Page(number)).is_ok())
     }
 
+    /// What opened a page that came by itself, an agent or another page, and
+    /// so where it goes.
+    fn opened_by(&mut self, view: View, number: u32) -> Option<(u32, Opening)> {
+        let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
+        match origin.split(' ').collect::<Vec<_>>()[..] {
+            ["agent", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent { background: false })),
+            ["agent-background", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent { background: true })),
+            ["page", page] => {
+                let from = self.page_bar()?.browsers.key(page.parse().ok()?)?;
+                Some((from, Opening::After(from)))
+            }
+            _ => None,
+        }
+    }
+
     /// What the browser told of a page.
     pub(super) fn page_told(&mut self, view: View, number: u32, what: u32) {
         if self.browser_news(view, number, what) {
@@ -165,21 +219,14 @@ impl Viewer {
         }
         let key = bar.browsers.key(number);
         match what {
-            // One opened while another computer was in front comes as it
-            // tells something next.
+            // One that no list took in as it opened comes as it tells
+            // something next.
             _ if key.is_none() && what != told::CLOSED => {
+                let here = bar.selection().unwrap_or(0);
                 if self.goes_to_its_agent(view, number) {
                     return;
                 }
-                let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
-                let words: Vec<_> = origin.split(' ').collect();
-                let Some(bar) = &self.bar else { return };
-                let (opener, opening) = match words[..] {
-                    ["agent", terminal] => (terminal.parse().unwrap_or(0), Opening::Agent { background: false }),
-                    ["agent-background", terminal] => (terminal.parse().unwrap_or(0), Opening::Agent { background: true }),
-                    ["page", page] if let Some(from) = page.parse().ok().and_then(|page| bar.browsers.key(page)) => (from, Opening::After(from)),
-                    _ => (bar.selection().unwrap_or(0), Opening::Tab),
-                };
+                let (opener, opening) = self.opened_by(view, number).unwrap_or((here, Opening::Tab));
                 self.place_page(view, number, opener, opening);
             }
             told::TITLE => {
@@ -191,18 +238,7 @@ impl Viewer {
             }
             told::CLOSED => self.page_closed(view, number),
             told::PRESSED if let Some(key) = key && bar.browsers.active != Some(number) => self.select(view, key, false),
-            told::ACTIVITY => {
-                let words = self.browser(view, &format!("activity {number}")).unwrap_or_default();
-                let mut words = words.split(' ');
-                let recording = words.next() == Some("1");
-                let agents = words.filter_map(|id| id.parse().ok()).collect();
-                if let Some(bar) = &mut self.bar
-                    && bar.browsers.set_activity(number, agents, recording)
-                {
-                    bar.lay_out(self.size, self.glyphs.scale);
-                    view.request_frame();
-                }
-            }
+            told::ACTIVITY => self.read_activity(view, number),
             told::SHOW if let Some(key) = key => self.select(view, key, false),
             told::NEW if let Some(key) = key => {
                 let _ = self.open_page(view, key, None, Opening::Tab);

@@ -142,13 +142,12 @@ fn windows_walked_at_random_lose_nothing_and_none_waits() {
                 std::fs::write(&hold, "").unwrap();
                 say(&mut app, 1, &format!("hold-back {} {}", ["give", "part"][one(2)], hold.display()));
             }
-            // One for the main window waits while that shows another computer.
-            16 if list[0].1 == "local" => {
+            16 => {
                 let agents = terminals(&pair.here);
                 let page = say(&mut app, 1, &format!("page agent {} http://localhost:{}/", agents[one(agents.len())], 4000 + step));
                 opened.push(page.trim_start_matches("ok").trim().to_owned());
             }
-            16 | 17 => keys_to(&mut app, Some(number)),
+            17 => keys_to(&mut app, Some(number)),
             _ => {
                 // What is typed on the way to a computer that is away waits.
                 let scene = ask("describe");

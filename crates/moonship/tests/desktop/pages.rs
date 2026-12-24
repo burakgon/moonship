@@ -121,6 +121,46 @@ fn a_link_opens_beside_its_terminal_and_an_agents_page_beside_its_own_without_th
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), "2".into(), key(&second)]);
 }
 
+/// The window shows another computer while the pages of this one tell
+/// something: their tabs are right as soon as it is back. What an agent
+/// opened in that time has its place, under the name it has by then, each
+/// page once and none in front, and what closed again has none.
+#[test]
+fn what_pages_tell_while_another_computer_is_in_front_is_in_the_tabs_on_the_way_back() {
+    let pair = Pair::new();
+    let mut app = super::computers::both(&pair);
+    app.ask("page on");
+    app.ask("resize 1600 900");
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (key, first, _) = pages(&mut app).remove(0);
+    app.back_to("studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    let mut opens = |from: &str| app.ask(&format!("page {from} http://localhost:5173/")).trim_start_matches("ok").trim().to_owned();
+    let docs = opens("agent 1");
+    let gone = opens("agent 1");
+    let behind = opens("background 1");
+    let popup = opens(&format!("popup {behind}"));
+    for told in [format!("closes {gone}"), format!("title {first} Flights"), format!("sound {first} on"), format!("title {behind} Docs"), format!("agents {behind} 1")] {
+        app.ask(&format!("page {told}"));
+    }
+
+    app.back_to("local.Orbit");
+    until(|| app.row("local.Orbit").is_some_and(|row| row.front));
+    let there = |app: &mut App| pages(app).into_iter().map(|(_, number, place)| (number, place)).collect::<Vec<_>>();
+    let all = [(first, "tab |"), (docs, "beside 1 |"), (behind, "tab | Orbit shell"), (popup.clone(), "tab |")].map(|(number, place)| (number, place.to_owned()));
+    until(|| there(&mut app) == all);
+    let scene = app.scene();
+    assert!(scene.contains(" Flights\n") && scene.contains(" Docs · 5173\n"), "{scene}");
+    assert_eq!(tabs(&mut app).1, "1", "{scene}");
+    // What one of them tells now is of the same page.
+    app.ask(&format!("page title {popup} Start"));
+    see(&mut app, " Start · 5173\n");
+    assert_eq!(there(&mut app), all);
+    app.click(&format!("tab {key}"));
+    see(&mut app, &format!("\nbutton {key}.page-sound "));
+}
+
 /// The page of a server that an action starts comes in front once the
 /// server says its address, where its Terminal is in front still. It leaves
 /// alone who went on elsewhere: the page came over it, and had what was

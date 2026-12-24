@@ -281,8 +281,11 @@ fn pages_of_the_browser_stay_as_the_background_program_ends_behind_another_compu
         app.ask("quit");
     });
     until(|| numbers(&mut app) == [1]);
+    // An agent opens one more before the window was back.
+    until(|| app.row("local.Atlas").is_some());
+    app.ask("page agent 2 http://localhost:5173/");
     app.back_to("local.Atlas");
-    until(|| pages(&mut app).len() == 2 && tabs(&mut app).0.len() == 2);
+    until(|| pages(&mut app).len() == 3 && tabs(&mut app).0.len() == 3);
     app.back_to("local.Orbit");
     until(|| tabs(&mut app).0.len() == 2);
     let done = done(&mut app);
