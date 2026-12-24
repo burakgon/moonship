@@ -687,11 +687,11 @@ pub fn list(core: &mut UnixStream, now: i64) -> String {
     j.text()
 }
 
-/// The projects of this computer whose folder is in no Git repository, as
-/// its Core tells: a run there makes no worktree of its own.
+/// The projects of this computer whose folder is in no Git repository and
+/// holds none, as its Core tells: a run there makes no worktree of its own.
 fn plain(core: &mut UnixStream) -> Vec<String> {
     let Some(list) = core.try_clone().ok().and_then(|stream| crate::projects::run(stream, false, &["list"]).ok()).and_then(|text| J::parse(&text)) else { return Vec::new() };
-    list.arr("workspaces").iter().filter(|w| w.str("root").is_some() && w.str("root") == w.str("folder") && !w.flag("git")).filter_map(|w| w.str("root")).map(str::to_owned).collect()
+    list.arr("workspaces").iter().filter(|w| w.str("root").is_some() && w.str("root") == w.str("folder") && !w.flag("git") && w.arr("repositories").is_empty()).filter_map(|w| w.str("root")).map(str::to_owned).collect()
 }
 
 /// A task as it is told: as kept, and its times in words of this computer.

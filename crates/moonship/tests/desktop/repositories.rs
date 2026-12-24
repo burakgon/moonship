@@ -374,7 +374,32 @@ fn a_folder_of_repositories_shows_each_and_says_which_one_is_gone() {
     says(&mut app, "next Commit on New Branch in web off");
     std::fs::rename(&api, host.0.join("api-away")).unwrap();
     host.ok(&["write", "1", "/bin/sleep 0.2\r"]);
-    until(|| !panel_of(&mut app).iter().any(|line| line.starts_with("repository 0 api, No changes")));
+    says(&mut app, "repository 0 api, Its folder is not there");
+    // It has no step but the way to where it is taken out.
+    app.click("ship-settings 0");
+    until(|| app.scene().lines().any(|line| line.starts_with("projects-part repositories ") && line.contains(" chosen") && line.ends_with(" | Repositories 2")));
+}
+
+/// A scheduled task there works on a new branch in each, as in any project
+/// in Git: its page does not say that it has the only copy.
+#[test]
+fn a_task_in_a_folder_of_repositories_starts_a_new_workspace_each_run() {
+    let host = Client::new();
+    for name in ["acme/api", "acme/web"] {
+        repository(&host, name);
+    }
+    let acme = host.0.join("acme");
+    host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    shell_in(&host, &acme);
+    host.ok(&["tasks", "add", "Nightly", "--when", "daily 22:00", "--words", "Look at what changed.", "--project", acme.to_str().unwrap()]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nworkspace local.acme ");
+    app.ask("command 400");
+    app.click("tasks row Nightly");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks fact Where and Who ") && line.contains(" acme · a new workspace each run · ")));
+    assert!(!app.scene().contains("not in Git"), "{}", app.scene());
 }
 
 /// With one repository the window is as it always was: the same words and,
