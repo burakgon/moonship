@@ -12038,8 +12038,8 @@ fn every_command_of_the_guide_does_what_the_guide_says() {
         .filter(|word| word.starts_with(|c: char| c.is_ascii_lowercase())).collect();
     named.sort_unstable();
     named.dedup();
-    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "close", "find", "focus", "help", "history",
-        "inbox", "join", "layout", "mcp", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "status", "unqueue", "wait", "write"]);
+    assert_eq!(named, ["agents", "answer", "app", "ask", "assign", "bridge", "browser", "cancel", "capabilities", "chat", "close", "find", "focus", "help", "history",
+        "inbox", "join", "layout", "mcp", "open", "read", "rename", "reply", "resume-queue", "shutdown", "signal", "sleep", "status", "unqueue", "wait", "wake", "write"]);
     for command in named {
         assert!(help.lines().any(|line| line.trim_start().strip_prefix("usage: ").unwrap_or(line.trim_start()).starts_with(&format!("moonship {command} "))), "{command}");
     }
