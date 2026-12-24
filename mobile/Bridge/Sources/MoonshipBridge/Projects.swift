@@ -667,9 +667,11 @@ extension Bridge {
         "That name is already in use here. Choose another workspace name.",
         "This branch or folder already exists. Choose another name.",
     ]
-    /// Also in one of several repositories, which it names then.
+    /// Also in one of several repositories, which it names then. What it says
+    /// behind that, where something of the try could not be taken back, has
+    /// to be read by the person.
     private static func isTaken(_ words: String) -> Bool {
-        taken.contains(words) || words.contains(" already. Write another name")
+        taken.contains(words) || words.contains(" already. Write another name") && !words.contains(" is still in ")
     }
     /// As it says that it does not know whether something was made.
     private static let unsure = [

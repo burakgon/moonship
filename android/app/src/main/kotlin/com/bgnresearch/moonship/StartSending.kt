@@ -28,13 +28,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** What a computer says where a name is another's: nothing was made then. */
 private val TAKEN = setOf("That name is already in use here. Choose another workspace name.", "This branch or folder already exists. Choose another name.")
-/** The same of one of several repositories, which it names. */
+/** The same of one of several repositories, which it names; and what it says behind it where something of the try could not be taken back. */
 private const val TAKEN_IN = " already. Write another name"
+private const val LEFT = " is still in "
 /** What it says where it does not know itself what came of it. */
 private val UNSURE = setOf("The result is uncertain. Refresh before trying again.",
     "Could not confirm the change. Refresh and check this computer before trying again.")
 /** What it says of the branches of a project that has none yet. */
 internal const val NO_COMMIT = "Make the first commit before creating a workspace."
+
+/** The name was another's, and nothing is left of the try: the next one is tried. What is left is said. */
+internal fun nameIsTaken(words: String) = words in TAKEN || TAKEN_IN in words && LEFT !in words
 
 /** The name is taken: another one is tried. */
 private class NameTaken(val words: String) : Exception(words)
@@ -432,7 +436,7 @@ private suspend fun Fleet.sure(start: Starting, name: String, host: Computer, as
             throw error
         }
         val words = error.remoteWords() ?: throw StartUnsure()
-        throw if (words in TAKEN || TAKEN_IN in words) NameTaken(words) else if (words in UNSURE) StartUnsure() else StartRefused(words)
+        throw if (nameIsTaken(words)) NameTaken(words) else if (words in UNSURE) StartUnsure() else StartRefused(words)
     }
 }
 

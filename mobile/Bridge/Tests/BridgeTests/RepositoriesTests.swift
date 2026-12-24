@@ -557,6 +557,18 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         // A name that is taken in one of them is taken: another is tried.
         computer.answers["create"] = "server has a branch ms/fix-login already. Write another name, or untick server."
         await #expect(throws: WorkspaceIssue.conflict) { try await start(BranchInEach(in: nil)) }
+        // Somebody made that branch in this moment: the next one is tried only
+        // where nothing is left of this one.
+        let taken = "server has a branch ms/fix-login already. Write another name, or untick server."
+        computer.answers["create"] = taken + " Nothing was made."
+        await #expect(throws: WorkspaceIssue.conflict) { try await start(BranchInEach(in: nil)) }
+        for left in [
+            " The branch ms/fix-login is still in web.",
+            " What was made of it is still in /home/dev/Moonship Workspaces/web-0000/fix-login.",
+        ] {
+            computer.answers["create"] = taken + left
+            await #expect(throws: BridgeFailure.remote(taken + left)) { try await start(BranchInEach(in: nil)) }
+        }
         computer.answers["create"] = "server: No space left on the disk. Nothing was made."
         await #expect(throws: BridgeFailure.remote("server: No space left on the disk. Nothing was made.")) {
             try await start(BranchInEach(in: nil))

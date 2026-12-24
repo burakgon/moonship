@@ -359,6 +359,15 @@ class StartRepositoriesTest {
         assertNull(StartNow(there(), draft(), read { all -> all.put("repositories", JSONArray().put(all.getJSONArray("repositories").get(0))) }).several)
     }
 
+    /** Another name is tried only where nothing is left of the one that was taken: else what is left would be said nowhere. */
+    @Test fun anotherNameIsTriedOnlyWhereNothingWasMade() {
+        val one = "server has a branch ms/fix already. Write another name, or untick server."
+        assertEquals(List(5) { true }, listOf(one, "$one Nothing was made.", "web has a branch ms/fix already. Write another name. Nothing was made.",
+            "That name is already in use here. Choose another workspace name.", "This branch or folder already exists. Choose another name.").map(::nameIsTaken))
+        assertEquals(List(3) { false }, listOf("$one The branch ms/fix is still in web.",
+            "$one What was made of it is still in /home/dev/Moonship Workspaces/web-0000/fix.", "server: No space left on the disk. Nothing was made.").map(::nameIsTaken))
+    }
+
     @Test fun whatWasChosenIsKeptWithTheWords() {
         val ticks = StartTicks(setOf(id(2), id(1)), mapOf(id(2) to "next"))
         assertEquals(ticks, StartTicks.of(JSONObject(ticks.json().toString())))
