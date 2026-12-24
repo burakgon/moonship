@@ -963,6 +963,29 @@ fn a_deletion_that_stops_halfway_keeps_its_row() {
     let (web, server) = (place.join("web"), place.join("server"));
     for folder in [&web, &server] {
         fs::write(folder.join("draft"), "half\n").unwrap();
+#[test]
+fn a_changed_copy_is_named_also_where_the_first_worktree_is_gone() {
+    let host = Host::new();
+    let (api, _) = (filled(&host, "code/acme/api", "main"), filled(&host, "code/acme/web", "main"));
+    let acme = host.0.join("code/acme");
+    fs::write(acme.join("README.md"), "Both of them\n").unwrap();
+    let project = add(&host, &acme);
+    let told = row(&host.ok(&["projects", "list"]), &acme);
+    let ids: Vec<&str> = told.split_once(r#""repositories":["#).unwrap().1.split("},{").map(|one| field(one, "id")).collect();
+    host.ok(&["projects", "create", &project, "Fix login", "--repositories", ids[0]]);
+    let place = place(&host, &project, "fix-login");
+    let work = id_of(&host.ok(&["projects", "list"]), &place);
+    let looked = || host.ok(&["projects", "delete", &work]);
+    fs::write(place.join("README.md"), "An hour of a person's words\n").unwrap();
+    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    host.ok(&["projects", "join", &work, ids[1]]);
+    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
+    // Its person puts the first one away by hand.
+    git(&api, &["worktree", "remove", "--force", text(&place.join("api"))]);
+    assert!(looked().contains(r#""loose":["README.md"]"#), "{}", looked());
+}
+
     }
     // Another Git holds the project's own, which goes last: the first one is
     // in its place again, with what it had.

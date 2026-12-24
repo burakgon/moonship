@@ -198,9 +198,10 @@ pub(crate) fn untouched(mut core: UnixStream, id: &str) -> bool {
 }
 
 /// When the first of its worktrees was made. What stands beside them was
-/// copied before that.
+/// copied before that. Nobody knows it once one is gone, which may have been
+/// the first: one that joined later was made after days of work.
 fn made(of: &Of) -> Option<(i64, i64)> {
-    of.repositories.iter().filter_map(|one| super::checkout::made_at(&one.folder)).min()
+    of.repositories.iter().map(|one| super::checkout::made_at(&one.folder)).collect::<Option<Vec<_>>>()?.into_iter().min()
 }
 
 impl Whole {
