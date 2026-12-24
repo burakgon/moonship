@@ -22,6 +22,8 @@ its input: a command, an address or an mcpServers block. An agent is claude,
 codex, opencode, pi, agy, gemini and so on. Codex and Antigravity read servers
 only from a list of their own: --allow lets Moonship add its entries there.";
 
+const OLDER: &str = "The Moonship on that computer is older and has no list of MCP servers: update it.";
+
 /// The words that are this list's, after `moonship mcp`.
 pub fn is(args: &[&str]) -> bool {
     matches!(args.first(), Some(&("list" | "add" | "remove" | "on" | "off" | "try")))
@@ -62,7 +64,11 @@ pub fn run(args: &[&str]) -> Result<(), String> {
 fn ask(words: &[&str]) -> Result<String, String> {
     let owned = |first: &str, words: &[&str]| std::iter::once(first).chain(words.iter().copied()).map(str::to_owned).collect::<Vec<_>>();
     if crate::bridge::selected().is_some() {
-        return crate::profiles::told_by_the_core(&Request::Profiles { words: owned("mcp", words) })?.ok_or_else(|| "That computer did not answer.".into());
+        return match crate::profiles::told_by_the_core(&Request::Profiles { words: owned("mcp", words) }) {
+            Ok(told) => told.ok_or_else(|| "That computer did not answer.".into()),
+            Err(reason) if [crate::profiles::UNKNOWN, crate::profiles::OLDER].contains(&reason.as_str()) => Err(OLDER.into()),
+            Err(reason) => Err(reason),
+        };
     }
     let person = words != ["list"];
     let file = match crate::profiles::told_by_the_core(&Request::Profiles { words: owned(if person { "mcp-access" } else { "mcp-place" }, &[]) }) {

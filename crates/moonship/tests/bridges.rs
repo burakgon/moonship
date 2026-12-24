@@ -383,6 +383,8 @@ my $before31 = $version eq "0.30";
 if ($before31) { @asks = (); @tells = () }
 # Before 0.38 the list has no order of its own and no groups.
 push @asks, qw(order groups); push @tells, "projectOrder";
+# None of them has a list of MCP servers.
+push @tells, "mcpServers";
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each
@@ -418,6 +420,7 @@ sub unheld {
 print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
+    $data =~ s/^(.{4}\x3e.{4}\x03\0\0\0)mcp/$1-cp/s if $way eq "ask";
     if ($way eq "tell") {
         for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge }
         # Before 0.38 none tells whose conversations it reads.
@@ -478,7 +481,9 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i {sealed} SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+# What this end judges, as the command it sends says it, or an earlier one.
+gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSHIP_BRIDGE_GATES=\([0-9]*\).*/\1/p')
+{ask}exec /usr/bin/env -i {sealed} MOONSHIP_BRIDGE_GATES="$gates" SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
 "#,local=here.0.display(),remote=there.0.display(),sealed=sealed::words(&there.lab(), &there.0))).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -838,6 +843,62 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     }
     assert!(!earlier.there.0.join("config/profiles").exists());
     assert_eq!(earlier.run(&["--on", "studio", "profiles", "add", "claude", "Work"]), "claude@work\n");
+}
+
+/// The list of another computer is kept there: its commands are looked for
+/// there, and its agents' own lists are changed there.
+#[test]
+fn the_mcp_servers_of_another_computer_are_kept_there_and_an_earlier_one_at_either_end_says_it_cannot() {
+    use std::os::unix::fs::PermissionsExt;
+    let install = |host: &Client| {
+        let bin = host.0.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, program) in [("claude", "#!/bin/sh\n"), ("codex", include_str!("mcp_list/codex.pl"))] {
+            write_lab_program(&bin.join(name), program);
+        }
+        std::fs::create_dir_all(host.0.join(".codex")).unwrap();
+        std::fs::write(host.0.join(".codex/config.toml"), "# Over there\n").unwrap();
+    };
+    let on = |pair: &Pair, args: &[&str]| pair.run(&[&["--on", "studio", "mcp"], args].concat());
+    let refused = |pair: &Pair, args: &[&str]| {
+        let out = pair.here.command(&[&["--on", "studio", "mcp"], args].concat()).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).output().unwrap();
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let pair = Pair::new();
+    install(&pair.there);
+    assert_eq!(on(&pair, &["list"]), "No MCP servers yet. moonship mcp add takes what a server's page gives you.\n");
+    assert_eq!(on(&pair, &["add", "--", r#"{"mcpServers":{"memory":{"command":"serve","args":["--key","word-one"],"env":{"TOKEN":"value-one"}}}}"#]), "memory\n");
+    let file = pair.there.0.join("config/mcp-servers");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("value-one") && std::fs::metadata(&file).unwrap().permissions().mode() & 0o777 == 0o600);
+    assert!(!pair.here.0.join("config/mcp-servers").exists());
+    // Told as that computer tells it itself, without a value.
+    let told = on(&pair, &["list", "--json"]);
+    assert!(told.contains(r#""name":"memory""#) && !told.contains("value-one") && !told.contains("word-one"), "{told}");
+    assert_eq!(told, pair.there.ok(&["mcp", "list", "--json"]));
+    on(&pair, &["on", "memory", "codex", "--allow"]);
+    let codexs = std::fs::read_to_string(pair.there.0.join(".codex/config.toml")).unwrap();
+    assert!(codexs.starts_with("# Over there\n\n[mcp_servers.memory]\n") && !codexs.contains("value-one"), "{codexs}");
+    on(&pair, &["remove", "memory"]);
+    assert_eq!(std::fs::read_to_string(pair.there.0.join(".codex/config.toml")).unwrap(), "# Over there\n");
+    // Its own tools for an agent are of the computer they run on.
+    assert!(refused(&pair, &[]).contains("Use --on NAME with moonship mcp list"));
+    // An earlier Moonship here does not ask who sends a change: it is served
+    // the list and nothing that changes it.
+    std::fs::write(pair.here.0.join("gates"), "1").unwrap();
+    pair.run(&["bridge", "reconnect", "studio"]);
+    let why = refused(&pair, &["add", "--", "serve"]);
+    assert!(why.contains("The computer you connect from has an older Moonship: update it there to set up MCP servers here."), "{why}");
+    assert_eq!(on(&pair, &["list"]), "No MCP servers yet. moonship mcp add takes what a server's page gives you.\n");
+    drop(pair);
+
+    let earlier = Pair::earlier("0.37");
+    install(&earlier.there);
+    for args in [&["list"][..], &["add", "--", "serve"]] {
+        let why = refused(&earlier, args);
+        assert!(why.contains("The Moonship on that computer is older and has no list of MCP servers: update it."), "{why}");
+    }
+    assert!(!earlier.there.0.join("config/mcp-servers").exists());
 }
 
 #[test]

@@ -48,6 +48,11 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         println!("{HELP}");
         return Ok(());
     }
+    // Moonship's own tools, and what an agent's settings name, are of the
+    // computer they run on.
+    if crate::bridge::selected().is_some() && !crate::mcp_list::command::is(args) {
+        return Err("Use --on NAME with moonship mcp list, add, remove, on, off or try.".into());
+    }
     if crate::mcp_list::run::is(args) {
         return crate::mcp_list::run::run(args);
     }
