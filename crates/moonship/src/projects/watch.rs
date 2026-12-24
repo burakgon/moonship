@@ -99,6 +99,12 @@ fn workspaces() -> Option<Vec<Open>> {
     )
 }
 
+/// Whether an agent of this Status is told news of its pull request now. One
+/// asleep is: the person set that it is told, and the words wake it.
+fn hears(status: &str) -> bool {
+    matches!(status, "idle" | "done" | "error" | "asleep")
+}
+
 fn agents() -> Vec<crate::wire::Agent> {
     match crate::cli::ask_running(&Request::Status) {
         Ok(Some(Reply::Agents { agents })) => agents,
@@ -142,7 +148,7 @@ fn look() {
         }
         // Whom to tell: the workspace's first agent, when it is free.
         let agent = open.terminals.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).min_by_key(|a| a.id);
-        if agent.is_some_and(|agent| !matches!(agent.status.as_str(), "idle" | "done" | "error")) {
+        if agent.is_some_and(|agent| !hears(&agent.status)) {
             continue;
         }
         // What waits to be told; nothing new where it all waits for the
@@ -483,6 +489,14 @@ mod tests {
             }],
             ..Page::default()
         }
+    }
+
+    /// News of its pull request waits for an agent at work, and reaches one
+    /// that is asleep: its message wakes it, as the person set it to be told.
+    #[test]
+    fn an_agent_asleep_is_told_as_one_that_is_free() {
+        assert!(["idle", "done", "error", "asleep"].into_iter().all(hears));
+        assert!(!["working", "blocked", ""].into_iter().any(hears));
     }
 
     /// What GitHub or another person wrote reaches the agent quoted, on one

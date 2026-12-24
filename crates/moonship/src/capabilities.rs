@@ -445,9 +445,11 @@ pub const TOPICS: &[Topic] = &[
             "wait ID",
             "render ID FILE.png",
             "write ID TEXT",
+            "sleep ID",
+            "wake ID",
             "close ID",
         ],
-        detail: "Use open for a program with its own interactive UI. Follow status and output separately. It has no receipt. Prefer a tracked Ask or Task for requests to another agent.",
+        detail: "Use open for a program with its own interactive UI. Follow status and output separately. It has no receipt. Prefer a tracked Ask or Task for requests to another agent. Sleep ends a quiet agent and keeps its Terminal and conversation. Wake or a chat message brings it back. Use sleep only when the user asks for it.",
     },
     Topic {
         key: "layout",

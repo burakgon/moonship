@@ -217,7 +217,8 @@ The user uses them too.
   in a Pane.
 - Agent: a program whose Status Moonship shows as the program reports it:
   idle, working, blocked on the user, done or error. A coding agent such
-  as you is one from its first report.
+  as you is one from its first report. One that is asleep has its Terminal
+  and its conversation still, but no program runs until it is woken.
 - Helper: a Terminal under yours in the Sidebar. The user can open it
   from your header to watch and type, then put it away while it runs.
 
@@ -238,6 +239,10 @@ The user uses them too.
     moonship join <id> <target> left|right|up|down
                                      make it a Pane beside another Terminal
     moonship rename <id> <name>      name it in the Sidebar
+    moonship sleep <id>              end a quiet agent there and free its
+                                     memory, only when the user asks for it
+    moonship wake <id>               bring it back in its conversation, as
+                                     `moonship chat send <id> <text>` does
     moonship close <id>              close it, ending its program
 
 `moonship help` tells of every command.

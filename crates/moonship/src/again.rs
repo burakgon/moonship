@@ -146,11 +146,13 @@ fn read(keeper: Keeper) -> io::Result<Held> {
         // One that is guessed does not tell its name. What reports as an
         // agent under a name of its own has no conversation to open.
         let converses = known.is_some() || agent.is_some() && app.is_empty();
+        // One that sleeps does so afterwards too, with nothing to lose.
+        let asleep = agent.is_some_and(|agent| agent.status == "asleep");
         let resumes = match kept.as_ref().filter(|kept| kept.contains(id)) {
             Some(kept) => {
                 held.back.push(id);
-                let resumes = kept.resumes(id).any(leads_back);
-                if converses && !resumes {
+                let resumes = !asleep && kept.resumes(id).any(leads_back);
+                if converses && !resumes && !asleep {
                     held.apart.push(id);
                 }
                 resumes
@@ -161,6 +163,9 @@ fn read(keeper: Keeper) -> io::Result<Held> {
                 false
             }
         };
+        if asleep {
+            continue;
+        }
         held.conversations |= resumes;
         if agent.is_some_and(|agent| matches!(agent.status.as_str(), "working" | "blocked")) {
             held.working.push((id, if title.is_empty() { "An agent" } else { title }.to_owned()));
