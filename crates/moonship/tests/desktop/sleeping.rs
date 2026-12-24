@@ -952,7 +952,8 @@ fn a_chat_does_not_wake_its_agent_while_the_computer_is_away() {
     see(&mut app, "\ntalk-note-button asleep/wake ");
     let button = |app: &mut App| told(&app.scene(), "talk-note-button asleep/wake");
     assert_eq!(button(&mut app).as_deref(), Some("Wake"));
-    pause_bridge(&pair).disconnect();
+    pair.run(&["bridge", "disconnect", "studio"]);
     until(|| button(&mut app).as_deref() == Some("Wake off"));
+    pair.run(&["bridge", "connect", "studio"]);
     until(|| button(&mut app).as_deref() == Some("Wake"));
 }
