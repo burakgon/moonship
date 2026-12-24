@@ -836,6 +836,31 @@ fn a_line_that_writes_a_file_itself_is_named_where_nobody_looked() {
 }
 
 #[test]
+fn a_run_of_another_folder_says_which() {
+    let what = |line: &str| Turn::new().ran(line, 0, "").record().unwrap().arr("runs").iter().map(|run| run.str("what").unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    let table = [
+        ("cd /home/ada/orbit-2 && cargo test", "cd /home/ada/orbit-2 && cargo test"),
+        ("cd ../orbit-2 && cargo test 2>&1 | tail -3", "cd /home/ada/orbit-2 && cargo test 2>&1 | tail -3"),
+        ("cd .. && cargo test", "cd /home/ada && cargo test"),
+        ("cd $COPY && cargo test", "cd $COPY && cargo test"),
+        // It says so itself.
+        ("env -C ../orbit-2 npm test", "env -C ../orbit-2 npm test"),
+        // The chat's own folder, and one in it, are told as they were.
+        ("cargo test", "cargo test"),
+        ("cd /home/ada/orbit && cargo test", "cargo test"),
+        ("cd web && npm test", "npm test"),
+    ];
+    let wrong: Vec<String> = table.iter().filter(|(line, says)| what(line) != [*says]).map(|(line, says)| format!("{line}: {:?}, not {says:?}", what(line))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Where its agent sent it there.
+    let told = Turn::new().ran("cargo test", 0, "").with(|turn| (turn.agent, turn.steps[0].here) = ("codex", Some("/home/ada/orbit-2".into())));
+    assert_eq!(told.record().unwrap().arr("runs")[0].str("what"), Some("cd /home/ada/orbit-2 && cargo test"));
+    // One nobody knows has no name to say.
+    let went = Turn::new().step("agent", "Mend it", "").step("run", "cargo test", r#""exit":0,"in":"s1""#).with(|turn| (turn.agent, turn.steps[0].here) = ("claude", Some("?s1".into())));
+    assert_eq!(went.record().unwrap().arr("runs")[0].str("what"), Some("cargo test"));
+}
+
+#[test]
 fn files_changed_after_a_run_are_known_by_the_last_look_and_by_what_was_edited() {
     let tests = || Turn::new().ran("cargo test", 0, &passes(42));
     // The look found nothing newer than the run, whatever ran after it.

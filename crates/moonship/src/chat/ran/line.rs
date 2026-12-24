@@ -1242,6 +1242,17 @@ pub fn cut(text: &str, most: usize) -> String {
     if text.chars().count() <= most { text.to_owned() } else { text.chars().take(most - 1).chain(['…']).collect() }
 }
 
+/// The words for a test or a check that began in the folder `here`: which one
+/// that is where it is none of the chat's `folder`, if anybody knows.
+fn there(text: String, here: &str, folder: &str) -> String {
+    let named = here.strip_prefix('?').filter(|rest| rest.starts_with(['$', '~'])).unwrap_or(here);
+    if inside(here, folder) || named.starts_with('?') {
+        return text;
+    }
+    let named = if named.contains(char::is_whitespace) { format!("\"{named}\"") } else { named.to_owned() };
+    on_one_line(&format!("cd {named} && {text}"))
+}
+
 /// As it is written, but for how much space stands between its words.
 fn plain(text: &str) -> String {
     text.split_whitespace().filter(|w| *w != "\\").collect::<Vec<_>>().join(" ")
@@ -1530,7 +1541,7 @@ impl Walk<'_> {
                 .checks
                 .iter()
                 .map(|(kind, tool, task)| {
-                    let mut part = part(Some((*kind, *tool)), task.clone().unwrap_or_else(|| text.clone()));
+                    let mut part = part(Some((*kind, *tool)), there(task.clone().unwrap_or_else(|| text.clone()), &self.here, self.folder));
                     if let Some(task) = task {
                         part.words = task.split(' ').map(str::to_owned).collect();
                     }
@@ -1598,7 +1609,7 @@ pub fn left(line: &str, here: &str, folder: &str, home: Option<&str>) -> Vec<Lef
 pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Part {
     Part {
         check: Some((kind, Tool::Any)),
-        text: on_one_line(command),
+        text: there(on_one_line(command), here, folder),
         words: vec![plain(command)],
         set: Vec::new(),
         here: here.to_owned(),
