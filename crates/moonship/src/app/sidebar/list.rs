@@ -1321,6 +1321,7 @@ impl Bar {
         if self.list.active == active && self.list.groups == groups {
             return false;
         }
+        self.folds_follow(&groups);
         self.list.active = active.to_owned();
         self.list.groups = groups;
         self.list.folded.retain(|name| self.list.groups.iter().any(|group| &group.name == name));
@@ -1499,7 +1500,9 @@ impl Bar {
     pub(super) fn lay_out_list(&mut self) {
         if let Some(at) = self.list.groups.iter().position(|group| group.name == self.list.active) {
             let (status, detail) = (&self.list.groups[at].status, &self.list.groups[at].detail);
-            self.list.groups[at] = self.group(&self.list.active, status, detail);
+            let group = self.group(&self.list.active, status, detail);
+            self.folds_follow(std::slice::from_ref(&group));
+            self.list.groups[at] = group;
         }
         self.list.places.clear();
         self.list.rules.clear();

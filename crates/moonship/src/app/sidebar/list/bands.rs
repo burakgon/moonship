@@ -99,6 +99,26 @@ impl Bar {
         this
     }
 
+    /// A group made here goes by an id of this window's until its computer
+    /// answers, and by the computer's own from `now` on: folded, if it was.
+    pub(super) fn folds_follow(&mut self, now: &[Group]) {
+        let List { groups, away, turned, .. } = &mut self.list;
+        let mut followed = false;
+        for (was, now) in groups.iter().filter_map(|was| Some((was, now.iter().find(|now| now.name == was.name)?))) {
+            for band in was.bands.iter().filter(|band| band.id.starts_with(projects::NAMING) && now.bands.iter().all(|one| one.id != band.id)) {
+                let Some(one) = now.bands.iter().find(|one| one.projects.iter().any(|root| band.projects.contains(root))) else { continue };
+                let [before, after] = [&band.id, &one.id].map(|id| (was.name.clone(), id.clone()));
+                if turned.as_ref() == Some(&before) {
+                    *turned = Some(after.clone());
+                }
+                followed |= away.remove(&before) && away.insert(after);
+            }
+        }
+        if followed {
+            self.keep_folded();
+        }
+    }
+
     /// Whether what is in front is under a folded group's heading.
     pub(super) fn band_holds_front(&self, at: usize, band: usize) -> bool {
         let Some(group) = self.list.groups.get(at).filter(|group| group.name == self.list.active) else { return false };
@@ -377,6 +397,25 @@ pub(super) mod tests {
         agent(&mut bar, 4, "blocked", "Allow edit?");
         bar.fold_project("local", "id-Work");
         assert_eq!(stands(&mut bar), "lumen a4 a5 orbit a1 w:Flaky_test WORK:blue,folded,1,quiet kite a6");
+    }
+
+    /// It opened again by itself as the computer's word came, a moment after
+    /// the press: longer on the way to another one.
+    #[test]
+    fn a_new_group_stays_folded_as_its_computer_gives_it_an_id() {
+        let mut bar = grouped(&[("Work", &["orbit", "atlas"])]);
+        bar.projects.groups[0].id = format!("{}1", projects::NAMING);
+        see(&mut bar);
+        assert_eq!(press(&bar, "list-group local.Work"), Some(Action::Fold { computer: "local".into(), project: "\u{1}1".into() }));
+        bar.fold_project("local", "\u{1}1");
+        assert_eq!(stands(&mut bar), "WORK:blue,folded,3,quiet lumen a4 a5 kite a6");
+        bar.projects.groups[0].id = "id-Work".into();
+        assert_eq!(stands(&mut bar), "WORK:blue,folded,3,quiet lumen a4 a5 kite a6");
+        assert_eq!(bar.list.away, HashSet::from([("local".to_owned(), "id-Work".to_owned())]));
+        // The second click of a double one takes back what the first did,
+        // though the id came between them.
+        assert!(bar.fold_back("local", "id-Work"));
+        assert_eq!(stands(&mut bar), "WORK:blue,open orbit a1 w:Flaky_test atlas a3 lumen a4 a5 kite a6");
     }
 
     /// It said that one was at work under it, and the group opened showed
