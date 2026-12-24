@@ -236,8 +236,9 @@ struct Work {
     /// What went wrong, as long as the branch is where it was then.
     trouble: Option<(String, Place)>,
     older: bool,
-    /// How often the files were read.
+    /// How often the files were read, and how often GitHub answered.
     looks: u64,
+    answers: u64,
     /// Where the branch was when GitHub was asked last.
     asked: Option<Place>,
     /// Its computer could not be reached.
@@ -346,6 +347,7 @@ impl Work {
             trouble: None,
             older: false,
             looks: 0,
+            answers: 0,
             asked: None,
             lost: false,
             since: Instant::now(),
@@ -504,6 +506,7 @@ impl Work {
                 // What it told before is still the best there is.
                 if state.checked {
                     self.seen = Some(Seen { state, place: None });
+                    self.answers += 1;
                 }
             }
             // The branch moved under it: look once more.

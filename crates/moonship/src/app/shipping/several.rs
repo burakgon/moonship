@@ -196,11 +196,15 @@ pub(super) struct One {
     pub brief: Option<Brief>,
     /// What was known of it when it was last asked for whole.
     asked: Option<Brief>,
-    /// Which whole read its heading last learned from.
+    /// Which whole read its heading last learned from, and which answer of
+    /// GitHub.
     looks: u64,
+    answers: u64,
     /// Whether its folder was found gone, or there, that the list of projects
     /// has otherwise: that is read anew once for it.
     doubted: Option<bool>,
+    /// The pull request that the light read told last.
+    noted: Option<PullMark>,
     /// Whether it stands open by itself, and as the person left it; and
     /// whether it had changes when that was told last.
     opens: bool,
@@ -465,8 +469,15 @@ impl Several {
         match light {
             Ok(light) => {
                 (self.found, self.unread) = (light.found, None);
-                for (id, brief) in light.briefs {
+                for (id, mut brief) in light.briefs {
                     if let Some(one) = self.one_mut(&id) {
+                        // It asks no server: until its computer notes something
+                        // new of a pull request, what was seen of that is newer,
+                        // as of one that was opened just now.
+                        let noted = std::mem::replace(&mut one.noted, brief.pull.clone());
+                        if let Some(before) = one.brief.as_ref().filter(|before| noted == brief.pull && before.branch == brief.branch) {
+                            brief.pull.clone_from(&before.pull);
+                        }
                         let doubted = Some(brief.gone()).filter(|gone| *gone != one.of.missing);
                         let anew = doubted.is_some() && one.doubted != doubted;
                         (one.doubted, one.brief) = (doubted, Some(brief));
@@ -486,20 +497,26 @@ impl Several {
     fn learn_from(&mut self, works: &[Work]) {
         for work in works {
             if let Some(state) = work.state.as_ref().filter(|_| self.is(&work.connection, &work.row)) {
-                self.learn(&work.id, work.looks, state);
+                self.learn(&work.id, (work.looks, work.answers), state);
             }
         }
     }
 
-    /// Takes what a whole read of one of them told.
-    fn learn(&mut self, id: &str, looks: u64, state: &State) {
-        let Some(one) = self.one_mut(id).filter(|one| one.looks != looks) else { return };
-        one.looks = looks;
-        if !state.git {
-            // Its folder is gone: the light read says so.
+    /// Takes what a whole read of one of them told. GitHub answers after Git,
+    /// and with its pull request alone.
+    fn learn(&mut self, id: &str, (looks, answers): (u64, u64), state: &State) {
+        let Some(one) = self.one_mut(id) else { return };
+        let news = (one.looks != looks, one.answers != answers);
+        (one.looks, one.answers) = (looks, answers);
+        if !state.git || news == (false, false) {
+            // Of one whose folder is gone the light read says so.
             return;
         }
         let brief = Brief::of(state, one.brief.as_ref());
+        if let (false, Some(known)) = (news.0, &mut one.brief) {
+            known.pull = brief.pull;
+            return;
+        }
         (one.asked, one.brief) = (Some(brief.clone()), Some(brief));
         self.unfold(false);
     }

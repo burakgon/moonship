@@ -204,12 +204,51 @@ fn the_list_is_read_anew_once_for_a_folder_that_goes_or_comes_back() {
     assert!(!hears(&mut panel, false));
     assert_eq!([hears(&mut panel, true), hears(&mut panel, true)], [true, false]);
     // What is read of a folder without Git takes nothing back.
-    panel.several[0].learn(&format!("{:032x}", 1), 7, &State::blank(false));
+    panel.several[0].learn(&format!("{:032x}", 1), (7, 0), &State::blank(false));
     assert!(!hears(&mut panel, true) && lists(&mut panel, true) && !hears(&mut panel, true));
     // It is back before the list was asked again, and that says it is gone.
     assert!(hears(&mut panel, false) && !hears(&mut panel, false));
     assert!(lists(&mut panel, false) && !hears(&mut panel, false));
     assert!(lists(&mut panel, true) && hears(&mut panel, false));
+}
+
+/// The light read asks no server. A pull request that was opened just now,
+/// which GitHub tells once Git has answered, stays at its repository's name as
+/// another one is chosen, though the computer has not noted it yet; what it
+/// notes later is taken, and nothing of a pull request goes along to another
+/// branch.
+#[test]
+fn a_pull_request_that_was_just_opened_stays_at_its_name() {
+    let (ones, light) = many(&[("web", 0), ("server", 0)]);
+    let mut panel = panel_of("row", ones, light, &[("branch", "\"main\"")]);
+    let sees = |panel: &mut Shipping, looks: (u64, u64), standing: &str, checks: &str| {
+        let pull = format!(r#"{{"number":128,"title":"Keep people signed in","url":"https://github.com/acme/web/pull/128","state":"{standing}","checks":"{checks}"}}"#);
+        panel.several[0].learn(&format!("{:032x}", 0), looks, &state(&[("branch", "\"main\""), ("checked", "true"), ("next", "\"view\""), ("pr", &pull)]));
+    };
+    let hears = |panel: &mut Shipping, branch: &str, noted: Option<(&str, &str)>| {
+        let mut light = many(&[("web", 0), ("server", 0)]).1;
+        let pull = noted.map(|(state, checks)| PullMark { number: 128, state: state.into(), checks: checks.into(), ..PullMark::default() });
+        light.briefs[0].1 = Brief { branch: branch.into(), pull, ..light.briefs[0].1.clone() };
+        panel.several[0].hear(Ok(light));
+        let brief = panel.several[0].ones[0].brief.clone().unwrap();
+        brief.pull.map(|pull| pull.words()).unwrap_or_default()
+    };
+    panel.several[0].learn(&format!("{:032x}", 0), (7, 0), &state(&[("branch", "\"main\""), ("next", "\"push\"")]));
+    assert_eq!(hears(&mut panel, "main", None), "");
+    sees(&mut panel, (7, 1), "open", "passing");
+    let server = format!("{:032x}", 1);
+    read_whole(&mut panel, &server, &[("branch", "\"main\"")]);
+    panel.turn_to(&server, Instant::now());
+    assert_eq!([hears(&mut panel, "main", None), hears(&mut panel, "main", None)], ["Checks passed"; 2]);
+    assert_eq!(said(&words(&panel, 360), "ship-repository 0"), "web, #128 Checks passed");
+    // The computer looks at them too, from time to time. What a person sees
+    // here between two looks is newer.
+    let noted = Some(("open", "running"));
+    assert_eq!([hears(&mut panel, "main", noted), hears(&mut panel, "main", noted)], ["Checks running"; 2]);
+    sees(&mut panel, (8, 1), "closed", "");
+    assert_eq!([hears(&mut panel, "main", noted), hears(&mut panel, "main", Some(("merged", "")))], ["Closed", "Merged"]);
+    sees(&mut panel, (9, 1), "open", "passing");
+    assert_eq!([hears(&mut panel, "topic", None), hears(&mut panel, "main", None)], [""; 2]);
 }
 
 /// With nothing changed anywhere that is said once, over the button: not by
