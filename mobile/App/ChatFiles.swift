@@ -36,9 +36,11 @@ struct ChatFiles: Sendable {
 
     private let all: [File]
 
+    /// Of two as near to what was typed the agent's own is first: those of the
+    /// project's other repositories lie outside its folder.
     @concurrent static func of(_ paths: [String]) async -> ChatFiles {
-        let sizes = paths.map { ($0.utf8.count, $0) }.sorted(by: <)
-        return ChatFiles(all: sizes.map { File($0.1) })
+        let sizes = paths.map { ($0.hasPrefix("../") ? 1 : 0, $0.utf8.count, $0) }.sorted(by: <)
+        return ChatFiles(all: sizes.map { File($0.2) })
     }
 
     /// A name may be written in two ways on a disk, with its accents or its

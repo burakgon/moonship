@@ -34,6 +34,14 @@ import Testing
         #expect(files.named("", most: 2) == ["ring.ml", "a/string.c"] && files.named("box").isEmpty)
     }
 
+    /// Of two as near to what was typed the agent's own is first, however
+    /// long its path; a nearer one of another repository stands before it.
+    @Test func theAgentsOwnFilesComeBeforeThoseOfOtherRepositories() async {
+        let files = await ChatFiles.of(["../api/ring.ml", "../api/a.c", "src/deep/below/ring.ml", "src/spring.txt"])
+        #expect(files.named("ring") == ["src/deep/below/ring.ml", "../api/ring.ml", "src/spring.txt"])
+        #expect(files.named("", most: 3) == ["src/spring.txt", "src/deep/below/ring.ml", "../api/a.c"])
+    }
+
     /// A Mac may keep the syllables of a name in several pieces.
     @Test func aFileIsFoundHoweverItsNameIsKept() async {
         let path = "docs/한글.md".decomposedStringWithCanonicalMapping

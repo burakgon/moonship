@@ -90,7 +90,8 @@ internal class NamedFiles private constructor(private val all: List<Named>) : Ab
     }
 
     companion object {
-        fun of(paths: List<String>) = NamedFiles(paths.sortedWith(compareBy({ it.length }, { it })).map(::Named))
+        /** Of two as near to what was typed the agent's own is first: those of the project's other repositories lie outside its folder. */
+        fun of(paths: List<String>) = NamedFiles(paths.sortedWith(compareBy({ it.startsWith("../") }, { it.length }, { it })).map(::Named))
     }
 }
 
