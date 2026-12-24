@@ -65,6 +65,11 @@ impl Two {
     }
 }
 
+/// The way to each repository that an answer tells, in its order.
+fn ways(answer: &str) -> Vec<String> {
+    answer.split(r#""at":""#).skip(1).map(|rest| rest.split('"').next().unwrap().to_owned()).collect()
+}
+
 /// Puts `folder` into the project at `root` as a person does: its id there.
 fn join_in(host: &Host, root: &Path, folder: &Path) -> String {
     field(&host.ok(&["projects", "repositories", root.to_str().unwrap(), "add", folder.to_str().unwrap()]), "added").to_owned()
@@ -73,6 +78,7 @@ fn join_in(host: &Host, root: &Path, folder: &Path) -> String {
 #[test]
 fn a_new_branch_stands_in_each_as_on_the_disk() {
     let two = Two::new();
+    let before = ways(&two.host.ok(&["projects", "bases", &two.row]));
     let answer = two.create("Fix login", &[]);
     let place = two.place("fix-login");
     let (web, server) = (place.join("web"), place.join("server"));
@@ -95,7 +101,9 @@ fn a_new_branch_stands_in_each_as_on_the_disk() {
             head(&two.web), head(&two.server), id, other,
         )
     );
-    assert!(parts.contains(r#""at":"../server""#), "{parts}");
+    // Where each stands is said before it is made, as the row says it then.
+    assert_eq!(before, [".", "../server"]);
+    assert_eq!(ways(parts), before);
     // Its id is good for what a workspace's is.
     fs::write(server.join("new.rs"), "one\n").unwrap();
     assert!(two.host.ok(&["projects", "ship", &id, "--repositories"]).contains(r#""files":1"#));
@@ -106,12 +114,14 @@ fn a_new_branch_stands_in_each_as_on_the_disk() {
     let row_of = add(&host, &app);
     join_in(&host, &app, &engine);
     join_in(&host, &app, &tools);
+    let before = ways(&host.ok(&["projects", "bases", &row_of]));
     host.ok(&["projects", "create", &row_of, "Fix login"]);
     let place = self::place(&host, &row_of, "fix-login");
     stands(&place.join("app"), &app, "ms/fix-login", "main");
     stands(&place.join("app/engine"), &engine, "ms/fix-login", "main");
     stands(&place.join("more/tools"), &tools, "ms/fix-login", "main");
-    assert!(row(&host.ok(&["projects", "list"]), &place.join("app")).contains(r#""at":"../more/tools""#));
+    assert_eq!(before, [".", "engine", "../more/tools"]);
+    assert_eq!(ways(&row(&host.ok(&["projects", "list"]), &place.join("app"))), before);
 }
 
 #[test]
@@ -128,6 +138,7 @@ fn a_work_of_a_folder_without_git_has_what_stands_beside_its_repositories() {
     let bases = host.ok(&["projects", "bases", &project]);
     assert!(bases.contains(r#""loose":["README.md","docs"],"large":["assets"]"#), "{bases}");
     assert!(bases.starts_with(r#"{"version":1,"name":"acme","#), "{bases}");
+    assert_eq!(ways(&bases), ["api", "web"], "seen from above them");
     host.ok(&["projects", "create", &project, "Fix login"]);
     let place = place(&host, &project, "fix-login");
     stands(&place.join("api"), &api, "ms/fix-login", "main");
@@ -148,6 +159,9 @@ fn repositories_all_over_the_home_folder_stand_beside_each_other_by_their_names(
     let project = add(&host, &web);
     join_in(&host, &web, &one);
     join_in(&host, &web, &two);
+    // Here they stand far apart, and in the work beside each other.
+    assert_eq!(ways(&row(&host.ok(&["projects", "list"]), &web)), [".", "../one/server", "../two/server"]);
+    assert_eq!(ways(&host.ok(&["projects", "bases", &project])), [".", "../server", "../server-2"]);
     let answer = host.ok(&["projects", "create", &project, "Fix login"]);
     let place = place(&host, &project, "fix-login");
     stands(&place.join("web"), &web, "ms/fix-login", "main");
@@ -205,7 +219,7 @@ fn where_one_cannot_be_made_none_stays() {
     let id = join_in(&two.host, &two.web, &empty);
     assert_eq!(two.refused("Fix login", &["--repositories", &id]), "empty: Make the first commit there to start branches.");
     let bases = two.host.ok(&["projects", "bases", &two.row]);
-    assert!(bases.contains(r#""name":"empty","ticked":false,"why":"Make the first commit there to start branches.""#), "{bases}");
+    assert!(bases.contains(r#""name":"empty","at":"../empty","ticked":false,"why":"Make the first commit there to start branches.""#), "{bases}");
     two.nothing_made(&[]);
 }
 

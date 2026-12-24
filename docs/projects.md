@@ -408,7 +408,8 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 - **Files** at the right has the files of the workspace. Choose one to read or
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
   `render.rs:42`. Of several repositories each is a folder at the top, and
-  **⌘P**, **Find file** and **@** in a chat find the files of all of them.
+  **⌘P**, **Find file**, and **@** in a chat or on the page for new work find
+  the files of all of them.
 
 ## Arrange the list
 
@@ -642,13 +643,15 @@ moonship projects remove FOLDER [--look | KEY]
 - In a project with [several repositories](#several-repositories-in-one-project)
   the other fields of `bases` are of the first one that takes part, `changed` is
   the sum of all, and it adds each of them:
-  `"repositories":[{"id","name","ticked","from":{…},"here":{…}}]`, where `from`
-  is what a new branch of it starts from and `here` the branch checked out in
-  the folder `bases` was asked for, both with `key`, `name`, `detail` and
-  `short`. One that can have no new branch has `why` in their place, and no
-  tick. `bases` with the id of a repository lists every starting point of that
-  one. Where the project’s folder has no Git, `loose` names what stands beside
-  the repositories and is copied, and `large` what is too large for that.
+  `"repositories":[{"id","name","at","ticked","from":{…},"here":{…}}]`. `at` is
+  the way to it in the new work from where its agents start, such as
+  `../server`; `from` is what a new branch of it starts from and `here` the
+  branch checked out in the folder `bases` was asked for, both with `key`,
+  `name`, `detail` and `short`. One that can have no new branch has `why` in
+  their place, and no tick. `bases` with the id of a repository lists every
+  starting point of that one. Where the project’s folder has no Git, `loose`
+  names what stands beside the repositories and is copied, and `large` what is
+  too large for that.
 - `create` makes the branch in each that is ticked, or of a workspace in those
   it has. `--repositories ID,ID` says which, beside the project’s own, and ticks
   them for the next time. `--from ID KEY` says where one starts, at its newest,

@@ -507,7 +507,8 @@ fn beside(work: &Of, one: &Repository) -> Option<(PathBuf, PathBuf)> {
 
 /// What `projects bases` tells of a project with several: its name, where
 /// new work goes, the repository whose starting points it lists first, by
-/// its id and folder, and at the end what each repository starts from.
+/// its id and folder, and at the end the way to each repository there and
+/// what it starts from.
 pub(super) struct Told {
     pub id: String,
     pub folder: String,
@@ -520,9 +521,13 @@ pub(super) fn told(project: &Project) -> Result<Told, String> {
     let kept = repositories::now();
     let all = &project.all.repositories;
     let points = each(all, |one| Point::of(project.asked(one), From::Usual));
+    // Where each stands in new work, whose agents start in the project's own
+    // or above them all.
+    let ways: Vec<String> = project.ways().iter().map(|way| way.to_string_lossy().into_owned()).collect();
+    let start = project.own().and(ways.first()).map_or("", String::as_str);
     let mut first = None;
     let mut rows = Vec::new();
-    for (one, point) in all.iter().zip(&points) {
+    for ((one, point), way) in all.iter().zip(&points).zip(&ways) {
         let ticked = project.ticked(one, &kept) && point.is_ok();
         if ticked {
             first.get_or_insert(one);
@@ -531,7 +536,8 @@ pub(super) fn told(project: &Project) -> Result<Told, String> {
             Ok(point) => format!(r#""from":{},"here":{}"#, base(&point.usual()), base(&point.here)),
             Err(issue) => format!(r#""why":{}"#, quoted(cannot(&one.folder, *issue))),
         };
-        rows.push(format!(r#"{{"id":{},"name":{},"ticked":{ticked},{starts}}}"#, quoted(&one.id), quoted(&one.name)));
+        let at = quoted(&repositories::way(start, way));
+        rows.push(format!(r#"{{"id":{},"name":{},"at":{at},"ticked":{ticked},{starts}}}"#, quoted(&one.id), quoted(&one.name)));
     }
     let first = first.or(all.first()).ok_or(Issue::NotRepo.message())?;
     let id = project.row.repositories.iter().find(|mine| mine.source == first.source && mine.folder == project.asked(first)).map_or(&first.id, |mine| &mine.id);

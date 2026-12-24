@@ -66,7 +66,7 @@ struct Point {
     ticked: bool,
     from: Result<[Base; 2], String>,
     /// The way to it in the new work from where its agent starts.
-    at: Option<String>,
+    at: String,
 }
 
 /// What it tells of all of them, with the names of what stands beside them in
@@ -93,7 +93,7 @@ pub(super) struct One {
     usual: Option<Base>,
     here: Option<Base>,
     /// Where it stands in the new work, as its agent goes there.
-    at: Option<String>,
+    at: String,
     pub place: Place,
     /// What Start From offers of it.
     pub lists: Lists,
@@ -148,7 +148,7 @@ fn read(body: &str) -> Option<(Project, Option<Told>)> {
             (Some(from), Some(here)) => Ok([from, here]),
             _ => Err(one.str("why").filter(|why| !why.is_empty())?.to_owned()),
         };
-        Some(Point { id: text(one, "id"), name: text(one, "name"), ticked: one.flag("ticked") && from.is_ok(), from, at: one.str("at").map(str::to_owned) })
+        Some(Point { id: text(one, "id"), name: text(one, "name"), ticked: one.flag("ticked") && from.is_ok(), from, at: text(one, "at") })
     };
     let points = told.arr("repositories").iter().map(point).collect::<Option<Vec<_>>>()?;
     let list = |key: &str| told.arr(key).iter().filter_map(|name| name.as_str().map(visible)).collect();
@@ -360,15 +360,14 @@ impl Several {
 
     /// What "@" names files of in the new work of the row `source`: of the
     /// repository its agent starts in, or in a folder without Git of the
-    /// files that go along, and then of the others, where their computer
-    /// says how they stand to that.
+    /// files that go along, and then of the others by the way there.
     pub fn named_from(&self, source: &str) -> Option<Naming> {
-        let of = |one: &One, at: String| Some((one.of.asks.clone(), said_key(one.base()?), at));
+        let of = |one: &One, at: &str| Some((one.of.asks.clone(), said_key(one.base()?), at.to_owned()));
         let first = match self.ones.iter().find(|one| one.own) {
-            Some(own) => of(own, String::new())?,
+            Some(own) => of(own, "")?,
             None => (source.to_owned(), String::new(), String::new()),
         };
-        let others = self.taking().filter(|one| !one.own).filter_map(|one| of(one, one.at.clone()?));
+        let others = self.taking().filter(|one| !one.own).filter_map(|one| of(one, &one.at));
         Some(std::iter::once(first).chain(others).collect())
     }
 
@@ -601,25 +600,17 @@ pub(super) mod tests {
     }
 
     /// An "@" finds files in every repository the branch is made in, by the
-    /// way its agent goes there: where the computer does not say it, in that
-    /// agent's own.
+    /// way its agent goes there.
     #[test]
     fn files_are_named_in_each_repository_by_the_way_from_where_the_agent_starts() {
         let mut each = several("bases", &source("beside", 0), false);
         let id = |n: usize| format!("{n:032}");
         let named = |each: &Several| each.named_from("row").unwrap().into_iter().map(|(id, _, at)| (id, at)).collect::<Vec<_>>();
-        assert_eq!(named(&each), [(id(1), String::new())]);
-        for one in &mut each.ones {
-            one.at = Some(format!("../{}", one.of.name));
-        }
         assert_eq!(named(&each), [(id(1), String::new()), (id(2), "../server".into())]);
         each.turn(1);
         assert_eq!(named(&each), [(id(1), String::new())]);
         // In a folder without Git the files that go along come first.
-        let mut each = several("bases in a folder", &in_a_folder(), false);
-        for one in &mut each.ones {
-            one.at = Some(one.of.name.clone());
-        }
+        let each = several("bases in a folder", &in_a_folder(), false);
         assert_eq!(named(&each).into_iter().map(|(_, at)| at).collect::<Vec<_>>(), ["", "api", "web"]);
     }
 

@@ -1083,6 +1083,42 @@ fn search_and_an_at_sign_find_the_files_of_every_repository() {
     see(app, "\ntalk-composer ");
     app.click("talk-composer");
     app.ask("commit @draw");
-    let offered = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("talk-dock menu-")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect::<Vec<_>>();
-    until(|| offered(app) == ["draw.rs | src", "draw.rs | ../server/src"]);
+    until(|| offered(app, "talk-dock menu-") == ["draw.rs | src", "draw.rs | ../server/src"]);
+}
+
+/// What the menu of an "@" offers: each file with its folder.
+fn offered(app: &mut App, menu: &str) -> Vec<String> {
+    app.scene().lines().filter_map(|line| line.strip_prefix(menu)).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect()
+}
+
+/// On the page of new work an "@" names files by the way its agent will go
+/// there: in the project's own folders as they stand on the disk, and on a
+/// new branch as they will stand in the folder of the work.
+#[test]
+fn an_at_sign_on_the_page_of_new_work_names_the_files_of_every_repository_it_takes() {
+    let mut both = Both::with(|host, web, _| {
+        install_in(host, ".local/bin/claude", starting::AGENT);
+        let tools = repository(host, "code/deep/tools");
+        host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", tools.to_str().unwrap()]);
+    });
+    let app = &mut both.app;
+    starting::new_card(app);
+    until(|| starting::half(app, "branch") == "New Branch | From main, in web, server and tools");
+    assert!(starting::half_is(app, "folder", "holds"));
+    app.ask("commit Look at @draw");
+    until(|| offered(app, "new-menu ") == ["draw.rs | src", "draw.rs | ../server/src", "draw.rs | ../code/deep/tools/src"]);
+    app.ask(starting::ESCAPE);
+    app.click("new-place branch");
+    app.ask("commit .");
+    until(|| offered(app, "new-menu ") == ["draw.rs | src", "draw.rs | ../tools/src", "draw.rs | ../server/src"]);
+    press(app, 0x7d, 0, ["\u{f701}"; 3]);
+    press(app, 0x7d, 0, ["\u{f701}"; 3]);
+    app.ask(starting::RETURN);
+    assert_eq!(starting::words(app), "Look at @../server/src/draw.rs ");
+    // One that gets no branch has no files there.
+    starting::options(app);
+    app.click("new-tick 1");
+    app.ask(starting::ESCAPE);
+    app.ask("commit and @draw");
+    until(|| offered(app, "new-menu ") == ["draw.rs | src", "draw.rs | ../tools/src"]);
 }
