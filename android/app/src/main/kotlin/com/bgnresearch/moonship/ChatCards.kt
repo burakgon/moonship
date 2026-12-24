@@ -140,6 +140,7 @@ internal fun AllowCard(room: ChatRoom, ask: ChatAsk.Allow, folded: Boolean, keys
     val title = visible(when {
         asked.folder != null -> t(R.string.card_trust, agent, asked.folder)
         asked.file != null -> t(R.string.card_edit, asked.file)
+        asked.gone != null -> t(R.string.card_delete, asked.gone)
         else -> said(card.title).ifEmpty { t(R.string.chat_allow_title) }
     }, breaks = false)
     val head = headOf(agent, title, folded)
@@ -281,6 +282,8 @@ internal class AskedChange(val lines: List<AskedLine>, val file: String?)
 internal class Asked(
     /** The one file a change is made to: the title names it. */
     val file: String?,
+    /** What a change takes away whole, where it does nothing else and the card is about just that: the title names it, and asks to delete it. */
+    val gone: String?,
     /** The last part of the folder an agent asks to be trusted in. */
     val folder: String?,
     val what: String?, val lines: List<AskedLine>, val change: Boolean, val why: String?, val partial: String?,
@@ -297,9 +300,12 @@ internal class Asked(
             val change = words("diff")?.let { changeOf(visible(it, breaks = false)) }
             val file = change?.file
             val what = words("what")
+            // A change of which not all is here yet names less than it is about.
+            val named = change?.lines.orEmpty().filter { it.tone == Tone.File || it.tone == Tone.Gone }
+            val gone = named.joinToString(", ") { it.text }.takeIf { names -> named.isNotEmpty() && named.all { it.tone == Tone.Gone } && names == what?.let { visible(it, breaks = false) } }
             val choices = json.optJSONArray("choices")
-            return Asked(file, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
-                what?.takeUnless { file != null && file in it },
+            return Asked(file, gone, if (json.optBoolean("trust")) what?.trimEnd('/')?.substringAfterLast('/')?.ifEmpty { null } else null,
+                what?.takeUnless { gone != null || file != null && file in it },
                 inPieces(change?.lines ?: words("code")?.let { codeLines(given(json, it)) }.orEmpty()), change != null, words("why"), words("partial"),
                 json.opt("plan") is String || (0 until (choices?.length() ?: 0)).any { at -> choices?.optJSONObject(at)?.let { it.optBoolean("no") && it.optString("name") == "Keep Planning" } == true })
         }

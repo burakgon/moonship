@@ -41,6 +41,7 @@ internal class CardGalleryTest(private val look: Look) {
 
         private const val CHANGE = "--- a/crates/moonship/src/pane.rs\n+++ b/crates/moonship/src/pane.rs\n@@ -12,4 +12,6 @@ fn draw\n     let frame = self.frame();\n" +
             "-    self.paint(frame);\n+    if self.shown {\n+        self.paint(frame);\n+    }\n     self.done();\n"
+        private const val GONE = "--- a/docs/release notes.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-# Release notes\n-Nothing yet.\n--- a/docs/old.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-Moved.\n"
         private const val LONG = "A pane that nobody sees still draws its last frame once a second. Should it keep that frame in memory, so that it is there at once, " +
             "or give it back and draw anew when it is shown?"
     }
@@ -62,6 +63,7 @@ internal class CardGalleryTest(private val look: Look) {
         "long" to Shown { asks(approval("a", 40, always, standing("edits", "Allow Edits for This Chat"))) },
         "stop" to Shown { asks(approval("a", 2).also { it.getJSONArray("choices").put(JSONObject().put("id", "stop").put("name", "Don’t Allow and Stop").put("no", true)) }) },
         "change" to Shown { asks(approval("a", 1).put("title", "Edit crates/moonship/src/pane.rs?").put("what", "crates/moonship/src/pane.rs").put("diff", CHANGE)) },
+        "delete" to Shown { asks(approval("a", 1).put("title", "Edit docs/release notes.md?").put("what", "docs/release notes.md, docs/old.md").put("diff", GONE)) },
         "tool" to Shown { asks(approval("a", 1).put("title", "Allow github › create_pull_request?").put("code", JSONObject().put("repo", "orbit").put("head", "ms/release")
             .put("title", "Release").toString(2)).put("why", "Runs outside the sandbox.")) },
         "missed" to Shown(comes = "allow-missed-a") {

@@ -471,6 +471,15 @@ internal fun ThoughtRow(room: ChatRoom, item: ChatItem, depth: Int) {
     }
 }
 
+/** The sign of an answered card's line, where that is not the tick of what is done: a no has a cross. */
+internal fun answeredSign(item: ChatItem): G? = if (item.state == "gone") G.CircleStop else G.CircleX.takeIf { refused(item) }
+
+/** Its answer was one of its choices that say no. */
+private fun refused(item: ChatItem): Boolean {
+    val choice = item.json.optJSONObject("answer")?.optString("choice").orEmpty()
+    return item.json.optJSONArray("choices").objects().firstOrNull { it.optString("id") == choice }?.optBoolean("no") == true
+}
+
 /** A card that was answered stays as a line: what, and whose. */
 @Composable
 internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
@@ -478,8 +487,7 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val answer = item.json.optJSONObject("answer")
     val by = answer?.optString("by").orEmpty()
     val gone = item.state == "gone"
-    val choice = answer?.optString("choice").orEmpty()
-    val denied = item.json.optJSONArray("choices").objects().firstOrNull { it.optString("id") == choice }?.optBoolean("no") == true
+    val denied = refused(item)
     // The trust question (`"trust":true`): what was trusted goes by its name.
     val beforehand = item.json.optBoolean("trust")
     val words = when {
@@ -501,7 +509,8 @@ internal fun AnsweredRow(room: ChatRoom, item: ChatItem) {
     val press = { room.opened[item.id] = !whole }
     Column {
         WorkRow(Modifier.fillMaxWidth().testTag("answered-${item.id}"), {
-            if (gone || denied) Glyph(G.CircleStop, tint = ink.muted, size = Work.mark.grown()) else StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true)
+            val sign = answeredSign(item)
+            if (sign != null) Glyph(sign, tint = ink.muted, size = Work.mark.grown()) else StatusGlyph(Status.Done, size = Work.mark.grown(), silent = true)
         }, press.takeIf { code != null }, if (code != null) folded(whole) else null) {
             WorkWords(words, what, Modifier.weight(1f), path = diff != null, near = true) {
                 if (by.isNotEmpty()) Text("· " + if (by == room.by) t(R.string.chat_you, deviceKind()) else by, color = ink.muted, style = Type.row, maxLines = 1,

@@ -158,6 +158,16 @@ internal class CardPiecesTest {
         assertEquals("allow", heard("answer").single().getString("choice"))
     }
 
+    /** A file that goes whole is not edited, whatever its agent calls that; and once one said no its line has no tick. */
+    @Test fun aChangeThatOnlyTakesAFileAwayAsksToDeleteIt() {
+        foot(411.dp, 923.dp)
+        ask(approval("a1", 1).put("title", "Edit notes.md?").put("what", "notes.md").put("diff", "--- a/notes.md\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-one\n-two\n"))
+        ui.onNodeWithText(ui.activity.getString(R.string.card_delete, "notes.md")).assertIsDisplayed()
+        press("deny-a1")
+        until { heard("answer").isNotEmpty() }
+        assertEquals("deny", heard("answer").single().getString("choice"))
+    }
+
     /** What an agent offers beside the two is answered with what it is: what holds from now on, and a second no. */
     @Test fun everyAnswerBesideTheTwoGoesAsWhatItIs() {
         foot(360.dp, 840.dp)

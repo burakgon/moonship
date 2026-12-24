@@ -5,6 +5,7 @@
     <string name="card_asks_what">%1$s soruyor: %2$s</string>
     <string name="card_trust">%1$s, %2$s içinde çalışıp çalışamayacağını soruyor.</string>
     <string name="card_edit">%1$s düzenlensin mi?</string>
+    <string name="card_delete">%1$s silinsin mi?</string>
     <plurals name="card_steps">
         <item quantity="one">%d adım</item>
         <item quantity="other">%d adım</item>

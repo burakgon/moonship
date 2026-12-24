@@ -128,6 +128,14 @@ class ChatRowsTest {
         assertEquals(listOf("fold", "words Set up.", "foot Set up."), turn(""""state":"gone"""", step = true))
     }
 
+    /** A no is nothing that was done; and what nobody answered is neither a yes nor a no. */
+    @Test fun aCardAnsweredWithANoHasACross() {
+        fun sign(rest: String) = answeredSign(item("""{"id":"a","kind":"ask","turn":"t","at":2,"of":"allow","title":"Run this command?","choices":[{"id":"allow","name":"Allow","main":true},""" +
+            """{"id":"always","name":"Always allow cargo bench","standing":true},{"id":"deny","name":"Don’t Allow","no":true}],$rest}"""))
+        assertEquals(listOf(null, null, G.CircleX), listOf("allow", "always", "deny").map { sign(""""state":"answered","answer":{"by":"MacBook","choice":"$it"}""") })
+        assertEquals(G.CircleStop, sign(""""state":"gone""""))
+    }
+
     @Test fun aMessageLiesWhereItWasSaidAlsoWithinATurn() {
         fun turn(end: String) = listOf(
             """{"id":"u","kind":"user","at":1,"text":"Plan it","state":"sent"}""", """{"id":"t","kind":"turn","at":2,"began":0$end}""",

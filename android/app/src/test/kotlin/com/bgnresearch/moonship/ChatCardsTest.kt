@@ -40,12 +40,28 @@ class ChatCardsTest {
     @Test fun whatIsTakenAwayAndEachOfSeveralFilesIsNamedOverItsLines() {
         val gone = Asked.of(card("what" to "old.txt", "diff" to "--- a/old.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-so\n"))
         assertNull("the title must not say that it is edited", gone.file)
-        assertEquals("old.txt", gone.what)
+        assertEquals("old.txt", gone.gone)
+        assertNull("its title says it already", gone.what)
         assertEquals(listOf("@old.txt", "@@@ -1 +0,0 @@", "-so"), gone.drawn())
         val two = Asked.of(card("diff" to "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-a\n+b\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1,2 @@\n a\n+c\n"))
         assertNull(two.file)
         assertEquals(listOf("@a.txt", "@@@ -1 +1 @@", "-a", "+b", "@b.txt", "@@@ -1 +1,2 @@", " a", "+c"), two.drawn())
         assertEquals(2 to 1, two.added to two.removed)
+    }
+
+    /** A change that takes away the files it is about, whole, asks just that. One that does more, or of which not all is here yet, does not. */
+    @Test fun aChangeThatOnlyTakesFilesAwayAsksToDeleteThem() {
+        fun gone(name: String) = "--- a/$name\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-one\n"
+        fun asked(diff: String, what: String = "n.md, m.md") = Asked.of(card("what" to what, "diff" to diff))
+        assertEquals("n.md", asked(gone("n.md"), "n.md").gone)
+        assertEquals("n.md, m.md", asked(gone("n.md") + gone("m.md")).gone)
+        assertEquals("n‹U+202E›.md", asked(gone("n\u202E.md"), "n\u202E.md").gone)
+        for (diff in listOf(gone("n.md") + "--- a/m.md\n+++ b/m.md\n@@ -1 +1 @@\n-a\n+b\n", gone("n.md"), "@@ -1 +0,0 @@\n-one\n")) {
+            assertNull(diff, asked(diff).gone)
+            assertEquals("What it is about stands there then.", "n.md, m.md", asked(diff).what)
+        }
+        assertNull(asked("--- a/n.md\n+++ b/n.md\n@@ -1 +1 @@\n-a\n+b\n", "n.md").gone)
+        assertNull(Asked.of(card("what" to "n.md", "code" to "rm n.md")).gone)
     }
 
     /** What is taken out as "-- so" and put in as "++ so" looks like the head of a file, and a line may begin as a place does. */
