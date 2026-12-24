@@ -199,6 +199,29 @@ impl Both {
         until(|| panel_of(&mut self.app).iter().any(|line| line.starts_with("repository ") && line.contains(&format!(" {name}, chosen"))));
     }
 
+    /// Of server a message for its next commit, a reply on the page of its pull
+    /// request, and notes.txt, typed in and in front: what that says.
+    #[track_caller]
+    pub(super) fn with_words_in_server() -> (Self, String) {
+        let mut both = Self::with(|host, web, server| {
+            at_github(host, web, server);
+            std::fs::write(server.join("notes.txt"), "new\n").unwrap();
+        });
+        both.is_chosen("server");
+        both.write_message("Keep the login");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        both.app.click("ship pull");
+        see(&mut both.app, "\npr tab-conversation ");
+        both.app.click("pr tab-conversation");
+        see(&mut both.app, "\npr reply-0 ");
+        both.app.click("pr reply-0");
+        both.app.ask("paste Because of the rows.");
+        see(&mut both.app, " text Because of the rows.\n");
+        let typed = both.typed_in_notes();
+        assert_eq!((labels(&mut both.app), pull_tabs(&mut both.app)), (vec!["notes.txt".to_owned()], vec!["back server #8 Keep the login".to_owned()]));
+        (both, typed)
+    }
+
     /// Opens notes.txt of server, which is chosen, and types in it: what the
     /// file says then.
     #[track_caller]
@@ -219,7 +242,7 @@ impl Both {
     /// To the project's page in Settings, at its repositories. With no other
     /// project to add it asks for a folder at once, which is not wanted here.
     #[track_caller]
-    fn open_its_page(&mut self) {
+    pub(super) fn open_its_page(&mut self) {
         self.app.ask("resize 1736 1100");
         self.app.ask("command 349");
         see(&mut self.app, "\nbutton projects-take-out-server ");
@@ -1502,24 +1525,7 @@ fn the_page_of_a_project_has_its_repositories_and_what_is_each_ones_own() {
 /// what of it is not saved or not sent, and Undo has all back as it was.
 #[test]
 fn what_is_open_of_a_repository_that_is_taken_out_is_back_with_it() {
-    let mut both = Both::with(|host, web, server| {
-        at_github(host, web, server);
-        std::fs::write(server.join("notes.txt"), "new\n").unwrap();
-    });
-    // A message for its next commit, a reply on the page of its pull request,
-    // and a file that is typed in, which is in front.
-    both.is_chosen("server");
-    both.write_message("Keep the login");
-    std::thread::sleep(std::time::Duration::from_millis(600));
-    both.app.click("ship pull");
-    see(&mut both.app, "\npr tab-conversation ");
-    both.app.click("pr tab-conversation");
-    see(&mut both.app, "\npr reply-0 ");
-    both.app.click("pr reply-0");
-    both.app.ask("paste Because of the rows.");
-    see(&mut both.app, " text Because of the rows.\n");
-    let typed = both.typed_in_notes();
-    assert_eq!((labels(&mut both.app), pull_tabs(&mut both.app)), (vec!["notes.txt".to_owned()], vec!["back server #8 Keep the login".to_owned()]));
+    let (mut both, typed) = Both::with_words_in_server();
     both.open_its_page();
     let says = |app: &mut App, words: &str| until(|| app.scene().lines().any(|line| line.starts_with("projects-says ") && line.ends_with(&format!(" | {words}"))));
     both.app.click("button projects-take-out-server");

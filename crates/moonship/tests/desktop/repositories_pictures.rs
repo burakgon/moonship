@@ -354,6 +354,59 @@ fn pictures_of_a_commit_in_both() {
     pictures.take(&mut app, "commit-refused", &SIZES);
 }
 
+/// A commit in three that stops in the second, where a merge began meanwhile.
+#[test]
+#[ignore]
+fn pictures_of_a_commit_that_stops_where_git_waits() {
+    let pictures = Pictures::new();
+    let host = Client::new();
+    for folder in project(&host, &["web", "server", "docs"]) {
+        change(&folder, 2);
+        git_in(&folder, &host.0, &["add", "-A"]);
+    }
+    install_in(&host, "web/.git/hooks/pre-commit", "#!/bin/sh\nunset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\ngit -C ../server rev-parse HEAD > ../server/.git/MERGE_HEAD\n");
+    let mut app = window(&host, "\nship-repository 2 ");
+    see(&mut app, "\nship allow ");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    app.click("ship allow");
+    see(&mut app, "\nship question ");
+    app.click("ship confirm");
+    until(|| !app.scene().contains("\nship allow "));
+    app.click("ship message");
+    app.ask("commit Keep people signed in over a restart");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    app.menu_from("ship more");
+    app.choose("Commit 6 Files in 3 Repositories");
+    see(&mut app, "Merging in server.");
+    pictures.take(&mut app, "commit-stops", &USUAL);
+}
+
+/// Two whose long names begin and end alike.
+#[test]
+#[ignore]
+fn pictures_of_two_long_names_that_are_alike() {
+    let pictures = Pictures::new();
+    let host = Client::new();
+    let folders = project(&host, &["web", "customer-notifications-service", "customer-payments-service"]);
+    change(&folders[1], 2);
+    change(&folders[2], 3);
+    let mut app = window(&host, "\nship-repository 2 ");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    pictures.take(&mut app, "changes-alike", &SIZES);
+}
+
+/// What × names before a repository leaves its project.
+#[test]
+#[ignore]
+fn pictures_of_what_goes_with_a_repository() {
+    let pictures = Pictures::new();
+    let (mut both, _) = Both::with_words_in_server();
+    both.open_its_page();
+    both.app.click("button projects-take-out-server");
+    see(&mut both.app, "A reply not sent on #8.");
+    pictures.take(&mut both.app, "settings-unsaved", &USUAL);
+}
+
 /// The diff page: the chip with the repository, its menu, and the row at its
 /// end that leads to the next.
 #[test]
