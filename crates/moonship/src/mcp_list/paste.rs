@@ -288,7 +288,7 @@ fn left_open(name: &str, value: &str) -> Option<String> {
         inside.is_some_and(|inside| inside.contains(char::is_alphabetic) && inside.chars().all(|c| c.is_alphanumeric() || " _-.:'’".contains(c)))
     };
     let words: Vec<&str> = rest.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
-    let open = rest.is_empty() || within("<", ">") || within("[", "]") || within("{", "}") || within("{{", "}}") || rest.contains("${input:") || words.contains(&"your") || words.last() == Some(&"here") || ["changeme", "change-me", "change_me", "replace-me", "replace_me"].contains(&rest.as_str()) || rest.starts_with("/path/to/") || rest.contains("xxxx") || rest.ends_with("...") || rest.ends_with('…') || rest.len() > 2 && rest.chars().all(|c| "x*•".contains(c)) || rest == name.to_ascii_lowercase();
+    let open = rest.is_empty() || rest == "<>" || within("<", ">") || within("[", "]") || within("{", "}") || within("{{", "}}") || rest.contains("${input:") || words.contains(&"your") || words.last() == Some(&"here") || ["changeme", "change-me", "change_me", "replace-me", "replace_me"].contains(&rest.as_str()) || rest.starts_with("/path/to/") || rest.contains("xxxx") || rest.ends_with("...") || rest.ends_with('…') || rest.len() > 2 && rest.chars().all(|c| "x*•".contains(c)) || rest == name.to_ascii_lowercase();
     let before = if scheme.is_empty() { String::new() } else { format!("{scheme} ") };
     open.then_some(before)
 }
@@ -524,9 +524,10 @@ fn commands(text: &str) -> Option<Vec<Vec<String>>> {
                 let word = word.get_or_insert_default();
                 word.push('<');
                 let inside: String = chars.clone().take(60).take_while(|c| c.is_alphanumeric() || " _-.'’".contains(*c)).collect();
-                if chars.clone().nth(inside.chars().count()) == Some('>') {
+                let long = inside.chars().count();
+                if chars.clone().nth(long) == Some('>') {
                     word.push_str(&inside);
-                    chars.nth(inside.chars().count() - 1);
+                    chars.by_ref().take(long).for_each(drop);
                 }
             }
             Some('\'') => {
@@ -755,7 +756,13 @@ mod tests {
         assert!(given.iter().all(|(name, value)| value.is_empty() == asked.contains(name)), "{given:?}");
         // The word before a header's token stays: it is part of the value.
         assert_eq!(missing("claude mcp add -t http a https://a.example --header 'Authorization: Bearer YOUR_KEY'"), (vec!["Authorization".to_owned()], values(&[("Authorization", "Bearer ")])));
-        assert_eq!(missing("claude mcp add --env AIRTABLE_API_KEY=YOUR_KEY airtable -- npx -y airtable-mcp-server"), (vec!["AIRTABLE_API_KEY".to_owned()], values(&[("AIRTABLE_API_KEY", "")])));
+        // Also where nothing stands between its brackets, and what follows is
+        // read as ever.
+        for value in ["YOUR_KEY", "<your key>", "<>", "'<>'"] {
+            let text = format!("claude mcp add --env AIRTABLE_API_KEY={value} airtable -- npx -y airtable-mcp-server");
+            assert_eq!(missing(&text), (vec!["AIRTABLE_API_KEY".to_owned()], values(&[("AIRTABLE_API_KEY", "")])), "{text}");
+            assert_eq!(read(&text).unwrap()[0].server.runs, command("npx -y airtable-mcp-server"), "{text}");
+        }
     }
 
     /// As the page of mcp-remote writes it: its program fills the name in
