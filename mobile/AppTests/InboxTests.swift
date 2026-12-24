@@ -324,6 +324,30 @@ extension Refusal {
             try line("Checks failed, and the agent was not told", "") == "Checks failed, and the agent was not told")
     }
 
+    /// The only repository in a folder without Git is not named, and its
+    /// request has a note by an id of its own.
+    @Test func theOnlyRepositoryOfAFolderHasItsOwnNote() throws {
+        let list = try ProjectCatalog(reading: Data(Told.text(Told.repositories("lists", "beside")).utf8))
+        let web = list.workspaces[0].repos[0].id
+        var mac = try computer(
+            notice(
+                4, "checks", "Checks failed",
+                #""workspace":"row","link":"https://github.com/acme/web/pull/7""#, at: 1500))
+        mac.workspaces = ["row": ("acme", "acme")]
+        mac.repositories = ["row": ["web": web]]
+        func row(_ checks: String) throws -> InboxRow {
+            mac.pulls = PullNote.list(
+                try told(#"{"pulls":[{"workspace":"\#(web.word)","number":7,"state":"open","checks":"\#(checks)"}]}"#))
+            return try #require(mac.rows().first)
+        }
+        #expect(try row("failing").waits && !row("passing").waits)
+        let failing = try row("failing")
+        #expect(failing.title == "#7 acme")
+        #expect(
+            failing.goes
+                == .pull(workspace: "row", repository: nil, page: URL(string: "https://github.com/acme/web/pull/7")))
+    }
+
     /// Of several repositories a notification names the one its pull request
     /// is of: the row has that name, waits by that one's note, and leads to
     /// its page.
@@ -369,9 +393,13 @@ extension Refusal {
         #expect(marking.pull(of: item, on: computer)?.number == 8)
         marking.pulls[computer] = try notes("failing", "passing")
         #expect(marking.pull(of: item, on: computer)?.number == 12)
-        // Its workspace is gone: its page is what is left, by its own name.
+        // That repository is no more of it, or the workspace is gone: its
+        // page of the web is what is left, by its own name.
+        let page = InboxRow.Goes.page(try #require(URL(string: "https://github.com/acme/server/pull/8")))
+        mac.repositories = [row: ["web": web]]
+        #expect(mac.rows()[0].goes == page && !mac.rows()[0].waits)
         mac.workspaces = [:]
-        #expect(mac.rows()[0].title == "server #8")
+        #expect(mac.rows()[0].title == "server #8" && mac.rows()[0].goes == page)
     }
 
     /// A task an agent made waits for the person's switch, and one that

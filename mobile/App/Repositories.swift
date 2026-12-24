@@ -189,6 +189,9 @@ final class Repositories {
         }
         let connection = host.connectionID
         looking = Task {
+            // The page, the session under it and its list may all ask at the
+            // same moment.
+            await Task.yield()
             repeat {
                 again = false
                 let begun = count
@@ -202,7 +205,7 @@ final class Repositories {
             } while again
             looking = nil
             // Asked for over the next connection while this one ended.
-            if again { look() }
+            if again { look() } else { show() }
         }
     }
 
@@ -219,11 +222,12 @@ final class Repositories {
         await book(chosen)?.settled()
     }
 
+    private func whole(_ one: ProjectRepository, _ look: RepositoryLook) -> RepositoryLook? {
+        host?.projects.ships[one.id.key].map { RepositoryLook($0, of: one.id, before: look) }
+    }
+
     private func take(_ told: [Data: RepositoryLook], since begun: Int) {
         self.told = told
-        func whole(_ one: ProjectRepository, _ look: RepositoryLook) -> RepositoryLook? {
-            host?.projects.ships[one.id.key].map { RepositoryLook($0, of: one.id, before: look) }
-        }
         for one in all {
             let key = one.id.key
             guard let look = told[key] else { continue }
@@ -421,9 +425,16 @@ final class Repositories {
         set { words.together = newValue }
     }
 
+    /// It is read whole, and says what the computer saw last: what goes in is
+    /// what its marks show.
+    private func isRead(_ key: Data) -> Bool {
+        guard let one = all.first(where: { $0.id.key == key }), let look = looks[key] else { return false }
+        return whole(one, look)?.counts(as: look) == true
+    }
+
     /// How many files a commit of this one takes: those its marks show.
     private func takes(_ key: Data, _ look: RepositoryLook) -> Int {
-        if host?.projects.ships[key] != nil, let book = book(key) { return book.choice.taken.count }
+        if isRead(key), let book = book(key) { return book.choice.taken.count }
         return look.staged > 0 ? look.staged : max(0, look.files - look.conflicts)
     }
 
@@ -447,9 +458,9 @@ final class Repositories {
     /// have something to commit. None joins them by itself.
     var field: Together? { writing.flatMap { together(push: false, of: $0) } }
 
-    /// They are all read whole: what goes in is what their marks show.
+    /// They are all read whole, but those that cannot be.
     func isRead(_ step: Together) -> Bool {
-        step.keys.allSatisfy { host?.projects.ships[$0] != nil || host?.projects.troubles[$0] != nil }
+        step.keys.allSatisfy { isRead($0) || host?.projects.troubles[$0] != nil }
     }
 
     /// A step for several can begin.
@@ -457,12 +468,12 @@ final class Repositories {
 
     /// Opens the field for the message of such a step.
     func write(_ step: Together) {
-        guard ready, takesPress, let host else { return }
+        guard ready, takesPress else { return }
         said = nil
         writing = step.keys
         keyboard = true
         focusRequests += 1
-        for one in all where step.keys.contains(one.id.key) && host.projects.ships[one.id.key] == nil { read(one) }
+        for one in all where step.keys.contains(one.id.key) && !isRead(one.id.key) { read(one) }
     }
 
     /// The field is to take the keyboard: once each time it is opened.
@@ -531,7 +542,8 @@ final class Repositories {
                 words += " " + String(localized: "The commits are signed there.")
             }
             book(chosen)?.question = ChangesQuestion(
-                title: RepositoryWords.asksToPush(step.names), message: words, button: String(localized: "Push")
+                title: RepositoryWords.asksToPush(plans.map { name(of: $0.key) }), message: words,
+                button: String(localized: "Push")
             ) { [self] in
                 guard round == nil else { return }
                 round = Round(push: true)

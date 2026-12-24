@@ -408,7 +408,7 @@ struct OthersUndo: View {
     let several: Repositories
 
     var body: some View {
-        ForEach(several.undos, id: \.name) { name, book in
+        ForEach(several.undos, id: \.book.key) { name, book in
             FootLine(
                 text: Text(verbatim: RepositoryWords.of(name, ChatWords.sentences(book.result ?? ""))),
                 undoID: "changes-undo-" + name

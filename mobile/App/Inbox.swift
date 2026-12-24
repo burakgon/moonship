@@ -394,7 +394,7 @@ struct InboxComputer {
     var apart = Set<String>()
     /// Each project's name, by its folder.
     var projects: [String: String] = [:]
-    /// The repositories of each workspace that has several, by their names.
+    /// The repositories of each workspace that names them, by their names.
     var repositories: [String: [String: ProjectID]] = [:]
     /// How each workspace's pull request stood.
     var pulls: [String: PullNote] = [:]
@@ -514,9 +514,11 @@ struct InboxComputer {
         let notice = item.newest
         let number = URL(string: link).flatMap { Int($0.lastPathComponent) }
         let (repository, news) = notice.pullNews
-        // Of several repositories each has a note of its own.
-        let one = repository.flatMap { repositories[notice.workspace]?[$0] }
-        let key = repository == nil ? notice.workspace : one?.word
+        // Each repository of several has a note of its own, and so has the
+        // only one in a folder without Git.
+        let there = repositories[notice.workspace] ?? [:]
+        let one = if let repository { there[repository] } else { there.count == 1 ? there.values.first : nil }
+        let key = one?.word ?? (repository == nil ? notice.workspace : nil)
         let note = key.flatMap { pulls[$0] }.flatMap { $0.number == number ? $0 : nil }
         let merged = news == "Merged"
         let waits = !merged && note?.waits == true
@@ -534,6 +536,9 @@ struct InboxComputer {
         let name = [repository.map(ReviewSource.visible), number.map { "#\($0)" }, called]
             .compactMap(\.self).filter { !$0.isEmpty }
         let project = workspace?.project ?? ""
+        // Of a workspace, or of a repository in it, that is no more: its page
+        // of the web is what is left.
+        let gone = workspace == nil || repository != nil && one == nil
         return row(
             item, "\(id)-pull-\(link)", .symbol("arrow.triangle.pull"),
             name.isEmpty ? title(notice) : name.joined(separator: " "),
@@ -541,9 +546,10 @@ struct InboxComputer {
             place: project == called ? "" : project,
             line: why ? "\(words.local(came)) · \(told)" : told,
             merged ? .done : asks ? .question : .failed, past: !merged && !waits, waits: waits,
-            workspace == nil
+            gone
                 ? notice.page.map(InboxRow.Goes.page) ?? .gone
-                : .pull(workspace: notice.workspace, repository: one?.key, page: notice.page))
+                : .pull(
+                    workspace: notice.workspace, repository: repository == nil ? nil : one?.key, page: notice.page))
     }
 
     /// A task's news that left no tab. One an agent made, or that switched
@@ -665,7 +671,7 @@ extension Computer {
         var repositories = [String: [String: ProjectID]]()
         for row in projects.rows {
             guard let item = row.workspace else { continue }
-            if item.repos.count > 1 {
+            if !item.repos.isEmpty {
                 let named = item.repos.map { ($0.name, $0.id) }
                 repositories[item.id.word] = Dictionary(named, uniquingKeysWith: { first, _ in first })
             }

@@ -1072,7 +1072,8 @@ final class ChangesBook {
             working = nil
             if committed {
                 committed = false
-                several?.committed(key)
+                // What waits for an answer keeps the person here.
+                if !asks { several?.committed(key) }
             }
             if let onward = again {
                 again = nil

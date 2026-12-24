@@ -118,6 +118,17 @@ import Testing
         fleet.pagesInColumn = true
         fleet.open(.pull, of: ids[0], on: host)
         #expect(fleet.openPages.isEmpty && host.inspectorTool == .pull && settings.column)
+        // Of several repositories the one asked for stands over the request
+        // of the chosen one; that one itself has nothing over it.
+        let (web, server) = (Data("web".utf8), Data("server".utf8))
+        fleet.open(.pull, of: ids[0], on: host, in: server)
+        #expect(host.pullAsked.over(ids[0], showing: web) == server && host.pullAsked.over(ids[1], showing: web) == nil)
+        #expect(host.pullAsked.over(ids[0], showing: server) == nil)
+        let first = host.pullAsked
+        fleet.open(.pull, of: ids[0], on: host, in: server)
+        #expect(host.pullAsked != first)
+        fleet.open(.pull, of: ids[0], on: host)
+        #expect(host.pullAsked.over(ids[0], showing: web) == nil)
         // A chat's About too, at the part asked for; no other session's.
         fleet.open(.about(.context), of: ids[0], on: host)
         #expect(fleet.openPages.isEmpty && host.inspectorTool == .about)

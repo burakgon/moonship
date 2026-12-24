@@ -106,8 +106,12 @@ struct WidePanel: View {
             switch shown {
             case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
             case .pull:
-                ColumnStack { PullRequestPage(host: host, terminal: terminal, repository: request?.repository) }
-                    .id([AnyHashable(terminal.id), AnyHashable(request?.repository)])
+                let asked = host.pullAsked
+                let over = asked.over(terminal.id, showing: request?.repository)
+                ColumnStack(open: over.map { [WorkRoute(.pull, terminal, on: host, in: $0)] } ?? []) {
+                    PullRequestPage(host: host, terminal: terminal, repository: request?.repository)
+                }
+                .id([AnyHashable(terminal.id), AnyHashable(request?.repository), AnyHashable(asked)])
             case .about:
                 let asked = host.aboutAsked
                 ColumnStack(open: asked.over(terminal.id).map { [WorkRoute($0, terminal, on: host)] } ?? []) {
@@ -132,8 +136,9 @@ struct WidePanel: View {
     private func segment(_ title: LocalizedStringKey, _ tool: InspectorTool, _ shown: InspectorTool) -> some View {
         let on = shown == tool
         return Button {
-            // Chosen here it is About itself, not what was asked for last.
+            // Chosen here it is the tool itself, not what was asked for last.
             if tool == .about, !on { host.aboutAsked = AboutAsked() }
+            if tool == .pull, !on { host.pullAsked = PullAsked() }
             host.inspectorTool = tool
         } label: {
             Text(title).font(.subheadline).lineLimit(1).foregroundStyle(on ? .primary : Ink.secondary)

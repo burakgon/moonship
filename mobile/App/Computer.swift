@@ -121,6 +121,8 @@ final class Computer: Identifiable {
     }
     /// What of About was asked for, where the column shows it.
     var aboutAsked = AboutAsked()
+    /// And of which repository the pull request.
+    var pullAsked = PullAsked()
     var facts = [TerminalID: Facts]()
     var terminals = [TerminalID: Terminal]()
     /// A Sidebar of this computer carried `talks` while the app runs: it

@@ -64,6 +64,21 @@ struct AboutAsked: Hashable {
     }
 }
 
+/// Of which repository the pull request was asked for where a wide screen's
+/// column shows it: over that of the chosen one. Asked for once more, it is
+/// shown once more.
+struct PullAsked: Hashable {
+    var terminal: TerminalID?
+    var repository: Data?
+    private let id = UUID()
+
+    /// The one whose request stands over that of `shown`, which the column
+    /// has by itself.
+    func over(_ terminal: TerminalID, showing shown: Data?) -> Data? {
+        self.terminal == terminal && repository != shown ? repository : nil
+    }
+}
+
 /// A page and the Terminal it is about, so that it never turns to another's.
 struct WorkRoute: Hashable {
     let computer: UUID
@@ -128,6 +143,7 @@ extension Fleet {
         if pagesInColumn, let tool = page.tool {
             host.inspectorTool = tool
             if tool == .about { host.aboutAsked = AboutAsked(terminal: terminal, page: page) }
+            if tool == .pull { host.pullAsked = PullAsked(terminal: terminal, repository: repository) }
             Preferences.shared.column = true
         } else {
             pages = [WorkRoute(page, terminal, on: host, in: repository)]
