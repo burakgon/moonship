@@ -4039,6 +4039,11 @@ impl Viewer {
             self.draw_panel(view, behind, &mut over);
         }
         self.fade_lost(&mut over);
+        // Under all that lies over a Terminal, as the list of a narrow
+        // window does.
+        if !self.starting.writing() {
+            self.draw_failure_bar(&mut over);
+        }
         self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
             if !hidden {
@@ -4078,9 +4083,6 @@ impl Viewer {
         // The page new work is written on has a microphone of its own.
         if self.writes() {
             super::voice::hide();
-        }
-        if !self.starting.writing() {
-            self.draw_failure_bar(&mut over);
         }
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()

@@ -72,6 +72,34 @@ fn a_press_on_a_page_over_the_bar_runs_nothing_again() {
     }
 }
 
+/// The list of a narrow window lies over the bar, as over all of the
+/// Terminal: the bar was drawn over the list's foot, and hid its Settings.
+#[test]
+fn the_list_of_a_narrow_window_lies_over_the_bar() {
+    let host = Client::new();
+    let mut app = failed(&host);
+    app.ask("resize 470 700");
+    until(|| app.scene().contains("\nfailure-bar "));
+    app.still();
+    let [x, y, _, high] = rect_of(&app.scene(), "failure-bar ");
+    let ground = |app: &mut App| {
+        let frame = host.0.join("frame.png");
+        app.ask(&format!("frame {}", frame.display()));
+        let (wide, _, rgba) = ::desktop::png::read(&frame).unwrap();
+        // A point of the bar's line at its top, and one of what is over it.
+        [y, y - high].map(|y| (y as usize * wide + x as usize + 4) * 4).map(|at| [rgba[at], rgba[at + 1], rgba[at + 2]])
+    };
+    let [line, over] = ground(&mut app);
+    assert_ne!(line, over);
+    app.ask("toggle-sidebar");
+    until(|| app.scene().contains("\nbutton settings "));
+    let [line, over] = ground(&mut app);
+    assert_eq!(line, over, "the bar is drawn over the list");
+    app.click("button settings");
+    see(&mut app, "\nsetting card ");
+    assert_eq!(runs(&host), 1);
+}
+
 /// An action that fails at once is over before the window can type to it:
 /// the window waits for nothing then. It said "Opening Test…" over the bar
 /// for a quarter of a minute, and after that that it had timed out.
