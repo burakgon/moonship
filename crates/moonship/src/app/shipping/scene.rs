@@ -1380,21 +1380,25 @@ fn step_button(d: &mut Draft<'_>, rect: Rect, label: &str, key: Option<&str>, re
 }
 
 /// A hook stopped the commit: the agent is asked to fix it, or what the
-/// hook printed is shown.
+/// hook printed is shown, one under the other where the panel has no room
+/// for both beside each other.
 fn fixes(d: &mut Draft<'_>, area: Rect, y: i32, by: Option<&str>) -> i32 {
     let ask = format!("Ask {} to Fix It", by.unwrap_or("the Agent"));
-    let top = y + d.px(8.);
-    let mut x = area.x + d.px(12.);
+    let (left, room, high) = (area.x + d.px(12.), area.width - d.px(24.), d.px(crate::app::theme::scale::CONTROL_HIGH));
+    let (mut x, mut top) = (left, y + d.px(8.));
     for (label, action, what) in [(ask.as_str(), Action::Hand, "hand"), ("Show Output", Action::Output, "output")] {
-        let width = crate::app::look::button_wide(label, false, d.p.scale);
-        let rect = Rect { x, y: top, width, height: d.px(crate::app::theme::scale::CONTROL_HIGH) };
+        let width = crate::app::look::button_wide(label, false, d.p.scale).min(room);
+        if x + width > left + room {
+            (x, top) = (left, top + high + d.px(6.));
+        }
+        let rect = Rect { x, y: top, width, height: high };
         let state = crate::app::look::State::hover(d.over(action));
         crate::app::look::button(&mut d.p, rect, label, None, crate::app::look::Kind::Plain, state, d.theme);
         d.say(format_args!("ship {what}"), rect, label);
         d.hit(action, rect);
         x += width + d.px(6.);
     }
-    top + d.px(crate::app::theme::scale::CONTROL_HIGH)
+    top + high
 }
 
 /// What the pointer rests on says in full.

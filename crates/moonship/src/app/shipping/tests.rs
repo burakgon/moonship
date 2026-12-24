@@ -604,6 +604,24 @@ fn a_repositorys_own_programs_are_one_line_over_the_changes_and_details_says_eac
 }
 
 #[test]
+fn what_can_be_done_after_a_refusal_stays_within_the_panel() {
+    for (width, theme) in [(240, &OLED), (304, &DARK), (520, &LIGHT)] {
+        let mut work = work(changes(&[("a", true)], &[]), None);
+        ended(&mut work, Doing::Commit, Done::Refused(crate::review::ship::REFUSED.into(), "eslint: 1 error in a\n".into()));
+        let (scene, area) = shown(work, width, theme);
+        let (ask, output) = (scene.place(Action::Hand).unwrap(), scene.place(Action::Output).unwrap());
+        for rect in [ask, output] {
+            assert!(rect.x >= area.x + 24 && rect.x + rect.width <= area.x + area.width - 24, "{width}: {rect}");
+        }
+        // Beside each other as long as both have room, else one under the
+        // other.
+        let beside = output.y == ask.y && output.x > ask.x + ask.width;
+        let under = output.x == ask.x && output.y > ask.y + ask.height;
+        assert!(if width == 520 { beside } else { beside || under }, "{width}: {ask}, {output}");
+    }
+}
+
+#[test]
 fn a_step_the_repositorys_own_programs_stopped_leaves_no_red_line_that_outlives_them() {
     let files = files_of(&[file("a", 'M', true, false)]);
     let mut work = work(state(&[("next", "\"commit\""), ("changes", &files), ("programs", &programs_of(true))]), None);
