@@ -434,7 +434,9 @@
 "%@ is still working there." = "%@ orada hâlâ çalışıyor.";
 "%lld agents are still working there." = "Orada %lld ajan hâlâ çalışıyor.";
 "%lld files" = "%lld dosya";
+"1 open file with changes you did not save." = "Kaydetmediğiniz değişiklikleri olan 1 açık dosya.";
 "%lld open files with changes you did not save." = "Kaydetmediğiniz değişiklikleri olan %lld açık dosya.";
+"1 uncommitted file is kept in Git’s stash." = "Commit edilmemiş 1 dosya Git’in stash’inde saklanır.";
 "%lld uncommitted files are kept in Git’s stash." = "Commit edilmemiş %lld dosya Git’in stash’inde saklanır.";
 "1 file" = "1 dosya";
 "Picture, %@" = "Resim, %@";
@@ -476,14 +478,15 @@
 "Edit Computer…" = "Bilgisayarı Düzenle…";
 "Enter a Code" = "Kod Gir";
 "Hooks run on the computer before the commit." = "Kancalar commit’ten önce bilgisayarda çalışır.";
+"Its tab closes." = "Sekmesi kapanır.";
 "Its %lld tabs close." = "%lld sekmesi kapanır.";
 "Its folder and its branch go." = "Klasörü ve dalı silinir.";
 "Its folder goes." = "Klasörü silinir.";
+"Its folder goes. The branch %@ stays: 1 commit is nowhere else." = "Klasörü silinir. %@ dalı kalır: 1 commit başka hiçbir yerde yok.";
 "Its folder goes. The branch %@ stays: %lld commits are nowhere else." = "Klasörü silinir. %@ dalı kalır: %lld commit başka hiçbir yerde yok.";
 "Its folder is gone already." = "Klasörü zaten yok.";
 "Kept on the computer" = "Bilgisayarda kaldı";
 "Light" = "Açık";
-"Lost for good, as Git ignores them: %@ and %lld more." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@ ve %lld tane daha.";
 "Lost for good, as Git ignores them: %@." = "Git bunları yok saydığı için kalıcı olarak kaybolur: %@.";
 "Moonship couldn’t read the servers on this computer." = "Moonship bu bilgisayardaki sunucuları okuyamadı.";
 "Needs your answer" = "Yanıtınızı bekliyor";
@@ -2020,6 +2023,34 @@
 "Start its agents again to give them the folder." = "Klasörü vermek için ajanlarını yeniden başlatın.";
 "Tell %@ where it is: %@." = "%1$@ ajanına yerini söyleyin: %2$@.";
 "Tell its agents where it is: %@." = "Ajanlarına yerini söyleyin: %@.";
+
+/* What each repository loses as a work is deleted. In Turkish the words with whose it is come before the branch: loss.one.goes and loss.one.stays have it in their first place */
+"Lost for good, made or changed beside the repositories: %@." = "Depoların yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %@.";
+"Lost for good, made or changed beside the repository: %@." = "Deponun yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %@.";
+"The folders and branches of %@ go." = "%@ klasörleri ve dalları silinir.";
+"The folders of %@ go." = "%@ klasörleri silinir.";
+"Their folders go. %@." = "Klasörleri silinir. %@.";
+"loss.one.goes %@ %@" = "%1$@ %2$@ dalı da silinir";
+"The branch %@ goes too %@" = "%1$@ dalı %2$@ da silinir";
+"The branches of %@ go too" = "%@ dalları da silinir";
+"loss.one.stays %@ %@ %@" = "%1$@ %2$@ dalı kalır: %3$@";
+"loss.stays %@ %@" = "%1$@ kalır: %2$@";
+"The branch %@ stays %@: %@" = "%1$@ dalı %2$@ kalır: %3$@";
+"it stays %@: %@" = "%1$@ kalır: %2$@";
+"The branches of %@ stay: %@" = "%1$@ dalları kalır: %2$@";
+"the branches of %@ stay: %@" = "%1$@ dalları kalır: %2$@";
+"1 commit is nowhere else" = "1 commit başka hiçbir yerde yok";
+"%lld commits are nowhere else" = "%lld commit başka hiçbir yerde yok";
+"loss.of %@" = "%@ depolarının";
+"loss.of %lld" = "%lld deponun";
+"loss.whose %@" = "%@ deposundaki";
+"loss.whose.s %@" = "%@ deposundaki";
+"1 uncommitted file of %@" = "%@ deposundaki 1";
+"%lld uncommitted files of %@" = "%2$@ deposundaki %1$lld";
+"loss.files %lld %@" = "%2$@ deposundaki %1$lld";
+"%@ is kept in Git’s stash." = "%@ commit edilmemiş dosya Git’in stash’inde saklanır.";
+"%@ are kept in Git’s stash." = "%@ commit edilmemiş dosya Git’in stash’inde saklanır.";
+"%lld uncommitted files of %lld repositories are kept in Git’s stash." = "%2$lld depodaki commit edilmemiş %1$lld dosya Git’in stash’inde saklanır.";
 
 "Choose Another Place" = "Başka Bir Yer Seç";
 "Goes to this Terminal" = "Bu Terminal’e gider";

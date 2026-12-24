@@ -70,9 +70,8 @@ struct DeletionQuestion: ViewModifier {
             do {
                 let done = try await host.projects.delete(plan, on: host, over: bridge)
                 // What it kept, where it kept something.
-                let kept = [done.stash, done.branch].filter { !$0.isEmpty }
-                if !kept.isEmpty {
-                    fleet.notice = ([String(localized: "Kept on the computer")] + kept).joined(separator: "\n")
+                if !done.kept.isEmpty {
+                    fleet.notice = ([String(localized: "Kept on the computer")] + done.kept).joined(separator: "\n")
                 }
             } catch {
                 // Never again by itself: the list says what happened.
@@ -109,48 +108,38 @@ struct WorkspaceDeletion: View {
     /// In the order of what matters: what is lost, what still works there,
     /// and then what becomes of the rest. The desktop's words (`upkeep.rs`).
     @MainActor static func lines(_ plan: DeletionPreview, on host: Computer) -> [(Tone, String)] {
-        var lines = [(Tone, String)]()
-        if !plan.lost.isEmpty {
-            let shown = plan.lost.prefix(4).map(ReviewSource.visible).joined(separator: ", ")
-            let rest = max(0, plan.lost.count - 4) + plan.more
+        let words = LossWords()
+        var lines = words.lost(plan).map { (Tone.lost, $0) }
+        // Drafts stay on this device, and have no file left to be saved to.
+        let row = host.projects.row(of: plan.workspace.word)
+        let folders = Set([row?.folder].compactMap { $0 } + (row?.workspace?.repos.map(\.folder) ?? []))
+        let unsaved = Set(folders.flatMap(FileShelf.of(host).drafts(under:)).map(\.id)).count
+        if unsaved > 0, plan.folder == "deleted" {
             lines.append(
                 (
                     .lost,
-                    rest > 0
-                        ? String(localized: "Lost for good, as Git ignores them: \(shown) and \(rest) more.")
-                        : String(localized: "Lost for good, as Git ignores them: \(shown).")
+                    unsaved == 1
+                        ? String(localized: "1 open file with changes you did not save.")
+                        : String(localized: "\(unsaved) open files with changes you did not save.")
                 ))
-        }
-        // Drafts stay on this device, and have no file left to be saved to.
-        let place = host.projects.rows.first { $0.workspace?.id.key == plan.workspace.key }?.folder
-        let unsaved = place.map { FileShelf.of(host).drafts(under: $0).count } ?? 0
-        if unsaved > 0, plan.folder == "deleted" {
-            lines.append((.lost, String(localized: "\(unsaved) open files with changes you did not save.")))
         }
         let chosen = plan.terminals.compactMap { host.terminals[$0]?.conversation }
             .contains { !ChatWriting.of($0).attached.isEmpty }
-        if plan.takesWords, chosen || host.projects.shelf.holds(plan.workspace, on: host.profile) {
+        let written = host.projects.ids(of: plan.workspace).contains { host.projects.shelf.holds($0, on: host.profile) }
+        if plan.takesWords, chosen || written {
             lines.append((.lost, String(localized: "Notes and messages you wrote there and did not send go too.")))
         }
         if let working = working(plan.terminals, on: host) { lines.append((.busy, working)) }
-        let branch = ReviewSource.visible(plan.branch)
-        let fate: String =
-            switch plan.folder {
-            case "deleted" where plan.branch.isEmpty: String(localized: "Its folder goes.")
-            case "deleted" where plan.commits > 0:
-                String(
-                    localized: "Its folder goes. The branch \(branch) stays: \(plan.commits) commits are nowhere else.")
-            case "deleted": String(localized: "Its folder and its branch go.")
-            case "missing": String(localized: "Its folder is gone already.")
-            case "shared": String(localized: "The folder stays: another workspace uses it.")
-            default: String(localized: "The folder and everything in it stay where they are.")
-            }
-        lines.append((.plain, fate))
-        if plan.uncommitted > 0 {
-            lines.append((.plain, String(localized: "\(plan.uncommitted) uncommitted files are kept in Git’s stash.")))
-        }
+        lines.append((.plain, words.goes(plan)))
+        if let stash = words.stash(plan) { lines.append((.plain, stash)) }
         if !plan.terminals.isEmpty {
-            lines.append((.plain, String(localized: "Its \(plan.terminals.count) tabs close.")))
+            lines.append(
+                (
+                    .plain,
+                    plan.terminals.count == 1
+                        ? String(localized: "Its tab closes.")
+                        : String(localized: "Its \(plan.terminals.count) tabs close.")
+                ))
         }
         return lines
     }
@@ -162,7 +151,7 @@ struct WorkspaceDeletion: View {
                 .font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if let kept {
                 Text("Kept on the computer").foregroundStyle(Ink.secondary)
-                ForEach([kept.stash, kept.branch].filter { !$0.isEmpty }, id: \.self) { line in
+                ForEach(kept.kept, id: \.self) { line in
                     Text(verbatim: line).font(.subheadline).textSelection(.enabled)
                 }
             } else if let preview {
@@ -214,7 +203,7 @@ struct WorkspaceDeletion: View {
             defer { busy = false }
             do {
                 let done = try await host.projects.delete(preview, on: host, over: bridge)
-                if done.stash.isEmpty && done.branch.isEmpty {
+                if done.kept.isEmpty {
                     if case .delete = fleet.panel { fleet.panel = nil }
                 } else {
                     kept = done
@@ -234,15 +223,23 @@ extension DeletionPreview {
 }
 
 extension Projects {
+    /// The ids of the row `workspace` is, with those of its repositories:
+    /// each of these has words of its own.
+    fileprivate func ids(of workspace: ProjectID) -> [ProjectID] {
+        row(of: workspace.word)?.workspace.map(Self.ids(of:)) ?? [workspace]
+    }
+
     /// Deletes a workspace as `plan` told it, and what was written there and
     /// not sent, once the computer says that it did.
     func delete(_ plan: DeletionPreview, on host: Computer, over bridge: Bridge) async throws -> DeletedWorkspace {
         defer { refresh(on: host) }
         let profile = host.profile
         let chats = plan.terminals.compactMap { host.terminals[$0]?.conversation }
+        // The list can come without its row before the answer does.
+        let all = ids(of: plan.workspace)
         let done = try await bridge.delete(plan)
         if plan.takesWords {
-            shelf.forget(plan.workspace, on: profile)
+            for id in all { shelf.forget(id, on: profile) }
             for chat in chats { ChatWriting.of(chat).forget() }
         }
         return done

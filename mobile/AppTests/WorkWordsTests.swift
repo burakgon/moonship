@@ -374,6 +374,46 @@ import Testing
         #expect(try read(parts("bbbb", alone: true), in: none) == [""])
     }
 
+    /// Each repository of a piece of work has words of its own, and files
+    /// that are open: what is said before it is deleted counts them all, and
+    /// all of them go with it.
+    @Test func aDeletionTakesWhatWasWrittenInEachRepository() async throws {
+        let kept = Kept()
+        var list = try Told.repositories("lists", "beside")
+        var rows = try #require(list["workspaces"] as? [[String: Any]])
+        rows[1]["terminals"] = [1]
+        list["workspaces"] = rows
+        var plan = try Told.repositories("works", "deletion")
+        (plan["workspace"], plan["terminals"]) = (rows[1]["id"], [Int]())
+        let (listed, planned) = (Told.text(list), Told.text(plan))
+        let deleted = Told.text(try Told.repositories("works", "deleted"))
+        let there = try await open(
+            kept, ["list": { _ in listed }, "delete": { $0.count == 2 ? planned : deleted }])
+        defer { there.stop() }
+        let (host, projects) = (there.host, there.host.projects)
+        let bridge = try #require(host.bridge)
+        let item = try #require(projects.row(for: 1)?.workspace)
+        let server = try #require(item.repos.last)
+        func said() async throws -> [String] {
+            WorkspaceDeletion.lines(try await bridge.previewDeletion(item.id), on: host).filter { $0.0 == .lost }
+                .map(\.1)
+        }
+        let nothing = try await said()
+        #expect(nothing.count == 2)
+        let file = FileShelf.of(host).one(ProjectDraft(.new(server.folder + "/new.txt"), root: ""))
+        file.text = "Draw"
+        defer { FileShelf.of(host).drop(file) }
+        projects.words(of: server.id.key, in: nil, on: host).message.text = "Serve less"
+        #expect(
+            try await said() == nothing + [
+                String(localized: "1 open file with changes you did not save."),
+                String(localized: "Notes and messages you wrote there and did not send go too."),
+            ])
+        projects.words(of: item.id.key, in: nil, on: host).message.text = "Draw less"
+        let done = try await projects.delete(try await bridge.previewDeletion(item.id), on: host, over: bridge)
+        #expect(done.kept.count == 2 && kept.isEmpty)
+    }
+
     @Test func wordsGoWithAWorkspaceThatIsDeletedHereAndWithItsComputer() async throws {
         let kept = Kept()
         var fate = "deleted"
