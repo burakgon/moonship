@@ -375,10 +375,11 @@ fn a_project_of_another_computer_opens_its_page_there_and_starts_nothing() {
     assert!(!offline(&mut app), "{}", app.scene());
 }
 
-/// Add Project is in front, for the computer of that name.
+/// Add Project is in front, for the computer of that name, which is written
+/// as in the middle of a sentence.
 #[track_caller]
 fn adds_to(app: &mut App, computer: &str) {
-    let on = format!("A folder, a repository to clone, or a new project, on {computer}.");
+    let on = format!("A folder, a repository to clone, or a new project, on {}.", if computer == THIS { computer.replacen('T', "t", 1) } else { computer.to_owned() });
     until(|| app.scene().lines().any(|line| line.starts_with("projects-") && line.ends_with(&on)));
 }
 
