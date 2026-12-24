@@ -63,6 +63,9 @@ class ArrangedListTest {
         }
     }
 
+    /** The projects over which a line ends the group before them. */
+    private fun List<Row>.ending() = filterIsInstance<ProjectRow>().filter { it.endsGroup }.map { it.name }
+
     @Test fun aPinnedProjectStandsBeforeTheOthersAndOneWithAPinnedTerminalAfterIt() {
         assertEquals("orbit a1 w:Flaky_test atlas a3 lumen a4 a5 kite a6", Told(four).shows().stand())
         val rows = four
@@ -121,6 +124,8 @@ class ArrangedListTest {
         val told = Told(four, two)
         assertEquals("[Work] orbit a1 w:Flaky_test atlas a3 lumen a4 a5 [Side] kite a6", told.shows().stand())
         assertEquals(listOf<Int?>(0, null), told.shows().filterIsInstance<GroupRow>().map { it.group.color })
+        // A line ends the group over the one in none that comes after it; between two groups the heading does.
+        assertEquals(listOf("lumen"), told.shows().ending())
         // What is pinned is without a heading while it is, and back under it then.
         val pinned = four.also { it[2] = row("atlas", null, listOf(3), "\"pinned\":true") }
         assertEquals("atlas a3 kite a6 [Work] orbit a1 w:Flaky_test lumen a4 a5", Told(pinned, two, pins = setOf(6)).shows().stand())
@@ -132,6 +137,7 @@ class ArrangedListTest {
         assertEquals("kite a6", told.rows(query = "side").marked(null, 0).stand())
         // An archived project of one stands under the line of those, and not under its group.
         assertEquals("archived:1 kite a6", Told(archived, two).shows(open = setOf(ARCHIVED)).stand().substringAfter("a5 "))
+        assertEquals(listOf("lumen"), Told(archived, two).shows(open = setOf(ARCHIVED)).ending())
     }
 
     /** What a computer tells that cannot be: a folder no row has, a project in two groups, a group of none, and one that does not read. */
@@ -153,6 +159,7 @@ class ArrangedListTest {
         val told = Told(four, one, states)
         val shown = told.shows(setOf("work"))
         assertEquals("[Work] orbit w:Flaky_test lumen a5 kite a6", shown.stand())
+        assertEquals(listOf("kite"), shown.ending())
         val heading = shown.first() as GroupRow
         assertEquals(listOf<Any?>(5, Signal.Waiting, Leads.Tab(2)), heading.sum!!.let { listOf(it.agents, it.signal, it.wants) })
         assertEquals("orbit w:Flaky_test lumen a5", heading.sight.stand())
@@ -160,6 +167,7 @@ class ArrangedListTest {
         assertEquals("[Work] orbit lumen a5 kite a6", told.shows(setOf("work", "/code/orbit")).stand())
         // With nothing to ask, the heading stands alone.
         assertEquals("[Work] kite a6", Told(four, one).shows(setOf("work")).stand())
+        assertEquals(emptyList<String>(), Told(four, one).shows(setOf("work")).ending())
         // What stands on top, or was archived, is not told by the heading under which it does not stand.
         val rows = four
         rows[2] = row("atlas", null, listOf(3), "\"pinned\":true")

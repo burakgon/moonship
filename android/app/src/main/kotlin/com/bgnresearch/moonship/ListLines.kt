@@ -327,7 +327,12 @@ private fun HeadingLine(page: ListPage, host: Computer, row: ProjectRow, first: 
     }
     val sign = sum?.takeIf { it.signal != Signal.None }
     val wants = sign?.wants?.takeIf { host.interactive }
-    Box(Modifier.padding(top = if (first) 0.dp else ListSize.between)) {
+    val hairline = ink.hairline
+    Box(Modifier.then(if (!row.endsGroup) Modifier else Modifier.drawBehind {
+        val side = (ListSize.outside + ListSize.inside).toPx()
+        val y = (ListSize.between / 2).toPx()
+        drawLine(hairline, Offset(side, y), Offset(size.width - side, y), 1.dp.toPx())
+    }).padding(top = if (first) 0.dp else ListSize.between)) {
         RowFrame(page, host.id + "/" + row.key, if (entry.own) "workspace-" + ws.id.ifBlank { ws.folder } else "project-" + ws.project, told,
             lit = lit(page, host, row), faded = faded(row, gone), title = true,
             state = if (folds) t(if (sum != null) R.string.home_folded else R.string.home_unfolded) else null,

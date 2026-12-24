@@ -279,6 +279,8 @@ internal class ProjectRow(key: String, val entry: Entry, val folds: Boolean, val
     val branch get() = if (entry.own) entry.workspace.branch else ""
     /** A press on it opens its page, and starts nothing. */
     val leads: Leads get() = Leads.Page(entry.workspace)
+    /** It is in no group and comes right after a group's rows: a line over it ends the group, or it would stand there as one of it ([putAway] says it). */
+    var endsGroup = false
 }
 
 /** The heading over the projects of a group that stand under it, by their [roots]; [sum] while that is folded. */

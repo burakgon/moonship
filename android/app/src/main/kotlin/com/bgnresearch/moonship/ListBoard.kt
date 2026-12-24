@@ -277,6 +277,8 @@ internal fun putAway(
             out += sight
             continue
         }
+        // Right under the heading of a folded group nothing stands that it could be one of.
+        if (group == null) heading.endsGroup = (out.lastOrNull { it is ProjectRow || it is GroupRow } as? ProjectRow)?.entry?.stand?.under != null
         out += heading
         if (heading.sum != null) continue
         out += under.filter { it in shown && (it.put == null || filter != "all") }
