@@ -287,7 +287,7 @@ pub struct Joined {
     others: Vec<String>,
     /// The sign-in to one of its servers that a panel began.
     sign_in: parity::SignIn,
-    /// The folders it works in.
+    /// The folders it works in, and what its sandbox has of the person's.
     workspace: workspace::Workspace,
 }
 
@@ -518,6 +518,11 @@ impl Joined {
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
         self.chosen(joined, joined.str("reasoningEffort"));
+        if !self.knows_sandbox()
+            && let Ok(config) = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)
+        {
+            self.workspace_set(config.get("config").unwrap_or(&J::Null));
+        }
         // Plan First's own settings, left by a chat that ended in its turn:
         // what the person chose before holds again, and the thread takes it
         // back as the turn's end would have given it.
@@ -602,6 +607,7 @@ impl Joined {
         let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
         let config = config.get("config").cloned().unwrap_or_default();
         self.finds(&own::apart(&self.folder, self.server()), &config);
+        self.workspace_set(&config);
         let chosen = |own: &Own| (own.chosen.model.clone(), own.chosen.effort.clone(), own.chosen.mode.clone());
         let (model, effort, mode) = self.own_ref().map(chosen).unwrap_or_default();
         self.model = model.or_else(|| config.str("model").map(str::to_owned)).unwrap_or_default();
@@ -1650,11 +1656,13 @@ impl Joined {
         if let Some((approval, reviewer, sandbox)) = policy_of(self.access_next.as_deref().unwrap_or(&self.access)) {
             params.set("approvalPolicy", approval);
             params.set("approvalsReviewer", reviewer);
-            params.set("sandboxPolicy", J::obj().with("type", sandbox));
+            params.set("sandboxPolicy", self.sandbox(sandbox));
         } else if let Some((approval, reviewer, sandbox)) = self.told.clone() {
-            let sandbox = match sandbox.as_str() {
-                Some(named) => J::obj().with("type", if named == "read-only" { "readOnly" } else if named == "workspace-write" { "workspaceWrite" } else { "dangerFullAccess" }),
-                None => sandbox,
+            let sandbox = match sandbox.as_str().or_else(|| sandbox.str("type")) {
+                Some("read-only") => self.sandbox("readOnly"),
+                Some("workspace-write" | "workspaceWrite") => self.sandbox("workspaceWrite"),
+                Some("danger-full-access") => self.sandbox("dangerFullAccess"),
+                _ => sandbox,
             };
             params.set("approvalPolicy", approval);
             if !matches!(reviewer, J::Null) {

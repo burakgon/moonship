@@ -239,6 +239,25 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     assert!(last_turn().contains("go on drawing") && last_turn().contains(full) && !last_turn().contains(read_only) && last_turn().contains(r#"collaborationMode={"mode":"default""#), "{}", log(&ms));
 }
 
+/// The name of an access alone would take it away, and Codex would have no
+/// network, or ask about a folder it was given.
+#[test]
+fn what_a_persons_settings_add_to_codexs_sandbox_stays_with_the_access_they_choose() {
+    let ms = agents();
+    stand_in(&ms);
+    std::fs::write(ms.dir.join("home/codex-folders"), r#"{"networkAccess":true,"writableRoots":["/srv/shared"]}"#).unwrap();
+    let (_, mut client, first) = chat(&ms, &[]);
+    state(&mut client, &first, r#""id":"mode""#);
+    let kept = r#" sandboxPolicy={"networkAccess":true,"type":"workspaceWrite","writableRoots":["/srv/shared"]}"#;
+    for (mode, asks) in [("edits", kept), ("auto", kept), ("ask", r#" sandboxPolicy={"type":"readOnly"}"#), ("edits", kept)] {
+        client.ask(&format!(r#"{{"do":"option","id":"mode","value":"{mode}"}}"#));
+        send(&mut client, "go on");
+        turn(&mut client, "done");
+        let log = log(&ms);
+        assert!(log.lines().rfind(|line| line.starts_with("turn/start ")).unwrap().contains(asks), "{mode}: {log}");
+    }
+}
+
 #[test]
 fn codex_asks_about_a_repository_nobody_trusted_and_reads_its_own_record_as_strictly_as_it_does() {
     let ms = agents();

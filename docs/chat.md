@@ -193,7 +193,9 @@ A chat of Codex's own (0.23) is held at the server every Codex of the person sha
 joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and
 begins its conversation there (`thread/start`, in the chat's folder) with the first message, which is the journal's
 `session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start; nothing
-else is chosen for Codex: its own settings say how it may work. The conversation's `config` gives its commands the
+else is chosen for Codex: its own settings say how it may work. An access chosen in the chat is told as a kind of
+sandbox, and with the one in which Codex writes (`workspaceWrite`) goes what the person's settings give it beside that: a
+network, further folders to write in, temporary folders left out. The conversation's `config` gives its commands the
 variables of its project and the ports of its workspace (`shell_environment_policy.set`), and leaves out by name what
 the server has of another project (`exclude`, or `filters` where the person uses those); a Codex that does not take that
 begins nothing where something of another project would stay. A turn of Plan First begins with `approvalPolicy`

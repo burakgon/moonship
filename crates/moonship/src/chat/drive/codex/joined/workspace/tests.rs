@@ -38,6 +38,7 @@ fn in_a_project_with_one_repository_nothing_is_said_of_its_folders() {
         told(&mut j, roots, PLAIN);
         assert_eq!(j.with_roots(J::obj().with("cwd", "/dev/web")).text(), r#"{"cwd":"/dev/web"}"#);
         assert_eq!(given(&j), r#"{"threadId":"root"}"#);
+        assert_eq!(j.sandbox("workspaceWrite").text(), r#"{"type":"workspaceWrite"}"#);
     }
     // Nor of a project whose others lie below where Codex works.
     has(&["/dev/web", "/dev/web/engine"]);
@@ -85,4 +86,35 @@ fn a_codex_that_takes_no_folders_is_not_told_them_again_and_the_chat_says_so_onc
     assert_eq!((j.with_roots(J::obj()).text().as_str(), given(&j).as_str()), ("{}", r#"{"threadId":"root"}"#));
     let said: Vec<String> = std::mem::take(&mut j.events).into_iter().filter_map(|event| if let crate::chat::drive::Event::Set(item) = event { item.str("text").map(str::to_owned) } else { None }).collect();
     assert_eq!(said, ["This Codex works in one folder. It may ask before it changes files in server."]);
+}
+
+/// What a person's own settings add to the sandbox goes along with the
+/// access they choose, and the other repositories do not: Codex has those by
+/// themselves.
+#[test]
+fn what_the_persons_settings_add_to_codexs_sandbox_stays_when_they_choose_an_access() {
+    let mut j = joined(&["/dev/web", "/dev/server"]);
+    let asked = |j: &mut Joined, access: &str| {
+        j.access_next = Some(access.to_owned());
+        let mut params = J::obj();
+        j.chosen_again(&mut params);
+        params.get("sandboxPolicy").unwrap().text()
+    };
+    told(&mut j, r#"["/dev/web","/dev/server"]"#, r#"{"type":"workspaceWrite","writableRoots":["/dev/server","/srv/shared"],"networkAccess":true,"excludeTmpdirEnvVar":false,"excludeSlashTmp":true}"#);
+    let own = r#"{"type":"workspaceWrite","writableRoots":["/srv/shared"],"networkAccess":true,"excludeSlashTmp":true}"#;
+    assert_eq!((asked(&mut j, "edits"), asked(&mut j, "auto")), (own.to_owned(), own.to_owned()));
+    // Another access has none of it, and it is there again after.
+    assert_eq!((asked(&mut j, "ask").as_str(), asked(&mut j, "full").as_str()), (r#"{"type":"readOnly"}"#, r#"{"type":"dangerFullAccess"}"#));
+    told(&mut j, r#"["/dev/web","/dev/server"]"#, r#"{"type":"readOnly"}"#);
+    assert_eq!(asked(&mut j, "edits"), own);
+    // Told of none in which it writes, the settings say it.
+    let mut j = joined(&[]);
+    told(&mut j, r#"["/dev/web"]"#, r#"{"type":"readOnly"}"#);
+    assert_eq!(asked(&mut j, "edits"), r#"{"type":"workspaceWrite"}"#);
+    j.workspace_set(&J::parse(r#"{"sandbox_mode":"read-only","sandbox_workspace_write":{"writable_roots":["/srv/shared","beside"],"network_access":true,"exclude_tmpdir_env_var":false,"exclude_slash_tmp":false}}"#).unwrap());
+    assert_eq!(asked(&mut j, "edits"), r#"{"type":"workspaceWrite","writableRoots":["/srv/shared"],"networkAccess":true}"#);
+    // What Codex tells of the conversation itself goes before them.
+    told(&mut j, r#"["/dev/web"]"#, PLAIN);
+    j.workspace_set(&J::parse(r#"{"sandbox_workspace_write":{"network_access":true}}"#).unwrap());
+    assert_eq!(asked(&mut j, "edits"), r#"{"type":"workspaceWrite"}"#);
 }

@@ -4,7 +4,9 @@
 //! made, which has none otherwise. One that is opened again has them from
 //! Codex's record. Where it lacks one, as of a repository that joined the
 //! project since, the next turn says them all: while others are on the
-//! conversation, Codex passes over any other word of that (0.180).
+//! conversation, Codex passes over any other word of that (0.180). And what
+//! the person's own settings add to Codex's sandbox, which the name of an
+//! access chosen here would take away.
 
 use super::{Holder, Joined};
 use crate::agents::folders::Folders;
@@ -13,6 +15,11 @@ use std::path::Path;
 
 /// The folders, as Codex's server names them: whole paths, its own first.
 const ROOTS: &str = "runtimeWorkspaceRoots";
+/// The sandbox in which Codex writes in them, and asks beyond.
+const WRITES: &str = "workspaceWrite";
+/// What it may have beside its kind, as Codex's settings name it and as a
+/// turn does.
+const SANDBOX: [(&str, &str); 4] = [("writable_roots", "writableRoots"), ("network_access", "networkAccess"), ("exclude_tmpdir_env_var", "excludeTmpdirEnvVar"), ("exclude_slash_tmp", "excludeSlashTmp")];
 
 #[derive(Debug, Default)]
 pub(super) struct Workspace {
@@ -22,6 +29,9 @@ pub(super) struct Workspace {
     given: Option<(u64, Vec<String>)>,
     /// This Codex takes none.
     refused: bool,
+    /// What its sandbox has beside its kind, as Codex told last of one in
+    /// which it writes, else as the person's settings have it.
+    sandbox: Option<J>,
 }
 
 impl Joined {
@@ -87,16 +97,71 @@ impl Joined {
         true
     }
 
-    /// What `settings`, as Codex tells them, say of its folders.
+    /// What `settings`, as Codex tells them, say of its folders and of a
+    /// sandbox in which it writes: there those of the project's other
+    /// repositories are not the person's own.
     pub(super) fn workspace_told(&mut self, settings: &J) {
         if let Some(J::Arr(roots)) = settings.get(ROOTS) {
             self.workspace.has = roots.iter().filter_map(J::as_str).map(str::to_owned).collect();
         }
+        let sandbox = settings.get("sandboxPolicy").or_else(|| settings.get("sandbox")).filter(|sandbox| sandbox.str("type") == Some(WRITES));
+        if let Some(sandbox) = sandbox {
+            let ours = self.repositories();
+            let theirs = |folder: &str| !ours.others().any(|other| other == folder);
+            self.workspace.sandbox = Some(added(sandbox.members().iter().filter(|(name, _)| name != "type").map(|(name, value)| (name.as_str(), value)), theirs));
+        }
+    }
+
+    /// Whether Codex told of a sandbox in which it writes: else the person's
+    /// settings say what such a one has.
+    pub(super) fn knows_sandbox(&self) -> bool {
+        self.workspace.sandbox.is_some()
+    }
+
+    /// What the person's `config` of Codex's adds to that sandbox.
+    pub(super) fn workspace_set(&mut self, config: &J) {
+        if self.knows_sandbox() {
+            return;
+        }
+        let said = config.get("sandbox_workspace_write").cloned().unwrap_or_default();
+        let said: Vec<(&str, J)> = SANDBOX.iter().filter_map(|(theirs, name)| Some((*name, whole(said.get(theirs)?)))).collect();
+        self.workspace.sandbox = Some(added(said.iter().map(|(name, value)| (*name, value)), |_| true));
+    }
+
+    /// The sandbox of `kind`, as a turn is told it.
+    pub(super) fn sandbox(&self, kind: &str) -> J {
+        let own = self.workspace.sandbox.as_ref().filter(|_| kind == WRITES);
+        own.map_or(&[][..], J::members).iter().fold(J::obj().with("type", kind), |sandbox, (name, value)| sandbox.with(name, value.clone()))
     }
 }
 
 fn named(roots: &[String]) -> J {
     J::Arr(roots.iter().map(|root| J::from(root.as_str())).collect())
+}
+
+/// What of a sandbox's `members` says more than Codex takes for said where
+/// nothing is, of its folders those that `keep` holds for.
+fn added<'a>(members: impl Iterator<Item = (&'a str, &'a J)>, keep: impl Fn(&str) -> bool) -> J {
+    members.fold(J::obj(), |own, (name, value)| match value {
+        J::Null | J::Bool(false) => own,
+        J::Arr(all) => {
+            let kept: Vec<J> = all.iter().filter(|one| one.as_str().is_none_or(&keep)).cloned().collect();
+            if kept.is_empty() { own } else { own.with(name, J::Arr(kept)) }
+        }
+        _ => own.with(name, value.clone()),
+    })
+}
+
+/// A list of folders in Codex's settings as a turn takes it: whole paths.
+/// One of another form is relative to where the settings lie.
+fn whole(value: &J) -> J {
+    let J::Arr(folders) = value else { return value.clone() };
+    let home = std::env::var("HOME").unwrap_or_default();
+    let folder = |folder: &str| match folder.strip_prefix("~/") {
+        Some(rest) if home.starts_with('/') => Some(format!("{home}/{rest}")),
+        _ => folder.starts_with('/').then(|| folder.to_owned()),
+    };
+    J::Arr(folders.iter().filter_map(|one| folder(one.as_str()?)).map(|one| J::from(one.as_str())).collect())
 }
 
 #[cfg(test)]
