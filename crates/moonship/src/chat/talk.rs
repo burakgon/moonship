@@ -517,10 +517,13 @@ impl Talk {
 
     /// Keeps a draft beside the conversation, whole or not at all, and on the
     /// disk by the time it is answered: a window tells one once a second at
-    /// most, and keeps its own copy without waiting for the disk. Only a
-    /// conversation kept on the disk keeps its draft there.
+    /// most, and keeps its own copy without waiting for the disk. That of a
+    /// chat that follows is kept for the next chat of its conversation.
     fn keep_draft(&self, draft: &J) -> Result<(), String> {
-        let (None, Some(path)) = (&self.files, draft_path(&self.chat)) else { return Ok(()) };
+        if self.files.is_some() {
+            return self.draft_beside(&self.unsent_for).map_or(Ok(()), |path| super::unsent::write(&path, &draft.text()));
+        }
+        let Some(path) = draft_path(&self.chat) else { return Ok(()) };
         let Some(folder) = path.parent() else { return Ok(()) };
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
@@ -2117,7 +2120,7 @@ impl Talk {
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
         let (items, claims) = super::unsent::take(&agent, &session);
-        self.unsent_for = session;
+        let before = std::mem::replace(&mut self.unsent_for, session);
         for item in items.into_iter().filter(|item| item.get("task").is_none()) {
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
@@ -2125,6 +2128,7 @@ impl Talk {
             }
         }
         self.claims.extend(claims);
+        self.take_draft(&before);
     }
 
     /// As `take_unsent`, where the conversation is another than the one that
@@ -2133,6 +2137,38 @@ impl Talk {
         if self.head.str("session").is_some_and(|session| !session.is_empty() && session != self.unsent_for) {
             self.take_unsent();
         }
+    }
+
+    /// Where a chat that follows keeps its draft, as its own folder goes with
+    /// it: by the agent's conversation `session`.
+    fn draft_beside(&self, session: &str) -> Option<std::path::PathBuf> {
+        super::unsent::place("draft", self.head.str("agent").unwrap_or_default(), session).filter(|_| !self.helper)
+    }
+
+    /// What stood in the field of the last chat that followed this
+    /// conversation in a Terminal stands in this one's, unless that has words
+    /// already: those of one that follows go along from the conversation
+    /// `before` it. The files sent for them went with that chat.
+    fn take_draft(&mut self, before: &str) {
+        let says = |draft: &J| draft.str("text").is_some_and(|text| !text.trim().is_empty()) || !draft.arr("quotes").is_empty();
+        let (own, follows) = (self.draft.clone().filter(says), self.files.is_some());
+        let beside = self.draft_beside(&self.unsent_for);
+        let kept = || J::parse(&std::fs::read_to_string(beside.as_ref()?).ok()?).filter(says);
+        let draft = match own {
+            Some(own) if follows => own,
+            Some(_) => return,
+            None => {
+                let Some(mut kept) = kept() else { return };
+                kept.remove("files");
+                kept.with("after", self.next_id as f64)
+            }
+        };
+        if self.keep_draft(&draft).is_ok() {
+            let left = if follows { self.draft_beside(before).filter(|left| beside.as_ref() != Some(left)) } else { beside };
+            left.map(std::fs::remove_file);
+        }
+        self.draft = Some(draft.clone());
+        self.line(J::obj().with("draft", draft));
     }
 
     /// What it took in is kept: in its journal, or anew for the next chat

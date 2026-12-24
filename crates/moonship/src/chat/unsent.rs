@@ -9,7 +9,8 @@
 //! the journal has them, without `at` and `turn`, each `failed` with its
 //! `why`. A chat that takes it in renames it `<agent>-<session>.<pid>.<n>.taken`
 //! and removes that only once it has them kept: a claim of a chat that no
-//! longer runs is the next one's to take.
+//! longer runs is the next one's to take. Beside it, in `chats/draft`, is
+//! what stood in the field of such a chat (`Talk::take_draft`).
 
 use super::js::J;
 use std::io::Write;

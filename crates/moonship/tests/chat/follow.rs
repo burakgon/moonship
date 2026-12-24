@@ -1966,6 +1966,40 @@ fn a_message_that_could_not_be_typed_stands_after_what_was_said_where_the_conver
     assert!(shown.contains(r#""text":"once it has its answer""#) && shown.contains(r#""state":"failed""#), "{shown}");
 }
 
+/// The words in the field of a chat beside a Terminal outlast that chat, which
+/// ends a minute after the last window went, and the Terminal too. In a chat
+/// that the conversation is resumed in they are that one's.
+#[test]
+fn the_words_in_the_field_beside_a_terminal_are_there_in_the_next_chat_of_the_conversation() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    let words = |lines: &[String]| lines.iter().rev().find(|line| line.contains(r#""draft":"#)).and_then(|line| field(line, "text"));
+    // Its minute is a second.
+    let mut follower = Follower::start(&ms, &id, 1000);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    assert_eq!(words(&first), None);
+    assert!(client.ask(r#"{"do":"draft","text":"half a thought"}"#).contains(r#""ok":true"#));
+    drop(client);
+    follower.ended(Duration::from_secs(90));
+    let (_, first) = Client::reach(&ms, &id);
+    assert_eq!(words(&first).as_deref(), Some("half a thought"));
+    // Another conversation begun in the Terminal has them, and that before
+    // no more.
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "/clear", "cleared", 1);
+    client.until(|l| l.contains("A new conversation began in the Terminal."));
+    say(&ms, &id, "said after it", "answered", 1);
+    client.until(|l| l.contains("Terminal answer to: said after it"));
+    assert_eq!(in_folders(&ms, "draft").len(), 1);
+    assert!(client.ask(r#"{"do":"draft","text":"a whole one"}"#).contains(r#""ok":true"#));
+    ms.ok(&["close", &id]);
+    assert!(client.ends());
+    let resumed = ms.open(&[ms.dir.join("moonship").to_str().unwrap(), "chat", "--agent", "claude", "--resume", &session_with(&ms, "said after it")]);
+    let (_, first) = Client::hello(&ms, &resumed, r#"{"hello":1,"app":"test","last":40}"#);
+    assert!(words(&first).as_deref() == Some("a whole one") && first.concat().contains("said after it"), "{first:?}");
+    assert!(in_folders(&ms, "draft").is_empty());
+}
+
 /// A follower an older Moonship started gives way to this one's as a client
 /// comes, only while it holds nothing of its own: with a card open it stays,
 /// and the card with it (0.31.1).

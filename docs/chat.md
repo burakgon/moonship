@@ -782,7 +782,9 @@ are refused: a client that lets a person change what waits takes it back with `d
                                                                      else an error, and nothing is kept or told. Told to
                                                                      every client as `draft` and kept beside the
                                                                      conversation, so a window, a phone or the same window
-                                                                     after a restart or an update finds it. A client says it
+                                                                     after a restart or an update finds it: beside a
+                                                                     Terminal by the agent's conversation, for its next chat,
+                                                                     without its files (0.38). A client says it
                                                                      a moment after the person stops typing, and at once
                                                                      when the field is emptied or sent. A client whose draft
                                                                      was refused keeps it as its own: a `draft` told later
