@@ -16,7 +16,8 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 /// How long a toast stays, while the pointer is not on it; and one that
-/// says why something could not be done, which is read, not glanced at.
+/// says why something could not be done, or what a person does next, which is
+/// read, not glanced at.
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const FAILED_FOR: Duration = Duration::from_secs(10);
 /// How long until one is looked at again that stands until it is put away.
@@ -59,6 +60,8 @@ pub(super) struct Shown {
     undo: bool,
     /// It says what goes on, and stands until that is over: its number.
     meanwhile: Option<u32>,
+    /// It says what a person does next.
+    next: bool,
 }
 
 impl Shown {
@@ -66,6 +69,7 @@ impl Shown {
     fn left(&self) -> Duration {
         let stays = match self {
             Shown { meanwhile: Some(_), .. } => return MEANWHILE,
+            Shown { next: true, .. } => FAILED_FOR,
             Shown { undo: true, .. } => UNDO_FOR,
             Shown { failed: true, .. } => FAILED_FOR,
             _ => TOAST_FOR,
@@ -245,7 +249,7 @@ impl Viewer {
         {
             toasts.remove(oldest);
         }
-        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false, undo: false, meanwhile: None });
+        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false, undo: false, meanwhile: None, next: false });
 
         view.waker().wake_after(TOAST_FOR);
         view.request_frame();
@@ -332,6 +336,13 @@ impl Viewer {
         });
         if !there {
             self.toast_failed(view, words);
+        }
+    }
+
+    /// What was said last tells what a person does next.
+    pub(super) fn toast_says_next(&mut self) {
+        if let Some(shown) = self.floating.toasts.last_mut() {
+            shown.next = true;
         }
     }
 
@@ -637,7 +648,15 @@ fn split_tip(text: &str) -> (String, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::split_tip;
+    use super::*;
+
+    #[test]
+    fn what_a_person_does_next_stands_as_long_as_why_something_failed() {
+        let since = Instant::now().checked_sub(UNDO_FOR + Duration::from_secs(1)).unwrap();
+        let shown = |failed: bool, undo: bool, next: bool| Shown { icon: None, failed, words: String::new(), action: None, since, held: false, undo, meanwhile: None, next };
+        assert!(shown(false, false, false).left().is_zero() && shown(false, true, false).left().is_zero());
+        assert!([shown(true, false, false), shown(false, false, true), shown(false, true, true)].iter().all(|shown| !shown.left().is_zero()));
+    }
 
     #[test]
     fn a_tips_key_in_brackets_goes_in_a_cap() {

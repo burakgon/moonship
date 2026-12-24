@@ -93,17 +93,19 @@ impl Repositories {
     }
 }
 
-/// "server was added.", and what gives the folder to the agents that run in
-/// a Terminal where it was: nobody tells those by themselves, as a chat does.
-fn was_added(name: &str, agents: &[Agent], way: &str) -> String {
-    let rest = match agents {
+/// Behind "server was added.": what gives the folder to the agents that run
+/// in a Terminal where it was. Nobody tells those by themselves, as a chat
+/// does. `way` leads there from the folder they work in, and one that lies in
+/// that is at hand already.
+fn gives(agents: &[Agent], way: &str) -> String {
+    match agents {
+        _ if !way.starts_with("..") => String::new(),
         [] => String::new(),
         [agent @ (Agent::Claude | Agent::Antigravity)] => format!(" Start {} again to give it the folder, or type /add-dir {way}.", agent.title()),
         [Agent::Codex] => " Send its next message from the chat, or start Codex again, to give it the folder.".to_owned(),
         [agent] => format!(" Start {} again to give it the folder.", agent.title()),
         _ => " Start its agents again to give them the folder.".to_owned(),
-    };
-    format!("{name} was added.{rest}")
+    }
 }
 
 /// Whether the folder a computer's shells start in is the one at `root`.
@@ -359,8 +361,11 @@ impl Viewer {
                 let one = body.arr("repositories").iter().find(|one| one.str("id") == Some(&id));
                 let (name, at) = one.map_or((asked.what.named(), ""), |one| (one.str("name").unwrap_or_default(), one.str("at").unwrap_or_default()));
                 let agents = bar.projects.own_folder(root).map(|ws| bar.agents_in_terminals(ws)).unwrap_or_default();
-                let words = was_added(name, &agents, at);
-                self.tell_done(view, words, Back::Repository(computer, What::Remove { root: root.clone(), id, folder: folder.clone() }));
+                let next = gives(&agents, at);
+                self.tell_done(view, format!("{name} was added.{next}"), Back::Repository(computer, What::Remove { root: root.clone(), id, folder: folder.clone() }));
+                if !next.is_empty() {
+                    self.toast_says_next();
+                }
             }
             What::Remove { root, folder, .. } => {
                 let words = format!("{} was taken out. Nothing was deleted.", asked.what.named());
@@ -370,8 +375,11 @@ impl Viewer {
                 let ws = bar.projects.find(row);
                 let way = ws.zip(body.str("folder")).map(|(ws, folder)| way(&ws.folder, folder)).unwrap_or_default();
                 let agents = ws.map(|ws| bar.agents_in_terminals(ws)).unwrap_or_default();
-                let words = was_added(body.str("name").unwrap_or(name), &agents, &way);
-                self.toast(view, None, words, None);
+                let next = gives(&agents, &way);
+                self.toast(view, None, format!("{} was added.{next}", body.str("name").unwrap_or(name)), None);
+                if !next.is_empty() {
+                    self.toast_says_next();
+                }
                 // What a person should look at goes by itself.
                 if let Some(warning) = body.str("warning").filter(|words| !words.is_empty()) {
                     self.tell_failure(view, warning);
@@ -389,13 +397,15 @@ mod tests {
     /// be told, each in its own way.
     #[test]
     fn what_gives_an_agent_in_a_terminal_the_folder_is_said_with_it() {
-        let says = |agents: &[Agent]| was_added("server", agents, "../server");
-        assert_eq!(says(&[]), "server was added.");
-        assert_eq!(says(&[Agent::Claude]), "server was added. Start Claude Code again to give it the folder, or type /add-dir ../server.");
-        assert_eq!(says(&[Agent::Antigravity]), "server was added. Start Antigravity again to give it the folder, or type /add-dir ../server.");
-        assert_eq!(says(&[Agent::Codex]), "server was added. Send its next message from the chat, or start Codex again, to give it the folder.");
-        assert_eq!(says(&[Agent::Pi]), "server was added. Start Pi again to give it the folder.");
-        assert_eq!(says(&[Agent::Claude, Agent::Codex]), "server was added. Start its agents again to give them the folder.");
+        let says = |agents: &[Agent]| gives(agents, "../server");
+        assert_eq!(says(&[]), "");
+        assert_eq!(says(&[Agent::Claude]), " Start Claude Code again to give it the folder, or type /add-dir ../server.");
+        assert_eq!(says(&[Agent::Antigravity]), " Start Antigravity again to give it the folder, or type /add-dir ../server.");
+        assert_eq!(says(&[Agent::Codex]), " Send its next message from the chat, or start Codex again, to give it the folder.");
+        assert_eq!(says(&[Agent::Pi]), " Start Pi again to give it the folder.");
+        assert_eq!(says(&[Agent::Claude, Agent::Codex]), " Start its agents again to give them the folder.");
+        // In the folder they work in they have it.
+        assert_eq!([gives(&[Agent::Claude], "vendor/server"), gives(&[Agent::Claude, Agent::Pi], "server")], ["", ""]);
     }
 
     /// Another repository goes into a project of a computer that keeps several
