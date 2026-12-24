@@ -175,7 +175,9 @@ final class ChatFeed {
         self.bridge = bridge
         retry?.cancel()
         guard let bridge else {
+            // A computer that is disconnected by hand ends no stream first.
             session.disconnect()
+            ready = false
             return
         }
         do {
