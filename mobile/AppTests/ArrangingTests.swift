@@ -157,10 +157,12 @@ import XCTest
         let arranger = arranger(stage, marking)
         let why = "This group is not in the list any more. Refresh Projects."
         stage.computer.answers["groups"] = { _ in why }
+        try await stage.until("The group is not there") { !arranger.groups.isEmpty }
         let lists = stage.computer.asked("list").count
-        arranger.apart("work")
+        arranger.apart(try XCTUnwrap(arranger.groups.first))
         try await stage.until("It is not said") { marking.said != nil }
         XCTAssertEqual(marking.said?.words, ChatWords.local(why))
+        XCTAssertNil(marking.said?.undo)
         // The list it was asked of was not that of now: it is read.
         try await stage.until("The list is not read") { stage.computer.asked("list").count > lists }
         XCTAssertEqual(stage.computer.asked("groups"), [["groups", "apart", "work"]])
@@ -191,6 +193,42 @@ import XCTest
         arranger.move(.project("/w/shop"), up: false)
         try await stage.until("It is not said") { marking.said?.words == ArrangeIssue.older.words("Office") }
         XCTAssertEqual(stage.computer.asked("order"), [])
+    }
+
+    /// That a group was taken apart is said, and Undo makes it again: with
+    /// its name and its colour, of those of its projects that went into no
+    /// other since.
+    func testAGroupTakenApartIsMadeAgainByUndo() async throws {
+        let order = Order()
+        let stage = try await stage(order)
+        defer { stage.close() }
+        let marking = ListMarking()
+        let arranger = arranger(stage, marking)
+        try await stage.until("The group is not there") { !arranger.groups.isEmpty }
+        let work = try XCTUnwrap(arranger.groups.first)
+        stage.computer.answers["groups"] = { words in
+            switch words[1] {
+            case "apart":
+                order.tops = [
+                    .project("shop"), .project("orbit"), .group(id: "side", name: "Side", colour: "red", ["atlas"]),
+                    .project("notes"),
+                ]
+            case "new": order.tops[1] = .group(id: "again", name: words[2], colour: "green", ["orbit"])
+            default: order.tops[1] = .group(id: words[2], name: "Work", colour: words[3], ["orbit"])
+            }
+            return order.told
+        }
+        arranger.apart(work)
+        try await stage.until("It is not said") { marking.said?.undo != nil }
+        XCTAssertEqual(marking.said?.words, String(localized: "Taken apart. Its projects stay where they are."))
+        XCTAssertEqual(arranger.groups.map(\.name), ["Side"])
+        marking.said?.undo?()
+        XCTAssertNil(marking.said)
+        try await stage.until("It is not made again") { arranger.groups.first { $0.name == "Work" }?.colour == "blue" }
+        XCTAssertEqual(
+            stage.computer.asked("groups").map { $0.dropFirst().joined(separator: " ") },
+            ["apart work", "new Work /w/orbit", "color again blue"])
+        XCTAssertNil(marking.said)
     }
 
     /// A press on a group's heading folds it on this phone alone; folded, its

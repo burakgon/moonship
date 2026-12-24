@@ -6,6 +6,7 @@
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::icons::Icon;
+use crate::app::projects::ProjectGroup;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
 use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Until, UntilOutcome};
 use crate::notifications::{Kind, Read, Ways};
@@ -13,9 +14,9 @@ use crate::rows::{Put, Row};
 
 #[derive(Default)]
 pub(super) struct Tidying {
-    /// What each toast's Undo asks, by the command its Undo gives: the
-    /// newest last, as many as there are toasts at most.
-    undos: Vec<(isize, Asks)>,
+    /// What each toast's Undo does, by the command it gives: the newest
+    /// last, as many as there are toasts at most.
+    undos: Vec<(isize, Back)>,
     told: isize,
     /// Asks on their way, and what they were about.
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
@@ -47,6 +48,15 @@ impl Tidying {
 
 /// What is asked of each computer to put rows back.
 type Asks = Vec<(Connection, Vec<String>)>;
+
+/// The way back from what was done to the list of a computer.
+pub(super) enum Back {
+    Rows(Asks),
+    /// The group that was taken apart there is made again.
+    Group(String, ProjectGroup),
+    /// The project with this folder that was archived there is shown again.
+    Project(String, String),
+}
 
 /// The first command a toast's Undo of rows gives: one a toast.
 const UNDO_ROWS: isize = 1 << 21;
@@ -305,15 +315,15 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.let_go();
         }
-        self.tell_rows(view, words, undo);
-    }
-
-    /// Says what was done to rows, with Undo for what undoes it.
-    fn tell_rows(&mut self, view: View, words: String, undo: Asks) {
         if undo.is_empty() {
             self.toast(view, None, words, None);
-            return;
+        } else {
+            self.tell_done(view, words, Back::Rows(undo));
         }
+    }
+
+    /// Says what was done to the list, with Undo for what undoes it.
+    pub(super) fn tell_done(&mut self, view: View, words: String, undo: Back) {
         self.tidying.told = (self.tidying.told + 1) % 1000;
         let command = UNDO_ROWS + self.tidying.told;
         self.tidying.undos.push((command, undo));
@@ -692,8 +702,11 @@ impl Viewer {
         if let Event::Command(number) = event
             && let Some(at) = self.tidying.undos.iter().position(|(command, _)| command == number)
         {
-            let (_, undo) = self.tidying.undos.remove(at);
-            self.tidying.sending.push(tidy::send(undo, view.waker()));
+            match self.tidying.undos.remove(at).1 {
+                Back::Rows(asks) => self.tidying.sending.push(tidy::send(asks, view.waker())),
+                Back::Group(computer, group) => self.group_again(view, &computer, &group),
+                Back::Project(computer, root) => self.project_flag(view, &computer, &root, "archived", false),
+            }
             view.request_frame();
             return true;
         }

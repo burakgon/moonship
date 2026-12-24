@@ -168,8 +168,35 @@ struct ListArranger {
 
     func recolour(_ group: String, _ colour: String?) { change { ["groups", "color", group, colour ?? "none"] } }
 
-    /// Takes a group apart: its projects stay where they stand.
-    func apart(_ group: String) { change { ["groups", "apart", group] } }
+    /// Takes a group apart: its projects stay where they stand. That is
+    /// said, with the way back to its name and its colour.
+    func apart(_ group: ProjectGroup) {
+        Task {
+            do throws(ArrangeIssue) {
+                try await host.projects.arrange(on: host) { ["groups", "apart", group.id] }
+                let words = String(localized: "Taken apart. Its projects stay where they are.")
+                withAnimation { marking.said = .init(words: words, undo: { again(group) }) }
+            } catch { say(error) }
+        }
+    }
+
+    /// Makes a group again that was taken apart, of those of its projects
+    /// that went into no other since.
+    private func again(_ group: ProjectGroup) {
+        marking.said = nil
+        Task {
+            do throws(ArrangeIssue) {
+                try await host.projects.arrange(on: host) {
+                    let left = group.projects.filter { root in !groups.contains { $0.projects.contains(root) } }
+                    return left.isEmpty ? nil : ["groups", "new", group.name] + left
+                }
+                // It has a colour no other has until it has its own again.
+                try await host.projects.arrange(on: host) {
+                    groups.first { $0.name == group.name }.map { ["groups", "color", $0.id, group.colour ?? "none"] }
+                }
+            } catch { say(error) }
+        }
+    }
 
     /// Says that its Moonship is too old for this.
     func older() { say(.older) }
@@ -291,7 +318,7 @@ struct GroupItems: View {
                 }
             }
             Section {
-                Button("Take Group Apart", systemImage: "rectangle.dashed") { arranger.apart(group.id) }
+                Button("Take Group Apart", systemImage: "rectangle.dashed") { arranger.apart(group) }
             }
             if flat { colours }
         }

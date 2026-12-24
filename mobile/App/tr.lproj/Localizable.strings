@@ -1997,6 +1997,7 @@
 "Pink" = "Pembe";
 "Yellow" = "Sarı";
 "Take Group Apart" = "Grubu Dağıt";
+"Taken apart. Its projects stay where they are." = "Dağıtıldı. Projeleri yerinde kalır.";
 "Update Moonship on %@ to arrange its projects." = "Projelerini düzenlemek için %@ üzerindeki Moonship’i güncelleyin.";
 "%@ is not connected. Nothing was moved." = "%@ bağlı değil. Hiçbir şey taşınmadı.";
 "%@ did not answer. The list shows whether it was done." = "%@ yanıt vermedi. Yapılıp yapılmadığı listede görünür.";

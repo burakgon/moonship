@@ -1,6 +1,8 @@
 //! A project pinned first in the list, or archived out of it, from its row's
 //! menu (0.31): asked of its computer off the window's thread, as its page's
-//! "…" does, and the list read again once it is kept.
+//! "…" does, and the list read again once it is kept. One that left the list
+//! is said, with Undo, as an archived workspace is.
+use super::tidying::Back;
 use super::*;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static KEPT: AtomicBool = AtomicBool::new(false);
 /// Why its computer refused one: an older Moonship says it in words.
 static REFUSED: Mutex<Option<String>> = Mutex::new(None);
+/// The projects archived since the window looked last: the computer of each
+/// and its folder.
+static LEFT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 impl Viewer {
     pub(super) fn project_flag(&mut self, view: View, computer: &str, root: &str, key: &'static str, on: bool) {
@@ -17,7 +22,15 @@ impl Viewer {
         let (root, waker) = (root.to_owned(), view.waker());
         let _ = std::thread::Builder::new().name("project-flag".into()).spawn(move || {
             match crate::app::projects::request(&route, &["settings", &root, key, if on { "on" } else { "off" }]) {
-                Ok(_) => KEPT.store(true, Ordering::Relaxed),
+                Ok(_) => {
+                    if key == "archived"
+                        && on
+                        && let Ok(mut left) = LEFT.lock()
+                    {
+                        left.push((route.name().to_owned(), root));
+                    }
+                    KEPT.store(true, Ordering::Relaxed);
+                }
                 Err(why) => {
                     let why = if why.starts_with("Use projects settings") || why == crate::projects::UNKNOWN { format!("Update Moonship on {} to pin or archive a project.", route.name()) } else { why };
                     if let Ok(mut refused) = REFUSED.lock() {
@@ -36,6 +49,11 @@ impl Viewer {
         }
         if !KEPT.swap(false, Ordering::Relaxed) {
             return;
+        }
+        for (computer, root) in LEFT.lock().map(|mut left| std::mem::take(&mut *left)).unwrap_or_default() {
+            let name = self.projects_of(&computer).and_then(|projects| projects.saved().find(|ws| ws.root == root)).map(|ws| ws.project.clone());
+            let name = name.unwrap_or_else(|| root.rsplit('/').next().unwrap_or_default().to_owned());
+            self.tell_done(view, format!("Archived {name}. Nothing was deleted."), Back::Project(computer, root));
         }
         if let Some(bar) = &mut self.bar {
             bar.projects.refresh();

@@ -174,7 +174,8 @@ terminal](#codex-its-ports-and-its-variables). A variable can be ticked
 project's menu in the list has it: it names the tabs that close, the rows that
 leave the list and the settings that go, and does it once you say so. Its
 files stay where they are. A pinned project stands first in the list;
-an archived one leaves it, and the list's foot says “2 archived · Show”.
+an archived one leaves it, with **Undo** beside what is said, and the list's
+foot says “2 archived · Show”, where its menu has **Restore**.
 
 A clone that failed gives its reason first, such as “No repository at that
 address.” or “The network did not answer.”, with **Edit Address**, **Try
@@ -351,7 +352,7 @@ leaves it.
   sight.
 - A second click on its name writes it anew. Its menu has that as **Rename
   Group…**, its **Colour**, and **Take Group Apart**, which leaves the projects
-  where they are.
+  where they are and offers **Undo**.
 - **Move Up** and **Move Down** in the menu of a project, a workspace or a group
   go one step. On a Mac **⌃⌥⌘↑** and **⌃⌥⌘↓** do so with what you are in.
 - While a filter leaves out part of the list, nothing in it is moved.

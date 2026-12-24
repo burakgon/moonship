@@ -1,6 +1,7 @@
 //! The list in the person's own order, and their groups: moved, named,
 //! coloured and folded in the window, kept by the computer that has the
 //! projects and the same in every other window.
+use super::closing::{press_offer, toasts};
 use super::*;
 
 const RETURN: u16 = 0x24;
@@ -164,10 +165,38 @@ fn the_menus_put_projects_in_groups_and_in_order_and_every_window_has_it() {
     app.menu_of("list-group local.Work");
     app.choose("Take Group Apart");
     stands(&mut other, "local", "Notes Orbit Atlas Lumen");
+    // That is said, and Undo makes it again as it was, for every window.
+    assert_eq!(toasts(&mut app), ["Took Work apart. Its projects stay where they are. | Undo"]);
+    press_offer(&mut app);
+    stands(&mut other, "local", "Notes <Work green open> Orbit Atlas Lumen");
+    assert!(toasts(&mut app).is_empty());
+    app.menu_of("list-group local.Work");
+    app.choose("Take Group Apart");
+    stands(&mut other, "local", "Notes Orbit Atlas Lumen");
     // A window opened later has it as well.
     drop(other);
     let mut later = App::start(&host, &["app", "--control"]);
     stands(&mut later, "local", "Notes Orbit Atlas Lumen");
+}
+
+#[test]
+fn a_group_made_again_leaves_a_project_where_it_was_put_since() {
+    let host = Client::new();
+    let mut app = window(&host, &["Orbit", "Atlas", "Notes"]);
+    app.menu_of("workspace local.Orbit");
+    app.choose("New Group…");
+    writes(&mut app, "Work");
+    app.menu_of("workspace local.Atlas");
+    app.choose("Work");
+    stands(&mut app, "local", "<Work blue open> Orbit Atlas Notes");
+    app.menu_of("list-group local.Work");
+    app.choose("Take Group Apart");
+    until(|| !host.ok(&["projects", "list"]).contains(r#""name":"Work""#));
+    let atlas = host.0.join("Atlas").canonicalize().unwrap();
+    host.ok(&["projects", "groups", "new", "Trials", atlas.to_str().unwrap()]);
+    stands(&mut app, "local", "Orbit <Trials blue open> Atlas Notes");
+    press_offer(&mut app);
+    stands(&mut app, "local", "<Work blue open> Orbit <Trials blue open> Atlas Notes");
 }
 
 #[test]

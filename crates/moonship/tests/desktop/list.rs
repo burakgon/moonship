@@ -1,5 +1,6 @@
 //! The list of workspaces on one computer, and the room it and the panel
 //! leave for the work between them.
+use super::closing::{press_offer, toasts};
 use super::*;
 
 /// The workspaces of the list, from its top.
@@ -611,7 +612,14 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
     }
     let at = |item: &str| items.iter().position(|it| it == item).unwrap();
     assert!(at("Pin to Top") + 1 == at("Archive") && at("Project Settings…") < at("Remove from Moonship…"), "{items:?}");
-    // Archived, it leaves the list; shown again, its menu takes it back.
+    // Archived, it leaves the list, which is said, with Undo.
+    app.choose("Archive");
+    until(|| !rows(&mut app).contains(&"Orbit".to_owned()));
+    until(|| toasts(&mut app) == ["Archived Orbit. Nothing was deleted. | Undo"]);
+    press_offer(&mut app);
+    until(|| rows(&mut app).contains(&"Orbit".to_owned()));
+    // Shown again among the archived ones, its menu takes it back.
+    app.menu_of("workspace local.Orbit");
     app.choose("Archive");
     until(|| !rows(&mut app).contains(&"Orbit".to_owned()));
     see(&mut app, "\nlist-archived ");

@@ -59,7 +59,8 @@ The list stands in your order. Hold a project, a workspace or a group for
 or takes it out, and **New Group…** there makes one for it. A tap on a
 group's heading folds it, on this phone alone: under it stay the rows that
 need you. Hold the heading to rename the group, give it a colour or take it
-apart, which leaves its projects where they are. **Pin to Top** puts a
+apart, which leaves its projects where they are; **Undo** makes it again.
+**Pin to Top** puts a
 project above every group, and **Archive** takes it out of the list into
 **Archived** at its end, with **Restore**. The computer keeps all of this for
 every window and phone; on an earlier Moonship it cannot, and the phone says

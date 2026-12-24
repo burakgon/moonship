@@ -4,7 +4,8 @@
 //! the projects keeps it, and tells every window and phone.
 use super::menu::{Menu, Offer};
 use super::*;
-use crate::app::projects::{NAMING, Projects, not_there, older_there};
+use super::tidying::Back;
+use crate::app::projects::{NAMING, ProjectGroup, Projects, not_there, older_there};
 use crate::app::sidebar::{Action, Banded, Landing, Thing};
 use crate::projects::settings::COLORS;
 
@@ -17,6 +18,8 @@ pub(super) enum Arrange {
     Group(String),
     /// Another name for the group with this id.
     Name(String),
+    /// The group with this id is none any more.
+    Apart(String),
 }
 
 impl Arrange {
@@ -50,7 +53,13 @@ impl Viewer {
     pub(super) fn take_arrange(&mut self, view: View, computer: &str, what: Arrange) {
         match what {
             Arrange::Do(words) => {
-                self.arrange(view, computer, &words.iter().map(String::as_str).collect::<Vec<_>>());
+                let _ = self.arrange(view, computer, &words.iter().map(String::as_str).collect::<Vec<_>>());
+            }
+            Arrange::Apart(id) => {
+                let Some(group) = self.projects_of(computer).and_then(|projects| projects.group(&id)).cloned() else { return };
+                if self.arrange(view, computer, &["groups", "apart", &id]).is_ok() {
+                    self.tell_done(view, format!("Took {} apart. Its projects stay where they are.", group.name), Back::Group(computer.to_owned(), group));
+                }
             }
             Arrange::Group(root) => {
                 if let Err(why) = self.projects_to_arrange(computer).and_then(|projects| projects.begin_group(&root)) {
@@ -68,17 +77,34 @@ impl Viewer {
         }
     }
 
+    /// Makes a group again that was taken apart, with its name and its
+    /// colour, of those of its projects that went into no other since.
+    pub(super) fn group_again(&mut self, view: View, computer: &str, group: &ProjectGroup) {
+        let free = |projects: &Projects, root: &str| projects.group_of(root).is_none() && projects.saved().any(|ws| ws.root == root);
+        let left: Vec<&str> = match self.projects_of(computer) {
+            Some(projects) => group.projects.iter().map(String::as_str).filter(|root| free(projects, root)).collect(),
+            None => return self.tell_failure(view, &not_there(computer)),
+        };
+        if left.is_empty() {
+            return;
+        }
+        if let Ok(Some(id)) = self.arrange(view, computer, &[&["groups", "new", &group.name], &left[..]].concat()) {
+            let colour = group.hue.and_then(|hue| COLORS.get(hue)).copied().unwrap_or("none");
+            let _ = self.arrange(view, computer, &["groups", "color", &id, colour]);
+        }
+    }
+
     /// Changes a computer's list in the words of its command, or says why
     /// it does not. Of a new group, the id it goes by.
-    fn arrange(&mut self, view: View, computer: &str, words: &[&str]) -> Option<String> {
+    fn arrange(&mut self, view: View, computer: &str, words: &[&str]) -> Result<Option<String>, ()> {
         match self.projects_to_arrange(computer).and_then(|projects| projects.arrange(words)) {
             Ok(made) => {
                 self.arranged(view);
-                made
+                Ok(made)
             }
             Err(why) => {
                 self.tell_failure(view, &why);
-                None
+                Err(())
             }
         }
     }
@@ -120,13 +146,13 @@ impl Viewer {
         let Some((computer, thing, landing)) = self.bar.as_mut().and_then(Bar::let_fall) else { return };
         match landing {
             Landing::Moved(words) => {
-                self.arrange(view, &computer, &words.iter().map(String::as_str).collect::<Vec<_>>());
+                let _ = self.arrange(view, &computer, &words.iter().map(String::as_str).collect::<Vec<_>>());
             }
             // Two projects put together are a group from now on; what it is
             // called is written next, and Esc leaves it with this name.
             Landing::With(project) => {
                 let name = self.projects_of(&computer).map(Projects::free_name).unwrap_or_default();
-                if let Some(id) = self.arrange(view, &computer, &["groups", "new", &name, &project, thing.word()]) {
+                if let Ok(Some(id)) = self.arrange(view, &computer, &["groups", "new", &name, &project, thing.word()]) {
                     self.write_group_name(view, &computer, &id);
                 }
             }
@@ -288,7 +314,7 @@ impl Viewer {
         colours.dot(None);
         menu.sub("Colour", colours);
         menu.rule();
-        menu.add("Take Group Apart", offer(Arrange::words(["groups", "apart", &group.id])));
+        menu.add("Take Group Apart", offer(Arrange::Apart(group.id.clone())));
         menu
     }
 
@@ -342,7 +368,7 @@ impl Viewer {
         let (side, beside) = if command == Command::MoveUp { ("before", up) } else { ("after", down) };
         // At the end of its row it stays where it is.
         let Some(beside) = beside else { return };
-        self.arrange(view, &computer, &["order", thing.word(), side, &beside]);
+        let _ = self.arrange(view, &computer, &["order", thing.word(), side, &beside]);
         if let Some(bar) = &mut self.bar {
             bar.show_thing(&computer, &thing);
         }

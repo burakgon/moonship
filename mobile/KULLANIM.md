@@ -65,7 +65,8 @@ gruba koyar ya da grubundan çıkarır; oradaki **Yeni Grup…** ona yeni bir gr
 açar. Grubun başlığına dokununca grup yalnızca bu telefonda katlanır, altında
 sizi bekleyen satırlar kalır. Başlığa uzun basınca grubu yeniden
 adlandırabilir, ona renk verebilir ya da **Grubu Dağıt** ile dağıtabilirsiniz;
-projeleri yerinde kalır. **En Üste Sabitle** projeyi bütün grupların üstüne
+projeleri yerinde kalır, **Geri Al** grubu geri getirir. **En Üste Sabitle**
+projeyi bütün grupların üstüne
 koyar. **Arşivle** onu listeden çıkarır, listenin sonundaki **Arşivlenenler**
 satırına koyar; **Geri Yükle** oradan geri getirir. Bunların hepsini bilgisayar
 bütün pencereler ve telefonlar için tutar. Eski bir Moonship bunu yapamaz;
