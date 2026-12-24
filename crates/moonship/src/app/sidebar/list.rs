@@ -166,6 +166,8 @@ pub struct Entry {
     /// Its branch, or the project it belongs to.
     aside: String,
     folder: String,
+    /// That folder is one of its own, not the project's.
+    apart: bool,
     /// What the one agent says that asks most of the user, for how long, and
     /// how it goes: as if there were no other.
     line: String,
@@ -592,6 +594,8 @@ pub struct List {
     /// The projects folded, each by its computer's name and its folder.
     away: HashSet<(String, String)>,
     pub(super) places: Vec<Place>,
+    /// The lines that end a group, before a project in none.
+    rules: Vec<Rect>,
     scroll: f64,
     most: f64,
     /// Bring the row in front into view once.
@@ -627,6 +631,7 @@ impl Default for List {
             folded: HashSet::new(),
             away: HashSet::new(),
             places: Vec::new(),
+            rules: Vec::new(),
             scroll: 0.,
             most: 0.,
             reveal: true,
@@ -1108,6 +1113,7 @@ impl Bar {
             shared: 0,
             aside: self.called(&start.root, &start.project),
             folder: String::new(),
+            apart: false,
             line: start.failed.clone().unwrap_or_else(|| "Starting…".into()),
             age: String::new(),
             state: if start.failed.is_some() { State::Failed } else { State::Working },
@@ -1202,6 +1208,7 @@ impl Bar {
             shared: if main && called == ws.project { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { called },
             folder: self.abbreviate(&ws.folder),
+            apart: ws.folder != ws.root,
             line: if leaving {
                 "Deleting…".into()
             } else {
@@ -1426,12 +1433,13 @@ impl Bar {
             self.list.groups[at] = self.group(&self.list.active, status, detail);
         }
         self.list.places.clear();
+        self.list.rules.clear();
         if !self.listed() {
             return;
         }
         let (px, side) = (|n: f64| (n * self.scale).round() as i32, self.side());
         let (top, bottom) = (self.list_top(), self.list_bottom());
-        let mut places = Vec::new();
+        let (mut places, mut rules) = (Vec::new(), Vec::new());
         let mut y = top;
         let mut put = |y: &mut i32, left: f64, height: f64, kind| {
             places.push(Place { rect: Rect { x: px(left), y: *y, width: side - px(left + 10.), height: px(height) }, kind });
@@ -1456,6 +1464,8 @@ impl Bar {
             // group whose heading was put last, and whether that is what
             // stands right above.
             let (mut begun, mut told, mut headed) = (false, None, false);
+            // Whether the block before is of a group.
+            let mut within = false;
             while row < group.rows.len() {
                 let block = group.block(row);
                 // An archived project is left out, unless they are shown
@@ -1503,9 +1513,15 @@ impl Bar {
                         continue;
                     }
                 }
-                // One in no group is not taken for one of the folded group
-                // right above it.
-                if std::mem::take(&mut headed) && block[0].grouped.is_none() && !block[0].temp {
+                // One in no group is not taken for one of the group right
+                // above it: it stands apart from its folded heading, and
+                // under a line from the last of those that show.
+                let alone = block[0].grouped.is_none() && !block[0].temp;
+                if std::mem::take(&mut headed) && alone {
+                    y += px(7.);
+                } else if std::mem::replace(&mut within, block[0].grouped.is_some()) && alone {
+                    y += px(if spaced { 0. } else { 6. });
+                    rules.push(Rect { x: px(18.), y, width: side - px(36.), height: px(1.) });
                     y += px(7.);
                 }
                 // A temp project is a row of two lines: eight points under
@@ -1645,10 +1661,10 @@ impl Bar {
         }
         self.list.scroll = self.list.scroll.clamp(0., self.list.most);
         let offset = self.list.scroll.round() as i32;
-        for place in &mut places {
-            place.rect.y -= offset;
+        for rect in places.iter_mut().map(|place| &mut place.rect).chain(&mut rules) {
+            rect.y -= offset;
         }
-        self.list.places = places;
+        (self.list.places, self.list.rules) = (places, rules);
     }
 
     pub fn scroll_list(&mut self, dy: f64, precise: bool) -> bool {
@@ -1837,6 +1853,9 @@ impl Bar {
             if place.rect.y < bottom && place.rect.y + place.rect.height > top {
                 self.place_marks(place, hovered, theme, marks);
             }
+        }
+        for rule in self.list.rules.iter().filter(|rule| (top..bottom).contains(&rule.y)) {
+            marks.push(filled(*rule, 0., self.scale, theme.chrome.rule));
         }
         self.aim_marks(theme, marks);
         // Rows pass under the lines that stay, and end in the list's box:
@@ -2142,7 +2161,7 @@ impl Bar {
             icon: one.map_or(Icon::Branch, |agent| agent.icon),
             name: &entry.name,
             shared: entry.shared,
-            apart: one.is_some(),
+            apart: one.is_some() && entry.apart,
             line: if says { &entry.line } else { "" },
             age: if says { &entry.age } else { "" },
             state: if entry.spreads() { State::Quiet } else { entry.state },
@@ -2561,6 +2580,24 @@ mod tests {
         bar.projects.index();
         bar.projects.ready = true;
         bar
+    }
+
+    /// The branch at the end of a row is for work in a folder of its own: work
+    /// that goes on in the project's own folder has none.
+    #[test]
+    fn only_work_in_a_folder_of_its_own_has_the_sign_of_one() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[]), ("orbit", "", "Fix the list", "main", &[1]), ("orbit", "/ws/flaky", "Flaky test", "ms/flaky", &[2])]);
+        agent(&mut bar, 1, "idle", "Looks right");
+        agent(&mut bar, 2, "idle", "Looks right");
+        shown(&mut bar);
+        let theme = Theme::named("dark").unwrap();
+        let mut marks = Vec::new();
+        bar.list_marks(&theme, &mut marks);
+        let signed = |row: usize| {
+            let r = bar.list.places.iter().find(|place| place.kind == Kind::Entry(0, row)).unwrap().rect;
+            marks.iter().any(|mark| matches!(mark, Mark::Icon { icon: Icon::Branch, y, .. } if (r.y..r.y + r.height).contains(y)))
+        };
+        assert_eq!([signed(1), signed(2)], [false, true]);
     }
 
     #[test]

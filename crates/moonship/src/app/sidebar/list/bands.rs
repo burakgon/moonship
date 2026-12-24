@@ -286,6 +286,31 @@ pub(super) mod tests {
         assert_eq!((next.x, next.width, next.height), (10, bar.side() - 20, 30));
     }
 
+    /// A project in no group that comes right after a group's last one stood
+    /// there as another of the group's.
+    #[test]
+    fn a_line_ends_a_group_before_a_project_in_none() {
+        let mut bar = grouped(&[("Work", &["orbit", "atlas"])]);
+        let ends = |bar: &Bar, what: &str| bar.describe().lines().find(|line| line.starts_with(&format!("workspace local.{what} "))).map(|line| line.split(' ').skip(2).take(4).map(|n| n.parse::<i32>().unwrap()).collect::<Vec<_>>()).unwrap();
+        let line = bar.list.rules[..].to_vec();
+        assert_eq!(line.len(), 1);
+        let last = bar.list.places.iter().find(|place| place.kind == Kind::Agent(0, 2, 0)).unwrap().rect;
+        assert!(last.y + last.height < line[0].y && line[0].y + line[0].height < ends(&bar, "lumen")[1], "{last:?} {line:?}");
+        let theme = Theme::named("dark").unwrap();
+        let mut marks = Vec::new();
+        bar.list_marks(&theme, &mut marks);
+        let drawn = |mark: &Mark| matches!(mark, Mark::Rect { x, y, width, height: 1, .. } if (*x, *y, i32::from(*width)) == (line[0].x, line[0].y, line[0].width));
+        assert!(marks.iter().any(drawn));
+        // None between two groups, whose headings part them, nor under a
+        // folded one that shows nothing.
+        bar.fold_project("local", "id-Work");
+        see(&mut bar);
+        assert!(bar.list.rules.is_empty());
+        let mut bar = grouped(&[("Work", &["orbit", "atlas"]), ("Trials", &["lumen", "kite"])]);
+        see(&mut bar);
+        assert!(bar.list.rules.is_empty());
+    }
+
     #[test]
     fn a_folded_group_tells_how_many_are_under_it_and_keeps_in_sight_only_who_needs_the_person() {
         let mut bar = grouped(&[("Side work", &["lumen", "orbit"])]);
