@@ -474,6 +474,8 @@ struct Turn {
     tests: bool,
     clips: Vec<J>,
     own: Vec<(String, String, Kind)>,
+    /// What was asked about: did hooks run some as Git did these.
+    asked: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 /// An edit of `what` in a later turn, at this place in the order of all.
@@ -483,7 +485,7 @@ fn edits(at: f64, what: &str) -> Step {
 
 impl Turn {
     fn new() -> Turn {
-        Turn { steps: Vec::new(), asks: Vec::new(), end: "done", files: None, look: None, ended: None, later: Vec::new(), agent: "pi", stands: FOLDER, tests: true, clips: Vec::new(), own: Vec::new() }
+        Turn { steps: Vec::new(), asks: Vec::new(), end: "done", files: None, look: None, ended: None, later: Vec::new(), agent: "pi", stands: FOLDER, tests: true, clips: Vec::new(), own: Vec::new(), asked: Default::default() }
     }
 
     /// A step that ended at `s1`'s second, `s2`'s and so on.
@@ -524,7 +526,11 @@ impl Turn {
     /// Its record, and where its agent's shell stands after it.
     fn ends_in(&self) -> (Option<J>, String) {
         let mut stands = self.stands.to_owned();
-        let facts = Facts { agent: self.agent, end: self.end, files: self.files, look: self.look, ended: self.ended, steps: self.steps.clone(), asks: self.asks.clone(), later: self.later.clone(), folder: FOLDER, clips: self.clips.clone(), own: &self.own, tests: &|| self.tests };
+        let hooked = |git: &[(String, String)]| {
+            self.asked.replace(git.to_vec());
+            false
+        };
+        let facts = Facts { agent: self.agent, end: self.end, files: self.files, look: self.look, ended: self.ended, steps: self.steps.clone(), asks: self.asks.clone(), later: self.later.clone(), folder: FOLDER, clips: self.clips.clone(), own: &self.own, tests: &|| self.tests, hooked: &hooked };
         (record(facts, &mut stands), stands)
     }
 
@@ -833,6 +839,29 @@ fn a_line_that_writes_a_file_itself_is_named_where_nobody_looked() {
         (after("echo x > src/a.rs", 0).looked(1, 1500.0), "stale tests passed"),
         (after("echo x > src/a.rs", 0).looked(1, 500.0), "passed tests 42"),
     ]);
+}
+
+#[test]
+fn what_git_did_that_hooks_run_with_is_asked_about_before_no_tests_ran_is_said() {
+    let asked = |line: &str| {
+        let turn = Turn::new().edit().ran(line, 0, "");
+        assert_eq!(turn.line(), "untested", "{line}");
+        turn.asked.take().into_iter().map(|(at, what)| format!("{what} in {at}")).collect::<Vec<_>>().join(", ")
+    };
+    for (line, git) in [
+        ("git commit -qam Retry", "commit in /home/ada/orbit"),
+        ("git add -A && git -c user.name=Ada commit -qm Retry && git push -q", "commit in /home/ada/orbit, push in /home/ada/orbit"),
+        ("cd web && git commit -qam Retry", "commit in /home/ada/orbit/web"),
+        ("git -C ../orbit-2 merge main", "merge in /home/ada/orbit-2"),
+        ("git status -s; git log -3 --oneline", ""),
+    ] {
+        assert_eq!(asked(line), git, "{line}");
+    }
+    // Nobody knows what they printed where that was taken away.
+    let commit = |part: bool, out: &str| Turn::new().edit().ran("git commit -qam Retry", 0, out).with(|turn| turn.steps[1].part = part).line();
+    assert_eq!([commit(false, ""), commit(true, "[main 3f2c1aa] Retry\n"), commit(true, "")], ["untested", "untested", "commands 1"]);
+    // What says itself how it ended is known all the same.
+    assert_eq!(Turn::new().ran("cargo test", 0, "").with(|turn| turn.steps[0].part = true).line(), "passed tests");
 }
 
 #[test]

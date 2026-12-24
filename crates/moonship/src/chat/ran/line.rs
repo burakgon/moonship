@@ -108,6 +108,9 @@ pub struct Part {
     /// those it is one of.
     pub breaks: Option<usize>,
     pub held: Vec<usize>,
+    /// What it does with Git that hooks of the repository's run with: in which
+    /// folder, and Git's own word for it.
+    pub hooks: Option<(String, String)>,
     /// It prints what others wrote.
     prints: bool,
     pipe: usize,
@@ -633,6 +636,7 @@ struct Is {
     idle: bool,
     tame: bool,
     prints: bool,
+    hooks: Option<(String, String)>,
 }
 
 fn check(kind: Kind, tool: Tool) -> Is {
@@ -1056,8 +1060,11 @@ fn tox(rest: &[&str]) -> Is {
 
 fn git(rest: &[&str]) -> Is {
     // What stands before its own word is for git itself.
-    let mut n = 0;
+    let (mut n, mut at) = (0, ".");
     while let Some(word) = rest.get(n).filter(|w| w.starts_with('-')) {
+        if *word == "-C" {
+            at = rest.get(n + 1).copied().unwrap_or(at);
+        }
         n += if matches!(*word, "-C" | "-c" | "--git-dir" | "--work-tree") { 2 } else { 1 };
     }
     let rest = rest.get(n..).unwrap_or_default();
@@ -1079,7 +1086,8 @@ fn git(rest: &[&str]) -> Is {
     if sub == "bisect" || has(&["--exec", "-x"]) && sub == "rebase" || sub == "submodule" && second == "foreach" {
         return unknown();
     }
-    Is { writes: changes.then(|| format!("git {sub}")), prints: matches!(sub, "diff" | "show" | "log" | "grep" | "blame" | "cat-file"), ..known() }
+    let hooks = matches!(sub, "commit" | "push" | "merge" | "pull" | "rebase" | "cherry-pick" | "revert" | "am").then(|| (at.to_owned(), sub.to_owned()));
+    Is { writes: changes.then(|| format!("git {sub}")), prints: matches!(sub, "diff" | "show" | "log" | "grep" | "blame" | "cat-file"), hooks, ..known() }
 }
 
 fn xcodebuild(rest: &[&str]) -> Is {
@@ -1530,6 +1538,7 @@ impl Walk<'_> {
             follows: false,
             breaks: None,
             held: Vec::new(),
+            hooks: is.hooks.as_ref().map(|(at, what)| (into_folder(&here, at), what.clone())),
             prints: is.prints,
             pipe: self.pipe,
             into: one.into.clone(),
@@ -1627,6 +1636,7 @@ pub fn own(command: &str, kind: Kind, end: End, here: &str, folder: &str) -> Par
         follows: false,
         breaks: None,
         held: Vec::new(),
+        hooks: None,
         prints: false,
         pipe: 0,
         into: Vec::new(),

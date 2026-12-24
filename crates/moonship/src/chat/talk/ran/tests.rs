@@ -556,6 +556,99 @@ fn a_conversation_taken_in_from_its_terminal_has_the_looks_kept_of_its_turns() {
 }
 
 #[test]
+fn no_tests_ran_is_not_said_where_a_hook_may_have_run_them() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut n = 0;
+    let mut turn = |t: &mut Lab, what: &str| {
+        n += 1;
+        t.turn(&format!("t{n}"));
+        t.tell(&EDIT.replace("ID", &format!("e{n}")));
+        t.ran(&format!("r{n}"), what, 0, "");
+        t.ends(None);
+        t.told(&format!("t{n}"))
+    };
+    let mut wrong = Vec::new();
+    let mut says = |t: &mut Lab, of: &str, what: &str, untested: bool| {
+        let told = turn(t, what);
+        if (told == "untested") != untested {
+            wrong.push(format!("{of}, {what}: {told}"));
+        }
+    };
+    let project = |name: &str, agent: &str| {
+        let t = lab(name, agent);
+        let folder = t.1.join("orbit");
+        std::fs::write(folder.join("package.json"), r#"{"scripts":{"test":"vitest run"}}"#).unwrap();
+        let made = std::process::Command::new("git").args(["init", "-q"]).current_dir(&folder).status().unwrap();
+        assert!(made.success());
+        t
+    };
+    // Git's own.
+    let mut t = project("hooks-git", "pi");
+    let hooks = t.1.join("orbit/.git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = |at: &std::path::Path, mode: u32| {
+        std::fs::write(at, "#!/bin/sh\nnpm test\n").unwrap();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    says(&mut t, "none", "git commit -qam Retry", true);
+    says(&mut t, "nobody knows whose", "cd $COPY && git commit -qam Retry", false);
+    hook(&hooks.join("pre-commit.sample"), 0o755);
+    hook(&hooks.join("pre-commit"), 0o644);
+    says(&mut t, "one that is none", "git commit -qam Retry", true);
+    hook(&hooks.join("pre-commit"), 0o755);
+    says(&mut t, "before a commit", "git commit -qam Retry", false);
+    says(&mut t, "before a commit", "git add -A && git commit -qm Retry", false);
+    says(&mut t, "before a commit", "git status", true);
+    says(&mut t, "before a commit", "git push -q", true);
+    std::fs::remove_file(hooks.join("pre-commit")).unwrap();
+    // In a folder the project names for them.
+    std::fs::create_dir_all(t.1.join("orbit/.husky")).unwrap();
+    hook(&t.1.join("orbit/.husky/pre-push"), 0o755);
+    assert!(std::process::Command::new("git").args(["config", "core.hooksPath", ".husky"]).current_dir(t.1.join("orbit")).status().unwrap().success());
+    says(&mut t, "before a push", "git push -q", false);
+    std::fs::create_dir(t.1.join("orbit/web")).unwrap();
+    says(&mut t, "before a push", "cd web && git push -q", false);
+    says(&mut t, "before a push", "git commit -qam Retry", true);
+    // Claude Code's, which no step tells of.
+    let set = |t: &Lab, file: &str, hooks: &str| {
+        std::fs::create_dir_all(t.1.join("orbit/.claude")).unwrap();
+        std::fs::write(t.1.join("orbit/.claude").join(file), format!(r#"{{"permissions":{{"allow":[]}},"hooks":{{{hooks}}}}}"#)).unwrap();
+    };
+    let one = |event: &str, command: &str| format!(r#""{event}":[{{"matcher":"Edit|Write","hooks":[{{"type":"command","command":{}}}]}}]"#, J::from(command).text());
+    let mut t = project("hooks-claude", "claude");
+    says(&mut t, "none", "ls", true);
+    for (hooks, untested) in [
+        (one("Stop", "npm test"), false),
+        (one("SubagentStop", "cd \"$CLAUDE_PROJECT_DIR\" && npm test 2>&1 | tail -5"), false),
+        (one("PostToolUse", ".claude/hooks/after.sh"), false),
+        (one("PostToolUse", "for f in $(git diff --name-only); do npx vitest related $f; done"), false),
+        (r#""Stop":[{"hooks":[{"type":"agent","prompt":"Run the tests"}]}]"#.to_owned(), false),
+        // These run none.
+        (one("PostToolUse", "npx prettier --write src"), true),
+        (one("SessionStart", "npm test"), true),
+        (one("Stop", crate::claude::COMMAND), true),
+        (r#""Stop":[{"hooks":[{"type":"prompt","prompt":"Is it done?"}]}]"#.to_owned(), true),
+        (String::new(), true),
+    ] {
+        set(&t, "settings.json", &hooks);
+        says(&mut t, &hooks, "ls", untested);
+    }
+    set(&t, "settings.local.json", &one("Stop", "npm test"));
+    says(&mut t, "the person's for this project", "ls", false);
+    // Codex's stand in a file of their own.
+    let mut t = project("hooks-codex", "codex");
+    says(&mut t, "none", "ls", true);
+    std::fs::create_dir_all(t.1.join("orbit/.codex")).unwrap();
+    std::fs::write(t.1.join("orbit/.codex/hooks.json"), format!(r#"{{"hooks":{{{}}}}}"#, one("Stop", "npm test"))).unwrap();
+    says(&mut t, "Codex's", "ls", false);
+    // Another agent reads none of them.
+    let mut t = project("hooks-other", "pi");
+    set(&t, "settings.json", &one("Stop", "npm test"));
+    says(&mut t, "of Claude Code's", "ls", true);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn a_run_that_goes_on_past_its_turn_is_held_to_the_commands_of_meanwhile() {
     let step = |state: &str, more: &str| format!(r#"{{"id":"s1","kind":"step","verb":"run","what":"cargo test","state":"{state}","background":true,"began":2000{more}}}"#);
     let line = |name: &str, meanwhile: &str, after: &str| {

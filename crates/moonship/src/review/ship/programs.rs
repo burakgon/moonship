@@ -192,17 +192,11 @@ fn lfs_hook(name: &str, body: &[u8]) -> bool {
     *shebang == "#!/bin/sh" && inert && *run == format!("git lfs {name} \"$@\"")
 }
 
-/// The hooks of the repository's Git folder that Git runs, each by its name
-/// and its sha256: only where the hooks folder is the Git folder's own. A
-/// `core.hooksPath` of the repository's is a setting, and the person's
-/// own is theirs.
-fn hooks(top: &Path, common: &Path, folder: &Path) -> Vec<Program> {
-    if folder != common.join("hooks") {
-        return Vec::new();
-    }
-    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+/// The hooks Git runs from `folder`: each one's name, its file and what that
+/// holds. Those of Git LFS, which run nothing else, are left out.
+fn active(folder: &Path) -> Vec<(String, PathBuf, Vec<u8>)> {
     let mut out = Vec::new();
-    for entry in entries.flatten() {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str().filter(|name| HOOK_NAMES.contains(name)) else { continue };
         let path = entry.path();
@@ -211,13 +205,34 @@ fn hooks(top: &Path, common: &Path, folder: &Path) -> Vec<Program> {
             continue;
         }
         let body = std::fs::read(&path).unwrap_or_default();
-        if lfs_hook(name, &body) {
-            continue;
+        if !lfs_hook(name, &body) {
+            out.push((name.to_owned(), path, body));
         }
+    }
+    out
+}
+
+/// The names of the hooks Git runs for whoever works in `folder`, wherever it
+/// has them from. None where it cannot tell.
+pub(crate) fn hooks_in(folder: &Path) -> Option<Vec<String>> {
+    let at = bare_read(folder, &["rev-parse", "--path-format=absolute", "--git-path", "hooks"]).ok()?;
+    Some(active(Path::new(at.trim_end_matches('\n'))).into_iter().map(|(name, ..)| name).collect())
+}
+
+/// The hooks of the repository's Git folder that Git runs, each by its name
+/// and its sha256: only where the hooks folder is the Git folder's own. A
+/// `core.hooksPath` of the repository's is a setting, and the person's
+/// own is theirs.
+fn hooks(top: &Path, common: &Path, folder: &Path) -> Vec<Program> {
+    if folder != common.join("hooks") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (key, path, body) in active(folder) {
         let hex: String = crate::sys::sha256(&body).iter().map(|b| format!("{b:02x}")).collect();
         let value = format!("sha256 {hex}");
         let file = path.strip_prefix(top).map_or_else(|_| path.to_string_lossy().into_owned(), |within| within.to_string_lossy().into_owned());
-        out.push(Program { key: name.to_owned(), bytes: value.clone().into_bytes(), value, file, moves: false, hook: true });
+        out.push(Program { key, bytes: value.clone().into_bytes(), value, file, moves: false, hook: true });
     }
     out.sort_by(|a, b| a.key.cmp(&b.key));
     out

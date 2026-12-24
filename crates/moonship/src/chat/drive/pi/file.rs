@@ -269,7 +269,9 @@ impl Said {
                 pictures::give(&mut item, message.get("content"), self.place(id));
                 item.set(crate::chat::ran::ENDED, when);
                 if self.lean {
-                    item.remove("out");
+                    if item.remove("out").is_some_and(|out| out != J::from("")) {
+                        item.set(crate::chat::ran::PART, true);
+                    }
                     item.remove("diff");
                 }
                 let _ = open.args;
@@ -921,6 +923,23 @@ mod tests {
         }
         assert_eq!(failed(r#"Template {x} failed: 400 {"message":"bad"}"#, None), "bad");
         assert_eq!(failed(r#"Provider failed: {"code":7}"#, None), "Provider failed");
+    }
+
+    #[test]
+    fn of_a_step_whose_output_is_let_go_it_is_told_that_there_was_more() {
+        let mut said = Said::new("/tmp/orbit");
+        said.lean = true;
+        let entry = |id: &str, message: &str| format!(r#"{{"type":"message","id":"{id}","parentId":null,"timestamp":"2026-12-16T23:13:13.000Z","message":{message}}}"#);
+        for line in [
+            entry("e1", r#"{"role":"user","content":"Keep it"}"#),
+            entry("e2", r#"{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"git commit -qam Retry"}}],"stopReason":"toolUse"}"#),
+            entry("e3", r#"{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"42 passed in 1.20s"}],"isError":false}"#),
+        ] {
+            said.line(line.as_bytes());
+        }
+        let items = said.take();
+        let step = items.iter().rfind(|item| item.str("id") == Some("st-c1")).unwrap_or_else(|| panic!("{items:?}"));
+        assert_eq!((step.str("out"), step.flag(crate::chat::ran::PART)), (None, true));
     }
 
     /// As Pi 1.11.0's own `bash` ends what it gives.

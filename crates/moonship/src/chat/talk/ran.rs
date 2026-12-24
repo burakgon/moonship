@@ -5,8 +5,10 @@
 //! where it began.
 
 use super::*;
+use crate::chat::holds::{self, Homes};
 use crate::chat::kept;
 use crate::chat::ran::{self, Facts, Kind, Look, Step};
+use crate::review::ship::programs::hooks_in;
 use std::collections::HashSet;
 
 #[cfg(test)]
@@ -22,6 +24,10 @@ pub(super) struct Together {
     /// kind; and whether its files propose a test.
     commands: Vec<(String, String, Kind)>,
     proposes: std::cell::OnceCell<bool>,
+    /// Whether the agent's own hooks may run tests; and the hooks Git runs in
+    /// each folder it was asked for, where it could tell.
+    hooked: std::cell::OnceCell<bool>,
+    hooks: std::cell::RefCell<HashMap<String, Option<Vec<String>>>>,
 }
 
 /// How many of the last items are looked at for a run of tests, once.
@@ -349,6 +355,7 @@ impl Talk {
         // As it began, for when it is made again.
         self.ran.here.entry(id.clone()).or_insert_with(|| stands.clone());
         let tests = || self.has_tests(together);
+        let hooked = |git: &[(String, String)]| self.hooked(together, git);
         let told = ran::record(
             Facts {
                 agent: self.head.str("agent").unwrap_or_default(),
@@ -363,6 +370,7 @@ impl Talk {
                 clips,
                 own: &together.commands,
                 tests: &tests,
+                hooked: &hooked,
             },
             &mut stands,
         );
@@ -375,6 +383,26 @@ impl Talk {
             None => drop(item.remove(RAN)),
         }
         item
+    }
+
+    /// Whether a hook may have run tests that no step tells of: one of the
+    /// agent's own, or one of the repository's as Git did these.
+    fn hooked(&self, together: &Together, git: &[(String, String)]) -> bool {
+        let head = |key: &str| self.head.str(key).unwrap_or_default();
+        let (agent, folder) = (head("agent"), head("folder"));
+        let own = || {
+            // No test reads what is the person's own.
+            let homes = if cfg!(test) { Homes { claude: None, codex: None, managed: "/dev/null".into() } } else { Homes::here() };
+            holds::hooks(agent, std::path::Path::new(folder), &homes).iter().any(|command| command.as_deref().is_none_or(|command| ran::hook_may_test(command, folder)))
+        };
+        *together.hooked.get_or_init(own)
+            || git.iter().any(|(at, what)| {
+                // Of one its agent does not tell, the chat's.
+                let at = if at.starts_with('?') && !at.contains(['$', '~']) { folder } else { at };
+                let mut known = together.hooks.borrow_mut();
+                let hooks = known.entry(at.to_owned()).or_insert_with(|| hooks_in(std::path::Path::new(at)));
+                hooks.as_ref().is_none_or(|hooks| hooks.iter().any(|hook| (hook == "pre-push") == (what == "push")))
+            })
     }
 
     /// Whether this conversation ran tests, or the project has some.

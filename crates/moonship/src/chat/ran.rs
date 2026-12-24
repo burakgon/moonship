@@ -105,6 +105,9 @@ pub struct Facts<'a> {
     pub own: &'a [(String, String, Kind)],
     /// Whether the project has tests, or this conversation ran some.
     pub tests: &'a dyn Fn() -> bool,
+    /// Whether hooks may have run some that no step tells of: the agent's own,
+    /// or the repository's as Git did these, each in its folder.
+    pub hooked: &'a dyn Fn(&[(String, String)]) -> bool,
 }
 
 /// How a run ended.
@@ -499,6 +502,8 @@ struct Seen {
     unsure: bool,
     /// A sub-agent worked out of sight.
     unseen: bool,
+    /// What was done with Git that runs hooks.
+    hooks: Vec<(String, String)>,
 }
 
 /// What ran in these steps. `stands` is the folder their agent's shell stood
@@ -541,8 +546,9 @@ fn look(facts: &Facts, steps: &[Step], stands: &mut String) -> Seen {
             // What the person ran is theirs: it is no part of this, but may
             // well have been a test.
             Some("run") if item.str("by") == Some("you") => {
-                let parts = line::apart(what, &End::Hidden(Why::Untold), &mut String::new(), facts.folder, &commands);
-                seen.unsure |= parts.is_none_or(|parts| parts.iter().any(|part| part.unknown || part.check.is_some_and(|(kind, _)| kind == Kind::Tests)));
+                let parts = line::apart(what, &End::Hidden(Why::Untold), &mut facts.folder.to_owned(), facts.folder, &commands);
+                seen.unsure |= may_test(parts.as_deref());
+                seen.hooks.extend(parts.into_iter().flatten().filter_map(|part| part.hooks));
             }
             Some("run") if !waits(item) => {
                 let own = item.str("in").is_none();
@@ -585,6 +591,17 @@ fn look(facts: &Facts, steps: &[Step], stands: &mut String) -> Seen {
         }
     }
     seen
+}
+
+/// Whether a line made of these may have run tests: one that nobody can take
+/// apart may, and so may a command nobody knows.
+fn may_test(parts: Option<&[Part]>) -> bool {
+    parts.is_none_or(|parts| parts.iter().any(|part| part.unknown || part.check.is_some_and(|(kind, _)| kind == Kind::Tests)))
+}
+
+/// Whether the command of a hook may run tests, begun in the chat's `folder`.
+pub fn hook_may_test(command: &str, folder: &str) -> bool {
+    may_test(line::apart(command, &End::With(0), &mut folder.to_owned(), folder, &[]).as_deref())
 }
 
 /// Where Claude Code's shell stands after a command that began in `began`
@@ -659,7 +676,9 @@ impl Seen {
                 }
             }
             if !refused {
-                self.unsure |= part.unknown;
+                // What its hooks printed may have been taken away.
+                self.unsure |= part.unknown || part.hooks.is_some() && step.part && text.is_empty();
+                self.hooks.extend(part.hooks.clone());
                 let nobody_knows = part.unknown && !part.follows;
                 let name = part.writes.clone().or_else(|| nobody_knows.then(|| line::cut(&part.text, 40)));
                 self.writes.extend(name.map(|name| Write { at: (at, n), name, ended, away: part.away, sure: part.writes.is_some() }));
@@ -922,8 +941,8 @@ pub fn record(mut facts: Facts, stands: &mut String) -> Option<J> {
     let changed = facts.files.map_or(seen.edits.iter().any(|(_, inside)| *inside), |files| files > 0);
     let quiet = facts.end == "done" && changed && !seen.unsure && !seen.unseen;
     // One that is no test itself may tell of some: a hook of Git's ran them.
-    let hooked = || facts.steps.iter().filter(|step| step.item.str("verb") == Some("run")).any(|step| ends::of_tests(printed(&step.item)));
-    let line = line_of(&seen.runs, || quiet && !hooked() && (facts.tests)()).or_else(|| {
+    let tells = || facts.steps.iter().filter(|step| step.item.str("verb") == Some("run")).any(|step| ends::of_tests(printed(&step.item)));
+    let line = line_of(&seen.runs, || quiet && !tells() && (facts.tests)() && !(facts.hooked)(&seen.hooks)).or_else(|| {
         let told = if seen.commands > 0 {
             say("commands", None).with("n", seen.commands)
         } else if pictures + facts.clips.len() > 0 {

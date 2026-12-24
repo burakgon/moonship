@@ -485,6 +485,36 @@ fn claude_settings(folder: &Path, homes: &Homes) -> Vec<(PathBuf, &'static str, 
     all
 }
 
+/// What the hooks of the person's or the project's run as the agent works in
+/// `folder` or stops: the command of each, none of one that is no command or
+/// cannot be read. Moonship's own are left out, and those that run around a
+/// conversation or ask a model for a word alone.
+pub fn hooks(agent: &str, folder: &Path, homes: &Homes) -> Vec<Option<String>> {
+    let files: Vec<PathBuf> = match agent {
+        "claude" => claude_settings(folder, homes).into_iter().map(|(path, ..)| path).collect(),
+        // It holds them as Claude Code's settings do.
+        "codex" => homes.codex.iter().map(|home| home.join("hooks.json")).chain([folder.join(".codex/hooks.json")]).collect(),
+        _ => Vec::new(),
+    };
+    let mut all = Vec::new();
+    for text in files.iter().filter_map(|path| read(path)) {
+        let Some(settings) = J::parse(&text) else {
+            all.push(None);
+            continue;
+        };
+        let events = settings.get("hooks").map(J::members).unwrap_or_default();
+        let meanwhile = events.iter().filter(|(event, _)| !matches!(event.as_str(), "SessionStart" | "SessionEnd" | "Notification"));
+        for hook in meanwhile.flat_map(|(_, groups)| groups.as_arr()).flat_map(|group| group.arr("hooks")) {
+            match (hook.str("type"), hook.str("command")) {
+                (Some("prompt"), _) => {}
+                (_, Some(command)) if command.contains("MOONSHIP_EXE") => {}
+                (_, command) => all.push(command.map(str::to_owned)),
+            }
+        }
+    }
+    all
+}
+
 /// The rules of what the agent may do unasked, asks about, or may not do,
 /// as its files for `folder` keep them: `{"rules":[{rule,list,file,shown,
 /// where,fixed?}],"files":[…]}`.

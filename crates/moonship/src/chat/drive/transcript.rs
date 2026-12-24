@@ -7,7 +7,7 @@ use super::Event;
 use super::claude::{answered_card, describe, filler, iso_ms, output_of, step_end, told_mode};
 use crate::chat::js::J;
 use crate::chat::pictures::{self, Book, Place};
-use crate::chat::ran::{ENDED, HERE};
+use crate::chat::ran::{ENDED, HERE, PART};
 use crate::chat::talk::{ACCESS, width};
 use std::collections::HashMap;
 
@@ -761,7 +761,9 @@ impl Transcript {
         let mut item = step_end(item, &open.name, &open.input, block, &result, how, &self.folder, None);
         pictures::give(&mut item, block.get("content"), self.place(&id));
         if self.lean {
-            item.remove("out");
+            if item.remove("out").is_some_and(|out| out != J::from("")) {
+                item.set(PART, true);
+            }
             item.remove("diff");
         }
         self.set(item.with(ENDED, when));
@@ -1184,6 +1186,22 @@ mod tests {
         assert!(ran("t3", r#"{"stdout":"…","stderr":"","persistedOutputPath":"/tmp/orbit-none/t3.txt","persistedOutputSize":90000}"#).2);
         // The file of one in the background is gone: its notice says it too.
         assert_eq!(ran("t4", r#"{"stdout":"","backgroundTaskId":"b1"}"#), ("failed".into(), Some(3.0), false, ended("2026-12-16T23:14:47.000Z")));
+    }
+
+    #[test]
+    fn of_a_step_whose_output_is_let_go_it_is_told_that_there_was_more() {
+        let mut reader = Transcript::new("/tmp/orbit");
+        reader.lean = true;
+        let ran = |id: &str, out: &str| {
+            [
+                format!(r#"{{"type":"assistant","uuid":"a-{id}","timestamp":"2026-12-16T23:13:13.000Z","message":{{"id":"m-{id}","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"git commit -qam Retry"}}}}],"stop_reason":"tool_use"}}}}"#),
+                format!(r#"{{"type":"user","uuid":"r-{id}","timestamp":"2026-12-16T23:13:21.000Z","message":{{"role":"user","content":[{{"tool_use_id":"{id}","type":"tool_result","content":"{out}"}}]}},"toolUseResult":{{"stdout":"{out}","stderr":"","interrupted":false}}}}"#),
+            ]
+        };
+        let asks = r#"{"type":"user","uuid":"u1","timestamp":"2026-12-16T23:13:11.000Z","message":{"role":"user","content":"Keep it"}}"#.to_owned();
+        let items = items(&mut reader, None, [asks].into_iter().chain(ran("t1", "42 passed in 1.20s")).chain(ran("t2", "")).map(String::into_bytes));
+        let step = |id: &str| items.iter().find(|item| item.str("id") == Some(id)).map(|step| (step.str("out").unwrap_or_default().to_owned(), step.flag(PART))).unwrap();
+        assert_eq!((step("t1"), step("t2")), ((String::new(), true), (String::new(), false)));
     }
 
     /// As Claude Code 2.1.354 wrote it: neither the turn's last words nor
