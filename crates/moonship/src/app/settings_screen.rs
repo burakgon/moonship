@@ -3175,12 +3175,14 @@ impl SettingsScreen {
         the::shadow(&mut p, form.card, scale::GROUP, theme);
         p.fill(form.card, scale::GROUP, tint(theme.plane(0), 0xff));
         // The list of sections, on the first plane, its corners the page's
-        // at the left.
+        // at the left: none where a page has the whole of a narrow card.
         let line = p.px(1.).max(1);
         p.marks.push(Mark::Clip(Some(form.card)));
-        p.fill(Rect { width: form.nav.width + p.px(14.), ..form.nav }, scale::GROUP, tint(theme.plane(1), 0xff));
-        p.fill(Rect { x: form.nav.x + form.nav.width, width: p.px(14.), ..form.nav }, 0., tint(theme.plane(0), 0xff));
-        p.fill(Rect { x: form.nav.x + form.nav.width, width: line, ..form.nav }, 0., theme.edge());
+        if form.nav.width > 0 {
+            p.fill(Rect { width: form.nav.width + p.px(14.), ..form.nav }, scale::GROUP, tint(theme.plane(1), 0xff));
+            p.fill(Rect { x: form.nav.x + form.nav.width, width: p.px(14.), ..form.nav }, 0., tint(theme.plane(0), 0xff));
+            p.fill(Rect { x: form.nav.x + form.nav.width, width: line, ..form.nav }, 0., theme.edge());
+        }
         p.fill(Rect { x: form.crumb.x, y: form.crumb.y + form.crumb.height, width: form.crumb.width, height: line }, 0., theme.edge());
         p.marks.push(Mark::Clip(None));
         the::edge(&mut p, form.card, scale::GROUP, theme.edge());
@@ -3857,6 +3859,28 @@ mod tests {
                 let form = on(Section::About).form(&now, ((w * scale) as usize, (h * scale) as usize), scale);
                 let bottom = form.card.y + form.card.height;
                 assert!(form.sections.iter().all(|(_, r)| r.y >= form.card.y && r.y + r.height <= bottom), "{w}x{h}@{scale}: {:?}", form.sections);
+            }
+        }
+    }
+
+    #[test]
+    fn the_card_has_round_corners_in_every_section_and_window() {
+        let settings = Settings::default();
+        let now = now(&settings);
+        for (section, _) in listed() {
+            for size in [(620, 700), (1360, 850)] {
+                let (screen, mut marks) = (on(section), Vec::new());
+                let card = screen.form(&now, size, 1.).card;
+                screen.draw(&now, size, 1., &crate::app::theme::DARK, &mut marks);
+                let of = |mark: &Mark<'_>| match *mark {
+                    Mark::Rect { x, y, width, height, radius, .. } => Some((Rect { x, y, width: width.into(), height: height.into() }, radius)),
+                    _ => None,
+                };
+                let face = marks.iter().position(|mark| of(mark).is_some_and(|(r, radius)| r == card && radius > 0)).unwrap();
+                // Nothing square lies on a corner after the card's own face.
+                let corners = [(card.x, card.y), (card.x, card.y + card.height - 1), (card.x + card.width - 1, card.y), (card.x + card.width - 1, card.y + card.height - 1)];
+                let square: Vec<Rect> = marks[face + 1..].iter().filter_map(of).filter(|(r, radius)| *radius == 0 && corners.iter().any(|&(x, y)| r.contains(f64::from(x) + 0.5, f64::from(y) + 0.5))).map(|(r, _)| r).collect();
+                assert!(square.is_empty(), "{section:?} {size:?}: {square:?}");
             }
         }
     }
