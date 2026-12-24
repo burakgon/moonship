@@ -415,11 +415,11 @@ struct ProgramScrollTests {
 
     /// One drag, 60 frames a second, and `others` while its text still goes. `trip`
     /// is how long the way to the computer and back takes, and `cut` how often a frame
-    /// of the program comes in two pieces. It is over soon after the last finger was
-    /// `lifted`.
+    /// of the program comes in two pieces, so many seconds `apart`. It is over soon
+    /// after the last finger was `lifted`.
     private func drag(
         _ finger: Finger, then others: [Finger] = [], _ stage: Stage, trip: Double, cut: Double = 0,
-        memory: ProgramScroll.Memory? = nil, lifted: Double = 4.8
+        apart: ClosedRange<Double> = 0...0.012, memory: ProgramScroll.Memory? = nil, lifted: Double = 4.8
     ) throws -> Seen {
         let (program, session) = (stage.program, stage.session)
         session.terminal.host?.latency = trip * 1000
@@ -460,7 +460,7 @@ struct ProgramScrollTests {
                     var comes = max(at + trip / 2, back.last?.time ?? 0)
                     for piece in stage.pieces(grid, cut: dice.next() < cut ? 1 + dice.next(grid.count - 1) : nil) {
                         back.append((comes, piece))
-                        comes += dice.next() * 0.012
+                        comes += apart.lowerBound + dice.next() * (apart.upperBound - apart.lowerBound)
                     }
                 }
             }
@@ -736,6 +736,98 @@ struct ProgramScrollTests {
         let far = try known("codex", speed: 60).gone
         let (seen, gone) = try known("codex", speed: 60) { $0.slow = (0.8, 2) }
         #expect((12.0...16).contains(seen.seconds) && gone < far, "\(gone) of \(far), \(seen.seconds) s")
+    }
+
+    /// The rest of a frame can be late, from a program that gets little of a busy
+    /// computer, or where a part of it was lost on its way and is sent again. The rows
+    /// that are there by then are no answer, however long it takes.
+    @Test(arguments: ["claude-code", "codex"], [0.2...0.5, 1.5...3.0])
+    func aFrameIsWaitedForHoweverLateItsRestIs(app: String, apart: ClosedRange<Double>) throws {
+        let fingers = [
+            Finger(name: "up and down", speed: 10, seconds: 2, turns: 1),
+            Finger(name: "quickly", speed: 47, seconds: 0.6, lets: true, turns: 0.3, after: 0.3),
+            Finger(name: "flung up", speed: 117, seconds: 0.12, lets: true, after: 0.3),
+            Finger(name: "flung down", speed: -117, seconds: 0.12, lets: true, after: 0.06),
+        ]
+        for seed in 1...6 as ClosedRange<UInt64> {
+            let trip = seed > 3 ? 0.09 : 0.012
+            let text = Self.conversation(900, seed: seed)
+            let pager = Pager(text, view: 33)
+            pager.tells = true
+            let stage = try Stage(app == "codex" ? pager : Claude(text, view: 33), app: app)
+            defer { stage.session.fleet.shutdown() }
+            let seen = try drag(
+                fingers[0], then: Array(fingers[1...]), stage, trip: trip, cut: 0.05, apart: apart, lifted: 40)
+            #expect(seen.wrong == 0, "text \(seed): \(seen.wrong) of \(seen.frames) frames: \(seen.first)")
+        }
+    }
+
+    /// A program whose frames never end while the finger is down. `draws` writes what
+    /// it shows once it has moved. Until the drag is over, at most 4 seconds after the
+    /// finger was lifted: when that was.
+    private func over(
+        _ stage: Stage, _ pager: Pager, frames: Int, step: CGFloat, speed: Double, draws: @escaping () -> Void
+    ) throws -> (wheel: ProgramScroll, after: Double) {
+        let session = stage.session
+        let wheel = try #require(session.start(nil))
+        var time = 1.0
+        func goesOn() -> Bool {
+            time += 1.0 / 60
+            if pager.due <= time { pager.draw() }
+            let fed = session.screen.fed
+            draws()
+            if session.screen.fed != fed {
+                if !session.screen.synchronized { wheel.frameEnded(now: time) }
+                wheel.outputChanged(now: time)
+            }
+            let runs = session.display(wheel, at: time)
+            for packet in session.pipe.received {
+                pager.wheel(String(decoding: packet, as: UTF8.self).count { $0 == "M" }, at: time)
+            }
+            session.pipe.received = []
+            return runs
+        }
+        for _ in 1...frames {
+            wheel.move(step * Stage.row)
+            #expect(goesOn())
+        }
+        wheel.release(speed: speed * Stage.row, now: time)
+        let lifted = time
+        while goesOn(), time < lifted + 4 {}
+        return (wheel, time - lifted)
+    }
+
+    /// What goes on without an end to its frame never ends one. After a second it is
+    /// read as it goes.
+    @Test func aProgramThatNeverEndsAFrameIsReadOn() throws {
+        let pager = Pager(Self.conversation(600, seed: 5), view: 33)
+        let stage = try Stage(pager, app: "less")
+        defer { stage.session.fleet.shutdown() }
+        let top = pager.top
+        let seen = try over(stage, pager, frames: 180, step: 0.1, speed: 0) {
+            stage.feed("\u{1B}[?2026h" + stage.pieces(pager.grid)[0])
+        }
+        let place = Int(seen.wheel.place.rounded())
+        #expect(place > 10 && pager.top == top - place, "\(place) rows, \(top - pager.top) of the program's")
+        #expect(seen.after < 3, "\(seen.after) s")
+    }
+
+    /// The rest of a frame can stay away for good, as where its program has died. The
+    /// drag is over in its time all the same.
+    @Test(arguments: [0, 60.0]) func aFrameWhoseRestNeverComesHoldsNoDragUp(speed: Double) throws {
+        let pager = Pager(Self.conversation(600, seed: 5), view: 33)
+        pager.tells = true
+        let stage = try Stage(pager, app: "codex")
+        defer { stage.session.fleet.shutdown() }
+        var (shown, died) = (pager.top, false)
+        let seen = try over(stage, pager, frames: 100, step: 0.2, speed: speed) {
+            guard !died, pager.top != shown else { return }
+            shown = pager.top
+            // Its last one: the upper rows are new, and the others will never be.
+            died = pager.top < pager.count - 33 - 12
+            stage.feed(stage.pieces(pager.grid, cut: died ? 12 : nil)[0])
+        }
+        #expect(died && seen.after < 3, "\(seen.after) s")
     }
 
     /// A program can be so late with its first answer that its text is taken to end

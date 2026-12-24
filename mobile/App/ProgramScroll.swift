@@ -58,6 +58,10 @@ final class ProgramScroll {
     private var taken: UInt64
     private var changed = false
     private var unfinished: TimeInterval?
+    /// When the program last sent something.
+    private var heard: TimeInterval = 0
+    /// What sends for longer than this without an end to its frame never ends one.
+    private static let frame: TimeInterval = 1
     /// It says when a frame is whole, so that none is missed.
     private var says = false
     /// How fast the finger goes, in rows a second, over some frames.
@@ -228,6 +232,7 @@ final class ProgramScroll {
     func outputChanged(now: TimeInterval = CACurrentMediaTime()) {
         guard grid.fed != taken else { return }
         isDirty = true
+        heard = now
         if grid.synchronized {
             says = true
         } else if says {
@@ -241,16 +246,18 @@ final class ProgramScroll {
         if !grid.synchronized { take(now) }
     }
 
-    /// While the program draws a frame (mode 2026), the grid has new rows above
-    /// old ones. It is read once it is whole, or a program that never ends it has
-    /// had its time.
-    private func isWhole(_ now: TimeInterval) -> Bool {
+    /// While the program draws a frame (mode 2026), the grid is not read: it has new
+    /// rows above old ones. The rest can be late, from a busy computer or over a line
+    /// that lost a part of it, and is waited for as long as nothing comes. Only a
+    /// program that goes on for so long never ends a frame.
+    private var isWhole: Bool {
         guard grid.synchronized else {
             unfinished = nil
             return true
         }
-        if unfinished == nil { unfinished = now }
-        return now - (unfinished ?? now) >= 0.15
+        let since = unfinished ?? heard
+        unfinished = since
+        return heard - since >= Self.frame
     }
 
     /// Whether the text has more rows below: Claude Code lays its “Jump to bottom”
@@ -321,7 +328,7 @@ final class ProgramScroll {
     /// The next frame of the display, `dt` after the last. False once the
     /// program's own screen can be shown in place of it.
     func frame(terminal: Terminal, dt: TimeInterval, now: TimeInterval = CACurrentMediaTime()) -> Bool {
-        if isDirty, isWhole(now) { take(now) }
+        if isDirty, isWhole { take(now) }
         guard grid.tracksMouse else { return false }
         // A coast is not cut short by a program that is late once. Text that stands
         // where all of its rows are known can wait for it.
