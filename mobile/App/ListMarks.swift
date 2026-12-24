@@ -36,9 +36,10 @@ extension Computer {
             case .text(let text):
                 if ListAnswer.done(text) != nil { return nil }
                 return nil
-            case .failed(let why): return why
             default: return nil
             }
+        } catch BridgeFailure.remote(let why) {
+            return why
         } catch {
             return String(localized: "The computer did not answer. Try again.")
         }
@@ -50,15 +51,16 @@ extension Computer {
     func notices() async -> ListNotices? {
         guard keepsList else { return nil }
         let named = listNamesKinds != false
-        guard let reply = try? await request(.list(ListKinds.notifications(named: named))) else { return nil }
-        switch reply {
-        case .text(let text):
+        do {
+            let reply = try await request(.list(ListKinds.notifications(named: named)))
+            guard case .text(let text) = reply else { return nil }
             if named { listNamesKinds = true }
             return ListNotices.reading(text)
-        case .failed(let why) where named && ListKinds.refusesKinds(why):
+        } catch BridgeFailure.remote(let why) where named && ListKinds.refusesKinds(why) {
             listNamesKinds = false
             return await notices()
-        default: return nil
+        } catch {
+            return nil
         }
     }
 

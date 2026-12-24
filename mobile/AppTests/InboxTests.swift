@@ -350,3 +350,40 @@ extension Refusal {
         #expect(shows() == [1])
     }
 }
+
+/// What a computer says no to, of the list's marks and the bell.
+@MainActor @Suite struct WhatTheListIsRefused {
+    /// It is said in the computer's own words.
+    @Test func aRefusedMarkIsSaidInTheComputersWords() async throws {
+        let there = try await ScriptedComputer(["done": { _ in "This row is not in the list any more." }])
+        defer { there.stop() }
+        let marking = ListMarking()
+        marking.act(there.host, ["done", "terminal:1"], done: "Marked done.", undo: nil)
+        try await there.until { marking.said != nil }
+        #expect(marking.said?.words == "This row is not in the list any more.")
+    }
+
+    /// One of before knows no kinds: it is asked again without them, and not
+    /// with them any more.
+    @Test func aBellThatKnowsNoKindsIsAskedWithoutThem() async throws {
+        let usage = "moonship list rows | done ID | notifications [MOST] | read all"
+        let list =
+            #"{"unread":1,"revision":3,"notifications":[{"number":4,"kind":"done","title":"Draw less","read":false}]}"#
+        let there = try await ScriptedComputer([
+            "notifications": { $0.contains("kinds") ? usage : list },
+            "read": { $0.contains("kinds") ? usage : #"{"done":true}"# },
+        ])
+        defer { there.stop() }
+        let host = there.host
+        host.layout.list = ListState()
+        #expect(await host.notices()?.notifications.map(\.title) == ["Draw less"])
+        #expect(await host.notices()?.unread == 1)
+        #expect(there.asked("notifications").map { $0.contains("kinds") } == [true, false, false])
+        #expect(await host.readAllNotices() == nil)
+        #expect(there.asked("read") == [["read", "all"]])
+        // The same where the bell was not asked before.
+        host.listNamesKinds = nil
+        #expect(await host.readAllNotices() == nil)
+        #expect(there.asked("read").map { $0.contains("kinds") } == [false, true, false])
+    }
+}

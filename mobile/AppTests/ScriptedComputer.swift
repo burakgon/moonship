@@ -5,9 +5,9 @@ import Testing
 @testable import Moonship
 
 /// A computer with one workspace, "draw-less", that answers what the app asks
-/// of its Projects from a script and keeps what it was asked, in order. What
-/// is typed into its Terminal it keeps too, and says that it has it only when
-/// it is told to.
+/// of its Projects and its list from a script and keeps what it was asked, in
+/// order. What is typed into its Terminal it keeps too, and says that it has
+/// it only when it is told to.
 @MainActor final class ScriptedComputer {
     let host: Computer
     let terminal: Terminal
@@ -343,8 +343,9 @@ import Testing
                     of.count > 4 ? String(decoding: of.dropFirst(4).prefix(Int(number(of))), as: UTF8.self) : nil
                 return reply(id, MainActor.assumeIsolated { tell?(receipt) ?? [] })
             }
-            // 56 is a Projects question: its words, each with its length.
-            guard all.count >= 9, all[4] == 56 else { return reply(id, "malformed request") }
+            // 56 is a Projects question, and 130 one of the list's marks and the bell: its words, each with
+            // its length.
+            guard all.count >= 9, all[4] == 56 || all[4] == 130 else { return reply(id, "malformed request") }
             let words = words(after: all.dropFirst(9), Int(number(all.dropFirst(5))))
             MainActor.assumeIsolated { receive?(id, words) }
         }
