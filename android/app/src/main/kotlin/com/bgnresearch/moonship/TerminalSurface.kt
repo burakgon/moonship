@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import android.view.KeyEvent
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -204,7 +205,8 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
     // Bind on the new input epoch even when the final Boolean is unchanged.
     val epoch = session.inputEpoch
     val keyboard = session.keyboard
-    val screen = session.screen
+    val screen = session.shown
+    val activity = LocalActivity.current
     val label = t(R.string.terminal_access, session.id, session.facts.label)
     // What lies over its last rows: the line over the keys, and a row that has grown beyond its place.
     val foot = LocalFootEdge.current
@@ -225,7 +227,7 @@ private fun LiveSurface(session: Session, motion: Motion, modifier: Modifier = M
         },
         onRelease = {
             motion.cancelGestures()
-            session.unbind(it)
+            session.unbind(it, remade = activity?.isChangingConfigurations == true)
             it.release()
         },
         update = update@{ view ->

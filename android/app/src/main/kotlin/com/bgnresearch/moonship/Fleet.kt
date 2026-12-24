@@ -302,6 +302,16 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         automatic()
     }
 
+    private var window: Pair<Int, Int>? = null
+
+    /** The app has a window of [size]. Each fold and each turn makes it anew, and so does another look. */
+    fun window(size: Pair<Int, Int>) {
+        if (window != null && window != size) saved.forEach(Computer::reshaped)
+        window = size
+    }
+
+    fun attended() = saved.forEach(Computer::attended)
+
     fun unlock() {
         locked = false
         saved.forEach { it.foreground(visible) }

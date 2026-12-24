@@ -293,6 +293,9 @@ internal class Computer(
 
     val online get() = phase == Phase.Online
     val interactive get() = online && !background && !retired
+    val inFront get() = visible && !background && !retired
+    /** The computer can be told how large a Terminal is here: also while it has yet to say that the line still goes. */
+    val takesSizes get() = inFront && bridge?.active == true
     val connecting get() = phase in listOf(Phase.Connecting, Phase.Verifying, Phase.Recovering, Phase.Waiting)
     val canUseSSH get() = profile.endpoint.fingerprints.isNotEmpty() && hasLogin
     val canUseFiles get() = canUseSSH || link?.fileAccess == true
@@ -521,7 +524,8 @@ internal class Computer(
         client.onLostInput = { ids -> ids.forEach { sessions[it]?.reportUncertain() } }
         // A Terminal the computer is closing (a chat taking its place) may still be sized once.
         // The size of a Terminal that is gone is nobody's failure.
-        client.onSizeError = { id -> if (bridge === client && sessions[id]?.closing == false) notice = R.string.failure_invalid }
+        // Nor is that of one that went while the phone was away: the list that says so is on its way.
+        client.onSizeError = { id -> if (bridge === client && online && sessions[id]?.closing == false) notice = R.string.failure_invalid }
         client.onClosed = { if (bridge === client) failed(it.failure) }
         client.watchSidebar(onRetry = {
             if (bridge === client) {
@@ -537,7 +541,7 @@ internal class Computer(
             }
         }
         if (visible && !background && verified) selected?.let { id ->
-            sessions.getOrPut(id) { Session(this, id) }.attach(client)
+            sessions.getOrPut(id) { Session(this, id) }.apply { if (shouldFit) comes() }.attach(client)
         }
         client.submit(Request.programs()) { reply ->
             if (bridge === client) programs = installedAgents((reply.getOrNull() as? Reply.Text)?.text.orEmpty())
@@ -861,7 +865,7 @@ internal class Computer(
             enterTalk(next)
         } else if (!next.talk.decided) enterTalk(next)
         shouldFit = true
-        reconcile()
+        reconcile(chose = true)
         if (visible && interactive && profile.isBridge) perform(Request.focus(id))
     }
 
@@ -916,7 +920,7 @@ internal class Computer(
         visible && interactive && bridge === source && source.active &&
             sessions[owner.id] === owner && owner.id in visibleViews && owner.id in sidebar.ordered
 
-    private fun reconcile() {
+    private fun reconcile(chose: Boolean = false) {
         val visiblePanes = if (visible && online && !background) group?.ids.orEmpty() else emptyList()
         sliding = sliding?.takeIf { it.current && visiblePanes.singleOrNull() == it.source.id }
         val extra = if (visiblePanes.isEmpty()) emptyList() else
@@ -929,8 +933,9 @@ internal class Computer(
                 if (value.isPreview) value.preview(false)
             } else {
                 value.preview(id in extra)
+                if (shouldFit && id == selected) value.select(chose)
                 bridge?.let { if (!value.attached && value.error == null && !value.ended) value.attach(it) }
-                if (shouldFit && id == selected) value.select() else value.fit()
+                value.fit()
             }
         }
         if (visiblePanes.isNotEmpty() && interactive) shouldFit = false
@@ -966,12 +971,14 @@ internal class Computer(
             browser.pause()
             if (link == null) connection?.cancel()
             selectedSession?.cancelInput()
+            sessions.values.toList().forEach(Session::leave)
             reconcile()
             bridge?.pause()
             return
         }
         val current = link
         if (current == null) {
+            comes()
             if (wantsConnection) reconnect(0)
             return
         }
@@ -980,6 +987,7 @@ internal class Computer(
             verificationAt = now()
             record(LinkEvent.Verifying)
         }
+        comes()
         probe = scope.launch {
             try {
                 if (current.bridge != null) current.bridge.ping() else current.login?.ssh?.check()
@@ -996,6 +1004,24 @@ internal class Computer(
                 if (link === current && !background) failed(error.failure())
             }
         }
+    }
+
+    /** Who comes back has the Terminals in sight in the size of this screen: at once, before the computer has said that the line still goes, or
+     * else with the first word on the next one. */
+    private fun comes() {
+        if (!visible || !profile.isBridge) return
+        selectedSession?.comes()
+        for (id in group?.ids.orEmpty()) if (id != selected) sessions[id]?.fit()
+    }
+
+    /** The person turns to the app's window again, and it was in sight all the time: Android shows it on in Recents and beside another app, and
+     * says nothing else of the way back. Another viewer may have taken the Terminal meanwhile. */
+    fun attended() { selectedSession?.touched() }
+
+    /** The window has another size: the phone was folded or turned. Nothing that was measured in the last one holds. */
+    fun reshaped() {
+        sessions.values.toList().forEach(Session::remeasure)
+        if (inFront && profile.isBridge) selectedSession?.comes()
     }
 
     fun network(ready: Boolean, limited: Boolean, changed: Boolean) {

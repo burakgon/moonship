@@ -103,6 +103,15 @@ internal class ViewRetries {
 internal enum class InputIssue { Missed, Uncertain }
 
 internal class Session(val host: Computer, val id: Int) : Closeable {
+    private companion object {
+        /** Another view in the place of one that goes is there within the frame. */
+        const val FRAME = 16L
+        /** A window that is made anew has its views by then. */
+        const val WINDOW = 1_000L
+        /** For so long what goes on may stay behind what fitted before. */
+        const val PATIENCE = 400L
+    }
+
     val raw = !host.profile.isBridge
     var lastUsed = 0L
     var firstFolder by mutableStateOf("")
@@ -113,8 +122,11 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (firstFolder.isEmpty() && folder.startsWith('/')) firstFolder = folder
     }
 
-    var screen by mutableStateOf<TerminalScreen?>(null)
-        private set
+    private val screens = FittingScreens<TerminalScreen> { it.close() }
+    /** What goes on in its program. */
+    val screen get() = screens.live
+    /** What is in sight of it: for a moment that can be what fitted here before. */
+    val shown get() = screens.shown
     var ready by mutableStateOf(false)
         private set
     var ended by mutableStateOf(false)
@@ -210,10 +222,11 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     private var generation = 0L
     private var shell: RawShell? = null
     private var currentView: WeakReference<TerminalView>? = null
-    private var desired: GridSize? = null
-    private var offered: GridSize? = null
-    private var claim = false
+    private var viewed by mutableStateOf(false)
+    private val turn = SizeTurn()
     private var resize: Job? = null
+    private var leaving: Job? = null
+    private var patience: Job? = null
     private var located = false
     private var closed = false
     var lastTyped: Long = 0
@@ -255,30 +268,74 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     /** What did not get through before is no question while its agent sleeps: Return wakes it all the same. */
     val eligible get() = document == null && !showChat && !recovering && host.interactive && host.visible && active && !closing && !ended && !isPreview &&
         !host.openingTerminal && (issue == null || asleep) && facts.exitStatus == null && error == null
-    val acceptsInput get() = eligible && ready
+    /** Its view shows what fitted before. What is typed waits: how a key is written depends on the screen that goes on. */
+    private val held get() = screens.holds && viewed
+    val acceptsInput get() = eligible && ready && !held
     val canSwitch get() = ready && attached && !recovering && !closing && !ended && issue == null &&
         !snapshot.assembling && selection == null && history == null && view?.readingHistory != true &&
         view?.hasComposingText != true && modifiers == 0 && locked == 0
-    val waitingForGrid get() = eligible && !ready && chosen && !raw && attached
+    val waitingForGrid get() = eligible && !raw && attached && if (ready) held && history == null else chosen
+    private val unseen get() = view == null || !host.inFront
 
     fun bind(value: TerminalView) {
-        if (view !== value) currentView = WeakReference(value)
+        if (view === value) return
+        currentView = WeakReference(value)
+        viewed = true
+        if (raw) return
+        leaving?.cancel()
+        // It comes into sight, and not only from one view into the next.
+        if (active && turn.given == null) turn.come()
+        looks()
     }
 
-    fun unbind(value: TerminalView) {
+    /** Its view goes. As the window is [remade], when the phone folds or turns, another comes in its place. */
+    fun unbind(value: TerminalView, remade: Boolean) {
         if (view !== value) return
         rememberRow()
         currentView = null
+        viewed = false
         history = null
         selection = null
-        releaseSize()
+        resize?.cancel()
+        turn.unseen()
+        if (raw) giveBack(turn.left()) else leaves(if (remade) WINDOW else FRAME)
+    }
+
+    private fun leaves(after: Long) {
+        leaving?.cancel()
+        leaving = host.scope.launch {
+            delay(after)
+            if (view == null) leave()
+        }
+    }
+
+    /** Nobody looks at it here any more: who does at the computer has it in their own size again. The rows that somebody reads back stay as
+     * they are. */
+    fun leave() {
+        if (raw || history != null) return
+        giveBack(turn.left())
+        if (!ended && error == null) screens.leave { swap(it, goesOn = true) }
+    }
+
+    private fun giveBack(had: Boolean) {
+        resize?.cancel()
+        leaving?.cancel()
+        patience?.cancel()
+        if (had && !raw) host.bridge?.present(id, null)
+    }
+
+    /** The window has another size now. */
+    fun remeasure() {
+        if (raw) return
+        turn.forget()
+        screens.leave { swap(it, goesOn = true) }
     }
 
     // A detached view and its grid may both be evicted. Keep just one host
     // row on the exact Session, never a page, a subscription or a View.
     private fun rememberRow() {
         val row = history ?: return
-        val grid = screen ?: return
+        val grid = shown ?: return
         if (ownsHistory) readingRow = ReadingRow(grid.columns, row.top)
     }
 
@@ -329,11 +386,23 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         }
     }
 
-    fun select() {
-        if (isPreview || !host.interactive || !attached) return
+    fun select(chose: Boolean = false) {
+        if (isPreview) return
         chosen = true
-        claim = true
+        comes(chose)
+    }
+
+    /** A person comes to it: it is asked for in the size of this screen. Where they [chose] it, the size that it had here last goes ahead. */
+    fun comes(chose: Boolean = false) {
+        // A chat in its place has no size.
+        turn.come(chose && document == null && !showChat && !talk.chat && id !in host.sidebar.chats)
         fit()
+    }
+
+    /** A finger, a wheel or a key is on it: whoever had it, it is this phone's now. */
+    fun touched() {
+        if (raw || isPreview || !host.interactive) return
+        turn.touched()?.let { host.bridge?.present(id, it, claim = true) }
     }
 
     fun preview(value: Boolean) {
@@ -342,13 +411,13 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (value) {
             keyboard = false
             cancelInput()
-            releaseSize()
+            giveBack(turn.left())
         }
     }
 
     fun onSize(size: TerminalSize) {
         if (isPreview) return
-        desired = size.grid()
+        turn.measured(size.grid())
         fit()
     }
 
@@ -359,14 +428,14 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (value == null && finding == null) view?.match = null
         // Incoming lines advance the history end. Restarting the delay
         // on every line can postpone a keyboard resize indefinitely.
-        if (value == null || desired != offered && resize?.isActive != true) fit()
+        if (value == null || turn.wanted != turn.given && resize?.isActive != true) fit()
     }
 
     fun historyPage(top: Long, complete: (TerminalPage?) -> Unit) {
         val bridge = host.bridge
         val ticket = generation
         val target = screen
-        if (bridge == null || !bridge.active || !ready || isPreview || raw || target == null) {
+        if (bridge == null || !bridge.active || !ready || held || isPreview || raw || target == null) {
             complete(null)
             return
         }
@@ -378,46 +447,44 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         }
     }
 
-    private fun canFit(size: GridSize) = !isPreview && host.interactive && attached &&
-        (view?.canResize(size.columns, size.rows) ?: (history == null))
+    private fun canFit(size: GridSize): Boolean {
+        if (isPreview || !(if (raw) host.interactive else host.takesSizes)) return false
+        val target = view ?: return history == null
+        // What is read back of the screen that fitted before keeps its rows: they come back in the width that they have.
+        return target.canResize(size.columns, size.rows) || held && shown?.columns == size.columns
+    }
 
-    fun fit() {
-        val value = desired ?: return
-        if (!canFit(value)) return
-        if (claim || offered == null) {
-            resize?.cancel()
-            sendSize(value)
-            return
-        }
-        if (value == offered) {
-            resize?.cancel()
-            return
-        }
+    /** Tells the computer how large it is here, if there is something to tell. It is [attached], or about to be: then the first screen that comes
+     * has that size already. */
+    fun fit(attached: Boolean = this.attached) {
+        looks()
+        val size = turn.wanted ?: return
+        if (!attached || !canFit(size)) return
         resize?.cancel()
-        resize = host.scope.launch {
-            delay(65)
-            if (desired == value && canFit(value)) sendSize(value)
+        when (turn.due()) {
+            SizeTurn.Due.Nothing -> Unit
+            SizeTurn.Due.Now -> sendSize(size)
+            SizeTurn.Due.Soon -> resize = host.scope.launch {
+                delay(65)
+                if (turn.wanted == size && this@Session.attached && canFit(size)) sendSize(size)
+            }
         }
     }
 
     private fun sendSize(size: GridSize) {
         if (raw) {
             val surface = screen ?: return
+            turn.told()
             if (surface.columns != size.columns || surface.rows != size.rows) {
                 shell?.resize(size)
                 surface.resize(size.columns, size.rows)
                 finding?.resized()
             }
-        } else host.bridge?.present(id, size, claim && active)
-        offered = size
-        claim = false
-    }
-
-    fun releaseSize() {
-        resize?.cancel()
-        if (offered != null && !raw) host.bridge?.present(id, null)
-        offered = null
-        claim = false
+        } else {
+            host.bridge?.present(id, size, turn.told() && active)
+            // Its view is still to come. Something else can have come before it.
+            if (view == null) leaves(WINDOW)
+        }
     }
 
     private fun stopRetries() {
@@ -437,7 +504,6 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     private fun interrupted(bridge: Bridge, failure: Failure) {
         generation++
         resize?.cancel()
-        claim = false
         ready = false
         val sticky = locked
         cancelInput()
@@ -460,6 +526,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (wait == null) {
             recovering = false
             error = failure
+            shows()
             return
         }
         recovering = true
@@ -487,6 +554,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         ready = false
         ended = false
         error = null
+        fit(attached = true)
         try {
             val reader = bridge.subscribe(Request.attach(id)) { result ->
                 if (ticket != generation || host.bridge !== bridge || !bridge.active) return@subscribe
@@ -496,6 +564,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
                     reply is Reply.Exited || reply == Reply.Done -> {
                         ended = true
                         detach()
+                        shows()
                     }
                     else -> {
                         val next = try {
@@ -520,28 +589,45 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     }
 
     private fun publish(next: TerminalScreen) {
-        val previous = screen
         // A second one from the same reader is that of another size, and what is typed goes on.
         val goesOn = ready
         attempts.ready(SystemClock.elapsedRealtime())
         if (recovering) host.restoredView(interruptedAt?.let { SystemClock.elapsedRealtime() - it })
         interruptedAt = null
         recovering = false
-        screen = next
         ready = true
-        selection = null
         error = null
-        val target = view
-        if (target != null && target.screen === previous) {
-            if (goesOn) target.resized(next) else target.screen = next
-            if (acceptsInput) target.awaitingScreen = false else cancelInput()
-        }
-        previous?.close()
+        val fits = raw || turn.came(next.columns, next.rows)
+        screens.came(next, fits, waits = !isPreview && (unseen || turn.asked)) { swap(it, goesOn) }
+        if (screens.holds) looks() else patience?.cancel()
         if (!located) {
             located = true
             host.firstScreen(id)
         }
     }
+
+    /** Another screen of it is in sight now than [before]. */
+    private fun swap(before: TerminalScreen?, goesOn: Boolean) {
+        selection = null
+        val target = view ?: return
+        if (target.screen !== before) return
+        val next = shown
+        if (goesOn && next != null) target.resized(next) else target.screen = next
+        if (acceptsInput) target.awaitingScreen = false else cancelInput()
+    }
+
+    /** Somebody looks at it. What fitted before stays for a moment at the most, once there is something that goes on. */
+    private fun looks() {
+        if (!screens.holds || !ready || unseen || !host.interactive || patience?.isActive == true) return
+        patience = host.scope.launch {
+            delay(PATIENCE)
+            turn.gaveUp()
+            shows()
+        }
+    }
+
+    /** What goes on is in sight, or the last of it. */
+    private fun shows() = screens.show { swap(it, goesOn = true) }
 
     fun openRaw(pipe: RawShell, size: GridSize) {
         check(raw && !attached)
@@ -589,10 +675,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         if (!wheel) {
             readingRow = null
             lastTyped = SystemClock.elapsedRealtime()
-            val grid = offered
-            if (grid != null && !raw &&
-                (screen?.columns != grid.columns || screen?.rows != grid.rows)
-            ) host.bridge?.present(id, grid, claim = true)
+            touched()
         }
         val words = handing.takeIf { !raw && !wheel }
         words?.let { it.writes++ }
@@ -760,7 +843,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         stopRetries()
         generation++
         cancelInput()
-        releaseSize()
+        giveBack(turn.lost())
         stream?.close()
         stream = null
         shell?.close()
@@ -774,8 +857,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
     fun discardGrid() {
         if (retainsView || raw || active) return
         rememberRow()
-        screen?.close()
-        screen = null
+        screens.clear()
         selection = null
         history = null
     }
@@ -784,8 +866,7 @@ internal class Session(val host: Computer, val id: Int) : Closeable {
         detach()
         readingRow = null
         readingTurn = null
-        screen?.close()
-        screen = null
+        screens.clear()
         currentView = null
         recovery.flush()
         agent.recovery?.flush()

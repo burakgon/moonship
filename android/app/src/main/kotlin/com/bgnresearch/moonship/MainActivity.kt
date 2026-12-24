@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         enableEdgeToEdge()
+        resources.configuration.let { fleet.window(it.screenWidthDp to it.screenHeightDp) }
         setContent {
             val fold by posture.collectAsStateWithLifecycle(null)
             MoonTheme(fleet.settings, cinema = (fleet.panel as? LivePage)?.playback != null) {
@@ -69,6 +70,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         fleet.foreground(true)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) fleet.attended()
     }
 
     override fun onPause() {
