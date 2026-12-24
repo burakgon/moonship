@@ -127,7 +127,8 @@ internal class KitTest {
         }
         val words = Status.entries.associateWith { ui.onNodeWithTag("said-$it").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)?.single() }
         assertEquals(Status.entries.map { if (it == Status.Idle) null else ui.activity.getString(it.words) }, words.values.toList())
-        assertEquals(5, words.values.filterNotNull().toSet().size)
+        // Each in words of its own.
+        assertEquals(Status.entries.size - 1, words.values.filterNotNull().toSet().size)
         assertEquals(null, ui.onNodeWithTag("silent").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription))
     }
 

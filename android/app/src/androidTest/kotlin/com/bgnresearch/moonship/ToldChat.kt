@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -139,6 +140,9 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         begins("anew")
     }
 
+    /** Its computer is away, or there again. */
+    fun away(away: Boolean) = now("phase", if (away) Phase.Stopped else Phase.Online)
+
     @Suppress("UNCHECKED_CAST")
     private fun <T> now(of: String, value: T) {
         (Computer::class.java.getDeclaredField("$of\$delegate").apply { isAccessible = true }.get(host) as MutableState<T>).value = value
@@ -156,6 +160,12 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
         if (open.isNotEmpty()) now.put("turn", JSONObject().put("began", 1))
         for (name in more.keys()) now.put(name, more.get(name))
         say(numbered().put("state", now))
+    }
+
+    /** The item [id] is there no more. */
+    fun gone(id: String) {
+        items.remove(id)
+        say(numbered().put("gone", JSONArray(listOf(id))))
     }
 
     /** There is no chat to be had, for the reason these [words] give: the line ends with them. */
@@ -257,6 +267,10 @@ internal class ToldChat(activity: ComponentActivity, vararg can: String,
     /** All of it, as its tab has it: what it was told so far, for there it goes by its computer's connection, and here is none. */
     @Composable
     fun Screen() = ChatScreen(state, session, room)
+
+    /** What waits in it, as it stands under the conversation. */
+    @Composable
+    fun Waits() = LazyColumn(Modifier.fillMaxWidth().background(chatGround()).padding(horizontal = 18.dp), reverseLayout = true) { waits(room, room.waitRows(3)) }
 
     /** What stands in the place of a conversation in which there is nothing. */
     @Composable
