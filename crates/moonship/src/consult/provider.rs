@@ -350,7 +350,10 @@ fn invoke(turn: &Turn, text: String, ran: &mut bool) -> Result<String, String> {
     crate::sys::provider_group(0);
     let sent = send.join().is_ok_and(|sent| sent.is_ok());
     if !exit.success() {
-        return Err(format!("{} stopped ({exit}). No final answer was received.", turn.question.agent));
+        return Err(match std::str::from_utf8(&out).ok().and_then(|raw| error_told(&turn.question.agent, raw)) {
+            Some(said) => format!("{} stopped: {said}", turn.question.agent),
+            None => format!("{} stopped ({exit}). No final answer was received.", turn.question.agent),
+        });
     }
     if !sent {
         return Err("the agent did not take the full message".into());
@@ -392,6 +395,24 @@ pub(crate) fn antigravity(raw: &str) -> Result<String, String> {
         }
     }
     answer.ok_or_else(|| error.into())
+}
+
+/// What an agent that ends without an answer says of it in its output, as
+/// that it is not signed in: one line. None where it says nothing there.
+fn error_told(agent: &str, raw: &str) -> Option<String> {
+    let agent = Agent::named(agent)?;
+    let told = raw.lines().rev().find_map(|line| {
+        let event = json::parse(line)?;
+        let said = match agent {
+            Agent::Claude if field(&event, "type") == Some("result") && !is_false(&event, "is_error", line) => field(&event, "result"),
+            Agent::Pi => event.get("message").filter(|message| field(message, "stopReason") == Some("error")).and_then(|message| field(message, "errorMessage")),
+            Agent::OpenCode if field(&event, "type") == Some("error") => event.get("error").and_then(|error| error.get("data").and_then(|data| field(data, "message")).or_else(|| field(error, "name"))),
+            _ => None,
+        };
+        said.map(str::to_owned)
+    })?;
+    let line: String = clean(&told).lines().map(str::trim).find(|line| !line.is_empty())?.chars().take(300).collect();
+    Some(line)
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -468,4 +489,26 @@ pub(crate) fn opencode(raw: &str) -> Result<String, String> {
         return Err("OpenCode did not finish its last step".into());
     }
     Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_agent_says_of_its_own_end_is_told() {
+        let told = |agent: &str, raw: &str| error_told(agent, raw);
+        let claude = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","session_id":"a"}"#;
+        assert_eq!(told("claude", claude).as_deref(), Some("Not logged in · Please run /login"));
+        assert_eq!(told("claude", &claude.replace("true", "false")), None);
+        let pi = "{\"type\":\"session\"}\n{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"No API key found\\nfor anthropic\"}}\n";
+        assert_eq!(told("pi", pi).as_deref(), Some("No API key found"));
+        let opencode = r#"{"type":"error","error":{"name":"APIError","data":{"message":"Unauthorized"}}}"#;
+        assert_eq!(told("opencode", opencode).as_deref(), Some("Unauthorized"));
+        // One that says nothing there, or no more than words: nothing is made
+        // up.
+        for agent in ["codex", "claude", "agy"] {
+            assert_eq!(told(agent, "stream error\n"), None, "{agent}");
+        }
+    }
 }
