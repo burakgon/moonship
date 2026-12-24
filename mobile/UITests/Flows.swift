@@ -8136,6 +8136,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(fine.waitForExistence(timeout: 40), app.debugDescription)
         picture("refused")
         fine.tap()
+        // It stands where it was written, for those that are left.
+        XCTAssertTrue(holds(element("commit-message"), "Count what is on the shelf", timeout: 10), app.debugDescription)
         picture("refused-after")
     }
 

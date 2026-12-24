@@ -186,10 +186,13 @@ internal class TourRepositories : SceneTour() {
             leave()
         }
         part("refused") {
-            commits(changesOf("store"), "Count what is on the shelf")
+            val several = changesOf("store")
+            commits(several, "Count what is on the shelf")
             shot("repos-refused", 900)
             back()
             settle(14)
+            // It stands where it was written, for those that are left.
+            waitFor("the message is there to be mended") { several.field != null && several.message.text == "Count what is on the shelf" }
             shot("repos-refused-after", 700)
             leave()
         }

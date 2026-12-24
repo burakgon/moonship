@@ -157,11 +157,11 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
     private fun isChanged(one: ProjectRepository) = looks[one.id]?.changed == true
 
-    /** The list's order. A choice changes nothing in it. */
+    /** The list's order: those with changes, then those without, each as the project has them. A choice changes nothing in it, nor does a push. */
     data class Order(
         /** Those with changes, each with its files under its name. */
         val changed: List<ProjectRepository>,
-        /** The others, each a row: first those that have something else to say. */
+        /** The others, each a row. Where many of them stand together, those that have something else to say come before these. */
         val quiet: List<ProjectRepository>,
         /** How many more stand together in the last row. */
         val folded: Int,
@@ -174,8 +174,8 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
                 !one.missing && looks[one.id]?.let { it.ahead == 0 && it.pull == null && it.problem.isEmpty() } == true
             }
             val folded = plain.count { it.id != chosen }
-            if (quietOpen || folded <= QUIET) return Order(changed, telling + plain, 0)
-            return Order(changed, telling + plain.filter { it.id == chosen }, folded)
+            if (folded <= QUIET) return Order(changed, others, 0)
+            return if (quietOpen) Order(changed, telling + plain, 0) else Order(changed, telling + plain.filter { it.id == chosen }, folded)
         }
 
     /** Its files are in sight. */

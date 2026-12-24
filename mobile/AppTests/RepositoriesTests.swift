@@ -93,7 +93,7 @@ import Testing
         several = try await inside.open()
         // Not the project's own: that has nothing to commit.
         #expect(inside.names([several.chosen]) == ["engine"])
-        #expect(several.order.changed.map(\.name) == ["engine"] && several.order.quiet.map(\.name) == ["site", "app"])
+        #expect(several.order.changed.map(\.name) == ["engine"] && several.order.quiet.map(\.name) == ["app", "site"])
         // One whose folder is gone says so, and is not to be chosen.
         let site = try #require(several.all.last)
         #expect(!several.isThere(site) && several.looks[site.id.key]?.problem == "Its folder is not there.")
@@ -169,6 +169,19 @@ import Testing
         #expect(several.order.folded == 4 && several.order.quiet.map(\.name) == ["server", "c"])
         several.showQuiet()
         #expect(several.order.folded == 0 && several.order.quiet.map(\.name) == ["server", "a", "b", "c", "d", "e"])
+    }
+
+    /// The names stay where they are as one of them is pushed: the next press
+    /// must not find another there.
+    @Test func aPushMovesNoName() async throws {
+        let there = try await ToldRepositories("beside", row: 1, more: ["a", "b", "c"]) { $0[4].ahead = 1 }
+        defer { there.stop() }
+        let several = try await there.open()
+        #expect(several.order.quiet.map(\.name) == ["server", "a", "b", "c"] && several.order.folded == 0)
+        there.repositories[4].ahead = 0
+        several.look()
+        try await there.computer.until { several.looks[there.key("c")]?.ahead == 0 }
+        #expect(several.order.quiet.map(\.name) == ["server", "a", "b", "c"] && several.order.folded == 0)
     }
 
     /// With more than four that have changes the page would be all files:

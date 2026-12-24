@@ -133,11 +133,13 @@ final class Repositories {
 
     private func isChanged(_ one: ProjectRepository) -> Bool { looks[one.id.key]?.changed == true }
 
-    /// The list's order. A choice changes nothing in it.
+    /// The list's order: those with changes, then those without, each as the
+    /// project has them. A choice changes nothing in it, nor does a push.
     struct Order: Equatable {
         /// Those with changes, each with its files under its name.
         var changed = [ProjectRepository]()
-        /// The others, each a row: first those that have something else to say.
+        /// The others, each a row. Where many of them stand together, those
+        /// that have something else to say come before these.
         var quiet = [ProjectRepository]()
         /// How many more stand together in the last row.
         var folded = 0
@@ -150,10 +152,13 @@ final class Repositories {
             return look.ahead == 0 && look.pull == nil && look.problem.isEmpty
         }
         let others = all.filter { !isChanged($0) }
-        var plain = others.filter(isPlain)
-        var folded = plain.count { $0.id.key != chosen }
-        if quietOpen || folded <= Self.quiet { folded = 0 } else { plain.removeAll { $0.id.key != chosen } }
-        return Order(changed: all.filter(isChanged), quiet: others.filter { !isPlain($0) } + plain, folded: folded)
+        let plain = others.filter(isPlain)
+        let folded = plain.count { $0.id.key != chosen }
+        let changed = all.filter(isChanged)
+        guard folded > Self.quiet else { return Order(changed: changed, quiet: others) }
+        let telling = others.filter { !isPlain($0) }
+        guard !quietOpen else { return Order(changed: changed, quiet: telling + plain) }
+        return Order(changed: changed, quiet: telling + plain.filter { $0.id.key == chosen }, folded: folded)
     }
 
     /// Its files are in sight.

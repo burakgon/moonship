@@ -87,7 +87,7 @@ class RepositoriesTest {
         withRepositories("inside a repository", 0) {
             open()
             assertEquals("engine", chosen)
-            assertEquals(listOf("engine") to listOf("site", "app"), several.order.let { it.changed.names() to it.quiet.names() })
+            assertEquals(listOf("engine") to listOf("app", "site"), several.order.let { it.changed.names() to it.quiet.names() })
             // One whose folder is gone says so, and is not to be chosen.
             assertFalse(several.isThere(several.all.last()))
             assertEquals("Its folder is not there.", several.looks[id("site")]?.problem)
@@ -135,6 +135,17 @@ class RepositoriesTest {
         assertEquals(4 to listOf("server", "c"), several.order.let { it.folded to it.quiet.names() })
         several.showQuiet()
         assertEquals(0 to listOf("server", "a", "b", "c", "d", "e"), several.order.let { it.folded to it.quiet.names() })
+    }
+
+    /** The names stay where they are as one of them is pushed: the next press must not find another there. */
+    @Test fun aPushMovesNoName() = withRepositories("beside", 1, listOf("a", "b", "c"), { it.last().ahead = 1 }) {
+        open()
+        val names = listOf("server", "a", "b", "c") to 0
+        assertEquals(names, several.order.let { it.quiet.names() to it.folded })
+        this["c"].ahead = 0
+        several.look()
+        until { several.looks[id("c")]?.ahead == 0 }
+        assertEquals(names, several.order.let { it.quiet.names() to it.folded })
     }
 
     /** With more than four that have changes the page would be all files: only the chosen one's stand there, until a name is pressed. */
