@@ -100,10 +100,13 @@ fn notes_on_the_lines_of_a_plan_go_with_keep_planning() {
     app.click("talk-card choice-deny");
     told(&host, &id, "deny", "My notes on your plan. The quoted lines are the plan's.\n\n1. Line 5\n> 1. Retry every failed request\nOnly on 5xx and timeouts.\n\n2. Line 7\n> 3. Log what failed\nNot the bodies.\n\nAnd keep the names.");
     assert_eq!(composer(&mut app), "");
-    // They stay on the plan, sent, and take no more.
+    // They stay on the plan, sent, and take no more: what can be pressed is
+    // told as it was drawn last, so it may be there for one frame yet.
     until(|| said(&mut app, "plan-kept ").iter().all(|note| note.contains(" sent ") && !note.contains("not sent")));
-    let scene = app.scene();
-    assert!(!scene.contains("\ntalk-plan-line ") && !scene.contains("\nplan-edit ") && !scene.contains("\ntalk-ask "), "{scene}");
+    until(|| {
+        let scene = app.scene();
+        !scene.contains("\ntalk-plan-line ") && !scene.contains("\nplan-edit ") && !scene.contains("\ntalk-ask ")
+    });
 }
 
 /// A yes takes them along too: ⌥⌘↩ is not one of a plan, and its key is the
