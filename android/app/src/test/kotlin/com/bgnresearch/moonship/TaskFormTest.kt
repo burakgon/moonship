@@ -131,7 +131,14 @@ class TaskFormTest {
         val (orbit, notes) = Examples.list(Examples.repositories("lists", "one")).workspaces
         assertEquals(listOf(false, false, true, true),
             listOf(acme, orbit, notes, acme.copy(repositories = emptyList())).map { worksInFolder(it.root, it, null) })
-        // Of a project the list has not, by what the computer told of the task, as long as it is for that folder.
+        // One that is there goes on where it worked, though repositories came into its folder since: its computer tells that of it.
+        fun task(notInGit: Boolean, kind: String) = JSONObject("""{"id":"t1","notInGit":$notInGit,"place":{"kind":"$kind","folder":"${acme.root}"}}""")
+        assertTrue(worksInFolder(acme.root, acme, task(notInGit = true, "new")))
+        assertFalse(worksInFolder(acme.root, acme.copy(repositories = emptyList()), task(notInGit = false, "new")))
+        // Given another project it does as a new one there, and so does one that spoke in a conversation.
+        assertFalse(worksInFolder(orbit.root, orbit, task(notInGit = true, "new")))
+        assertFalse(worksInFolder(acme.root, acme, task(notInGit = true, "conversation")))
+        // Of a project the list has not, by the same words, as long as it is for that folder.
         val plain = JSONObject("""{"id":"t1","notInGit":true,"place":{"kind":"new","folder":"/home/dev/notes"}}""")
         assertTrue(worksInFolder("/home/dev/notes", null, plain))
         assertFalse(worksInFolder("/home/dev/orbit", null, plain))

@@ -9,10 +9,13 @@ import org.json.JSONObject
 /** What a form lacks before its computer can take it. */
 internal enum class TaskLack { Name, Words, Shorter, Conversation, Project, Day }
 
-/** Whether the runs of a task for [folder] work in it itself: the project there holds no Git repository, so that they have no branches and no copies of
- * their own. Of one that is not in the list, what its computer told of the [task]. */
-internal fun worksInFolder(folder: String, project: WorkspaceInfo?, task: JSONObject?) =
-    if (project != null) !project.hasGit else task != null && task.optBoolean("notInGit") && task.optJSONObject("place")?.text("folder", 4096) == folder
+/** Whether the runs of a task for [folder] work in it itself, without a branch and a copy of their own. A [task] that is there goes on where it worked, whatever was
+ * cloned into the folder since: its computer tells that of it. A new one, or one that is given that folder now, does so where the project there holds no Git repository. */
+internal fun worksInFolder(folder: String, project: WorkspaceInfo?, task: JSONObject?): Boolean {
+    val place = task?.optJSONObject("place")
+    if (place?.text("kind") == "new" && place.text("folder") == folder) return task.optBoolean("notInGit")
+    return project != null && !project.hasGit
+}
 
 /** What the form of a scheduled task holds (0.30), as the window's form has it (`crates/moonship/src/app/tasks_page.rs`), and
  * the words of `tasks add` and `tasks edit` made of it. A task's files are not here: a phone names no file of a computer,

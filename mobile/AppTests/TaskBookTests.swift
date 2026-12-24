@@ -34,11 +34,28 @@ import Testing
             + rows("inside a folder") { $0["repositories"] = nil }.prefix(1)
         #expect(all.map(\.project) == ["acme", "orbit", "notes", "acme"])
         #expect(all.map { TaskWords.inFolder($0.root, of: $0, task: nil) } == [false, false, true, true])
-        // Of a project the list has not, by what the computer told of the
-        // task, as long as it is for that folder.
+        // One that is there goes on where it worked, though repositories came
+        // into its folder since: its computer tells that of it.
+        let (acme, orbit, bare) = (all[0], all[1], all[3])
+        let (new, folder) = (#"{"kind":"new","folder":"/w/orbit"}"#, #""notInGit":true"#)
+        func at(_ place: String, _ told: String) -> String { told.replacing(new, with: place) }
+        let there = #"{"kind":"new","folder":"\#(acme.root)"}"#
+        let talk = #"{"kind":"conversation","agent":"claude","id":"c1","title":"Nightly","folder":"\#(acme.root)"}"#
         let book = TaskBook()
-        let told = try list(task("t1", "Nightly", #""on":true,"notInGit":true"#), task("t2"))
+        let told = try list(
+            task("t1", "Nightly", folder), task("t2"), at(there, task("t3", "Nightly", folder)), at(there, task("t4")),
+            at(talk, task("t5", "Nightly", folder)))
         #expect(await book.read { _ in .success(told) })
+        let (kept, made) = (try #require(book.task("t3")), try #require(book.task("t4")))
+        let spoken = try #require(book.task("t5"))
+        #expect(TaskWords.inFolder(acme.root, of: acme, task: kept))
+        #expect(!TaskWords.inFolder(bare.root, of: bare, task: made))
+        // Given another project it does as a new one there, and so does one
+        // that spoke in a conversation.
+        #expect(!TaskWords.inFolder(orbit.root, of: orbit, task: kept))
+        #expect(!TaskWords.inFolder(acme.root, of: acme, task: spoken))
+        // Of a project the list has not, by the same words, as long as it is
+        // for that folder.
         let (plain, other) = (try #require(book.task("t1")), try #require(book.task("t2")))
         #expect(TaskWords.inFolder("/w/orbit", of: nil, task: plain))
         #expect(!TaskWords.inFolder("/w/other", of: nil, task: plain))
