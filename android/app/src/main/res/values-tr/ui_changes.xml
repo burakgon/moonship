@@ -176,6 +176,9 @@
     <string name="changes_kept_file">Dosya kalıyor</string>
     <string name="changes_deleted">Silindi</string>
     <string name="changes_resolved">Çözüldü</string>
+    <string name="changes_undo_ask">“%1$s” dosyasındaki çözüm geri alınsın mı?</string>
+    <string name="changes_undo_line">Git’in işaretleri geri gelir, çakışmayı çözmek için dosyaya yazılanlar silinir.</string>
+    <string name="changes_undo_yes">Çözümü Geri Al</string>
     <!-- The files and the commits. -->
     <string name="changes_stage">%1$s dosyasını hazırla</string>
     <string name="changes_unstage">%1$s dosyasını hazırdan çıkar</string>

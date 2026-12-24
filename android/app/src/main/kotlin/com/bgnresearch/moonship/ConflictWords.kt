@@ -97,6 +97,11 @@ internal object Conflict {
     fun outcome(paused: GitPaused, path: String, branch: String): Say? =
         if (path in paused.unresolved) null else paused.settled(path)?.let { took(it, paused, branch) } ?: Say.of(R.string.changes_resolved)
 
+    /** Whether Undo puts a file back in conflict: one that was settled, where nothing anybody wrote is lost by it, and one that was resolved by
+     * hand, where its computer can. */
+    fun undoes(paused: GitPaused, path: String): Boolean =
+        path !in paused.unresolved && (paused.settled(path)?.undo ?: (paused.byHand && path in paused.conflicts))
+
     /** What was chosen for a file that is settled. */
     fun took(settled: GitPaused.Settled, paused: GitPaused, branch: String): Say = when {
         settled.took == "deleted" -> Say.of(R.string.changes_deleted)

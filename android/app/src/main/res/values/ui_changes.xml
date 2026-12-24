@@ -176,6 +176,9 @@
     <string name="changes_kept_file">Kept the file</string>
     <string name="changes_deleted">Deleted</string>
     <string name="changes_resolved">Resolved</string>
+    <string name="changes_undo_ask">Undo the resolution of “%1$s”?</string>
+    <string name="changes_undo_line">Git’s markers come back, and what was written in it to resolve the conflict is lost.</string>
+    <string name="changes_undo_yes">Undo Resolution</string>
     <!-- The files and the commits. -->
     <string name="changes_stage">Stage %1$s</string>
     <string name="changes_unstage">Unstage %1$s</string>

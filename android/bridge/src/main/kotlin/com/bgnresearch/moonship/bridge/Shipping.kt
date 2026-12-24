@@ -94,10 +94,11 @@ data class OwnPrograms(
     val hooks: Boolean,
 )
 
-/** What Git is in the middle of (0.29). [kinds] says, for each of [conflicts], what the two sides did to it. */
+/** What Git is in the middle of (0.29). [kinds] says, for each of [conflicts], what the two sides did to it. [byHand]: the computer puts Git's
+ * markers back also into a file whose conflict was resolved by hand, as one does that tells which files hold them. */
 data class GitPaused(
     val operation: String, val onto: String, val branch: String, val at: Int, val of: Int,
-    val conflicts: List<String>, val unresolved: List<String>, val kinds: List<String>, val settled: List<Settled>,
+    val conflicts: List<String>, val unresolved: List<String>, val kinds: List<String>, val settled: List<Settled>, val byHand: Boolean = false,
 ) {
     /** A file settled since Git stopped: which side it [took] (Git's ours or theirs, deleted or edited), and whether Undo can put it back. */
     data class Settled(val path: String, val took: String, val kind: String, val undo: Boolean)
@@ -379,7 +380,7 @@ private fun JSONObject.paused(): GitPaused? {
         GitPaused.Settled(path, took, (row.opt("kind") as? String).orEmpty(), (row.opt("undo") as? Boolean) ?: (took != "edited"))
     }
     return GitPaused(operation, (opt("onto") as? String).orEmpty().take(512), (opt("branch") as? String).orEmpty().take(512),
-        optCount("at"), optCount("of"), words("conflicts"), words("unresolved"), words("kinds"), settled)
+        optCount("at"), optCount("of"), words("conflicts"), words("unresolved"), words("kinds"), settled, byHand = optJSONArray("marked") != null)
 }
 
 private fun JSONObject.lines(name: String) = if (!has(name) || isNull(name)) null else count(name)

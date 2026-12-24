@@ -59,6 +59,18 @@ class ConflictWordsTest {
         assertTrue(Conflict.stands(paused("merge", "main", "deleted-by-us"), "a.rs"))
     }
 
+    @Test fun aFileResolvedByHandGoesBackWhereItsComputerPutsTheMarkersIn() {
+        fun undone(marked: String): List<String> {
+            val merge = requireNotNull(ship(""""paused":{"operation":"merge","onto":"main","branch":"topic","conflicts":["a.rs","b.rs"],"unresolved":["a.rs"],
+                "kinds":["both-changed","both-changed"],"settled":[{"path":"c.rs","took":"ours","kind":"both-changed","undo":true},
+                {"path":"d.rs","took":"edited","kind":"both-changed","undo":false}]$marked}""").paused)
+            return Conflict.files(merge).filter { Conflict.undoes(merge, it) }
+        }
+        assertEquals(listOf("b.rs", "c.rs"), undone(""","marked":["a.rs"]"""))
+        // One that does not tell the markers cannot.
+        assertEquals(listOf("c.rs"), undone(""))
+    }
+
     /** A Terminal of the work may have gone on into another repository within its folder, where a file may be called the same. */
     @Test fun theFileThatOpensIsOfTheRepositoryItsWorkIsIn() {
         val file = ExactFile("/work/orbit/lib", null, "a.rs", 1, "/work/orbit")

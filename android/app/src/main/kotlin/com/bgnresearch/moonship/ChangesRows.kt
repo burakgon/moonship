@@ -340,7 +340,7 @@ internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settli
     val torn = t(R.string.changes_file_conflict)
     val ways = when {
         stands -> Conflict.takes(paused, path, branch).map { said(it.words) to it.how }
-        paused.settled(path)?.undo == true -> listOf(t(R.string.kit_undo) to "undo")
+        Conflict.undoes(paused, path) -> listOf(t(R.string.kit_undo) to "undo")
         else -> emptyList()
     }
     Column(Modifier.inPage().lined()) {

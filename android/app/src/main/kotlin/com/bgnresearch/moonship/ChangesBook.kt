@@ -674,9 +674,15 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         }
     }
 
-    /** Settles a file in conflict with one side, or takes that back. Several pressed one after another are settled in that order. */
-    fun settle(path: String, how: String) {
+    /** Settles a file in conflict with one side, or takes that back. Several pressed one after another are settled in that order. One that was
+     * resolved by hand is asked about before it goes back: what was written in it is lost. */
+    fun settle(path: String, how: String, sure: Boolean = false) {
         if (!ready || step != null && step != Step.Settling || settling.any { it.first == path }) return
+        if (!sure && how == "undo" && ship?.paused?.conflicts?.contains(path) == true) {
+            question = ChangesQuestion(Say.of(R.string.changes_undo_ask, visibleText(path.substringAfterLast('/'))),
+                listOf(Say.of(R.string.changes_undo_line)), Say.of(R.string.changes_undo_yes), danger = true) { settle(path, how, sure = true) }
+            return
+        }
         settling = settling + (path to how)
         if (step == null) settleNext()
     }

@@ -320,6 +320,22 @@ class ChangesBookTest {
         }
     }
 
+    @Test fun whatWasResolvedByHandGoesBackInConflictOnlyAfterAYes() = withChanges(
+        "ship" to { told(""""step":"continue",${changes(changed("a.rs", status = "U"))},"paused":{"operation":"merge","onto":"main","branch":"topic","at":0,"of":0,
+            "conflicts":["a.rs"],"unresolved":[],"kinds":["both-changed"],"settled":[],"marked":[]}""") },
+        "resolve" to { if (it.size == 2) """{"version":1,"key":"$KEY"}""" else done("Put a.rs back in conflict.") },
+    ) {
+        read()
+        book.settle("a.rs", "undo")
+        val question = checkNotNull(book.question)
+        assertEquals(Say.of(R.string.changes_undo_ask, "a.rs"), question.title)
+        assertTrue(question.danger && book.settling.isEmpty() && asked("resolve").isEmpty())
+        book.question = null
+        question.yes()
+        until { book.step == null && book.settling.isEmpty() && asked("resolve").size == 2 }
+        assertEquals(listOf("undo", "a.rs"), asked("resolve").last().takeLast(2))
+    }
+
     @Test fun anotherBranchIsAskedOfGitHubAndNotTakenUnderAnAgent() = withChanges(
         "ship" to { told(""""refresh":true""") }, "branches" to { branches("main") }, "switch" to { done("Switched to main.") },
     ) {
