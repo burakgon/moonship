@@ -406,8 +406,10 @@ private fun ServerRow(room: ChatRoom, server: McpServer, stands: Boolean, open: 
         Column(Modifier.weight(1f)) {
             NameText(name, style = Type.body)
             line.filterNotNull().ifEmpty { null }?.let { NameText(it.joinToString(" · "), color = ink.muted, style = Type.second) }
+            // Moonship's own words end with what to do; a server's may go on and on.
             if ((server.state == McpServer.State.Failed || server.state == null) && server.why.isNotEmpty())
-                NameText(said(visibleText(server.why)), color = if (server.state == null) ink.muted else ink.danger, style = Type.second, maxLines = 3)
+                NameText(said(visibleText(server.why)), color = if (server.state == null) ink.muted else ink.danger, style = Type.second,
+                    maxLines = if (server.state == null) Int.MAX_VALUE else 3)
             if (server.state == McpServer.State.SignIn) NameText(t(R.string.about_signin, name), color = ink.muted, style = Type.second)
             tells.refused[server.name]?.let { NameText(said(it), color = ink.danger, style = Type.second) }
         }

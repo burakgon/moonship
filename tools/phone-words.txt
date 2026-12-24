@@ -40,6 +40,13 @@ file link.rs
 file main.rs
 file mcp.rs
 file mcp/
+file mcp_list/client
+file mcp_list/command.rs
+file mcp_list/own.rs
+file mcp_list/paste.rs
+file mcp_list/run.rs
+file mcp_list/signing
+file mcp_list/told.rs
 file models.rs
 file palette.rs
 file phones.rs
@@ -414,6 +421,35 @@ Reads; asks you before it edits a file or runs a command, and the run waits for 
 Edits files in its folder without asking; asks you before it runs a command.
 Its own reviewer allows what is routine; asks you about the rest.
 Edits any file and runs any command without asking.
+This Moonship does not know that of MCP servers.
+There is no home folder to keep your MCP servers in.
+%s is no agent on this computer.
+%s has no %s.
+There is no “%s” there any more.
+%s %s out of your list, but still in %s: %s.
+A server is a command or an address, not both.
+That has several servers, each with a name of its own.
+%s of %s has no value yet: give it one.
+A command begins with its program.
+That command is too long.
+A server has up to %s %s.
+%s is there twice.
+The value of %s has a character no variable can hold.
+%s is no header’s name: one is letters, digits and dashes, as Authorization.
+A name has letters, digits, - and _ only.
+A name has up to %s letters.
+That name is Moonship's own.
+There is a “%s” in your list already.
+There is no “%s” in your list.
+Cannot be added: %s.
+%s was changed elsewhere.
+This is how it is now.
+An address is one word, as https://mcp.linear.app/mcp.
+An address is taken as it is, so it holds no variable: a key goes into a header.
+An address begins with https://, or with http://, and names a host.
+Another change of your MCP servers did not end.
+That would make your list of MCP servers larger than the 4 MB Moonship keeps.
+Moonship could not save your MCP servers.
 
 # Git’s own words, and what Moonship writes into a repository.
 Moonship checkpoint: %s
@@ -444,6 +480,16 @@ No commits yet on
 Initial commit on
 
 # A part: the whole sentence it goes into has its rows.
+Moonship may not read it
+Moonship may not write to it
+Moonship has no folder to ask Codex from
+Codex did not answer
+Codex itself cannot read it
+Codex did not take the change
+Codex would have changed more of it than its servers, so it is as it was
+Start %s again to try once more
+%s is there twice
+A list has up to %s servers.
 The files are put back as they were, but for 1 that stays as the %s left it: %s.
 The files are put back as they were, but for %s that stay as the %s left them: %s.
 The files could not be put back as they were (%s): they stay as the %s left them.

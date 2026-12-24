@@ -1568,13 +1568,15 @@ Its list could not be changed: it has a comment or a comma too many, which plain
 Its list could not be changed: it has the line ends of Windows, which Codex would change throughout.	Listesi değiştirilemedi: satır sonları Windows’unki gibi ve Codex hepsini değiştirirdi.
 Its list could not be changed: its servers stand in one pair of braces, which Codex itself would break.	Listesi değiştirilemedi: sunucuları tek bir süslü parantez çiftinin içinde ve Codex bunu bozardı.
 Its list could not be changed: it is a link that leads nowhere.	Listesi değiştirilemedi: hiçbir yere götürmeyen bir bağlantı.
-Its list could not be changed: it was changed at that very moment.	Listesi değiştirilemedi: tam o anda başka bir değişiklik yapıldı.
 Its list could not be changed: Codex itself cannot read it.	Listesi değiştirilemedi: Codex’in kendisi de onu okuyamıyor.
 Its list could not be changed: Codex did not answer.	Listesi değiştirilemedi: Codex yanıt vermedi.
 Its list could not be changed: Codex did not take the change.	Listesi değiştirilemedi: Codex değişikliği kabul etmedi.
 Its list could not be changed: Codex would have changed more of it than its servers, so it is as it was.	Listesi değiştirilemedi: Codex sunucularından fazlasını değiştirecekti, bu yüzden olduğu gibi bırakıldı.
 Its list could not be changed: Moonship has no folder to ask Codex from.	Listesi değiştirilemedi: Moonship’in Codex’i başlatacağı bir klasör yok.
 Its list could not be changed: macOS runs Moonship from a copy until Moonship.app is in Applications.	Listesi değiştirilemedi: Moonship.app Uygulamalar klasörüne taşınana kadar macOS onu bir kopyadan çalıştırıyor.
+Its list could not be changed: it is too large to be read.	Listesi değiştirilemedi: okunamayacak kadar büyük.
+Its list could not be changed: other programs kept saving it at the same time. Start %s again to try once more.	Listesi değiştirilemedi: başka programlar aynı anda onu kaydedip durdu. Bir daha denemek için %s yeniden başlatılmalı.
+Its list could not be changed: %s.	Listesi değiştirilemedi: %s.
 %s could not be changed: Moonship may not read it.	%s değiştirilemedi: Moonship’in onu okuma izni yok.
 %s could not be changed: Moonship may not write to it.	%s değiştirilemedi: Moonship’in oraya yazma izni yok.
 %s could not be changed: it is not text.	%s değiştirilemedi: metin değil.
@@ -1586,13 +1588,15 @@ Its list could not be changed: macOS runs Moonship from a copy until Moonship.ap
 %s could not be changed: it has the line ends of Windows, which Codex would change throughout.	%s değiştirilemedi: satır sonları Windows’unki gibi ve Codex hepsini değiştirirdi.
 %s could not be changed: its servers stand in one pair of braces, which Codex itself would break.	%s değiştirilemedi: sunucuları tek bir süslü parantez çiftinin içinde ve Codex bunu bozardı.
 %s could not be changed: it is a link that leads nowhere.	%s değiştirilemedi: hiçbir yere götürmeyen bir bağlantı.
-%s could not be changed: it was changed at that very moment.	%s değiştirilemedi: tam o anda başka bir değişiklik yapıldı.
 %s could not be changed: Codex itself cannot read it.	%s değiştirilemedi: Codex’in kendisi de onu okuyamıyor.
 %s could not be changed: Codex did not answer.	%s değiştirilemedi: Codex yanıt vermedi.
 %s could not be changed: Codex did not take the change.	%s değiştirilemedi: Codex değişikliği kabul etmedi.
 %s could not be changed: Codex would have changed more of it than its servers, so it is as it was.	%s değiştirilemedi: Codex sunucularından fazlasını değiştirecekti, bu yüzden olduğu gibi bırakıldı.
 %s could not be changed: Moonship has no folder to ask Codex from.	%s değiştirilemedi: Moonship’in Codex’i başlatacağı bir klasör yok.
 %s could not be changed: macOS runs Moonship from a copy until Moonship.app is in Applications.	%s değiştirilemedi: Moonship.app Uygulamalar klasörüne taşınana kadar macOS onu bir kopyadan çalıştırıyor.
+%s could not be changed: it is too large to be read.	%s değiştirilemedi: okunamayacak kadar büyük.
+%1$s could not be changed: other programs kept saving it at the same time. Start %2$s again to try once more.	%1$s değiştirilemedi: başka programlar aynı anda onu kaydedip durdu. Bir daha denemek için %2$s yeniden başlatılmalı.
+%1$s could not be changed: %2$s.	%1$s değiştirilemedi: %2$s.
 The project %1$s has a “%2$s” of its own, which Codex would mix with this one	%1$s projesinin kendi “%2$s” sunucusu var ve Codex ikisini karıştırırdı
 The variable %s is not set.	%s değişkeni tanımlı değil.
 The value of %s is one line.	%s değeri tek satır olmalı.
@@ -1600,6 +1604,8 @@ Update %s to give it this server	Bu sunucuyu alması için %s güncellenmeli
 Moonship could not read your MCP servers in %1$s: %2$s. It changes none of them until that file reads again.	Moonship MCP sunucularınızı okuyamadı (%1$s): %2$s. O dosya yeniden okunana kadar hiçbirini değiştirmez.
 It did not take them, and says why in this chat	Onları kabul etmedi; nedenini bu sohbette söylüyor
 One of them kept your messages waiting, so it goes on without them. Try each in MCP Servers: one that is silent is left out from then on	Biri mesajlarınızı beklettiği için onlarsız devam ediyor. MCP Sunucuları’nda her birini deneyin: yanıt vermeyen, o andan sonra dışarıda bırakılır
+It did not answer Claude Code within half a minute, so this chat goes on without it.	Claude Code’a yarım dakika içinde yanıt vermedi, bu yüzden bu sohbet onsuz devam ediyor.
+Try again.	Tekrar deneyin.
 Your organization does not allow Claude Code this server.	Kuruluşunuz Claude Code’un bu sunucuyu kullanmasına izin vermiyor.
 %1$s did not take your MCP servers. It says: %2$s	%1$s, MCP sunucularınızı kabul etmedi. Söylediği: %2$s
 Update Claude Code to give it your MCP servers.	MCP sunucularınızı alması için Claude Code güncellenmeli.

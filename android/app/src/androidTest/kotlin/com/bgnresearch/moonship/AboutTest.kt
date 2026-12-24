@@ -363,6 +363,17 @@ internal class AboutTest {
         saysSo(text(R.string.panel_mcp_how))
     }
 
+    /** Why the chat does not have one of the list is said by Moonship itself and ends with what to do: it is there to its last word, in large letters too. */
+    @Test fun whyTheChatDoesNotHaveAServerIsThereToItsLastWord() {
+        val why = "~/.codex-work/config.toml could not be changed: other programs kept saving it at the same time. Start Codex again to try once more."
+        about("mcp", window = Shown(360.dp, high = 2_600.dp, text = 2f, language = "tr"), agent = "codex" to "Codex") {
+            looks["mcp"] = JSONObject("""{"servers":[{"name":"github","state":"on","where":"dynamic","list":true}],"soon":[{"name":"search","where":"dynamic","list":true,"why":"$why"}]}""")
+        }
+        tap("about-mcp")
+        says("mcp-search", "Bir daha denemek için Codex yeniden başlatılmalı.")
+        assertEquals(emptyList<String>(), ui.cutIn("mcp-search"))
+    }
+
     private fun acts() = chat.heard("mcp").map { it.getString("server") + " " + it.getString("act") }
 
     // What is done from it

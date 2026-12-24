@@ -167,8 +167,11 @@ struct ChatPanelLook: View {
                             Text(verbatim: server.line).font(.footnote).foregroundStyle(Ink.secondary)
                         }
                         if let why = server.why {
+                            // Moonship's own words end with what to do; a
+                            // server's may go on and on.
                             Text(verbatim: why).font(.footnote)
-                                .foregroundStyle(server.state == "failed" ? Ink.failedText : Ink.secondary).lineLimit(3)
+                                .foregroundStyle(server.state == "failed" ? Ink.failedText : Ink.secondary)
+                                .lineLimit(server.state == "failed" ? 3 : nil)
                         }
                     }
                     Spacer(minLength: 6)
