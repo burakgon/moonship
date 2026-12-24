@@ -942,9 +942,14 @@ impl Shipping {
     pub(super) fn aim(&mut self, view: View, mut front: Front, now: Instant) -> (Front, bool) {
         let told = std::mem::take(&mut front.repositories);
         if told.len() == 1 || told.is_empty() && !front.bare {
-            self.several.retain(|several| !several.is(&front.connection, &front.row));
             // The only one of a folder without Git is what there is to see.
-            return (told.first().map_or_else(|| front.clone(), |one| front.of(one)), false);
+            let aimed = told.first().map_or_else(|| front.clone(), |one| front.of(one));
+            // A step for several goes on to its end with the one that is left.
+            self.several.retain(|several| !several.is(&front.connection, &front.row) || several.round.is_some());
+            if let Some(several) = self.several.iter_mut().find(|several| several.is(&front.connection, &front.row)) {
+                several.follow(told);
+            }
+            return (aimed, false);
         }
         let known = self.several.iter().position(|several| several.is(&front.connection, &front.row));
         let mut several = match known {
@@ -1229,11 +1234,14 @@ impl Shipping {
         let mut lost = false;
         let stopped = loop {
             let Some((id, name)) = round.left.front().cloned() else { break None };
+            // The one a row has left is the row's own.
+            let there = several.place(&id).is_some() || several.ones.is_empty() && id == several.row;
             let next = match self.works.iter_mut().find(|work| work.id == id && several.is(&work.connection, &work.row)) {
-                Some(work) => round.look(view, work, &name, now),
+                // What has begun ends, also where it left the project since.
+                Some(work) if there || round.turn == Turn::Runs => round.look(view, work, &name, now),
                 // It is made with the next look at its row, as it takes part.
-                None if several.place(&id).is_some() => Next::Waits(false),
-                None => Next::Passes("it is not in the project any more".into()),
+                None if there => Next::Waits(false),
+                _ => Next::Passes("it is not in the project any more".into()),
             };
             match next {
                 Next::Waits(shows) => {
@@ -1279,7 +1287,17 @@ impl Shipping {
             }
             None => {}
         }
-        (self.several[at].said, self.several[at].tells) = (Some(said).filter(|said| !said.is_empty()), !front);
+        let several = &mut self.several[at];
+        // With the others taken out of the project meanwhile it is said as the
+        // one says what it did.
+        if several.ones.len() < 2 {
+            let one = several.ones.first().map_or(&several.row, |one| &one.of.id);
+            if let Some(work) = self.works.iter_mut().find(|work| work.id == *one && several.is(&work.connection, &work.row)) {
+                work.notice = Some((said, None)).filter(|(said, _)| !said.is_empty());
+            }
+            return front;
+        }
+        (several.said, several.tells) = (Some(said).filter(|said| !said.is_empty()), !front);
         front
     }
 

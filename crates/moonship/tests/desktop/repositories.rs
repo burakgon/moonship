@@ -751,6 +751,22 @@ fn a_file_ticked_where_a_commit_in_both_is_at_it_stops_nothing() {
     assert_eq!(git_in(&both.web, &both.host.0, &["diff", "--cached", "--name-only"]), "later.txt");
 }
 
+/// One that is taken out of the project meanwhile has no commit. That is said
+/// too, with one repository left.
+#[test]
+fn a_commit_in_both_says_so_where_the_other_was_taken_out() {
+    let mut both = Both::with_all_staged(|host, _, _| install_in(host, "web/.git/hooks/pre-commit", HOLDS));
+    both.allow("web");
+    both.write_message("In both");
+    both.choose("Commit 3 Files in web and server");
+    both.holds();
+    both.host.ok(&["projects", "repositories", both.web.to_str().unwrap(), "remove", both.server.to_str().unwrap()]);
+    until(|| !both.app.scene().contains("\nship-repository "));
+    both.go_on();
+    both.says("notice Committed in web. server was not committed: it is not in the project any more.");
+    assert_eq!(both.last(), ["In both", "Start"]);
+}
+
 /// One that has nothing staged any more as its turn comes is passed by. That
 /// is said, and the words written for both are in its field.
 #[test]
