@@ -114,6 +114,47 @@ pub(super) fn project(folder: &str) -> Option<String> {
     describe(folder).map(|(root, _)| root).or_else(|| own().then(|| folder.to_owned()))
 }
 
+/// Where Git keeps the repository that `folder` is a checkout of: its own Git
+/// folder, or of a worktree the one it shares with others.
+fn common(folder: &str) -> Option<PathBuf> {
+    let path = Path::new(folder);
+    match git_dir(path)? {
+        (_, None) => path.join(".git").canonicalize().ok(),
+        (dir, Some(private)) => {
+            let common = private.join(read(&dir, "commondir")?).canonicalize().ok()?;
+            let backlink = private.join(read(&dir, "gitdir")?).canonicalize().ok()?;
+            (backlink == path.join(".git") && private.parent()? == common.join("worktrees")).then_some(common)
+        }
+    }
+}
+
+/// Whether `folder` is a worktree that Git keeps beside a main checkout or in
+/// a bare repository.
+pub(super) fn linked(folder: &str) -> bool {
+    matches!(git_dir(Path::new(folder)), Some((dir, Some(_))) if document::read(&dir, "commondir").is_ok())
+}
+
+/// Whether both are checkouts of one repository.
+pub(super) fn same_repository(folder: &str, other: &str) -> bool {
+    common(folder).is_some_and(|kept| common(other) == Some(kept))
+}
+
+/// Whether `folder` is a worktree of the repository that `source` is a
+/// checkout of. That one can be a worktree itself, of a repository that is
+/// kept bare: then neither says a project's folder, and Git keeps both in one
+/// place.
+pub(super) fn worktree_of(folder: &str, source: &str) -> bool {
+    folder != source && linked(folder) && same_repository(folder, source)
+}
+
+/// The folders of the worktrees that the repository in `folder` keeps, also of
+/// those that look for it somewhere else since it was moved.
+pub(super) fn worktrees(folder: &str) -> Vec<String> {
+    let all = common(folder).and_then(|kept| std::fs::read_dir(kept.join("worktrees")).ok());
+    let place = |kept: PathBuf| kept.join(read(&document::folder(&kept).ok()?, "gitdir")?).parent()?.to_str().map(str::to_owned);
+    all.into_iter().flatten().flatten().filter_map(|kept| place(kept.path())).collect()
+}
+
 /// When Git made the worktree in `folder`: it writes down its repository
 /// then, and never again.
 pub(super) fn made_at(folder: &str) -> Option<(i64, i64)> {

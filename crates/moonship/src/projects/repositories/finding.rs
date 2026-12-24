@@ -4,9 +4,9 @@
 //! Core's own loop; the Core looks once more at the one it is to keep. The
 //! worker also looks at every row once a Core has started, and tells what the
 //! Core follows them by.
-use super::super::checkout::{self, describe, submodule_of};
-use super::super::tools::expand;
-use super::super::{Route, UNKNOWN, asked, catalog, exchange, saved_folder, saved_place, setup_root, valid_id};
+use super::super::checkout::{self, describe, linked, same_repository, submodule_of, worktrees};
+use super::super::tools::{expand, git_said};
+use super::super::{Route, UNKNOWN, asked, catalog, exchange, saved_folder, saved_place, settings, setup_root, valid_id};
 use super::{FOUND, KeptRow, Of, TAKEN_OUT, named, now, path_ok};
 use crate::json::quoted;
 use crate::review::workspaces::home;
@@ -79,8 +79,9 @@ pub(super) fn refused(folder: &str) -> Result<(), String> {
 }
 
 /// Looks for repositories in a project's folder without Git, and has the
-/// Core put those in that the project did not have or that a person took
-/// out. Told are those that are there.
+/// Core put those in that the project did not have. A worktree of one that is
+/// kept bare is not taken so: beside it others of the same repository may
+/// stand. Told are all that are there.
 fn look(core: &mut UnixStream, root: &str) -> Vec<String> {
     let found = beneath(root);
     if describe(root).is_some() || found.is_empty() || found.len() > BY_THEMSELVES {
@@ -88,8 +89,8 @@ fn look(core: &mut UnixStream, root: &str) -> Vec<String> {
     }
     // Nothing to say while the project has them all.
     let kept = now();
-    if !found.iter().all(|folder| kept.knows(root, folder)) {
-        let folders: Vec<&str> = found.iter().map(String::as_str).collect();
+    let folders: Vec<&str> = found.iter().map(String::as_str).filter(|folder| !linked(folder)).collect();
+    if !folders.iter().all(|folder| kept.knows(root, folder)) {
         // An earlier Core knows no such word and has none.
         let _ = exchange(core, false, &[&["repositories-found", root], &folders[..]].concat());
     }
@@ -227,6 +228,28 @@ fn saved(root: &str) -> Result<(), String> {
     any.then_some(()).ok_or_else(|| ADD_FIRST.into())
 }
 
+/// The repository in `folder` stood elsewhere when Moonship made worktrees of
+/// it, and somebody moved it since: its Git still keeps them, and they look
+/// for it where nothing is. They are joined to it again, and what is kept of
+/// it goes on here. A project's own is moved on its page, with its row.
+fn joined_again(core: &mut UnixStream, folder: &str) -> bool {
+    let (kept, its) = (now(), worktrees(folder));
+    let parts = || kept.works.iter().flat_map(|work| &work.parts).filter(|part| its.contains(&part.folder));
+    let Some(from) = parts().map(|part| part.source.as_str()).find(|from| *from != folder && !Path::new(from).exists()) else { return false };
+    if catalog::rows_now().iter().any(|(_, row)| row == from) {
+        return false;
+    }
+    let mut repair = vec!["worktree", "repair", "--"];
+    repair.extend(parts().filter(|part| part.source == from).map(|part| part.folder.as_str()));
+    if !git_said(Path::new(folder), &repair, Duration::from_secs(30)).ok || exchange(core, false, &["moved", from, folder]).is_err() {
+        return false;
+    }
+    if settings::load().projects.contains_key(from) {
+        let _ = settings::moved(from, folder);
+    }
+    true
+}
+
 /// `projects repositories FOLDER [add PATH | remove PATH]`, on the computer
 /// that has the project at `root`.
 pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&str]) -> Result<String, String> {
@@ -240,7 +263,16 @@ pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&
             }
             let folder = expand(path).and_then(|path| asked::real(path.to_str()?)).ok_or(NO_FOLDER)?;
             saved(root)?;
-            Some(exchange(core, false, &["repository-add", root, &folder]).map_err(older)?)
+            // Of one that is kept bare a person may add any worktree, and one
+            // is enough: both would be asked for the same branch.
+            if let Some(one) = super::of(root).repositories.iter().find(|one| one.folder != folder && same_repository(&one.folder, &folder)) {
+                return Err(format!("{} is a worktree of the same repository as {}, which is in this project already.", named(&folder), one.name));
+            }
+            let there = joined_again(core, &folder).then(|| super::of(root).repositories.into_iter().find(|one| one.folder == folder)).flatten();
+            match there {
+                Some(one) => Some(one.id),
+                None => Some(exchange(core, false, &["repository-add", root, &folder]).map_err(older)?),
+            }
         }
         ["remove", which] => {
             // By its id, as a window has it, or by its folder, which may be
@@ -255,7 +287,7 @@ pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&
     };
     let of = super::of(root);
     let kept = now();
-    found.retain(|folder| of.repositories.iter().all(|one| one.folder != *folder));
+    found.retain(|folder| of.repositories.iter().all(|one| one.folder != *folder && !same_repository(&one.folder, folder)));
     let all: Vec<String> = of.repositories.iter().map(|one| {
         let own = one.json();
         format!(r#"{},"ticked":{}}}"#, own.strip_suffix('}').unwrap_or(&own), kept.ticked(&one.id))

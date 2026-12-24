@@ -35,8 +35,8 @@ const MANY: usize = 1024;
 const MAX_BYTES: usize = 1 << 20;
 /// Of a repository in a project: a new branch is not made in it.
 pub(super) const UNTICKED: u32 = 1;
-/// Of one that was found in the project's folder: a person took it out, so
-/// that it is not found again.
+/// A person took it out: it is not found again, and where it is added again
+/// it is the one it was, with what was written for it.
 pub(super) const TAKEN_OUT: u32 = 2;
 /// Nobody added it: it was found in the project's folder, and leaves with
 /// its own.
@@ -317,34 +317,26 @@ impl Kept {
         if project.listed.iter().filter(|listed| !listed.has(TAKEN_OUT)).count() + usize::from(own) >= MOST {
             return Err(format!("A project holds up to {MOST} repositories."));
         }
-        // One that was taken out comes back as the one it was.
-        let mut listed = match listed {
-            Some(at) => project.listed.remove(at),
-            None => Listed { id: crate::consult::receipt().map_err(|_| STORAGE)?, folder: folder.to_owned(), flags: 0 },
-        };
-        listed.flags &= !(TAKEN_OUT | FOUND);
+        // One that was taken out comes back where it stood, as the one it was.
+        if let Some(at) = listed {
+            let listed = &mut project.listed[at];
+            listed.flags &= !(TAKEN_OUT | FOUND);
+            return Ok(listed.id.clone());
+        }
+        let id = crate::consult::receipt().map_err(|_| STORAGE)?;
         if project.listed.len() >= MOST {
             let out = project.listed.iter().position(|listed| listed.has(TAKEN_OUT));
             out.map(|at| project.listed.remove(at));
         }
-        let id = listed.id.clone();
-        project.listed.push(listed);
+        project.listed.push(Listed { id: id.clone(), folder: folder.to_owned(), flags: 0 });
         Ok(id)
     }
 
-    /// Takes repository `id` out of the project at `root`. One that stands
-    /// in the project's folder, where it would be found again, is
-    /// remembered as taken out.
+    /// Takes repository `id` out of the project at `root`, which remembers
+    /// that.
     fn remove(&mut self, root: &str, id: &str) -> Result<(), String> {
         let project = self.projects.iter_mut().find(|project| project.root == root).ok_or(GONE)?;
-        let at = project.listed.iter().position(|listed| listed.id == id && !listed.has(TAKEN_OUT)).ok_or(GONE)?;
-        let listed = &mut project.listed[at];
-        if describe(root).is_none() && Path::new(&listed.folder).parent() == Some(Path::new(root)) {
-            listed.flags |= TAKEN_OUT;
-        } else {
-            project.listed.remove(at);
-        }
-        self.projects.retain(|project| !project.listed.is_empty());
+        project.listed.iter_mut().find(|listed| listed.id == id && !listed.has(TAKEN_OUT)).ok_or(GONE)?.flags |= TAKEN_OUT;
         Ok(())
     }
 
@@ -353,10 +345,10 @@ impl Kept {
     /// is taken by itself. What the project knows already stays as it is,
     /// also where a person took it out. Told is how many it has.
     fn found(&mut self, root: &str, folders: &[&str]) -> Result<usize, String> {
-        let here = |folder: &str| Path::new(folder).parent() == Some(Path::new(root)) && path_ok(folder) && finding::refused(folder).is_ok();
+        let here = |folder: &str| Path::new(folder).parent() == Some(Path::new(root)) && path_ok(folder) && finding::refused(folder).is_ok() && !checkout::linked(folder);
         if describe(root).is_none() && folders.len() <= finding::BY_THEMSELVES {
             for folder in folders.iter().filter(|folder| here(folder)) {
-                if !self.knows(root, folder) {
+                if !self.knows(root, folder) && self.project(root).listed.len() < MOST {
                     let id = crate::consult::receipt().map_err(|_| STORAGE)?;
                     self.project(root).listed.push(Listed { id, folder: (*folder).to_owned(), flags: FOUND });
                 }
@@ -405,6 +397,10 @@ impl Kept {
         for project in &mut self.projects {
             follow(&mut project.root);
             project.listed.iter_mut().for_each(|listed| follow(&mut listed.folder));
+            // One that was added anew from there before is the same one.
+            project.listed.sort_by_key(|listed| listed.has(TAKEN_OUT));
+            let mut seen = BTreeSet::new();
+            project.listed.retain(|listed| seen.insert(listed.folder.clone()));
         }
         for work in &mut self.works {
             follow(&mut work.root);

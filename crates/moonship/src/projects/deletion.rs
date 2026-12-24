@@ -6,7 +6,7 @@
 //! A piece of work in several repositories goes as a whole: all of it is
 //! planned before anything is touched, and what one of them refuses keeps
 //! the others too.
-use super::checkout::describe;
+use super::checkout::{describe, worktree_of};
 use super::loose;
 use super::repositories::Of;
 use super::shipping::merged;
@@ -217,8 +217,15 @@ impl Whole {
             if Path::new(&one.folder).join(".git").symlink_metadata().is_err() {
                 continue;
             }
-            if describe(&one.folder).is_none_or(|(source, _)| source != one.source) {
-                return Err(format!("{}: Git can’t read this worktree. Check {} in a Terminal.", one.name, one.folder));
+            if !worktree_of(&one.folder, &one.source) {
+                let gone = |folder: &str| !Path::new(folder).exists();
+                return Err(if gone(&of.root) {
+                    format!("The project’s folder is not at {} any more. Say on its page where it is now first.", of.root)
+                } else if gone(&one.source) {
+                    format!("{} is not at {} any more. Add it to the project from where it is now first.", one.name, one.source)
+                } else {
+                    format!("{}: Git can’t read this worktree. Check {} in a Terminal.", one.name, one.folder)
+                });
             }
             there.push((at, one));
         }

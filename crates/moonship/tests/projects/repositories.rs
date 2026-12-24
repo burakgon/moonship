@@ -665,19 +665,28 @@ fn one_taken_out_is_not_found_again() {
     // A person puts it back, as the one it was.
     let told = of(&host, &acme, &["add", web.to_str().unwrap()]);
     assert_eq!((names(&told).0, field(&told, "added")), (vec!["api", "web"], id.as_str()));
-    // By its id too, and one that stands elsewhere is forgotten whole.
-    let server = repository(&host, "server", "main");
-    let told = of(&host, &acme, &["add", server.to_str().unwrap()]);
+    // By its id too, and so does one that stands elsewhere: Undo brings it
+    // back with what was written for it.
+    let elsewhere = repository(&host, "server", "main");
+    let told = of(&host, &acme, &["add", elsewhere.to_str().unwrap()]);
     let server = field(&told, "added").to_owned();
     assert_eq!(names(&of(&host, &acme, &["remove", &server])), (vec!["api", "web"], vec![]));
     assert_eq!(refused(&host, &acme, &["remove", &server]), "This repository is not in the project any more. Refresh Projects.");
-    // The last one that is not in the folder takes the file's entry along.
+    let told = of(&host, &acme, &["add", elsewhere.to_str().unwrap()]);
+    assert_eq!((names(&told).0, field(&told, "added")), (vec!["api", "web", "server"], server.as_str()));
+    // And where it stood in the list.
+    of(&host, &acme, &["remove", &id]);
+    assert_eq!(names(&of(&host, &acme, &["add", web.to_str().unwrap()])).0, ["api", "web", "server"]);
+    // With its last one out a project is as it was before it had any.
     let web = repository(&host, "web", "main");
     add(&host, &web);
-    of(&host, &web, &["add", api.to_str().unwrap()]);
+    let before = row(&host.ok(&["projects", "list"]), &web);
+    let told = of(&host, &web, &["add", api.to_str().unwrap()]);
+    let other = field(&told, "added").to_owned();
     assert_eq!(listed(&row(&host.ok(&["projects", "list"]), &web)), ["web", "api"]);
     of(&host, &web, &["remove", api.to_str().unwrap()]);
-    assert_eq!(listed(&row(&host.ok(&["projects", "list"]), &web)), Vec::<String>::new());
+    assert_eq!(row(&host.ok(&["projects", "list"]), &web), before);
+    assert_eq!(field(&of(&host, &web, &["add", api.to_str().unwrap()]), "added"), other);
 }
 
 #[test]

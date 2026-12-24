@@ -1,6 +1,7 @@
 //! A piece of work in several repositories, as the Core takes it from the
 //! worker that made its worktrees: every folder is looked at once more here,
 //! without a Git process, before anything of it is kept.
+use super::checkout::worktree_of;
 use super::{GONE, Kept, MOST, Part, STORAGE, Store, TAKEN_OUT, UNTICKED, Work, describe, holds, named, path_ok};
 use std::path::Path;
 
@@ -14,7 +15,7 @@ pub(in crate::projects) const UNCHECKED: &str = "Moonship could not check the ne
 /// says it is and not by way of a link.
 fn worktree(folder: &str, source: &str) -> bool {
     let path = Path::new(folder);
-    path_ok(folder) && path.canonicalize().as_deref().ok() == Some(path) && folder != source && describe(folder).is_some_and(|(root, _)| root == source)
+    path_ok(folder) && path.canonicalize().as_deref().ok() == Some(path) && worktree_of(folder, source)
 }
 
 impl Kept {
