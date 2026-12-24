@@ -142,7 +142,7 @@ private fun FoldSign(open: Boolean) = Box(Modifier.width(ChangesRow.sign), conte
 internal fun RepositoryHeading(name: String, look: RepositoryLook?, gone: Boolean, there: Boolean, chosen: Boolean, changed: Boolean, open: Boolean, branch: String?,
     doing: Say?, short: String = RepositoryWords.short(name), calm: Boolean = false, press: () -> Unit) {
     val folds = (look?.files ?: 0) > 0
-    val problem = if (gone) "Its folder is not there." else look?.takeIf { !it.changed }?.problem?.ifEmpty { null }
+    val problem = if (gone) RepositoryWords.GONE else look?.takeIf { !it.changed }?.problem?.ifEmpty { null }
     val heading = Heading(name, short, look?.files ?: 0, same = look != null && !look.changed && !calm, branch, look?.takeIf { there }?.let(RepositoryWords::waiting),
         look?.pull?.takeIf { there }?.let { PullNote(it.number.toLong(), it.state, it.checks, conflict = false) }, look?.added ?: 0, look?.removed ?: 0,
         counted = look?.complete == true, doing?.let { said(it) }, if (chosen) ink.text else ink.muted)

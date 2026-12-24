@@ -522,10 +522,11 @@ final class ChangesBook {
         focusRequests += 1
     }
 
-    /// The field at the page's foot: none while Git waits, and none for a
-    /// commit once there is no file left to commit.
+    /// The field at the page's foot: none while Git waits or its folder is
+    /// gone, and none for a commit once there is no file left to commit.
     var field: Writing? {
-        guard let writing, ship?.paused == nil, writing == .amend || !files.isEmpty else { return nil }
+        guard let writing, ship?.paused == nil else { return nil }
+        guard writing == .amend ? ship?.git != false : !files.isEmpty else { return nil }
         return writing
     }
 

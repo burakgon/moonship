@@ -51,6 +51,8 @@ internal interface ChangesDesk {
     fun failure(workspace: String): Say?
     /** GitHub is being asked what it knows of the branch. */
     fun asksGitHub(workspace: String): Boolean
+    /** Reads anew which projects there are, and what each has. */
+    fun list()
     /** Looks at the workspace, and with [github] at what GitHub says. [again]: something was done to it, so a look begun before is old. */
     fun look(workspace: String, github: Boolean, again: Boolean)
     /** Returns once the newest look at the computer itself is there. */
@@ -414,7 +416,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     }
 
     /** The field at the page's foot: none while Git waits, and none for a commit once there is no file left to commit. */
-    val field: Writing? get() = writing?.takeIf { ship?.paused == null && (it == Writing.Amend || files.isNotEmpty()) }
+    val field: Writing? get() = writing?.takeIf { ship?.paused == null && (it == Writing.Amend && ship?.git != false || files.isNotEmpty()) }
 
     /** Opens the field with the last commit's message. */
     fun writeAmend() {

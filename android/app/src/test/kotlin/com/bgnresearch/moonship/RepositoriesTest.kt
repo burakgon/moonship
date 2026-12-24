@@ -96,6 +96,50 @@ class RepositoriesTest {
         }
     }
 
+    /** The folder of the chosen one goes while its page is open: that stands at its name, and there is no branch, message, button or step for it. With the
+     * folder all of it is there again. The list of projects is read anew once each time. */
+    @Test fun oneWhoseFolderGoesSaysSoAndIsThereAgainWithIt() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false) }) {
+        open()
+        val book = changes("web")
+        book.begin(Writing.Commit)
+        book.message.type("Sign in once")
+        idle()
+        this["web"].gone = true
+        several.look()
+        until { book.ship?.git == false && several.all.first().missing }
+        assertEquals("web", chosen)
+        assertFalse(several.isThere(several.all.first()))
+        assertEquals("Its folder is not there.", several.looks[id("web")]?.problem)
+        assertNull(book.field)
+        assertNull(ChangesSteps.main(checkNotNull(book.ship)))
+        assertEquals(listOf("server"), several.order.changed.names())
+        assertNull(footLine(book, typing = false, several))
+        several.looked()
+        several.looked()
+        assertEquals(1, lists)
+        // Another one takes a press as ever.
+        several.press(id("server"))
+        until { chosen == "server" && several.takesPress }
+        assertEquals("Commit 1 File in server…" to "server: 1 Dosyayı Commit Et…", button())
+        this["web"].gone = false
+        several.looked()
+        until { several.isThere(several.all.first()) }
+        assertEquals(2, lists)
+        several.press(id("web"))
+        until { chosen == "web" && book.ship?.git == true && several.takesPress }
+        assertEquals("Commit 2 Files in web…" to "web: 2 Dosyayı Commit Et…", button())
+        assertEquals("Sign in once", book.message.text)
+    }
+
+    /** One that was read whole after its folder went, and before the look at all of them told so, does not say that nothing changed there. */
+    @Test fun aFolderThatIsGoneIsNotOneWithoutChanges() = withRepositories("beside", 1) {
+        open()
+        this["web"].gone = true
+        look(id("web"), github = false, again = true)
+        until { several.looks[id("web")]?.problem == RepositoryWords.GONE }
+        assertFalse(several.isThere(several.all.first()))
+    }
+
     @Test fun aProjectOfOneRepositoryAndAnEarlierComputerNameNone() {
         for (name in listOf("one", "an earlier version")) for (row in Examples.list(Examples.repositories("lists", name)).workspaces) {
             assertFalse(row.hasSeveral)

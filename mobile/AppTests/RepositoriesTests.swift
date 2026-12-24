@@ -101,6 +101,60 @@ import Testing
         #expect(inside.names([several.chosen]) == ["engine"])
     }
 
+    /// The folder of the chosen one goes while its page is open: that stands
+    /// at its name, and there is no message, button or step for it. With the
+    /// folder all of it is there again. The list of projects is read anew once
+    /// each time.
+    @Test func oneWhoseFolderGoesSaysSoAndIsThereAgainWithIt() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.key("web"), there.key("server"))
+        let book = there.book("web")
+        try await there.computer.until { several.takesPress && book.ship != nil }
+        book.begin(.commit)
+        book.message = CommitWords(text: "Sign in once", proposed: "")
+        let lists = there.computer.asked("list").count
+        there.repositories[0].isGone = true
+        several.look()
+        try await there.computer.until { book.ship?.git == false && several.all.first?.isMissing == true }
+        let gone = try #require(several.all.first)
+        #expect(several.chosen == web && !several.isThere(gone))
+        #expect(several.looks[web]?.problem == "Its folder is not there.")
+        #expect(several.order.changed.map(\.name) == ["server"])
+        #expect(book.field == nil && book.ship.flatMap(ChangesSteps.main) == nil)
+        await several.looked()
+        await several.looked()
+        #expect(there.computer.asked("list").count == lists + 1)
+        // Another one takes a press as ever.
+        several.press(server)
+        try await there.computer.until { several.chosen == server && several.takesPress }
+        #expect(
+            either("Commit 2 Files in server…", "server: 2 Dosyayı Commit Et…").contains(try button(there, several)))
+        there.repositories[0].isGone = false
+        await several.looked()
+        try await there.computer.until { several.all.first.map(several.isThere) == true }
+        #expect(there.computer.asked("list").count == lists + 2)
+        several.press(web)
+        try await there.computer.until { several.chosen == web && book.ship?.git == true && several.takesPress }
+        #expect(either("Commit 2 Files in web…", "web: 2 Dosyayı Commit Et…").contains(try button(there, several)))
+        #expect(book.message.text == "Sign in once")
+    }
+
+    /// One that was read whole after its folder went, and before the look at
+    /// all of them told so, does not say that nothing changed there.
+    @Test func aFolderThatIsGoneIsNotOneWithoutChanges() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let several = try await there.open()
+        let book = there.book("web")
+        await book.settled()
+        there.repositories[0].isGone = true
+        book.refresh(github: false)
+        try await there.computer.until { several.looks[there.key("web")]?.problem == RepositoryWords.gone }
+        #expect(several.all.first.map(several.isThere) == false)
+    }
+
     @Test func aProjectOfOneRepositoryAndAnEarlierComputerAskNothingOfSeveral() async throws {
         for name in ["one", "an earlier version"] {
             var list = try Told.repositories("lists", name)

@@ -220,7 +220,7 @@ internal fun ChangesScreen(fleet: Fleet, page: ChangesPage, aside: Boolean = fal
             if (pull != null) add(Part("pull") { RequestRow(pull, out = book.item == null || !host.board.able) { page.pull(fleet, context::openOut) } })
             else if (missed != null) add(Part("missed") { MissedRow(missed) })
             // The rows under it stay where they are as another is chosen.
-            else if (several?.haveRequest == true) add(Part("missed") { MissedRow(t(R.string.repository_no_pull)) })
+            else if (several?.haveRequest == true && !bare) add(Part("missed") { MissedRow(t(R.string.repository_no_pull)) })
             if (ship != null && ChangesSteps.waits(ship)) add(Part("programs") { ProgramsRow(ship.programs?.hooks == true) })
             // Where its files would stand under its name, it is said there.
             if (failure != null) add(Part("failure") { MissedRow(said(failure), G.TriangleExclamationPoint) })

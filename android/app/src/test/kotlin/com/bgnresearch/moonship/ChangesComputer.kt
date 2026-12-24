@@ -111,6 +111,7 @@ internal open class ChangesComputer(override val scope: CoroutineScope, val answ
     override fun ship(workspace: String) = ships[workspace]
     override fun failure(workspace: String) = failures[workspace]
     override fun asksGitHub(workspace: String) = false
+    override fun list() {}
     override fun look(workspace: String, github: Boolean, again: Boolean) {
         val before = looks[workspace]
         if (before != null && !again || !ready) return

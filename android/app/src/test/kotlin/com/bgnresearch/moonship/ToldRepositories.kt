@@ -41,6 +41,9 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         val look: JSONObject) {
         /** Its changed files, and whether each is staged. */
         var files = files
+
+        /** Its folder is not there. */
+        var gone = look.optString("problem") == RepositoryWords.GONE
     }
 
     /** Which row of the list it is about, and what else is in it by the names [more]. */
@@ -66,6 +69,10 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
     /** The questions that are not answered for now: "ship web", "commit web". */
     val holds = HashSet<String>()
 
+    /** How often its list was read anew. */
+    var lists = 0
+        private set
+
     /** What was committed and pushed there, in its order: "commit web: Fix". */
     val did = ArrayList<String>()
     private val written = HashMap<String, WorkWords>()
@@ -88,6 +95,11 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
 
     override fun wordsOf(workspace: String) = written.getOrPut(workspace) { WorkWords() }
     override fun several(workspace: String) = several.takeIf { row(workspace)?.id == own.id }
+    override fun list() {
+        lists++
+        rows = rows.map { row -> row.copy(repositories = row.repositories.map { one -> one.copy(missing = repositories.firstOrNull { it.id == one.id }?.gone == true) }) }
+        several.listed()
+    }
 
     operator fun get(name: String) = repositories.first { it.name == name }
     fun id(name: String) = get(name).id
@@ -115,12 +127,15 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
         val all = repositories.map { one ->
             val look = JSONObject("""{"added":0,"removed":0,"complete":true,"behind":0,"conflicts":0,"paused":"","problem":""}""")
             for (key in one.look.keys()) look.put(key, one.look.get(key))
-            look.put("files", one.files.size).put("staged", one.files.count { it.second }).put("ahead", one.ahead)
+            if (one.gone) JSONObject(look, arrayOf("id", "name", "at", "folder")).put("branch", "").put("problem", RepositoryWords.GONE)
+            else look.put("files", one.files.size).put("staged", one.files.count { it.second }).put("ahead", one.ahead)
         }
         return JSONObject().put("version", 1).put("workspace", own.id).put("repositories", JSONArray(all)).put("found", JSONArray()).toString()
     }
 
     private fun whole(one: Repository): String {
+        if (one.gone) return JSONObject(told()).put("workspace", one.id).put("git", false).put("branch", "").put("head", "").put("base", "").put("target", "").put("repo", "")
+            .put("why", "Open a Git checkout or initialize this folder with git init.").toString()
         one.look.optString("problem").let { if (it.isNotEmpty()) return it }
         val conflicts = one.look.optInt("conflicts")
         val step = if (conflicts > 0) "resolve" else if (one.files.isNotEmpty()) "commit" else if (one.ahead > 0) "push" else "none"

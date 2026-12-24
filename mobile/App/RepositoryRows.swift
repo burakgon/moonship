@@ -307,7 +307,7 @@ struct RepositoryHeading: View {
     }
 
     private var problem: String? {
-        if gone { return "Its folder is not there." }
+        if gone { return RepositoryWords.gone }
         return look?.changed == true ? nil : look?.problem.nilIfEmpty
     }
 

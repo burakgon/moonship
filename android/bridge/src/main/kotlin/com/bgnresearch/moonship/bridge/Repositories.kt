@@ -141,6 +141,9 @@ data class RepositoryLook(
     /** There is something to commit in it, or Git waits in it. */
     val changed get() = files > 0 || paused.isNotEmpty()
 
+    /** Something can be done in it: its folder is there, and holds a repository. */
+    val there get() = problem.isEmpty() || changed || branch.isNotEmpty()
+
     /** Another look saw the same: lines count where both have all of them. */
     fun counts(other: RepositoryLook) = branch == other.branch && paused == other.paused && files == other.files && staged == other.staged &&
         ahead == other.ahead && behind == other.behind && conflicts == other.conflicts &&

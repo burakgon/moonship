@@ -40,6 +40,12 @@ final class Repositories {
     private(set) var looks = [Data: RepositoryLook]()
     /// That last look by itself.
     @ObservationIgnored private var told = [Data: RepositoryLook]()
+    /// Those that held no repository as they were read whole, though that look
+    /// says nothing of it: all are looked at once more for each.
+    @ObservationIgnored private var unsure = Set<Data>()
+    /// Those whose folder that look found gone, or there again, where the list
+    /// of projects says otherwise: that is read anew once for each.
+    @ObservationIgnored private var doubted = [Data: Bool]()
     /// When each was read whole last, by the count of all such reads.
     @ObservationIgnored private var reads = [Data: Int]()
     @ObservationIgnored private var count = 0
@@ -127,8 +133,7 @@ final class Repositories {
 
     /// Something can be done in it: its folder is there, and holds a repository.
     func isThere(_ one: ProjectRepository) -> Bool {
-        guard !one.isMissing else { return false }
-        return looks[one.id.key].map { $0.problem.isEmpty || $0.changed || !$0.branch.isEmpty } ?? true
+        !one.isMissing && looks[one.id.key]?.isThere != false
     }
 
     private func isChanged(_ one: ProjectRepository) -> Bool { looks[one.id.key]?.changed == true }
@@ -263,7 +268,8 @@ final class Repositories {
     }
 
     private func whole(_ one: ProjectRepository, _ look: RepositoryLook) -> RepositoryLook? {
-        host?.projects.ships[one.id.key].map { RepositoryLook($0, of: one.id, before: look) }
+        guard let ship = host?.projects.ships[one.id.key], ship.git else { return nil }
+        return RepositoryLook(ship, of: one.id, before: look)
     }
 
     /// It is read whole and stays so: the chosen one, those whose files stand
@@ -283,9 +289,22 @@ final class Repositories {
         // Where the computer counts otherwise now, they are read again, and
         // the heading follows them.
         for one in all where isWhole(one.id.key) {
-            guard let look = told[one.id.key], let whole = whole(one, look), !look.counts(as: whole) else { continue }
-            read(one, github: false)
+            guard let look = told[one.id.key], let ship = host?.projects.ships[one.id.key] else { continue }
+            if ship.git != look.isThere || whole(one, look).map({ look.counts(as: $0) }) == false {
+                read(one, github: false)
+            }
         }
+        var behind = false
+        for one in all {
+            guard let look = told[one.id.key] else { continue }
+            let gone = look.problem == RepositoryWords.gone
+            if gone == one.isMissing {
+                doubted[one.id.key] = nil
+            } else if doubted.updateValue(gone, forKey: one.id.key) != gone {
+                behind = true
+            }
+        }
+        if behind, let host { host.projects.refresh(on: host) }
     }
 
     /// One was read whole.
@@ -293,7 +312,13 @@ final class Repositories {
         guard let one = all.first(where: { $0.id.key == key }) else { return }
         count += 1
         reads[key] = count
-        looks[key] = RepositoryLook(ship, of: one.id, before: told[key] ?? looks[key])
+        if ship.git {
+            unsure.remove(key)
+            looks[key] = RepositoryLook(ship, of: one.id, before: told[key] ?? looks[key])
+        } else if told[key]?.isThere != false, unsure.insert(key).inserted {
+            // Why there is no repository only the look at all of them says.
+            look()
+        }
         unfold(afresh: false)
         if next == key { turn(to: key) }
         show()
@@ -697,6 +722,8 @@ extension [ProjectRepository] {
 
 /// How the pages name one repository of several, and more of them together.
 enum RepositoryWords {
+    /// The computer's words for one whose folder is gone.
+    static let gone = "Its folder is not there."
     /// How many letters of a name a button has room for.
     static let most = 18
     /// How many of them stand there of what sets a name apart from one that

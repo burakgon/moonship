@@ -112,6 +112,10 @@ public struct RepositoryLook: Sendable, Equatable {
     /// There is something to commit in it, or Git waits in it.
     public var changed: Bool { files > 0 || !paused.isEmpty }
 
+    /// Something can be done in it: its folder is there, and holds a
+    /// repository.
+    public var isThere: Bool { problem.isEmpty || changed || !branch.isEmpty }
+
     /// Another look saw the same: lines count where both have all of them.
     public func counts(as other: RepositoryLook) -> Bool {
         let lines = !complete || !other.complete || added == other.added && removed == other.removed

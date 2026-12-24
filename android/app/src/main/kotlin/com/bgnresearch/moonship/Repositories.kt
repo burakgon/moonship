@@ -75,6 +75,12 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     /** That last look by itself. */
     private var told = emptyMap<String, RepositoryLook>()
 
+    /** Those that held no repository as they were read whole, though that look says nothing of it: all are looked at once more for each. */
+    private val unsure = HashSet<String>()
+
+    /** Those whose folder that look found gone, or there again, where the list of projects says otherwise: that is read anew once for each. */
+    private val doubted = HashMap<String, Boolean>()
+
     /** When each was read whole last, by the count of all such reads. */
     private val reads = HashMap<String, Int>()
     private var count = 0
@@ -158,8 +164,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
     fun book(id: String): ChangesBook = desk.book(id)
 
     /** Something can be done in it: its folder is there, and holds a repository. */
-    fun isThere(one: ProjectRepository): Boolean =
-        !one.missing && looks[one.id]?.let { it.problem.isEmpty() || it.changed || it.branch.isNotEmpty() } != false
+    fun isThere(one: ProjectRepository): Boolean = !one.missing && looks[one.id]?.there != false
 
     private fun isChanged(one: ProjectRepository) = looks[one.id]?.changed == true
 
@@ -289,7 +294,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         desk.book(chosen).settled()
     }
 
-    private fun whole(id: String, look: RepositoryLook?) = desk.ship(id)?.let { RepositoryLook.of(it, look) }
+    private fun whole(id: String, look: RepositoryLook?) = desk.ship(id)?.takeIf { it.git }?.let { RepositoryLook.of(it, look) }
 
     /** It is read whole and stays so: the chosen one, those whose files stand open, and those one message is written for. */
     private fun isWhole(id: String): Boolean = id == chosen || isOpen(id) || writing?.contains(id) == true
@@ -307,15 +312,26 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         for (one in all) {
             if (!isWhole(one.id)) continue
             val look = answer[one.id] ?: continue
-            if (whole(one.id, look)?.counts(look) == false) read(one, github = false, again = true)
+            val ship = desk.ship(one.id) ?: continue
+            if (ship.git != look.there || whole(one.id, look)?.counts(look) == false) read(one, github = false, again = true)
         }
+        var behind = false
+        for (one in all) {
+            val gone = (answer[one.id] ?: continue).problem == RepositoryWords.GONE
+            if (gone == one.missing) doubted -= one.id else if (doubted.put(one.id, gone) != gone) behind = true
+        }
+        if (behind) desk.list()
     }
 
     /** One was read whole. */
     fun read(id: String, ship: ShipStatus) {
         if (all.none { it.id == id }) return
         reads[id] = ++count
-        seen[id] = RepositoryLook.of(ship, told[id] ?: seen[id])
+        if (ship.git) {
+            unsure -= id
+            seen[id] = RepositoryLook.of(ship, told[id] ?: seen[id])
+        // Why there is no repository only the look at all of them says.
+        } else if (told[id]?.there != false && unsure.add(id)) look()
         unfold(afresh = false)
         if (next == id) turn(id)
         show()
@@ -669,6 +685,9 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
 /** How the pages name one repository of several, and more of them together. */
 internal object RepositoryWords {
+    /** The computer's words for one whose folder is gone. */
+    const val GONE = "Its folder is not there."
+
     /** How many letters of a name a button has room for. */
     private const val MOST = 18
 

@@ -84,12 +84,13 @@ struct ChangesView: View {
         return List {
             if shown {
                 Section {
-                    branch(book, ship)
+                    // Nothing is checked out in one of several whose folder is gone.
+                    if several == nil || ship?.git != false { branch(book, ship) }
                     if let pull = ship?.pr {
                         request(pull, book)
                     } else if let words = ship.flatMap(ChangesSteps.missed) {
                         MissedRow(words: words)
-                    } else if several?.haveRequest == true {
+                    } else if several?.haveRequest == true, ship?.git != false {
                         // The rows under it stay where they are as another is chosen.
                         MissedRow(words: String(localized: "No pull request"))
                     }

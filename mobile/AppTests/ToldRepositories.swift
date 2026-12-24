@@ -49,6 +49,8 @@ enum Told {
         var ahead: Int
         /// The look at all of them, but for what is told above.
         var look: [String: Any]
+        /// Its folder is not there.
+        var isGone = false
     }
 
     private(set) var computer: ScriptedComputer!
@@ -101,12 +103,18 @@ enum Told {
                 id: look["id"] as? String ?? "", name: look["name"] as? String ?? "",
                 folder: look["folder"] as? String ?? "", branch: look["branch"] as? String ?? "",
                 files: (0..<count).map { ("src/\($0).rs", $0 < staged) }, ahead: look["ahead"] as? Int ?? 0,
-                look: look)
+                look: look, isGone: look["problem"] as? String == RepositoryWords.gone)
         }
         change(&repositories)
-        let text = Told.text(list)
         computer = try await make([
-            "list": { _ in text },
+            "list": { [unowned self] _ in
+                var rows = rows
+                rows[at]["repositories"] = (rows[at]["repositories"] as? [[String: Any]] ?? []).map { one in
+                    let isGone = repositories.first { $0.id == one["id"] as? String }?.isGone == true
+                    return one.merging(isGone ? ["missing": true] : [:]) { $1 }
+                }
+                return Told.text(list.merging(["workspaces": rows]) { $1 })
+            },
             "ship": { [unowned self] in answer($0) { $1.count > 2 ? light : whole($0) } },
             "stage": { [unowned self] in answer($0) { stage($0, $1, true) } },
             "unstage": { [unowned self] in answer($0) { stage($0, $1, false) } },
@@ -175,8 +183,12 @@ enum Told {
         let clean: [String: Any] = [
             "added": 0, "removed": 0, "complete": true, "behind": 0, "conflicts": 0, "paused": "", "problem": "",
         ]
-        let all = repositories.map { one in
-            clean.merging(one.look) { $1 }.merging([
+        let all = repositories.map { one -> [String: Any] in
+            if one.isGone {
+                let gone = ["id": one.id, "name": one.name, "branch": "", "problem": RepositoryWords.gone]
+                return clean.merging(gone) { $1 }
+            }
+            return clean.merging(one.look) { $1 }.merging([
                 "files": one.files.count, "staged": one.files.count(where: \.staged), "ahead": one.ahead,
             ]) { $1 }
         }
@@ -185,6 +197,14 @@ enum Told {
 
     private func whole(_ at: Int) -> String {
         let one = repositories[at]
+        if one.isGone {
+            return Told.text([
+                "version": 1, "workspace": one.id, "git": false, "branch": "", "head": "", "base": "", "remote": "",
+                "target": "", "repo": "", "next": "none", "step": "none", "files": 0, "added": 0, "removed": 0,
+                "ahead": 0, "behind": 0, "changes": [String](),
+                "why": "Open a Git checkout or initialize this folder with git init.",
+            ])
+        }
         if let problem = one.look["problem"] as? String, !problem.isEmpty { return problem }
         let conflicts = one.look["conflicts"] as? Int ?? 0
         var ship: [String: Any] = [
