@@ -49,6 +49,7 @@ The computer restarts
   programs  e2e  claude_code_comes_back_in_its_conversation_after_a_reboot_by_its_hook
   programs  e2e  chat::agy::an_antigravity_comes_back_with_the_conversation_it_showed_after_a_reboot
   programs  e2e  chat::survives::a_codex_a_pi_and_an_opencode_go_on_with_their_conversations_after_each_restart_by_their_own_word
+  programs  e2e  chat::survives::an_opencode_that_does_not_tell_how_it_goes_on_comes_back_as_a_shell_in_its_folder
   programs  e2e  asleep::it_sleeps_on_through_an_update_a_crash_and_a_restart
   chats  e2e  chat::care::after_a_reboot_a_chat_comes_back_whole_and_nothing_starts_by_itself
   programs,chats,words,waits  computer  restart

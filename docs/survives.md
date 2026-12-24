@@ -23,7 +23,7 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 
 *Words not sent* are those in the field of a chat. What you typed at an agent's own prompt in a Terminal belongs to that agent: it stays as long as the agent runs, and is gone where the programs end.
 
-An agent comes back in its conversation where it tells Moonship how: Claude Code, Codex, Pi, OpenCode and Antigravity do. Any other Terminal comes back as a shell in its folder. The tab of a temp project does not come back; its folder stays.
+An agent comes back in its conversation where it tells Moonship how: Claude Code, Codex, Pi and Antigravity do. OpenCode does not, as of its version 2.6.7: its Terminal comes back as a shell in its folder, as any other does, and **Resume a Conversation…** opens its conversation again. The tab of a temp project does not come back; its folder stays.
 
 ## What is imitated
 

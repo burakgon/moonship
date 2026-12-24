@@ -328,6 +328,30 @@ fn a_codex_a_pi_and_an_opencode_go_on_with_their_conversations_after_each_restar
     }
 }
 
+/// An OpenCode as it is by itself: it opens the conversation it is given and
+/// tells nobody how it goes on.
+#[test]
+fn an_opencode_that_does_not_tell_how_it_goes_on_comes_back_as_a_shell_in_its_folder() {
+    let ms = Moonship::with_agents();
+    let program = "#!/bin/sh\necho \"${0##*/} $* in ${PWD##*/}\" >> \"$HOME/told\"\necho told\nread line\n";
+    write_program(&ms.dir.join("bin/opencode"), program.as_bytes());
+    let folder = ms.dir.join("home/of-opencode");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shell = ms.command(&["open", "sh", "-i"]).current_dir(&folder).output().unwrap();
+    let shell = String::from_utf8(shell.stdout).unwrap().trim().to_owned();
+    ms.ok(&["write", &shell, &format!("opencode --session {SESSION}\r")]);
+    let told = |ms: &Moonship| std::fs::read_to_string(ms.dir.join("home/told")).unwrap_or_default();
+    let began = format!("opencode --session {SESSION} in of-opencode\n");
+    wait("OpenCode's word", || wanted(told(&ms) == began, || told(&ms)));
+    // What the Core heard is kept a moment later.
+    std::thread::sleep(Duration::from_millis(2500));
+    ms.reboot();
+    let back = ms.ok(&["restore"]).trim().to_owned();
+    // Its shell answers, in the folder, and nothing began OpenCode there.
+    ms.ok(&["write", &back, "echo \"a shell in ${PWD##*/}\" >> \"$HOME/told\"\r"]);
+    wait("the shell's word", || wanted(told(&ms) == format!("{began}a shell in of-opencode\n"), || told(&ms)));
+}
+
 /// The layout kept for after a restart, and its copy that is sure to be on
 /// the disk.
 fn layouts(ms: &Moonship) -> [Option<Vec<u8>>; 2] {
