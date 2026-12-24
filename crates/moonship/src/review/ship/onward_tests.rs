@@ -177,6 +177,26 @@ fn undo_stages_again_what_was_staged_though_the_folder_had_the_file_as_the_last_
     });
 }
 
+/// The entry is known by its words. Where Git had them otherwise, the files
+/// were in the stash, and what was said was that nothing was discarded.
+#[test]
+fn a_discard_knows_its_entry_by_a_name_with_two_spaces_and_on_a_branch_named_as_a_tag() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["switch", "-qc", "v1"]);
+        for name in ["Fix  the bug", ""] {
+            repo.save("a", "one changed\n");
+            let (kept, count) = discard(discard_preview(root).unwrap(), None, name).unwrap();
+            assert_eq!((oid(&kept), count, repo.git(&["status", "--porcelain"]).as_str()), (true, 1, ""), "{name:?}");
+            assert_eq!(restore(root, &kept), Ok((1, vec![])));
+            repo.git(&["tag", "-f", "v1"]);
+        }
+    });
+}
+
 /// As `git rm` and `git mv` leave them: Git kept such files in its stash and
 /// then failed, with the files still changed.
 #[test]

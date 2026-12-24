@@ -50,7 +50,10 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
     if paused::paused(root).operation.is_some() {
         return Err(CONFLICTS);
     }
-    let branch = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default().trim().to_owned();
+    // As an entry of the stash names it: Git's short name of a branch is
+    // another where a tag has the same.
+    let branch = read(root, &["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
+    let branch = branch.trim().strip_prefix("refs/heads/").unwrap_or_default().to_owned();
     let head = read(root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).map_err(|_| "Make a commit first: there is nothing to go back to.")?;
     let listed = status(root)?;
     let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
@@ -117,8 +120,10 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     if chosen.is_empty() {
         return Err(NONE_LEFT);
     }
+    // Git makes one space of several in an entry's words.
     let label: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
-    let message = format!("Discarded from {}", if label.trim().is_empty() { preview.branch.as_str() } else { label.trim() });
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    let message = format!("Discarded from {}", if label.is_empty() { &preview.branch } else { &label });
     let before = ids(&root);
     // Git keeps the whole index in a stash entry, whatever files it is given,
     // and others that are staged would come back with these. So it is given a
