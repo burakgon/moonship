@@ -363,8 +363,9 @@ final class ChatFeed {
     enum Row: Identifiable {
         case user(ChatItem)
         /// A turn's head: "Worked for 1 m 12 s · 5 steps ›", open or folded,
-        /// with the pictures folded away.
-        case turn(ChatItem, open: Bool, pictures: [ChatPicture], steps: Int)
+        /// with the pictures folded away. `folds`: something of it is out of
+        /// sight while it is folded; else there is nothing to press.
+        case turn(ChatItem, open: Bool, pictures: [ChatPicture], steps: Int, folds: Bool)
         /// `apart`: work was done between it and the words above it that is
         /// out of sight.
         case text(ChatItem, apart: Bool = false)
@@ -388,7 +389,7 @@ final class ChatFeed {
         /// The turn it is of.
         var turn: String? {
             switch self {
-            case .turn(let item, _, _, _), .foot(let item, _, _): item.id
+            case .turn(let item, _, _, _, _), .foot(let item, _, _): item.id
             case .steps(_, let folded, let shown, _): (shown.first ?? folded.first)?.turn
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item),
                 .compacted(let item):
@@ -401,7 +402,7 @@ final class ChatFeed {
             switch self {
             case .user(let item), .text(let item, _), .thought(let item), .note(let item), .ask(let item):
                 item.id
-            case .turn(let item, _, _, _): "turn-" + item.id
+            case .turn(let item, _, _, _, _): "turn-" + item.id
             case .steps(let id, _, _, _): "steps-" + id
             case .foot(let item, _, _): "foot-" + item.id
             case .compacted(let item): item.id
@@ -524,6 +525,38 @@ final class ChatFeed {
             if item.kind != "text" && item.kind != "user" && !quick(item) && !ChatAsk.decided(item) { worked.insert(turn) }
         }
         let answers = answers(items)
+        /// Whether a folded turn keeps it in sight: only what the person decided, the answer to what
+        /// they said into it, the turn's last words, its failure and its files, and that it could not
+        /// be recorded: what to know before taking it back. As the window: what was cut or begun
+        /// again, a compaction, a note with its action, and where what worked is hidden, a step that
+        /// went wrong.
+        func stays(_ item: ChatItem, in turn: ChatItem) -> Bool {
+            switch item.kind {
+            case "text": lastWords[turn.id] == item.id || answers.contains(item.id)
+            case "note":
+                turn["end"]?.string == "failed" || Self.unrecorded(item) || item["action"] != nil
+                    || ["compact", "cut", "again"].contains(item["of"]?.string ?? "")
+            case "step": shows == .hide && item.state != "doing" && Self.wentWrong(item)
+            default: ChatAsk.decided(item)
+            }
+        }
+        /// The turns that have something to fold away, or to show again.
+        var folds = Set<String>()
+        for item in items where !waits(item) {
+            guard let turn = item.turn.flatMap({ turns[$0] }), !stays(item, in: turn) else { continue }
+            // What has no line in an open turn either is not missed in a folded one, nor a step that
+            // goes on: it stands under the last words.
+            let seen =
+                switch item.kind {
+                case "user", "plan": false
+                case "text": item.text.contains { !$0.isWhitespace }
+                case "thought": shows != .messages
+                case "step": item.state != "doing"
+                case "note", "ask": true
+                default: item["title"]?.string != nil
+                }
+            if seen { folds.insert(turn.id) }
+        }
         /// With every step shown a finished turn stands open until a press
         /// folds it; else it is folded until a press opens it.
         func stands(_ turn: String) -> Bool { opened.contains(turn) != (shows == .everything) }
@@ -600,35 +633,25 @@ final class ChatFeed {
                     rows.append(
                         .turn(
                             item, open: open, pictures: open ? [] : pictures[item.id] ?? [],
-                            steps: counted[item.id] ?? 0))
+                            steps: counted[item.id] ?? 0, folds: folds.contains(item.id)))
                 }
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
             case _ where folded:
-                // Folded: only what the person decided, the answer to what they said into it, the turn's
-                // last words, its failure and its files, and that it could not be recorded: what to know
-                // before taking it back. As the window: what was cut or begun again, a compaction, a
-                // note with its action, and where what worked is hidden, a step that went wrong.
-                let shown = rows.count
-                defer { leftOut = rows.count == shown }
-                if ChatAsk.decided(item) { rows.append(.ask(item)) }
-                if item.kind == "text", lastWords[turn?.id ?? ""] == item.id || answers.contains(item.id) {
+                guard let turn, stays(item, in: turn) else {
+                    leftOut = true
+                    break
+                }
+                switch item.kind {
+                case "text":
                     // Said before the work left out here and after it, they are not one text.
                     var apart = false
                     if leftOut, case .text = rows.last { apart = true }
                     rows.append(.text(item, apart: apart))
+                case "note": rows.append(item["of"]?.string == "compact" ? .compacted(item) : .note(item))
+                case "step": rows.append(.steps(id: item.id, folded: [], shown: [item]))
+                default: rows.append(.ask(item))
                 }
-                if item.kind == "note" {
-                    if item["of"]?.string == "compact" {
-                        rows.append(.compacted(item))
-                    } else if turn?["end"]?.string == "failed" || Self.unrecorded(item) || item["action"] != nil
-                        || ["cut", "again"].contains(item["of"]?.string ?? "")
-                    {
-                        rows.append(.note(item))
-                    }
-                }
-                if item.kind == "step", shows == .hide, item.state != "doing", Self.wentWrong(item) {
-                    rows.append(.steps(id: item.id, folded: [], shown: [item]))
-                }
+                leftOut = false
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.

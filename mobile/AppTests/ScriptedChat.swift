@@ -449,6 +449,14 @@ import Testing
         return Self.element(in: sight) { $0.accessibilityLabel?.contains(words) == true } != nil
     }
 
+    /// Whether what says these words is a control to VoiceOver.
+    func isButton(_ words: String) -> Bool {
+        Self.heard
+        return Self.element(in: sight) {
+            $0.isAccessibilityElement && $0.accessibilityLabel?.contains(words) == true
+        }?.accessibilityTraits.contains(.button) == true
+    }
+
     /// The sheet over the chat.
     var sheet: UISheetPresentationController? {
         window?.rootViewController?.presentedViewController?.sheetPresentationController

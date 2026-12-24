@@ -71,7 +71,7 @@ import UIKit
         ]
         func pictures(_ opened: Set<String>) -> [String]? {
             ChatFeed.rows(all, state: nil, opened: opened).lazy.compactMap { row -> [String]? in
-                if case .turn(_, _, let pictures, _) = row { pictures.map(\.id) } else { nil }
+                if case .turn(_, _, let pictures, _, _) = row { pictures.map(\.id) } else { nil }
             }.first
         }
         #expect(pictures([]) == ["0 a", "0 b", "1 b"])

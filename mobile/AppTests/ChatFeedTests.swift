@@ -178,6 +178,30 @@ import Testing
         #expect(turn(1200, "stopped") == ["turn-t", "x", "foot-t"])
     }
 
+    /// One that was stopped or failed says so over what it said; there is
+    /// something to press only where a folded turn leaves something out.
+    @Test func aTurnFoldsOnlyWhatIsOutOfSightThen() {
+        func folds(_ more: [String: Any]..., shows: ChatShows = .hide, opened: Set<String> = []) -> Bool? {
+            var all: [[String: Any]] = [["id": "t", "kind": "turn", "at": 1, "began": 0, "ms": 4000, "end": "failed"]]
+            all += more.map { ["id": "m", "at": 2, "turn": "t"].merging($0) { $1 } }
+            all.append(["id": "x", "kind": "text", "at": 3, "turn": "t", "text": "Half an ans"])
+            let rows = ChatFeed.rows(all.map(item), state: nil, opened: opened, shows: shows)
+            for case .turn(_, _, _, _, let folds) in rows { return folds }
+            return nil
+        }
+        let ran: [String: Any] = ["kind": "step", "verb": "run", "state": "done"]
+        let refused = ran.merging(["state": "refused"]) { $1 }
+        #expect(folds() == false && folds(ran) == true && folds(["kind": "thought", "text": "Hm.", "ms": 900]) == true)
+        // What went wrong stays in sight, where only the messages show it does not.
+        #expect(folds(refused) == false && folds(refused, shows: .messages) == true)
+        // Its plan stands over the field, what goes on under its words, and what is blank nowhere.
+        #expect(folds(["kind": "plan"]) == false && folds(ran.merging(["state": "doing"]) { $1 }) == false)
+        #expect(folds(["kind": "text", "text": " \n"]) == false && folds(["kind": "text", "text": "First"]) == true)
+        // Open or not, it is the same turn.
+        #expect(folds(ran, opened: ["t"]) == true && folds(opened: ["t"]) == false)
+        #expect(folds(ran, shows: .everything) == true && folds(shows: .everything) == false)
+    }
+
     /// What went well folds into one line, while the turn goes on too;
     /// what failed stays in sight; opened, every step shows under the line,
     /// which folds them again.

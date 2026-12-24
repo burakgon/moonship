@@ -269,22 +269,29 @@ struct ChatRowView: View {
         switch row {
         case .user(let item):
             ChatBubble(item: item, terminal: terminal, feed: feed, repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
-        case .turn(let item, let open, let pictures, let steps):
+        case .turn(let item, let open, let pictures, let steps, let folds):
             if let ms = item["ms"]?.int, item["end"] != nil {
+                // One its plan stopped did not fail: it waits for its plan.
+                let plan = item["end"]?.string == "failed" && item["by"]?.string == "plan"
+                let head = ChatFold(
+                    words: plan
+                        ? ChatTime.steps(PlanStopWords.fold(ms), steps)
+                        : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps),
+                    open: folds ? open : nil, ink: plan ? Ink.waitingText : Ink.secondary)
                 VStack(alignment: .leading, spacing: 0) {
-                    Button {
-                        toggle(item.id)
-                    } label: {
-                        // One its plan stopped did not fail: it waits for its plan.
-                        let plan = item["end"]?.string == "failed" && item["by"]?.string == "plan"
-                        ChatFold(
-                            words: plan
-                                ? ChatTime.steps(PlanStopWords.fold(ms), steps)
-                                : ChatTime.worked(ms, end: item["end"]?.string, by: item["by"]?.string, steps: steps),
-                            open: open, ink: plan ? Ink.waitingText : Ink.secondary)
+                    if folds {
+                        Button {
+                            toggle(item.id)
+                        } label: {
+                            head
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(
+                            open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
+                    } else {
+                        // All it has is in sight: it only says how it ended.
+                        head
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityValue(open ? Text(String(localized: "fold.open", defaultValue: "Open")) : Text("Folded"))
                     if !pictures.isEmpty {
                         ChatStrip(pictures: pictures, feed: feed) { feed.openPictures(of: item.id) }
                             .padding(.top, 4).padding(.bottom, 6)
@@ -450,12 +457,13 @@ struct ChatEdge: View {
     }
 }
 
-/// What a turn or a row of steps folds to: one quiet line with its chevron.
-/// A turn's stands where its words do; `among` its steps, the chevron stands
-/// where their marks do, and the words under theirs.
+/// What a turn or a row of steps folds to: one quiet line with its chevron,
+/// or none where nothing is folded (`open` nil). A turn's stands where its
+/// words do; `among` its steps, the chevron stands where their marks do, and
+/// the words under theirs.
 private struct ChatFold: View {
     let words: String
-    var open = false
+    var open: Bool? = false
     var ink = Ink.secondary
     var among = false
     @ScaledMetric(relativeTo: .body) private var mark = ChatType.mark
@@ -464,7 +472,7 @@ private struct ChatFold: View {
         HStack(spacing: among ? ChatType.gap : 4) {
             if among { chevron.frame(width: mark) }
             Text(verbatim: words).multilineTextAlignment(.leading)
-            if !among { chevron }
+            if !among, open != nil { chevron }
         }
         .chatFont(size: ChatType.line).foregroundStyle(ink)
         .frame(minHeight: ChatType.row).contentShape(.rect)
@@ -472,7 +480,7 @@ private struct ChatFold: View {
 
     private var chevron: some View {
         Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
-            .rotationEffect(.degrees(open ? 90 : 0))
+            .rotationEffect(.degrees(open == true ? 90 : 0))
     }
 }
 

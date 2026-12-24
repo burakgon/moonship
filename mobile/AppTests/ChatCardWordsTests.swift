@@ -106,6 +106,30 @@ import Testing
         #expect(abs(words.width - wide[1]) < 6, "\(words) for \(wide)")
     }
 
+    /// The line over a turn that was stopped is a button only where a press
+    /// opens something; else it is words, without the sign of one.
+    @Test func howATurnEndedIsPressedOnlyWhereItOpensSomething() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.begin(with: [
+            ["id": "t1", "kind": "turn", "began": 0, "ms": 4000, "end": "stopped"],
+            ["id": "x1", "kind": "text", "turn": "t1", "text": "Half an ans"],
+            ["id": "t2", "kind": "turn", "began": 0, "ms": 9000, "end": "stopped"],
+            ["id": "s2", "kind": "step", "turn": "t2", "verb": "run", "title": "Ran", "what": "make", "state": "done"],
+            ["id": "x2", "kind": "text", "turn": "t2", "text": "Half another"],
+        ])
+        try await talk.appear()
+        func head(_ ms: Int, steps: Int) -> String { ChatTime.worked(ms, end: "stopped", steps: steps) }
+        try await talk.until { talk.reads(head(4000, steps: 0)) && talk.reads(head(9000, steps: 1)) }
+        #expect(!talk.isButton(head(4000, steps: 0)) && talk.isButton(head(9000, steps: 1)))
+        let (words, pressed) = (talk.frame(saying: head(4000, steps: 0)), talk.frame(saying: head(9000, steps: 1)))
+        let font = UIFont.systemFont(ofSize: ChatType.line)
+        func wide(_ words: String) -> CGFloat { words.size(withAttributes: [.font: font]).width }
+        // No wider than its words; the other has its sign after them.
+        #expect(try #require(words).width < wide(head(4000, steps: 0)) + 6)
+        #expect(try #require(pressed).width > wide(head(9000, steps: 1)) + 6)
+    }
+
     @Test func whatIsWrittenUnderAQuestionIsItsAnswer() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }
