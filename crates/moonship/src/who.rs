@@ -291,6 +291,7 @@ pub const TABLE: &[Line] = &[
     line(Request::LIST_TAG, &["mute"], 3, Need::Person("mute a row")),
     line(Request::LIST_TAG, &["read"], 2, Need::Person("mark notifications read")),
     line(Request::LIST_TAG, &["unread"], 2, Need::Person("mark a notification unread")),
+    line(Request::LIST_TAG, &["seen"], 2, Need::Person("mark an answer seen")),
     line(Request::LIST_TAG, &["done"], 2, Need::Own("put away another Terminal's row")),
     line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
     line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),

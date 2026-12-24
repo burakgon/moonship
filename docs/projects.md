@@ -851,20 +851,22 @@ folder, which the system empties when the computer restarts. A computer with
 a Moonship before this one answers that it does not know the command, and the
 window says to update it. The phones do not show temp projects yet.
 
-What a person does to the list's rows and to the notifications (0.29)
-goes to the Core as `List(words)`, tag 130, in the words of `moonship
-list`: `done`, `snooze`, `archive`, `restore`, `mute`, `notify`,
-`notifications`, `read`, `unread` and `rows`, answered `Text`, JSON, or
-`Failed`. A Core of 0.28 answers `Failed "malformed request"` and keeps
-the connection: the window then says "studio runs a Moonship before
-0.29, which cannot do this.", and `moonship list` prints the Core's
-`malformed request`. The `Sidebar` answer of 0.29 grows at its end, after 0.26's
-awake flag, where a reader of 0.28 stops: each Terminal in a workspace
-with that workspace's id, then the rows put away, the workspaces muted
-and the rows looked at lately, then how the notifications changed and
-how many are unread, each list with its count first, and then the awake
-flag once more, so that it still ends the answer. They are told only
-where one of them holds any.
+What a person does to the list's rows and to the notifications (0.29) goes to
+the Core as `List(words)`, tag 130, in the words of `moonship list`: `done`,
+`snooze`, `archive`, `restore`, `mute`, `notify`, `notifications`, `read`,
+`unread` and `rows`, answered `Text`, JSON, or `Failed`. A phone that has a chat
+open as its answer comes says `seen TERMINAL` (0.40): the answer is new no more
+and its notification is read, while the front, and with it each window, stays
+where it is. A Core of before answers `Failed` to that word, and the answer
+waits there as new. A Core of 0.28 answers `Failed "malformed request"` and
+keeps the connection: the window then says "studio runs a Moonship before 0.29,
+which cannot do this.", and `moonship list` prints the Core's `malformed
+request`. The `Sidebar` answer of 0.29 grows at its end, after 0.26's awake
+flag, where a reader of 0.28 stops: each Terminal in a workspace with that
+workspace's id, then the rows put away, the workspaces muted and the rows looked
+at lately, then how the notifications changed and how many are unread, each list
+with its count first, and then the awake flag once more, so that it still ends
+the answer. They are told only where one of them holds any.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a

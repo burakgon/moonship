@@ -571,6 +571,20 @@ impl Core {
                     };
                     done(&self.list.rows.mute(row, *how == "on").to_string())
                 }
+                // Read elsewhere than in a window, as on a phone (0.40): the
+                // answer is new no more, and the front stays where it is, so
+                // that no window goes there from under who types in it.
+                ["seen", id] => {
+                    let id = id.parse().map_err(|_| format!("not a number: {id}"))?;
+                    let new = self.layout.unseen(id);
+                    if let refused @ Reply::Failed { .. } = self.change_layout(|layout| layout.saw(id)) {
+                        return Ok(refused);
+                    }
+                    if new {
+                        self.looked_at(id, now);
+                    }
+                    done(&new.to_string())
+                }
                 ["notify", rest @ ..] => {
                     let words: Vec<String> = rest.iter().map(|word| (*word).to_owned()).collect();
                     let mut new = New::from_words(&words).ok_or("notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY]; kinds are done, asks, failed, checks and tasks")?;
@@ -618,7 +632,7 @@ impl Core {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
-                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER".into()),
+                _ => return Err("moonship list rows | notifications | done ROW | snooze ROW +SECONDS | archive ROW | restore ROW | mute ROW on|off | notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY] | read NUMBER|all | unread NUMBER | seen TERMINAL".into()),
             })
         })();
         // Kept and told as the turn ends.

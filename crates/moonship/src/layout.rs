@@ -521,6 +521,14 @@ impl Layout {
         Ok(())
     }
 
+    /// What `id` told was read elsewhere than in a window: it is seen, and
+    /// the front stays where it is.
+    pub fn saw(&mut self, id: u32) -> Result<(), String> {
+        self.check(id)?;
+        self.unseen.remove(&id);
+        Ok(())
+    }
+
     /// Return to a Helper's opener. Surviving branches become Tabs,
     /// still with their own Helpers, in the place their opener leaves.
     pub fn remove(&mut self, id: u32) {

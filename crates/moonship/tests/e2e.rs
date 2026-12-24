@@ -4616,6 +4616,31 @@ fn an_agent_that_needs_you_waits_in_the_attention_strip_until_you_look() {
     assert!(!ms.run(&["focus", "99"]).status.success());
 }
 
+/// A phone has a chat open as its answer comes, while the person types in
+/// another tab of the window: the answer is new no more, its notification is
+/// read, and the window stays where the keys go.
+#[test]
+fn an_answer_read_on_a_phone_is_new_no_more_and_no_window_goes_there() {
+    let ms = Moonship::new();
+    let script = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=done\033\\'; read x";
+    let (agent, other) = (ms.open(&["sh", "-c", script]), ms.open(&["sleep", "60"]));
+    ms.ok(&["focus", &other]);
+    ms.ok(&["write", &agent, "\r"]);
+    wait_for_layout(&ms, |l| *l == format!("tab {agent}\ntab {other}\nunseen {agent}\nfocus {other}\n"));
+    let unread = || ms.ok(&["list", "notifications", "--json"]).contains(r#""unread":1"#);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !unread() {
+        assert!(Instant::now() < deadline, "no notification: {}", ms.ok(&["list", "notifications", "--json"]));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ms.ok(&["list", "seen", &agent]).trim_end(), r#"{"done":true}"#);
+    assert_eq!(ms.ok(&["layout"]), format!("tab {agent}\ntab {other}\nfocus {other}\n"));
+    assert!(!unread(), "{}", ms.ok(&["list", "notifications", "--json"]));
+    // Told again there is nothing left to do, and of no Terminal it says so.
+    assert_eq!(ms.ok(&["list", "seen", &agent]).trim_end(), r#"{"done":false}"#);
+    assert!(!ms.run(&["list", "seen", "99"]).status.success());
+}
+
 #[test]
 fn closing_the_terminal_you_look_at_shows_its_neighbor() {
     let ms = Moonship::new();
