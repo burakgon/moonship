@@ -1507,7 +1507,7 @@ fn a_look_at_another_branchs_pull_request_leaves_the_workspaces_own_watched() {
     let note = || std::fs::read_to_string(&path).unwrap();
     let before = note();
     let page = host.ok(&["projects", "pull-page", &row, "8"]);
-    assert!(page.contains("https://github.com/team/web/pull/8") && page.contains(r#""watch":false,"untold":"","outside":0,"tell":"off","own":false"#), "{page}");
+    assert!(page.contains("https://github.com/team/web/pull/8") && !["watch", "untold", "tell", "own"].iter().any(|word| page.contains(&format!(r#""{word}":"#))), "{page}");
     assert!(host.ok(&["projects", "pull-ask", &row, "8", "news"]).contains("#8"));
     assert!(host.ok(&["projects", "pull-do", &row, "8", "comment", "Hello"]).contains("https://github.com/team/web/pull/8"));
     assert_eq!(note(), before);
