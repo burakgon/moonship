@@ -257,7 +257,11 @@ fn main() -> ExitCode {
             println!("{}", agents::SKILL_VERSION);
             Ok(())
         }
-        ["skill", "refresh"] => agents::refresh(),
+        ["skill", "refresh"] => {
+            #[cfg(target_os = "linux")]
+            update::settle();
+            agents::refresh()
+        }
         ["skill", "status"] => agents::status(),
         ["skill", "show"] => {
             print!("{}", agents::GUIDE);

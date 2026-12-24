@@ -59,6 +59,11 @@ def exercise(source, base):
         (installed / "VERSION").write_text("999.0.0\n")
         run(exe, "install", success=False)
         assert installed.stat().st_ino == original
+        # As a power cut leaves a file: this is what puts it right.
+        (installed / "VERSION").write_text("")
+        run(exe, "install")
+        assert installed.stat().st_ino != original
+        original = installed.stat().st_ino
         (installed / "VERSION").write_text(version + "\n")
         run(exe, "install")
         assert installed.stat().st_ino != original

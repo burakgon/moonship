@@ -337,6 +337,15 @@ fn flushed(at: &Path) -> std::io::Result<()> {
     if kind.is_dir() || kind.is_file() { fs::File::open(at)?.sync_all() } else { Ok(()) }
 }
 
+/// Puts the installed Moonship on the disk where one before 0.39 brought it,
+/// which did not. Each of them starts the new one with `skill refresh` as
+/// soon as that is in its place, and waits for it.
+pub fn settle() {
+    let Some(bundle) = running_bundle() else { return };
+    let _ = flushed(&bundle);
+    let _ = bundle.parent().map(|parent| fs::File::open(parent).and_then(|folder| folder.sync_all()));
+}
+
 fn replace(dir: &Path, bundle: &Path, expected: Version, release: &Release) -> Result<(), String> {
     let installed = fs::read_to_string(bundle.join("VERSION")).map_err(fail)?;
     if Version::parse(installed.trim()) != Some(Version::current()) {
@@ -459,7 +468,9 @@ pub fn install_package() -> Result<(), String> {
                 return Err(format!("{} belongs to another installation", installed.display()));
             }
             let existing = fs::read_to_string(installed.join("VERSION")).map_err(fail)?;
-            if Version::parse(existing.trim()).is_none_or(|old| old > version) {
+            // A power cut may have left the file with nothing in it, and this
+            // is what puts such a Moonship right.
+            if !existing.trim().is_empty() && Version::parse(existing.trim()).is_none_or(|old| old > version) {
                 return Err("refusing to downgrade or overwrite an unknown version".into());
             }
         }
