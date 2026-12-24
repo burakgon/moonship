@@ -203,6 +203,34 @@ fn a_file_taken_out_of_the_index_alone_is_discarded_with_nothing_to_keep() {
     });
 }
 
+/// Git reads a file again that was written in the second its index was. By a
+/// copy of the index made later it took such a one for unchanged: it stayed as
+/// it was, and what was said was that it was discarded.
+#[test]
+fn a_file_written_again_in_the_second_of_its_commit_is_discarded() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "one\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        let second = |name: &str| fs::metadata(repo.0.join(name)).unwrap().mtime();
+        // As long as before, all of it within one second.
+        let within_one = || {
+            repo.save("a", "two\n");
+            let began = second("a");
+            repo.git(&["commit", "-qam", "more", "--allow-empty"]);
+            repo.save("a", "six\n");
+            [second(".git/index"), second("a")] == [began; 2]
+        };
+        assert!((0..40).any(|_| within_one()));
+        std::thread::sleep(Duration::from_millis(1100));
+        let (kept, count) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+        assert_eq!((oid(&kept), count, fs::read_to_string(repo.0.join("a")).unwrap().as_str()), (true, 1, "two\n"));
+        assert_eq!(restore(root, &kept), Ok((1, vec![])));
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "six\n");
+    });
+}
+
 /// Added and then deleted, or staged and then changed back: Git kept it in its
 /// stash and failed over it, for in the folder nothing was to do.
 #[test]

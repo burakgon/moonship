@@ -162,17 +162,21 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     stage_as(&root, Some(&copy.0), "HEAD", &aside, KEEP_FAILED)?;
     let mut git = command(&root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
-    if update(git.env("GIT_INDEX_FILE", &copy.0), Some(&literal(&given)), 60, KEEP_FAILED).is_err() {
-        if pushed(&root, &before, &preview.branch, &message).is_none() {
-            return Err(KEEP_FAILED);
-        }
+    let stopped = update(git.env("GIT_INDEX_FILE", &copy.0), Some(&literal(&given)), 60, KEEP_FAILED).is_err();
+    let entry = pushed(&root, &before, &preview.branch, &message);
+    if stopped && entry.is_none() {
+        return Err(KEEP_FAILED);
+    }
+    if stopped || entry.is_none() {
         // Stopped after Git kept them, the files may have left the folder for
         // the stash: that is said, with the entry. It fails so, too, where the
-        // folder had them all as the last commit does: then it is done.
-        let listed = status(&root, Some(&copy.0)).map_err(|_| super::KEPT_CUT)?;
-        let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes()).map_err(|_| super::KEPT_CUT)?;
+        // folder had them all as the last commit does: then it is done. And
+        // where it kept nothing, there was nothing only if it is so.
+        let still = if stopped { super::KEPT_CUT } else { KEEP_FAILED };
+        let listed = status(&root, Some(&copy.0)).map_err(|_| still)?;
+        let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes()).map_err(|_| still)?;
         if rows.iter().any(|row| row.from.iter().chain([&row.path]).any(|path| given.contains(&path.as_str()))) {
-            return Err(super::KEPT_CUT);
+            return Err(still);
         }
     }
     // The folder has them as the last commit does, and now the index, too.
@@ -183,7 +187,7 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     }
     // Nothing was left to keep where a file was taken out of the index alone
     // and is as the last commit has it.
-    Ok((pushed(&root, &before, &preview.branch, &message).unwrap_or_default(), chosen.len()))
+    Ok((entry.unwrap_or_default(), chosen.len()))
 }
 
 /// Has the index, or a `copy` of it, hold `paths` as `source` has them.

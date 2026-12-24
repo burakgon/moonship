@@ -1862,10 +1862,18 @@ impl Scratch {
         Ok(Scratch(held.0.join("index"), held))
     }
 
-    /// One that begins as the person's, at `path`.
+    /// One that begins as the person's, at `path`, and is as old: Git reads a
+    /// file again that was written in the moment its index was, and takes it
+    /// for unchanged where the index is younger.
     pub(crate) fn index(path: &Path) -> Result<Scratch, String> {
         let index = Scratch::new()?;
-        match copy_regular(path, &index.0) {
+        let copied = || {
+            // From before it is read: too old, it has Git read more files.
+            let written = std::fs::metadata(path)?.modified()?;
+            copy_regular(path, &index.0)?;
+            std::fs::OpenOptions::new().write(true).open(&index.0)?.set_modified(written)
+        };
+        match copied() {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(index),
         }
