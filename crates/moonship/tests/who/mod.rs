@@ -96,3 +96,25 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let after = profiles();
     assert!(!after.contains("Taken") && after.contains("API_KEY"), "{after}");
 }
+
+/// A container counts its terminals from 0 again. A program in one, on the
+/// number of a Terminal here, is in none of Moonship's: what asks by the
+/// Terminal a program is in, as the pages of a Browser and the ports of a
+/// workspace do, does not take it for that one's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_in_a_container_is_in_no_terminal_though_one_here_has_the_number_of_its_own() {
+    let ms = Moonship::new();
+    let (id, number) = hangup::numbered(&ms);
+    let told = ms.dir.join("told");
+    let script = format!("'{}' capabilities --json > '{told}.new'; mv '{told}.new' '{told}'; exec sleep 1000", ms.dir.join("moonship").display(), told = told.display());
+    let Some(mut container) = hangup::in_a_container(&ms, &number, &script) else { return };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !told.exists() {
+        assert!(Instant::now() < deadline && container.try_wait().unwrap().is_none(), "no answer in the container, on terminal {number} there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = (container.kill(), container.wait());
+    let told = std::fs::read_to_string(told).unwrap();
+    assert!(told.contains(r#""core":"ready""#) && told.contains(r#""terminal":null"#), "Terminal {id} is on number {number}: {told}");
+}

@@ -989,20 +989,21 @@ impl Keeper {
     /// Hangs a Terminal up, as closing its window would, and forgets it. Its
     /// program may take its time to leave, or ignore the hangup until it is
     /// killed: it stays watched, and is collected whenever it exits. One
-    /// that has exited is not hung up: what of its group outlived it is
-    /// left alone, as Rex leaves it, and with none left, its number may
-    /// be another group's by now.
+    /// that has exited is not hung up: what of its session outlived it, as
+    /// `nohup` and `disown` keep a job past the shell's `exit`, is left
+    /// alone, as Rex leaves it, and its number may be another's by now.
     ///
     /// Since 0.31, everything of its session goes with it: each process
-    /// group whose processes have its terminal as theirs, background jobs
-    /// in groups of their own and those of a program that ended among
-    /// them, read while its terminal is still open. What left the session
-    /// (`setsid`: a daemon, an app opened from the shell) has another
-    /// terminal or none, and is left alone, as is anything `spared` names.
+    /// group of the session its program began, background jobs in groups
+    /// of their own and those of a program that ended among them, read
+    /// while its terminal is still open. What left the session (`setsid`:
+    /// a daemon, an app opened from the shell) is left alone, and what
+    /// never was of it, though a terminal of the same number is its own, in
+    /// a container; as is anything `spared` names.
     fn close(&mut self, id: u32) {
         let Some(t) = self.terminals.remove(&id) else { return };
         self.sources.remove(&t.master.as_raw_fd());
-        let mut groups = sys::pty_device(t.master.as_raw_fd()).map(|tty| sys::session_groups(tty, |pid| self.spared(pid))).unwrap_or_default();
+        let mut groups = sys::pty_device(t.master.as_raw_fd()).map(|tty| sys::session_groups(t.pid, tty, |pid| self.spared(pid))).unwrap_or_default();
         if t.exit_status.is_none() && !groups.contains(&t.pid) {
             groups.push(t.pid);
         }

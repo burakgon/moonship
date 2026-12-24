@@ -204,12 +204,12 @@ fn or_judged(told: Who, judge: impl FnOnce() -> Who) -> Who {
 /// `pid` is by its processes, as the chat of 0.28 judged a client: a
 /// program where this computer's Keeper is among its parents (a
 /// Terminal's process, or one the Core started), where it runs any program
-/// but Moonship's own, or where its session or its terminal is one a
-/// Terminal's program began; a person otherwise, as Moonship's own program
-/// outside every Terminal is (the window, a command from a shell outside,
-/// the Bridge for a phone or another computer). One it cannot place (no
-/// pid, a process gone, a parent it cannot read) stays `Who::Older`. A
-/// program that leaves its session on purpose passes, as in 0.28.
+/// but Moonship's own, or where its session is one a Terminal's program
+/// began; a person otherwise, as Moonship's own program outside every
+/// Terminal is (the window, a command from a shell outside, the Bridge for
+/// a phone or another computer). One it cannot place (no pid, a process
+/// gone, a parent it cannot read) stays `Who::Older`. A program that leaves
+/// its session on purpose passes, as in 0.28.
 fn judgement_of_0_28(pid: Option<u32>) -> Who {
     use crate::sys;
     let runtime = crate::runtime::Runtime::locate();
@@ -227,10 +227,7 @@ fn judgement_of_0_28(pid: Option<u32>) -> Who {
                 if !crate::chat::moonship_peer(Some(pid as u32)) {
                     return Who::Program(None);
                 }
-                let terminals = sys::children(keeper);
-                let tty = sys::process(pid).and_then(|process| process.tty);
-                let begun = sys::session(pid).is_some_and(|session| terminals.contains(&session))
-                    || tty.is_some_and(|tty| terminals.iter().any(|&terminal| sys::process(terminal).and_then(|process| process.tty) == Some(tty)));
+                let begun = sys::session(pid).is_some_and(|session| sys::children(keeper).contains(&session));
                 return if begun { Who::Program(None) } else { Who::Person };
             }
             Some(process) if process.parent != at => at = process.parent,
@@ -546,8 +543,8 @@ pub(crate) trait Seen {
     fn names(&self, pid: Pid) -> Vec<String>;
     /// Its session, where it can be read.
     fn session(&self, pid: Pid) -> Option<Pid>;
-    /// The live Terminal whose session it is in, or whose terminal is its
-    /// controlling one, as `( … & )`, `nohup` and `disown` keep both.
+    /// The live Terminal whose session it is in, as `( … & )`, `nohup` and
+    /// `disown` keep it.
     fn of_session(&self, pid: Pid) -> Option<u32>;
     /// Whether `session` is one a Terminal began whose program ended: still
     /// that Terminal's, where no process took its number.
@@ -560,10 +557,9 @@ pub(crate) trait Seen {
 }
 
 /// Who process `pid` is, as `seen` tells: a program in a Terminal, by its
-/// parents, its session or its controlling terminal, or run for a
-/// conversation of one; a program inside tmux or screen, wherever that
-/// server began; a person where none of these is so; and a program where
-/// Moonship cannot see.
+/// parents or its session, or run for a conversation of one; a program
+/// inside tmux or screen, wherever that server began; a person where none
+/// of these is so; and a program where Moonship cannot see.
 pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
     let Some(pid) = pid.and_then(|pid| Pid::try_from(pid).ok()).filter(|pid| *pid > 1) else { return Who::Unseen };
     let mut at = pid;
@@ -600,7 +596,7 @@ pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
             None if at == pid => return Who::Unseen,
             // A parent that cannot be read, as root's `sshd` is to a Bridge
             // where `/proc` hides others' processes: told by its session
-            // and its terminal below.
+            // below.
             None => break,
         }
     }
@@ -677,8 +673,8 @@ mod tests {
             self.of(pid).map(|p| p.3)
         }
         fn of_session(&self, pid: Pid) -> Option<u32> {
-            let (_, _, _, session, tty) = *self.of(pid)?;
-            self.terminals.iter().find(|t| t.1 == session || tty != 0 && t.2 == tty).map(|t| t.0)
+            let (_, _, _, session, _) = *self.of(pid)?;
+            self.terminals.iter().find(|t| t.1 == session).map(|t| t.0)
         }
         fn ended(&self, _: Pid) -> bool {
             false
@@ -689,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn who_asked_is_told_by_the_way_up_the_session_and_the_terminal_and_unseen_is_a_program() {
+    fn who_asked_is_told_by_the_way_up_and_the_session_and_unseen_is_a_program() {
         // Terminal 3's shell is 500, on terminal 77; the Keeper is 50,
         // the Core 60.
         let made = |processes: Vec<(Pid, Option<Pid>, &'static str, Pid, u64)>| Made { processes, terminals: vec![(3, 500, 77)], keeper: 50, core: 60 };
@@ -700,13 +696,14 @@ mod tests {
         // An orphan that kept the Terminal's pty, as `( … & )`, `nohup`
         // and `disown` leave one: its parent is launchd.
         assert_eq!(judge(Some(900), &with(&[(900, Some(1), "moonship", 500, 77)])), Who::Program(Some(3)));
-        // Even with a session of its own, its controlling terminal tells.
-        assert_eq!(judge(Some(900), &with(&[(900, Some(1), "moonship", 900, 77)])), Who::Program(Some(3)));
+        // In a container, whose own terminals are counted from 0 again, on
+        // one of the same number: its session tells that it is another.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(1), "moonship", 900, 77)])), Who::Person);
         // A shell inside tmux, whose server left the Terminal's session.
         let tmux = [(900, Some(800), "moonship", 800, 88), (800, Some(700), "zsh", 800, 88), (700, Some(1), "tmux: server", 700, 0)];
         assert_eq!(judge(Some(900), &with(&tmux)), Who::Multiplexed);
-        // A parent that cannot be read, on the Terminal's terminal: its.
-        let hidden = [(900, Some(800), "moonship", 800, 77), (800, None, "sudo", 800, 77)];
+        // A parent that cannot be read, in the Terminal's session: its.
+        let hidden = [(900, Some(800), "moonship", 500, 77), (800, None, "sudo", 500, 77)];
         assert_eq!(judge(Some(900), &with(&hidden)), Who::Program(Some(3)));
         // Its own process does not read: not seen.
         assert_eq!(judge(Some(900), &with(&[(900, None, "moonship", 900, 0)])), Who::Unseen);

@@ -26,15 +26,12 @@ impl Core {
         }
     }
 
-    /// The live Terminal whose session process `pid` is in, or whose
-    /// terminal is its controlling one.
+    /// The live Terminal whose session process `pid` is in: whatever has
+    /// its terminal is, as a terminal is one session's at a time. The number
+    /// of a terminal tells nothing: a container counts its own from 0 again.
     fn terminal_of_session(&self, pid: Pid) -> Option<u32> {
-        let session = sys::session(pid);
-        let tty = sys::process(pid).and_then(|process| process.tty);
-        let live = self.terminals.iter().filter(|(id, _)| self.live(**id));
-        live.into_iter()
-            .find(|(_, t)| session == Some(t.pid) || tty.is_some() && sys::process(t.pid).and_then(|process| process.tty) == tty)
-            .map(|(&id, _)| id)
+        let session = sys::session(pid)?;
+        self.terminals.iter().find(|(id, t)| t.pid == session && self.live(**id)).map(|(&id, _)| id)
     }
 }
 

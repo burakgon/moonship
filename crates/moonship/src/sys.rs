@@ -686,16 +686,22 @@ pub fn pty_device(master: RawFd) -> Option<u64> {
     (device != 0).then_some(device)
 }
 
-/// The process groups of every process whose controlling terminal is
-/// `tty`: a Terminal's session, all it started that did not leave it. One
-/// pass over every process: `proc_listallpids` once and `proc_pidinfo`
-/// (`PROC_PIDTBSDINFO`) for each on Darwin, `/proc/PID/stat` on Linux.
+/// The process groups of the session that `leader`, a Terminal's program,
+/// began on the terminal `tty`: all it started that did not leave it.
+/// Neither number tells that alone. A container counts its terminals from 0
+/// again, and a person's programs in one are seen here on the number of a
+/// Terminal's own; and once `leader` ended, its number can be given to
+/// another, which may begin a session too. With its end the kernel takes the
+/// terminal from what is left of its session, so none of that is told.
+///
+/// One pass over every process (`proc_listallpids` on Darwin, `/proc` on
+/// Linux) asks each for its session, and those of this one for the rest.
 /// This process is never among them, nor any group that holds a process
 /// `spared` says is to be left alone.
-pub fn session_groups(tty: u64, spared: impl Fn(Pid) -> bool) -> Vec<Pid> {
+pub fn session_groups(leader: Pid, tty: u64, spared: impl Fn(Pid) -> bool) -> Vec<Pid> {
     let me = std::process::id() as Pid;
     let (mut groups, mut kept): (Vec<Pid>, Vec<Pid>) = (Vec::new(), Vec::new());
-    for pid in processes() {
+    for pid in processes().into_iter().filter(|&pid| session(pid) == Some(leader)) {
         let Some(process) = process(pid).filter(|p| p.tty == Some(tty)) else { continue };
         if pid == me || spared(pid) {
             kept.push(process.group);
