@@ -627,7 +627,10 @@ fn a_turn_is_seen_in_each_repository_it_changed_and_goes_back_in_both() {
 /// leads to the one that goes with it.
 #[test]
 fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
-    let mut both = Both::with(at_github);
+    let mut both = Both::with(|host, web, server| {
+        at_github(host, web, server);
+        terminal_in(host, "Atlas", "Notes");
+    });
     both.says("repository 0 web, chosen, No changes, #12 Checks passed");
     both.says("repository 1 server, No changes, #8 Checks failing");
     let (x, y) = both.app.center_of("workspace local.web");
@@ -650,6 +653,19 @@ fn each_repository_has_its_pull_request_with_a_tab_and_a_page_of_its_own() {
     see(&mut both.app, "\npulls action Open ");
     both.app.click("pulls action Open");
     until(|| pull_tabs(&mut both.app) == ["front web #12 Sign in once", "back server #8 Keep the login"]);
+    // Both go along to a window of the project's own, and back.
+    let holds = own_window::project(&both.host, "web");
+    along::round_trip(&mut both.app, &holds);
+    let own = own_window::open(&mut both.app, &holds);
+    until(|| pull_tabs(&mut both.app).is_empty());
+    own_window::within(&mut both.app, own, |app| {
+        app.ask("focus in");
+        until(|| pull_tabs(app) == ["front web #12 Sign in once", "back server #8 Keep the login"]);
+        app.click("pr beside-button");
+        until(|| pull_tabs(app) == ["back web #12 Sign in once", "front server #8 Keep the login"]);
+    });
+    along::give_back(&mut both.app, own, |app| app.back_to("local.web"));
+    until(|| pull_tabs(&mut both.app) == ["back web #12 Sign in once", "front server #8 Keep the login"]);
     // Both come back with the window, each to its own page.
     let Both { app, host, .. } = both;
     drop(app);
@@ -1300,4 +1316,169 @@ fn the_pull_request_of_the_one_repository_in_a_folder_has_one_page_and_work_goes
     app.click("pulls start-go");
     until(|| app.row("local.Review:_Sign_in_once").is_some_and(|row| row.front));
     assert_eq!(made_from(&host, &web), git_in(&web, &host.0, &["rev-parse", "topic"]));
+}
+
+/// What the diff in front is of: its repository, and what of that.
+fn diff_of(app: &mut App) -> String {
+    let said = |line: &str| line.strip_prefix("changes ")?.splitn(6, ' ').nth(5).map(str::to_owned);
+    app.scene().lines().find_map(said).unwrap_or_default()
+}
+
+/// What a person began in the repositories of a project is in a window of its
+/// own as it was here, and back in the main one as that closes: which one is
+/// chosen and folded, what is ticked, the words for each one's commit, the
+/// diff in front, what is open in their files and what is not saved there.
+#[test]
+fn what_is_begun_in_each_repository_goes_along_to_a_window_of_its_own_and_back() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        terminal_in(host, "Atlas", "Notes");
+    });
+    let holds = own_window::project(&both.host, "web");
+    let app = &mut both.app;
+    app.click("button files");
+    until(|| tree(app).contains(&"web/README.md".to_owned()));
+    app.click("explorer-folder web");
+    app.click("explorer-folder server");
+    until(|| tree(app).contains(&"server/notes.txt".to_owned()));
+    app.click("explorer-file server/notes.txt");
+    until(|| labels(app) == ["notes.txt"]);
+    app.ask("commit re");
+    until(|| along::text(app) == "renew");
+    let files = tree(app);
+    assert_eq!(files[..2], ["web/", "server/"]);
+    along::round_trip(app, &holds);
+    app.click("button changes");
+    see(app, "\nship message ");
+    both.write_message("Say it in web");
+    both.app.click("ship-box 1.1");
+    both.says("next Commit 1 File in server");
+    both.write_message("Say it in server");
+    both.app.click("ship-file 1");
+    until(|| diff_of(&mut both.app) == "server · Uncommitted");
+    along::round_trip(&mut both.app, &holds);
+
+    let own = own_window::open(&mut both.app, &holds);
+    until(|| panel_of(&mut both.app).iter().all(|line| !line.contains("server")));
+    let main = std::mem::replace(&mut both.app.window, own);
+    both.app.ask("focus in");
+    both.says("repository 1 server, chosen, 2 files, 2 added, 1 removed | open");
+    both.says("next Commit 1 File in server");
+    assert_eq!((along::message(&mut both.app), diff_of(&mut both.app)), ("Say it in server".into(), "server · Uncommitted".into()));
+    both.app.click("ship-repository 0");
+    both.says("next Commit in web off");
+    assert_eq!(along::message(&mut both.app), "Say it in web");
+    both.app.click("ship message");
+    both.app.ask("commit , finished");
+    both.app.click("button files");
+    until(|| tree(&mut both.app) == files);
+    both.app.click("file-tab server/notes.txt");
+    until(|| along::text(&mut both.app) == "renew");
+    assert_eq!(std::fs::read_to_string(both.server.join("notes.txt")).unwrap(), "new\n");
+    press(&mut both.app, 1, along::PRIMARY, ["s", "s", "S"]);
+    until(|| std::fs::read_to_string(both.server.join("notes.txt")).unwrap() == "renew\n");
+    both.app.click("button changes");
+    both.app.click("ship-file 1.1");
+    // The diff goes on from one to the other there.
+    both.app.click("change source");
+    both.app.pick("web");
+    until(|| diff_of(&mut both.app) == "web · Uncommitted");
+    both.app.window = main;
+    along::give_back(&mut both.app, own, |app| app.back_to("local.web"));
+    both.says("repository 0 web, chosen, 1 file, 1 added, 1 removed | open");
+    until(|| along::message(&mut both.app) == "Say it in web, finished");
+    until(|| diff_of(&mut both.app) == "web · Uncommitted");
+    both.app.click("ship-repository 1");
+    both.says("next Commit 1 File in server");
+    assert_eq!(along::message(&mut both.app), "Say it in server");
+}
+
+/// A commit in both is on its way as its window closes: it goes on in the
+/// second one, and the main window has what came of it.
+#[test]
+fn a_commit_in_both_goes_on_as_its_window_closes() {
+    let mut both = Both::with(|host, web, server| {
+        changed(host, web, server);
+        git_in(web, &host.0, &["add", "-A"]);
+        git_in(server, &host.0, &["add", "-A"]);
+        install_in(host, "web/.git/hooks/pre-commit", "#!/bin/sh\nwhile [ ! -e \"$HOME/go-on\" ]; do /bin/sleep 0.05; done\n");
+        terminal_in(host, "Atlas", "Notes");
+    });
+    see(&mut both.app, "\nship allow ");
+    both.app.click("ship allow");
+    see(&mut both.app, "\nship question ");
+    both.app.click("ship confirm");
+    until(|| !both.app.scene().contains("\nship allow "));
+    let own = own_window::open(&mut both.app, &along::workspace(&both.host, "web"));
+    let main = std::mem::replace(&mut both.app.window, own);
+    both.app.ask("focus in");
+    both.says("next Commit 1 File in web");
+    both.write_message("Say two");
+    both.app.menu_from("ship more");
+    both.app.choose("Commit 3 Files in web and server");
+    both.says("busy Committing…");
+    both.app.window = main;
+    along::give_back(&mut both.app, own, |app| app.back_to("local.web"));
+    std::fs::write(both.host.0.join("go-on"), "").unwrap();
+    both.says("said Committed in web and server.");
+    assert_eq!(both.last(), ["Say two", "Say two"]);
+}
+
+/// What the page of new work takes along to a window of the project's own:
+/// which repositories are ticked, where each starts, and the words. It
+/// starts there in those alone.
+#[test]
+fn the_repositories_new_work_takes_go_along_with_what_is_written_for_it() {
+    let mut both = Both::with(|host, _, _| {
+        install_in(host, ".local/bin/claude", starting::AGENT);
+        terminal_in(host, "Atlas", "Notes");
+    });
+    let holds = own_window::project(&both.host, "web");
+    let app = &mut both.app;
+    starting::new_card(app);
+    starting::options(app);
+    until(|| details(app).len() >= 5);
+    app.click("new-from-of 0");
+    see(app, "picker card ");
+    app.ask("commit topic");
+    app.pick("topic");
+    until(|| starting::place(app) == "New Branch | Named after your task, from topic in web, main in server");
+    app.click("new-tick 1");
+    until(|| starting::place(app) == "New Branch | Named after your task, from topic, in web alone");
+    app.ask(starting::ESCAPE);
+    app.ask("commit Sign in");
+    along::round_trip(app, &holds);
+    let own = own_window::open(app, &holds);
+    assert!(!app.scene().contains("new-workspace page "));
+    app.window = own;
+    app.ask("focus in");
+    until(|| starting::place(app) == "New Branch | ms/sign-in from topic, in web alone");
+    assert_eq!(starting::words(app), "Sign in");
+    app.ask("commit  once");
+    app.ask(starting::RETURN);
+    until(|| app.row("local.Sign_in_once").is_some_and(|row| row.front));
+    assert_eq!(made_from(&both.host, &both.web), git_in(&both.web, &both.host.0, &["rev-parse", "topic"]));
+    assert_eq!(made_from(&both.host, &both.server), "");
+}
+
+/// One that is being added as its window closes is told of in the main one,
+/// where Undo takes it out again.
+#[test]
+fn a_repository_added_as_its_window_closes_is_told_of_in_the_main_one() {
+    let host = Client::new();
+    let [web, server] = ["web", "server"].map(|name| repository(&host, name));
+    let [_, beside] = [&web, &server].map(|folder| {
+        host.ok(&["projects", "add", folder.to_str().unwrap()]);
+        shell_in(&host, folder)
+    });
+    let has = || host.ok(&["projects", "repositories", web.to_str().unwrap()]).matches(r#""name":""#).count();
+    let mut app = own_window::main_window(&host, &beside);
+    let own = own_window::open(&mut app, &own_window::project(&host, "web"));
+    own_window::within(&mut app, own, |app| until(|| app.menu_of("workspace local.web").iter().any(|item| item == "server")));
+    app.at_once(&[format!("window {own} context-choose server"), format!("window {own} quit")]);
+    until(|| own_window::numbers(&mut app) == [1]);
+    until(|| closing::toasts(&mut app) == ["server was added. | Undo"]);
+    assert_eq!(has(), 2);
+    closing::press_offer(&mut app);
+    until(|| has() == 1);
 }

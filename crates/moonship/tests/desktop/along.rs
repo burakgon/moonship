@@ -49,7 +49,7 @@ fn at_rest(app: &mut App) -> Vec<String> {
 /// Takes a project or a workspace out of the window and puts it in again:
 /// the window shows what it did.
 #[track_caller]
-fn round_trip(app: &mut App, holds: &str) {
+pub(super) fn round_trip(app: &mut App, holds: &str) {
     let before = at_rest(app);
     app.ask(&format!("round-trip {holds}"));
     same(app, &before);
@@ -58,7 +58,7 @@ fn round_trip(app: &mut App, holds: &str) {
 /// Closes a window of its own. The main one has all of it then, and shows
 /// what it did: one goes back to it there.
 #[track_caller]
-fn give_back(app: &mut App, own: u32, back: impl FnOnce(&mut App)) {
+pub(super) fn give_back(app: &mut App, own: u32, back: impl FnOnce(&mut App)) {
     let before = tabs(app);
     assert_eq!(within(app, own, |app| app.ask("quit")).trim(), "ok");
     until(|| numbers(app) == [1]);
@@ -109,7 +109,7 @@ pub(super) fn text(app: &mut App) -> String {
     app.ask("copy").trim_start_matches("ok ").trim_end().trim_end_matches("\\n").to_owned()
 }
 
-const PRIMARY: usize = if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 18 };
+pub(super) const PRIMARY: usize = if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 18 };
 
 fn undo(app: &mut App) {
     press(app, 0x06, PRIMARY, ["z", "z", "Z"]);
