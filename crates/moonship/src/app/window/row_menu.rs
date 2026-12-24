@@ -147,7 +147,7 @@ impl Viewer {
         self.step_items(&mut menu, computer, &Thing::Workspace(ws.id.clone()));
         menu.rule();
         self.window_items(&mut menu, computer, Holds::Workspace(ws.id.clone()));
-        self.where_items(&mut menu, &ws.folder);
+        self.where_items(&mut menu, ws.whole());
         self.remove_item(&mut menu, ws);
         menu
     }

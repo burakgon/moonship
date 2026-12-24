@@ -1,4 +1,4 @@
-//! Context actions stay bound to the computer and catalog the user clicked.
+//! Context actions stay bound to the computer and the files the user clicked.
 //! A remote path is never interpreted as a local path.
 use super::*;
 const MENU: isize = 1 << 19;
@@ -52,7 +52,11 @@ const ALL: [Do; 19] = [
 
 pub(super) struct Target {
     source: Source,
-    catalog: Arc<Catalog>,
+    /// The folders of the tree they are in, by the id of each and the key of
+    /// its files as far as those were read, and the top of the paths of the
+    /// first: none where nothing but repositories is there.
+    of: Vec<(String, Option<files::Key>)>,
+    top: Option<String>,
     /// The items it is about, top first; none for the folder's own menu.
     paths: Vec<String>,
     directory: bool,
@@ -76,7 +80,17 @@ impl Viewer {
         let tree = &self.explorer;
         let bar = self.bar.as_ref()?;
         let source = tree.source.as_ref().filter(|s| s.current(&self.connection, bar))?;
-        Some(Target { source: source.clone(), catalog: tree.catalog.clone()?, paths, directory, at: None })
+        if tree.alone().is_some_and(|root| root.catalog.is_none()) {
+            return None;
+        }
+        let mut of: Vec<usize> = match paths.as_slice() {
+            [] => tree.roots.iter().position(|root| root.id.is_empty()).into_iter().collect(),
+            paths => paths.iter().filter_map(|path| Some(tree.within(path)?.0)).collect(),
+        };
+        of.dedup();
+        let top = of.first().map(|&at| tree.roots[at].top().to_owned());
+        let of = of.into_iter().map(|at| &tree.roots[at]).map(|root| (root.id.clone(), root.catalog.as_ref().map(|c| c.project))).collect();
+        Some(Target { source: source.clone(), of, top, paths, directory, at: None })
     }
 
     /// Shows the tree's menu as every menu is drawn, what it is of over it:
@@ -85,8 +99,8 @@ impl Viewer {
         let caption = match target.paths.as_slice() {
             // Under the head's "…" the folder is named just above it.
             [] if under.is_some() => String::new(),
-            [] => target.catalog.root.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned(),
-            [one] => one.rsplit('/').next().unwrap_or(one).to_owned(),
+            [] => target.top.as_deref().map(|top| last(top.trim_end_matches('/'))).unwrap_or_default().to_owned(),
+            [one] => last(&self.explorer.told_path(one)).to_owned(),
             many => format!("{} items", many.len()),
         };
         self.explorer.menu = Some(target);
@@ -107,18 +121,22 @@ impl Viewer {
         let tree = &self.explorer;
         let Some(bar) = &self.bar else { return };
         let row = i.and_then(|i| tree.rows.get(i)).filter(|r| !r.path.is_empty());
-        let whole = tree.catalog.as_ref().is_some_and(|c| c.whole);
+        if let Some(root) = row.and_then(|row| tree.head(row)) {
+            let (path, missing) = (root.id.clone(), root.missing);
+            return self.repository_menu(view, path, missing);
+        }
+        let whole = row.map_or_else(|| tree.whole(), |row| tree.roots.get(row.root).is_some_and(|root| root.key.is_some()));
         let paths = match row {
             Some(row) if tree.selected.contains(&row.path) => tree.chosen(),
             Some(row) => vec![row.path.clone()],
             None => vec![],
         };
         let directory = row.is_some_and(|r| r.folder);
-        let local = !self.connection.remote();
         let mut items = vec![];
         // A folder's menu, and the tree's own, open a temp project there
         // first, on a computer that has them.
-        if paths.len() <= 1 && (directory || row.is_none()) && bar.projects.ready && bar.projects.temps {
+        let folder = directory || row.is_none() && tree.roots.iter().any(|root| root.id.is_empty());
+        if paths.len() <= 1 && folder && bar.projects.ready && bar.projects.temps {
             items.push(item("New Temp Project Here", Do::NewTemp));
             items.push(MenuItem::Separator);
         }
@@ -136,7 +154,7 @@ impl Viewer {
                 if bar.can_dock_file() {
                     items.push(item("Open to the Side", Do::Side));
                 }
-                if tree.badges.contains_key(&row.path) {
+                if tree.badge(row).is_some() {
                     items.push(item("Review Changes", Do::Review));
                 }
             }
@@ -154,15 +172,7 @@ impl Viewer {
             items.push(keyed("Copy Relative Path", Do::RelativePath, "c", modifiers::COMMAND | modifiers::OPTION | modifiers::SHIFT));
             items.push(keyed("Copy Path", Do::Path, "c", modifiers::COMMAND | modifiers::OPTION));
             items.push(MenuItem::Separator);
-            if local {
-                items.push(item(REVEAL, Do::Reveal));
-            }
-            if let Some((_, name, more)) = self.editor_beside(directory, local) {
-                items.push(item(format!("Open in {name}"), Do::OpenIn));
-                if more {
-                    items.push(item("Open In…", Do::OpenInMenu));
-                }
-            }
+            items.extend(self.outside_items(directory));
             // What puts it away stands last.
             if whole {
                 items.push(MenuItem::Separator);
@@ -180,11 +190,50 @@ impl Viewer {
         self.tree_menu_at(view, items, target, None);
     }
 
+    /// The menu of a repository of several, which is a folder at the top of the
+    /// tree: what is done in it. Its name and its place are its project's.
+    fn repository_menu(&mut self, view: View, path: String, missing: bool) {
+        let Some(bar) = &self.bar else { return };
+        let mut items = vec![];
+        if !missing {
+            if bar.projects.ready && bar.projects.temps {
+                items.extend([item("New Temp Project Here", Do::NewTemp), MenuItem::Separator]);
+            }
+            items.extend([item("Find in Folder", Do::Find), MenuItem::Separator]);
+            items.extend([item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder), MenuItem::Separator]);
+        }
+        items.push(keyed("Copy Path", Do::Path, "c", modifiers::COMMAND | modifiers::OPTION));
+        if !missing {
+            items.push(MenuItem::Separator);
+            items.extend(self.outside_items(true));
+        }
+        if matches!(items.last(), Some(MenuItem::Separator)) {
+            items.pop();
+        }
+        let Some(target) = self.tree_target(vec![path], true) else { return };
+        self.tree_menu_at(view, items, target, None);
+    }
+
+    /// Where an item is shown or opened beside Moonship.
+    fn outside_items(&self, directory: bool) -> Vec<MenuItem> {
+        let local = !self.connection.remote();
+        let mut items = vec![];
+        if local {
+            items.push(item(REVEAL, Do::Reveal));
+        }
+        if let Some((_, name, more)) = self.editor_beside(directory, local) {
+            items.push(item(format!("Open in {name}"), Do::OpenIn));
+            if more {
+                items.push(item("Open In…", Do::OpenInMenu));
+            }
+        }
+        items
+    }
+
     fn folder_items(&self) -> Vec<MenuItem> {
         let tree = &self.explorer;
-        let whole = tree.catalog.as_ref().is_some_and(|c| c.whole);
         let mut items = vec![item("Collapse All Folders", Do::Collapse)];
-        if whole {
+        if tree.whole() {
             let hidden = "Show Hidden Files".to_owned();
             items.push(if tree.hidden { MenuItem::Chosen(hidden, MENU + Do::Hidden as isize) } else { item(hidden, Do::Hidden) });
         }
@@ -193,7 +242,7 @@ impl Viewer {
             items.push(MenuItem::Separator);
             items.push(item("Undo", Do::Undo));
         }
-        if !self.connection.remote() {
+        if !self.connection.remote() && tree.roots.iter().any(|root| root.id.is_empty()) {
             items.push(MenuItem::Separator);
             items.push(item(REVEAL, Do::Reveal));
         }
@@ -204,7 +253,7 @@ impl Viewer {
     /// choice is, then the tree's own choices.
     pub(super) fn tree_menu(&mut self, view: View, under: Rect) {
         let mut items = vec![];
-        if self.explorer.catalog.as_ref().is_some_and(|c| c.whole) {
+        if self.explorer.whole() {
             items.extend([item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder), MenuItem::Separator]);
         }
         items.extend(self.folder_items());
@@ -224,19 +273,18 @@ impl Viewer {
             return true;
         };
         let Some(bar) = self.bar.as_ref() else { return true };
-        if !target.source.current(&self.connection, bar)
-            || self.chrome_blocked()
-            || !self
-                .explorer
-                .catalog
-                .as_ref()
-                .is_some_and(|c| c.project == target.catalog.project)
-        {
+        // The files are those it was opened for.
+        let is = |(id, key): &(String, Option<files::Key>)| {
+            let root = self.explorer.roots.iter().find(|root| root.id == *id);
+            root.is_some_and(|root| key.is_none() || root.catalog.as_ref().map(|c| c.project) == *key)
+        };
+        if !target.source.current(&self.connection, bar) || self.chrome_blocked() || !target.of.iter().all(is) {
             return true;
         }
         let id = target.source.at.terminal;
         let first = target.paths.first().cloned();
-        let full = Path::new(&target.catalog.root).join(first.as_deref().unwrap_or(""));
+        let inner = first.as_ref().and_then(|path| self.explorer.within(path)).map(|(_, inner)| inner.to_owned());
+        let full = target.top.as_deref().map(|top| Path::new(top).join(inner.as_deref().unwrap_or_default())).unwrap_or_default();
         match what {
             Do::RelativePath | Do::Path => {
                 self.explorer.selected = target.paths.iter().cloned().collect();
@@ -246,10 +294,10 @@ impl Viewer {
                 let Some(folder) = full.to_str() else { return true };
                 self.open_temp(view, folder.trim_end_matches('/').to_owned());
             }
-            Do::Find if target.directory => self.find_in_tree(view, first.map(|p| format!("{p}/"))),
+            Do::Find if target.directory => self.find_in_tree(view, first.as_deref()),
             Do::Open | Do::Side if !target.directory => {
                 let Some(path) = first else { return true };
-                self.open_file(view, id, path, 1);
+                self.open_in_tree(view, id, &path, 1);
                 // The file opened has the keys, as when it is pressed.
                 self.explorer.focused = false;
                 if what == Do::Side
@@ -261,7 +309,7 @@ impl Viewer {
             }
             Do::OpenIn | Do::OpenInMenu => {
                 let Some(path) = full.to_str() else { return true };
-                let opened = crate::app::editors::Target { path: path.to_owned(), line: None, folder: target.directory, root: Some(target.catalog.root.clone()) };
+                let opened = crate::app::editors::Target { path: path.to_owned(), line: None, folder: target.directory, root: target.top.clone().map(|top| self.opens_with(top)) };
                 if what == Do::OpenInMenu {
                     self.editors_menu(view, opened, None);
                 } else if let Some((id, ..)) = self.editor_beside(target.directory, !self.connection.remote()) {
@@ -269,13 +317,14 @@ impl Viewer {
                 }
             }
             Do::Review if !target.directory => {
-                let Some(path) = first else { return true };
-                let of = self.repository_at(&target.catalog.root);
+                let Some(path) = inner else { return true };
+                let own = target.of.first().map(|(id, _)| id.clone()).filter(|id| !id.is_empty());
+                let of = own.unwrap_or_else(|| self.repository_at(target.top.as_deref().unwrap_or_default()));
                 self.open_change(view, &of, Some(crate::app::changes::Shown::File(path)), "");
             }
             Do::NewFile | Do::NewFolder => {
                 let place = first.or(target.at).map(|p| if self.explorer.rows.iter().any(|r| r.path == p && r.folder) { p } else { parent_of(&p).to_owned() });
-                self.start_name(view, Some(place.unwrap_or_default()), what == Do::NewFolder, None);
+                self.start_name(view, Some(place.unwrap_or_else(|| self.explorer.top())), what == Do::NewFolder, None);
             }
             Do::Rename => {
                 if let Some(path) = first {
@@ -296,7 +345,7 @@ impl Viewer {
                 let hidden = !self.explorer.hidden;
                 self.explorer.show_hidden(view, hidden);
             }
-            Do::Refresh if self.explorer.pending.is_none() => self.explorer.load(view.waker(), false),
+            Do::Refresh => self.explorer.load(view.waker(), false),
             Do::Undo => self.undo_in_tree(view),
             Do::Reveal if !self.connection.remote() && full.is_absolute() && !self.control => {
                 let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {
@@ -316,6 +365,12 @@ impl Viewer {
 }
 
 impl Explorer {
+    /// Whether files can be made in it: of several repositories in one of
+    /// those that are there.
+    fn whole(&self) -> bool {
+        self.alone().map_or_else(|| self.roots.iter().any(|root| !root.missing), |root| root.key.is_some())
+    }
+
     /// Whether something done in this folder can be undone.
     fn manage_undo_here(&self, source: &Source) -> bool {
         self.manage.can_undo(source)

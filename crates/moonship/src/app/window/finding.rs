@@ -2,7 +2,8 @@
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::conversations::Conversation;
-use crate::app::finder::{Entry, Finder, Goal, Listed, Outcome, Scope, Starts, called};
+use crate::app::projects::Repository;
+use crate::app::finder::{Entry, Finder, Folder, Goal, Listed, Outcome, Scope, Starts, called};
 use crate::app::said::Place;
 use crate::app::settings_screen::Now;
 use crate::app::text_field::TextField;
@@ -210,16 +211,21 @@ impl Viewer {
         if !self.finding.as_ref().is_some_and(Finder::wants_files) {
             return;
         }
-        let in_front = self.bar.as_ref().and_then(|bar| {
-            let id = bar.focus()?;
-            let folder = bar.works_in(id)?.to_owned();
-            Some((id, folder, self.explorer.catalog(&self.connection, bar, &bar.stands_at(id))))
-        });
+        let in_front = self.bar.as_ref().and_then(|bar| bar.focus().filter(|&id| bar.works_in(id).is_some()).map(|id| (id, self.folders_found(bar, id))));
         let Some(finder) = &mut self.finding else { return };
-        match in_front {
-            Some((id, folder, known)) => finder.add_files(view, &self.connection, id, &folder, known, &self.recent_files),
-            None => finder.add_files(view, &self.connection, 0, "", None, &self.recent_files),
-        }
+        let (id, folders) = in_front.unwrap_or_default();
+        finder.add_files(view, &self.connection, id, folders, &self.recent_files);
+    }
+
+    /// The folders Search finds the files of Terminal `id` in, its own first.
+    fn folders_found(&self, bar: &Bar, id: u32) -> Vec<Folder> {
+        let folder = |(one, at): (Option<&Repository>, sidebar::Stand)| Folder {
+            id: one.map(|one| one.id.clone()).unwrap_or_default(),
+            name: one.map(|one| one.name.clone()).unwrap_or_default(),
+            call: at.call(),
+            known: self.explorer.catalog(&self.connection, bar, &at),
+        };
+        bar.folders_of(id).into_iter().map(folder).collect()
     }
 
     /// What a narrow Search has no room for, under the "…" that stands for
@@ -335,9 +341,12 @@ impl Viewer {
         match goal {
             Goal::Row(action) => self.list_action(view, action),
             Goal::Tab(computer, id) => self.list_action(view, sidebar::Action::Helper { computer, terminal: id }),
-            Goal::File(path, line) => {
-                if let Some(id) = terminal {
-                    self.open_file(view, id, path, line.unwrap_or(1));
+            Goal::File(repository, path, line) => {
+                let line = line.unwrap_or(1);
+                match terminal {
+                    Some(id) if repository.is_empty() => self.open_file(view, id, path, line),
+                    Some(id) => self.open_file_of(view, &repository, id, path, line),
+                    None => {}
                 }
             }
             Goal::Server(route, server) => {

@@ -407,7 +407,8 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 - **Pin to Top** keeps a workspace at the top of its computer.
 - **Files** at the right has the files of the workspace. Choose one to read or
   edit it in a tab. **⌘P** finds it by name, with a line if you add one:
-  `render.rs:42`.
+  `render.rs:42`. Of several repositories each is a folder at the top, and
+  **⌘P**, **Find file** and **@** in a chat find the files of all of them.
 
 ## Arrange the list
 

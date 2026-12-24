@@ -482,7 +482,8 @@ impl Talks {
             talk.say_draft(false);
             if talk.composer.menu.is_some() || talk.files_coming.is_some() {
                 let before = talk.files_coming.is_some();
-                talk.read_files(view);
+                let there = talk.route.same(route).then_some((bar, talk.terminal));
+                talk.read_files(view, |folder| there.map(|(bar, id)| bar.folders_beside(id, folder)).unwrap_or_default());
                 redraw |= before && talk.files_coming.is_none() && talk.files.is_some();
             }
             if visible && let Some(end) = talk.guard_ends() {
@@ -1001,7 +1002,8 @@ impl Talks {
             // Nothing else reaches the Terminal under it.
             _ => return Some(None),
         }
-        talk.read_files(view);
+        let id = talk.terminal;
+        talk.read_files(view, |folder| bar.folders_beside(id, folder));
         Self::hand_over(view, talk, &mut self.wants);
         Some(focus)
     }

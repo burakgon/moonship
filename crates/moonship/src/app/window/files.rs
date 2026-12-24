@@ -35,10 +35,12 @@ impl Viewer {
     pub(super) fn open_file_of(&mut self, view: View, workspace: &str, id: u32, path: String, line: usize) {
         let Some(bar) = &self.bar else { return };
         let Some(ws) = bar.projects.row_of(workspace) else { return self.open_file(view, id, path, line) };
-        if let Some(one) = ws.another(workspace) {
-            // Beside a Terminal of the workspace: its agent is the one asked.
-            let beside = Some(id).filter(|&id| bar.workspace_of(id).is_some_and(|of| of.id == ws.id)).or(ws.terminals.first().copied());
-            let (at, within) = (Bar::stands_with(beside.unwrap_or(0), one), Within(one.folder.clone()));
+        if ws.several() {
+            // Beside a Terminal of the workspace, wherever in it that stands:
+            // its agent is the one asked.
+            let beside = Some(id).filter(|&id| bar.workspace_of(id).is_some_and(|of| of.id == ws.id)).or(ws.terminals.first().copied()).unwrap_or(0);
+            let at = ws.repository(workspace).map_or_else(|| sidebar::Stand { terminal: beside, ..Bar::stands_in(ws) }, |one| Bar::stands_with(beside, one));
+            let within = Within(at.folder.clone());
             return self.open_within(view, at, path, line, Some(within));
         }
         let stands = |id: &u32| bar.works_in(*id).is_some_and(|folder| std::path::Path::new(folder).starts_with(&ws.folder));

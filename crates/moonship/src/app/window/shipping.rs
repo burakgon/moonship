@@ -150,7 +150,7 @@ impl Viewer {
             }
         }
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some()) {
-            let folder = bar.files_in_front().map(|at| at.folder).unwrap_or_default();
+            let folder = bar.tree_in_front().map(|at| at.folder).unwrap_or_default();
             self.explorer.follow(view, &self.connection, &folder, self.shipping.looks());
         }
         let pill = self.shipping.pill();

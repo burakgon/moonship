@@ -11,6 +11,7 @@ use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
+use crate::review::files::Call;
 use desktop::window::{Key, Mouse, MouseKind, View, modifiers};
 use std::time::{Duration, Instant};
 
@@ -1369,8 +1370,10 @@ impl Talk {
     /// Reads the files of the chat's folder for "@", as the Files panel
     /// does: anew for each "@", since the agent makes files meanwhile. What
     /// is known is offered until then, and a reading that failed is made
-    /// again, less and less often while the same "@" stays.
-    pub fn read_files(&mut self, view: View) {
+    /// again, less and less often while the same "@" stays. `others` tells the
+    /// folders of the workspace beside the one the agent works in: their files
+    /// come by the way there from it.
+    pub fn read_files(&mut self, view: View, others: impl FnOnce(&str) -> Vec<(String, Call)>) {
         if let Some(coming) = &self.files_coming {
             match coming.try_recv() {
                 Ok(Some(catalog)) => {
@@ -1401,11 +1404,17 @@ impl Talk {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.files_coming = Some(rx);
-        let (route, terminal, waker) = (self.route.clone(), self.terminal, view.waker());
+        let (route, waker) = (self.route.clone(), view.waker());
+        let own = (String::new(), Call::list(self.terminal, &folder));
+        let (ways, calls): (Vec<String>, Vec<Call>) = std::iter::once(own).chain(others(&folder)).unzip();
         let _ = std::thread::Builder::new().name("chat-files".into()).spawn(move || {
-            use crate::review::files::{self, Answer, Call};
-            let list = route.stream(false).ok().and_then(|s| files::run(s, route.remote(), Call::list(terminal, &folder)).ok());
-            let list = list.and_then(|answer| if let Answer::List(catalog) = answer { Some(catalog) } else { None });
+            let mut told = ways.into_iter().zip(crate::app::files::lists(&route, calls));
+            let list = told.next().and_then(|(_, own)| own.ok()).map(|mut own| {
+                for (way, other) in told {
+                    own.paths.extend(other.into_iter().flat_map(|other| other.paths).map(|path| format!("{way}/{path}")));
+                }
+                own
+            });
             if tx.send(list).is_ok() {
                 waker.wake();
             }

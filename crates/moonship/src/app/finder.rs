@@ -5,7 +5,7 @@ use super::{
     card::{Paint, tint},
     connection::Connection,
     glyphs::Style,
-    files::{Recent, Search, parse},
+    files::{Among, Recent, Search, lists, parse},
     icons::Icon,
     menus::{self, Command},
     page,
@@ -20,7 +20,7 @@ use super::looked;
 use super::said::{Place, Saying};
 use super::servers::Servers;
 use crate::bridge::preview::Server;
-use crate::review::files::{self, Answer, Call, Catalog, Issue};
+use crate::review::files::{Call, Catalog, Issue};
 use desktop::window::{Event, KeyKind, MouseKind, View};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +43,9 @@ pub enum Goal {
     Row(Action),
     /// A tab, by its computer and Terminal.
     Tab(String, u32),
-    File(String, Option<usize>),
+    /// A file by its path in the folder of the Terminal in front, or in one
+    /// of several repositories, by its id.
+    File(String, String, Option<usize>),
     Command(Command),
     /// One that listens on the computer it was found on.
     Server(Connection, Server),
@@ -227,15 +229,29 @@ impl Entry {
     }
 }
 
+/// A folder of the workspace in front whose files are found: that of its
+/// Terminal, or one of several repositories, by its id and its name. Its list
+/// is there already where the panel shows it.
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub call: Call,
+    pub known: Option<Arc<Catalog>>,
+}
+
+/// Why the files of a folder were not told, by its name as [`Folder`] has it.
+type Unread = (String, Issue);
+
 /// The files of the workspace in front.
 struct Names {
     connection: Connection,
     terminal: u32,
-    folder: String,
-    catalog: Option<Arc<Catalog>>,
-    reading: Option<mpsc::Receiver<files::Result<Catalog>>>,
+    /// The ids of the folders they are in, as `among` has them.
+    ids: Vec<String>,
+    among: Option<Among>,
+    reading: Option<mpsc::Receiver<(Vec<Folder>, Option<Unread>)>>,
     /// Why they could not be told.
-    failed: Option<Issue>,
+    failed: Option<Unread>,
     search: Option<Search>,
     recents: Vec<usize>,
     found: Vec<usize>,
@@ -639,29 +655,28 @@ impl Finder {
     /// The files of a folder are found too: those that are known already,
     /// or once its computer told them. They are asked for once; there are
     /// none where there is no folder.
-    pub fn add_files(&mut self, view: View, connection: &Connection, terminal: u32, folder: &str, known: Option<Arc<Catalog>>, recent: &Recent) {
+    pub fn add_files(&mut self, view: View, connection: &Connection, terminal: u32, folders: Vec<Folder>, recent: &Recent) {
         self.files_asked = true;
-        if folder.is_empty() {
+        if folders.is_empty() {
             return;
         }
         let mut names = Names {
             connection: connection.clone(),
             terminal,
-            folder: folder.to_owned(),
-            catalog: None,
+            ids: vec![],
+            among: None,
             reading: None,
             failed: None,
             search: None,
             recents: vec![],
             found: vec![],
         };
-        match known {
-            Some(catalog) => {
-                names.take(view, catalog, recent);
-                // What was typed in another tab is looked for at once.
-                names.ask(parse_file(&self.list.text.value));
-            }
-            None => names.read(view),
+        if folders.iter().all(|folder| folder.known.is_some()) {
+            names.take(view, folders, recent);
+            // What was typed in another tab is looked for at once.
+            names.ask(parse_file(&self.list.text.value));
+        } else {
+            names.read(view, folders);
         }
         self.names = Some(names);
     }
@@ -887,14 +902,18 @@ impl Finder {
         if let Some(names) = &mut self.names {
             match names.reading.as_ref().map(mpsc::Receiver::try_recv) {
                 None | Some(Err(mpsc::TryRecvError::Empty)) => {}
-                Some(Ok(Ok(catalog))) => {
+                Some(Ok((folders, failed))) => {
                     names.reading = None;
-                    names.take(view, Arc::new(catalog), recent);
-                    names.ask(parse_file(&self.list.text.value));
+                    came |= failed.is_some();
+                    names.failed = failed;
+                    if folders.iter().any(|folder| folder.known.is_some()) {
+                        names.take(view, folders, recent);
+                        names.ask(parse_file(&self.list.text.value));
+                    }
                 }
-                Some(failed) => {
+                Some(Err(_)) => {
                     names.reading = None;
-                    names.failed = Some(if let Ok(Err(issue)) = failed { issue } else { Issue::Access });
+                    names.failed = Some((String::new(), Issue::Access));
                     came = true;
                 }
             }
@@ -993,7 +1012,7 @@ impl Finder {
         // judged by the same rule.
         let files: Vec<usize> = self.names.as_ref().map(|names| names.found.clone()).unwrap_or_default();
         let best = self.names.as_ref().and_then(|names| {
-            let path = fold(names.catalog.as_ref()?.paths.get(*files.first()?)?);
+            let path = fold(&names.among.as_ref()?.told(*files.first()?)?);
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
             let query = fold(parse(&typed).0);
             Some(score(&query, name, folder, "").unwrap_or(5))
@@ -1189,7 +1208,11 @@ impl Finder {
                 return Some((Cow::Borrowed(&hit.goal), &hit.name));
             }
             Row::Server(at) => Cow::Owned(self.server(at)?),
-            Row::File(at) => Cow::Owned(Goal::File(self.names.as_ref()?.catalog.as_ref()?.paths.get(at)?.clone(), parse(self.typed()).1)),
+            Row::File(at) => {
+                let names = self.names.as_ref()?;
+                let (folder, path) = names.among.as_ref()?.at(at)?;
+                Cow::Owned(Goal::File(names.ids.get(folder)?.clone(), path.to_owned(), parse(self.typed()).1))
+            }
         };
         Some((goal, ""))
     }
@@ -1246,9 +1269,9 @@ impl Finder {
                 Item { face: Face::Icon(Icon::Server), name: name.into(), aside: aside.into(), end: end.into(), ink: None, state: None }
             }
             Row::File(at) => {
-                let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(at)).map_or("", String::as_str);
-                let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-                Item { face: Face::Icon(Icon::File), name: name.into(), aside: folder.into(), end: "".into(), ink: None, state: None }
+                let path = self.names.as_ref().and_then(|names| names.among.as_ref()?.told(at)).unwrap_or_default();
+                let (folder, name) = path.rsplit_once('/').unwrap_or(("", &*path));
+                Item { face: Face::Icon(Icon::File), name: name.to_owned().into(), aside: folder.to_owned().into(), end: "".into(), ink: None, state: None }
             }
         }
     }
@@ -1475,8 +1498,12 @@ impl Finder {
         }
         // Files are found in All, unless a sign keeps it to another kind.
         let files = self.scope == Scope::Everything && typed && !self.typed().starts_with(['>', '@', '?', '#', ':']);
-        if let Some(failed) = self.names.as_ref().and_then(|names| names.failed).filter(|_| files) {
-            return Some([format!("{}: its files were not searched", failed.unlisted()), "Files were not searched".into(), PART.into()]);
+        if let Some((name, failed)) = self.names.as_ref().and_then(|names| names.failed.as_ref()).filter(|_| files) {
+            let why = failed.unlisted();
+            return Some(match name.as_str() {
+                "" => [format!("{why}: its files were not searched"), "Files were not searched".into(), PART.into()],
+                name => [format!("{why}: the files of {name} were not searched"), format!("The files of {name} were not searched"), PART.into()],
+            });
         }
         if self.rows.is_empty() {
             return None;
@@ -1620,24 +1647,37 @@ fn settings() -> Vec<Entry> {
 }
 
 impl Names {
-    fn read(&mut self, view: View) {
+    fn read(&mut self, view: View, mut folders: Vec<Folder>) {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), view.waker());
-        let call = Call::list(self.terminal, &self.folder);
         let reading = std::thread::Builder::new().name("file-names".into()).spawn(move || {
-            let names = connection.stream(false).map_err(|_| Issue::Offline).and_then(|stream| files::run(stream, connection.remote(), call));
-            let names = names.and_then(|answer| if let Answer::List(catalog) = answer { Ok(catalog) } else { Err(Issue::Changed) });
-            if tx.send(names).is_ok() {
+            let unknown: Vec<usize> = (0..folders.len()).filter(|&at| folders[at].known.is_none()).collect();
+            let lists = lists(&connection, unknown.iter().map(|&at| folders[at].call.clone()).collect());
+            let mut failed = None;
+            for (at, list) in unknown.into_iter().zip(lists) {
+                match list {
+                    Ok(list) => folders[at].known = Some(Arc::new(list)),
+                    Err(issue) => failed = failed.or_else(|| Some((folders[at].name.clone(), issue))),
+                }
+            }
+            if tx.send((folders, failed)).is_ok() {
                 waker.wake();
             }
         });
         self.reading = reading.is_ok().then_some(rx);
     }
 
-    fn take(&mut self, view: View, catalog: Arc<Catalog>, recent: &Recent) {
-        self.recents = recent.in_project(&catalog);
-        self.search = Search::new(view, catalog.clone());
-        self.catalog = Some(catalog);
+    /// Those that were told: one of several repositories that could not be
+    /// read leaves the files of the others.
+    fn take(&mut self, view: View, folders: Vec<Folder>, recent: &Recent) {
+        let way = |name: String| if name.is_empty() { name } else { format!("{name}/") };
+        let there = folders.into_iter().filter_map(|folder| Some((folder.id, (way(folder.name), folder.known?))));
+        let (ids, lists) = there.unzip();
+        let among = Among::several(lists);
+        self.ids = ids;
+        self.recents = recent.among(&among);
+        self.search = Search::new(view, among.clone());
+        self.among = Some(among);
     }
 
     fn ask(&mut self, typed: &str) {
@@ -2076,6 +2116,23 @@ mod tests {
         (0..finder.rows.len()).map(|at| finder.item(at, None).name.into_owned()).collect()
     }
 
+    /// Add Repository… says which project it is for, and is found by its name;
+    /// where there is none to add to, it is not there.
+    #[test]
+    fn a_repository_is_added_to_the_project_the_row_names() {
+        let found = |typed: &str, project: Option<&str>| {
+            let mut finder = finder(typed);
+            finder.commands = Listed { places: vec![], commands: commands(false, &[]) }.with_repositories_of(project.map(str::to_owned)).commands;
+            finder.find();
+            names(&finder).into_iter().filter(|name| name.contains("Repository")).collect::<Vec<_>>()
+        };
+        for typed in ["repository", "add web", "server repository"] {
+            let project = if typed.starts_with("server") { "server" } else { "web" };
+            assert_eq!(found(typed, Some(project)), [format!("Add Repository to {project}…")], "{typed}");
+        }
+        assert!(found("repository", None).is_empty());
+    }
+
     #[test]
     fn nothing_typed_lists_the_workspaces_alone() {
         assert_eq!(names(&finder("")), ["orbit", "Skip idle frames", "Settings page"]);
@@ -2134,23 +2191,6 @@ mod tests {
     fn every_word_has_to_be_found() {
         assert_eq!(names(&finder("idle orbit")), ["Workspaces", "Skip idle frames"]);
         assert!(names(&finder("idle atlas")).is_empty());
-    }
-
-    /// Add Repository… says which project it is for, and is found by its name;
-    /// where there is none to add to, it is not there.
-    #[test]
-    fn a_repository_is_added_to_the_project_the_row_names() {
-        let found = |typed: &str, project: Option<&str>| {
-            let mut finder = finder(typed);
-            finder.commands = Listed { places: vec![], commands: commands(false, &[]) }.with_repositories_of(project.map(str::to_owned)).commands;
-            finder.find();
-            names(&finder).into_iter().filter(|name| name.contains("Repository")).collect::<Vec<_>>()
-        };
-        for typed in ["repository", "add web", "server repository"] {
-            let project = if typed.starts_with("server") { "server" } else { "web" };
-            assert_eq!(found(typed, Some(project)), [format!("Add Repository to {project}…")], "{typed}");
-        }
-        assert!(found("repository", None).is_empty());
     }
 
     #[test]
@@ -2647,10 +2687,11 @@ mod tests {
                 (shown, all)
             })
         };
-        let names = |failed| Names { connection: Connection::default(), terminal: 1, folder: "/w/orbit".into(), catalog: None, reading: None, failed, search: None, recents: vec![], found: vec![] };
+        let unread = |of: &str| Some((of.to_owned(), Issue::Access));
+        let names = |failed| Names { connection: Connection::default(), terminal: 1, ids: vec![String::new()], among: None, reading: None, failed, search: None, recents: vec![], found: vec![] };
         // Files that could not be read, once something is looked for.
         let mut finder = finder("");
-        finder.names = Some(names(Some(Issue::Access)));
+        finder.names = Some(names(unread("")));
         assert_eq!(told(&finder, 2560), None);
         for (typed, said) in [("split", true), (">split", false), (":3000", false)] {
             finder.list.text = super::super::text_field::TextField::new(typed.into(), false);
@@ -2666,6 +2707,9 @@ mod tests {
         let tabs = finder.tabs_laid(&layout, scale);
         let at = tabs.told.as_ref().unwrap().0;
         assert_eq!(tabs.tip(f64::from(at.x + 2), f64::from(at.y + 2)).as_deref(), Some(all.as_str()));
+        // One of several repositories is named.
+        finder.names = Some(names(unread("server")));
+        assert_eq!(told(&finder, 2560), Some(("The files of server were not searched".into(), "This folder could not be read: the files of server were not searched".into())));
         // Still on its way: said once that takes long, beside what was
         // found by now, and not in a tab that waits for nothing.
         let (_sent, answer) = mpsc::channel();
@@ -2681,7 +2725,7 @@ mod tests {
         // Read, or another tab: nothing to say.
         finder.names = Some(names(None));
         assert_eq!(told(&finder, 2560), None);
-        finder.names = Some(names(Some(Issue::Access)));
+        finder.names = Some(names(unread("")));
         finder.show(Scope::Commands);
         assert_eq!(told(&finder, 2560), None);
         // Another computer away: said of what is looked for everywhere, once

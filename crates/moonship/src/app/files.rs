@@ -29,8 +29,8 @@ use crate::review::files::{self, Answer, Call, Catalog, Document, Issue};
 use desktop::window::View;
 use editor::Editor;
 use opening::Opening;
-pub use search::Recent;
-pub(super) use search::{Search,parse};
+pub use search::{Among, Recent};
+pub(super) use search::{Search,lists,parse};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 

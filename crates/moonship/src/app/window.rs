@@ -4514,8 +4514,8 @@ impl Viewer {
         let Some(panel) = bar.panel_area() else { return };
         if bar.panel == sidebar::Panel::Files {
             let file = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref());
-            let selected = file.filter(|f| f.attached).and_then(|f| f.path());
-            self.explorer.draw(view, panel, selected, self.glyphs.scale, &self.theme, marks);
+            let selected = file.filter(|f| f.attached).and_then(|f| self.explorer.path_of(&f.folder, f.path()?));
+            self.explorer.draw(view, panel, selected.as_deref(), self.glyphs.scale, &self.theme, marks);
         } else if let Some(caret) = self.draw_shipping(marks) {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }

@@ -640,7 +640,7 @@ impl Shipping {
 
     /// Whether one of several has files that are not committed, as the light
     /// read told.
-    pub(super) fn has_files(&self, id: &str) -> bool {
+    pub fn has_files(&self, id: &str) -> bool {
         self.several().is_some_and(|several| several.ones.iter().any(|one| one.of.id == id && one.brief.as_ref().is_some_and(|brief| brief.files > 0)))
     }
 

@@ -1,9 +1,10 @@
 //! Match on the client so typing never waits for the terminal's computer.
 use crate::{
-    app::search::fold,
-    review::files::{Catalog, Key},
+    app::{connection::Connection, search::fold},
+    review::files::{self, Answer, Call, Catalog, Issue, Key},
 };
 use desktop::window::View;
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -36,18 +37,77 @@ impl Recent {
             self.opened(key, &path);
         }
     }
-    pub fn in_project(&self, c: &Catalog) -> Vec<usize> {
-        self.0
-            .iter()
-            .filter_map(|(key, path)| {
-                (*key == c.project)
-                    .then(|| c.paths.binary_search(path).ok())
-                    .flatten()
-            })
-            .take(12)
-            .collect()
+    /// Those that are among the files a search looks among, by their places
+    /// there.
+    pub fn among(&self, among: &Among) -> Vec<usize> {
+        self.0.iter().filter_map(|(key, path)| among.place(key, path)).take(12).collect()
     }
 }
+
+/// What a search looks among: the files of a folder, or those of each
+/// repository of several, one after the other, with what stands before
+/// their paths then.
+#[derive(Clone, Default)]
+pub struct Among(Vec<(String, Arc<Catalog>)>);
+impl Among {
+    pub fn several(lists: Vec<(String, Arc<Catalog>)>) -> Self {
+        Self(lists)
+    }
+    /// The file of a place among all: which of the lists it is in, and its
+    /// path there.
+    pub fn at(&self, place: usize) -> Option<(usize, &str)> {
+        let mut before = 0;
+        self.0.iter().enumerate().find_map(|(n, (_, list))| {
+            let path = list.paths.get(place - before);
+            before += list.paths.len();
+            Some((n, path?.as_str()))
+        })
+    }
+    /// Its path as it is told: with what stands before those of its list.
+    pub fn told(&self, place: usize) -> Option<Cow<'_, str>> {
+        let (n, path) = self.at(place)?;
+        let way = &self.0[n].0;
+        Some(if way.is_empty() { path.into() } else { format!("{way}{path}").into() })
+    }
+    fn place(&self, project: &Key, path: &str) -> Option<usize> {
+        let mut before = 0;
+        for (_, list) in &self.0 {
+            if list.project == *project {
+                return list.paths.binary_search_by(|p| p.as_str().cmp(path)).ok().map(|at| before + at);
+            }
+            before += list.paths.len();
+        }
+        None
+    }
+    fn index(&self) -> Vec<Name> {
+        self.0.iter().flat_map(|(way, list)| list.paths.iter().map(move |path| if way.is_empty() { Name::new(path) } else { Name::new(&format!("{way}{path}")) })).collect()
+    }
+}
+impl From<Arc<Catalog>> for Among {
+    fn from(list: Arc<Catalog>) -> Self {
+        Self(vec![(String::new(), list)])
+    }
+}
+/// How many folders of one computer are listed at a time.
+const AT_ONCE: usize = 4;
+
+/// The files of each of several folders of a computer, as each is asked for:
+/// a few side by side, so that one far away is not waited for by the others.
+pub(crate) fn lists(connection: &Connection, calls: Vec<Call>) -> Vec<files::Result<Catalog>> {
+    let list = |call: Call| {
+        let answer = connection.stream(false).map_err(|_| Issue::Offline).and_then(|stream| files::run(stream, connection.remote(), call));
+        answer.and_then(|answer| if let Answer::List(catalog) = answer { Ok(catalog) } else { Err(Issue::Changed) })
+    };
+    let mut lists = Vec::with_capacity(calls.len());
+    for calls in calls.chunks(AT_ONCE) {
+        std::thread::scope(|scope| {
+            let asked: Vec<_> = calls.iter().map(|call| scope.spawn(|| list(call.clone()))).collect();
+            lists.extend(asked.into_iter().map(|one| one.join().unwrap_or(Err(Issue::Unknown))));
+        });
+    }
+    lists
+}
+
 struct Name {
     path: String,
     base: usize,
@@ -142,7 +202,7 @@ impl Drop for Search {
     }
 }
 impl Search {
-    pub fn new(view: View, c: Arc<Catalog>) -> Option<Self> {
+    pub fn new(view: View, among: Among) -> Option<Self> {
         let waker = view.waker();
         let (send, recv) = mpsc::channel::<Query>();
         let (tx, reply) = mpsc::channel();
@@ -151,7 +211,7 @@ impl Search {
         std::thread::Builder::new()
             .name("file-search".into())
             .spawn(move || {
-                let index = c.paths.iter().map(|p| Name::new(p)).collect::<Vec<_>>();
+                let index = among.index();
                 while let Ok(mut q) = recv.recv() {
                     while let Ok(next) = recv.try_recv() {
                         q = next
@@ -229,7 +289,7 @@ mod tests {
                 &Query {
                     key: 7,
                     text: q.into(),
-                    recents: recent.in_project(&c),
+                    recents: recent.among(&Arc::new(c.clone()).into()),
                 },
                 &AtomicU64::new(7),
             )
@@ -246,6 +306,24 @@ mod tests {
         assert_eq!(parse("abc:0"), ("abc:0", None));
         assert_eq!(parse("a:x"), ("a:x", None));
         assert_eq!(parse(":99"), ("", Some(99)))
+    }
+    #[test]
+    fn looks_among_the_files_of_several_repositories_by_the_way_to_each() {
+        let list = |project: u8, paths: &[&str]| Arc::new(Catalog { project: [project; 32], paths: paths.iter().map(|path| (*path).to_owned()).collect(), ..Catalog::default() });
+        let among = Among::several(vec![("web/".into(), list(1, &["README.md", "src/app.ts"])), ("docs/".into(), list(2, &[])), ("server/".into(), list(3, &["README.md", "src/app.rs", "src/web.rs"]))]);
+        let told = |places: Vec<usize>| places.into_iter().map(|place| among.told(place).unwrap().into_owned()).collect::<Vec<_>>();
+        assert_eq!([among.at(1), among.at(2), among.at(4), among.at(5)], [Some((0, "src/app.ts")), Some((2, "README.md")), Some((2, "src/web.rs")), None]);
+        let mut recent = Recent::default();
+        recent.opened([1; 32], "src/app.ts");
+        recent.opened([3; 32], "README.md");
+        // One of the same path in another project is not one of these.
+        recent.opened([9; 32], "src/web.rs");
+        assert_eq!(told(recent.among(&among)), ["server/README.md", "web/src/app.ts"]);
+        let search = |text: &str| told(find(&among.index(), &Query { key: 1, text: text.into(), recents: vec![] }, &AtomicU64::new(1)).unwrap().paths);
+        assert_eq!(search("app"), ["web/src/app.ts", "server/src/app.rs"]);
+        assert_eq!(search("server/readme"), ["server/README.md"]);
+        // A file of the name comes before all those of the repository.
+        assert_eq!(search("web")[..2], ["server/src/web.rs", "web/README.md"]);
     }
     #[test]
     fn abandons_results_of_an_older_query() {

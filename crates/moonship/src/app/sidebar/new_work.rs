@@ -3,7 +3,7 @@
 //! project's tabs, with one for the page after them, and the panel has the
 //! project's changes and files.
 use super::*;
-use crate::app::projects::{Repository, Workspace};
+use crate::app::projects::{Repository, Workspace, way};
 use crate::review::files::Call;
 
 /// The page, as the list, the strip and the panel see it.
@@ -116,6 +116,60 @@ impl Bar {
         }
     }
 
+    /// The workspace a place is in, where that has several repositories and
+    /// the place is in one of them or beside them: a Terminal goes where its
+    /// shell goes.
+    fn several_at(&self, at: &Stand) -> Option<&Workspace> {
+        let folder = std::path::Path::new(&at.folder);
+        self.workspace_at(at).filter(|ws| ws.several() && ws.folders().any(|of| folder.starts_with(of)))
+    }
+
+    /// What the tree of files is of: the place the files of the panel are read
+    /// in, or of a workspace with several repositories all of it, wherever in
+    /// it the Terminal works.
+    pub fn tree_in_front(&self) -> Option<Stand> {
+        let at = self.files_in_front()?;
+        Some(match self.several_at(&at) {
+            Some(ws) => Stand { terminal: at.terminal, ..Self::stands_in(ws) },
+            None => at,
+        })
+    }
+
+    /// The repositories the tree of files at a place is of, where there are
+    /// several.
+    pub fn repositories_at(&self, at: &Stand) -> &[Repository] {
+        let ws = at.workspace.as_ref().and_then(|id| self.projects.find(id)).filter(|ws| ws.several());
+        ws.map_or(&[], |ws| &ws.repositories)
+    }
+
+    /// The folders the files of Terminal `id` are found in, the one it works
+    /// in first: of a workspace with several repositories each of those, and
+    /// its own folder where they lie in it side by side.
+    pub fn folders_of(&self, id: u32) -> Vec<(Option<&Repository>, Stand)> {
+        self.folders_from(self.stands_at(id))
+    }
+
+    fn folders_from(&self, at: Stand) -> Vec<(Option<&Repository>, Stand)> {
+        let Some(ws) = self.several_at(&at) else { return vec![(None, at)] };
+        let mut all: Vec<_> = ws.repositories.iter().filter(|one| !one.missing).map(|one| (Some(one), Self::stands_with(at.terminal, one))).collect();
+        if !ws.repositories.iter().any(|one| one.folder == ws.folder) {
+            all.push((None, Stand { terminal: at.terminal, ..Self::stands_in(ws) }));
+        }
+        let folder = std::path::Path::new(&at.folder);
+        let own = all.iter().enumerate().filter(|(_, (_, of))| folder.starts_with(&of.folder)).max_by_key(|(_, (_, of))| of.folder.len()).map(|(n, _)| n);
+        let Some(own) = own else { return vec![(None, at)] };
+        all[..=own].rotate_right(1);
+        all
+    }
+
+    /// The other folders an agent that works in `folder` can name files of, in
+    /// the workspace of its Terminal `id`: the way to each from there, and what
+    /// lists its files.
+    pub fn folders_beside(&self, id: u32, folder: &str) -> Vec<(String, Call)> {
+        let all = self.folders_from(Stand { terminal: id, workspace: None, folder: folder.to_owned() });
+        all.into_iter().skip(1).map(|(_, at)| (way(folder, &at.folder), at.call())).collect()
+    }
+
     /// The repository of a place files are read in, by its name, where its
     /// workspace has several.
     pub fn repository_at(&self, at: &Stand) -> Option<&str> {
@@ -147,7 +201,7 @@ impl Bar {
     /// written on those of its project; and at both those of the other
     /// repositories of the workspace in front.
     pub fn has_file(&self, at: &Stand) -> bool {
-        if self.workspace_in_front().is_some_and(|ws| at.workspace.as_ref().is_some_and(|id| ws.another(id).is_some())) {
+        if self.workspace_in_front().is_some_and(|ws| ws.several() && at.workspace.as_ref().is_some_and(|id| ws.holds(id))) {
             return true;
         }
         match self.bare() {

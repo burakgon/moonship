@@ -2,24 +2,26 @@
 //! It lists what that computer's Core tells, opens a file through the
 //! editor's own checks, and since 0.29 makes, renames, moves, duplicates
 //! and puts in the trash through the same Core: never a path read here as
-//! if it were this computer's.
+//! if it were this computer's. Of a workspace with several repositories it
+//! is one tree, each of them a folder at its top.
 mod filter;
 mod manage;
 mod menu;
+mod roots;
 mod status;
 use super::*;
+use self::roots::{Reading, Root};
 use crate::app::card::{self, Paint, tint};
 use crate::app::icons::Icon;
 use crate::app::text_field::visible;
 use crate::review::files::{self, Act, Answer, Call, Catalog, Issue, Kind};
 use std::{
+    borrow::Cow,
     collections::{BTreeSet, HashSet},
     fmt::Write as _,
     time::{Duration, Instant},
 };
 
-/// The longest a listing is waited for.
-const LISTING_LONGEST: Duration = Duration::from_secs(60);
 /// How often the tree in sight is listed again by itself, at the most:
 /// a project whose listing costs more is listed less often, so that this
 /// takes no more than a fiftieth of what one core can do.
@@ -50,25 +52,18 @@ impl Source {
                 .branch
                 .as_deref()
                 .is_none_or(|name| bar.branch_in_front() == Some(name))
-            && bar.files_in_front().as_ref() == Some(&self.at)
+            && bar.tree_in_front().as_ref() == Some(&self.at)
     }
-}
 
-struct Reading {
-    source: Source,
-    /// The list, or none where it is as it was.
-    reply: mpsc::Receiver<files::Result<Option<Catalog>>>,
-    asked: Instant,
-    status: mpsc::Receiver<status::Changes>,
-    /// Listed again by itself: what shows stays unless it changed.
-    quiet: bool,
-}
-
-/// A folder the list does not go into, being listed.
-struct Listing {
-    source: Source,
-    path: String,
-    reply: mpsc::Receiver<files::Result<Answer>>,
+    /// Whether what was asked of it is an answer for `now`: the same place, on
+    /// the same branch as far as that was known. A workspace's own is the same
+    /// beside any Terminal.
+    fn is_now(&self, now: &Source) -> bool {
+        self.same_folder(&now.computer, &now.at.folder)
+            && self.at.workspace == now.at.workspace
+            && (self.at.workspace.is_some() || self.at.terminal == now.at.terminal)
+            && (self.branch.is_none() || self.branch == now.branch)
+    }
 }
 
 // Retain just disclosure and scroll positions for recently viewed
@@ -89,17 +84,20 @@ pub(super) struct Part {
 #[derive(Default)]
 pub(super) struct Explorer {
     source: Option<Source>,
-    pending: Option<Reading>,
+    /// The folders whose files it shows: the source's own, or each of its
+    /// repositories where it has several, as the list told them.
+    roots: Vec<Root>,
+    told: Vec<crate::app::projects::Repository>,
+    /// What is still being read of folders the tree has left.
+    left: Vec<Reading>,
     recent: VecDeque<Position>,
-    badges: status::Changes,
-    badges_pending: Option<(Source, mpsc::Receiver<status::Changes>)>,
     filter: Option<filter::Filter>,
     menu: Option<menu::Target>,
-    catalog: Option<Arc<Catalog>>,
-    error: Option<Issue>,
     /// The tab, and its file, revealed last: a tab showing another file,
     /// as a picture flipped to the next, is revealed again.
     revealed: Option<(u64, String)>,
+    /// The one a repository was opened for, to reveal it once that is read.
+    opened_for: Option<(u64, String)>,
     /// The Terminal of a temp project whose folder was opened in the tree,
     /// and that folder: once, so that closing it by hand holds.
     temp_shown: Option<(u32, String)>,
@@ -114,14 +112,6 @@ pub(super) struct Explorer {
     looks: u64,
     /// Names that start with a dot are listed.
     hidden: bool,
-    /// What the folders listed when opened hold, by their path.
-    folders: HashMap<String, Vec<(String, Kind)>>,
-    listings: Vec<Listing>,
-    /// When the project was last listed, what that cost, and the stamp of
-    /// the list.
-    listed: Option<Instant>,
-    cost: Duration,
-    stamp: Option<files::Key>,
     /// When it is woken to list again, and whether the window was in front.
     waking: Option<Instant>,
     front: bool,
@@ -151,17 +141,21 @@ enum Action {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
+    /// Its path in the tree: in a repository of several it begins with the id
+    /// of that, which is the path of the repository itself.
     path: String,
+    /// Which of the tree's folders it is in.
+    root: usize,
     depth: usize,
     folder: bool,
     /// What it holds is listed only when it is opened.
     lazy: bool,
     ignored: bool,
 }
-impl Row {
-    fn label(&self) -> &str {
-        self.path.rsplit('/').next().unwrap_or(&self.path)
-    }
+
+/// What a path ends in.
+fn last(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The folder a path is in, or "" at the top.
@@ -172,8 +166,11 @@ fn parent_of(path: &str) -> &str {
 /// The rows of the folder `prefix` (empty, or ending in "/"), with those of
 /// the folders opened in it. Catalog paths are sorted: a directory owns a
 /// contiguous run, including when a file such as "app.rs" sits next to
-/// "app/".
-fn expand(tree: &Explorer, catalog: &Catalog, prefix: &str, depth: usize, ignored: bool, rows: &mut Vec<Row>) {
+/// "app/". `prefix` and those are paths in the root `at`; its repositories
+/// that stand at the top of the tree are left out of its folders.
+fn expand(tree: &Explorer, at: usize, catalog: &Catalog, prefix: &str, depth: usize, ignored: bool, rows: &mut Vec<Row>) {
+    let root = &tree.roots[at];
+    let row = |path: &str, folder: bool, lazy: bool, ignored: bool| Row { path: root.path(path), root: at, depth, folder, lazy, ignored };
     let start = prefix.len();
     let paths = &catalog.paths;
     let first = paths.partition_point(|p| p.as_str() < prefix);
@@ -183,45 +180,45 @@ fn expand(tree: &Explorer, catalog: &Catalog, prefix: &str, depth: usize, ignore
     let mut i = first;
     while let Some(path) = paths.get(i).filter(|path| path.starts_with(prefix)) {
         let Some(relative) = path.get(start..).and_then(|rest| rest.find('/')) else {
-            leaves.push(Row { path: path.clone(), depth, folder: false, lazy: false, ignored });
+            leaves.push(row(path, false, false, ignored));
             i += 1;
             continue;
         };
         let end = start + relative;
         let dir = &path[..end];
         names.insert(dir.to_owned());
-        dirs.push(Row { path: dir.to_owned(), depth, folder: true, lazy: false, ignored });
+        dirs.push(row(dir, true, false, ignored));
         let sub = &path[..=end];
         i += paths[i..].partition_point(|p| p.starts_with(sub));
     }
-    let at = catalog.lazy.partition_point(|l| l.path.as_str() < prefix);
-    for lazy in catalog.lazy[at..].iter().take_while(|l| l.path.starts_with(prefix)) {
-        if lazy.path[start..].contains('/') || !names.insert(lazy.path.clone()) {
+    let first = catalog.lazy.partition_point(|l| l.path.as_str() < prefix);
+    for lazy in catalog.lazy[first..].iter().take_while(|l| l.path.starts_with(prefix)) {
+        if lazy.path[start..].contains('/') || root.has_inside(&lazy.path) || !names.insert(lazy.path.clone()) {
             continue;
         }
-        let row = Row { path: lazy.path.clone(), depth, folder: lazy.folder, lazy: lazy.folder, ignored: ignored || lazy.ignored };
+        let row = row(&lazy.path, lazy.folder, lazy.folder, ignored || lazy.ignored);
         if lazy.folder { dirs.push(row) } else { leaves.push(row) }
     }
-    if let Some(held) = tree.folders.get(prefix.trim_end_matches('/')) {
+    if let Some(held) = root.folders.get(prefix.trim_end_matches('/')) {
         for (name, kind) in held {
             let path = format!("{prefix}{name}");
-            if !names.insert(path.clone()) || paths.binary_search(&path).is_ok() {
+            if root.has_inside(&path) || !names.insert(path.clone()) || paths.binary_search(&path).is_ok() {
                 continue;
             }
             let folder = *kind == Kind::Folder;
-            let row = Row { path, depth, folder, lazy: folder, ignored };
+            let row = row(&path, folder, folder, ignored);
             if folder { dirs.push(row) } else { leaves.push(row) }
         }
     }
-    let order = |a: &Row, b: &Row| status::natural(a.label(), b.label());
+    let order = |a: &Row, b: &Row| status::natural(last(&a.path), last(&b.path));
     dirs.sort_unstable_by(order);
     leaves.sort_unstable_by(order);
     for dir in dirs {
         let show = tree.expanded.contains(&dir.path);
-        let (sub, ignored) = (format!("{}/", dir.path), dir.ignored);
+        let (sub, ignored) = (format!("{}/", root.inner(&dir.path).unwrap_or_default()), dir.ignored);
         rows.push(dir);
         if show {
-            expand(tree, catalog, &sub, depth + 1, ignored, rows);
+            expand(tree, at, catalog, &sub, depth + 1, ignored, rows);
         }
     }
     rows.extend(leaves);
@@ -233,23 +230,79 @@ impl Explorer {
         self.filter.is_some()
     }
 
+    /// What the tree has read of the folder files are read in at a place.
     pub(super) fn catalog(&self, computer: &Connection, bar: &Bar, at: &sidebar::Stand) -> Option<Arc<Catalog>> {
-        let source = self.source.as_ref()?;
-        if source.at != *at || !source.current(computer, bar) {
-            return None;
-        }
-        self.catalog.clone()
+        let source = self.source.as_ref().filter(|source| source.current(computer, bar))?;
+        let root = match self.alone() {
+            Some(root) => (source.at == *at).then_some(root),
+            // A Terminal below its top can be in a repository of its own.
+            None => self.roots.iter().find(|root| root.source.at.folder == at.folder && !root.stale),
+        };
+        root?.catalog.clone()
     }
 
     fn rebuild(&mut self) {
-        self.pressed = None;
-        self.hover = None;
+        let before = |action: Option<Action>| match action {
+            Some(Action::Row(at)) => self.rows.get(at).map(|row| (at, row.path.clone())),
+            _ => None,
+        };
+        let (pressed, hover) = (before(self.pressed), before(self.hover));
         let mut rows = vec![];
-        if let Some(catalog) = &self.catalog {
-            expand(self, catalog, "", 0, false, &mut rows);
+        for (at, root) in self.roots.iter().enumerate() {
+            let depth = usize::from(!root.id.is_empty());
+            if depth > 0 {
+                rows.push(Row { path: root.id.clone(), root: at, depth: 0, folder: true, lazy: false, ignored: root.missing });
+            }
+            if let Some(catalog) = root.catalog.as_ref().filter(|_| self.opened(root)) {
+                expand(self, at, catalog, "", depth, false, &mut rows);
+            }
         }
+        let own = self.roots.iter().position(|root| root.id.is_empty()).unwrap_or_default();
         self.rows = rows;
-        self.manage.place(&mut self.rows);
+        self.manage.place(&mut self.rows, own);
+        // A press goes on where its row is still what it was.
+        let stays = |was: Option<(usize, String)>| was.filter(|(at, path)| self.rows.get(*at).is_some_and(|row| row.path == *path)).map(|(at, _)| Action::Row(at));
+        (self.pressed, self.hover) = (stays(pressed), stays(hover));
+    }
+
+    /// The same as something came in by itself: what is in sight stays where
+    /// it is, whatever comes above it.
+    fn rebuild_in_place(&mut self) {
+        let top = self.offset.round();
+        let first = self.rows.get(top as usize).filter(|_| top > 0.).map(|row| row.path.clone());
+        self.rebuild();
+        if let Some(at) = first.and_then(|path| self.rows.iter().position(|row| row.path == path)) {
+            self.offset += at as f64 - top;
+        }
+    }
+
+    /// The path in its folder of a row.
+    fn inner<'a>(&'a self, row: &'a Row) -> &'a str {
+        self.roots.get(row.root).and_then(|root| root.inner(&row.path)).unwrap_or_default()
+    }
+
+    /// The repository a row is itself, where it is one.
+    fn head(&self, row: &Row) -> Option<&Root> {
+        self.roots.get(row.root).filter(|root| !root.id.is_empty() && root.id == row.path)
+    }
+
+    /// What a row says.
+    fn label<'a>(&'a self, row: &'a Row) -> &'a str {
+        self.head(row).map_or_else(|| last(&row.path), |root| &root.name)
+    }
+
+    /// How a file differs from the last commit.
+    fn badge(&self, row: &Row) -> Option<&status::Badge> {
+        self.roots.get(row.root)?.badges.get(self.inner(row))
+    }
+
+    /// The id a file of one of several repositories is opened and reviewed by:
+    /// that of the repository, or of the workspace for what stands beside them.
+    fn id_of(&self, at: usize) -> Option<&str> {
+        if !self.several() {
+            return None;
+        }
+        self.roots.get(at).map(|root| root.id.as_str()).filter(|id| !id.is_empty()).or(self.source.as_ref()?.at.workspace.as_deref())
     }
 
     /// A temp project in a folder inside a repository: the tree is the
@@ -260,7 +313,7 @@ impl Explorer {
             self.temp_shown = None;
             return false;
         };
-        let (Some(catalog), Some(source)) = (&self.catalog, &self.source) else { return false };
+        let (Some(catalog), Some(source)) = (self.alone().and_then(|root| root.catalog.as_ref()), &self.source) else { return false };
         if source.at.terminal != terminal || self.pressed.is_some() || self.menu.is_some() || self.filter.is_some() || self.manage.busy() {
             return false;
         }
@@ -282,21 +335,42 @@ impl Explorer {
         true
     }
 
+    /// Where a file that is read in `folder` is in the tree.
+    pub(super) fn path_of(&self, folder: &str, path: &str) -> Option<String> {
+        if self.alone().is_some() {
+            return Some(path.to_owned());
+        }
+        Some(self.roots.get(self.root_for(folder)?)?.path(path))
+    }
+
     /// Reveal a document opened from a diff, search result or another tab
     /// once. Later typing must respect a manual collapse or scroll.
     fn follow_document(&mut self, file: &crate::app::files::Files, panel: Rect, scale: f64) -> bool {
-        if self.revealed.as_ref().is_some_and(|(tab, path)| *tab == file.tab && Some(path.as_str()) == file.path())
+        let Some(path) = file.path() else { return false };
+        if self.revealed.as_ref().is_some_and(|(tab, told)| *tab == file.tab && told == path)
             || self.pressed.is_some()
             || self.menu.is_some()
             || self.filter.is_some()
             || self.manage.busy()
-            || !self.source.as_ref().is_some_and(|s| s.same_folder(&file.connection, &file.folder))
+            || !self.source.as_ref().is_some_and(|s| file.connection.same(&s.computer))
         {
             return false;
         }
-        let (Some(path), Some(_)) = (file.path(), &self.catalog) else { return false };
-        let path = path.to_owned();
-        self.revealed = Some((file.tab, path.clone()));
+        let Some(root) = self.root_for(&file.folder).map(|at| &self.roots[at]) else { return false };
+        let key = Some((file.tab, path.to_owned()));
+        if root.catalog.is_none() {
+            // Its repository opens for it, once, and is read.
+            if self.opened(root) || root.missing || root.error.is_some() || self.opened_for == key {
+                return false;
+            }
+            let id = root.id.clone();
+            self.expanded.insert(id);
+            self.opened_for = key;
+            self.rebuild();
+            return true;
+        }
+        let path = root.path(path);
+        self.revealed = key;
         self.reveal(&Layout::new(panel, scale, self), &path);
         if self.rows.iter().any(|r| r.path == path) && !self.focused {
             self.select_only(&path);
@@ -311,119 +385,68 @@ impl Explorer {
         self.anchor = Some(path.to_owned());
     }
 
-    /// Lists the project whole.
+    /// The roots whose files show, by their places: what is folded is not
+    /// read.
+    fn open_roots(&self) -> Vec<usize> {
+        (0..self.roots.len()).filter(|&at| self.opened(&self.roots[at])).collect()
+    }
+
+    /// Lists again all that shows.
     fn load(&mut self, waker: Waker, quiet: bool) {
-        self.load_since(waker, quiet, None);
-    }
-
-    /// Lists the project; given the stamp of the list it has, a computer
-    /// says only whether that is still it.
-    fn load_since(&mut self, waker: Waker, quiet: bool, known: Option<files::Key>) {
-        let Some(source) = &self.source else { return };
-        let computer = source.computer.clone();
-        let hidden = self.hidden;
-        let list = source.at.call();
-        let (tx, rx) = mpsc::channel();
-        if !quiet {
-            self.error = None;
-            self.badges_pending = None;
-        }
-        let (tx_badges, rx_badges) = mpsc::channel();
-        let at = source.clone();
-        self.listed = Some(Instant::now());
-        self.pending = Some(Reading { status: rx_badges, source: source.clone(), reply: rx, quiet, asked: Instant::now() });
-        if std::thread::Builder::new()
-            .name("explorer".into())
-            .spawn(move || {
-                let ask = |call: Call| {
-                    computer
-                        .stream(false)
-                        .map_err(|_| Issue::Offline)
-                        .and_then(|s| files::run(s, computer.remote(), call))
-                        .and_then(|answer| match answer {
-                            Answer::List(catalog) => Ok(Some(catalog)),
-                            Answer::Unchanged => Ok(None),
-                            _ => Err(Issue::Changed),
-                        })
-                };
-                // A computer of before 0.29 lists its files alone.
-                let result = match ask(list.clone().act([0; 32], Act::List { hidden, known })) {
-                    Err(Issue::Update) => ask(list),
-                    other => other,
-                };
-                let root = result.as_ref().ok().and_then(Option::as_ref).filter(|c| c.git).map(|c| c.root.clone());
-                if tx.send(result).is_ok() {
-                    waker.wake();
-                    if let Some(root) = root
-                        && let Some(status) = status::read(&at, &root)
-                        && tx_badges.send(status).is_ok()
-                    {
-                        waker.wake();
-                    }
-                }
-            })
-            .is_err()
-        {
-            self.pending = None;
-            self.error = Some(Issue::Busy);
-        }
-    }
-
-    /// Asks what a folder the list does not go into holds.
-    fn list_folder(&mut self, waker: Waker, path: &str) {
-        let (Some(source), Some(catalog)) = (&self.source, &self.catalog) else { return };
-        if !catalog.whole || self.listings.iter().any(|l| l.path == path) {
-            return;
-        }
-        let computer = source.computer.clone();
-        let call = source.at.call().act(catalog.project, Act::Folder { path: path.to_owned(), hidden: self.hidden });
-        let (tx, rx) = mpsc::channel();
-        let spawned = std::thread::Builder::new().name("explorer-folder".into()).spawn(move || {
-            let result = computer.stream(false).map_err(|_| Issue::Offline).and_then(|s| files::run(s, computer.remote(), call));
-            if tx.send(result).is_ok() {
-                waker.wake();
+        for at in self.open_roots() {
+            if self.roots[at].pending.is_none() && !self.roots[at].missing {
+                self.roots[at].load(waker.clone(), self.hidden, quiet, None);
             }
-        });
-        if spawned.is_ok() {
-            self.listings.push(Listing { source: source.clone(), path: path.to_owned(), reply: rx });
         }
+    }
+
+    /// Asks what a folder of the tree the list does not go into holds.
+    fn list_folder(&mut self, waker: Waker, path: &str) {
+        let Some((at, inner)) = self.within(path) else { return };
+        let hidden = self.hidden;
+        self.roots[at].list_folder(waker, hidden, inner);
     }
 
     /// The panel looked at the workspace again, `looks` times by now.
     pub(super) fn follow(&mut self, view: View, computer: &Connection, folder: &str, looks: u64) {
-        if std::mem::replace(&mut self.looks, looks) != looks && self.pending.is_none() {
-            self.refresh_changes(view, computer, folder);
+        let same = std::mem::replace(&mut self.looks, looks) == looks;
+        if same || !self.source.as_ref().is_some_and(|s| s.same_folder(computer, folder)) {
+            return;
+        }
+        for at in self.open_roots() {
+            self.refresh(view, at);
         }
     }
 
     // A successful save changes Git status even when every file name
     // remains the same. Keep the visible tree, filter and expansion.
     pub(super) fn refresh_changes(&mut self, view: View, computer: &Connection, folder: &str) {
-        let Some(source) = self.source.as_ref().filter(|s| s.same_folder(computer, folder)) else { return };
-        if self.pending.is_some() {
+        if self.source.as_ref().is_some_and(|s| computer.same(&s.computer))
+            && let Some(at) = self.root_for(folder)
+        {
+            self.refresh(view, at);
+        }
+    }
+
+    fn refresh(&mut self, view: View, at: usize) {
+        let wait = self.cost().saturating_mul(WRITING_SHARE).clamp(WRITING, LONGEST);
+        let root = &mut self.roots[at];
+        if root.pending.is_some() {
             return;
         }
         // A file the agent wrote, or one it took away, shows: the list is
         // asked for again, at most every other second, and less often as
         // a listing costs more.
-        let wait = self.cost.saturating_mul(WRITING_SHARE).clamp(WRITING, LONGEST);
-        if self.catalog.is_some() && self.listed.is_none_or(|at| at.elapsed() >= wait) {
-            self.fresh(view);
+        if root.catalog.is_some() && root.listed.is_none_or(|at| at.elapsed() >= wait) {
+            self.fresh(view, at);
             return;
         }
-        let Some(catalog) = self.catalog.as_ref().filter(|c| c.git) else { return };
-        let root = catalog.root.clone();
-        let at = source.clone();
-        let (tx, rx) = mpsc::channel();
-        let waker = view.waker();
-        self.badges_pending = Some((source.clone(), rx));
-        let _ = std::thread::Builder::new().name("file-status".into()).spawn(move || {
-            if let Some(status) = status::read(&at, &root)
-                && tx.send(status).is_ok()
-            {
-                waker.wake();
-            }
-        });
+        root.read_letters(view.waker());
+    }
+
+    /// What listing all that shows cost last.
+    fn cost(&self) -> Duration {
+        self.roots.iter().filter(|root| self.opened(root)).map(|root| root.cost).sum()
     }
 
     /// Lists again what shows, as it may have changed, once in a while:
@@ -431,50 +454,63 @@ impl Explorer {
     /// nothing comes back while what the tree shows is as it was; the
     /// folders open that the listing does not go into, too.
     fn again(&mut self, view: View) {
-        let wait = self.cost.saturating_mul(SHARE).clamp(AGAIN, LONGEST);
-        let due = self.listed.map(|at| at + wait);
-        if self.pending.is_none() && self.catalog.is_some() && !self.manage.busy() && due.is_none_or(|due| Instant::now() >= due) {
-            self.load_since(view.waker(), true, self.stamp);
-            self.list_open(view);
-            return;
+        let wait = self.cost().saturating_mul(SHARE).clamp(AGAIN, LONGEST);
+        let (now, busy, hidden) = (Instant::now(), self.manage.busy(), self.hidden);
+        let mut next: Option<Instant> = None;
+        for at in self.open_roots() {
+            let root = &mut self.roots[at];
+            let due = root.listed.map(|at| at + wait);
+            if root.pending.is_none() && root.catalog.is_some() && !busy && due.is_none_or(|due| now >= due) {
+                let stamp = root.stamp;
+                root.load(view.waker(), hidden, true, stamp);
+                self.list_open(view, at);
+            } else if let Some(due) = due {
+                next = Some(next.map_or(due, |next| next.min(due)));
+            }
         }
         // Woken once for when it is due.
-        if let Some(due) = due.filter(|due| self.waking != Some(*due)) {
+        if let Some(due) = next.filter(|due| self.waking != Some(*due)) {
             self.waking = Some(due);
-            view.waker().wake_after(due.saturating_duration_since(Instant::now()) + Duration::from_millis(20));
+            view.waker().wake_after(due.saturating_duration_since(now) + Duration::from_millis(20));
         }
     }
 
-    /// Lists the project whole, and the folders open that it does not go
+    /// Lists a root whole, and the folders open in it that this does not go
     /// into: the window came to the front, or the agent wrote.
-    fn fresh(&mut self, view: View) {
-        if self.pending.is_some() || self.catalog.is_none() || self.manage.busy() {
+    fn fresh(&mut self, view: View, at: usize) {
+        let (busy, hidden) = (self.manage.busy(), self.hidden);
+        let root = &mut self.roots[at];
+        if root.pending.is_some() || root.catalog.is_none() || busy {
             return;
         }
-        self.load(view.waker(), true);
-        self.list_open(view);
+        root.load(view.waker(), hidden, true, None);
+        self.list_open(view, at);
     }
 
-    /// The folders open that a listing does not go into, listed again.
-    fn list_open(&mut self, view: View) {
-        let open: Vec<String> = self.folders.keys().filter(|p| p.is_empty() || self.expanded.contains(*p)).cloned().collect();
-        self.folders.retain(|p, _| open.contains(p));
+    /// The folders open in a root that a listing does not go into, listed
+    /// again.
+    fn list_open(&mut self, view: View, at: usize) {
+        let root = &self.roots[at];
+        let open: Vec<String> = root.folders.keys().filter(|p| p.is_empty() || self.expanded.contains(&root.path(p))).cloned().collect();
+        let hidden = self.hidden;
+        let root = &mut self.roots[at];
+        root.folders.retain(|p, _| open.contains(p));
         for path in open {
-            self.list_folder(view.waker(), &path);
+            root.list_folder(view.waker(), hidden, &path);
         }
     }
 
     /// The window came to the front: what shows is listed again.
     fn in_front(&mut self, view: View, key: bool) {
         if key && !std::mem::replace(&mut self.front, key) {
-            self.fresh(view);
+            for at in self.open_roots() {
+                self.fresh(view, at);
+            }
         }
         self.front = key;
     }
 
     fn clear_details(&mut self) {
-        self.badges.clear();
-        self.badges_pending = None;
         self.filter = None;
         self.menu = None;
     }
@@ -536,13 +572,14 @@ impl Explorer {
 
     fn leave(&mut self) {
         self.clear_details();
-        self.revealed = None;
+        (self.revealed, self.opened_for) = (None, None);
         self.focused = false;
         if let Some(source) = self.source.take() {
             self.recent
                 .retain(|p| !p.source.computer.retired() && !p.source.computer.stale());
-            if !source.computer.retired() && !source.computer.stale() && (!self.expanded.is_empty() || self.offset > 0.)
-            {
+            // Of several repositories also that none is open.
+            let kept = !self.expanded.is_empty() || self.offset > 0. || self.several();
+            if !source.computer.retired() && !source.computer.stale() && kept {
                 self.recent.push_front(Position {
                     source,
                     expanded: std::mem::take(&mut self.expanded),
@@ -552,13 +589,11 @@ impl Explorer {
             }
             self.expanded.clear();
             self.offset = 0.;
-            self.error = None;
-            self.catalog = None;
+            self.left.extend(self.roots.drain(..).filter_map(|root| root.pending));
+            self.told.clear();
             self.rows = vec![];
             self.hover = None;
             self.pressed = None;
-            self.folders.clear();
-            self.listings.clear();
             self.selected.clear();
             self.cursor = None;
             self.anchor = None;
@@ -566,141 +601,112 @@ impl Explorer {
         }
     }
 
-    pub(super) fn sync(&mut self, bar: &Bar, computer: &Connection, view: View) {
+    /// Has the tree be of what is in front. Of several repositories the one
+    /// `chosen` in Changes is open at first, or that the Terminal works in.
+    pub(super) fn sync(&mut self, bar: &Bar, computer: &Connection, chosen: Option<&str>, view: View) {
         if computer.retired() || computer.stale() {
             self.leave();
-            self.pending = None;
+            self.left.clear();
             return;
         }
-        let Some(at) = bar.files_in_front() else {
+        let Some(at) = bar.tree_in_front() else {
             self.leave();
             return;
         };
-        let folder = at.folder.as_str();
-        let branch = bar.branch_in_front();
+        let repositories = bar.repositories_at(&at);
+        // Each of several is on a branch of its own.
+        let branch = bar.branch_in_front().filter(|_| repositories.is_empty()).map(str::to_owned);
         if let Some(source) = &mut self.source
-            && source.same_folder(computer, folder)
+            && source.same_folder(computer, &at.folder)
         {
-            if source.branch.as_deref() != branch {
-                // The first directory read and project listing can race.
-                // Only a subsequent switch invalidates file names. Preserve
-                // disclosure, scroll position and any open editor draft.
-                if source.branch.is_some() {
-                    self.catalog = None;
-                    self.rows.clear();
-                    self.badges.clear();
-                    self.badges_pending = None;
-                    self.filter = None;
-                    self.menu = None;
-                    self.pressed = None;
-                    self.hover = None;
-                    self.error = None;
-                    self.folders.clear();
-                    self.listings.clear();
-                    self.manage = manage::Manage::default();
-                } else if let Some(job) = &mut self.pending
-                    && job.source.same_folder(computer, folder)
-                {
-                    job.source.branch = branch.map(str::to_owned);
-                }
-                source.branch = branch.map(str::to_owned);
-            }
+            source.branch = branch;
             if source.at != at {
                 // File operations still carry the new terminal, the live
                 // directory and the host's project and revision keys.
-                source.at = at.clone();
+                source.at = at;
                 self.filter = None;
                 self.menu = None;
                 self.hover = None;
                 self.pressed = None;
-                self.error = None;
+                for root in &mut self.roots {
+                    root.error = None;
+                }
             }
         } else {
             self.leave();
-            if let Some(i) = self.recent.iter().position(|p| p.source.same_folder(computer, folder))
-                && let Some(pos) = self.recent.remove(i)
-            {
+            // A project that had one repository then has others open.
+            let was = |p: &Position| p.source.same_folder(computer, &at.folder) && (repositories.is_empty() || p.source.at.workspace == at.workspace);
+            if let Some(pos) = self.recent.iter().position(was).and_then(|i| self.recent.remove(i)) {
                 self.expanded = pos.expanded;
                 self.offset = pos.offset;
+            } else if !repositories.is_empty() {
+                let folders = bar.folders_of(at.terminal);
+                let one = |id: &str| repositories.iter().find(|one| one.id == id && !one.missing);
+                let here = || folders.first().and_then(|(one, _)| *one).and_then(|works_in| one(&works_in.id));
+                let first = chosen.and_then(one).or_else(here).or_else(|| repositories.iter().find(|one| !one.missing));
+                self.expanded.extend(first.map(|one| one.id.clone()));
             }
-            self.source = Some(Source {
-                computer: computer.clone(),
-                at: at.clone(),
-                branch: branch.map(str::to_owned),
-            });
+            self.source = Some(Source { computer: computer.clone(), at, branch });
         }
-        // During rapid tab changes keep at most one read in progress on
-        // this route. Ignore its result if the source has changed.
-        if self
-            .pending
-            .as_ref()
-            .is_some_and(|job| !computer.same(&job.source.computer))
-        {
-            self.pending = None;
+        if let Some(source) = self.source.clone() {
+            self.follow_roots(&source, repositories);
         }
-        if let Some(job) = &self.pending {
-            let result = match job.reply.try_recv() {
-                // A listing that never comes, as of a mount that stopped
-                // answering, is given up: the next may go.
-                Err(mpsc::TryRecvError::Empty) if job.asked.elapsed() >= LISTING_LONGEST => Some(Err(Issue::Slow)),
-                Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err(Issue::Offline)),
-                Ok(result) => Some(result),
-            };
-            if let Some(result) = result {
-                let current = job.source.current(computer, bar);
-                self.cost = job.asked.elapsed();
-                if let Some(job) = self.pending.take()
-                    && current
-                {
-                    match result {
-                        // As it was: nothing to do.
-                        Ok(None) => {}
-                        Ok(Some(catalog)) => self.listed(view, job, Ok(catalog)),
-                        Err(issue) => self.listed(view, job, Err(issue)),
-                    }
+        // During rapid tab changes nothing else is read on this route while
+        // what was asked of a folder before is on its way: its answer counts
+        // for nothing, unless one came back to that.
+        self.left.retain(|job| computer.same(&job.source.computer) && !job.over());
+        for at in 0..self.roots.len() {
+            let root = &mut self.roots[at];
+            if root.pending.is_none() && root.catalog.is_none() {
+                let same = self.left.iter().position(|job| job.source.is_now(&root.source));
+                root.pending = same.map(|job| self.left.swap_remove(job));
+            }
+            if let Some((job, result)) = root.heard_list() {
+                self.listed(view, at, job, result);
+            }
+            self.rest_came(view, at);
+            let root = &mut self.roots[at];
+            let late = root.late();
+            if std::mem::replace(&mut root.waited, late) != late {
+                view.request_frame();
+            }
+        }
+        if self.left.is_empty() {
+            for at in 0..self.roots.len() {
+                let root = &self.roots[at];
+                let shows = self.opened(root) || self.filter.as_ref().is_some_and(|filter| filter.looks_in(&root.id));
+                let (root, hidden) = (&mut self.roots[at], self.hidden);
+                if root.stale && root.pending.is_none() {
+                    root.load(view.waker(), hidden, true, None);
+                } else if shows && root.unread() {
+                    root.load(view.waker(), hidden, false, None);
                 }
             }
         }
-        if let Some((source, rx)) = &self.badges_pending {
-            match rx.try_recv() {
-                Ok(status) if source.same_folder(computer, folder) && source.branch.as_deref() == branch => {
-                    if status.len() != self.badges.len() || status.iter().any(|(k, v)| self.badges.get(k).map(|b| b.label()) != Some(v.label())) {
-                        view.request_frame();
-                    }
-                    self.badges = status;
-                    self.badges_pending = None;
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-                _ => self.badges_pending = None,
+    }
+
+    /// Which of its repositories have something that is not committed.
+    fn mark(&mut self, view: View, changed: impl Fn(&str) -> bool) {
+        for root in self.roots.iter_mut().filter(|root| !root.id.is_empty()) {
+            if std::mem::replace(&mut root.changed, changed(&root.id)) != root.changed {
+                view.request_frame();
             }
         }
-        let mut changed = false;
-        let mut unread = Vec::new();
-        let catalog = self.catalog.clone();
-        self.listings.retain(|l| {
-            let result = match l.reply.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return true,
-                Ok(result) => result,
-                Err(_) => Err(Issue::Offline),
-            };
-            if l.source.same_folder(computer, folder) && catalog.is_some() {
-                match result {
-                    Ok(Answer::Entries(list)) if self.folders.get(&l.path) != Some(&list) => {
-                        self.folders.insert(l.path.clone(), list);
-                        changed = true;
-                    }
-                    Ok(_) => {}
-                    Err(issue) => unread.push((l.path.clone(), issue)),
-                }
-            }
-            false
-        });
+    }
+
+    /// The letters of a root and what its folders hold, as they come in.
+    fn rest_came(&mut self, view: View, at: usize) {
+        let came = self.roots[at].heard();
+        if came.letters {
+            view.request_frame();
+        }
+        let mut changed = came.folders;
         // A folder that could not be read closes again and says so: the
         // next press asks for it once more. One listed before keeps what it
         // showed.
-        for (path, issue) in unread {
-            if !self.folders.contains_key(&path) && self.expanded.remove(&path) {
+        for (path, issue) in came.unread {
+            let root = &self.roots[at];
+            if !root.folders.contains_key(&path) && self.expanded.remove(&root.path(&path)) {
                 // A bar that offers an Undo stays for its time.
                 if self.manage.told() != Some(true) {
                     self.manage.tell(why_unread(&path, issue));
@@ -709,77 +715,114 @@ impl Explorer {
             }
         }
         if changed {
-            self.rebuild();
+            self.rebuild_in_place();
             view.request_frame();
-        }
-        if self.pending.is_none() && self.catalog.is_none() && self.error.is_none() {
-            self.load(view.waker(), false);
         }
     }
 
-    /// The project's list came: a quiet one changes what shows only where
+    /// A root's list came: a quiet one changes what shows only where
     /// it differs, and keeps the place, what is open and what is chosen.
-    fn listed(&mut self, view: View, job: Reading, result: files::Result<Catalog>) {
+    fn listed(&mut self, view: View, at: usize, job: Reading, result: files::Result<Catalog>) {
+        let several = self.several();
+        let root = &mut self.roots[at];
         if let Ok(catalog) = &result {
-            self.stamp = Some(catalog.stamp).filter(|s| *s != [0; 32]);
+            root.stamp = Some(catalog.stamp).filter(|s| *s != [0; 32]);
+            root.key = catalog.whole.then_some(catalog.project);
         }
+        let stale = std::mem::take(&mut root.stale);
         match result {
             Ok(catalog) if job.quiet => {
-                let same = self.catalog.as_deref().is_some_and(|c| c.project == catalog.project && c.paths == catalog.paths && c.lazy == catalog.lazy && c.hidden == catalog.hidden);
-                self.badges_pending = Some((job.source, job.status));
+                let same = root.catalog.as_deref().is_some_and(|c| c.project == catalog.project && c.paths == catalog.paths && c.lazy == catalog.lazy && c.hidden == catalog.hidden);
+                root.badges_pending = Some((job.source, job.status));
                 if same {
                     return;
                 }
-                self.catalog = Some(Arc::new(catalog));
-                self.error = None;
+                root.catalog = Some(Arc::new(catalog));
+                root.error = None;
             }
             Ok(catalog) => {
+                root.badges.clear();
+                root.catalog = Some(Arc::new(catalog));
+                root.badges_pending = Some((job.source, job.status));
                 // A search opened while it was read, the first time or by
                 // Refresh, goes on with what was typed, among what is there
                 // now.
-                let filter = self.filter.take().map(filter::Filter::anew);
-                self.clear_details();
-                self.filter = filter;
-                self.catalog = Some(Arc::new(catalog));
-                self.badges_pending = Some((job.source, job.status));
+                self.filter = self.filter.take().map(filter::Filter::anew);
+                if !several {
+                    self.menu = None;
+                }
             }
             // A list asked again by itself that did not come leaves the
             // last one in sight.
-            Err(_) if job.quiet && self.catalog.is_some() => return,
+            Err(_) if job.quiet && root.catalog.is_some() && !stale => return,
             Err(issue) => {
-                self.clear_details();
-                self.error = Some(issue);
-                self.catalog = None;
+                root.forget();
+                root.error = Some(issue);
+                if several {
+                    self.unread(at, issue);
+                } else {
+                    self.clear_details();
+                }
             }
         }
-        self.rebuild();
+        self.rebuild_in_place();
         self.keep_choice();
         self.choose_made();
         view.request_frame();
     }
 
+    /// One of several that could not be read closes again and says so, as a
+    /// folder of it does: the next press asks for it once more.
+    fn unread(&mut self, at: usize, issue: Issue) {
+        let root = &self.roots[at];
+        let name = if root.name.is_empty() { last(&root.source.at.folder) } else { &root.name };
+        let words = match issue {
+            Issue::Offline => issue.unlisted().to_owned(),
+            Issue::Busy | Issue::Slow | Issue::Update | Issue::ProjectSize => format!("{}: {}", visible(name), issue.unlisted()),
+            issue => why_unread(name, issue),
+        };
+        self.expanded.remove(&root.id);
+        self.filter = self.filter.take().map(filter::Filter::anew);
+        if self.manage.told() != Some(true) {
+            self.manage.tell(words);
+        }
+    }
+
     /// What was chosen and is no longer there is chosen no more.
     fn keep_choice(&mut self) {
         let shown: HashSet<&str> = self.rows.iter().map(|r| r.path.as_str()).collect();
-        let known = |p: &str| shown.contains(p) || self.catalog.as_deref().is_some_and(|c| c.paths.binary_search_by(|x| x.as_str().cmp(p)).is_ok());
-        self.selected.retain(|p| known(p));
-        if self.cursor.as_deref().is_some_and(|p| !known(p)) {
+        let listed = |p: &str| self.within(p).is_some_and(|(at, p)| self.roots[at].catalog.as_deref().is_some_and(|c| c.paths.binary_search_by(|x| x.as_str().cmp(p)).is_ok()));
+        let known = |p: &str| shown.contains(p) || listed(p);
+        let gone: Vec<String> = self.selected.iter().filter(|p| !known(p)).cloned().collect();
+        let lost = self.cursor.as_deref().is_some_and(|p| !known(p));
+        for p in &gone {
+            self.selected.remove(p);
+        }
+        if lost {
             self.cursor = self.selected.iter().next().cloned();
         }
     }
 
-    /// Opens or closes a folder.
+    /// Opens or closes a folder, or a repository: that is read as it opens.
     fn toggle(&mut self, view: View, path: &str, open: Option<bool>) {
         let lazy = self.rows.iter().find(|r| r.path == path).is_some_and(|r| r.lazy);
         let now = !self.expanded.contains(path);
         let want = open.unwrap_or(now);
+        let head = self.roots.iter().position(|root| !root.id.is_empty() && root.id == path);
+        // Asked for again: what was said of the last time goes.
+        if want && (lazy || head.is_some()) && self.manage.told() == Some(false) {
+            self.manage.dismiss();
+        }
+        if let Some(at) = head.filter(|_| want) {
+            self.roots[at].error = None;
+            if self.roots[at].missing {
+                let name = visible(&self.roots[at].name);
+                return self.manage.tell(format!("{name}: Its folder is not there."));
+            }
+        }
         if want {
             self.expanded.insert(path.to_owned());
             if lazy {
-                // Asked for again: what was said of the last time goes.
-                if self.manage.told() == Some(false) {
-                    self.manage.dismiss();
-                }
                 self.list_folder(view.waker(), path);
             }
         } else {
@@ -788,14 +831,24 @@ impl Explorer {
         self.rebuild();
     }
 
-    /// Every folder closes.
+    /// Every folder closes; those that are repositories once none in them is
+    /// open any more.
     pub(super) fn collapse_all(&mut self) {
-        self.expanded.clear();
+        let heads: HashSet<String> = self.roots.iter().filter(|root| !root.id.is_empty()).map(|root| root.id.clone()).collect();
+        if self.rows.iter().any(|row| row.folder && !heads.contains(&row.path) && self.expanded.contains(&row.path)) {
+            self.expanded.retain(|path| heads.contains(path));
+        } else {
+            self.expanded.clear();
+        }
         self.offset = 0.;
         self.rebuild();
-        if let Some(cursor) = self.cursor.take() {
-            let top = cursor.split('/').next().unwrap_or_default().to_owned();
-            self.cursor = Some(top);
+        // The cursor goes with what it was in.
+        while let Some(cursor) = self.cursor.take() {
+            if self.rows.iter().any(|row| row.path == cursor) || !cursor.contains('/') {
+                self.cursor = Some(cursor);
+                break;
+            }
+            self.cursor = Some(parent_of(&cursor).to_owned());
         }
     }
 
@@ -805,9 +858,10 @@ impl Explorer {
             return;
         }
         self.hidden = hidden;
-        self.folders.clear();
-        self.listings.clear();
-        self.pending = None;
+        for at in 0..self.roots.len() {
+            let opened = self.opened(&self.roots[at]);
+            self.roots[at].list_anew(opened);
+        }
         self.load(view.waker(), true);
         for path in self.expanded.clone() {
             if self.rows.iter().any(|r| r.path == path && r.lazy) {
@@ -829,6 +883,8 @@ fn why_unread(path: &str, issue: Issue) -> String {
 
 /// What the empty state of a folder that could not be read offers.
 const TRY_AGAIN: &str = "Try Again";
+/// What it says while the files are read the first time.
+const LOADING: &str = "Loading files…";
 
 /// Where the tree's empty state stands in its list.
 fn empty_room(list: Rect, scale: f64) -> Rect {
@@ -909,7 +965,7 @@ impl Layout {
         let step = self.step;
         let told = self.told.into_iter().flat_map(|(bar, undo)| undo.map(|u| (Action::Undo, u)).into_iter().chain([(Action::Told, bar)]));
         // "…" once the folder is read: it refreshes it too.
-        let tools = tree.catalog.is_some();
+        let tools = tree.alone().map_or(tree.several(), |root| root.catalog.is_some());
         let rows = self.count().min(tree.rows.len().saturating_sub(skip));
         [(Action::Find, self.find)]
             .into_iter()
@@ -932,16 +988,23 @@ impl Layout {
 impl Explorer {
     /// What its empty state says where the folder could not be read.
     fn failed(&self) -> Option<&'static str> {
-        let error = self.error.filter(|_| self.rows.is_empty() && self.manage.naming_at(0).is_none())?;
+        let error = self.alone()?.error.filter(|_| self.rows.is_empty() && self.manage.naming_at(0).is_none())?;
         Some(error.unlisted())
+    }
+
+    /// Whether the one folder it is of is read for the first time, or again by
+    /// Refresh, with nothing to show meanwhile.
+    fn loading(&self) -> bool {
+        self.rows.is_empty() && self.alone().is_some_and(|root| root.error.is_none() && root.pending.as_ref().map_or(root.catalog.is_none(), |job| !job.quiet || root.catalog.is_none()))
     }
 
     pub(super) fn describe(&self, panel: Rect, scale: f64, out: &mut String) {
         let l = Layout::new(panel, scale, self);
         if let Some(f) = &self.filter {
-            return f.describe(&l, out);
+            f.describe(&l, out);
+            return self.describe_told(&l, out);
         }
-        if self.rows.is_empty() && self.pending.as_ref().is_some_and(|p| !p.quiet) {
+        if self.loading() {
             let _ = writeln!(out, "explorer loading {}", l.list);
         }
         if self.focused {
@@ -961,51 +1024,77 @@ impl Explorer {
                 Action::Again => {
                     let _ = writeln!(out, "explorer again {r} {TRY_AGAIN}");
                 }
-                Action::Undo => {
-                    let _ = writeln!(out, "files tree-undo {r}");
-                }
-                Action::Told => {
-                    let _ = writeln!(out, "files tree-told {r} {}", self.manage.words().unwrap_or_default());
-                }
+                Action::Undo => {}
+                Action::Told => self.describe_told(&l, out),
                 Action::Row(i) => {
                     let Some(row) = self.rows.get(i) else { continue };
                     if let Some(field) = self.manage.naming_at(i) {
                         let _ = writeln!(out, "files tree-name {r} {}", field.describe());
                         continue;
                     }
-                    let kind = if row.folder { "folder" } else { "file" };
-                    let _ = writeln!(out, "explorer-{kind} {} {r}", row.path);
-                    if let Some(badge) = self.badges.get(&row.path) {
-                        let _ = writeln!(out, "explorer-status {} {r} {}", row.path, badge.label());
+                    let (kind, path) = (if row.folder { "folder" } else { "file" }, self.told_path(&row.path));
+                    let _ = writeln!(out, "explorer-{kind} {path} {r}");
+                    if let Some(root) = self.head(row) {
+                        let open = if self.opened(root) { "open" } else { "folded" };
+                        let says = [(root.missing, " missing"), (self.dotted(root), " changed"), (root.waited, " loading")];
+                        let says: String = says.into_iter().filter(|(is, _)| *is).map(|(_, word)| word).collect();
+                        let _ = writeln!(out, "explorer-root {path} {open}{says}");
                     }
-                    if row.ignored {
-                        let _ = writeln!(out, "files tree-ignored {}", row.path);
+                    if let Some(badge) = self.badge(row) {
+                        let _ = writeln!(out, "explorer-status {path} {r} {}", badge.label());
+                    }
+                    if row.ignored && self.head(row).is_none() {
+                        let _ = writeln!(out, "files tree-ignored {path}");
                     }
                     if self.selected.contains(&row.path) {
-                        let _ = writeln!(out, "files tree-chosen {}", row.path);
+                        let _ = writeln!(out, "files tree-chosen {path}");
                     }
                     if self.manage.target() == Some(row.path.as_str()) {
-                        let _ = writeln!(out, "files tree-drop {}", row.path);
+                        let _ = writeln!(out, "files tree-drop {path}");
                     }
                 }
             }
         }
     }
 
-    /// Where a row's name is, before its badge.
+    fn describe_told(&self, l: &Layout, out: &mut String) {
+        let Some((bar, undo)) = l.told else { return };
+        if let Some(undo) = undo {
+            let _ = writeln!(out, "files tree-undo {undo}");
+        }
+        let _ = writeln!(out, "files tree-told {bar} {}", self.manage.words().unwrap_or_default());
+    }
+
+    /// Whether a repository has the dot of a folder with changes inside, which
+    /// it has while it is folded.
+    fn dotted(&self, root: &Root) -> bool {
+        root.changed && !self.opened(root)
+    }
+
+    /// Where a row's name is, before what stands at its end.
     fn name_at(&self, row: &Row, r: Rect, scale: f64) -> Rect {
         let px = |v: f64| (v * scale).round() as i32;
         let offset = (px(13.) * row.depth as i32).min(r.width / 2);
-        let beside = if self.badges.contains_key(&row.path) { 78. } else { 48. };
-        Rect { x: r.x + offset + px(2.) + px(40.), width: r.width - offset - px(beside), ..r }
+        let beside = match self.head(row) {
+            Some(root) if root.waited => 62. + Style::Note.wide(LOADING),
+            Some(root) if self.dotted(root) => 78.,
+            _ if self.badge(row).is_some() => 78.,
+            _ => 48.,
+        };
+        Rect { x: r.x + offset + px(2.) + px(40.), width: (r.width - offset - px(beside)).max(0), ..r }
     }
 
     /// What a row's tip tells, which the row does not: the folders it is in,
-    /// or its name where that is cut.
-    fn tip_of(&self, at: usize, r: Rect, scale: f64) -> Option<&str> {
+    /// or its name where that is cut. Of a repository where it is.
+    fn tip_of(&self, at: usize, r: Rect, scale: f64) -> Option<Cow<'_, str>> {
         let row = self.rows.get(at)?;
-        let cut = (Style::Entry.wide(row.label()) * scale).ceil() as i32 > self.name_at(row, r, scale).width;
-        (cut || row.path != row.label()).then_some(row.path.as_str())
+        if let Some(root) = self.head(row) {
+            let folder = visible(&root.source.at.folder);
+            return Some(if root.missing { format!("{folder}\nIts folder is not there.").into() } else { folder.into() });
+        }
+        let label = self.label(row);
+        let cut = (Style::Entry.wide(label) * scale).ceil() as i32 > self.name_at(row, r, scale).width;
+        (cut || row.path != label).then(|| self.told_path(&row.path))
     }
 
     pub(super) fn draw(
@@ -1022,24 +1111,22 @@ impl Explorer {
         let c = &theme.chrome;
         let layout = Layout::new(panel, scale, self);
         if let Some(f) = &self.filter {
-            return f.draw(view, &layout, &mut p, theme);
+            f.draw(view, &layout, &mut p, theme);
+            if let Some((bar, undo)) = layout.told {
+                self.manage.draw_told(&mut p, bar, undo, false, theme);
+            }
+            return;
         }
-        let folder = self
-            .catalog
-            .as_ref()
-            .map(|c| c.root.as_str())
-            .or_else(|| self.source.as_ref().map(|s| s.at.folder.as_str()));
-        let name = folder
-            .and_then(|f| Path::new(f).file_name()?.to_str())
-            .unwrap_or("Files");
+        // The folder's name; those of several repositories stand in the tree.
+        let name = self.alone().and_then(|root| Path::new(root.top()).file_name()?.to_str()).unwrap_or("Files");
         p.text(layout.title, name, Style::Heading, Align::Start, c.label);
         // The window's one empty state: red only where the folder could not
         // be read.
         if self.rows.is_empty() && self.manage.naming_at(0).is_none() {
-            let (icon, label, failed) = if let Some(error) = self.error {
-                (Icon::Problem, error.unlisted(), true)
-            } else if self.pending.is_some() {
-                (Icon::Folder, "Loading files…", false)
+            let (icon, label, failed) = if let Some(why) = self.failed() {
+                (Icon::Problem, why, true)
+            } else if self.loading() {
+                (Icon::Folder, LOADING, false)
             } else if self.source.is_none() {
                 (Icon::Prompt, "Select a Terminal to see its files.", false)
             } else {
@@ -1049,10 +1136,12 @@ impl Explorer {
             crate::app::look::empty(&mut p, empty_room(layout.list, scale), icon, label, failed, again, theme);
         }
         // Folders with a change inside get a dot, as the letters of a file.
-        let mut changed: HashSet<&str> = HashSet::new();
-        for path in self.badges.keys() {
-            for (i, _) in path.match_indices('/') {
-                changed.insert(&path[..i]);
+        let mut changed: HashSet<(usize, &str)> = HashSet::new();
+        for (at, root) in self.roots.iter().enumerate() {
+            for path in root.badges.keys() {
+                for (i, _) in path.match_indices('/') {
+                    changed.insert((at, &path[..i]));
+                }
             }
         }
         for (a, r) in layout.actions(self) {
@@ -1120,8 +1209,14 @@ impl Explorer {
                         manage::draw_name(view, name, &mut p, field, theme);
                         continue;
                     }
-                    let badge = self.badges.get(&row.path);
-                    if row.folder && changed.contains(row.path.as_str()) && !self.expanded.contains(&row.path) {
+                    let (head, badge) = (self.head(row), self.badge(row));
+                    let dotted = match head {
+                        Some(root) => self.dotted(root),
+                        None => row.folder && changed.contains(&(row.root, self.inner(row))) && !self.expanded.contains(&row.path),
+                    };
+                    if head.is_some_and(|root| root.waited) {
+                        p.text(Rect { width: r.width - px(10.), ..r }, LOADING, Style::Note, Align::End, c.tertiary);
+                    } else if dotted {
                         let d = px(6.);
                         let dot = Rect { x: r.x + r.width - px(17.) - d / 2, y: r.y + (r.height - d) / 2, width: d, height: d };
                         p.fill(dot, 3., tint(if theme.is_dark() { [241, 184, 112] } else { [143, 82, 20] }, 230));
@@ -1139,8 +1234,8 @@ impl Explorer {
                     }
                     p.text(
                         self.name_at(row, r, scale),
-                        row.label(),
-                        Style::Entry,
+                        self.label(row),
+                        if head.is_some() { Style::Title } else { Style::Entry },
                         Align::Start,
                         if dim { c.tertiary } else { c.label },
                     );
@@ -1172,7 +1267,8 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
                 shown = true;
-                self.explorer.sync(bar, &self.connection, view);
+                self.explorer.sync(bar, &self.connection, self.shipping.chosen(), view);
+                self.explorer.mark(view, |id| self.shipping.has_files(id));
                 let temp = bar.files_in_front().and_then(|at| Some((at.terminal, bar.workspace_in_front().filter(|ws| ws.temp)?.folder.as_str())));
                 if self.explorer.show_temp_folder(view, temp, panel, self.glyphs.scale) {
                     view.request_frame();
@@ -1211,6 +1307,15 @@ impl Viewer {
         if let Some(file) = &mut self.files {
             file.panel_focus = keys;
             file.watch(view, looks);
+        }
+    }
+
+    /// Opens a file of the tree: one of several repositories by the id of that.
+    fn open_in_tree(&mut self, view: View, terminal: u32, path: &str, line: usize) {
+        let Some((at, inner)) = self.explorer.within(path) else { return };
+        match self.explorer.id_of(at).map(str::to_owned) {
+            Some(id) => self.open_file_of(view, &id, terminal, inner.to_owned(), line),
+            None => self.open_file(view, terminal, inner.to_owned(), line),
         }
     }
 
@@ -1330,11 +1435,12 @@ impl Viewer {
                     tree.hover = hit;
                     view.request_frame();
                 }
-                view.tool_tip(at.and_then(|(a, r)| match a {
-                    Action::More => Some("More"),
+                let tip = at.and_then(|(a, r)| match a {
+                    Action::More => Some("More".into()),
                     Action::Row(i) => tree.tip_of(i, r, self.glyphs.scale),
                     _ => None,
-                }));
+                });
+                view.tool_tip(tip.as_deref());
                 native::set_pointer(if hit.is_some_and(|a| a != Action::Told) { Pointer::Link } else { Pointer::Arrow });
                 self.forget_pointer(view);
             }
@@ -1373,7 +1479,7 @@ impl Viewer {
                         let path = row.path.clone();
                         tree.pressed = None;
                         tree.focused = false;
-                        self.open_file(view, id, path, 1);
+                        self.open_in_tree(view, id, &path, 1);
                     }
                 }
                 view.request_frame();
@@ -1391,8 +1497,7 @@ impl Viewer {
                 match action {
                     Action::Find => self.find_in_tree(view, None),
                     Action::More => self.tree_menu(view, layout.more),
-                    Action::Again if tree.pending.is_none() => tree.load(view.waker(), false),
-                    Action::Again => {}
+                    Action::Again => tree.load(view.waker(), false),
                     Action::Undo => self.undo_in_tree(view),
                     Action::Told => tree.manage.dismiss(),
                     Action::Row(i) => {
@@ -1411,7 +1516,7 @@ impl Viewer {
                                 // A file takes the keys, as it did before
                                 // the tree had any.
                                 tree.focused = false;
-                                self.open_file(view, id, path, 1);
+                                self.open_in_tree(view, id, &path, 1);
                             }
                         }
                     }
@@ -1435,9 +1540,7 @@ impl Explorer {
             if !command {
                 self.selected.clear();
             }
-            for row in &self.rows[a.min(b)..=a.max(b)] {
-                self.selected.insert(row.path.clone());
-            }
+            self.selected.extend(self.between(a, b));
         } else if !self.selected.remove(path) {
             self.selected.insert(path.to_owned());
             self.anchor = Some(path.to_owned());
@@ -1445,14 +1548,26 @@ impl Explorer {
         self.cursor = Some(path.to_owned());
     }
 
+    /// The rows from one to another, for a range. A repository on the way
+    /// between files of two is not one of them.
+    fn between(&self, a: usize, b: usize) -> Vec<String> {
+        let rows = || self.rows[a.min(b)..=a.max(b)].iter().map(|row| &row.path);
+        let files: Vec<String> = rows().filter(|path| !path.is_empty() && !self.heads(path)).cloned().collect();
+        if files.is_empty() { rows().cloned().collect() } else { files }
+    }
+
     /// What is chosen, top first, with what is inside a folder chosen
-    /// too left out: it goes with its folder.
+    /// too left out: it goes with its folder. A repository chosen together
+    /// with files is not one of them.
     fn chosen(&self) -> Vec<String> {
         let mut paths: Vec<String> = self.selected.iter().cloned().collect();
         if paths.is_empty()
             && let Some(cursor) = &self.cursor
         {
             paths.push(cursor.clone());
+        }
+        if paths.iter().any(|path| !self.heads(path)) {
+            paths.retain(|path| !self.heads(path));
         }
         let all = paths.clone();
         paths.retain(|p| !all.iter().any(|q| p.starts_with(&format!("{q}/"))));

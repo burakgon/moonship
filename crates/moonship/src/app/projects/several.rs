@@ -71,6 +71,18 @@ impl Workspace {
         self.git || !self.repositories.is_empty()
     }
 
+    /// The folder it is shown and opened as beside Moonship: of a piece of work
+    /// in several repositories the one that has the worktrees of all of them.
+    /// In a project's own folder each repository lies where it did.
+    pub fn whole(&self) -> &str {
+        let mut folder = self.folder.as_str();
+        while self.several() && !self.main() && !self.folders().all(|of| std::path::Path::new(of).starts_with(folder)) {
+            let Some((above, _)) = folder.rsplit_once('/').filter(|(above, _)| !above.is_empty()) else { return &self.folder };
+            folder = above;
+        }
+        folder
+    }
+
     /// The folders its files are in: its own, and those of its repositories.
     pub fn folders(&self) -> impl Iterator<Item = &str> {
         let others = self.repositories.iter().map(|one| one.folder.as_str()).filter(|folder| *folder != self.folder);
@@ -102,11 +114,6 @@ impl Workspace {
         self.repositories.iter().find(|repository| repository.id == id)
     }
 
-    /// The same, where its folder is another than the workspace's own.
-    pub fn another(&self, id: &str) -> Option<&Repository> {
-        self.repository(id).filter(|repository| repository.folder != self.folder)
-    }
-
     /// The name that sets one of its repositories apart from the others:
     /// none where there is one alone.
     pub fn name_of(&self, id: &str) -> Option<&str> {
@@ -131,6 +138,14 @@ impl Projects {
     /// The row an id is of, be it the row's own or one of its repositories'.
     pub fn row_of(&self, id: &str) -> Option<&Workspace> {
         self.find(id).or_else(|| self.workspaces.iter().find(|ws| ws.holds(id)))
+    }
+}
+
+impl Projects {
+    /// The folders whose conversations are those of a row: its own, and those
+    /// of its repositories but one that is a project by itself.
+    pub fn held_in<'a>(&'a self, ws: &'a Workspace) -> impl Iterator<Item = &'a str> {
+        ws.folders().filter(move |folder| *folder == ws.folder || self.own_folder(folder).is_none())
     }
 }
 
@@ -185,6 +200,24 @@ mod tests {
         ] {
             assert_eq!(way(from, to), says, "{from} {to}");
         }
+    }
+
+    /// A piece of work in several repositories is shown and opened whole, and
+    /// what was said in any of them is its own; a project's own folder is as
+    /// it is.
+    #[test]
+    fn a_piece_of_work_is_one_folder_with_all_of_its_repositories_in_it() {
+        let whole = |name: &str| told::rows(name).iter().map(|ws| ws.whole().trim_start_matches("/home/dev/").to_owned()).collect::<Vec<_>>();
+        assert_eq!(whole("beside"), ["web", "Moonship Workspaces/web-0000/fix"]);
+        assert_eq!(whole("inside a folder"), ["acme", "Moonship Workspaces/acme-0000/fix"]);
+        assert_eq!(whole("inside a repository"), ["app"]);
+        let mut projects = listed("beside");
+        let held = |projects: &Projects| projects.workspaces.iter().map(|ws| projects.held_in(ws).map(|folder| folder.rsplit('/').next().unwrap().to_owned()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(held(&projects), [["web", "server"], ["web", "server"]]);
+        // A repository that is a project too has its own.
+        let server = Workspace { root: "/home/dev/server".into(), folder: "/home/dev/server".into(), project: "server".into(), ..projects.workspaces[0].clone() };
+        projects.workspaces.push(Workspace { repositories: vec![], ..server });
+        assert_eq!(held(&projects), [vec!["web"], vec!["web", "server"], vec!["server"]]);
     }
 
     /// What the window hands an agent ends as what the computer hands it.

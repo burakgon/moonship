@@ -729,7 +729,7 @@ impl Viewer {
         if let Some(target) = self.files.as_deref().and_then(|file| self.file_target(file)) {
             return Some(target);
         }
-        bar.workspace_in_front().map(|ws| ws.folder.as_str()).filter(|f| !f.is_empty()).map(Self::folder_target)
+        bar.workspace_in_front().map(crate::app::projects::Workspace::whole).filter(|f| !f.is_empty()).map(Self::folder_target)
     }
 
     pub(super) fn open_in_button(&mut self, view: View) {
@@ -805,7 +805,14 @@ impl Viewer {
     pub(super) fn target_in_front(&self, of: &str, path: &str, line: Option<u32>) -> Option<Target> {
         let folder = self.folder_of(of)?;
         let full = Path::new(&folder).join(path).to_str()?.to_owned();
-        Some(Target { path: full, line, folder: false, root: Some(folder) })
+        Some(Target { path: full, line, folder: false, root: Some(self.opens_with(folder)) })
+    }
+
+    /// The folder an editor opens a file of `folder` with: of a piece of work
+    /// in several repositories all of it, as its row opens there.
+    pub(super) fn opens_with(&self, folder: String) -> String {
+        let work = self.bar.as_ref().and_then(Bar::workspace_in_front).filter(|ws| ws.several() && !ws.main());
+        work.map(|ws| ws.whole()).filter(|whole| Path::new(&folder).starts_with(whole)).map(str::to_owned).unwrap_or(folder)
     }
 
     /// A workspace's folder.
@@ -817,7 +824,11 @@ impl Viewer {
     pub(super) fn file_target(&self, file: &crate::app::files::Files) -> Option<Target> {
         let (_, full) = file.places()?;
         let front = self.files.as_deref().is_some_and(|f| std::ptr::eq(f, file));
-        let root = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.folder.clone()).filter(|f| !f.is_empty());
+        let root = self.bar.as_ref().and_then(Bar::workspace_in_front).and_then(|ws| match ws.several() {
+            true => self.folder_of(&self.repository_at(&full)).map(|folder| self.opens_with(folder)),
+            false => Some(ws.folder.clone()),
+        });
+        let root = root.filter(|f| !f.is_empty());
         Some(Target { path: full, line: if front { file.line_now().map(|l| l as u32) } else { None }, folder: false, root })
     }
 

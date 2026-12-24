@@ -1,11 +1,16 @@
 //! Search in the panel without parking a document or taking a key
 //! outside the field. The worker's names never leave the viewer.
+use super::roots::path_in;
 use super::*;
 use crate::app::{
-    files::{Recent, Search, parse},
+    files::{Among, Recent, Search, parse},
     look,
     text_field::TextField,
 };
+
+/// How long the files of several repositories wait for one that is slow to
+/// read: its own come in after that.
+const PATIENCE: Duration = Duration::from_millis(1500);
 
 /// Where what is typed goes in the field over the files, after its lens:
 /// as the shared search field has it, so that nothing moves when the field
@@ -15,12 +20,22 @@ pub(super) fn typed_in(field: Rect, scale: f64) -> Rect {
     Rect { x: field.x + px(30.), width: (field.width - px(36.)).max(0), ..field }
 }
 
+/// A folder it looks in alone, or a repository: which of the tree's folders
+/// that is in, by its id, what the paths there begin with, and what it is
+/// called.
+struct Scope {
+    id: String,
+    prefix: String,
+    told: String,
+}
+
 pub(super) struct Filter {
     field: TextField,
-    /// The files it looks among, and who looks: none until the folder has
-    /// been read.
-    among: Option<(Arc<Catalog>, Search)>,
-    scope: Option<String>,
+    /// The files it looks among, by the ids of the folders they are in, and
+    /// who looks: none until those have been read.
+    among: Option<(Among, Vec<String>, Search)>,
+    scope: Option<Scope>,
+    since: Instant,
     recent: Vec<usize>,
     hits: Vec<usize>,
     selected: usize,
@@ -31,11 +46,12 @@ pub(super) struct Filter {
 }
 
 impl Filter {
-    fn new(scope: Option<String>) -> Self {
+    fn new(scope: Option<Scope>) -> Self {
         Self {
             field: TextField::default(),
             among: None,
             scope,
+            since: Instant::now(),
             recent: vec![],
             hits: vec![],
             selected: 0,
@@ -49,23 +65,27 @@ impl Filter {
     fn early(&self) -> bool {
         self.among.is_none()
     }
+    /// Whether the files of one of the tree's folders are looked among.
+    pub(super) fn looks_in(&self, id: &str) -> bool {
+        self.scope.as_ref().is_none_or(|scope| scope.id == id)
+    }
     /// The same words, to be looked for in the folder as it was read again.
     pub(super) fn anew(self) -> Self {
         Self { among: None, ..self }
     }
     /// The folder has been read: what was typed, and a Return pressed
     /// meanwhile, count.
-    fn look_among(&mut self, view: View, catalog: Arc<Catalog>, recent: &Recent) -> bool {
-        let Some(worker) = Search::new(view, catalog.clone()) else { return false };
-        self.recent = recent.in_project(&catalog);
-        self.among = Some((catalog, worker));
+    fn look_among(&mut self, view: View, among: Among, ids: Vec<String>, recent: &Recent) -> bool {
+        let Some(worker) = Search::new(view, among.clone()) else { return false };
+        self.recent = recent.among(&among);
+        self.among = Some((among, ids, worker));
         let submit = self.submit;
         self.search();
         self.submit = submit;
         true
     }
     fn waiting(&self) -> bool {
-        self.among.as_ref().is_none_or(|(_, worker)| worker.waiting)
+        self.among.as_ref().is_none_or(|(_, _, worker)| worker.waiting)
     }
     fn search(&mut self) {
         self.submit = false;
@@ -74,15 +94,15 @@ impl Filter {
         self.hover = None;
         self.offset = 0.;
         self.selected = 0;
-        if let Some((_, worker)) = &mut self.among {
+        if let Some((_, _, worker)) = &mut self.among {
             worker.filter(&self.field.value, &self.recent);
         }
     }
     fn poll(&mut self, view: View) -> bool {
-        let Some((catalog, worker)) = &mut self.among else { return false };
+        let Some((among, _, worker)) = &mut self.among else { return false };
         if let Some(mut hits) = worker.ready() {
-            if let Some(prefix) = &self.scope {
-                hits.retain(|&i| catalog.paths[i].starts_with(prefix));
+            if let Some(scope) = &self.scope {
+                hits.retain(|&i| among.at(i).is_some_and(|(_, path)| path.starts_with(&scope.prefix)));
             }
             self.hits = hits;
             view.request_frame();
@@ -90,9 +110,15 @@ impl Filter {
         }
         false
     }
-    fn path(&self, i: usize) -> Option<&str> {
-        let (catalog, _) = self.among.as_ref()?;
-        catalog.paths.get(*self.hits.get(i)?).map(String::as_str)
+    /// What is told of a file found.
+    fn told(&self, i: usize) -> Option<Cow<'_, str>> {
+        self.among.as_ref()?.0.told(*self.hits.get(i)?)
+    }
+    /// Its path in the tree.
+    fn path(&self, i: usize) -> Option<String> {
+        let (among, ids, _) = self.among.as_ref()?;
+        let (at, path) = among.at(*self.hits.get(i)?)?;
+        Some(path_in(ids.get(at)?, path))
     }
     fn page(l: &Layout) -> usize {
         (l.list.height / (l.step * 2)) as usize
@@ -128,7 +154,7 @@ impl Filter {
         let _ = writeln!(out, "explorer find {} text {}", l.find, self.field.value);
         let _ = writeln!(out, "explorer done {}", l.more);
         for (i, r) in self.rows(l) {
-            if let Some(path) = self.path(i) {
+            if let Some(path) = self.told(i) {
                 let _ = writeln!(out, "explorer-result {path} {r}");
             }
         }
@@ -139,7 +165,7 @@ impl Filter {
         let px = |n: f64| (n * scale).round() as i32;
         let title = self.scope.as_ref().map_or_else(
             || "Find file".to_string(),
-            |s| format!("Find in {}", s.trim_end_matches('/')),
+            |scope| format!("Find in {}", scope.told),
         );
         p.text(l.title, &title, Style::Heading, Align::Start, c.label);
         p.icon(l.more, Icon::Close, c.secondary);
@@ -173,7 +199,7 @@ impl Filter {
             );
         }
         for (i, r) in self.rows(l) {
-            let Some(path) = self.path(i) else { continue };
+            let Some(path) = self.told(i) else { continue };
             if i == self.selected {
                 p.fill(r, 5., c.focus);
             } else if self.hover == Some(i) {
@@ -188,7 +214,7 @@ impl Filter {
                     c.secondary
                 },
             );
-            let (dir, name) = path.rsplit_once('/').unwrap_or(("Project root", path));
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("Project root", &path));
             let line = Rect {
                 x: r.x + px(32.),
                 width: r.width - px(41.),
@@ -220,12 +246,19 @@ impl Filter {
 }
 
 impl Viewer {
-    pub(super) fn find_in_tree(&mut self, view: View, scope: Option<String>) {
+    /// Opens it over the tree, for the files of a folder of that alone or for
+    /// all.
+    pub(super) fn find_in_tree(&mut self, view: View, folder: Option<&str>) {
         let tree = &mut self.explorer;
         // Also while the folder is being read; not where it cannot be.
-        if tree.source.is_none() || tree.catalog.is_none() && tree.error.is_some() {
+        if tree.source.is_none() || !tree.roots.is_empty() && tree.roots.iter().all(|root| root.catalog.is_none() && (root.error.is_some() || root.missing)) {
             return;
         }
+        let scope = folder.and_then(|folder| {
+            let (at, inner) = tree.within(folder)?;
+            let prefix = if inner.is_empty() { String::new() } else { format!("{inner}/") };
+            Some(Scope { id: tree.roots[at].id.clone(), prefix, told: tree.told_path(folder).into_owned() })
+        });
         tree.filter = Some(Filter::new(scope));
         tree.pressed = None;
         tree.hover = None;
@@ -233,11 +266,26 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Gives the search over the files their list, once there is one.
+    /// Gives the search over the files their list, once there is one: of
+    /// several repositories once each was read, or most of them were for a
+    /// while.
     pub(super) fn feed_tree_search(&mut self, view: View) {
         let tree = &mut self.explorer;
-        let (Some(filter), Some(catalog)) = (&mut tree.filter, &tree.catalog) else { return };
-        if filter.early() && !filter.look_among(view, catalog.clone(), &self.recent_files) {
+        let several = tree.several();
+        let Some(filter) = tree.filter.as_mut().filter(|filter| filter.early()) else { return };
+        let asked = || tree.roots.iter().filter(|root| filter.looks_in(&root.id));
+        if asked().any(|root| root.catalog.is_none() && root.error.is_none() && !root.missing) {
+            let left = PATIENCE.saturating_sub(filter.since.elapsed());
+            if !several || !left.is_zero() {
+                return if several { view.waker().wake_after(left) };
+            }
+        }
+        let way = |name: &str| if name.is_empty() { String::new() } else { format!("{name}/") };
+        let (ids, lists): (Vec<String>, Vec<_>) = asked().filter_map(|root| Some((root.id.clone(), (way(&root.name), root.catalog.clone()?)))).unzip();
+        if !several && lists.is_empty() {
+            return;
+        }
+        if !filter.look_among(view, Among::several(lists), ids, &self.recent_files) {
             tree.filter = None;
             self.search(view, crate::app::finder::Scope::Everything);
         }
@@ -277,6 +325,7 @@ impl Viewer {
         let mut changed = false;
         let mut open = false;
         let mut close = false;
+        let mut undo = false;
         let mut handled = true;
         match event {
             Event::Wake => {
@@ -345,6 +394,14 @@ impl Viewer {
                         close = true;
                         handled = false;
                     }
+                    // What the bar under it says goes, or is undone.
+                    MouseKind::Down if m.button == 0 && l.told.is_some_and(|(bar, _)| bar.contains(m.x, m.y)) => {
+                        undo = l.told.and_then(|(_, undo)| undo).is_some_and(|r| r.contains(m.x, m.y));
+                        close = undo;
+                        if !undo {
+                            tree.manage.dismiss();
+                        }
+                    }
                     MouseKind::Down if m.button == 0 => {
                         f.submit = false;
                         f.pressed = hit;
@@ -396,15 +453,18 @@ impl Viewer {
         }
         if open
             && f.field.composing.is_empty()
-            && let Some(path) = f.path(f.selected).map(str::to_owned)
+            && let Some(path) = f.path(f.selected)
         {
             let line = parse(&f.field.value).1.unwrap_or(1);
             tree.filter = None;
             tree.reveal(&l, &path);
-            self.open_file(view, id, path, line);
+            self.open_in_tree(view, id, &path, line);
             view.request_frame();
         } else if close {
             tree.filter = None;
+        }
+        if undo {
+            self.undo_in_tree(view);
         }
         if !matches!(event, Event::Wake) {
             view.request_frame();

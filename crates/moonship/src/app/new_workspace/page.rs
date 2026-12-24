@@ -111,7 +111,7 @@ impl NewWorkspace {
     /// newest first: three at most.
     pub(super) fn recent(&self, bar: &Bar) -> Vec<&Conversation> {
         let Some(source) = &self.source else { return vec![] };
-        let mut folders: Vec<&str> = bar.projects.saved().filter(|ws| ws.root == source.root).map(|ws| ws.folder.as_str()).collect();
+        let mut folders: Vec<&str> = bar.projects.saved().filter(|ws| ws.root == source.root).flat_map(|ws| bar.projects.held_in(ws)).collect();
         folders.push(&source.root);
         let here = |folder: &str| folders.iter().any(|here| folder == *here || folder.strip_prefix(here).is_some_and(|rest| rest.starts_with('/')));
         let mut rows: Vec<&Conversation> = self.recent.rows.iter().filter(|c| here(&c.folder)).collect();

@@ -764,3 +764,144 @@ fn the_page_of_a_project_has_its_repositories_and_what_is_each_ones_own() {
     assert!(!host.ok(&["projects", "settings", web.to_str().unwrap()]).contains(r#""start":"develop""#));
     says(app, "Set for server");
 }
+
+/// The rows of the tree from the top, a folder with "/" behind its name.
+fn tree(app: &mut App) -> Vec<String> {
+    let of = |line: &str| {
+        let (rest, end) = line.strip_prefix("explorer-folder ").map(|rest| (rest, "/")).or_else(|| line.strip_prefix("explorer-file ").map(|rest| (rest, "")))?;
+        Some(format!("{}{end}", rest.split(' ').next()?))
+    };
+    app.scene().lines().filter_map(of).collect()
+}
+
+/// Files has each repository as a folder at its top, with the one chosen in
+/// Changes open; what is opened, made, renamed or found there is that one's.
+#[test]
+fn the_files_of_each_repository_stand_under_its_name() {
+    let mut both = Both::with(changed);
+    both.says("next Commit in web off");
+    let (app, server) = (&mut both.app, &both.server);
+    app.click("button files");
+    until(|| tree(app) == ["web/", "web/src/", "web/README.md", "server/"]);
+    // One that is folded is not read, and has the dot of a folder with
+    // changes.
+    see(app, "\nexplorer-root web open\n");
+    see(app, "\nexplorer-root server folded changed\n");
+    until(|| app.scene().lines().any(|line| line.starts_with("explorer-status web/README.md ") && line.ends_with(" M")));
+    app.click("explorer-folder server");
+    until(|| tree(app).contains(&"server/notes.txt".to_owned()));
+    see(app, "\nexplorer-root server open\n");
+    until(|| app.scene().lines().any(|line| line.starts_with("explorer-status server/notes.txt ") && line.ends_with(" ?")));
+    let (x, y) = app.center_of("explorer-folder server");
+    app.ask(&format!("mouse move 0 {x} {y}"));
+    until(|| app.ask("tip").contains(server.to_str().unwrap()));
+    // A file there opens as one of that repository, beside the same shell.
+    app.click("explorer-file server/README.md");
+    until(|| labels(app) == ["README.md"]);
+    app.click("explorer-file web/README.md");
+    until(|| labels(app) == ["server/README.md", "web/README.md"]);
+    // Its own menu makes files in it; its name and its place are not the
+    // tree's to change.
+    let menu = app.menu_of("explorer-folder server");
+    assert!(!menu.iter().any(|item| ["Rename…", "Duplicate", "Copy Relative Path", "Move to Trash"].contains(&item.as_str())), "{menu:?}");
+    app.choose("New File…");
+    see(app, "\nfiles tree-name ");
+    type_keys(app, "todo.txt");
+    app.ask(starting::RETURN);
+    until(|| server.join("todo.txt").is_file());
+    until(|| labels(app).contains(&"todo.txt".to_owned()));
+    until(|| tree(app).contains(&"server/todo.txt".to_owned()));
+    app.menu_of("explorer-file server/todo.txt");
+    app.choose("Rename…");
+    see(app, "\nfiles tree-name ");
+    app.ask("command 21");
+    type_keys(app, "done.txt");
+    app.ask(starting::RETURN);
+    until(|| server.join("done.txt").is_file() && !server.join("todo.txt").exists());
+    // The tab went with the file.
+    until(|| labels(app).contains(&"done.txt".to_owned()));
+    until(|| tree(app).contains(&"server/done.txt".to_owned()));
+    // Find file looks in all of them, and in one from its menu.
+    let found = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("explorer-result ")?.split(' ').next().map(str::to_owned)).collect::<Vec<_>>();
+    app.click("explorer find");
+    app.ask("commit draw");
+    until(|| found(app) == ["web/src/draw.rs", "server/src/draw.rs"]);
+    app.ask("key down 7d 0 ef9c81 ef9c81 ef9c81");
+    app.ask(starting::RETURN);
+    until(|| labels(app).contains(&"draw.rs".to_owned()));
+    see(app, "\nexplorer-file server/src/draw.rs ");
+    app.menu_of("explorer-folder server");
+    app.choose("Find in Folder");
+    app.ask("commit readme");
+    until(|| found(app) == ["server/README.md"]);
+    app.ask("key down 35 0 1b 1b 1b");
+    // Everything closes: first what is in them, then they.
+    app.menu_from("files tree-more");
+    app.choose("Collapse All Folders");
+    until(|| tree(app).contains(&"web/src/".to_owned()) && !tree(app).contains(&"server/src/draw.rs".to_owned()));
+    app.menu_from("files tree-more");
+    app.choose("Collapse All Folders");
+    until(|| tree(app) == ["web/", "server/"]);
+}
+
+/// Of a folder that holds repositories the tree has those, and then the files
+/// that lie beside them, wherever in it the Terminal works.
+#[test]
+fn files_beside_the_repositories_of_a_folder_stand_under_them() {
+    let host = Client::new();
+    let [api, _] = ["acme/api", "acme/web"].map(|name| repository(&host, name));
+    let acme = host.0.join("acme");
+    std::fs::write(acme.join("notes.md"), "for both\n").unwrap();
+    host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    shell_in(&host, &acme);
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, "\nship-repository 0 ");
+    app.click("button files");
+    until(|| tree(&mut app) == ["api/", "api/src/", "api/README.md", "web/", "notes.md"]);
+    // The shell goes into one of them: the tree stays, and so do its files.
+    host.ok(&["write", "1", &format!("cd {}\r", api.display())]);
+    app.click("explorer-file notes.md");
+    until(|| labels(&mut app) == ["notes.md"]);
+    see(&mut app, "\nfiles-lines ");
+    assert_eq!(tree(&mut app), ["api/", "api/src/", "api/README.md", "web/", "notes.md"]);
+    // Something new with nothing chosen goes beside them.
+    app.menu_of("explorer-file notes.md");
+    app.choose("New File…");
+    see(&mut app, "\nfiles tree-name ");
+    type_keys(&mut app, "plan.md");
+    app.ask(starting::RETURN);
+    until(|| acme.join("plan.md").is_file());
+    until(|| tree(&mut app) == ["api/", "api/src/", "api/README.md", "web/", "notes.md", "plan.md"]);
+}
+
+/// Search and "@" in a chat find the files of every repository of the
+/// workspace: those of the one that is worked in first, the others by the
+/// name of theirs, or by the way there an agent takes.
+#[test]
+fn search_and_an_at_sign_find_the_files_of_every_repository() {
+    let mut both = Both::with(|host, web, _| {
+        let script = host.0.join("chat.jsonl");
+        std::fs::write(&script, talking::DONE).unwrap();
+        let chat = host.command(&["open", "--tab", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", script.to_str().unwrap()]).current_dir(web).output().unwrap();
+        assert!(chat.status.success(), "{chat:?}");
+    });
+    let app = &mut both.app;
+    app.search("draw");
+    until(|| {
+        let files: Vec<String> = app.picks().into_iter().map(|row| row.trim_start_matches('*').to_owned()).filter(|row| row.starts_with("draw.rs")).collect();
+        files == ["draw.rs | web/src", "draw.rs | server/src"]
+    });
+    app.pick("draw.rs | server/src");
+    until(|| labels(app) == ["draw.rs"]);
+    until(|| app.scene().lines().any(|line| line.starts_with("files-lines ")));
+    assert!(app.scene().lines().any(|line| line.starts_with("changes ") || line.starts_with("file-line 1 ")), "{}", app.scene());
+    app.click("tab 2");
+    see(app, "\ntalk-composer ");
+    app.click("talk-composer");
+    app.ask("commit @draw");
+    let offered = |app: &mut App| app.scene().lines().filter_map(|line| line.strip_prefix("talk-dock menu-")).map(|line| line.splitn(6, ' ').nth(5).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    until(|| offered(app) == ["draw.rs | src", "draw.rs | ../server/src"]);
+}
