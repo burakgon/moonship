@@ -11,6 +11,7 @@ import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.util.Locale
 import java.util.TimeZone
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -27,8 +28,8 @@ class NewWorkTest {
     private val notes = WorkspaceInfo("notes", "notes", "/w/notes", "notes", "/w/notes", "", emptyList(), false)
     private val clock = PlanClock(1_800_000_000, TimeZone.getTimeZone("UTC"), Locale.ENGLISH)
 
-    private fun listing(last: LastStart? = null, named: Boolean = true, rows: List<WorkspaceInfo> = listOf(orbit, retry, notes), profiles: List<AgentProfile>? = listOf(claude, work, codex)) =
-        ProjectListing(rows, listOf("claude", "codex"), named, true, listOf("claude", "codex"), listOf("claude"), false, profiles, last)
+    private fun listing(last: LastStart? = null, named: Boolean = true, rows: List<WorkspaceInfo> = listOf(orbit, retry, notes), profiles: List<AgentProfile>? = listOf(claude, work, codex),
+        chats: List<String> = listOf("claude")) = ProjectListing(rows, listOf("claude", "codex"), named, true, listOf("claude", "codex"), chats, false, profiles, last)
     private fun there(listing: ProjectListing = listing(), last: String? = null, chats: Boolean = true, plans: Map<String, PlanReading> = emptyMap(),
         models: Map<String, List<AgentModel>> = emptyMap(), atWork: (String) -> List<Worker> = { emptyList() }, known: Boolean = true, reached: Boolean = true): StartThere {
         fun reading(profile: AgentProfile) = plans[profile.id]
@@ -224,6 +225,42 @@ class NewWorkTest {
         assertEquals(StartClaim.Unread("It could not be read."), claim(waits, slow = true, unread = "It could not be read."))
         assertEquals(StartClaim.Sent, claim(waits, sent = true, slow = true))
         assertEquals(StartClaim.Net, claim(waits, away = true, sent = true))
+    }
+
+    /** Codex's commands go without the project's variables in a Terminal: the page says it of the accounts and the project its computer told, where a chat could be
+     * chosen, after a plan that is used up. */
+    @Test fun thePageSaysThatCodexGoesWithoutTheVariablesInATerminal() {
+        val draft = draft()
+        draft.choose("codex")
+        draft.chat = false
+        val chats = listing(chats = listOf("claude", "codex"))
+        fun told(from: String?, computer: String = "studio", root: String = "/w/orbit") =
+            StartWithheld.of(computer, root, JSONObject("""{"version":1,"branch":"work/{name}","variables":{"KEY":"secret"}${from?.let { ""","withheldFrom":[$it]""" }.orEmpty()}}"""))
+        fun claim(there: StartThere = there(chats), told: StartWithheld? = told(""""codex","codex@work"""")) =
+            StartNow(there, draft, null, told).claim(english, clock, away = false, sent = false, slow = false, unread = null)
+        // Its Codex can be no chat: nothing is said of one.
+        assertNull(claim(there()))
+        assertEquals(StartClaim.Withheld, claim())
+        draft.chat = true
+        assertNull(claim())
+        draft.chat = false
+        // Told an effort, it runs them by itself.
+        draft.choose("codex", ModelPick("gpt-6", "high"))
+        assertNull(claim())
+        draft.choose("codex", ModelPick("gpt-6"))
+        assertEquals(StartClaim.Withheld, claim())
+        assertTrue(claim(there(chats, plans = mapOf("codex" to usedUp()))) is StartClaim.Spent)
+        // Another computer told it, or it is of another project or account, or of nobody; an older computer says nothing of it.
+        val codex = """"codex""""
+        for (other in listOf(told(codex, computer = "elsewhere"), told(codex, root = "/w/notes"), told(""""codex@work""""), told(""), told(null), null)) assertNull(claim(told = other))
+        draft.choose("claude")
+        assertNull(claim())
+        draft.choose("codex")
+        assertEquals(StartClaim.Withheld, claim())
+        draft.choose(notes, "studio")
+        assertNull(claim())
+        // A project without Git has variables as well.
+        assertEquals(StartClaim.Withheld, claim(told = told(codex, root = "/w/notes")))
     }
 
     @Test fun wordsTooLongToStartWithGoAsAChatOrNotAtAll() {

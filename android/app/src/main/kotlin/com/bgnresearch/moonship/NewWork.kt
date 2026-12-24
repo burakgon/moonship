@@ -23,6 +23,8 @@ internal class NewWork(val fleet: Fleet, draft: StartDraft) : Panel, Closeable {
     var opening by mutableStateOf(false)
     /** The branches of the project, as they were read last. */
     var branches by mutableStateOf<StartBranches?>(null)
+    /** Whose commands go without the project's variables, as the computer told last. */
+    var withheld by mutableStateOf<StartWithheld?>(null)
     /** Why a conversation was not gone on with. */
     var refusal by mutableStateOf<ResumeNote?>(null)
     /** The computer of the project is to be reached, as the page opens over one that is away. */
@@ -163,5 +165,5 @@ internal fun NewWork.now(): StartNow {
     val say = engineSays()
     val words = appWords()
     val clock = planClock(host?.clockNow ?: 0)
-    return StartNow(host?.there(fleet, say, words, clock, opening), draft, branches)
+    return StartNow(host?.there(fleet, say, words, clock, opening), draft, branches, withheld)
 }

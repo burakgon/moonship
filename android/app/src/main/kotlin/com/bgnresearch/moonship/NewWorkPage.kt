@@ -178,10 +178,13 @@ private fun reads(page: NewWork, now: StartNow, host: Computer?): Boolean {
     }
     /** The project, once it is known to have branches to start from. */
     val started = now.branches?.source?.takeIf { now.git }
-    LaunchedEffect(host, link, started) {
-        if (host == null || link == null || source == null || started == null) return@LaunchedEffect
+    // How the computer names a new branch, and whose commands go without the project's variables: that is to be known where there are no branches, too.
+    LaunchedEffect(host, link, if (now.git) started else source?.id) {
+        if (host == null || link == null || source == null || now.git && started == null) return@LaunchedEffect
         val naming = try {
-            BranchNaming.of(ProjectDirectory(host::request).answer("settings", source.root))
+            val settings = ProjectDirectory(host::request).answer("settings", source.root)
+            page.withheld = StartWithheld.of(host.id, source.root, settings)
+            BranchNaming.of(settings)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -394,6 +397,7 @@ private fun StartLine(page: NewWork, host: Computer?, claim: StartClaim) {
         is StartClaim.Failed -> NetLine(Net.Failed, saidSentences(claim.why), tag = "new-workspace-problem")
         is StartClaim.Stays -> NetLine(Net.NeedsYou, claim.why, tag = "new-workspace-note")
         is StartClaim.Spent -> NetLine(Net.Limited, claim.why, tag = "new-workspace-spent")
+        StartClaim.Withheld -> NetLine(Net.Terminal, t(R.string.new_work_withheld), tag = "new-workspace-withheld")
     }
 }
 

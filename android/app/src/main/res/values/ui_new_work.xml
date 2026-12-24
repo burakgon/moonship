@@ -79,6 +79,7 @@
     <string name="new_work_spent_until">%1$s’s plan is used up until %2$s.</string>
     <string name="new_work_spent_instead">%1$s’s plan is used up. %2$s starts instead.</string>
     <string name="new_work_spent">%1$s’s plan is used up.</string>
+    <string name="new_work_withheld">Codex’s commands in a Terminal go without this project’s variables. In a chat they have them.</string>
     <!-- What became of it -->
     <string name="new_work_branch_gone">That branch is gone. Choose another one to start from.</string>
     <string name="new_work_nothing_started">%1$s Nothing was started. Try again.</string>

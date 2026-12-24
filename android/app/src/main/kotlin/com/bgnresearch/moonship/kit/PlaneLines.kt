@@ -128,6 +128,8 @@ internal enum class Net {
     Failed,
     /** The program that ran there has ended. */
     Over,
+    /** Nothing is wrong: it is to be known of what runs in a Terminal. */
+    Terminal,
 }
 
 /** The connection's state and its one way on, on a plane over the field or the keys: "Studio is offline" with Connect, "Connecting
@@ -148,6 +150,7 @@ internal fun NetLine(state: Net, words: String, modifier: Modifier = Modifier, t
                 Net.Limited -> StatusGlyph(Status.Limit, size = 18.dp.grown(), silent = true)
                 Net.Failed -> StatusGlyph(Status.Failed, size = 18.dp.grown(), silent = true)
                 Net.Over -> Glyph(G.CircleStop, tint = ink.muted, size = 18.dp.grown())
+                Net.Terminal -> Glyph(G.Terminal, tint = ink.muted, size = 18.dp.grown())
             }
         }
         LineWords(words, action, if (tag.isEmpty()) "" else "$tag-action", {

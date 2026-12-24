@@ -4,14 +4,19 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -177,6 +182,40 @@ internal class NewWorkFlowTest : Tour() {
     /** Where [tag] stands in the window; nothing where it gave way to the rest. */
     private fun bounds(tag: String): Rect? = ui.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull { it.layoutInfo.isPlaced && it.size.height > 0 }
         ?.let { Rect(it.positionInWindow, Size(it.size.width.toFloat(), it.size.height.toFloat())) }
+
+    /** Of a project with variables the page says that Codex's commands go without them in its Terminal, and nothing where it opens as a chat, with an effort of its own or
+     * before there is one; so of a project without Git, whose page asks for no branches. Its Codex answers chats: `sample joined=chat`. */
+    @Test fun thatCodexGoesWithoutTheVariablesInItsTerminalIsSaid() {
+        assumeTrue(options.getString("joined") == "chat")
+        fun variable(project: WorkspaceInfo) = runBlocking(Dispatchers.Main) {
+            ProjectDirectory(here::request).answer("settings", project.root, "variable", "API_URL=http://localhost:4000")
+        }
+        val project = project()
+        val plain = ui.runOnUiThread<WorkspaceInfo> { here.projects.listing.primaries().first { !it.git } }
+        val none = page(project)
+        go("new-workspace-agent", "start-agent-codex", "new-workspace-terminal")
+        assertFalse(exists("new-workspace-withheld"))
+        main { fleet.back(); fleet.app.starts.end(none) }
+        for ((at, each) in listOf(project, plain).withIndex()) {
+            variable(each)
+            if (each.git) page(each) else {
+                main { fleet.openProject(here, each) }
+                wait("new-workspace-task")
+            }
+            go("new-workspace-agent", "start-agent-codex", "new-workspace-terminal")
+            wait("new-workspace-withheld")
+            node("new-workspace-withheld").assertIsDisplayed()
+            shot("work-withheld-$at", 500)
+            tap("new-workspace-chat")
+            gone("new-workspace-withheld")
+            tap("new-workspace-terminal")
+            wait("new-workspace-withheld")
+            main { fleet.newWork!!.draft.choose("codex", ModelPick("", "high")) }
+            gone("new-workspace-withheld")
+            main { val draft = fleet.newWork!!.draft; fleet.back(); fleet.app.starts.end(draft) }
+            waitFor("no page") { fleet.newWork == null }
+        }
+    }
 
     /** With few words and with many, and with files: the field and Start stand over the keyboard, and what is over the field is whole or not there. */
     @Test fun startIsNeverUnderTheKeyboard() {

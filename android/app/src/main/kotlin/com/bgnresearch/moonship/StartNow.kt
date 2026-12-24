@@ -8,6 +8,7 @@ import com.bgnresearch.moonship.bridge.LastStart
 import com.bgnresearch.moonship.bridge.PlanReading
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
+import org.json.JSONObject
 
 /** A computer as new work sees it, at one moment. */
 internal class StartThere(
@@ -67,12 +68,25 @@ internal data class StartBranches(
     val naming: BranchNaming? = null,
 )
 
+/** The accounts whose agent's commands go without a project's variables in its Terminal, as the project's computer told: none where the project has no variables, or
+ * its computer says nothing of them. */
+internal data class StartWithheld(val computer: String, val root: String, val from: Set<String>) {
+    companion object {
+        /** Of the settings that a [computer] told of the project at [root]. */
+        fun of(computer: String, root: String, settings: JSONObject): StartWithheld {
+            val told = settings.optJSONArray("withheldFrom")
+            return StartWithheld(computer, root, (0 until (told?.length() ?: 0)).mapNotNullTo(HashSet()) { told?.opt(it) as? String })
+        }
+    }
+}
+
 /** What new work would start now: what was chosen for it in [draft], and where nothing was, what the project and its computer start with. */
 internal class StartNow(
     /** The computer it starts on, reached or not; null where there is none. */
     val there: StartThere?,
     private val draft: StartDraft,
     read: StartBranches? = null,
+    private val told: StartWithheld? = null,
 ) {
     /** The project it starts in, as its computer lists it now. The one it last told of stands while it cannot be asked. */
     val source: WorkspaceInfo?
@@ -131,6 +145,10 @@ internal class StartNow(
     }
     /** Who starts in its place, as its plan is used up. */
     val standIn: StandIn? get() = profile?.let { there?.standIn(it) }
+    /** The commands of its agent go without the project's variables as it starts here, and would have them in a chat. A Codex told an effort runs them by itself, and
+     * has them. */
+    val withheld: Boolean get() = canChat && !chat && choice.effort.isEmpty() && profile != null &&
+        told != null && told.computer == there?.id && told.root == source?.root && profile.id in told.from
 
     // Where.
 
@@ -271,6 +289,7 @@ internal class StartNow(
         sent -> StartClaim.Sent
         !known -> unread?.let(StartClaim::Unread) ?: StartClaim.Waits.takeIf { slow }
         else -> draft.problem?.let(StartClaim::Failed) ?: (stays(say) ?: missed(say) ?: out(say))?.let(StartClaim::Stays) ?: spent(say, clock)?.let(StartClaim::Spent)
+            ?: StartClaim.Withheld.takeIf { withheld }
     }
 
     /** Files that were chosen for the words and are not on this device any more. */
@@ -312,6 +331,8 @@ internal sealed interface StartClaim {
     data class Stays(val why: String) : StartClaim
     /** The agent's plan is used up. */
     data class Spent(val why: String) : StartClaim
+    /** The agent's commands go without the project's variables. */
+    data object Withheld : StartClaim
 }
 
 /** The one marked as the project's default branch, else the first, which is checked out in its folder. */

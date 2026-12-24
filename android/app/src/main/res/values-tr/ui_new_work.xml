@@ -79,6 +79,7 @@
     <string name="new_work_spent_until">%1$s hesabının planı doldu; %2$s olunca yenilenir.</string>
     <string name="new_work_spent_instead">%1$s hesabının planı doldu. Yerine %2$s başlar.</string>
     <string name="new_work_spent">%1$s hesabının planı doldu.</string>
+    <string name="new_work_withheld">Codex’in Terminal’de çalıştırdığı komutlar bu projenin değişkenlerini almaz. Sohbette alır.</string>
     <!-- Ne olduğu -->
     <string name="new_work_branch_gone">O dal artık yok. Başlamak için başka bir dal seçin.</string>
     <string name="new_work_nothing_started">%1$s Hiçbir şey başlatılmadı. Tekrar deneyin.</string>
