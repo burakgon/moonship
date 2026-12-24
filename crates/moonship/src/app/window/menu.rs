@@ -50,6 +50,11 @@ pub(super) enum Offer {
     Off,
     /// A Pane, a Helper or a browser page gets a tab of its own.
     Detach(u32),
+    /// Agents to put to sleep, one alone after a question where it would
+    /// lose something; agents to wake; and all quiet ones of a computer.
+    Sleep(Vec<super::sleeping::Sleeper>, bool),
+    Wake(Vec<super::sleeping::Sleeper>),
+    SleepQuiet(String),
     Close(u32),
     /// All the Panes of a tab.
     CloseTab(Vec<u32>),
@@ -859,7 +864,8 @@ impl Viewer {
             Some(Pressed::Pane(i)) => {
                 let Some(pane) = self.panes.get(i) else { return false };
                 let modes = lock(&pane.live).screen.modes();
-                if modes.mouse != vt::MouseTracking::None && held & modifiers::SHIFT == 0 {
+                let asleep = pane.asleep;
+                if modes.mouse != vt::MouseTracking::None && held & modifiers::SHIFT == 0 && !asleep {
                     return false;
                 }
                 let (id, (selected, pastes)) = (pane.id, find_card::copies_and_pastes(pane));
@@ -876,7 +882,8 @@ impl Viewer {
                 if selected {
                     menu.copy();
                 }
-                if pastes {
+                // A sleeper takes nothing, and keeps what it said.
+                if pastes && !asleep {
                     menu.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
                 }
                 menu.add("Select All", Offer::Command(Command::SelectAll));
@@ -887,10 +894,13 @@ impl Viewer {
                     menu.keyed("Add to Chat", Offer::Command(Command::AddToChat), Command::AddToChat);
                 }
                 menu.rule();
-                menu.keyed("Clear Scrollback", Offer::Command(Command::ClearScrollback), Command::ClearScrollback);
-                menu.rule();
+                if !asleep {
+                    menu.keyed("Clear Scrollback", Offer::Command(Command::ClearScrollback), Command::ClearScrollback);
+                    menu.rule();
+                }
                 self.beside_items(&mut menu, id);
                 menu.rule();
+                self.sleep_item(&mut menu, &[(self.connection.name().to_owned(), id)], 1);
                 menu.keyed("Close", Offer::Close(id), Command::CloseTerminal);
             }
             _ => match self.bar.as_ref().and_then(|bar| bar.button_at(x, y)) {
@@ -958,7 +968,7 @@ impl Viewer {
             return self.page_tab_menu(id);
         }
         self.tab_jobs(&mut menu, id, Offer::Rename(id));
-        self.tab_end(&mut menu, id, whole);
+        self.tab_end(&mut menu, id, whole, true);
         menu
     }
 
@@ -985,8 +995,10 @@ impl Viewer {
         }
     }
 
-    /// What a tab's menu ends with: where it can go, then Close.
-    fn tab_end(&self, menu: &mut Menu, id: u32, whole: bool) {
+    /// What a tab's menu ends with: where it can go, whether its agent
+    /// sleeps where the menu does not say that of all rows chosen, then
+    /// Close.
+    fn tab_end(&self, menu: &mut Menu, id: u32, whole: bool, sleeps: bool) {
         let Some(bar) = &self.bar else { return };
         menu.rule();
         // The tab moves into a split, or back (0.31): nothing is split off
@@ -995,6 +1007,10 @@ impl Viewer {
         menu.rule();
         // ⌘W closes one Pane.
         let panes: Vec<_> = bar.split_of(id).iter().copied().filter(|&id| bar.browsers.page(id).is_none()).collect();
+        if sleeps {
+            let agents = if whole { &panes[..] } else { &[id] };
+            self.sleep_item(menu, &agents.iter().map(|&id| (self.connection.name().to_owned(), id)).collect::<Vec<_>>(), 1);
+        }
         if whole && panes.len() > 1 {
             menu.add("Close", Offer::CloseTab(panes));
         } else {
@@ -1102,14 +1118,17 @@ impl Viewer {
             // of the row before where it can go.
             Action::Agent { computer, terminal } if computer == self.connection.name() => {
                 self.tab_jobs(&mut menu, terminal, Offer::RenameRow(terminal));
-                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
-                self.tab_end(&mut menu, terminal, false);
+                let several = self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal), None);
+                self.tab_end(&mut menu, terminal, false, !several);
             }
             Action::Agent { computer, terminal } => {
                 let row = crate::rows::Row::Terminal(terminal);
                 menu.caption(&bar.row_words(&computer, &row));
                 menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
-                self.tidy_items(&mut menu, &computer, row, None);
+                if !self.tidy_items(&mut menu, &computer, row, None) {
+                    menu.rule();
+                    self.sleep_item(&mut menu, &[(computer, terminal)], 1);
+                }
             }
             Action::Helper { computer, terminal } => {
                 let here = computer == self.connection.name();
@@ -1132,6 +1151,7 @@ impl Viewer {
                     menu.add("Add Project…", Offer::AddProjectOn(name.clone()));
                     menu.rule();
                 }
+                self.quiet_item(&mut menu, &name);
                 if let Some(connected) = connected {
                     menu.add(if connected { "Disconnect" } else { "Connect" }, Offer::Connect(name.clone(), !connected));
                     menu.rule();
@@ -1185,6 +1205,15 @@ impl Viewer {
         match offer {
             Offer::Act(act) => self.take_act(view, act),
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
+            Offer::Sleep(agents, alone) => {
+                self.put_to_sleep(view, &agents, alone);
+                self.let_go_of_rows(view);
+            }
+            Offer::Wake(agents) => {
+                self.wake_agents(view, &agents);
+                self.let_go_of_rows(view);
+            }
+            Offer::SleepQuiet(computer) => self.sleep_quiet(view, &computer),
             Offer::List(action) => self.list_action(view, action),
             Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
             Offer::Resume(route, conversation, chat) => {

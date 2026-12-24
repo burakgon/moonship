@@ -109,7 +109,7 @@ fn stayed_words(stayed: usize, of: usize) -> String {
 
 impl Viewer {
     /// The connection to a computer by its name in the list.
-    fn route_of(&self, computer: &str) -> Option<Connection> {
+    pub(super) fn route_of(&self, computer: &str) -> Option<Connection> {
         if computer == self.connection.name() {
             return Some(self.connection.clone());
         }
@@ -342,7 +342,7 @@ impl Viewer {
         let mut menu = Menu::new();
         let now = crate::core::seconds();
         if self.all_put(&rows, |put| matches!(put, Put::Snoozed(_))) {
-            menu.add("Wake Now", Offer::List(Action::Put { rows: rows.clone(), how: How::Back }));
+            menu.add("Bring Back Now", Offer::List(Action::Put { rows: rows.clone(), how: How::Back }));
             menu.rule();
         }
         for (words, after) in snoozes(now) {
@@ -367,6 +367,7 @@ impl Viewer {
         let put = |how: How| Offer::List(Action::Put { rows: rows.clone(), how });
         let mut menu = Menu::new();
         menu.add("Snooze…", put(How::SnoozeMenu));
+        self.sleep_item(&mut menu, &self.agents_in(&rows), rows.len());
         if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
             menu.add("Archive", put(How::Archive));
         }
@@ -394,16 +395,24 @@ impl Viewer {
     }
 
     /// The items a row's menu gains: what holds of the row, `first` (as
-    /// Pin to Top), then Done, Snooze, Mute and Archive; for all the rows
-    /// chosen where it is one of them.
-    pub(super) fn tidy_items(&self, menu: &mut Menu, computer: &str, row: Row, first: Option<(&'static str, Offer)>) {
-        let Some(bar) = &self.bar else { return };
+    /// Pin to Top), then Done, Snooze, Mute, Put to Sleep and Archive; for
+    /// all the rows chosen where it is one of them. An agent's own row says
+    /// further down whether that one sleeps, but for several rows: whether
+    /// they are several is told.
+    pub(super) fn tidy_items(&self, menu: &mut Menu, computer: &str, row: Row, first: Option<(&'static str, Offer)>) -> bool {
+        let Some(bar) = &self.bar else { return false };
         menu.rule();
+        let agent = matches!(row, Row::Terminal(_));
+        let heading = (!agent).then(|| row.clone());
         let Some(row) = bar.row_for(computer, row) else {
             if let Some((title, offer)) = first {
                 menu.add(title, offer);
             }
-            return;
+            // The heading of a project on another computer.
+            if let Some(heading) = heading {
+                self.sleep_item(menu, &self.row_agents(computer, &heading), 1);
+            }
+            return false;
         };
         let rows = self.rows_for(Some((computer.to_owned(), row.clone())));
         let many = if rows.len() > 1 { format!(" {} Rows", rows.len()) } else { String::new() };
@@ -441,7 +450,7 @@ impl Viewer {
             item(menu, "Mark as Done", put(How::Done), Command::MarkDone);
         }
         if self.all_put(&rows, |put| matches!(put, Put::Snoozed(_))) {
-            menu.add(format!("Wake{many} Now"), put(How::Back));
+            menu.add(format!("Bring{many} Back Now"), put(How::Back));
         }
         if one {
             menu.keyed("Snooze…", put(How::SnoozeMenu), Command::Snooze);
@@ -451,6 +460,9 @@ impl Viewer {
         if let Some((_, muted)) = bar.muted_of(computer, &row) {
             menu.add(if muted { "Unmute Notifications" } else { "Mute Notifications" }, put(How::Mute(!muted)));
         }
+        if !agent || !one {
+            self.sleep_item(menu, &self.agents_in(&rows), rows.len());
+        }
         if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
             if self.all_put(&rows, |put| put == Put::Archived) {
                 menu.add(format!("Restore{many}"), put(How::Back));
@@ -458,6 +470,7 @@ impl Viewer {
                 item(menu, "Archive", put(How::Archive), Command::Archive);
             }
         }
+        !one
     }
 
     fn toggle_bell(&mut self, view: View) {
@@ -699,6 +712,9 @@ impl Viewer {
             }
         }
         // A toast's Undo.
+        if let Event::Command(number) = event && self.undo_sleep(view, *number) {
+            return true;
+        }
         if let Event::Command(number) = event
             && let Some(at) = self.tidying.undos.iter().position(|(command, _)| command == number)
         {
@@ -798,7 +814,7 @@ impl Viewer {
         }
         let clock = crate::core::seconds();
         let before = std::mem::replace(&mut self.tidying.snoozed.1, now);
-        // Woken by its time, not by Wake Now: what was snoozed until now.
+        // Back by its time, not by Bring Back Now: what was snoozed until now.
         let ids: Vec<u32> = before
             .iter()
             .filter(|(row, until)| *until <= clock + 5 && !self.tidying.snoozed.1.iter().any(|(still, _)| still == row))

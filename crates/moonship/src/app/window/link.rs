@@ -160,12 +160,11 @@ impl Viewer {
         }
     }
 
-    /// Lays what is out of date back.
+    /// Lays what is out of date back: all of a computer that is away, and
+    /// the last screen of an agent that sleeps.
     pub(super) fn fade_lost(&self, marks: &mut Vec<Mark<'_>>) {
-        if !self.is_lost() {
-            return;
-        }
-        for pane in &self.panes {
+        let lost = self.is_lost();
+        for pane in self.panes.iter().filter(|pane| lost || pane.asleep && !pane.talk) {
             let room = Rect { x: pane.at.0 as i32, y: pane.at.1 as i32, width: pane.room.0 as i32, height: pane.room.1 as i32 };
             marks.push(card::filled(room, 0., self.glyphs.scale, card::tint(self.theme.background, FADE)));
         }

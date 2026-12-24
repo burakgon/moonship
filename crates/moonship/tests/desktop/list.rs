@@ -636,7 +636,7 @@ fn a_projects_menu_says_each_thing_once_and_archives_as_its_page_does() {
 
 /// Presses what the scene names with ⌘ held, on Linux with Ctrl, as a
 /// person chooses one more row.
-fn press_with_command(app: &mut App, what: &str) {
+pub(super) fn press_with_command(app: &mut App, what: &str) {
     let (x, y) = app.center_of(what);
     let held = if cfg!(target_os = "linux") { "control" } else { "command" };
     app.ask(&format!("mouse down 0 {x} {y} 1 {held}"));
@@ -813,7 +813,7 @@ fn a_command_over_a_card_of_the_list_is_the_cards_and_closes_no_tab_behind_it() 
 }
 
 /// How many rows the bar of the rows chosen says, if it stands.
-fn chosen(app: &mut App) -> Option<String> {
+pub(super) fn chosen(app: &mut App) -> Option<String> {
     app.scene().lines().find_map(|line| line.strip_prefix("button list-chosen ")).and_then(|line| line.rsplit(' ').next()).map(str::to_owned)
 }
 

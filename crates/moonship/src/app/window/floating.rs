@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 /// says why something could not be done, which is read, not glanced at.
 const TOAST_FOR: Duration = Duration::from_secs(5);
 const FAILED_FOR: Duration = Duration::from_secs(10);
+/// How long until one is looked at again that stands until it is put away.
+const MEANWHILE: Duration = Duration::from_secs(600);
 /// The most toasts at once: an older one goes for a new one.
 const TOASTS: usize = 3;
 
@@ -37,6 +39,8 @@ pub(super) struct Floating {
     /// The toasts, the newest last; and the action the pointer is on.
     toasts: Vec<Shown>,
     over_action: Option<usize>,
+    /// How many said what goes on: the number of the last.
+    meanwhile: u32,
 }
 
 /// A toast as it shows: what it says, the command its action gives, and
@@ -52,12 +56,15 @@ pub(super) struct Shown {
     /// It offers back what was closed last, which ends as it goes: no newer
     /// one takes its place.
     undo: bool,
+    /// It says what goes on, and stands until that is over: its number.
+    meanwhile: Option<u32>,
 }
 
 impl Shown {
     /// How long it still stays, with the pointer not on it.
     fn left(&self) -> Duration {
         let stays = match self {
+            Shown { meanwhile: Some(_), .. } => return MEANWHILE,
             Shown { undo: true, .. } => UNDO_FOR,
             Shown { failed: true, .. } => FAILED_FOR,
             _ => TOAST_FOR,
@@ -237,9 +244,25 @@ impl Viewer {
         {
             toasts.remove(oldest);
         }
-        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false, undo: false });
+        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false, undo: false, meanwhile: None });
         view.waker().wake_after(TOAST_FOR);
         view.request_frame();
+    }
+
+    /// Says what goes on until it is over: `meanwhile_over` with the number
+    /// told back puts it away, for what came of it to be said.
+    pub(super) fn toast_meanwhile(&mut self, view: View, icon: Icon, words: String) -> u32 {
+        self.toast(view, Some(icon), words, None);
+        self.floating.meanwhile = self.floating.meanwhile.wrapping_add(1);
+        if let Some(shown) = self.floating.toasts.last_mut() {
+            shown.meanwhile = Some(self.floating.meanwhile);
+        }
+        self.floating.meanwhile
+    }
+
+    pub(super) fn meanwhile_over(&mut self, number: u32) {
+        self.floating.toasts.retain(|shown| shown.meanwhile != Some(number));
+        self.floating.over_action = None;
     }
 
     /// Takes away what offers a command that no longer does what it said.

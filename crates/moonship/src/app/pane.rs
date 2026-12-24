@@ -547,6 +547,9 @@ pub struct Pane {
     /// Its chat is shown in place of its Terminal: its find bar looks in
     /// the chat, and the Core is not asked.
     pub talk: bool,
+    /// Its agent sleeps: its last screen is there to be read and chosen
+    /// from, and nothing goes to a program.
+    pub asleep: bool,
     /// Where copy mode is reading and what it has selected, while on.
     copy: Option<copy_mode::CopyMode>,
     /// The screen's version when the history shown was asked for.
@@ -823,6 +826,7 @@ impl Pane {
             lit: Vec::new(),
             low: Cell::new(false),
             talk: false,
+            asleep: false,
             copy: None,
             seen: 0,
             told: None,
@@ -1603,7 +1607,7 @@ impl Pane {
             return;
         }
         let modes = lock(&self.live).screen.modes();
-        if modes.mouse == vt::MouseTracking::None || mouse.modifiers & modifiers::SHIFT != 0 {
+        if self.asleep || modes.mouse == vt::MouseTracking::None || mouse.modifiers & modifiers::SHIFT != 0 {
             self.select(view, mouse);
             return;
         }
@@ -1770,7 +1774,7 @@ impl Pane {
             if count == 0 {
                 continue;
             }
-            match modes.mouse(event) {
+            match modes.mouse(event).filter(|_| !self.asleep) {
                 Some(bytes) => (0..count).for_each(|_| self.report(bytes.clone())),
                 // The main screen's history scrolls instead.
                 None if !modes.alt_screen && matches!(wheel, vt::Wheel::Up | vt::Wheel::Down) => {
@@ -2111,7 +2115,7 @@ impl Pane {
     }
 
     fn write(&self, bytes: Vec<u8>, origin: Option<Subscription>) {
-        if !bytes.is_empty() {
+        if !bytes.is_empty() && !self.asleep {
             let origin = origin.map(|key| Asker::Input(self.live.clone(), key));
             let _ = self.requests.send((Request::Write { id: self.id, bytes }, origin));
         }

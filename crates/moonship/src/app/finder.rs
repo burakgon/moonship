@@ -1831,6 +1831,7 @@ fn aliases(command: Command) -> &'static str {
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
         Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell here folder not saved geçici hızlı terminal",
+        Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
     }

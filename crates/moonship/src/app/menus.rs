@@ -189,6 +189,10 @@ pub enum Command {
     ArchivedWorkspaces = 304,
     /// The alerts of the workspace in front, muted or not.
     MuteWorkspace = 305,
+    /// The agent in front, or those of the rows chosen, put to sleep; and
+    /// every quiet one of the computer in front but the one in front.
+    Sleep = 309,
+    SleepQuiet = 310,
     /// The page of what rings.
     NotificationSettings = 306,
     /// The workspace, project or group whose row of the list is lit, moved
@@ -244,7 +248,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 137] = [
+    const ALL: [Command; 139] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -356,6 +360,8 @@ impl Command {
         Command::Notifications,
         Command::ArchivedWorkspaces,
         Command::MuteWorkspace,
+        Command::Sleep,
+        Command::SleepQuiet,
         Command::MoveUp,
         Command::MoveDown,
         Command::NotificationSettings,
@@ -447,7 +453,7 @@ impl Command {
             OpenInEditor | OpenInMenu => Reach::Window,
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
             ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
-            MarkDone | Snooze | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
+            MarkDone | Snooze | Sleep | SleepQuiet | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
             ScheduledTasks | NewScheduledTask => Reach::Front,
         }
     }
@@ -659,6 +665,8 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
             Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
+            Do("Put to Sleep", Command::Sleep as isize, "", 0),
+            Do("Put Quiet Agents to Sleep", Command::SleepQuiet as isize, "", 0),
             Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
             Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
             Do("Move Up in Sidebar", Command::MoveUp as isize, step_key("\u{f700}"), CONTROL | OPTION | COMMAND),

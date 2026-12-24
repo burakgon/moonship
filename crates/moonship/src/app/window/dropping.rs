@@ -30,6 +30,9 @@ impl Viewer {
     /// Writes what was dropped into the Pane at `target`; on another
     /// computer that takes files, once they are there.
     pub(super) fn drop_into(&mut self, view: View, target: usize, items: Vec<Dropped>) {
+        if self.sleeps_through(view, target) {
+            return;
+        }
         let files: Vec<String> = items.iter().filter_map(|item| if let Dropped::File(path) = item { Some(path.clone()) } else { None }).collect();
         let over = self.connection.remote() && !files.is_empty() && self.bar.as_ref().is_some_and(|bar| bar.projects.takes_files());
         if !over {

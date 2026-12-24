@@ -37,7 +37,7 @@ impl Viewer {
         }
         menu.rule();
         if let Some(projects) = projects {
-            Self::flag_items(&mut menu, projects, computer, root);
+            self.flag_items(&mut menu, projects, computer, root);
         }
         self.fold_item(&mut menu, computer, root);
         self.group_items(&mut menu, computer, root);
@@ -70,7 +70,7 @@ impl Viewer {
             menu.add("New Workspace from Here…", Offer::From(ws.id.clone()));
         }
         menu.rule();
-        Self::flag_items(&mut menu, &bar.projects, computer, &ws.root);
+        self.flag_items(&mut menu, &bar.projects, computer, &ws.root);
         self.fold_item(&mut menu, computer, &ws.root);
         self.group_items(&mut menu, computer, &ws.root);
         menu.rule();
@@ -82,14 +82,18 @@ impl Viewer {
     }
 
     /// Pinned first and archived out of the list, where its computer keeps
-    /// them, as the project's page has them.
-    fn flag_items(menu: &mut Menu, projects: &Projects, computer: &str, root: &str) {
-        if !projects.ready {
-            return;
-        }
+    /// them, as the project's page has them; and between them whether its
+    /// agents sleep.
+    fn flag_items(&self, menu: &mut Menu, projects: &Projects, computer: &str, root: &str) {
         let (pinned, archived) = (projects.pinned(root), projects.archived(root));
-        menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "pinned", !pinned));
-        menu.add(if archived { "Restore" } else { "Archive" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "archived", !archived));
+        if projects.ready {
+            menu.add(if pinned { "Unpin" } else { "Pin to Top" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "pinned", !pinned));
+        }
+        let agents = self.bar.as_ref().map(|bar| bar.project_agents(computer, root)).unwrap_or_default();
+        self.sleep_item(menu, &agents.into_iter().map(|id| (computer.to_owned(), id)).collect::<Vec<_>>(), 1);
+        if projects.ready {
+            menu.add(if archived { "Restore" } else { "Archive" }, Offer::ProjectFlag(computer.to_owned(), root.to_owned(), "archived", !archived));
+        }
     }
 
     /// What is set for the project of a workspace: where its pages open,

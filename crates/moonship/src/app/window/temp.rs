@@ -107,6 +107,7 @@ impl Viewer {
             self.editor_items(&mut menu, Self::folder_target(&ws.folder));
         }
         menu.rule();
+        self.sleep_item(&mut menu, &self.row_agents(self.connection.name(), &crate::rows::Row::Workspace(ws.id.clone())), 1);
         // Its tabs close; the folder and what is in it stay.
         menu.add("Close Temp Project", Offer::CloseTemp(ws.id.clone()));
         let tabs = bar.tabs_in(&ws.id);

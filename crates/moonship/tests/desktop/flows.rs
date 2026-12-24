@@ -51,6 +51,8 @@ mod links;
 mod mcp_servers;
 #[path = "same_place.rs"]
 mod same_place;
+#[path = "sleeping.rs"]
+mod sleeping;
 #[path = "list.rs"]
 mod list;
 #[path = "mcp_page.rs"]

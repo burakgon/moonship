@@ -44,6 +44,7 @@ mod resuming;
 mod upkeep;
 mod removing;
 mod link;
+mod sleeping;
 mod links;
 mod confirm;
 mod closing;
@@ -592,6 +593,7 @@ fn open(
         awake_card: None,
         desk: Default::default(),
         tidying: Default::default(),
+        sleeping: Default::default(),
         carry: Default::default(),
         linked: None,
         secure_previews: false,
@@ -1288,6 +1290,9 @@ struct Viewer {
     desk: actions::Desk,
     /// What is done to keep the list tidy, and the bell's list.
     tidying: tidying::Tidying,
+    /// Agents that were put to sleep or woken here, and the bars of those
+    /// in sight.
+    sleeping: sleeping::Sleeping,
     /// What the window says of starts that went to a fallback.
     carry: carry_on::Carry,
     linked: Option<previews::Link>,
@@ -1530,6 +1535,7 @@ impl Handler for Viewer {
             let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
+                pane.asleep = bar.sleeps(pane.id);
             }
             let form = bar.selection().and_then(|id| self.talks.forms(&self.connection, bar, id));
             changed |= bar.show_form(form);
@@ -1588,6 +1594,7 @@ impl Viewer {
         self.tend_usage();
         self.tend_awake();
         self.tend_tidy(view);
+        self.tend_sleeping(view);
         let now = Instant::now();
         let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
@@ -2102,7 +2109,7 @@ impl Viewer {
                 return;
             }
         }
-        if self.ends_at_page(view, &event) || self.failure_bar_input(view, &event) {
+        if self.ends_at_page(view, &event) || self.failure_bar_input(view, &event) || self.sleeping_input(view, &event) {
             return;
         }
         if !matches!(event, Event::Key(_)) && self.chat_input(view, &event) {
@@ -2288,6 +2295,7 @@ impl Viewer {
                         | Command::NotificationSettings => {
                             self.tidy_command(view, command);
                         }
+                        Command::Sleep | Command::SleepQuiet => self.sleep_command(view, command),
                         Command::MoveUp | Command::MoveDown => self.step_in_front(view, command),
                         Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders => {
                             self.tree_command(view, command);
@@ -2390,6 +2398,8 @@ impl Viewer {
                                 pane.select_all(view);
                             }
                         }
+                        // What a sleeper said last is kept until it wakes.
+                        Command::ClearScrollback if self.sleeps_through(view, self.focused) => {}
                         Command::ClearScrollback => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
                                 pane.clear_scrollback(view);
@@ -2452,6 +2462,9 @@ impl Viewer {
                 if key.kind == Some(KeyKind::Modifiers) && !self.marked.0.is_empty() {
                     return;
                 }
+                if self.sleeping_key(view, &key) {
+                    return;
+                }
                 let Some(pane) = self.panes.get_mut(self.focused) else { return };
                 if pane.key(key) {
                     pane.leave_history(view);
@@ -2465,6 +2478,8 @@ impl Viewer {
             Event::Text(ref text) if self.enter(view, text, false) => {}
             Event::Paste(ref text) if self.enter(view, text, true) => {}
             Event::Text(text) => self.type_in(view, text.into_bytes()),
+            // Nor does anything half written show where nothing is taken.
+            Event::Marked { ref text, .. } if !text.is_empty() && self.renaming.is_none() && self.pane_has_keys() && self.sleeps_through(view, self.focused) => {}
             Event::Marked { text, selected } => {
                 self.marked = (text, selected);
                 view.request_frame();
@@ -3826,7 +3841,7 @@ impl Viewer {
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
-        rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context + &self.describe_failure_bar()
+        rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context + &self.describe_failure_bar() + &self.describe_sleeping()
     }
 
     /// Writes a new name over that of Terminal `id`, all of it selected: in
@@ -4019,8 +4034,13 @@ impl Viewer {
             })
             .collect();
         // Input methods put their candidates by the cursor.
-        if self.opening() || self.connection.disconnected() {
-            for pane in &mut views { pane.cursor = false; }
+        let still = self.opening() || self.connection.disconnected();
+        for (shown, pane) in views.iter_mut().zip(&self.panes).filter(|(_, pane)| still || pane.asleep) {
+            shown.cursor = false;
+            // Nor is anything half written shown at it.
+            if pane.asleep {
+                shown.composing = ("", 0);
+            }
         }
         if let Some(shown) = views.get(self.focused) {
             let (x, y, cw, ch) = shown.grid.cursor(shown.screen.cursor());
@@ -4058,6 +4078,9 @@ impl Viewer {
         // window does.
         if !self.starting.writing() {
             self.draw_failure_bar(&mut over);
+        }
+        if !hidden {
+            self.draw_sleeping(&mut over);
         }
         self.draw_drops(&mut over);
         if let Some(bar) = &self.bar {
@@ -4308,7 +4331,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some() || self.mcp_page.turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some() || self.mcp_page.turns() || self.sleeping_turns()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -4479,6 +4502,9 @@ impl Viewer {
     /// Sends what the user types to the Pane keys go to, showing its screen
     /// again if its history was.
     fn type_in(&mut self, view: View, bytes: Vec<u8>) {
+        if self.sleeps_through(view, self.focused) {
+            return;
+        }
         let Some(pane) = self.panes.get_mut(self.focused) else { return };
         pane.leave_history(view);
         pane.send(bytes);

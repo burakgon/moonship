@@ -537,7 +537,7 @@ impl Bar {
                 match (quick, put) {
                     (Quick::Done, Some(Put::Done)) => "Mark as Not Done".into(),
                     (Quick::Done, _) => crate::app::shortcuts::hint("Mark as Done", crate::app::menus::Command::MarkDone),
-                    (Quick::Snooze, Some(Put::Snoozed(_))) => "Wake or snooze again".into(),
+                    (Quick::Snooze, Some(Put::Snoozed(_))) => "Bring back or snooze again".into(),
                     (Quick::Snooze, _) => crate::app::shortcuts::hint("Snooze", crate::app::menus::Command::Snooze),
                 }
             }

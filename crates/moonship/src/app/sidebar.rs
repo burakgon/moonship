@@ -13,6 +13,8 @@ mod tabs;
 mod moves;
 pub use moves::{THERE, To};
 mod actions;
+mod asleep;
+pub use asleep::Slept;
 mod closing;
 pub use closing::Stood;
 mod new_work;
@@ -2395,29 +2397,6 @@ impl Bar {
     /// guess.
     pub fn guessed(&self, id: u32) -> bool {
         self.agent(id).is_some_and(|facts| facts.inferred && facts.message != crate::core::TRUST_QUESTION && facts.sleep != crate::asleep::NOT_WOKEN)
-    }
-
-    /// How the agent in a Terminal stands with sleep, one of `asleep::CAN`
-    /// and those after it, and what is said with that. None where there is
-    /// no such thing: a shell, an agent that cannot be opened again, or a
-    /// computer whose Moonship knows no sleep.
-    pub fn sleep(&self, id: u32) -> Option<(u32, &str)> {
-        let facts = self.agent(id).filter(|facts| facts.exited.is_none() && facts.sleep > 0)?;
-        Some((facts.sleep, &facts.sleep_says))
-    }
-
-    /// Whether the agent in a Terminal is asleep: also as it wakes, until it
-    /// has drawn something, and where it did not wake.
-    pub fn sleeps(&self, id: u32) -> bool {
-        use crate::asleep::{ASLEEP, NOT_WOKEN, WAKING};
-        self.sleep(id).is_some_and(|(sleep, _)| matches!(sleep, ASLEEP | WAKING | NOT_WOKEN))
-    }
-
-    /// Since when it sleeps, by this computer's clock, as a tip says it.
-    pub(super) fn asleep_since(&self, id: u32) -> Option<String> {
-        self.sleep(id).filter(|&(sleep, _)| sleep == crate::asleep::ASLEEP)?;
-        let &(_, since) = self.sidebar.asleep.iter().find(|(terminal, _)| *terminal == id)?;
-        Some(format!("Asleep since {}", tidy::until_words(since, crate::core::seconds())))
     }
 
     /// What an Agent last said.

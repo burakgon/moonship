@@ -56,6 +56,8 @@ pub(super) enum Matter {
     /// The Terminals of a Core of another login, to be started again: with
     /// what they held as this was asked.
     Again(crate::again::Held),
+    /// An agent of a computer that would lose these if it were put to sleep.
+    Sleep { route: Connection, id: u32, lost: Vec<crate::asleep::Lost> },
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -75,6 +77,9 @@ impl Viewer {
     }
 
     pub(super) fn terminal_paste(&mut self, view: View, index: usize, text: String) {
+        if self.sleeps_through(view, index) {
+            return;
+        }
         let Some(pane) = self.panes.get_mut(index) else { return };
         pane.leave_history(view);
         if text.contains(['\r', '\n']) {
@@ -178,6 +183,7 @@ impl Viewer {
                 ids.is_empty()
             }
             Some(Matter::Form { id, .. }) => !there(id),
+            Some(Matter::Sleep { route, id, .. }) if route.same(&self.connection) => !there(id),
             _ => false,
         };
         if gone {
@@ -303,6 +309,7 @@ impl Viewer {
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
             Matter::Again(held) => self.again_answered(view, held),
+            Matter::Sleep { route, id, lost } => self.put_to_sleep_knowing(view, route, id, lost),
             Matter::Told => {}
         }
     }
