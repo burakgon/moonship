@@ -215,6 +215,11 @@ fn rules(screen: &Screen) -> Option<(usize, usize)> {
     (above + 1 < below && row(screen, above + 1, 0).0.starts_with(SIGNS)).then_some((above, below))
 }
 
+/// The first row of the prompt: the rule over it.
+pub fn field_begins(screen: &Screen) -> Option<usize> {
+    Some(rules(screen)?.0)
+}
+
 /// How a letter is drawn: its color, and whether it is dim.
 type Ink = (Color, bool);
 

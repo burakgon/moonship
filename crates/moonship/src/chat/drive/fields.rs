@@ -29,6 +29,30 @@ pub fn typed(screen: &Screen, agent: Agent) -> Option<bool> {
     }
 }
 
+/// Whether the field itself is there, and not a list or a question in its
+/// place. Nothing is known of the field of an agent that speaks ACP: it is
+/// taken to be there.
+pub fn stands(screen: &Screen, agent: Agent) -> bool {
+    match agent {
+        Agent::Claude => prompt::prompt(screen).is_some(),
+        Agent::Acp(_) => true,
+        _ => typed(screen, agent).is_some(),
+    }
+}
+
+/// The first row of the field on the screen that `agent` left behind: what it
+/// draws below that is of the field, too. None where it left none.
+pub fn begins(screen: &Screen, agent: Agent) -> Option<usize> {
+    match agent {
+        Agent::Claude => prompt::field_begins(screen),
+        Agent::Codex => codex::joined::field_begins(screen),
+        Agent::Pi => pi::follow::field_begins(screen),
+        Agent::Antigravity => ruled(screen).map(|(above, _)| above),
+        Agent::OpenCode => framed(screen).map(|frame| frame.top),
+        Agent::Acp(_) => None,
+    }
+}
+
 /// Whether an answer runs, as far as the screen shows it: of an old program,
 /// or one that something keeps from telling its Status.
 pub fn busy(screen: &Screen, agent: Agent) -> bool {
@@ -64,12 +88,17 @@ fn shows(screen: &Screen, at: usize, from: usize) -> bool {
 /// stand under it, closed by one more rule. Empty, it may show words of
 /// Antigravity's own, and only then a hint stands at the foot.
 fn antigravity(screen: &Screen) -> Option<bool> {
-    let rows = screen.size().1 as usize;
-    let rules: Vec<usize> = (0..rows).filter(|&at| rule(screen, at)).collect();
+    let (above, below) = ruled(screen)?;
+    let hint = (below + 1..screen.size().1 as usize).any(|at| row(screen, at, 0).0.starts_with("? for shortcuts"));
+    let first = above + 1;
+    Some(!hint && (shows(screen, first, 1) || (first + 1..below).any(|at| shows(screen, at, 0))))
+}
+
+/// Where those two rules stand.
+fn ruled(screen: &Screen) -> Option<(usize, usize)> {
+    let rules: Vec<usize> = (0..screen.size().1 as usize).filter(|&at| rule(screen, at)).collect();
     let around = rules.windows(2).rev().find(|two| two[0] + 1 < two[1] && row(screen, two[0] + 1, 0).0.starts_with(['>', '!']))?;
-    let hint = (around[1] + 1..rows).any(|at| row(screen, at, 0).0.starts_with("? for shortcuts"));
-    let first = around[0] + 1;
-    Some(!hint && (shows(screen, first, 1) || (first + 1..around[1]).any(|at| shows(screen, at, 0))))
+    Some((around[0], around[1]))
 }
 
 /// How it calls its modes, but the usual one, of which it says nothing.
@@ -101,19 +130,32 @@ fn beside(screen: &Screen) -> Vec<String> {
 /// an empty row, the words, an empty row, and which agent and model has them.
 /// Something of its own may stand at the right of it.
 fn opencode(screen: &Screen) -> Option<bool> {
-    let rows = screen.size().1 as usize;
+    let frame = framed(screen)?;
+    let text = |at: usize| -> String { screen.line(at).iter().skip(frame.left + 1).take(frame.wide).map(|cell| screen.text(cell)).collect::<String>().trim().to_owned() };
+    // Its last two are not the person's.
+    let words: Vec<usize> = (frame.top..frame.foot.saturating_sub(2)).filter(|&at| !text(at).is_empty()).collect();
+    Some(words.first().is_some_and(|&first| !text(first).starts_with(ASKS)))
+}
+
+/// Where it stands: from which row to that of the bar across, and how wide
+/// that is behind the one at the left.
+struct Frame {
+    top: usize,
+    foot: usize,
+    left: usize,
+    wide: usize,
+}
+
+fn framed(screen: &Screen) -> Option<Frame> {
     let cells = |at: usize| screen.line(at).iter().map(|cell| screen.text(cell)).collect::<Vec<_>>();
-    let (foot, left, wide) = (0..rows).rev().find_map(|at| {
+    let (foot, left, wide) = (0..screen.size().1 as usize).rev().find_map(|at| {
         let cells = cells(at);
         let left = cells.iter().position(|cell| *cell == "╹")?;
         let wide = cells[left + 1..].iter().take_while(|cell| **cell == "▀").count();
         (wide >= 8).then_some((at, left, wide))
     })?;
     let barred = (0..foot).rev().take_while(|&at| cells(at).get(left) == Some(&"┃")).count();
-    let text = |at: usize| cells(at).get(left + 1..left + 1 + wide).unwrap_or_default().concat().trim().to_owned();
-    // Its last two are not the person's.
-    let words: Vec<usize> = (foot - barred..foot.saturating_sub(2)).filter(|&at| !text(at).is_empty()).collect();
-    (barred >= 4).then(|| words.first().is_some_and(|&first| !text(first).starts_with(ASKS)))
+    (barred >= 4).then_some(Frame { top: foot - barred, foot, left, wide })
 }
 
 /// What it says in an empty one before the first message.
@@ -153,6 +195,29 @@ mod tests {
         ] {
             assert_eq!(super::typed(&kept(name), Agent::Antigravity), typed, "{name}");
         }
+    }
+
+    /// Also on the screen as it lies once the program is gone, with the cursor
+    /// under all of it. A question of its own has none.
+    #[test]
+    fn where_the_field_begins_that_an_agent_left_is_known() {
+        for (agent, names, first) in [
+            (Agent::Claude, &["claude-worked-120", "claude-worked-typed-44"][..], '─'),
+            (Agent::Codex, &["codex-worked-120", "codex-worked-typed-44"], '─'),
+            (Agent::Pi, &["pi-worked-120", "pi-worked-typed-44"], '─'),
+            (Agent::Antigravity, &["agy-empty-120", "agy-typed-44", "agy-task-120"], '─'),
+            (Agent::OpenCode, &["opencode-rests-120", "opencode-rests-44", "opencode-typed-44"], '┃'),
+        ] {
+            for name in names {
+                let mut screen = kept(name);
+                let at = begins(&screen, agent).unwrap_or_else(|| panic!("{name}"));
+                screen.lay_down();
+                assert_eq!(begins(&screen, agent), Some(at), "{name}");
+                assert!(row(&screen, at, 0).0.trim_start().starts_with(first), "{name}: {}", screen.rows().join("\n"));
+                assert!(at > 0 && !row(&screen, at - 1, 0).0.trim_start().starts_with(first), "{name}: {}", screen.rows().join("\n"));
+            }
+        }
+        assert_eq!(begins(&kept("agy-asks-120"), Agent::Antigravity), None);
     }
 
     /// Each as it draws while an answer runs and once that is over, in a wide

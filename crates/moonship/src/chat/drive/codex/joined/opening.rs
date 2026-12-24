@@ -139,6 +139,17 @@ pub fn field_typed(screen: &Screen) -> Option<bool> {
     None
 }
 
+/// The first row of the prompt on a screen that Codex left, wherever the
+/// cursor stands: the rule over it, or the row in its color. Under it stand
+/// what it works with and its keys, two columns in.
+pub fn field_begins(screen: &Screen) -> Option<usize> {
+    let empty = |at: usize| prompt::row(screen, at, 0).0.is_empty();
+    let below = |at: usize| empty(at) || prompt::rule(screen, at) || prompt::row(screen, at, 0).0.starts_with("  ");
+    let at = (0..screen.size().1 as usize).rev().find(|&at| !below(at)).filter(|&at| prompt::row(screen, at, 0).0.starts_with(['›', '!']))?;
+    let colored = |at: usize| empty(at) && screen.line(at).first().is_some_and(|cell| cell.style.bg != vt::Color::DEFAULT);
+    Some(at.checked_sub(1).filter(|&over| prompt::rule(screen, over) || colored(over)).unwrap_or(at))
+}
+
 /// Whether `words` stand in the prompt, and nothing else.
 fn holds(screen: &Screen, words: &str) -> bool {
     let plain = |text: &str| text.split_whitespace().collect::<String>();

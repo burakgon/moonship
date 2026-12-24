@@ -12,7 +12,7 @@ mod helpers;
 mod opening;
 mod parity;
 
-pub use opening::{field_typed, unsent};
+pub use opening::{field_begins, field_typed, unsent};
 
 use super::items;
 use super::own::{self, Chosen, Own};

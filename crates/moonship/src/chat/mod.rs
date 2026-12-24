@@ -1037,6 +1037,17 @@ pub struct There {
     pub works: Vec<String>,
 }
 
+/// Whether the field of `agent` is on its `screen`, and not something it asks
+/// in its place.
+pub fn field_stands(screen: &vt::Screen, agent: crate::agents::Agent) -> bool {
+    drive::fields::stands(screen, agent)
+}
+
+/// The first row of the field that `agent` left on its `screen`.
+pub fn field_begins(screen: &vt::Screen, agent: crate::agents::Agent) -> Option<usize> {
+    drive::fields::begins(screen, agent)
+}
+
 /// The same of `agent`, whose `screen` this is.
 pub fn field_there(screen: &vt::Screen, agent: crate::agents::Agent) -> There {
     use drive::fields;

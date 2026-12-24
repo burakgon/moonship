@@ -799,6 +799,37 @@ fn words_given_to_a_sleeper_wake_it_and_wait_for_its_prompt() {
     assert!(!app.scene().contains("\nnotes-head send "), "{}", app.scene());
 }
 
+/// Where the agent asks something as it wakes, the notes of a review do not
+/// go into that question: they wait for the answer and stand in its field
+/// then.
+#[test]
+fn words_that_wake_an_agent_wait_while_it_asks_something_first() {
+    let host = computer();
+    std::fs::write(host.0.join("Orbit/notes.txt"), "First\nSecond\nThird\n").unwrap();
+    let id = claude(&host);
+    let mut app = window(&host, 1280, 800);
+    until_offered(&mut app, &format!("agent local.{id}"), "Put to Sleep");
+    put(&mut app, &host, &id);
+    host.ok(&["focus", "1"]);
+    see(&mut app, "\npane-keys 1 ");
+    super::handing::note(&mut app, "Why this line?");
+    std::fs::write(host.0.join("asks"), "").unwrap();
+    app.click("notes-head send");
+    until_written(&host, &id, "Do you trust the files in this folder?");
+    until(|| !app.scene().contains("\nsleeping-"));
+    // The box of before is no longer there to be taken for one that waits.
+    assert!(!rows_of(&host, &id).contains("?forshortcuts"), "{}", rows_of(&host, &id));
+    // Longer than its box has to stand.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    assert!(!rows_of(&host, &id).contains("Whythisline?"), "{}", rows_of(&host, &id));
+    host.ok(&["write", &id, "\r"]);
+    until_written(&host, &id, "Why this line?");
+    assert!(host.0.join("asked").exists() && std::fs::read_to_string(host.0.join("asked")).unwrap() == "\n");
+    app.ask("review-changes");
+    see(&mut app, "\nchange-note 0 ");
+    assert!(!app.scene().contains("\nnotes-head send "), "{}", app.scene());
+}
+
 /// A conversation as the computer tells it of an agent that sleeps in its
 /// Terminal, played in a tab: what was said, and last of all `note`.
 fn chat_of_a_sleeper(host: &Client, name: &str, note: &str) -> String {
@@ -859,7 +890,12 @@ pub(super) fn claude(host: &Client) -> String {
     const AGAIN: &str = r#"
 if (grep { $_ eq '--resume' } @ARGV) {
     select undef, undef, undef, 0.05 while -e "$ENV{HOME}/waits";
-    if (-e "$ENV{HOME}/asks") { print "Do you trust the files in this folder?\n"; <STDIN> }
+    if (-e "$ENV{HOME}/asks") {
+        print "\e[?2004hDo you trust the files in this folder?\n";
+        my $answer = <STDIN>;
+        open my $kept, '>', "$ENV{HOME}/asked" or die;
+        print $kept $answer;
+    }
 }
 "#;
     let program = include_str!("../chat/claude.pl").replacen("\nuse warnings;\n", &format!("\nuse warnings;\n{AGAIN}"), 1);

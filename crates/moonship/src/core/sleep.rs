@@ -591,12 +591,19 @@ impl Core {
 
     /// The program that woke in Terminal `id` writes for the first time: the
     /// Terminal is its again. All who see it are told so before what it
-    /// wrote, and its words begin under what stood there, with a cursor.
+    /// wrote, and its words begin under what stood there, with a cursor. The
+    /// field of the one that slept goes: nobody types there any more, and it
+    /// would be taken for that of the new one while this asks something first.
     pub(super) fn rises(&mut self, id: u32) {
         self.sleeper_is(id, State::Drawn);
         let Some(t) = self.terminals.get_mut(&id) else { return };
         let row = t.screen.cursor().row;
-        let begin: &[u8] = if t.screen.rows().get(row).is_some_and(|row| !row.trim().is_empty()) { b"\r\n\x1b[?25h" } else { b"\x1b[?25h" };
+        let begin = match t.rest.sleeper.as_deref().and_then(|sleeper| crate::chat::field_begins(&t.screen, sleeper.agent)) {
+            Some(field) => format!("\x1b[{};1H\x1b[J\x1b[?25h", field + 1),
+            None if t.screen.rows().get(row).is_some_and(|row| !row.trim().is_empty()) => "\r\n\x1b[?25h".to_owned(),
+            None => "\x1b[?25h".to_owned(),
+        };
+        let begin = begin.as_bytes();
         t.screen.forget_records();
         t.screen.feed(begin);
         t.rest.own = t.screen.history_total() + t.screen.cursor().row as u64;

@@ -882,10 +882,17 @@ fn squash(words: &str) -> String {
 /// What Pi's prompt holds, as its screen shows it: the rows between the
 /// last two rules drawn across the screen. None where no prompt is there.
 pub fn editor(screen: &vt::Screen) -> Option<String> {
-    let (_, rows) = screen.size();
+    Some(drawn(&rows(screen))?.join("\n"))
+}
+
+/// The first row of the prompt: the rule over it.
+pub fn field_begins(screen: &vt::Screen) -> Option<usize> {
+    Some(ruled(&rows(screen))?.0)
+}
+
+fn rows(screen: &vt::Screen) -> Vec<String> {
     let row = |at: usize| -> String { screen.line(at).iter().map(|cell| Some(screen.text(cell)).filter(|t| !t.is_empty()).unwrap_or(" ")).collect() };
-    let rows: Vec<String> = (0..rows as usize).map(row).collect();
-    Some(drawn(&rows)?.join("\n"))
+    (0..screen.size().1 as usize).map(row).collect()
 }
 
 /// Whether something is typed in Pi's prompt and not sent. What Pi asks, or
@@ -906,6 +913,12 @@ pub fn field_typed(screen: &vt::Screen) -> Option<bool> {
 
 /// Of rows as a screen shows them, those between its last two rules.
 fn drawn(rows: &[String]) -> Option<Vec<String>> {
+    let (top, bottom) = ruled(rows)?;
+    Some(rows.get(top + 1..bottom)?.iter().map(|r| r.trim_end().to_owned()).collect())
+}
+
+/// Where those two rules stand.
+fn ruled(rows: &[String]) -> Option<(usize, usize)> {
     // A rule: begins with a line, and is little else.
     let rule = |row: &str| {
         let row = row.trim_end();
@@ -915,10 +928,7 @@ fn drawn(rows: &[String]) -> Option<Vec<String>> {
     let ruled: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| rule(r)).map(|(at, _)| at).collect();
     let (&bottom, rest) = ruled.split_last()?;
     let &top = rest.last()?;
-    if bottom <= top + 1 || bottom - top > 40 {
-        return None;
-    }
-    Some(rows.get(top + 1..bottom)?.iter().map(|r| r.trim_end().to_owned()).collect())
+    (bottom > top + 1 && bottom - top <= 40).then_some((top, bottom))
 }
 
 impl Driver for Follow {

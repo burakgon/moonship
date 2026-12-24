@@ -21,6 +21,8 @@ const START_INPUT_WAIT: Duration = Duration::from_secs(20);
 /// An agent that sleeps has a minute to come back, and those that were asked
 /// before it wake first.
 const WAKE_WAIT: Duration = Duration::from_secs(120);
+/// How long its field stands before they go in.
+const FIELD_STAYS: Duration = Duration::from_millis(400);
 /// From when on it is worth telling that something is being opened.
 pub(in super::super) const SHOW_AFTER: Duration = Duration::from_millis(300);
 /// How high the notice of it is with one line, in points.
@@ -78,6 +80,10 @@ pub(in super::super) struct Opening {
     /// The agent they are for slept, and was asked to wake for them: until
     /// it did, its Terminal shows its last screen and takes nothing.
     wakes: bool,
+    /// Since when the agent woken for them shows its field. What it asks
+    /// first, as how to go on with a long conversation, reads a paste as
+    /// well, and would take them for its answer.
+    field_since: Option<Instant>,
     /// It updates agents: what its name says after "Update ", for the
     /// window to follow it by its number to its end.
     update: Option<String>,
@@ -118,8 +124,25 @@ impl Opening {
     fn awaiting_prompt(&mut self, view: View, pane: &pane::Pane, bar: Option<&Bar>) -> bool {
         if !self.words.is_empty() {
             let facts = bar.and_then(|bar| bar.terminal_facts(pane.id));
-            let agent = facts.is_some_and(|facts| !facts.status.is_empty() || self.running && crate::agents::Agent::offered(facts.agent()).is_some());
-            return !agent || !lock(&pane.live).screen.modes().bracketed_paste;
+            let known = facts.and_then(|facts| crate::agents::Agent::offered(facts.agent()));
+            let agent = facts.is_some_and(|facts| !facts.status.is_empty() || self.running && known.is_some());
+            let live = lock(&pane.live);
+            if !agent || !live.screen.modes().bracketed_paste {
+                self.field_since = None;
+                return true;
+            }
+            // It draws its field anew while it opens the conversation: the
+            // field has to stay a moment.
+            let Some(known) = known.filter(|_| self.wakes) else { return false };
+            if !crate::chat::field_stands(&live.screen, known) {
+                self.field_since = None;
+                return true;
+            }
+            let since = *self.field_since.get_or_insert_with(|| {
+                view.waker().wake_after(FIELD_STAYS + Duration::from_millis(1));
+                Instant::now()
+            });
+            return since.elapsed() < FIELD_STAYS;
         }
         // Keep an empty queue until the prompt too. A keystroke can land
         // just after the initial blank screen has attached.
@@ -255,6 +278,7 @@ impl Viewer {
             words: Vec::new(),
             running: false,
             wakes: false,
+            field_since: None,
             update: None,
             chat: false,
             into: None,
@@ -691,7 +715,9 @@ impl Viewer {
                 view.request_frame();
                 return;
             }
-            self.opening_failed(view, "Timed out · check terminal before retrying");
+            // One that was woken for words asks something still.
+            let asks = job.wakes && !job.words.is_empty() && matches!(job.launch, Launch::Opened(id) if self.wakes_for(id) == Ok(false));
+            self.opening_failed(view, if asks { handing::ANSWER_FIRST } else { "Timed out · check terminal before retrying" });
             return;
         }
         if job.awaiting_focus() {

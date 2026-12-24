@@ -967,8 +967,11 @@ fn one_that_did_not_wake_says_why_keeps_its_conversation_and_tries_again() {
         until("the silent one's end", || wanted(!still_running(&silent), || silent.clone()));
         program(AS_WHOM);
     }
-    // With what the program said that ended, below.
-    assert!(claude.screen().trim_start().starts_with(shown.trim()), "{}", claude.screen());
+    // With what the program said that ended, in the place of the box that the
+    // one before it left.
+    let (above, _) = shown.split_once('─').unwrap();
+    assert!(claude.screen().trim_start().starts_with(above.trim()), "{}", claude.screen());
+    assert!(claude.screen().contains("could not reach the service") && !claude.screen().contains('─'), "{}", claude.screen());
     // Each was started once in vain, as it could not reach the service.
     let before = log(&ms).len();
     assert_eq!(Wire::new(&ms).types(&claude.id, b"\r"), 3);
