@@ -89,7 +89,8 @@ extension View {
     /// first of the questions that is whole there, else the last, smaller.
     /// Drawn here: the field's own stays where it stood in two lines once the
     /// page was narrow for a moment, as while a phone is turned, half a line
-    /// too low and cut.
+    /// too low and cut. The field has its name before this, or these words
+    /// would have it as well.
     func asking(_ questions: [Text]) -> some View {
         background(alignment: .leading) {
             if !questions.isEmpty {

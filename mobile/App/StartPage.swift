@@ -1244,11 +1244,11 @@ private struct StartField: View {
                 ) {
                     question(now, asks: asks)
                 }
+                .accessibilityIdentifier(waits ? "" : "new-workspace-task")
                 .asking(words.isEmpty ? [question(now, asks: asks)] : [])
                 .chatFont(size: ChatType.text).lineLimit(1...lines).focused(typing)
                 .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
                 .disabled(waits)
-                .accessibilityIdentifier(waits ? "" : "new-workspace-task")
                 Button {
                     typing.wrappedValue = false
                     fleet.sendNewWork()

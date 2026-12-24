@@ -334,11 +334,10 @@ struct ChatComposer<Over: View>: View {
         ) {
             questions[0]
         }
-        .asking(text.isEmpty ? questions : [])
+        .accessibilityIdentifier("chat-field").asking(text.isEmpty ? questions : [])
         .chatFont(size: ChatType.text).lineLimit(1...5).focused(focused)
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("chat-field")
         .onAppear {
             goesOn = terminal.chatKeyboard != nil
             if focused.wrappedValue { goOn() }
