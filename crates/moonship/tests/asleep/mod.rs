@@ -160,6 +160,13 @@ impl Wire {
     fn types(&mut self, id: &str, keys: &[u8]) -> u8 {
         self.ask(4, id, &[&(keys.len() as u32).to_le_bytes(), keys].concat()).0
     }
+
+    /// Writes `words` into Terminal `id`: why nobody has them.
+    fn refused(&mut self, id: &str, words: &[u8]) -> String {
+        let (tag, why) = self.ask(4, id, &[&(words.len() as u32).to_le_bytes(), words].concat());
+        assert_ne!(tag, 3, "taken: {:?}", String::from_utf8_lossy(words));
+        Words(&why).words()
+    }
 }
 
 /// The fields of an answer, in turn.
@@ -483,9 +490,13 @@ fn a_look_a_click_another_key_a_command_and_a_wait_wake_nothing() {
     assert!(screen.rows().join("\n").contains("answered"), "{:?}", screen.rows());
     let mut phone = Wire::new(&ms);
     let pointed: [&[u8]; 4] = [b"\x1b[<0;10;10M\x1b[<0;10;10m", b"\x1b[M !!", b"\x1b[I", b"\x1b[O"];
-    let typed: [&[u8]; 7] = [b"x", b"\x1b[A", b"\x03", b"\x04", b"\x1b", b"\x1b[200~more words\r\x1b[201~", b"fix it\r"];
+    let typed: [&[u8]; 5] = [b"\x1b[A", b"\x03", b"\x04", b"\x1b", b"\x7f"];
     for keys in pointed.into_iter().chain(typed) {
         assert_eq!(phone.types(&claude.id, keys), 3, "{keys:?}");
+    }
+    // Words are not lost without a word: a phone has them in its field again.
+    for words in [&b"x"[..], b"\x1b[200~more words\r\x1b[201~", b"fix it\r"] {
+        assert_eq!(phone.refused(&claude.id, words), "Asleep · Press Return to wake it");
     }
     // What a command would type reaches nobody, and it hears so.
     let told = ms.run(&["write", &claude.id, "more words\r"]);
@@ -507,6 +518,28 @@ fn a_look_a_click_another_key_a_command_and_a_wait_wake_nothing() {
     let _ = (watcher.kill(), watcher.wait());
     claude.types("/exit\r");
     assert_eq!(waits.wait().unwrap().code(), Some(0));
+}
+
+/// `moonship attach` says why nobody has what was typed there, and goes on:
+/// were it to end, the next words were typed to the shell it runs in.
+#[test]
+fn an_attach_goes_on_over_an_agent_asleep_and_says_that_it_took_no_words() {
+    let ms = person();
+    let mut claude = Claude::begins(&ms, &[]);
+    claude.falls_asleep();
+    let moonship = ms.dir.join("moonship");
+    let viewer = ms.open(&[moonship.to_str().unwrap(), "attach", &claude.id]);
+    ms.wait_for_screen(&viewer, |rows| rows.iter().any(|row| row.contains("answered")));
+    ms.ok(&["write", &viewer, "fix it"]);
+    let first = " Asleep · Press Return to wake it  |  Ctrl-\\ detaches";
+    ms.wait_for_screen(&viewer, |rows| rows[0] == first && rows.iter().any(|row| row.contains("answered")));
+    let before = log(&ms).len();
+    ms.ok(&["write", &viewer, "\r"]);
+    claude.woke(2, before);
+    ms.wait_for_screen(&viewer, |rows| rows[0] != first);
+    ms.ok(&["write", &viewer, "said after all\r"]);
+    until("the answer", || wanted(claude.screen().contains("said after all"), || claude.screen()));
+    assert_eq!(std::fs::read_to_string(ms.dir.join("home/said")).unwrap(), "the first words\nsaid after all\n");
 }
 
 #[test]

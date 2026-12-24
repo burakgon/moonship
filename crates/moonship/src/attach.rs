@@ -6,6 +6,7 @@
 use crate::cli;
 use crate::sys::{self, EV_ADD, EVFILT_READ, EVFILT_SIGNAL, Kevent, Kqueue};
 use crate::wire::{self, Queue, Reply, Request};
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::mem::ManuallyDrop;
@@ -41,7 +42,7 @@ pub fn run(id: u32) -> Result<(), String> {
         stream,
         inbox: Queue::default(),
         writer,
-        pending: 0,
+        pending: VecDeque::new(),
         screen,
         owed,
         painter: vt::Painter::default(),
@@ -67,7 +68,8 @@ struct Session {
     inbox: Queue,
     /// Requests: what is typed, and resizes.
     writer: UnixStream,
-    pending: usize,
+    /// Those not answered yet, in order: whether each was typed.
+    pending: VecDeque<bool>,
     screen: vt::Screen,
     /// Bytes of the screen the Core is still sending: nothing is painted
     /// until they have all come.
@@ -121,7 +123,7 @@ impl Session {
                 cli::for_output(&stream);
                 if wire::send(&mut stream, &Request::Attach { id: self.id }.encode()).is_ok() {
                     self.writer = writer;
-                    self.pending = 0;
+                    self.pending.clear();
                     self.stream = stream;
                     self.inbox = Queue::default();
                     self.owed = u64::MAX;
@@ -153,7 +155,10 @@ impl Session {
             for event in &events[..n] {
                 let more = match (event.filter, event.ident) {
                     (EVFILT_READ, 0) => self.typed(self.owed != u64::MAX)?,
-                    (EVFILT_READ, fd) if fd == self.writer.as_raw_fd() as usize => self.ack()?,
+                    (EVFILT_READ, fd) if fd == self.writer.as_raw_fd() as usize => {
+                        self.ack()?;
+                        true
+                    }
                     (EVFILT_READ, _) => self.changed()?,
                     _ => {
                         self.fit()?;
@@ -206,8 +211,8 @@ impl Session {
         let typed = &buf[..n];
         let detach = typed.iter().position(|&b| b == DETACH).into_iter().chain(find(typed, DETACH_KITTY)).min();
         let send = &typed[..detach.unwrap_or(n)];
-        if online && !send.is_empty() && !self.ask(&Request::Write { id: self.id, bytes: send.to_vec() })? {
-            return Ok(false);
+        if online && !send.is_empty() {
+            self.ask(&Request::Write { id: self.id, bytes: send.to_vec() })?;
         }
         Ok(detach.is_none())
     }
@@ -271,22 +276,31 @@ impl Session {
         Ok(())
     }
 
-    /// Asks the Core on the request connection; `false` if the Terminal is gone.
-    fn ask(&mut self, request: &Request) -> io::Result<bool> {
+    /// Asks the Core on the request connection.
+    fn ask(&mut self, request: &Request) -> io::Result<()> {
         wire::send(&mut self.writer, &request.encode())?;
-        self.pending += 1;
+        self.pending.push_back(matches!(request, Request::Write { .. }));
         // Keep typing independent of network latency. Bound the number
         // of outstanding acknowledgements even during a large paste.
-        if crate::bridge::selected().is_some() && self.pending < 64 {
-            return Ok(true);
+        if crate::bridge::selected().is_some() && self.pending.len() < 64 {
+            return Ok(());
         }
         self.ack()
     }
 
-    fn ack(&mut self) -> io::Result<bool> {
+    /// Hears how what was asked first went. Where nobody has what was typed,
+    /// as words for an agent asleep, why stands over the screen until that
+    /// changes. A Terminal that is gone says so itself, as its screen ends.
+    fn ack(&mut self) -> io::Result<()> {
         let reply = wire::receive(&mut self.writer, wire::MAX_FRAME)?;
-        self.pending = self.pending.saturating_sub(1);
-        Ok(matches!(Reply::decode(&reply), Some(Reply::Done)))
+        if self.pending.pop_front() == Some(true)
+            && let Some(Reply::Failed { reason }) = Reply::decode(&reply)
+        {
+            self.out.write_all(format!("\x1b7\x1b[H\x1b[0;7m\x1b[2K {reason}  |  Ctrl-\\ detaches \x1b[0m\x1b8").as_bytes())?;
+            self.out.flush()?;
+            self.painter.forget_rows();
+        }
+        Ok(())
     }
 }
 

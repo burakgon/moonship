@@ -142,6 +142,28 @@ fn only_points(mut bytes: &[u8]) -> bool {
     bytes.is_empty()
 }
 
+/// Whether these bytes hold words: what a person would miss. A key that only
+/// moves, stops or takes back has none.
+fn has_words(bytes: &[u8]) -> bool {
+    let mut rest = bytes.iter();
+    while let Some(&byte) = rest.next() {
+        match byte {
+            0x1b => match rest.next() {
+                Some(b'[') => {
+                    let _ = rest.find(|byte| matches!(byte, b'@'..=b'~'));
+                }
+                Some(b'O') => {
+                    let _ = rest.next();
+                }
+                _ => {}
+            },
+            _ if byte > b' ' && byte != 0x7f => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The words a program said last, on `screen` from the row numbered `own` on.
 fn last_words(screen: &vt::Screen, own: u64) -> Option<String> {
     // What it drew there is no word of why.
@@ -799,26 +821,29 @@ impl Core {
         self.wake_next();
     }
 
-    /// Input for Terminal `id` while its agent sleeps: Return wakes it, from
-    /// whichever window or phone, and nothing goes to a program. True where it
-    /// was taken: what is typed on the way awake too, and a second Return
-    /// right after.
-    pub(super) fn typed_asleep(&mut self, id: u32, bytes: &[u8]) -> bool {
-        let Some(t) = self.terminals.get_mut(&id) else { return false };
-        if !only_points(bytes) {
+    /// What whoever writes into Terminal `id` hears while its agent sleeps, or
+    /// is on its way awake: nothing goes to a program then. Return wakes it,
+    /// from whichever window or phone, and a second one right after is taken
+    /// too. Words are refused, so that who wrote them still has them: a phone
+    /// puts a message back into its field.
+    pub(super) fn typed_asleep(&mut self, id: u32, bytes: &[u8]) -> Option<Reply> {
+        let t = self.terminals.get_mut(&id)?;
+        let points = only_points(bytes);
+        if !points {
             t.rest.typed += 1;
             let since = t.rest.at.map(|at| at.elapsed());
             if std::mem::take(&mut t.rest.fresh) && is_return(bytes) && since.is_some_and(|since| since < SECOND_RETURN) {
-                return true;
+                return Some(Reply::Done);
             }
         }
-        if t.asleep().is_none() {
-            return false;
+        let sleeper = t.asleep()?;
+        if !points && has_words(bytes) {
+            return Some(Reply::Failed { reason: sleeper.stands() });
         }
         if is_return(bytes) {
             self.call(id);
         }
-        true
+        Some(Reply::Done)
     }
 
     /// What a chat that follows the agent in Terminal `id` is told while that
@@ -994,6 +1019,15 @@ impl Sleeper {
         }
     }
 
+    /// How it stands, as whoever looks at its Terminal reads it.
+    fn stands(&self) -> String {
+        match &self.state {
+            State::NotWoken(why) => asleep::not_woken(why),
+            State::Asleep => asleep::PRESS_RETURN.to_owned(),
+            _ => asleep::ON_ITS_WAY.to_owned(),
+        }
+    }
+
     /// Says in `facts` how it stands. A window or a phone of before shows it
     /// as one that rests, with how to wake it.
     pub(super) fn tell(&self, facts: &mut wire::Facts, unseen: bool) {
@@ -1002,14 +1036,14 @@ impl Sleeper {
             (true, false) => "done",
             (false, _) => "idle",
         };
-        let (status, message, sleep, says) = match &self.state {
-            State::Asleep => (rested, asleep::PRESS_RETURN.to_owned(), asleep::ASLEEP, self.said.clone()),
-            State::Called | State::Started => (rested, asleep::ON_ITS_WAY.to_owned(), asleep::WAKING, String::new()),
-            State::NotWoken(why) => ("error", asleep::not_woken(why), asleep::NOT_WOKEN, why.clone()),
+        let (status, sleep, says) = match &self.state {
+            State::Asleep => (rested, asleep::ASLEEP, self.said.clone()),
+            State::Called | State::Started => (rested, asleep::WAKING, String::new()),
+            State::NotWoken(why) => ("error", asleep::NOT_WOKEN, why.clone()),
             // As any that is awake.
             State::Drawn => return,
         };
-        (facts.status, facts.message, facts.sleep, facts.sleep_says) = (status.into(), message, sleep, says);
+        (facts.status, facts.message, facts.sleep, facts.sleep_says) = (status.into(), self.stands(), sleep, says);
         (facts.exited, facts.kind, facts.inferred, facts.questions) = (None, String::new(), false, 0);
     }
 }
@@ -1024,6 +1058,12 @@ mod tests {
         assert!(![&b"y\r"[..], b" ", b"\x1b[13;2u", b"\x1b[200~\r\x1b[201~", b""].iter().any(|bytes| is_return(bytes)));
         assert!([&b"\x1b[I"[..], b"\x1b[O", b"\x1b[<35;10;4M\x1b[<0;10;4m", b"\x1b[M !!", b"\x1b[35;10;4M"].iter().all(|bytes| only_points(bytes)));
         assert!(![&b"\x1b[A"[..], b"a", b"\x1b[<35;10;4Ma", b"\x1b[M", b"\x1b[3~", b"\x1b"].iter().any(|bytes| only_points(bytes)));
+    }
+
+    #[test]
+    fn words_are_told_from_keys_that_leave_nothing() {
+        assert!([&b"x"[..], b"fix it\r", "ü".as_bytes(), b"\x1b[200~two\rlines\x1b[201~", b"\x1b[Ax", b"\x1b[<35;10;4Ma"].iter().all(|bytes| has_words(bytes)));
+        assert!(![&b"\r"[..], b"\r\r", b" ", b"\t", b"\x03", b"\x7f", b"\x1b", b"\x1b[A", b"\x1bOP", b"\x1b[1;5D", b"\x1bb", b"\x1b[200~\r\x1b[201~"].iter().any(|bytes| has_words(bytes)));
     }
 
     #[test]

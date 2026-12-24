@@ -166,8 +166,8 @@ impl Core {
         if self.opened.contains(&(client, id)) {
             return Reply::Failed { reason: wire::OPENED.into() };
         }
-        if self.typed_asleep(id, &bytes) {
-            return Reply::Done;
+        if let Some(reply) = self.typed_asleep(id, &bytes) {
+            return reply;
         }
         let bytes = match self.gates.get_mut(&id) {
             Some(gate) => gate.write(client, bytes, Instant::now()),
