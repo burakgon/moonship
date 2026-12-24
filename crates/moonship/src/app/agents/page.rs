@@ -1834,13 +1834,16 @@ impl Agents {
         };
         let focused = self.focus == Some(Spot::Field(typed.control));
         let Some(field) = self.field(control) else { return };
+        let mut refused = None;
         for key in &typed.keys {
             match key {
                 Typing::Key(key) => _ = field.edit_key(view, key),
+                Typing::Text(words, true) if matches!(control, Control::EnvValue(_)) => refused = field.paste_value(words).err(),
                 Typing::Text(words, pasted) => _ = field.insert(words, *pasted),
             }
         }
         self.forget_refusal(control);
+        self.refuse_value(control, refused);
         self.grow_env(control);
         if focused {
             self.focus = Some(Spot::Field(control));
@@ -2220,6 +2223,17 @@ impl Agents {
         self.detail_top = (self.detail_top + by).clamp(0., layout.detail_room());
     }
 
+    /// Under the row of a variable, why its value did not take what was
+    /// pasted into it.
+    fn refuse_value(&mut self, control: Control, why: Option<&str>) {
+        if let Some(why) = why
+            && let Some((at, _)) = Self::env_field(control)
+            && let Some(row) = self.env.get_mut(at)
+        {
+            row.refused = Some(why.to_owned());
+        }
+    }
+
     /// Something was typed in a field: what was said of it is over, and Esc
     /// asks anew before a form with words in it goes.
     fn was_typed(&mut self, control: Control) {
@@ -2398,6 +2412,14 @@ impl Agents {
                 let at = field.and_then(Self::env_field).map_or(0, |(at, _)| at);
                 self.paste_env(at, words, &waker)
             } => {}
+            Event::Paste(words) if matches!(field, Some(Control::EnvValue(_))) => {
+                let control = field.unwrap_or(Control::Name);
+                match self.field(control).map(|text| text.paste_value(words)) {
+                    Some(Ok(true)) => self.was_typed(control),
+                    Some(Err(why)) => self.refuse_value(control, Some(why)),
+                    Some(Ok(false)) | None => {}
+                }
+            }
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
                 if self.field(control).is_some_and(|text| text.insert(words, matches!(event, Event::Paste(_)))) {

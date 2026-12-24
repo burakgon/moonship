@@ -461,6 +461,28 @@ fn a_value_is_dotted_until_its_eye_is_pressed() {
     assert!(dotted(&mut app), "{}", app.scene());
 }
 
+/// A value of several lines does not lose all but the first as it is pasted:
+/// JSON is written in one, and anything else stays out, with why.
+#[test]
+fn a_pasted_value_goes_in_whole_or_says_why_not() {
+    let host = Client::new();
+    private(&host.0.join("config/mcp-servers"), FILE);
+    let mut app = with_agents(&host);
+    press(&mut app, "row-search");
+    press(&mut app, "eye-0");
+    reads(&mut app, "mcp-field value-0 ", " | sk-made-up-0001");
+    press(&mut app, "value-0");
+    app.ask("select-all");
+    app.ask(r"paste-lines -----BEGIN KEY-----\nMIIE\n-----END KEY-----");
+    says(&mut app, "A value is one line, and what you pasted has several.");
+    reads(&mut app, "mcp-field value-0 ", " | sk-made-up-0001");
+    app.ask(r#"paste-lines {\n  "on": [1, 2],\n  "key": "a  b"\n}\n"#);
+    reads(&mut app, "mcp-field value-0 ", r#" | {"on":[1,2],"key":"a  b"}"#);
+    assert!(!said(&mut app).contains("has several"), "{}", app.scene());
+    send_key(&mut app, RETURN, 0);
+    until(|| kept(&host).contains(r#"{\"on\":[1,2],\"key\":\"a  b\"}"#));
+}
+
 /// So does a key that is a word of the command or a part of the address, in
 /// the form as on the page. Where it is written it stands as it is, and so it
 /// is copied.

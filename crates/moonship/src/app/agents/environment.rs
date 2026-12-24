@@ -35,6 +35,13 @@ fn as_typed(text: &str) -> String {
     field.insert(text, true);
     field.value
 }
+
+/// The same of a value, which is never cut short: one that is too long goes
+/// to its computer as it is, which says so.
+fn as_value(text: &str) -> String {
+    let mut field = TextField::default();
+    field.paste_value(text).map_or_else(|_| text.to_owned(), |_| field.value)
+}
 /// How long Saved stands beside a field its computer took: as on every
 /// card.
 pub use crate::app::card::SAVED_FOR;
@@ -777,7 +784,7 @@ impl Agents {
         self.env_left_out = 0;
         // As a field takes them; a line that names nothing and holds
         // nothing is none.
-        let mut pairs: Vec<(String, String)> = pairs.into_iter().map(|(name, value)| (as_typed(&name).trim().to_owned(), as_typed(&value))).filter(|(name, value)| !name.is_empty() || !value.is_empty()).collect();
+        let mut pairs: Vec<(String, String)> = pairs.into_iter().map(|(name, value)| (as_typed(&name).trim().to_owned(), as_value(&value))).filter(|(name, value)| !name.is_empty() || !value.is_empty()).collect();
         if pairs.is_empty() {
             return true;
         }

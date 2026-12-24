@@ -1883,11 +1883,19 @@ impl McpPage {
             Some(Spot::Field(Field::ValueName(at))) if pasted && self.paste_rows(at, text, waker) => {}
             Some(Spot::Field(field)) => {
                 if let Some(fields) = self.fields_mut() {
+                    let mut refused = None;
                     if let Some(typed) = fields.typed_mut(field) {
                         typed.field.clear_composing();
-                        typed.field.insert(text, pasted);
+                        if pasted && matches!(field, Field::Value(_)) {
+                            refused = typed.field.paste_value(text).err();
+                        } else {
+                            typed.field.insert(text, pasted);
+                        }
                     }
-                    fields.clear(field);
+                    match refused {
+                        Some(why) => fields.refuse(field, why),
+                        None => fields.clear(field),
+                    }
                 }
             }
             Some(Spot::Back(_)) => {

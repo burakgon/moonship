@@ -345,6 +345,29 @@ fn select_all_takes_the_whole_name_or_value_of_a_projects_variable() {
     until(|| kept().contains(r#""variables":[{"name":"BASE_URL","value":"https://two.test"}]"#));
 }
 
+/// A value of several lines does not lose all but the first as it is pasted:
+/// JSON is written in one, and anything else stays out, with why.
+#[test]
+fn a_value_pasted_into_a_projects_variable_goes_in_whole_or_says_why_not() {
+    let host = Client::new();
+    let orbit = project(&host, "Orbit");
+    variables(&host, &orbit, &["ACCOUNT=none"]);
+    let kept = || host.ok(&["projects", "settings", &orbit]);
+    let mut app = page(&host, &["local.Orbit"]);
+    choose(&mut app, "Orbit", "variables");
+    until(|| field(&mut app, "env-value-0").as_deref() == Some("none"));
+    app.click("projects-field env-value-0");
+    app.ask("command 21");
+    app.ask(r"paste-lines first\nsecond");
+    until(|| app.scene().contains("A value is one line, and what you pasted has several."));
+    assert_eq!(field(&mut app, "env-value-0").as_deref(), Some("none"));
+    app.ask(r#"paste-lines {\n  "id": 7,\n  "of": "a  b"\n}\n"#);
+    until(|| field(&mut app, "env-value-0").as_deref() == Some(r#"{"id":7,"of":"a  b"}"#));
+    assert!(!app.scene().contains("what you pasted has several"), "{}", app.scene());
+    app.click("projects-field env-name-0");
+    until(|| kept().contains(r#"{"name":"ACCOUNT","value":"{\"id\":7,\"of\":\"a  b\"}"}"#));
+}
+
 /// The words of a project's fields are chosen by the pointer held over them,
 /// and a press in a value that is longer than its field goes to the letter it
 /// falls on, also where its eye takes some of the field.

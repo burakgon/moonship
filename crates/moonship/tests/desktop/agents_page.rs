@@ -2745,7 +2745,7 @@ fn a_paste_of_more_lines_than_rows_take_at_once_says_what_it_left_out_and_each_f
     app.ask(&format!("paste-lines {}", many.join(r"\n")));
     holds(&mut app, "agents-refused ", " | The paste's other 50 lines were left out: 200 at most at once.");
     assert_eq!(lines(&mut app, "agents-field env-name V").len(), 200);
-    // A value as long as a field takes, and cleaned as one pasted.
+    // A value goes in whole, and cleaned as one pasted.
     leave_form(&mut app);
     app.click("button agents-add local");
     see(&mut app, "\nagents-form add ");
@@ -2754,5 +2754,16 @@ fn a_paste_of_more_lines_than_rows_take_at_once_says_what_it_left_out_and_each_f
     app.ask(&format!("paste-lines LONG={}\\nTABBED=a\tb", "y".repeat(5000)));
     holds(&mut app, "agents-field env-value TABBED ", " | a b");
     let long = line(&mut app, "agents-field env-value LONG ");
-    assert_eq!(long.split(" | ").nth(1).map(str::len), Some(4096), "{}", long.len());
+    assert_eq!(long.split(" | ").nth(1).map(str::len), Some(5000), "{}", long.len());
+    // One of several lines does not lose all but the first: JSON is written
+    // in one, and anything else stays out, with why.
+    let says = |app: &mut App| lines(app, "agents-refused ").iter().map(|line| line.split_once(" | ").map_or("", |(_, said)| said).to_owned()).collect::<Vec<_>>().join(" ");
+    app.click("agents-field env-value TABBED");
+    app.ask("select-all");
+    app.ask(r"paste-lines -----BEGIN KEY-----\nMIIE\n-----END KEY-----");
+    until(|| says(&mut app) == "A value is one line, and what you pasted has several.");
+    holds(&mut app, "agents-field env-value TABBED ", " | a b");
+    app.ask(r#"paste-lines {\n  "id": 12345678901234567890,\n  "key": "a  b"\n}\n"#);
+    holds(&mut app, "agents-field env-value TABBED ", r#" | {"id":12345678901234567890,"key":"a  b"}"#);
+    until(|| says(&mut app).is_empty());
 }

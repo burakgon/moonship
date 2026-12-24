@@ -2047,6 +2047,18 @@ impl ProjectsPage {
                 }
             }
             Event::Paste(words) if matches!(field, Some(Control::EnvName(_))) && self.paste_env(words, &waker) => {}
+            Event::Paste(words) if matches!(field, Some(Control::EnvValue(_))) => {
+                let control = field.unwrap_or(Control::Name);
+                match self.field_of(control).map(|text| text.paste_value(words)) {
+                    Some(Ok(true)) => self.typed(control),
+                    Some(Err(why)) => {
+                        if let Control::EnvValue(at) = control {
+                            self.refused = Some((format!("var:{at}"), why.into()));
+                        }
+                    }
+                    Some(Ok(false)) | None => {}
+                }
+            }
             Event::Text(words) | Event::Paste(words) if field.is_some() => {
                 let control = field.unwrap_or(Control::Name);
                 if self.field_of(control).is_some_and(|text| text.insert(words, matches!(event, Event::Paste(_)))) {

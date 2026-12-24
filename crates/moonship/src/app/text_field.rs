@@ -4,6 +4,12 @@
 use super::undo::Run;
 
 const MAX_FIELD_BYTES: usize = 4096;
+/// The most the value of a variable or a header holds, as the computers have
+/// it.
+const MAX_VALUE_BYTES: usize = 16 << 10;
+/// Why a value that was pasted did not go in.
+const SEVERAL_LINES: &str = "A value is one line, and what you pasted has several.";
+const VALUE_TOO_LONG: &str = "What you pasted is too long: a value has room for 16 KB.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct TextField {
@@ -213,7 +219,22 @@ impl TextField {
         self.anchor = at;
     }
 
+    /// The value of a variable or a header, pasted, goes in whole, or not at
+    /// all and with why: nobody would see that one was cut short.
+    pub(super) fn paste_value(&mut self, raw: &str) -> Result<bool, &'static str> {
+        let value = one_line(raw).ok_or(SEVERAL_LINES)?;
+        let stays = self.value.len() - self.selection().map_or(0, |(a, b)| b - a);
+        if stays + value.len() > MAX_VALUE_BYTES {
+            return Err(VALUE_TOO_LONG);
+        }
+        Ok(self.insert_up_to(&value, true, MAX_VALUE_BYTES))
+    }
+
     pub(super) fn insert(&mut self, raw: &str, pasted: bool) -> bool {
+        self.insert_up_to(raw, pasted, MAX_FIELD_BYTES)
+    }
+
+    fn insert_up_to(&mut self, raw: &str, pasted: bool, most: usize) -> bool {
         let clean = sanitize_input(raw, pasted);
         if clean.is_empty() {
             return false;
@@ -226,7 +247,7 @@ impl TextField {
         if let Some((a, b)) = self.selection() {
             self.cut(a..b);
         }
-        let room = MAX_FIELD_BYTES.saturating_sub(self.value.len());
+        let room = most.saturating_sub(self.value.len());
         let cut = floor_char_boundary(&clean, room);
         if cut == 0 {
             let changed = before.value != self.value;
@@ -402,6 +423,26 @@ impl TextField {
         let at = |i: usize| clamp_char_boundary(&self.value, i);
         (self.anchor, self.cursor) = if start < from { (at(to), start) } else { (at(from), at(end.max(to))) };
     }
+}
+
+/// A pasted value as one line: without the end of its line, and JSON over
+/// several without what stands between its words, which says the same. None
+/// of anything else that has several.
+fn one_line(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let value = raw.trim_matches(['\r', '\n']);
+    if !value.contains(['\r', '\n']) {
+        return Some(value.into());
+    }
+    crate::json::parse(value)?;
+    let (mut line, mut quoted, mut escaped) = (String::with_capacity(value.len()), false, false);
+    for ch in value.chars() {
+        if quoted || !ch.is_ascii_whitespace() {
+            line.push(ch);
+        }
+        quoted ^= ch == '"' && !escaped;
+        escaped = quoted && ch == '\\' && !escaped;
+    }
+    Some(line.into())
 }
 
 /// The one line that goes in a field. A paste of whole lines gives the first
@@ -916,6 +957,29 @@ mod tests {
 
     fn glyphs() -> Glyphs {
         Glyphs::new(desktop::font::Font::monospaced(13.).unwrap(), 2.)
+    }
+
+    #[test]
+    fn a_pasted_value_goes_in_whole_or_not_at_all() {
+        let mut field = TextField::new("sk-0000".into(), true);
+        assert_eq!(field.paste_value("sk-1234\r\n"), Ok(true));
+        assert_eq!(field.value, "sk-1234");
+        // JSON over several lines is the same in one, number by number and
+        // word by word.
+        field.select_all();
+        assert_eq!(field.paste_value("{\n  \"id\": 12345678901234567890,\r\n\t\"key\": \"a  \\\"b\\\\\",\n  \"on\": [1, 2]\n}\n"), Ok(true));
+        let json = r#"{"id":12345678901234567890,"key":"a  \"b\\","on":[1,2]}"#;
+        assert_eq!(field.value, json);
+        field.select_all();
+        for several in ["-----BEGIN KEY-----\nMIIE\n-----END KEY-----\n", "first\nsecond", "{\n\"cut\": \"sho", "a\rb"] {
+            assert_eq!(field.paste_value(several), Err(SEVERAL_LINES), "{several:?}");
+            assert_eq!((field.value.as_str(), field.selected_text()), (json, Some(json)));
+        }
+        let long = "x".repeat(MAX_VALUE_BYTES);
+        assert_eq!((field.paste_value(&long), field.value.len()), (Ok(true), MAX_VALUE_BYTES));
+        assert_eq!((field.paste_value("y"), field.value.len()), (Err(VALUE_TOO_LONG), MAX_VALUE_BYTES));
+        field.select_all();
+        assert_eq!((field.paste_value("y"), field.value.as_str()), (Ok(true), "y"));
     }
 
     const LONG: &str = "/opt/homebrew/bin/çalıştır new-session 👩🏽‍💻 -A -s main --folder ~/Developer";
