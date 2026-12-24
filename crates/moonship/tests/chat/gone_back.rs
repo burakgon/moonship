@@ -285,7 +285,15 @@ fn a_copy_that_opens_after_it_was_given_up_is_whole_and_undone() {
     let new = sessions(&ms).pop().unwrap();
     let copy = std::fs::read_to_string(transcript(&ms, &new)).unwrap();
     assert!(copy.contains("Terminal answer to: the second") && !copy.contains("the third"), "{copy}");
-    let undone = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+    // It draws itself at work for a moment as it opens one.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let undone = loop {
+        let lines = client.ask_lines(r#"{"do":"undo"}"#).join("\n");
+        if !lines.contains("It works now") || Instant::now() > deadline {
+            break lines;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
     assert!(undone.contains(&format!(r#""ok":true,"session":"{old}""#)) && undone.contains("Terminal answer to: the third"), "{undone}");
     assert!(!transcript(&ms, &new).exists() && transcript(&ms, &old).exists(), "nothing was said in the copy");
 }
