@@ -56,19 +56,28 @@ extension ChatFeed {
 
     /// Why the files cannot be taken back with the message, or nil where they can.
     func filesStay(_ item: ChatItem, others: [ChatFeed]) -> String? {
-        let folder = (hello?.folder ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let busyHere = others.contains { other in
-            other !== self && other.busy && !folder.isEmpty
-                && {
-                    let there = (other.hello?.folder ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                    return there == folder || there.hasPrefix(folder + "/") || folder.hasPrefix(there + "/")
-                }()
+        func bare(_ folder: String?) -> String {
+            (folder ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
-        if busyHere {
+        func works(in folder: String?) -> Bool {
+            let folder = bare(folder)
+            return !folder.isEmpty
+                && others.contains { other in
+                    guard other !== self, other.busy else { return false }
+                    let there = bare(other.hello?.folder)
+                    return there == folder || there.hasPrefix(folder + "/") || folder.hasPrefix(there + "/")
+                }
+        }
+        let all = filesBack(to: item)
+        let goes = all.filter { $0.stays == nil }
+        if all.count > 1, let one = goes.first(where: { works(in: $0.folder.nilIfEmpty ?? hello?.folder) }) {
+            let name = ReviewSource.visible(one.name)
+            return String(localized: "Another chat works in \(name) now: the files can be taken back once it stops.")
+        }
+        if all.count < 2, works(in: hello?.folder) {
             return String(localized: "Another chat works in this folder now: the files can be taken back once it stops.")
         }
-        let turn = turn(after: item)
-        return turn?["checkpoint"]?["before"]?.string == nil ? unkept(turn) : nil
+        return goes.isEmpty ? unkept(turn(after: item)) : nil
     }
 
     /// Why no checkpoint of before `turn` was kept: as the turn itself says,
@@ -92,7 +101,11 @@ extension ChatFeed {
     /// stood there kept after them.
     func rewind(_ item: ChatItem, files: Bool) {
         var line: [String: Any] = ["do": "rewind", "id": item.id]
-        if files { line["files"] = true }
+        if files {
+            line["files"] = true
+            // In every repository or in none: the question named them.
+            if filesBack(to: item).count > 1 { line["all"] = true }
+        }
         // What was said of an earlier try is over.
         problemWithSend = nil
         Task {
@@ -196,9 +209,12 @@ struct ChatRewindQuestion: ViewModifier {
                 : "“" + (words.count > 60 ? String(words.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" : words)
                     + "”"
             let there = feed.goesBackThere
+            let stay = feed.filesStay(item, others: host.openFeeds)
+            let whole = stay == nil ? feed.saysWhereFilesGoBack(item).map { $0 + " " } ?? "" : ""
             let files =
-                feed.filesStay(item, others: host.openFeeds)
-                ?? (there
+                stay
+                ?? whole
+                + (there
                     ? String(
                         localized:
                             "Take the Files Back Too also undoes what the agent changed in the files since then. A file changed after that stays as it is and is named. Files Git ignores stay as they are."

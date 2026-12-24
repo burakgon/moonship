@@ -523,7 +523,7 @@ struct ChatAboutPage: View {
 
     /// Files the turns of this conversation changed, as their cards count them.
     private var turnsChanged: Int {
-        feed.items.filter { $0.kind == "turn" }.compactMap { $0["files"]?.int }.max() ?? 0
+        feed.items.filter { $0.kind == "turn" }.map(\.changed.files).max() ?? 0
     }
 
     private func fact(_ name: LocalizedStringKey, _ value: String) -> some View {

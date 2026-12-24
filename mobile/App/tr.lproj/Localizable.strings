@@ -612,6 +612,10 @@
 "Pushed %@." = "%@ gönderildi.";
 "Hooks run on %@ before anything goes to a remote." = "Uzak depolara bir şey gitmeden önce %@ üzerinde kancalar çalışır.";
 "Repositories" = "Depolar";
+"%lld files in %lld repositories" = "%2$lld depoda %1$lld dosya";
+"files.back.one %@" = "%@ deposundaki dosyalar da geri alınabilir.";
+"The files can go back too, in %@." = "%@ depolarındaki dosyalar da geri alınabilir.";
+"Another chat works in %@ now: the files can be taken back once it stops." = "Şu an %@ deposunda başka bir sohbet çalışıyor: o durunca dosyalar geri alınabilir.";
 
 "You said, %@" = "Siz dediniz ki: %@";
 "%@ said, %@" = "%1$@ dedi ki: %2$@";

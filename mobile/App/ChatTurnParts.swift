@@ -1,0 +1,118 @@
+import MoonshipBridge
+
+/// What a turn tells of one Git repository of its project (docs/chat.md).
+struct ChatTurnPart {
+    /// Its name in the project's list and its folder: empty where the
+    /// project had it alone as the turn began.
+    let name, folder: String
+    /// How many files it changed there, as far as that was counted.
+    let files: Int?
+    let added, removed: Int
+    /// A checkpoint of the files from before the turn is kept there.
+    let kept: Bool
+    /// Why none is.
+    let why: String?
+}
+
+/// What a turn changed in all repositories of its project together.
+struct ChatTurnChange: Equatable {
+    var files = 0
+    var added = 0
+    var removed = 0
+    /// The names of those where it changed any, where the project has several.
+    var within = [String]()
+}
+
+/// The files of one repository, as going back to before a message finds them.
+struct ChatFilesBack: Equatable {
+    var name = ""
+    var folder = ""
+    /// Why they stay as they are, where no checkpoint of before is kept;
+    /// empty where nothing says it.
+    var stays: String?
+}
+
+extension ChatItem {
+    /// What a turn tells of each repository: of the one the chat's folder is
+    /// in first, as a turn always told it, then of the others in the
+    /// project's order.
+    var parts: [ChatTurnPart] {
+        func part(_ place: ChatValue?, _ counts: (String) -> ChatValue?) -> ChatTurnPart {
+            ChatTurnPart(
+                name: place?["name"]?.string ?? "", folder: place?["folder"]?.string ?? "",
+                files: counts("files")?.int, added: counts("add")?.int ?? 0, removed: counts("del")?.int ?? 0,
+                kept: place?["before"]?.string?.isEmpty == false, why: place?["why"]?.string)
+        }
+        let first = self["checkpoint"]
+        return [part(first) { self[$0] }] + (first?["others"]?.array ?? []).map { one in part(one) { one[$0] } }
+    }
+
+    var changed: ChatTurnChange {
+        parts.reduce(into: ChatTurnChange()) { sum, part in
+            guard let files = part.files, files > 0 else { return }
+            sum.files += files
+            sum.added += part.added
+            sum.removed += part.removed
+            if !part.name.isEmpty { sum.within.append(part.name) }
+        }
+    }
+}
+
+extension ChatFeed {
+    /// What becomes of the files of each repository as a message and all
+    /// after it go: each goes back to where the first of the turns that go
+    /// began, among those it is told in. With one repository there is one,
+    /// without a name.
+    func filesBack(to message: ChatItem) -> [ChatFilesBack] {
+        let here = hello?.folder ?? ""
+        // Each by its folder; none is that of the one the chat works in,
+        // which has no name in a turn from before the project had another.
+        var all = [(folder: String?, one: ChatFilesBack)]()
+        for turn in items where turn.kind == "turn" && turn.at > message.at {
+            for (i, part) in turn.parts.enumerated() {
+                let own = part.folder.isEmpty || i == 0 && FolderPath.holds(part.folder, here)
+                let folder = own ? nil : part.folder
+                guard let at = all.firstIndex(where: { $0.folder == folder }) else {
+                    let stays = part.kept ? nil : part.why ?? ""
+                    all.append((folder, ChatFilesBack(name: part.name, folder: part.folder, stays: stays)))
+                    continue
+                }
+                if all[at].one.name.isEmpty { (all[at].one.name, all[at].one.folder) = (part.name, part.folder) }
+            }
+        }
+        return all.map(\.one)
+    }
+
+    /// Which repositories the files can go back in, and why they stay in the
+    /// others, in the words of the note that says so afterwards; nothing
+    /// where there are not several.
+    func saysWhereFilesGoBack(_ message: ChatItem) -> String? {
+        let all = filesBack(to: message)
+        let back = all.filter { $0.stays == nil }.map(\.name)
+        guard all.count > 1, !back.isEmpty else { return nil }
+        let names = RepositoryWords.listed(back)
+        let goes =
+            back.count == 1
+            ? String(localized: "files.back.one %@", defaultValue: "The files can go back too, in \(names).")
+            : String(localized: "The files can go back too, in \(names).")
+        let stay = all.compactMap { one in
+            one.stays.map { "Those in \(one.name) stay as they are" + ($0.isEmpty ? "." : ": " + $0) }
+        }
+        return ([goes] + stay.map { ChatWords.sentences(ReviewSource.visible($0)) }).joined(separator: " ")
+    }
+}
+
+extension RepositoryWords {
+    /// Where a turn changed files, for the button under an answer: "6 files
+    /// in web and server". Where there is no room for the names, how many
+    /// there are.
+    static func files(_ change: ChatTurnChange, named: Bool = true) -> String {
+        let files = files(change.files)
+        guard let first = change.within.first else { return files }
+        if change.within.count == 1 { return named ? step(files, in: short(first)) : files }
+        guard named, change.within.count == 2 else {
+            return String(localized: "\(change.files) files in \(change.within.count) repositories")
+        }
+        return step(files, in: together(change.within))
+    }
+}

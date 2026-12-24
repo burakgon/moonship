@@ -514,7 +514,7 @@ private struct ChatAnswerFoot: View {
     let newest: Bool
     @Environment(Fleet.self) private var fleet
 
-    private var files: Int { turn["files"]?.int ?? 0 }
+    private var files: Int { turn.changed.files }
 
     var body: some View {
         Group {
@@ -542,12 +542,16 @@ private struct ChatAnswerFoot: View {
 
     /// Without what ran.
     private func line(chevron: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
+        // Of several repositories, the names of those it changed files in.
+        let several = !turn.changed.within.isEmpty
+        return ViewThatFits(in: .horizontal) {
             if newest { line(worded: true, chevron: chevron) }
             line(worded: false, chevron: chevron)
-            // A narrow pane gives up the chevron first, then Fork.
+            // A narrow pane gives up the chevron first, then the names, then Fork.
             if chevron { line(worded: false, chevron: false) }
-            line(worded: false, chevron: false, forks: false)
+            if several { line(worded: false, chevron: false, named: false) }
+            line(worded: false, chevron: false, named: !several, forks: false)
+            if several { line(worded: false, chevron: false, named: nil, forks: false) }
         }
     }
 
@@ -556,11 +560,16 @@ private struct ChatAnswerFoot: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
+    /// `named`: with the repositories' names, with how many they are, or
+    /// with neither.
     private func line(
-        worded: Bool, chevron: Bool, forks: Bool = true, ran: ChatRan.Line? = nil, short: Bool = false
+        worded: Bool, chevron: Bool, named: Bool? = true, forks: Bool = true, ran: ChatRan.Line? = nil,
+        short: Bool = false
     ) -> some View {
         HStack(spacing: 0) {
-            if files > 0 { changes(chevron: chevron).padding(.trailing, ran != nil ? 7 : worded ? 8 : 4) }
+            if files > 0 {
+                changes(chevron: chevron, named: named).padding(.trailing, ran != nil ? 7 : worded ? 8 : 4)
+            }
             if let ran { button(ran, short: short).padding(.trailing, worded ? 8 : 4) }
             if let words {
                 let ink = newest ? Ink.secondary : Ink.tertiary
@@ -594,18 +603,20 @@ private struct ChatAnswerFoot: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private func changes(chevron: Bool) -> some View {
-        Button {
+    private func changes(chevron: Bool, named: Bool?) -> some View {
+        let change = turn.changed
+        return Button {
             fleet.open(.changes, of: terminal.id, on: host)
         } label: {
             HStack(spacing: 6) {
-                files == 1 ? Text("1 file") : Text("\(files) files")
-                if let add = turn["add"]?.int, add > 0 {
-                    Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
-                }
-                if let del = turn["del"]?.int, del > 0 {
-                    Text(verbatim: "−\(del)").foregroundStyle(Ink.removed)
-                }
+                Text(
+                    verbatim: named.map { RepositoryWords.files(change, named: $0) }
+                        ?? RepositoryWords.files(change.files)
+                )
+                // Whichever is in sight, the names are read aloud.
+                .accessibilityLabel(Text(verbatim: RepositoryWords.files(change)))
+                if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Ink.added) }
+                if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Ink.removed) }
                 if chevron {
                     Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                         .foregroundStyle(Ink.secondary)

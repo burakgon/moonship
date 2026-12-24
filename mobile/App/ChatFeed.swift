@@ -639,7 +639,7 @@ final class ChatFeed {
         /// What stays under a finished turn's last words.
         func foot(_ turn: ChatItem, words: ChatItem? = nil) {
             // What it changed, and what ran in it.
-            let came = (turn["files"]?.int ?? 0) > 0 || ChatRan.told(turn)
+            let came = turn.changed.files > 0 || ChatRan.told(turn)
             var words = words
             if !stands(turn.id), let left = running[turn.id] {
                 rows.append(.steps(id: left[0].id, folded: [], shown: left.flatMap(lines)))
