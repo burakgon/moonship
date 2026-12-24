@@ -1039,14 +1039,16 @@ internal class ReelWheel(private val claude: Boolean) {
             packet.since = now
         }
         // Where answer after answer finds one that is older than they take, with another behind it, that one was answered without being
-        // understood, or never. The way to the computer only holds some up for a moment.
+        // understood, or never. The way to the computer only holds some up for a moment. A slow program can go a part of its way with each
+        // frame: it only did not come to that one yet.
         val long = latency * 1.3 + 0.07
-        while (sent.size > 1 && now - sent[0].time > long && now - sent[1].time >= latency) {
+        val loses = eases || !isSlow
+        while (loses && sent.size > 1 && now - sent[0].time > long && now - sent[1].time >= latency) {
             val since = stale ?: now.also { stale = it }
             if (now - since <= 0.25) break
             sent.removeAt(0)
         }
-        if (sent.isEmpty() || now - sent[0].time <= long) stale = null
+        if (!loses || sent.isEmpty() || now - sent[0].time <= long) stale = null
         rest = way * if (eases) told.coerceIn(whole) - went else maxOf(0.0, told + over - went)
         most = whole.endInclusive - went
         if (!sure && gain != Gain.GROWS && run > 0) {
@@ -1105,8 +1107,9 @@ internal class ReelWheel(private val claude: Boolean) {
      */
     fun expire(now: Double, many: Int?, seen: (way: Int) -> Boolean = { false }) {
         val long = if (many == null) 1.5 else 0.8
-        // The program goes all of a way in one go. Where it stands for a while, what is left of it was reckoned wrong.
-        val still = if (isSlow) maxOf(0.5, pause * 6) else maxOf(0.1, pause * 4)
+        // The program goes all of a way in one go. Where it stands for a while, what is left of it was reckoned wrong. One that goes a part
+        // with each frame takes as long for the next as for an answer; how Claude Code goes on is known.
+        val still = if (isSlow) maxOf(0.5, pause * 6, if (eases) 0.0 else patience) else maxOf(0.1, pause * 4)
         if (rest != 0.0 && now - heeded > if (many == null && seen(if (rest < 0) -1 else 1)) maxOf(still, long) else still) {
             rest = 0.0
             odd++

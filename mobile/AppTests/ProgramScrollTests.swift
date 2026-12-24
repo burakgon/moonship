@@ -692,15 +692,17 @@ struct ProgramScrollTests {
     /// more over the rows that are known by now: the text stands where that ends long
     /// before the program, which is as `busy` as that from there on. How many rows up
     /// the program is in the end.
-    private func known(_ app: String, _ busy: (Pager) -> Void = { _ in }) throws -> (seen: Seen, gone: Int) {
+    private func known(
+        _ app: String, speed: Double = 100, _ busy: (Pager) -> Void = { _ in }
+    ) throws -> (seen: Seen, gone: Int) {
         let pager = Pager(Self.conversation(600, seed: 5), view: 33)
         pager.tells = app == "codex"
         pager.top -= 300
         let home = pager.top
         let stage = try Stage(pager, app: app)
         defer { stage.session.fleet.shutdown() }
-        let up = Finger(name: "", speed: 100, seconds: 0.16, lets: true)
-        let down = Finger(name: "", speed: -100, seconds: 0.16, lets: true)
+        let up = Finger(name: "", speed: speed, seconds: 0.16, lets: true)
+        let down = Finger(name: "", speed: -speed, seconds: 0.16, lets: true)
         var seen = try drag(up, stage, trip: 0.012)
         seen = try drag(down, stage, trip: 0.012, memory: seen.memory)
         #expect(pager.top == home)
@@ -714,8 +716,8 @@ struct ProgramScrollTests {
     /// comes the text does not go back to it.
     @Test(arguments: ["codex", "less"]) func theTextWaitsForASlowProgramThatStillComes(app: String) throws {
         let far = try known(app).gone
-        #expect(far > 36)
-        for (rows, pause, least) in [(8, 0.8, 4.0), (6, 0.8, 5.0), (4, 0.6, 5.5)] {
+        #expect(far > 60)
+        for (rows, pause, least) in [(8, 0.8, 6.0), (6, 0.8, 8.0), (4, 0.6, 9.0)] {
             let (seen, gone) = try known(app) { $0.slow = (pause, rows) }
             let name = "\(rows) rows every \(pause) s"
             #expect(seen.seconds > least, "\(name): \(seen.seconds) s")
@@ -731,8 +733,9 @@ struct ProgramScrollTests {
             let (seen, gone) = try known("codex") { ($0.slow, $0.stops) = ((0.3, 3), left) }
             #expect(seen.seconds < 6.2 && gone == left, "after \(left) rows: \(gone), \(seen.seconds) s")
         }
-        let (seen, gone) = try known("codex") { $0.slow = (0.8, 2) }
-        #expect((12.0...15.5).contains(seen.seconds) && (24...41).contains(gone), "\(gone), \(seen.seconds) s")
+        let far = try known("codex", speed: 60).gone
+        let (seen, gone) = try known("codex", speed: 60) { $0.slow = (0.8, 2) }
+        #expect((12.0...16).contains(seen.seconds) && gone < far, "\(gone) of \(far), \(seen.seconds) s")
     }
 
     /// A program can be so late with its first answer that its text is taken to end

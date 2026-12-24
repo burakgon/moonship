@@ -545,6 +545,30 @@ class ReelTest {
         assertTrue(slow.went(-1, now = 2.9, known = false))
     }
 
+    /**
+     * A program that is behind goes a part of its way with each frame. What waits behind that is not lost: taken for that it would be sent
+     * again, and the program go too far.
+     */
+    @Test fun whatASlowProgramDidNotComeToYetIsNotLost() {
+        val wheel = ReelWheel(claude = false)
+        val first = wheel.notches(3.0, 33.0, now = 1.0, exactly = true)
+        assertTrue(wheel.went(first, now = 1.012, known = true))
+        assertFalse(wheel.waits)
+        val asked = (0..8).sumOf { wheel.notches(2.0, 33.0, now = 2 + it * 0.1, exactly = true) }
+        assertEquals(12, asked)
+        var now = 2.6
+        for (frame in 1..asked) {
+            assertTrue(wheel.went(1, now, known = true))
+            assertEquals("after $frame frames", (asked - frame).toDouble(), wheel.ahead, 0.0)
+            // It stands for as long before it draws the next.
+            repeat(5) {
+                now += 0.1
+                wheel.expire(now, many = 2) { true }
+            }
+            now += 0.1
+        }
+    }
+
     /** Sent again too soon, notches have a slow program go too far. Text that stands where it ends gives them more time than one that goes. */
     @Test fun textThatStandsGivesItsNotchesTime() {
         fun sent() = answered(after = 0.05).also { assertEquals(3, it.notches(3.0, 30.0, now = 1.2, exactly = true)) }

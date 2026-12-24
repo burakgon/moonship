@@ -474,6 +474,29 @@ struct ReelTests {
         #expect(far.notches(for: 60, view: 20, at: 1.05, exactly: false) == 0)
     }
 
+    /// A program that is behind goes a part of its way with each frame. What waits
+    /// behind that is not lost: taken for that it would be sent again, and the program
+    /// go too far.
+    @Test func whatASlowProgramDidNotComeToYetIsNotLost() {
+        var wheel = ReelWheel(grows: false)
+        let first = wheel.notches(for: 3, view: 33, at: 1, exactly: true)
+        #expect(wheel.went(first, at: 1.012, known: true) == true && !wheel.waits)
+        var asked = 0
+        for tenth in 0..<9 { asked += wheel.notches(for: 2, view: 33, at: 2 + Double(tenth) * 0.1, exactly: true) }
+        #expect(asked == 12)
+        var time = 2.6
+        for frame in 1...asked {
+            #expect(wheel.went(1, at: time, known: true) == true)
+            #expect(wheel.ahead == CGFloat(asked - frame), "after \(frame) frames")
+            // It stands for as long before it draws the next.
+            for _ in 1...5 {
+                time += 0.1
+                wheel.expire(at: time, after: 2) { _ in true }
+            }
+            time += 0.1
+        }
+    }
+
     /// Sent again too soon, notches have a slow program go too far. Text that stands
     /// where it ends gives them more time than one that goes.
     @Test func textThatStandsGivesItsNotchesTime() {

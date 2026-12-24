@@ -894,15 +894,18 @@ struct ReelWheel {
         for n in sent.indices { (sent[n].isLate, sent[n].since) = (false, now) }
         // Where answer after answer finds one that is older than they take, with
         // another behind it, that one was answered without being understood, or
-        // never. The way to the computer only holds some up for a moment.
-        while sent.count > 1, now - sent[0].time > latency * 1.3 + 0.07, now - sent[1].time >= latency {
+        // never. The way to the computer only holds some up for a moment. A slow
+        // program can go a part of its way with each frame: it only did not come to
+        // that one yet.
+        let loses = eases || !isSlow
+        while loses, sent.count > 1, now - sent[0].time > latency * 1.3 + 0.07, now - sent[1].time >= latency {
             guard now - (stale ?? now) > 0.25 else {
                 stale = stale ?? now
                 break
             }
             sent.removeFirst()
         }
-        if sent.isEmpty || now - sent[0].time <= latency * 1.3 + 0.07 { stale = nil }
+        if !loses || sent.isEmpty || now - sent[0].time <= latency * 1.3 + 0.07 { stale = nil }
         rest = way * (eases ? min(max(told, whole.lowerBound), whole.upperBound) - went : max(0, told + over - went))
         most = whole.upperBound - went
         if !sure, gain != .grows, run > 0 {
@@ -959,8 +962,9 @@ struct ReelWheel {
     mutating func expire(at now: TimeInterval, after many: Int?, seen: (Int) -> Bool = { _ in false }) {
         let long = many == nil ? 1.5 : 0.8
         // The program goes all of a way in one go. Where it stands for a while, what
-        // is left of it was reckoned wrong.
-        let still = isSlow ? max(0.5, pause * 6) : max(0.1, pause * 4)
+        // is left of it was reckoned wrong. One that goes a part with each frame takes
+        // as long for the next as for an answer; how Claude Code goes on is known.
+        let still = isSlow ? max(0.5, pause * 6, eases ? 0 : patience) : max(0.1, pause * 4)
         if rest != 0, now - heeded > (many == nil && seen(rest < 0 ? -1 : 1) ? max(still, long) : still) {
             rest = 0
             odd += 1
