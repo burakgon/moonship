@@ -77,11 +77,13 @@ fn the_chat_tells_how_full_the_context_is_after_each_answer_and_what_fills_it() 
     let looked = client.ask(r#"{"do":"look","at":"context"}"#);
     assert!(looked.contains(r#""used":4000,"of":200000,"kinds":[{"name":"System prompt","tokens":3000}"#) && looked.contains(r#""files":[{"path":""#), "{looked}");
     // Compacted it holds less at once: the mod tells of it after the next
-    // answer.
+    // answer. The transcript has that before the Terminal tells that it is
+    // quiet again, and until then it begins no other conversation.
     client.ask(r#"{"do":"compact"}"#);
-    client.until(|l| holds(l, 900));
+    client.until(|l| holds(l, 900) && l.contains(r#""phase":"quiet""#));
     // Another conversation: its own, and none before its first answer.
     let lines = client.ask_lines(r#"{"do":"clear"}"#);
+    assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:#?}");
     let last = lines.iter().rfind(|l| l.contains(r#""state":{"#)).unwrap();
     assert!(!last.contains(r#""context":{"used""#), "{last}");
     say(&ms, &id, "first there", "answered", 2);
