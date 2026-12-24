@@ -2096,7 +2096,7 @@ impl Bar {
         let first = Rect { height: if says { p.px(26.) } else { r.height }, ..r };
         let pull = self.pulls.get(&entry.workspace).filter(|_| !quick);
         let end = crate::app::pull_marks::draw(pull, first, r.x + r.width - p.px(10.), theme, p);
-        self.row_marks(&said, Rect { width: end + p.px(8.) - r.x, ..r }, theme, p);
+        self.row_marks(&said, Rect { width: end + p.px(10.) - r.x, ..r }, theme, p);
     }
 
     /// A row under a project: at the left who, at the right how it goes. One
@@ -2873,6 +2873,22 @@ mod tests {
         bar.sidebar.since = vec![(1, now - 3 * 3600)];
         assert!(bar.groups_changed("local", vec![Group::local()]));
         assert_eq!(ages(&mut bar), ["3h", "-"]);
+    }
+
+    #[test]
+    fn the_time_and_the_sign_of_every_row_under_a_project_stand_at_one_line() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("orbit", "/ws/scroll", "Fix the scroll", "ms/scroll", &[3])]);
+        for (id, status) in [(1, "working"), (2, "blocked"), (3, "working")] {
+            agent(&mut bar, id, status, "Reading");
+        }
+        bar.sidebar.since = [1, 2, 3].map(|id| (id, crate::core::seconds() - 245)).to_vec();
+        shown(&mut bar);
+        let marks = bar.marks(&Theme::named("dark").unwrap());
+        let side = bar.width() as i32;
+        let times: Vec<i32> = marks.iter().filter_map(|mark| if let Mark::Label { text, style: Style::Age, x, .. } = mark { (text == "4m").then_some(*x) } else { None }).collect();
+        let signs: Vec<i32> = marks.iter().filter_map(|mark| if let Mark::Icon { icon: Icon::Spinner(_) | Icon::Question, x, .. } = mark { (*x < side).then_some(*x) } else { None }).collect();
+        assert!(times.len() == 3 && times.iter().all(|x| *x == times[0]), "{times:?}");
+        assert!(signs.len() == 3 && signs.iter().all(|x| *x == signs[0]), "{signs:?}");
     }
 
     /// The rows a case says are shown, and those that are: how deep, kind,
