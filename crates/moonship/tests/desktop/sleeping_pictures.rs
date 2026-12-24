@@ -315,7 +315,7 @@ fn pictures_of_the_chat_of_a_sleeper() {
     app.click(wake);
     see(&mut app, " asks something in the Terminal.");
     both(&mut app, "asks");
-    host.ok(&["write", &id, "\r"]);
+    host.ok(&["write", &id, "1"]);
     until(|| !app.scene().contains("\ntalk-note asleep "));
     hold(&host);
     app.ask(SLEEP);
