@@ -6,6 +6,11 @@ import XCTest
 final class Flows: XCTestCase {
     private let app = XCUIApplication()
 
+    /// Held upright: what ran before may have left the device on its side.
+    override func setUp() async throws {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
     /// Opens the app on the fixture computer, in the test shell's
     /// workspace (`list`: on the list of workspaces instead).
     private func start(
