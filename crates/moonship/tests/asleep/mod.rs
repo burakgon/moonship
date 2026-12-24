@@ -1503,7 +1503,7 @@ osc7577 $$ "$(date +%s)" "argv=$(b64 codex),$(b64 resume),$(b64 {CONVERSATION}),
 printf '\033]7501;state=working:app=codex\033\\'
 begins() {{ perl -MPOSIX -e 'setsid; exec @ARGV' /bin/bash -c "$1" >/dev/null 2>&1 & echo $! >> "$HOME/left"; }}
 begins 'sleep 7171; :' < /dev/null
-begins 'exec perl -e "sleep 7272"' < /dev/null
+begins 'exec tail -f /dev/null' < /dev/null
 mkfifo "$HOME/pipe"
 sleep 7373 > "$HOME/pipe" &
 begins 'sleep 7474; :' < "$HOME/pipe"
@@ -1516,7 +1516,7 @@ exec sleep 600
     let id = ms.open(&["codex", "--no-daemon"]);
     let left = || std::fs::read_to_string(ms.dir.join("home/left")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
     until("what it left", || wanted(left().len() == 3 && ms.ok(&["read", &id]).contains("Ask Codex"), || format!("{:?}\n{}", left(), ms.ok(&["read", &id]))));
-    let asked = format!("Terminal {id} stays awake, because something would be lost:\n  sleep and perl are still running, and end.\nWith --anyway it is put to sleep all the same.\n");
+    let asked = format!("Terminal {id} stays awake, because something would be lost:\n  sleep and tail are still running, and end.\nWith --anyway it is put to sleep all the same.\n");
     until("its commands named", || { let said = ms.run(&["sleep", &id]).stdout; wanted(said == asked.as_bytes(), || String::from_utf8_lossy(&said).into_owned()) });
     assert!(left().iter().all(|pid| still_running(pid)));
     ms.ok(&["sleep", &id, "--anyway"]);
