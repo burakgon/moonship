@@ -33,6 +33,8 @@ pub(super) struct Fleet {
     done: Vec<(String, Doing, Result<(), Trouble>)>,
     /// What was asked for a computer while a job went on, done after it.
     then: HashMap<String, Doing>,
+    /// The windows of their own in which a person had one connected again.
+    asked: HashMap<String, View>,
     after: Option<(String, Then, Instant)>,
     /// The way to the computer in front that leads nowhere any more, as
     /// another Keeper runs there since.
@@ -935,6 +937,7 @@ impl Viewer {
     /// What came of the work on a computer: the card that waits for it
     /// hears, and a computer just added is shown.
     fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), Trouble>) {
+        let asked = if doing == Doing::Connect { self.fleet.asked.remove(&name) } else { None };
         match (doing, result) {
             (Doing::Add(..), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
                 self.leave_computers(view);
@@ -970,7 +973,11 @@ impl Viewer {
             // Over the page too, where it was asked for.
             (Doing::Disconnect, Err(trouble)) => self.toast_failed(view, format!("{name} did not disconnect. {}", trouble.says)),
             (Doing::Remove, Err(trouble)) => self.toast_failed(view, format!("{name} was not removed. {}", trouble.says)),
-            (Doing::Connect, result) if name == "local" => self.keeper_begun(view, result.map_err(|trouble| trouble.says)),
+            (Doing::Connect, result) if name == "local" => self.keeper_begun(view, result.map_err(|trouble| trouble.says), asked),
+            // In the main window its row says it, which others do not have.
+            (Doing::Connect, Err(trouble)) if asked.is_some() => {
+                self.failed_where_asked(view, asked, format!("{name} did not connect. {}", trouble.says));
+            }
             // Its row says it, where the card is still there.
             (Doing::Install, Err(trouble)) if self.computers.is_none() => self.toast_failed(view, trouble.says),
             _ => {}
@@ -1460,8 +1467,16 @@ impl Viewer {
         !self.machine_blocked()
     }
 
+    /// The same for a person who asked for it in a window of its own.
+    pub(super) fn connect_for(&mut self, view: View, name: String, from: View) {
+        self.connect(view, name.clone());
+        if self.fleet.jobs.contains_key(&name) {
+            self.fleet.asked.insert(name, from);
+        }
+    }
+
     /// Has a computer connected again, or this one's Keeper begun, for a
-    /// person who asked for that in this window or in one of its own.
+    /// person who asked for that.
     pub(super) fn connect(&mut self, view: View, name: String) {
         if name == "local" {
             self.start_keeper(view);

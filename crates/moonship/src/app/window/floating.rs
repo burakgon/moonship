@@ -2,6 +2,7 @@
 //! every menu is drawn as, the tooltip, the toasts, and the sheet of the
 //! look the seam's `look-sheet` word shows over everything.
 use super::{Command, Event, MenuItem, MouseKind, Rect, View, Viewer, closing::UNDO_FOR, reply};
+use crate::app::windows;
 use crate::app::{
     card::Paint,
     icons::Icon,
@@ -318,6 +319,18 @@ impl Viewer {
         self.toast(view, Some(Icon::Problem), words, None);
         if let Some(shown) = self.floating.toasts.last_mut() {
             shown.failed = true;
+        }
+    }
+
+    /// The same in the window of its own that asked for what went wrong, or
+    /// here where that closed since.
+    pub(super) fn failed_where_asked(&mut self, view: View, asked: Option<View>, words: String) {
+        let there = asked.is_some_and(|there| {
+            let words = words.clone();
+            windows::tell(there, windows::Word::Do(Box::new(move |there, view| there.toast_failed(view, words)))).is_ok()
+        });
+        if !there {
+            self.toast_failed(view, words);
         }
     }
 

@@ -125,12 +125,13 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Another Keeper runs, with the tabs, or could not be begun.
-    pub(super) fn keeper_begun(&mut self, view: View, begun: Result<(), String>) {
+    /// Another Keeper runs, with the tabs, or could not be begun: the window
+    /// of its own that `asked` for it says why.
+    pub(super) fn keeper_begun(&mut self, view: View, begun: Result<(), String>, asked: Option<View>) {
         let Some(seen) = self.ended.seen.as_mut().filter(|seen| seen.step == Step::Begins) else { return };
         seen.step = if begun.is_ok() { Step::Returns } else { Step::Waits };
         if let Err(why) = begun {
-            self.toast_failed(view, format!("Moonship’s background program does not start: {why}"));
+            self.failed_where_asked(view, asked, format!("Moonship’s background program does not start: {why}"));
         }
         self.tend_ended(view);
     }

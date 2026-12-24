@@ -135,7 +135,7 @@ impl Viewer {
         let name = self.connection.name().to_owned();
         match self.main() {
             true => self.connect(view, name),
-            false => windows::tell_main(windows::Word::Connect(name)),
+            false => windows::tell_main(windows::Word::Connect(name, view)),
         }
     }
 

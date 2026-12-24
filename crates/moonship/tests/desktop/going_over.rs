@@ -3,11 +3,12 @@
 //! then, and every Terminal is another, it goes over to that with what was
 //! written in it.
 use super::along::{message, open_file, text, workspace};
-use super::closing::ANSWERED;
+use super::closing::{ANSWERED, toasts};
 use super::computers::{both, works_in};
 use super::keeper_ended::kill_keeper;
 use super::own_window::{keys_to, main_window, numbers, open, project, within};
 use super::pages::tabs;
+use super::placing::program;
 use super::shipping::{git_in, repository};
 use super::talking::{composer, play};
 use super::*;
@@ -372,6 +373,51 @@ fn a_workspace_of_another_computer_in_its_own_window_says_when_it_is_away_and_co
     });
     assert!(!pair.there.ok(&["read", "1"]).contains("there again"));
     works_in(&mut app, &pair, "local.Atlas", "2", "as before");
+}
+
+/// Where that cannot be the window whose button was pressed says why, also
+/// with the main one closed: no other window has the row that says it.
+#[test]
+fn why_a_computer_does_not_answer_is_said_in_the_window_that_asked_for_it() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    app.back_to("studio.Orbit");
+    let there = open(&mut app, &workspace(&pair.there, "Orbit"));
+    app.back_to("local.Atlas");
+    let here = open(&mut app, &workspace(&pair.here, "Orbit"));
+    keys_to(&mut app, Some(1));
+    app.ask("command 347");
+    until(|| super::own_window::windows(&mut app)[0].contains(" away "));
+    let says = |app: &mut App, button: &str, words: &str| {
+        app.click(&format!("button {button}"));
+        until(|| toasts(app).iter().any(|toast| toast.starts_with(words)));
+        // One can ask again.
+        until(|| app.scene().contains(&format!("\nbutton {button} ")));
+    };
+
+    let ssh = pair.here.0.join("ssh");
+    std::fs::remove_file(&ssh).unwrap();
+    program(&ssh, "echo 'dev@studio: Permission denied (publickey).' >&2\nexit 255");
+    pair.run(&["bridge", "disconnect", "studio"]);
+    within(&mut app, there, |app| {
+        see(app, " studio is not connected\n");
+        says(app, "connect", "studio did not connect. The key was refused.");
+    });
+    assert!(within(&mut app, here, toasts).is_empty());
+
+    pair.here.ok(&["shutdown"]);
+    within(&mut app, here, |app| see(app, "Moonship’s background program has ended\n"));
+    // Where its number would be written it cannot be.
+    let number = pair.here.0.join("r/keeper.pid");
+    let _ = std::fs::remove_file(&number);
+    std::fs::create_dir(&number).unwrap();
+    within(&mut app, here, |app| says(app, "begin", "Moonship’s background program does not start: "));
+    std::fs::remove_dir(&number).unwrap();
+    within(&mut app, here, |app| {
+        app.click("button begin");
+        until(|| answers(app));
+    });
+    assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
 }
 
 /// A chat says over its field that its computer is away in a window of its

@@ -81,7 +81,7 @@ impl Viewer {
     pub(super) fn tend_windows(&mut self, view: View) {
         let mut seen = false;
         while let Some(word) = windows::word(view) {
-            let about_all = matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Give(_) | Word::Connect(_) | Word::Ended(_));
+            let about_all = matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Give(_) | Word::Connect(..) | Word::Ended(_));
             if !about_all && !std::mem::replace(&mut seen, true) {
                 self.see_windows(view);
             }
@@ -113,7 +113,7 @@ impl Viewer {
                     self.page_told(view, number, pages::told::OPENED);
                 }
                 Word::Do(press) => press(self, view),
-                Word::Connect(computer) => self.connect(view, computer),
+                Word::Connect(computer, from) => self.connect_for(view, computer, from),
                 Word::Ended(says) => self.say_ended(view, says),
                 Word::Give(to) => self.give(view, to),
                 Word::Part { from, part, asked } => self.take_in(view, *part, asked, from == view),

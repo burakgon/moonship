@@ -120,8 +120,9 @@ pub enum Word {
     /// What a person pressed in another window is for this one to do.
     Do(Press),
     /// To the main one: a person has this computer connected again, or has
-    /// this one's Keeper begun.
-    Connect(String),
+    /// this one's Keeper begun, in the window that asks, which is told why
+    /// where that cannot be.
+    Connect(String, View),
     /// This computer's Keeper ended, and another brought the tabs back: this
     /// window, which a person has before them, is to say what that means.
     Ended(Vec<(Tone, String)>),
@@ -449,7 +450,7 @@ pub fn close(view: View, part: Part, asked: bool) -> usize {
             register.take_back(&gone.computer, root, id);
         }
         let (words, own): (Vec<Word>, Vec<Word>) =
-            std::mem::take(&mut gone.words).into_iter().partition(|word| !matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Close { .. } | Word::Say(_)));
+            std::mem::take(&mut gone.words).into_iter().partition(|word| !matches!(word, Word::Settings | Word::Front | Word::Hush | Word::Connect(..) | Word::Close { .. } | Word::Say(_)));
         let heir = register.instead_of(&gone).map(|heir| {
             heir.words.push(Word::Part { from: view, part: Box::new(part), asked });
             heir.words.extend(words.into_iter().map(|word| match word {
@@ -1034,7 +1035,7 @@ pub fn word(view: View) -> Option<Word> {
         let next = known.window.as_ref().and_then(|(_, line)| reach.way(line.route.name()).filter(|way| !way.same(&line.route)));
         let (mut waits, mut later) = (known.awaits, false);
         let at = known.words.iter().position(|word| match word {
-            Word::Settings | Word::Front | Word::Hush | Word::Connect(_) | Word::Close { .. } | Word::Say(_) => true,
+            Word::Settings | Word::Front | Word::Hush | Word::Connect(..) | Word::Close { .. } | Word::Say(_) => true,
             Word::Part { .. } | Word::Give(_) if held_back == Some(matches!(word, Word::Part { .. })) => {
                 (waits, later) = (true, true);
                 false
