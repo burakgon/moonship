@@ -3124,13 +3124,26 @@ mod tests {
                     facts = Facts { id, program: program.into(), app: app.into(), status: status.into(), message: message.into(), title: title.into(), name: name.into(), ..facts };
                 }
                 ("chat", _) => facts.conversation = true,
+                ("sleep", &[_, how, says]) => {
+                    let sleep = match how {
+                        "asleep" => crate::asleep::ASLEEP,
+                        "waking" => crate::asleep::WAKING,
+                        "not-woken" => crate::asleep::NOT_WOKEN,
+                        _ => panic!("{line}"),
+                    };
+                    (facts.sleep, facts.sleep_says) = (sleep, says.into());
+                }
                 ("bell", _) => facts.inferred = true,
                 ("ended", _) => facts.exited = Some(0),
                 ("helper", &[_, opener]) => helpers.push((id, opener.parse::<u32>().unwrap())),
                 ("unseen", _) => bar.sidebar.unseen.push(id),
                 ("since", &[_, ago]) => since.push((id, now - ago.parse::<u64>().unwrap())),
                 ("folded", &[project]) => bar.fold_project("local", &format!("/code/{project}")),
-                ("front", _) => layout.focus(id).unwrap(),
+                // The window remembers what was in front as its Core tells it.
+                ("front", _) => {
+                    layout.focus(id).unwrap();
+                    bar.projects.remember(id);
+                }
                 ("row", _) => said.push(rest.to_owned()),
                 ("press", &[what, which, ..]) => presses.push((what, which, rest)),
                 _ => panic!("{line}"),
