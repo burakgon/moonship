@@ -1,14 +1,18 @@
 //! Which Git repositories stand in a project's folder, which one a project
 //! can have and what it says where it cannot, and the words of a person who
 //! adds one or takes one out. All of it is read in a worker, never in the
-//! Core's own loop; the Core looks once more at the one it is to keep.
-use super::super::checkout::{describe, submodule_of};
+//! Core's own loop; the Core looks once more at the one it is to keep. The
+//! worker also looks at every row once a Core has started, and tells what the
+//! Core follows them by.
+use super::super::checkout::{self, describe, submodule_of};
 use super::super::tools::expand;
-use super::super::{Route, UNKNOWN, asked, exchange, saved_folder, saved_place, setup_root, valid_id};
-use super::{Of, named, now, path_ok};
+use super::super::{Route, UNKNOWN, asked, catalog, exchange, saved_folder, saved_place, setup_root, valid_id};
+use super::{FOUND, KeptRow, Of, TAKEN_OUT, named, now, path_ok};
 use crate::json::quoted;
 use crate::review::workspaces::home;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// A folder without Git has the repositories in it by itself while there are
@@ -21,6 +25,8 @@ const HOME: &str = "Your home folder cannot be a repository of a project.";
 /// Said of a folder on another computer than the project's.
 pub(crate) const ELSEWHERE: &str = "All repositories of a project are on one computer.";
 const NO_FOLDER: &str = "Choose an existing folder on this computer.";
+/// Of a folder that is no project in the list.
+pub(in crate::projects) const ADD_FIRST: &str = "Add this folder as a project first.";
 pub(in crate::projects) const USAGE: &str = "Use projects repositories FOLDER, projects repositories FOLDER add PATH or projects repositories FOLDER remove PATH.";
 
 /// Whether the home folder is `folder` or below it.
@@ -109,10 +115,11 @@ pub(in crate::projects) fn after_saving(core: &mut UnixStream, saved: &str, list
     exchange(core, false, &["list"]).unwrap_or(list)
 }
 
-/// Every project without Git is looked at once in the life of a Core: one
-/// that was saved by an earlier Moonship gets its repositories so. The Core
-/// starts a process for it, since a folder on a disk that does not answer
-/// holds up whoever looks, and a failure there must not end the Core.
+/// Every row is looked at once in the life of a Core: which project it is
+/// of, and which repositories that one has there. A project that was saved by
+/// an earlier Moonship gets those in its folder so. The Core starts a process
+/// for it, since a folder on a disk that does not answer holds up whoever
+/// looks, and a failure there must not end the Core.
 pub(crate) fn start() {
     let look = || {
         std::thread::sleep(AFTER);
@@ -136,14 +143,88 @@ pub(crate) fn start() {
 pub(in crate::projects) const LOOK: &str = "repositories-look";
 const AFTER: Duration = Duration::from_secs(1);
 const LIMIT: Duration = Duration::from_secs(60);
+/// How many folders are looked at together, and how long these are waited
+/// for: one that does not answer holds up none of the others.
+const TOGETHER: usize = 64;
+const MOMENT: Duration = Duration::from_secs(3);
+/// How much of it is told to the Core at once.
+const PORTION: usize = 16 << 10;
+
+/// What `look` finds at each of `all`, of those that answer in time.
+fn each<T: Clone + Send + 'static, R: Send + 'static>(all: &[T], look: fn(&T) -> R) -> Vec<(T, R)> {
+    let mut found = Vec::with_capacity(all.len());
+    for some in all.chunks(TOGETHER) {
+        let (tell, told) = std::sync::mpsc::channel();
+        for one in some {
+            let (one, tell) = (one.clone(), tell.clone());
+            let _ = std::thread::Builder::new().name("look".into()).spawn(move || {
+                let seen = look(&one);
+                let _ = tell.send((one, seen));
+            });
+        }
+        drop(tell);
+        let until = Instant::now() + MOMENT;
+        while let Ok(one) = told.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            found.push(one);
+        }
+    }
+    found
+}
+
+/// Tells the Core `words` and then `all`, in as many portions as that takes.
+/// An earlier Core knows no such word, and looks itself.
+fn tell(core: &mut UnixStream, words: &[&str], all: &[Vec<String>]) {
+    let long = |one: &[String]| one.iter().map(String::len).sum::<usize>();
+    let mut all = all.iter().peekable();
+    while let Some(first) = all.next() {
+        let mut size = long(first);
+        let mut portion: Vec<&str> = words.iter().copied().chain(first.iter().map(String::as_str)).collect();
+        while let Some(one) = all.next_if(|one| size + long(one) < PORTION) {
+            size += long(one);
+            portion.extend(one.iter().map(String::as_str));
+        }
+        let _ = exchange(core, false, &portion);
+    }
+}
 
 /// The look itself.
 pub(in crate::projects) fn once() {
     let Ok(Some(mut core)) = crate::cli::connect_running() else { return };
-    let folders: std::collections::BTreeSet<String> = super::super::catalog::rows_now().into_iter().map(|(_, folder)| folder).filter(|folder| describe(folder).is_none()).collect();
-    for folder in folders {
-        look(&mut core, &folder);
+    // The project of each row, which the Core asks no folder for. One that
+    // cannot be told is left as it was seen last.
+    let rows = each(&catalog::rows_now(), |(_, folder)| (checkout::project(folder), describe(folder).is_some()));
+    let seen: Vec<Vec<String>> = rows.iter().filter_map(|((id, folder), (root, _))| Some(vec![id.clone(), folder.clone(), root.clone()?])).collect();
+    tell(&mut core, &["rows-seen"], &seen);
+    // The repositories they have beside their own. What is not where it was
+    // found goes, but not while the project's own folder is away, as on a
+    // drive that is.
+    let kept = now();
+    let mut folders: BTreeSet<String> = kept.folders().map(str::to_owned).collect();
+    for project in &kept.projects {
+        folders.insert(project.root.clone());
+        folders.extend(project.listed.iter().map(|listed| listed.folder.clone()));
     }
+    let folders: Vec<String> = folders.into_iter().collect();
+    let there: BTreeMap<String, bool> = each(&folders, |folder| Path::new(folder).exists()).into_iter().collect();
+    let is = |folder: &str, so: bool| there.get(folder) == Some(&so);
+    let answers: Vec<_> = kept.folders().filter(|folder| is(folder, true)).map(|folder| vec![folder.to_owned()]).collect();
+    tell(&mut core, &["repositories-there"], &answers);
+    for project in kept.projects.iter().filter(|project| is(&project.root, true)) {
+        let gone = project.listed.iter().filter(|listed| listed.has(FOUND | TAKEN_OUT) && is(&listed.folder, false));
+        tell(&mut core, &["repositories-gone", &project.root], &gone.map(|listed| vec![listed.folder.clone()]).collect::<Vec<_>>());
+    }
+    // And what is new in a folder without Git.
+    let plain: BTreeSet<&str> = rows.iter().filter(|(_, (root, git))| root.is_some() && !git).map(|((_, folder), _)| folder.as_str()).collect();
+    for folder in plain {
+        look(&mut core, folder);
+    }
+}
+
+/// Whether the project at `root` is in the list, by any of its rows.
+fn saved(root: &str) -> Result<(), String> {
+    let (kept, rows) = (now(), catalog::rows_now());
+    let any = rows.iter().any(|(_, folder)| folder == root) || rows.iter().any(|(id, folder)| kept.project_of(id, folder) == root);
+    any.then_some(()).ok_or_else(|| ADD_FIRST.into())
 }
 
 /// `projects repositories FOLDER [add PATH | remove PATH]`, on the computer
@@ -158,6 +239,7 @@ pub(in crate::projects) fn answer(core: &mut UnixStream, root: &str, change: &[&
                 return Err(ELSEWHERE.into());
             }
             let folder = expand(path).and_then(|path| asked::real(path.to_str()?)).ok_or(NO_FOLDER)?;
+            saved(root)?;
             Some(exchange(core, false, &["repository-add", root, &folder]).map_err(older)?)
         }
         ["remove", which] => {
@@ -211,7 +293,7 @@ pub(in crate::projects) fn of_id(core: &mut UnixStream, id: &str) -> Result<Of, 
             let root = setup_root(&folder)?;
             Ok(Of::new(root.clone(), &folder, String::new(), Some((id, &root)), Vec::new()))
         }
-        told => Of::read(&told?).ok_or_else(|| super::super::UPDATE.into()),
+        told => KeptRow::read(&told?).map(KeptRow::seen).ok_or_else(|| super::super::UPDATE.into()),
     }
 }
 
@@ -220,7 +302,6 @@ mod tests {
     use super::super::tests::scratch;
     use super::*;
     use std::fs;
-    use std::path::Path;
 
     fn repository(at: &Path) {
         fs::create_dir_all(at.join(".git")).unwrap();

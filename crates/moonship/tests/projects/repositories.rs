@@ -448,7 +448,7 @@ fn a_repository_is_asked_for_by_its_id_as_a_workspace_is() {
     // It is told with its row: by name, and all of them together.
     host.ok(&["projects", "rename", &row, "Fix login"]);
     assert_eq!((asked(&host, &["ship-name", &id(0xb4)]), asked(&host, &["ship-name", &id(0xb2)])), (Ok("Fix login".into()), Ok(String::new())));
-    let lines = [acme.to_str().unwrap(), work.to_str().unwrap(), &id(0xb3), work.join("api").to_str().unwrap(), acme.join("api").to_str().unwrap(), &id(0xb4), work.join("web").to_str().unwrap(), acme.join("web").to_str().unwrap()].join("\n");
+    let lines = [&row, work.to_str().unwrap(), acme.to_str().unwrap(), work.to_str().unwrap(), &id(0xb3), work.join("api").to_str().unwrap(), acme.join("api").to_str().unwrap(), &id(0xb4), work.join("web").to_str().unwrap(), acme.join("web").to_str().unwrap()].join("\n");
     assert_eq!((asked(&host, &["repositories-of", &row]), asked(&host, &["repositories-of", &id(0xb4)])), (Ok(lines.clone()), Ok(lines)));
     // Git's words take it too, each in its own folder.
     std::fs::write(work.join("web/new"), "one\n").unwrap();
@@ -460,8 +460,8 @@ fn a_repository_is_asked_for_by_its_id_as_a_workspace_is() {
     let list = one.ok(&["projects", "list"]);
     let (orbit, notes) = (one.0.join("orbit"), one.0.join("notes"));
     let (orbit, notes, alone, plain) = (orbit.to_str().unwrap(), notes.to_str().unwrap(), id_of(&list, &orbit), id_of(&list, &notes));
-    assert_eq!(asked(&one, &["repositories-of", &alone]), Ok(format!("{orbit}\n\n{alone}\n{orbit}\n{orbit}")));
-    assert_eq!(asked(&one, &["repositories-of", &plain]), Ok(format!("{notes}\n")));
+    assert_eq!(asked(&one, &["repositories-of", &alone]), Ok(format!("{alone}\n{orbit}\n\n")));
+    assert_eq!(asked(&one, &["repositories-of", &plain]), Ok(format!("{plain}\n{notes}\n\n")));
     assert_eq!((asked(&one, &["folder", &plain]), asked(&one, &["place", &alone])), (Ok(notes.into()), Ok(orbit.into())));
     // None of it is a command of a person's, and an id of nobody is none.
     for word in ["folder", "place", "repositories-of"] {
@@ -489,7 +489,7 @@ fn a_list_of_repositories_that_does_not_read_is_left_as_it_is_and_projects_go_on
     let list = host.ok(&["projects", "list"]);
     assert!(list.contains(r#""projectRepositories":true,"repositoriesUnread":true"#) && !list.contains(r#""repositories":"#), "{list}");
     let web = host.0.join("web");
-    assert_eq!(asked(&host, &["repositories-of", &id_of(&list, &web)]).unwrap().lines().count(), 5);
+    assert_eq!(asked(&host, &["repositories-of", &id_of(&list, &web)]), Ok(format!("{}\n{}\n\n", id_of(&list, &web), web.display())));
     // Whatever changes in the list meanwhile.
     host.ok(&["projects", "forget", &id_of(&list, &host.0.join("Moonship Workspaces/web-0000/fix/web"))]);
     repository(&host, "third", "main");
@@ -582,6 +582,68 @@ fn a_project_of_an_earlier_version_gets_its_repositories_when_moonship_starts() 
     }
     // Nobody asks for them: the list tells them a moment after the start.
     until(|| listed(&row(&host.ok(&["projects", "list"]), &acme)) == ["api", "web"]);
+}
+
+#[test]
+fn one_that_was_found_leaves_with_its_folder_and_one_a_person_added_is_told_as_gone() {
+    let host = Host::new();
+    let (_api, web, server) = (repository(&host, "acme/api", "main"), repository(&host, "acme/web", "main"), repository(&host, "server", "main"));
+    let acme = host.0.join("acme");
+    let told = || row(&host.ok(&["projects", "list"]), &acme);
+    host.ok(&["projects", "add", acme.to_str().unwrap()]);
+    of(&host, &acme, &["add", server.to_str().unwrap()]);
+    assert_eq!(listed(&told()), ["api", "web", "server"]);
+    host.ok(&["shutdown"]);
+    for gone in [&web, &server] {
+        std::fs::remove_dir_all(gone).unwrap();
+    }
+    // Looked at once Moonship has started, and not before.
+    until(|| listed(&told()) == ["api", "server"]);
+    assert!(told().contains(r#","missing":true}"#), "{}", told());
+    // Nothing is said of what is in a folder that is away itself.
+    host.ok(&["shutdown"]);
+    let away = host.0.join("away");
+    std::fs::rename(&acme, &away).unwrap();
+    host.ok(&["projects", "list"]);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    std::fs::rename(&away, &acme).unwrap();
+    assert_eq!(listed(&told()), ["api", "server"]);
+}
+
+/// The project is in the list by a workspace alone, and its own folder is on
+/// a drive that is away for a moment.
+#[test]
+fn a_drive_that_is_away_for_a_moment_costs_no_project_its_repositories() {
+    let host = Host::new();
+    let (web, server) = (repository(&host, "web", "main"), repository(&host, "server", "main"));
+    let project = add(&host, &web);
+    host.ok(&["projects", "create", &project, "Fix login"]);
+    of(&host, &web, &["add", server.to_str().unwrap()]);
+    host.ok(&["projects", "forget", &project]);
+    let has = || names(&of(&host, &web, &[])).0 == ["web", "server"];
+    let away = host.0.join("away");
+    assert!(has());
+    std::fs::rename(&web, &away).unwrap();
+    add(&host, &repository(&host, "other", "main"));
+    std::fs::rename(&away, &web).unwrap();
+    assert!(has(), "{}", of(&host, &web, &[]));
+    // Nor where Moonship starts meanwhile.
+    std::fs::rename(&web, &away).unwrap();
+    host.ok(&["shutdown"]);
+    let list = host.ok(&["projects", "list"]);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    add(&host, &repository(&host, "third", "main"));
+    std::fs::rename(&away, &web).unwrap();
+    assert!(has(), "{}", of(&host, &web, &[]));
+    // Once no row is of it any more, what was kept of it is gone.
+    host.ok(&["shutdown"]);
+    let work = rows(&list).into_iter().find(|row| row.contains(r#""name":"Fix login""#)).unwrap()[7..39].to_owned();
+    host.ok(&["projects", "forget", &work]);
+    let kept = || String::from_utf8_lossy(&std::fs::read(file(&host)).unwrap()).contains(server.to_str().unwrap());
+    until(|| !kept());
+    assert_eq!(refused(&host, &web, &["add", server.to_str().unwrap()]), "Add this folder as a project first.");
+    add(&host, &web);
+    assert_eq!(names(&of(&host, &web, &[])).0, ["web"]);
 }
 
 #[test]

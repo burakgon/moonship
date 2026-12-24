@@ -8,6 +8,7 @@ use super::*;
 const WAITS: &str = r#"#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +38,82 @@ int chdir(const char *path) {
     waits(path);
     return real(path);
 }
+int openat(int dir, const char *name, int flags, ...) {
+    char link[64], whole[4096];
+    va_list rest;
+    va_start(rest, flags);
+    unsigned mode = va_arg(rest, unsigned);
+    va_end(rest);
+    int (*real)(int, const char *, int, ...) = dlsym(RTLD_NEXT, "openat");
+    snprintf(link, sizeof link, "/proc/self/fd/%d", dir);
+    ssize_t n = name && *name != '/' ? readlink(link, whole, sizeof whole - 1) : -1;
+    if (n > 0 && n + strlen(name) + 2 < sizeof whole) {
+        snprintf(whole + n, sizeof whole - n, "%s%s", whole[n - 1] == '/' ? "" : "/", name);
+        waits(whole);
+    } else {
+        waits(name);
+    }
+    return real(dir, name, flags, mode);
+}
 "#;
+
+/// A computer with a drive of that kind, whose Core has it too: the drive, the
+/// file that says that it is away, the Core and a Terminal that is elsewhere.
+struct Drive<'a> {
+    ms: &'a Moonship,
+    at: std::path::PathBuf,
+    core: String,
+    other: String,
+}
+
+impl<'a> Drive<'a> {
+    fn file(&self, ending: &str) -> std::path::PathBuf {
+        self.at.with_extension(ending)
+    }
+
+    fn there(&self, args: &[&str]) -> Command {
+        let mut command = self.ms.command(args);
+        command.current_dir(&self.at).env("LD_PRELOAD", self.file("so")).env("DRIVE", &self.at).env("DRIVE_AWAY", self.file("away"));
+        command
+    }
+
+    /// `opens` is the first command, which starts the Keeper and the Core.
+    fn new<T>(ms: &'a Moonship, opens: impl FnOnce(&mut Command) -> T) -> (Self, T) {
+        let at = ms.dir.join("drive");
+        std::fs::create_dir_all(&at).unwrap();
+        let at = at.canonicalize().unwrap();
+        let mut drive = Self { ms, at, core: String::new(), other: String::new() };
+        std::fs::write(drive.file("c"), WAITS).unwrap();
+        let made = Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(drive.file("so")).arg(drive.file("c")).arg("-ldl").output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let opened = opens(&mut drive.there(&["open", "--", "claude"]));
+        drive.core = ms.core_pid().trim().to_owned();
+        assert!(String::from_utf8_lossy(&std::fs::read(format!("/proc/{}/environ", drive.core)).unwrap()).contains("DRIVE_AWAY="), "the Core does not have it");
+        drive.other = ms.open(&["cat"]);
+        (drive, opened)
+    }
+
+    /// Has the drive be away while `does` is asked for: the other Terminal
+    /// answers, and the Core does not look there. Told is how many did.
+    fn meanwhile(&self, does: &[&str]) -> usize {
+        let away = self.file("away");
+        std::fs::write(&away, "").unwrap();
+        let mut doing = self.there(does).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_secs(1));
+        let began = Instant::now();
+        let mut looks = self.ms.command(&["read", &self.other]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+        while looks.try_wait().unwrap().is_none() && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let took = began.elapsed();
+        std::fs::remove_file(&away).unwrap();
+        let _ = (doing.wait(), looks.wait());
+        let who = std::fs::read_to_string(self.file("asked")).unwrap_or_default();
+        let cores = [self.core.clone(), self.ms.core_pid().trim().to_owned()];
+        assert!(took < Duration::from_secs(5) && !who.lines().any(|pid| cores.iter().any(|core| core == pid)), "{does:?}: another Terminal answered after {took:?}. The Core is {cores:?}, and at the drive looked {who:?}");
+        who.lines().count()
+    }
+}
 
 #[test]
 fn a_project_on_a_drive_that_went_away_stops_no_other_terminal() {
@@ -54,53 +130,54 @@ fn nor_does_one_that_has_another_repository_elsewhere() {
 /// notice, and it sleeps or wakes once the drive is there again.
 fn stops_no_other_terminal(several: bool) {
     let ms = person();
-    let at = ms.dir.join("drive");
-    std::fs::create_dir_all(&at).unwrap();
-    let at = at.canonicalize().unwrap();
-    let [code, shim, away, asked] = ["c", "so", "away", "asked"].map(|ending| at.with_extension(ending));
-    std::fs::write(&code, WAITS).unwrap();
-    let made = Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(&shim).arg(&code).arg("-ldl").output().unwrap();
-    assert!(made.status.success(), "{made:?}");
-    let there = |args: &[&str]| {
-        let mut command = ms.command(args);
-        command.current_dir(&at).env("LD_PRELOAD", &shim).env("DRIVE", &at).env("DRIVE_AWAY", &away);
-        command
-    };
-    // The first command starts the Keeper and the Core, which have this too.
-    let mut claude = Claude::opened(&ms, &mut there(&["open", "--", "claude"]));
-    let core = ms.core_pid().trim().to_owned();
-    assert!(String::from_utf8_lossy(&std::fs::read(format!("/proc/{core}/environ")).unwrap()).contains("DRIVE_AWAY="), "the Core does not have it");
+    let (drive, mut claude) = Drive::new(&ms, |open| Claude::opened(&ms, open));
     if several {
-        let [_, server] = [at.clone(), ms.dir.join("server")].map(|at| crate::chat::repository(&at));
-        crate::chat::project(&ms, &at, &[&server]);
+        with_another(&drive);
     }
-    let other = ms.open(&["cat"]);
     // A window's or a phone's list, which reads all it is told.
     let mut list = Wire::follows(&ms);
     list.0.set_read_timeout(None).unwrap();
     std::thread::spawn(move || std::io::copy(&mut list.0, &mut std::io::sink()));
-    let meanwhile = |does: &[&str]| {
-        std::fs::write(&away, "").unwrap();
-        let mut doing = there(does).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        std::thread::sleep(Duration::from_secs(1));
-        let began = Instant::now();
-        let mut looks = ms.command(&["read", &other]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
-        while looks.try_wait().unwrap().is_none() && began.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let took = began.elapsed();
-        std::fs::remove_file(&away).unwrap();
-        let _ = (doing.wait(), looks.wait());
-        let who = std::fs::read_to_string(&asked).unwrap_or_default();
-        assert!(took < Duration::from_secs(5) && !who.lines().any(|pid| pid == core), "{does:?}: another Terminal answered after {took:?}. The Core is {core}, and at the drive looked {who:?}");
-        who.lines().count()
-    };
-    meanwhile(&["rename", &claude.id, "On a drive"]);
-    let first = meanwhile(&["sleep", &claude.id]);
+    drive.meanwhile(&["rename", &claude.id, "On a drive"]);
+    let first = drive.meanwhile(&["sleep", &claude.id]);
     assert_eq!(state(&ms, &claude.id)[0], "asleep");
     let before = log(&ms).len();
-    let then = meanwhile(&["wake", &claude.id]);
+    let then = drive.meanwhile(&["wake", &claude.id]);
     claude.woke(2, before);
     claude.says("after all");
     assert!(first > 0 && then > first, "nobody looked at the drive as it was away: {first}, {then}");
+}
+
+/// The project on the drive has another repository, which is elsewhere.
+fn with_another(drive: &Drive) {
+    let [at, server] = [drive.at.clone(), drive.ms.dir.join("server")].map(|at| crate::chat::repository(&at));
+    crate::chat::project(drive.ms, &at, &[&server]);
+}
+
+#[test]
+fn a_project_on_a_drive_that_went_away_holds_up_no_change_of_another() {
+    for several in [false, true] {
+        let ms = person();
+        let (drive, opened) = Drive::new(&ms, |open| open.output().unwrap());
+        assert!(opened.status.success(), "{opened:?}");
+        if several {
+            with_another(&drive);
+        }
+        let [one, two] = ["one", "two"].map(|name| ms.dir.join(name));
+        for folder in [&one, &two] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let list = ms.ok(&["projects", "add", one.to_str().unwrap()]);
+        let (before, _) = list.split_once(&format!(r#","folder":"{}""#, one.canonicalize().unwrap().display())).unwrap();
+        let id = before.rsplit_once(r#""id":""#).unwrap().1.split('"').next().unwrap().to_owned();
+        assert!(drive.meanwhile(&["projects", "add", two.to_str().unwrap()]) > 0, "nobody looked at the drive as it was away");
+        drive.meanwhile(&["projects", "rename", &id, "Another"]);
+        drive.meanwhile(&["projects", "forget", &id]);
+        let list = ms.ok(&["projects", "list"]);
+        assert!(list.contains(&format!(r#""folder":"{}""#, two.canonicalize().unwrap().display())) && !list.contains(&id), "{list}");
+        // As it updates itself, and starts anew.
+        ms.fetch_update();
+        ms.install_update();
+        drive.meanwhile(&["handoff"]);
+    }
 }

@@ -102,6 +102,18 @@ pub(super) fn describe(folder: &str) -> Option<(String, String)> {
     Some((main().unwrap_or_else(|| folder.into()), current(&dir)?))
 }
 
+/// The folder of the project that `folder` is of by itself: the main
+/// checkout of its repository, or itself where it has no Git. None where
+/// nobody can tell now, for it is away, or the repository of the worktree in
+/// it is.
+pub(super) fn project(folder: &str) -> Option<String> {
+    let own = || match Path::new(folder).join(".git").symlink_metadata() {
+        Ok(git) => git.is_dir(),
+        Err(why) => why.kind() == std::io::ErrorKind::NotFound && Path::new(folder).is_dir(),
+    };
+    describe(folder).map(|(root, _)| root).or_else(|| own().then(|| folder.to_owned()))
+}
+
 /// When Git made the worktree in `folder`: it writes down its repository
 /// then, and never again.
 pub(super) fn made_at(folder: &str) -> Option<(i64, i64)> {

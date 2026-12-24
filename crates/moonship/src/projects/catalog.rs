@@ -1,7 +1,7 @@
 //! The Core is the only writer. A private file beside Restore remembers
 //! closed workspaces independently of whether a user restores any shells.
 use super::order::{Order, Told};
-use super::repositories::{Holder, Kept, Of, Store};
+use super::repositories::{Holder, Kept, KeptRow, Of, Row, Store};
 use crate::json::quoted;
 use crate::restore;
 use crate::wire::{Reader, Writer};
@@ -818,6 +818,13 @@ pub(crate) struct Catalog {
     ports: super::ports::Ports,
     /// The repositories of projects and works that have several.
     repositories: Store,
+    /// The project each row is of, as it was last seen: by the Core as it
+    /// saved the row, by the person's order, and by the worker that looks at
+    /// every row once a Core has started ([`Self::seen`]). Whatever follows
+    /// the rows goes by this and looks at no folder: the Core has one loop,
+    /// and one row on a drive that does not answer would hold up every
+    /// Terminal.
+    roots: BTreeMap<String, String>,
     /// Workspaces being deleted, each by the client that asked for it.
     leaving: Vec<(String, RawFd)>,
     /// A worker choosing a task name can still be busy creating its checkout.
@@ -870,7 +877,7 @@ impl Catalog {
         let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (watched(w), true));
         let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (watched(w), false));
         // And of the other repositories they have, after every row's own.
-        let others = self.repositories.kept().folders().map(|folder| (folder, false));
+        let others = self.repositories.answering().map(|folder| (folder, false));
         let mut seen = BTreeSet::new();
         self.heads.refresh(kq, following, priority.chain(saved).chain(others).filter(|(path, _)| seen.insert(*path)));
     }
@@ -910,7 +917,6 @@ impl Catalog {
         // An earlier version forgets a workspace, and not its ports.
         let mut ports = super::ports::Ports::load(path.as_deref().map(|path| beside(path, ".ports")));
         ports.sweep(|folder| data.has(folder));
-        let repositories = Store::load(path.as_deref().map(|path| beside(path, ".repositories")), &data.places());
         let held = held();
         // What an earlier Core of this boot held. One whose Terminals are
         // gone leaves at the first sweep, as after a reboot all of them do.
@@ -919,6 +925,12 @@ impl Catalog {
         let kept = path.as_deref().map_or(Ok(None), |path| read_private(&order_file(path), MAX_BYTES));
         let order = kept.as_ref().ok().and_then(Option::as_deref).and_then(Order::decode);
         let order_unread = order.is_none() && !matches!(kept, Ok(None));
+        // One that stands there as a project of its own may have been away
+        // as the person arranged the list: the worker says.
+        let folders: BTreeMap<&str, &str> = data.places().into_iter().collect();
+        let of_another = order.iter().flat_map(Order::rows).filter(|(id, root)| folders.get(id).is_some_and(|folder| folder != root));
+        let roots: BTreeMap<String, String> = of_another.map(|(id, root)| (id.to_owned(), root.to_owned())).collect();
+        let repositories = Store::load(path.as_deref().map(|path| beside(path, ".repositories")), &rows(&data, &roots));
         let mut catalog = Self {
             path,
             data,
@@ -928,6 +940,7 @@ impl Catalog {
             held,
             ports,
             repositories,
+            roots,
             leaving: Vec::new(),
             starting: BTreeMap::new(),
             heads: Default::default(),
@@ -939,25 +952,53 @@ impl Catalog {
         catalog
     }
 
-    /// The order follows what was added to the catalog and what left it.
-    /// Written late or not at all, it is followed again at the next start.
-    fn follow_order(&mut self) {
-        let Some(order) = &self.order else { return };
+    /// The order follows what was added to the catalog and what left it, and
+    /// tells whether that changed it. Written late or not at all, it is
+    /// followed again at the next start.
+    fn follow_order(&mut self) -> bool {
+        let Some(order) = &self.order else { return false };
         let of: BTreeMap<&str, &str> = order.rows().collect();
         // A work that Moonship laid out is of the project that is kept of
-        // it, also where an earlier version took it for one of its own.
-        let project = |w: &Workspace| match (self.repositories.kept().work_root(&w.folder), of.get(w.id.as_str())) {
-            (Some(root), _) => root,
-            (None, Some(root)) => (*root).to_owned(),
-            (None, None) => self.project_of(w),
+        // it, also where an earlier version took it for one of its own. One
+        // whose project nobody has seen yet stands last until somebody has.
+        let project = |w: &Workspace| {
+            let kept = self.repositories.kept().work_root(&w.folder);
+            kept.or_else(|| of.get(w.id.as_str()).copied().or_else(|| self.known(w)).map(str::to_owned))
         };
-        let rows: Vec<_> = self.data.workspaces.iter().map(|w| (w.id.as_str(), project(w))).collect();
+        let rows: Vec<_> = self.data.workspaces.iter().filter_map(|w| Some((w.id.as_str(), project(w)?))).collect();
         let mut next = order.clone();
         next.follow(&rows);
-        if next != *order {
-            let _ = self.write_order(&next);
-            self.order = Some(next);
+        if next == *order {
+            return false;
         }
+        let _ = self.write_order(&next);
+        self.order = Some(next);
+        true
+    }
+
+    /// What is kept beside the catalog follows its rows.
+    fn follow(&mut self) -> bool {
+        let kept = self.repositories.follow(&rows(&self.data, &self.roots));
+        self.follow_order() || kept
+    }
+
+    /// What a worker saw of the rows: the id, the folder and the project of
+    /// each. One it could not tell of stays as it was last seen.
+    pub fn seen(&mut self, rows: &[[&str; 3]]) {
+        for [id, folder, root] in rows {
+            if path_ok(root) && self.data.workspaces.iter().any(|w| w.id == *id && w.folder == *folder) {
+                self.roots.insert((*id).to_owned(), (*root).to_owned());
+            }
+        }
+        if self.follow() {
+            self.changed();
+        }
+    }
+
+    /// The project a row is of, as far as the Core knows without a look at
+    /// its folder.
+    fn known<'a>(&'a self, w: &'a Workspace) -> Option<&'a str> {
+        self.repositories.kept().root_at(&w.id, &w.folder).or_else(|| self.roots.get(&w.id).map(String::as_str))
     }
 
     fn write_order(&self, order: &Order) -> Result<(), String> {
@@ -994,7 +1035,7 @@ impl Catalog {
         Ok(())
     }
 
-    /// The project a workspace is of, by its folder.
+    /// The project a workspace is of, by its folder as it is now.
     fn project_of(&self, w: &Workspace) -> String {
         self.repositories.kept().project_of(&w.id, &w.folder)
     }
@@ -1015,6 +1056,9 @@ impl Catalog {
     /// A project's folder moved: it stands where it stood, in its group,
     /// and has the repositories it had.
     pub fn moved(&mut self, from: &str, to: &str) {
+        for root in self.roots.values_mut().filter(|root| *root == from) {
+            *root = to.to_owned();
+        }
         if self.repositories.moved(from, to) {
             self.changed();
         }
@@ -1068,8 +1112,9 @@ impl Catalog {
             }
         }
         self.data = data;
-        self.repositories.follow(&self.data.places());
-        self.follow_order();
+        let ids: BTreeSet<&str> = self.data.workspaces.iter().map(|w| w.id.as_str()).collect();
+        self.roots.retain(|id, _| ids.contains(id.as_str()));
+        self.follow();
         self.ports.sweep(|folder| self.data.has(folder));
         self.changed();
         Ok(())
@@ -1112,7 +1157,7 @@ impl Catalog {
     /// the project gives its workspaces ports.
     fn own_checkout(&self, id: &str) -> Option<&str> {
         let w = self.data.workspaces.iter().find(|w| w.id == id)?;
-        let root = self.project_of(w);
+        let root = self.known(w).map_or_else(|| self.project_of(w), str::to_owned);
         (root != w.folder && !super::settings::told().without_ports.contains(&root)).then_some(&w.folder)
     }
 
@@ -1266,6 +1311,7 @@ impl Catalog {
         // Where its project is: the repository it is in, or itself.
         let own = super::checkout::folder(path).to_str().filter(|s| path_ok(s)).ok_or(DIRECTORY)?.to_owned();
         let basename = Path::new(&own).file_name().and_then(|name| name.to_str()).unwrap_or("/").to_owned();
+        let root = super::checkout::project(&own);
         let mut data = self.data.clone();
         if let Some(project) = data.workspaces.iter().find(|w| w.folder == own && !w.additional) {
             self.stands(&project.id)?;
@@ -1288,6 +1334,7 @@ impl Catalog {
             // (`named`), by the person who keeps it.
             data.workspaces.push(Workspace { id: temp.id.clone(), folder: own, title: String::new(), additional: false, temp: false });
         }
+        self.see(&temp.id, root);
         self.save(data)?;
         self.temps.remove(at);
         let _ = self.keep_temps();
@@ -1317,7 +1364,7 @@ impl Catalog {
         &mut self, source: &str, folder: &str, title: &str, task: Option<RawFd>,
     ) -> Result<bool, String> {
         self.saved(source)?;
-        let origin = self.folder(source)?;
+        self.folder(source)?;
         if !path_ok(folder) || !title.is_empty() && !super::valid_title(title) {
             return Err(DIRECTORY.into());
         }
@@ -1338,7 +1385,7 @@ impl Catalog {
         }
         if let Some(client) = task {
             self.starting.remove(&client);
-            let names = self.names_in(&origin, None);
+            let names = self.names_in(source, None);
             if names.taken.contains(&title.to_lowercase()) {
                 return Ok(false);
             }
@@ -1371,7 +1418,7 @@ impl Catalog {
         {
             return Err(STALE.into());
         }
-        self.add(folder, title, false)
+        self.add(folder, title, false, Some(root))
     }
 
     /// A new piece of work in several repositories: its folder `place`, where
@@ -1393,8 +1440,8 @@ impl Catalog {
         }
         let id = crate::consult::receipt().map_err(|_| STORAGE)?;
         let parts = self.repositories.lay(&id, &root, [start, place], parts)?;
-        if let Err(why) = self.put(id.clone(), start, title, false) {
-            self.repositories.follow(&self.data.places());
+        if let Err(why) = self.put(id.clone(), start, title, false, Some(root)) {
+            self.follow();
             return Err(why);
         }
         Ok((id, parts))
@@ -1436,13 +1483,15 @@ impl Catalog {
             self.stands(&workspace.id)?;
             return Ok(workspace.id.clone());
         }
-        self.add(folder, "", false)
+        self.add(folder, "", false, super::checkout::project(folder))
     }
 
-    /// Whether any saved workspace is of the project at `root`.
+    /// Whether any saved workspace is of the project at `root`. One of which
+    /// the Core does not know the project may be: the worker that asks has
+    /// looked at it.
     fn project(&self, root: &str) -> Result<(), String> {
-        const NONE: &str = "Add this folder as a project first.";
-        self.data.workspaces.iter().any(|w| self.project_of(w) == root).then_some(()).ok_or_else(|| NONE.into())
+        let any = self.data.workspaces.iter().any(|w| self.known(w).is_none_or(|known| known == root));
+        any.then_some(()).ok_or_else(|| super::repositories::ADD_FIRST.into())
     }
 
     /// Puts the repository in `folder` into the project at `root`: its id.
@@ -1475,25 +1524,33 @@ impl Catalog {
         Ok(count)
     }
 
-    /// Compare names in one project, including the branch or folder
-    /// displayed for a workspace that hasn't been given its own name.
-    fn names_in(&self, folder: &str, except: Option<&str>) -> Names {
-        let checkout = |path: &str| {
-            let Checkout { root, branch, .. } = Checkout::read(path, self.repositories.kept().work_root(path));
-            (root, branch)
-        };
-        let (root, _) = checkout(folder);
+    /// What a worker saw of the other repositories of projects: these answer.
+    pub fn repositories_there(&mut self, folders: &[&str]) {
+        // Their branches are watched from now on.
+        if self.repositories.there(folders) {
+            self.changed();
+        }
+    }
+
+    /// And these of the project at `root` are gone, though its own folder
+    /// is there.
+    pub fn repositories_gone(&mut self, root: &str, folders: &[&str]) {
+        if self.repositories.gone(root, folders) {
+            self.changed();
+        }
+    }
+
+    /// Compare names in the project of workspace `id`, including the branch
+    /// or folder displayed for a workspace that hasn't been given its own
+    /// name. Only a folder of the same project is looked at.
+    fn names_in(&self, id: &str, except: Option<&str>) -> Names {
+        let own = self.data.workspaces.iter().find(|w| w.id == id);
+        let root = own.map(|w| self.known(w).map_or_else(|| self.project_of(w), str::to_owned)).unwrap_or_default();
         let mut taken = BTreeSet::new();
-        let mut folders = BTreeMap::new();
-        for w in &self.data.workspaces {
-            if Some(w.id.as_str()) == except {
-                continue;
-            }
-            let (project, branch) = folders.entry(&w.folder).or_insert_with(|| checkout(&w.folder));
-            if project == &root {
-                let name = if !w.title.is_empty() { &w.title } else if branch.is_empty() { w.basename() } else { branch };
-                taken.insert(name.to_lowercase());
-            }
+        for w in self.data.workspaces.iter().filter(|w| Some(w.id.as_str()) != except && self.known(w).unwrap_or(&w.folder) == root) {
+            let branch = if w.title.is_empty() { super::checkout::describe(&w.folder).map(|(_, branch)| branch) } else { None };
+            let name = if w.title.is_empty() { branch.as_deref().filter(|branch| !branch.is_empty()).unwrap_or(w.basename()) } else { &w.title };
+            taken.insert(name.to_lowercase());
         }
         for (project, name) in self.starting.values() {
             if project == &root {
@@ -1523,7 +1580,7 @@ impl Catalog {
         }
         let mut data = self.data.clone();
         let entry = data.workspaces.iter_mut().find(|w| w.id == id).ok_or(STALE)?;
-        if self.names_in(&entry.folder, Some(id)).taken.contains(&title.to_lowercase()) {
+        if self.names_in(id, Some(id)).taken.contains(&title.to_lowercase()) {
             return Err(super::NAME_USED.into());
         }
         entry.title = title.into();
@@ -1536,7 +1593,7 @@ impl Catalog {
         self.saved(source)?;
         let folder = self.folder(source)?;
         let mut taken = if task.is_some() {
-            self.names_in(&folder, None).taken
+            self.names_in(source, None).taken
         } else {
             // Existing clients may use the same title in another checkout.
             self.data.workspaces.iter().filter(|w| w.folder == folder).map(|w| w.title.to_lowercase()).collect()
@@ -1551,21 +1608,31 @@ impl Catalog {
                 return Err("Enter a workspace name on one line, up to 512 bytes.".into());
             }
             if !taken.contains(&title.to_lowercase()) {
-                return self.add(&folder, &title, true).map(|id| (id, title));
+                let root = self.data.workspaces.iter().find(|w| w.id == source).and_then(|w| self.known(w)).map(str::to_owned);
+                return self.add(&folder, &title, true, root).map(|id| (id, title));
             }
         }
         Err(super::NAME_USED.into())
     }
 
-    fn add(&mut self, folder: &str, title: &str, additional: bool) -> Result<String, String> {
+    fn add(&mut self, folder: &str, title: &str, additional: bool, root: Option<String>) -> Result<String, String> {
         let id = crate::consult::receipt().map_err(|_| STORAGE)?;
-        self.put(id.clone(), folder, title, additional).map(|()| id)
+        self.put(id.clone(), folder, title, additional, root).map(|()| id)
     }
 
-    fn put(&mut self, id: String, folder: &str, title: &str, additional: bool) -> Result<(), String> {
+    /// A new row in `folder`, of the project at `root` where that is known.
+    fn put(&mut self, id: String, folder: &str, title: &str, additional: bool, root: Option<String>) -> Result<(), String> {
         let mut data = self.data.clone();
+        self.see(&id, root);
         data.workspaces.push(Workspace { id, folder: folder.into(), title: title.into(), additional, temp: false });
         self.save(data)
+    }
+
+    /// The project of a row that is about to be saved, as the Core saw it.
+    fn see(&mut self, id: &str, root: Option<String>) {
+        if let Some(root) = root {
+            self.roots.insert(id.to_owned(), root);
+        }
     }
 
     /// What goes with a workspace.
@@ -1661,17 +1728,21 @@ impl Catalog {
         Ok(super::checkout::folder(Path::new(&folder)).to_str().filter(|root| path_ok(root)).map_or(folder.clone(), str::to_owned))
     }
 
-    /// The repositories of the row of this id, or of the one that the
-    /// repository of this id is told with. A temp project has the one its
-    /// folder is in.
-    pub fn repositories_of(&self, id: &str) -> Result<Of, String> {
+    /// The row of this id, or the one that the repository of this id is told
+    /// with, and the repositories it has, as far as they are kept.
+    pub fn kept_row(&self, id: &str) -> Result<KeptRow, String> {
         let id = self.repository(id).map_or(id, |(row, _)| row);
         self.stands(id)?;
-        if self.is_temp(id) {
-            return Ok(Kept::default().row(id, &self.place(id)?));
+        if let Some(temp) = self.temps.iter().find(|w| w.id == id) {
+            return Ok(KeptRow::temp(id, &temp.folder));
         }
         let entry = self.data.workspaces.iter().find(|w| w.id == id).ok_or(STALE)?;
-        Ok(self.repositories.kept().row(id, &entry.folder))
+        Ok(self.repositories.kept().of_row(id, &entry.folder))
+    }
+
+    /// The same as it is on the disk, of a row whose folders were just made.
+    pub fn repositories_of(&self, id: &str) -> Result<Of, String> {
+        self.kept_row(id).map(KeptRow::seen)
     }
 
     pub fn folder(&self, id: &str) -> Result<String, String> {
@@ -1679,6 +1750,11 @@ impl Catalog {
         self.stands(id)?;
         there(&entry.folder).map(str::to_owned).ok_or_else(|| GONE.into())
     }
+}
+
+/// The rows, as what is kept beside the catalog follows them.
+fn rows<'a>(data: &'a Data, roots: &'a BTreeMap<String, String>) -> Vec<Row<'a>> {
+    data.workspaces.iter().map(|w| (w.id.as_str(), w.folder.as_str(), roots.get(&w.id).map(String::as_str))).collect()
 }
 
 /// `folder`, where it is there and not by way of a link.

@@ -25,7 +25,7 @@ mod finding;
 mod works;
 pub(crate) use finding::start;
 pub(super) use works::{ALONE, UNCHECKED};
-pub(super) use finding::{LOOK, USAGE, above_home, after_saving, answer, beneath, look_in, none_in, of_id, older_there, once, update};
+pub(super) use finding::{ADD_FIRST, LOOK, USAGE, above_home, after_saving, answer, beneath, look_in, none_in, of_id, older_there, once, update};
 
 const VERSION: u8 = 1;
 /// How many a project has beside its own, and a work.
@@ -235,6 +235,14 @@ impl Kept {
         project.listed.iter().any(|listed| !listed.has(TAKEN_OUT) && holds(&listed.folder, folder)).then_some(&project.root)
     }
 
+    /// The project row `id` in `folder` is of, where what is kept says so
+    /// without a look at the folder: its work's, or the one whose own folder
+    /// it is.
+    pub fn root_at(&self, id: &str, folder: &str) -> Option<&str> {
+        let own = || self.projects.iter().find(|project| project.root == folder).map(|project| project.root.as_str());
+        self.work(id, folder).map(|work| work.root.as_str()).or_else(own)
+    }
+
     /// The project row `id` in `folder` is of, as the list tells it.
     pub fn project_of(&self, id: &str, folder: &str) -> String {
         match self.work(id, folder) {
@@ -245,16 +253,20 @@ impl Kept {
 
     /// The row in `folder` with its repositories.
     pub fn row(&self, id: &str, folder: &str) -> Of {
-        if let Some(work) = self.work(id, folder) {
-            let parts = work.parts.iter().map(|part| (part.id.clone(), part.folder.clone(), part.source.clone()));
-            return Of::new(work.root.clone(), folder, work.place.clone(), Some((id, &work.root)), parts.collect());
-        }
-        let checkout = describe(folder).map(|(root, _)| root);
-        let root = checkout.as_deref().unwrap_or(folder);
-        // Another worktree of the project has itself alone.
-        let project = self.projects.iter().find(|project| project.root == root && root == folder);
-        let listed = project.into_iter().flat_map(|project| &project.listed).filter(|listed| !listed.has(TAKEN_OUT));
-        Of::new(root.to_owned(), folder, String::new(), Some((id, root)), listed.map(|listed| (listed.id.clone(), listed.folder.clone(), listed.folder.clone())).collect())
+        self.of_row(id, folder).seen()
+    }
+
+    /// The same as far as it is kept: no folder is looked at.
+    pub fn of_row(&self, id: &str, folder: &str) -> KeptRow {
+        let (work, others) = match self.work(id, folder) {
+            Some(work) => (Some([work.root.clone(), work.place.clone()]), work.parts.iter().map(|part| [part.id.clone(), part.folder.clone(), part.source.clone()]).collect()),
+            None => {
+                let project = self.projects.iter().find(|project| project.root == folder);
+                let listed = project.into_iter().flat_map(|project| &project.listed).filter(|listed| !listed.has(TAKEN_OUT));
+                (None, listed.map(|listed| [listed.id.clone(), listed.folder.clone(), listed.folder.clone()]).collect())
+            }
+        };
+        KeptRow { id: id.to_owned(), folder: folder.to_owned(), temp: false, work, others }
     }
 
     /// Where repository `id` stands, and the row it is told with: that of
@@ -354,28 +366,31 @@ impl Kept {
         Ok(project.map_or(0, |project| project.listed.iter().filter(|listed| !listed.has(TAKEN_OUT)).count()))
     }
 
-    /// Follows the catalog, whose rows are `rows`, each with its folder:
-    /// what is kept of a project or a work without a row goes, and what is
-    /// on the disk stays. A work whose own row left goes by another that
-    /// shares its folder.
-    fn follow(&mut self, rows: &[(&str, &str)]) {
-        let roots: BTreeSet<String> = rows.iter().map(|(id, folder)| self.project_of(id, folder)).collect();
-        self.projects.retain(|project| roots.contains(&project.root));
+    /// Follows the catalog, whose rows are `rows`: what is kept of a project
+    /// or a work without a row goes, and what is on the disk stays. While the
+    /// project of any row is not known, what is kept of every project stays:
+    /// it is followed again once it is. A work whose own row left goes by
+    /// another that shares its folder.
+    fn follow(&mut self, rows: &[Row<'_>]) {
+        let roots: Option<BTreeSet<&str>> = rows.iter().map(|(id, folder, root)| self.root_at(id, folder).or(*root)).collect();
+        let left: Vec<bool> = self.projects.iter().map(|project| roots.as_ref().is_none_or(|roots| roots.contains(project.root.as_str()))).collect();
+        let mut left = left.into_iter();
+        self.projects.retain(|_| left.next() == Some(true));
         self.works.retain_mut(|work| {
-            if rows.iter().any(|(id, _)| *id == work.row) {
+            if rows.iter().any(|(id, ..)| *id == work.row) {
                 return true;
             }
-            let shares = rows.iter().find(|(_, folder)| holds(&work.place, folder));
-            shares.map(|(id, _)| work.row = (*id).to_owned()).is_some()
+            let shares = rows.iter().find(|(_, folder, _)| holds(&work.place, folder));
+            shares.map(|(id, ..)| work.row = (*id).to_owned()).is_some()
         });
     }
 
-    /// One that was found in its project's folder, and is not there any
-    /// more, goes; one a person added stays, to be told as gone. Nothing is
-    /// said of a project whose own folder is away, as on a disk that is.
-    fn forget_gone(&mut self) {
-        for project in self.projects.iter_mut().filter(|project| Path::new(&project.root).is_dir()) {
-            project.listed.retain(|listed| !listed.has(FOUND | TAKEN_OUT) || Path::new(&listed.folder).exists());
+    /// The repositories of the project at `root` in these folders are not
+    /// there any more: one that was found goes, and one a person added
+    /// stays, to be told as gone.
+    fn gone(&mut self, root: &str, folders: &[&str]) {
+        for project in self.projects.iter_mut().filter(|project| project.root == root) {
+            project.listed.retain(|listed| !listed.has(FOUND | TAKEN_OUT) || !folders.contains(&listed.folder.as_str()));
         }
         self.projects.retain(|project| !project.listed.is_empty());
     }
@@ -425,6 +440,75 @@ pub(super) fn about(name: &str, folder: &str, text: &str) -> String {
 /// What a folder is called: its last name.
 fn named(folder: &str) -> &str {
     Path::new(folder).file_name().and_then(|name| name.to_str()).unwrap_or("/")
+}
+
+/// A row of the catalog by its id and folder, as what is kept follows it,
+/// with the project it is of where the Core knows that. It is never looked
+/// for here: a folder on a drive that does not answer would hold up every
+/// Terminal.
+pub(super) type Row<'a> = (&'a str, &'a str, Option<&'a str>);
+
+/// A row and the repositories that are kept of it, as the Core tells them to
+/// its worker: what is on the disk the worker sees for itself.
+#[derive(Debug, PartialEq)]
+pub(crate) struct KeptRow {
+    id: String,
+    folder: String,
+    /// It is a temp project's, whose folder may be in a repository: that is
+    /// the one it has.
+    temp: bool,
+    /// The project's folder and the work's place, of a piece of work that
+    /// Moonship laid out.
+    work: Option<[String; 2]>,
+    /// The id, the folder and the source of each other one.
+    others: Vec<[String; 3]>,
+}
+
+/// Said of a temp project where a work's folders stand.
+const TEMP: &str = "temp";
+
+impl KeptRow {
+    /// The row of a temp project, which has no other repository.
+    pub fn temp(id: &str, folder: &str) -> Self {
+        Self { id: id.to_owned(), folder: folder.to_owned(), temp: true, work: None, others: Vec::new() }
+    }
+
+    /// In lines: the row's id and folder, the project and the place of its
+    /// work or two empty ones, and three for each of the others.
+    pub fn lines(&self) -> String {
+        let [root, place] = self.work.as_ref().map_or([if self.temp { TEMP } else { "" }, ""], |[root, place]| [root, place]);
+        let others = self.others.iter().flatten().map(String::as_str);
+        [&self.id, &self.folder, root, place].into_iter().chain(others).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The same read.
+    pub fn read(lines: &str) -> Option<Self> {
+        let lines: Vec<&str> = lines.split('\n').collect();
+        let (&[id, folder, root, place], others) = lines.split_first_chunk::<4>()?;
+        let (others, []) = others.as_chunks::<3>() else { return None };
+        let work = match (root, place) {
+            ("" | TEMP, "") => None,
+            (root, place) if path_ok(root) && path_ok(place) => Some([root.to_owned(), place.to_owned()]),
+            _ => return None,
+        };
+        let whole = valid_id(id) && path_ok(folder) && others.iter().all(|[id, folder, source]| valid_id(id) && path_ok(folder) && path_ok(source));
+        whole.then(|| Self { id: id.to_owned(), folder: folder.to_owned(), temp: root == TEMP, work, others: others.iter().map(|one| one.map(str::to_owned)).collect() })
+    }
+
+    /// The row with its repositories, as they are on the disk.
+    pub fn seen(mut self) -> Of {
+        if self.temp && let Some(own) = checkout::folder(Path::new(&self.folder)).to_str().filter(|own| path_ok(own)) {
+            self.folder = own.to_owned();
+        }
+        let others = self.others.into_iter().map(|[id, folder, source]| (id, folder, source)).collect();
+        if let Some([root, place]) = self.work {
+            return Of::new(root.clone(), &self.folder, place, Some((&self.id, &root)), others);
+        }
+        let root = describe(&self.folder).map_or_else(|| self.folder.clone(), |(root, _)| root);
+        // Another worktree of the project has itself alone.
+        let others = if root == self.folder { others } else { Vec::new() };
+        Of::new(root.clone(), &self.folder, String::new(), Some((&self.id, &root)), others)
+    }
 }
 
 /// Who tells a repository: the row of a project's own folder, or a work's.
@@ -522,32 +606,6 @@ impl Of {
         format!(r#"{place},"repositories":[{}]"#, all.join(","))
     }
 
-    /// As the Core answers its worker, a line for each: the project's
-    /// folder, the work's place or nothing, then the id, the folder and the
-    /// source of each repository.
-    pub fn lines(&self) -> String {
-        let each = self.repositories.iter().flat_map(|one| [&one.id, &one.folder, &one.source]);
-        [&self.root, &self.place].into_iter().chain(each).map(String::as_str).collect::<Vec<_>>().join("\n")
-    }
-
-    /// The same read. An agent starts in the project's own repository; where
-    /// the first is another, the project's folder has no Git, and it starts
-    /// above them all.
-    pub fn read(lines: &str) -> Option<Self> {
-        let mut lines = lines.split('\n');
-        let (root, place) = (lines.next().filter(|root| path_ok(root))?, lines.next().filter(|place| place.is_empty() || path_ok(place))?);
-        let rest: Vec<&str> = lines.collect();
-        let (triples, []) = rest.as_chunks::<3>() else { return None };
-        let whole = triples.iter().all(|[id, folder, source]| valid_id(id) && path_ok(folder) && path_ok(source));
-        let start = match triples.first() {
-            Some([_, folder, source]) if *source == root => folder,
-            _ if place.is_empty() => root,
-            _ => place,
-        };
-        let names = names(&triples.iter().map(|[_, _, source]| *source).collect::<Vec<_>>());
-        let one = |([id, folder, source], name): (&[&str; 3], String)| Repository { id: (*id).into(), name, at: way(start, folder), folder: (*folder).into(), source: (*source).into() };
-        whole.then(|| Self { root: root.into(), start: start.into(), place: place.into(), repositories: triples.iter().zip(names).map(one).collect() })
-    }
 }
 
 impl Repository {
@@ -586,21 +644,20 @@ pub(super) struct Store {
     kept: Kept,
     /// The file does not read: it is left as it is, and nothing is added.
     unread: bool,
+    /// The folders of the other repositories that answered in the life of
+    /// this Core, by the worker that looked or as they were put in.
+    there: BTreeSet<String>,
 }
 
 impl Store {
     /// What an earlier Core kept, for a catalog whose rows are `rows`.
-    pub fn load(path: Option<PathBuf>, rows: &[(&str, &str)]) -> Self {
+    pub fn load(path: Option<PathBuf>, rows: &[Row<'_>]) -> Self {
         let read = path.as_deref().map_or(Ok(None), |path| read_private(path, MAX_BYTES));
         let kept = read.as_ref().ok().and_then(Option::as_deref).and_then(Kept::decode);
         let unread = kept.is_none() && !matches!(read, Ok(None));
-        let mut store = Self { path, kept: kept.unwrap_or_default(), unread };
-        // An earlier version may have changed the catalog since, and a
-        // person the folders.
-        let mut next = store.kept.clone();
-        next.follow(rows);
-        next.forget_gone();
-        let _ = store.save(next);
+        let mut store = Self { path, kept: kept.unwrap_or_default(), unread, there: BTreeSet::new() };
+        // An earlier version may have changed the catalog since.
+        store.follow(rows);
         store
     }
 
@@ -608,12 +665,38 @@ impl Store {
         &self.kept
     }
 
-    /// The catalog's rows changed. Written late or not at all, it is
-    /// followed again at the next start.
-    pub fn follow(&mut self, rows: &[(&str, &str)]) {
+    /// The catalog's rows changed, or more is known of them: whether
+    /// anything kept did. Written late or not at all, it is followed again
+    /// at the next start.
+    pub fn follow(&mut self, rows: &[Row<'_>]) -> bool {
+        // As it is on most computers.
+        if self.kept.projects.is_empty() && self.kept.works.is_empty() {
+            return false;
+        }
         let mut next = self.kept.clone();
         next.follow(rows);
-        let _ = self.save(next);
+        self.save(next).unwrap_or(false)
+    }
+
+    /// The repositories in these folders of the project at `root` are gone.
+    pub fn gone(&mut self, root: &str, folders: &[&str]) -> bool {
+        let mut next = self.kept.clone();
+        next.gone(root, folders);
+        self.save(next).unwrap_or(false)
+    }
+
+    /// The other repositories in these folders are there: whether that is
+    /// news of any that is kept.
+    pub fn there(&mut self, folders: &[&str]) -> bool {
+        let kept: BTreeSet<&str> = self.kept.folders().collect();
+        let before = self.there.len();
+        self.there.extend(folders.iter().filter(|folder| kept.contains(*folder)).map(|folder| (*folder).to_owned()));
+        self.there.len() > before
+    }
+
+    /// Those of them whose folders answered: the Core opens no other's.
+    pub fn answering(&self) -> impl Iterator<Item = &str> {
+        self.kept.folders().filter(move |folder| self.there.contains(*folder))
     }
 
     /// Tells whether anything at `from` or below it was kept.
@@ -661,6 +744,12 @@ impl Store {
             return Err(FULL.into());
         }
         restore::write(path, &bytes).map_err(|_| STORAGE)?;
+        // One that is new was looked at as it was put in.
+        let new: Vec<String> = {
+            let before: BTreeSet<&str> = self.kept.folders().collect();
+            next.folders().filter(|folder| !before.contains(folder)).map(str::to_owned).collect()
+        };
+        self.there.extend(new);
         self.kept = next;
         Ok(true)
     }
@@ -897,8 +986,8 @@ pub(super) mod tests {
         let file = dir.join("restore.projects.repositories");
         let whole = full().encode();
         let later = [&whole[..4], &[2], &whole[5..]].concat();
-        let rows = [(id(1), "/w/web/fix/web".to_owned())];
-        let rows: Vec<(&str, &str)> = rows.iter().map(|(id, folder)| (id.as_str(), folder.as_str())).collect();
+        let one = id(1);
+        let rows: [Row<'_>; 1] = [(&one, "/w/web/fix/web", None)];
         for bytes in [&later[..], &whole[..40], b"", &vec![0; MAX_BYTES + 1]] {
             private(&file, bytes);
             let mut store = Store::load(Some(file.clone()), &rows);
@@ -951,12 +1040,44 @@ pub(super) mod tests {
     #[test]
     fn a_work_whose_row_left_goes_by_another_in_its_folder() {
         let mut kept = full();
-        kept.follow(&[(&id(9), "/w/web/fix/web"), (&id(2), "/w/acme/fix")]);
+        kept.follow(&[(&id(9), "/w/web/fix/web", None), (&id(2), "/w/acme/fix", None)]);
         assert_eq!(kept.works.iter().map(|work| work.row.clone()).collect::<Vec<_>>(), [id(9), id(2)]);
         // The projects have their rows by those works.
         assert_eq!(kept.projects, full().projects);
-        kept.follow(&[(&id(2), "/w/acme/fix")]);
+        kept.follow(&[(&id(2), "/w/acme/fix", None)]);
         assert_eq!((kept.works.len(), kept.projects.len()), (1, 1));
+    }
+
+    #[test]
+    fn what_is_kept_of_a_project_stays_until_it_is_known_that_no_row_is_of_it() {
+        let after = |rows: &[Row<'_>]| {
+            let mut kept = Kept { works: Vec::new(), ..full() };
+            kept.follow(rows);
+            kept.projects.into_iter().map(|project| project.root).collect::<Vec<_>>()
+        };
+        let (one, two) = (id(1), id(2));
+        // By its own folder, by a worktree of it that was seen as one, and
+        // not at all.
+        assert_eq!(after(&[(&one, "/dev/web", None), (&two, "/w/acme/fix", Some("/dev/acme"))]), ["/dev/web", "/dev/acme"]);
+        assert_eq!(after(&[(&one, "/dev/web", None), (&two, "/dev/notes", Some("/dev/notes"))]), ["/dev/web"]);
+        // Nobody could look at that one yet: it may be of any.
+        assert_eq!(after(&[(&one, "/dev/notes", Some("/dev/notes")), (&two, "/drive/fix", None)]), ["/dev/web", "/dev/acme"]);
+        assert_eq!(after(&[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_was_found_goes_once_it_is_not_there_and_what_a_person_added_stays() {
+        let mut kept = full();
+        let folders = |kept: &Kept| kept.projects.iter().flat_map(|project| &project.listed).map(|listed| listed.folder.clone()).collect::<Vec<_>>();
+        let before = folders(&kept);
+        let all: Vec<&str> = before.iter().map(String::as_str).collect();
+        kept.gone("/dev/elsewhere", &all);
+        assert_eq!(folders(&kept), before);
+        kept.gone("/dev/web", &all);
+        kept.gone("/dev/acme", &all);
+        let added: Vec<String> = full().projects.iter().flat_map(|project| &project.listed).filter(|listed| !listed.has(FOUND | TAKEN_OUT)).map(|listed| listed.folder.clone()).collect();
+        assert_eq!(folders(&kept), added);
+        assert!(added.len() < before.len() && kept.projects.iter().all(|project| !project.listed.is_empty()));
     }
 
     #[test]
@@ -988,16 +1109,21 @@ pub(super) mod tests {
 
     #[test]
     fn the_core_tells_its_worker_the_repositories_of_a_row_in_lines() {
-        let of = full().row(&id(1), "/w/web/fix/web");
+        let row = full().of_row(&id(1), "/w/web/fix/web");
+        let lines = row.lines();
+        assert_eq!(lines, format!("{}\n/w/web/fix/web\n/dev/web\n/w/web/fix\n{}\n/w/web/fix/server\n/dev/server", id(1), id(0xc1)));
+        assert_eq!(KeptRow::read(&lines).as_ref(), Some(&row));
         // Neither folder is on this disk: the one agents start in is told
         // all the same, as the other stands beside it.
+        let of = row.seen();
         assert_eq!(of.repositories.iter().map(|one| (one.id.clone(), one.name.as_str(), one.at.as_str())).collect::<Vec<_>>(), [(id(1), "web", "."), (id(0xc1), "server", "../server")]);
-        let lines = of.lines();
-        assert_eq!(lines, format!("/dev/web\n/w/web/fix\n{}\n/w/web/fix/web\n/dev/web\n{}\n/w/web/fix/server\n/dev/server", id(1), id(0xc1)));
-        assert_eq!(Of::read(&lines), Some(of));
-        assert_eq!(Of::read("/dev/web\n"), Some(Of { root: "/dev/web".into(), start: "/dev/web".into(), ..Of::default() }));
-        for wrong in ["", "/dev/web", "web\n", "/dev/web\n\nx\n/a\n/b", &lines[..lines.len() - 12]] {
-            assert_eq!(Of::read(wrong), None, "{wrong}");
+        assert_eq!((of.root.as_str(), of.start.as_str(), of.place.as_str()), ("/dev/web", "/w/web/fix/web", "/w/web/fix"));
+        for row in [full().of_row(&id(3), "/dev/acme"), Kept::default().of_row(&id(3), "/dev/notes"), KeptRow::temp(&id(4), "/tmp/x")] {
+            assert_eq!(KeptRow::read(&row.lines()), Some(row));
+        }
+        let one = id(1);
+        for wrong in ["", "/dev/web", &format!("{one}\n/dev/web\n"), &format!("{one}\nweb\n\n"), &format!("x\n/dev/web\n\n"), &format!("{one}\n/a\n/b\n"), &format!("{one}\n/a\n\n\nx\n/a\n/b"), &lines[..lines.len() - 12]] {
+            assert_eq!(KeptRow::read(wrong), None, "{wrong}");
         }
     }
 }

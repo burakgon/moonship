@@ -575,9 +575,9 @@ fn a_run_that_made_or_changed_anything_beside_its_repositories_keeps_its_workspa
         git(repository, &["commit", "-q", "--allow-empty", "-m", "first"]);
     }
     write(&acme.join("build/deploy.sh"), "first\n");
-    super::folders::trusts(&ms, &[&acme, &api, &web]);
     let root = acme.to_str().unwrap();
     ms.ok(&["projects", "add", root]);
+    super::folders::trusts(&ms, &[&acme, &api, &web]);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !ms.ok(&["projects", "repositories", root]).contains(r#""name":"web""#) {
         assert!(Instant::now() < deadline, "{}", ms.ok(&["projects", "repositories", root]));

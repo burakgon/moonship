@@ -99,10 +99,23 @@ impl Core {
             ["woke", id] => self.woke(id).map(|text| Reply::Text { text }),
             ["folder", id] => self.projects.work_folder(id).map(|text| Reply::Text { text }),
             ["place", id] => self.projects.place(id).map(|text| Reply::Text { text }),
-            ["repositories-of", id] => self.projects.repositories_of(id).map(|of| Reply::Text { text: of.lines() }),
+            ["repositories-of", id] => self.projects.kept_row(id).map(|row| Reply::Text { text: row.lines() }),
             ["repository-add", root, folder] => self.projects.add_repository(root, folder).map(|text| Reply::Text { text }),
             ["repository-remove", root, id] => self.projects.remove_repository(root, id).map(|()| Reply::Text { text: String::new() }),
             ["repositories-found", root, folders @ ..] => self.projects.found_repositories(root, folders).map(|count| Reply::Text { text: count.to_string() }),
+            // What the worker saw that looks at every row after a start.
+            ["rows-seen", rows @ ..] if rows.len() % 3 == 0 => {
+                self.projects.seen(rows.as_chunks::<3>().0);
+                Ok(Reply::Text { text: String::new() })
+            }
+            ["repositories-there", folders @ ..] => {
+                self.projects.repositories_there(folders);
+                Ok(Reply::Text { text: String::new() })
+            }
+            ["repositories-gone", root, folders @ ..] => {
+                self.projects.repositories_gone(root, folders);
+                Ok(Reply::Text { text: String::new() })
+            }
             // The first of the ten ports a workspace has; none is nothing.
             ["ports-of", id] => self.projects.folder(id).map(|_| Reply::Text { text: self.projects.ports_of(id).map(|first| first.to_string()).unwrap_or_default() }),
             // What is said of PORT to an agent of a Terminal, or in a folder,

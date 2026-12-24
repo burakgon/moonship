@@ -311,6 +311,8 @@ pub const TABLE: &[Line] = &[
     line(Request::PROJECTS_TAG, &["repositories"], 3, Need::Person(REPOSITORIES)),
     line(Request::PROJECTS_TAG, &["repository-add"], 1, Need::Person(REPOSITORIES)),
     line(Request::PROJECTS_TAG, &["repository-remove"], 1, Need::Person(REPOSITORIES)),
+    line(Request::PROJECTS_TAG, &["repositories-gone"], 1, Need::Person(REPOSITORIES)),
+    line(Request::PROJECTS_TAG, &["rows-seen"], 1, Need::Person(REPOSITORIES)),
     line(Request::PROJECTS_TAG, &["join"], 1, Need::Person(JOIN)),
     line(Request::PROJECTS_TAG, &["repository-join"], 1, Need::Person(JOIN)),
     // The order of the list and its groups are the person's own.
