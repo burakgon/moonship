@@ -127,11 +127,30 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     /** Counts what the user did, so a start only takes them along if nothing else happened. */
     var moves = 0L
         private set
-    /** A wide screen's panel: open or put away, and which of Changes | Files it shows. */
-    var panelOpen by mutableStateOf(true)
+    /** The list was put away from beside a session, and the rail with it. It stays as it was left, over a fold, a turn and an end of the app, and so does the
+     * column at the other side ([panelOpen]), which nobody sees before it was opened once, and what that shows ([panelOf]). */
+    var listAway by mutableStateOf(settings.file.getBoolean("listAway", false))
+        private set
+    /** The list is away now: with no session in front it is there, whatever was left. */
+    val alone get() = listAway && selected != null && tab.holdsWork
+    private var column by mutableStateOf(settings.file.getBoolean("panelOpen", false))
+    var panelOpen: Boolean
+        get() = column
+        set(value) {
+            if (value == column) return
+            column = value
+            settings.file.edit { putBoolean("panelOpen", value) }
+        }
     var panelFiles by mutableStateOf(false)
+    private var columnOf by mutableStateOf(settings.file.getString("panelOf", null) ?: "changes")
     /** What a wide screen's third column shows (0.31): changes, pull, about or files. */
-    var panelOf by mutableStateOf("changes")
+    var panelOf: String
+        get() = columnOf
+        set(value) {
+            if (value == columnOf) return
+            columnOf = value
+            settings.file.edit { putString("panelOf", value) }
+        }
     /** How the frame divides the window now. */
     var frame by mutableStateOf(FramePlan())
     /** What the app has to say in passing, in one line over the foot of whatever is open. */
@@ -345,6 +364,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         val host = selected?.takeIf { tab.holdsWork }
         when {
             host?.fullScreen == true -> host.full()
+            // A list that was put away is back before anything is left.
+            alone && frame.panes -> putList(away = false)
             host?.zoomed == true -> host.zoom()
             // Agents comes first, as the first of the places does on Android; beside a list the work stays open.
             tab != HomeTab.Agents && (host == null || frame.panes) -> choose(HomeTab.Agents)
@@ -353,6 +374,13 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     }
 
     val backs: Boolean get() = panel != null || selected != null || tab != HomeTab.Agents
+
+    /** Puts the list away from beside the session, and the rail with it, or brings both back. */
+    fun putList(away: Boolean) {
+        if (away == listAway) return
+        listAway = away
+        settings.file.edit { putBoolean("listAway", away) }
+    }
 
     /** [page] has done its work and goes, wherever the person is by now; whether they were still on it. */
     fun close(page: Panel): Boolean {
@@ -392,6 +420,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
 
     /** The search of the list, from a key: where the list stands beside the work, that stays open. */
     fun find() {
+        putList(away = false)
         if (frame.panes) choose(HomeTab.Agents) else home()
         searchFocus = true
     }

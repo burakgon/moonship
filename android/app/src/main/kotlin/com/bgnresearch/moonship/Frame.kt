@@ -83,7 +83,7 @@ import com.bgnresearch.moonship.kit.overFoot
 @Composable
 internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
     val error by fleet.app.storageError.collectAsStateWithLifecycle()
-    val plan = if (fleet.saved.isEmpty()) FramePlan() else framePlan()
+    val plan = if (fleet.saved.isEmpty()) FramePlan() else framePlan(fleet.alone)
     SideEffect { fleet.frame = plan }
     // Before everything that a page brings: what is composed later is asked first, so a page can keep its own way back.
     BackHandler(!fleet.locked && fleet.backs) { fleet.back() }
@@ -111,14 +111,14 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
         FrameNews(fleet)
         if (!fleet.locked) fleet.handed?.let { HandingQuestion(fleet, it) }
         val full = fleet.selected?.let { it.fullScreen && fleet.tab.holdsWork } == true
-        val ofList = fleet.notices.shown?.ofList == true && plan.panes && !full
+        val ofList = fleet.notices.shown?.ofList == true && plan.panes && !plan.away && !full
         NoticeSlot(fleet.notices, Modifier.overFoot(if (ofList || work.pane.isEmpty) list else work, spare = if (full) Measure.target else 0.dp))
     }
 }
 
-/** How the window is divided now, by its size without the keyboard. */
+/** How the window is divided now, by its size without the keyboard. [away]: the list was put away from what is open. */
 @Composable
-private fun framePlan(): FramePlan {
+private fun framePlan(away: Boolean): FramePlan {
     val density = LocalDensity.current
     val window = LocalWindowInfo.current.containerSize
     val fold = LocalFold.current?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL && it.isSeparating }?.bounds
@@ -126,9 +126,9 @@ private fun framePlan(): FramePlan {
     val direction = LocalLayoutDirection.current
     val left = bars.getLeft(density, direction)
     val right = bars.getRight(density, direction)
-    return remember(window, density, fold, left, right) {
+    return remember(window, density, fold, left, right, away) {
         with(density) {
-            FramePlan.of((window.width - left - right).toDp(), window.height.toDp(), fold?.let { (it.left - left).toDp().value..(it.right - left).toDp().value })
+            FramePlan.of((window.width - left - right).toDp(), window.height.toDp(), fold?.let { (it.left - left).toDp().value..(it.right - left).toDp().value }, away)
         }
     }
 }
@@ -173,18 +173,27 @@ private fun Places(fleet: Fleet, plan: FramePlan, kept: SaveableStateHolder, lis
     val open = page != null || host != null
     // It has the whole window, whatever else there would be room for.
     val whole = page?.page?.covers == true || host?.fullScreen == true
-    val lists = if (plan.panes) !whole else !open
+    val lists = if (plan.panes) !whole && !plan.away else !open
     // A form is a sheet where one thing is seen at a time. Beside the list it has the work's place, or a column of its own.
     val form = sheet?.takeIf { it.page.form && plan.panes && !whole }
-    val third = plan.third && !whole && page == null && host != null && (form != null || fleet.panelOpen)
+    // Without a tab there is nothing for the column to show, and no sign that would put it away.
+    val third = plan.third && !whole && page == null && host?.selectedSession != null && (form != null || fleet.panelOpen)
     val front = if (form != null && !third) form else page
+    // A Split shown whole is cut where the device folds, by where it stands in the window: it would be cut anew, and its programs told, in each picture of the way.
+    val slides = plan.panes && !whole && front == null && host != null && !prefs.reduceMotion && !(LocalFold.current != null && host.group.let { it != null && it.ids.size > 1 })
+    val hand = listOf(fleet.listAway, fleet.panelOpen)
+    val before = share(lists, hand, slides)
+    val after = share(third, hand, slides)
+    // The column goes with the width it had, also where there is no room for one any more.
+    val side = remember { arrayOf(0.dp) }
+    if (third) side[0] = plan.side
     // Where the person writes. The keyboard takes its room there and from a list, but a Terminal is not made lower, and its program
     // told to draw itself anew, because somebody looks for a row beside it.
     var writing by remember { mutableStateOf(true) }
-    CompositionLocalProvider(LocalFrame provides plan) {
+    CompositionLocalProvider(LocalFrame provides plan, LocalPartsMove provides (before.moves || after.moves)) {
         Column(modifier.fillMaxWidth()) {
             Row(Modifier.weight(1f).fillMaxWidth().then(if (plan.panes) Modifier.testTag("wide") else Modifier)) {
-                if (lists) {
+                if (before.seen) Row(if (plan.panes) Modifier.comes(before, atStart = true) else Modifier.weight(1f)) {
                     val ground = if (plan.panes) Plane.beside else ink.base
                     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     if (plan.rail) PlacesRail(fleet, Modifier.background(ground).windowInsetsPadding(bars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)))
@@ -209,30 +218,25 @@ private fun Places(fleet: Fleet, plan: FramePlan, kept: SaveableStateHolder, lis
                     val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     // What to choose is said in the middle of what is seen, whoever writes.
                     val all = if (writing || front == null && host == null) WindowInsets.safeDrawing.union(bars) else bars
-                    val sides = WindowInsetsSides.Vertical + when {
-                        lists && third -> WindowInsetsSides.Vertical
-                        lists -> WindowInsetsSides.End
-                        third -> WindowInsetsSides.Start
-                        else -> WindowInsetsSides.Horizontal
-                    }
-                    Pane(workEdge, ground, Modifier.weight(1f), all.only(sides), Modifier.onFocusChanged { if (it.hasFocus) writing = true }.testTag("work")) {
+                    val insets = all.only(WindowInsetsSides.Vertical).union(Beside(all, before, after))
+                    Pane(workEdge, ground, Modifier.weight(1f), insets, Modifier.onFocusChanged { if (it.hasFocus) writing = true }.testTag("work")) {
                         CompositionLocalProvider(LocalAtRoot provides (lists && host == null && !fleet.deep)) {
                             val shown = if (front != null) pageKey(front.key) else if (host != null) sessionKey(host) else "nothing"
                             key(shown) {
                                 kept.SaveableStateProvider(shown) {
                                     if (front != null) { if (front === form) FormBeside(fleet, front.page) else PageScreen(fleet, front.page) }
-                                    else if (host != null) Workspace(fleet, host, back = !lists)
+                                    else if (host != null) Workspace(fleet, host)
                                     else NothingOpen(place)
                                 }
                             }
                         }
                     }
                 }
-                if (third) {
+                if (after.seen && host != null) {
                     val bars = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
                     val ground = if (form != null) ink.sheet else ink.base
                     val edge = remember { FootEdge() }
-                    Pane(edge, ground, Modifier.width(plan.side).edge(atStart = true), bars, Modifier.onFocusChanged { if (it.hasFocus) writing = false }) {
+                    Pane(edge, ground, Modifier.comes(after, atStart = false).width(side[0]).edge(atStart = true), bars, Modifier.onFocusChanged { if (it.hasFocus) writing = false }) {
                         if (form != null) key(form.key) { FormBeside(fleet, form.page) } else SidePanel(fleet, host, Modifier.fillMaxSize())
                     }
                 }

@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -35,11 +34,14 @@ import com.bgnresearch.moonship.kit.TabChip
 import com.bgnresearch.moonship.kit.TabChips
 import com.bgnresearch.moonship.kit.tells
 
-/** The top of a session, one row and never a second: back where nothing stands beside it, the workspace's tabs with the open one in
- * sight, a new tab, and "…" with all the rest. What the person reads and writes under it never moves for what this row has to say. */
+/** The top of a session, one row and never a second: the way back, or where a list stands beside it the sign that puts that away and brings it back; the workspace's
+ * tabs with the open one in sight; a new tab; where there is room for a column at the other side, the sign of that; and "…" with all the rest. What the person reads
+ * and writes under it never moves for what this row has to say. */
 @Composable
-internal fun SessionTop(state: WorkspaceState, back: Boolean) = OneRow {
+internal fun SessionTop(state: WorkspaceState) = OneRow {
     val host = state.host
+    val fleet = state.fleet
+    val frame = LocalFrame.current
     val focus = LocalFocusManager.current
     val current = host.selectedSession
     val tabs = shownTabs(host.projects.tabs.filter { it in host.sessions }, host.together, host.selected)
@@ -57,13 +59,15 @@ internal fun SessionTop(state: WorkspaceState, back: Boolean) = OneRow {
     fun file(id: String) = files.firstOrNull { it.chipId == id }
     fun session(id: String) = tabs.firstOrNull { it.chipId == id }?.let { host.sessions[it.target] }
     Row(Modifier.fillMaxWidth().height(Measure.target).testTag("session-top"), verticalAlignment = Alignment.CenterVertically) {
-        if (back) HeadControl(G.ChevronLeft, t(R.string.back), tag = "workspace-back") { state.fleet.leave() }
+        if (frame.panes) HeadControl(G.PanelLeft, t(if (frame.away) R.string.session_show_list else R.string.session_hide_list), tag = "list-toggle") {
+            fleet.putList(!frame.away)
+        } else HeadControl(G.ChevronLeft, t(R.string.back), tag = "workspace-back") { fleet.leave() }
         TabChips(chips, document?.chipId ?: tabs.firstOrNull { it.target == host.selected }?.chipId, { id ->
             focus.clearFocus()
             val session = session(id)
             if (session == null) file(id)?.select()
             else if (host.sessions[session.id] === session && !session.closing) host.select(session.id)
-        }, Modifier.weight(1f), "workspace-tabs", edge = if (back) 0.dp else 8.dp) { id ->
+        }, Modifier.weight(1f), "workspace-tabs") { id ->
             val session = session(id)
             if (session != null) {
                 val sleeping = host.sleeping
@@ -74,6 +78,9 @@ internal fun SessionTop(state: WorkspaceState, back: Boolean) = OneRow {
             else file(id)?.let { tab -> fileRows(!tab.saving) { tab.leave() } }
         }
         NewTabControl(state)
+        if (current != null && frame.third) HeadControl(G.PanelRight, t(if (fleet.panelOpen) R.string.session_hide_side else R.string.session_show_side), tag = "panel-toggle") {
+            fleet.panelOpen = !fleet.panelOpen
+        }
         if (current != null) SessionMenu(state, Target(current), actions)
     }
 }

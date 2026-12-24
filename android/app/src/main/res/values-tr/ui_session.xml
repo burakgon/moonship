@@ -8,6 +8,8 @@
     <string name="session_sign_in">Giriş Yap</string>
     <string name="session_full">Tam Ekran</string>
     <string name="session_about">Hakkında</string>
+    <string name="session_show_list">Listeyi Göster</string>
+    <string name="session_hide_list">Listeyi Gizle</string>
     <string name="session_show_side">Yan Bölmeyi Göster</string>
     <string name="session_hide_side">Yan Bölmeyi Gizle</string>
     <string name="session_unsaved">Kaydedilmedi</string>

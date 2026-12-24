@@ -16,7 +16,7 @@ import org.json.JSONObject
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Side, Rename, Sleep, Close,
+    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Rename, Sleep, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -32,8 +32,6 @@ internal class SessionOffers(
     /** An agent whose computer can only put a chat in its Terminal's place. A conversation that has both forms changes them at the session's
      * foot, and the menu does not say it once more. */
     val asChat: Boolean = false,
-    /** Whether the third column is open, where the window has room for one. */
-    val side: Boolean? = null,
     val saving: Boolean = false,
     /** Whether its agent can be put to sleep or woken; and how its computer's words for why not are said here. */
     val sleep: SleepOffer? = null, val say: (String) -> String = { it },
@@ -56,7 +54,6 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (can.screens) item(t(R.string.space_screens), G.Monitor, "workspace-screens") { act(SessionAct.Screens) }
         item(t(R.string.session_full), G.Maximize, "workspace-full") { act(SessionAct.Full) }
         if (actions != null) more(t(R.string.actions_title), G.Zap, "workspace-actions", rows = actions)
-        if (can.side != null) item(t(if (can.side) R.string.session_hide_side else R.string.session_show_side), G.PanelRight, "panel-toggle") { act(SessionAct.Side) }
     }
     if (can.file) fileRows(!can.saving) { act(SessionAct.Close) }
     else tabRows(can.named, { act(SessionAct.Rename) }, { sleepRow(it, can.sleep, can.say) { act(SessionAct.Sleep) } }) { act(SessionAct.Close) }
@@ -110,7 +107,6 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
         asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude,
-        side = if (LocalFrame.current.third) state.fleet.panelOpen else null,
         saving = document?.saving == true,
         sleep = if (document == null) host.sleeping.offer(listOf(session.id)) else null, say = host.sleeping::say,
     )
@@ -150,8 +146,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
     // The menu still has the window's focus: whether the tab is the one in front says the computer and not the focus.
     fun open(page: () -> Panel) { if (target.selected) fleet.open(page()) }
     when (act) {
-        // Where the column shows them already, the row puts them away.
-        SessionAct.Changes -> if (fleet.frame.third && fleet.panelOpen && fleet.panelOf == "changes" && !session.raw) fleet.panelOpen = false else openChanges()
+        SessionAct.Changes -> openChanges()
         SessionAct.Files -> if (!target.selected || !fleet.beside("files")) open { if (host.canUseFiles) FileBrowser(host, session) else ProjectFilesPage(session) }
         SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws) }
         SessionAct.Find -> target.session.openFind()
@@ -160,7 +155,6 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Screens -> open { LivePage(host) }
         SessionAct.Full -> host.full()
         SessionAct.AsChat -> continueAsChat(target)
-        SessionAct.Side -> fleet.panelOpen = !fleet.panelOpen
         SessionAct.Rename -> rename = target
         SessionAct.Sleep -> if (sleep != null) host.sleeping.act(fleet, sleep, ofList = false)
         SessionAct.Close -> if (document != null) document.leave() else close(session)

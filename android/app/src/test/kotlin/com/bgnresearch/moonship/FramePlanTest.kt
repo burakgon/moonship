@@ -9,9 +9,10 @@ import org.junit.Test
 
 /** How a window is divided, for the devices there are and at the widths where it turns. */
 class FramePlanTest {
-    private fun of(width: Int, height: Int, hinge: ClosedFloatingPointRange<Float>? = null) = FramePlan.of(width.dp, height.dp, hinge)
+    private fun of(width: Int, height: Int, hinge: ClosedFloatingPointRange<Float>? = null, away: Boolean = false) = FramePlan.of(width.dp, height.dp, hinge, away)
     /** What is left for the work. */
-    private fun FramePlan.work(width: Int): Dp = width.dp - (if (rail) FramePlan.RAIL else 0.dp) - (if (panes) list + gap else 0.dp) - side
+    private fun FramePlan.work(width: Int): Dp =
+        width.dp - (if (rail && !away) FramePlan.RAIL else 0.dp) - (if (panes && !away) list + gap else 0.dp) - side
 
     @Test fun aPhoneAndTheCoverOfAFoldHaveABarAndOnePane() {
         assertEquals(FramePlan(), of(411, 923))
@@ -61,6 +62,31 @@ class FramePlanTest {
         assertEquals(300.dp, of(976, 800).work(976))
         assertEquals(300.dp, of(1275, 800).side)
         assertEquals(380.dp, of(1276, 800).side)
+    }
+
+    @Test fun aListThatWasPutAwayLeavesTheWindowToTheWork() {
+        // A folding device open, held upright: beside the list there is no room for a third column, and without it there is.
+        val fold = of(840, 1080)
+        assertTrue(fold.panes && !fold.third && !fold.away)
+        val alone = of(840, 1080, away = true)
+        assertTrue(alone.panes && alone.third && alone.away)
+        assertEquals(540.dp, alone.work(840))
+        // What the list takes once it is back is known meanwhile.
+        assertEquals(fold.list, alone.list)
+        // The column is as wide with the list as without it: nothing in it moves as that goes.
+        for ((width, height) in listOf(1080 to 840, 1180 to 820, 1280 to 800, 1400 to 900)) assertEquals("$width", of(width, height).side, of(width, height, away = true).side)
+        // A window with room for one thing at a time has nothing to put away.
+        assertEquals(of(411, 923), of(411, 923, away = true))
+        assertEquals(of(923, 411), of(923, 411, away = true))
+        assertEquals(of(669, 951), of(669, 951, away = true))
+    }
+
+    @Test fun theWorkBesideAColumnHasRoomForItsHeadAtEveryWidth() {
+        // Its signs take four times a finger's room and four dp; what is left is the tabs'.
+        for (width in 776..1600) for (away in listOf(false, true)) for (height in listOf(500, 840, 1080)) {
+            val plan = of(width, height, away = away)
+            assertTrue("$width × $height${if (away) " without the list" else ""}: ${plan.work(width)}", plan.work(width) >= 300.dp)
+        }
     }
 
     @Test fun eachPaneKeepsToItsSideOfAHinge() {

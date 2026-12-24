@@ -23,6 +23,8 @@ internal data class FramePlan(
     val list: Dp = 0.dp, val gap: Dp = 0.dp,
     /** The width of a third column at the end of the work; none where there is no room for one. */
     val side: Dp = 0.dp,
+    /** The list was put away, and the rail with it: the work has the window. [list] and [gap] are what they take once they are back. */
+    val away: Boolean = false,
 ) {
     val third get() = side > 0.dp
 
@@ -38,8 +40,8 @@ internal data class FramePlan(
         private val THIRD = 600.dp
 
         /** [hinge] is where a hinge that parts the window in two begins and ends: each pane then keeps to its own side of it, if
-         * that leaves both of them a width to work in. */
-        fun of(width: Dp, height: Dp, hinge: ClosedFloatingPointRange<Float>? = null): FramePlan {
+         * that leaves both of them a width to work in. [away] is whether the person put the list away, where one stands beside the work. */
+        fun of(width: Dp, height: Dp, hinge: ClosedFloatingPointRange<Float>? = null, away: Boolean = false): FramePlan {
             val rail = width >= WIDE
             if (width < RAIL + Measure.pane + WORK || height < HIGH) return FramePlan(rail)
             val before = hinge?.let { it.start.dp - RAIL }
@@ -47,7 +49,9 @@ internal data class FramePlan(
             val list = if (parted) before else Measure.pane
             val gap = if (parted) (hinge.endInclusive - hinge.start).dp else 0.dp
             val room = width - RAIL - list - gap
-            return FramePlan(rail, true, list, gap, if (room >= 900.dp) 380.dp else if (room >= THIRD) 300.dp else 0.dp)
+            // As wide without the list as beside it, so that nothing in it moves as that goes. Where the list leaves no room for one, there is some without it.
+            val side = if (room >= 900.dp) 380.dp else if (room >= THIRD || away) 300.dp else 0.dp
+            return FramePlan(rail, true, list, gap, side, away)
         }
     }
 }

@@ -21,7 +21,7 @@ import kotlinx.coroutines.delay
 import androidx.lifecycle.repeatOnLifecycle
 
 @Composable
-internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
+internal fun Workspace(fleet: Fleet, host: Computer) {
     val state = remember(host) { WorkspaceState(fleet, host) }
     val active = host.selectedSession
     KeyboardWatch(host)
@@ -34,12 +34,13 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
     val density = LocalDensity.current
     var wide by remember { mutableStateOf<Boolean?>(null) }
     val measured = wide
-    LaunchedEffect(measured) { if (measured != null) host.expandWorkspace(measured) }
+    val moves = LocalPartsMove.current
+    LaunchedEffect(measured, moves) { if (measured != null && !moves) host.expandWorkspace(measured) }
     Box(Modifier.fillMaxSize().onSizeChanged { wide = with(density) { it.width.toDp() } >= 700.dp }) {
         // One surface with the terminal, as in the mock-up: no band around it.
         Column(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(ink.terminal.background or 0xff000000.toInt()))) {
             // On a phone held sideways the keyboard leaves the work a strip: the head waits until it goes down.
-            if (!host.fullScreen) Box(Modifier.yields()) { SessionTop(state, back) }
+            if (!host.fullScreen) Box(Modifier.yields()) { SessionTop(state) }
             val tree = host.group
             // A tab whose Terminal holds a chat opens as the chat, in place of the terminal.
             val live = active?.takeIf { it.document == null && !it.ended }
@@ -57,7 +58,7 @@ internal fun Workspace(fleet: Fleet, host: Computer, back: Boolean = true) {
                 host.endTalk(live)
             }
             val room = chat?.takeIf { it.state?.form != "terminal" } ?: talk
-            Box(Modifier.fillMaxWidth().weight(1f).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
+            Box(Modifier.fillMaxWidth().weight(1f).steady(middle = room != null && active?.document == null).onPreviewKeyEvent { state.tabShortcut(it.nativeKeyEvent) }) {
                 val document = active?.document
                 if (document != null) {
                     key(document) { WorkspaceEditor(fleet, document) }

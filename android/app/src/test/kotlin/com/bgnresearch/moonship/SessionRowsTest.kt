@@ -87,12 +87,6 @@ class SessionRowsTest {
         assertFalse("as-chat" in everything(session(SessionOffers())))
     }
 
-    @Test fun theThirdColumnIsShownAndPutAwayWhereTheWindowHasRoomForOne() {
-        assertFalse("panel-toggle" in everything(session(SessionOffers())))
-        assertEquals(words(R.string.session_hide_side), session(SessionOffers(side = true)).row("panel-toggle").words)
-        assertEquals(words(R.string.session_show_side), session(SessionOffers(side = false)).row("panel-toggle").words)
-    }
-
     @Test fun aLongPressOffersWhatTheMenuHasForTheTab() {
         assertEquals(tags(session(SessionOffers())).last(), tags(menu { tabRows(true, {}) {} }).single())
         assertEquals(tags(session(SessionOffers(named = false))).last(), tags(menu { tabRows(false, {}) {} }).single())

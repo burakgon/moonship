@@ -8,6 +8,8 @@
     <string name="session_sign_in">Sign In</string>
     <string name="session_full">Full Screen</string>
     <string name="session_about">About</string>
+    <string name="session_show_list">Show List</string>
+    <string name="session_hide_list">Hide List</string>
     <string name="session_show_side">Show Side Panel</string>
     <string name="session_hide_side">Hide Side Panel</string>
     <string name="session_unsaved">Not saved</string>

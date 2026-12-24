@@ -105,7 +105,9 @@ The browser opens the computer's pages through the connection. Its empty page is
 
 ## Wide screens
 
-From 600 dp the four places stand in a rail at the left. From 776 dp, on a tablet or an open foldable, a place's list stays beside what is open from it: a workspace, a task, a setting. On a tablet, Changes, the pull request, About and Files stand in a panel at the right, which **Hide Side Panel** in the **…** puts away. On a foldable held like a book, the list and the workspace each take one half.
+From 600 dp the four places stand in a rail at the left. From 776 dp, on a tablet or an open foldable, a place's list stays beside what is open from it: a workspace, a task, a setting. On a foldable held like a book, the list and the workspace each take one half.
+
+The sign at the start of a workspace's top row is **Hide List**: the workspace has the whole window then, and the rail goes too. The same sign, **Show List**, brings both back, and so does the back gesture. Where the workspace has room for it, the sign beside **+** and **…** is **Show Side Panel**: a panel at the right with Changes, the pull request, About and Files. Both stay as you left them, also after you fold or turn the device or close the app.
 
 ## Settings
 
