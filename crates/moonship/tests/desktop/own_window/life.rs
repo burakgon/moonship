@@ -1,9 +1,10 @@
 //! How windows of their own come and go: what shows while one opens and
 //! where none can, the main one closed while others are open, Quit for all
 //! of them at once, and all of them there again at the next start.
-use super::super::along::text;
+use super::super::along::{open_file, text};
 use super::super::closing::toasts;
 use super::super::computers::both;
+use super::super::shipping::{git_in, repository};
 use super::roads::{Press, in_front};
 use super::seen::{orbit_and_atlas, workspace};
 use super::*;
@@ -54,7 +55,9 @@ fn stand(app: &mut App, count: usize) -> Vec<String> {
 /// What the disk has of the windows.
 fn kept(host: &Client) -> String {
     let files = std::fs::read_dir(host.0.join("state/windows")).into_iter().flatten().flatten();
-    files.map(|file| std::fs::read_to_string(file.path()).unwrap_or_default()).collect()
+    // One that is still being written has an ending, as the lock has.
+    let whole = files.map(|file| file.path()).filter(|path| path.extension().is_none());
+    whole.map(|path| std::fs::read_to_string(path).unwrap_or_default()).collect()
 }
 
 /// Closes a window as its button does.
@@ -664,6 +667,66 @@ fn the_windows_of_a_removed_computer_leave_one_in_sight_that_says_so() {
         });
         assert_eq!(windows(&mut app)[0].contains(" away "), stays, "{:?}", windows(&mut app));
     }
+}
+
+/// A project found again in another folder is in its own window still, with
+/// what is open in its workspaces and not saved, and a workspace's own window
+/// closes into it. So it is as the folder moved while Moonship was closed.
+#[test]
+fn a_projects_own_window_goes_along_to_the_folder_it_moved_to() {
+    let host = Client::new();
+    let orbit = repository(&host, "Orbit").canonicalize().unwrap();
+    git_in(&orbit, &host.0, &["worktree", "add", "-q", "-b", "fix", "../fix"]);
+    git_in(&orbit, &host.0, &["worktree", "add", "-q", "-b", "draw", "../draw"]);
+    host.ok(&["projects", "add", orbit.to_str().unwrap()]);
+    let [draw, fix, notes] = [("draw", "Draw"), ("fix", "Fix"), ("Atlas", "Notes")].map(|(folder, name)| terminal_in(&host, folder, name));
+    let mut app = main_window(&host, &notes);
+    let own = open(&mut app, &project(&host, "Orbit"));
+    let alone = open(&mut app, &named(&host, "draw"));
+    for (window, terminal, words) in [(own, &fix, "not saved"), (alone, &draw, "nor here")] {
+        keys_to(&mut app, Some(window));
+        within(&mut app, window, |app| {
+            see(app, &format!("\npane {terminal} "));
+            open_file(app, "README.md");
+            app.ask("select-all");
+            app.ask(&format!("commit {words}"));
+        });
+    }
+    let moves = |from: &std::path::Path, name: &str| {
+        let to = from.with_file_name(name);
+        std::fs::rename(from, &to).unwrap();
+        host.ok(&["projects", "relocate", from.to_str().unwrap(), to.to_str().unwrap(), "--anyway"]);
+        to
+    };
+    let holds = |app: &mut App, folder: &std::path::Path| windows(app).iter().any(|line| line.contains(&format!(" project {} ", folder.display())));
+
+    let moved = moves(&orbit, "Moved");
+    until(|| holds(&mut app, &moved));
+    assert_eq!(numbers(&mut app), [1, own, alone]);
+    until(|| kept(&host).contains(moved.to_str().unwrap()));
+    let still = |app: &mut App, window: u32, words: &str| {
+        within(app, window, |app| {
+            see(app, "\nfile-tab README.md ");
+            assert_eq!(text(app), words);
+        });
+    };
+    still(&mut app, own, "not saved");
+    within(&mut app, alone, shut);
+    until(|| numbers(&mut app) == [1, own]);
+    within(&mut app, own, |app| {
+        app.click("workspace local.draw");
+        see(app, &format!("\npane {draw} "));
+    });
+    still(&mut app, own, "nor here");
+    assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
+    app.child.kill().unwrap();
+    app.child.wait().unwrap();
+    drop(app);
+
+    let again = moves(&moved, "Again");
+    let mut app = starts(&host);
+    until(|| holds(&mut app, &again));
+    assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
 }
 
 /// What is done, snoozed or archived is still there, and so is its window.

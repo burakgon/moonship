@@ -811,6 +811,8 @@ pub struct Told {
     pub marks: Marks,
     /// Those whose workspaces get no ports of their own.
     pub without_ports: BTreeSet<String>,
+    /// The names of those whose folder moved, as [`formerly`] has them.
+    pub formerly: BTreeMap<String, Vec<String>>,
 }
 
 /// The same from one reading of the file.
@@ -818,13 +820,14 @@ pub fn told() -> Told {
     let store = load();
     let without_ports = store.projects.iter().filter(|(_, p)| p.without_ports).map(|(root, _)| root.clone()).collect();
     let shelf = store.projects.iter().filter(|(_, p)| p.pinned || p.archived).map(|(root, p)| (root.clone(), (p.pinned, p.archived))).collect();
+    let formerly = store.projects.iter().filter(|(_, p)| !p.formerly.is_empty()).map(|(root, p)| (root.clone(), p.formerly.clone())).collect();
     let marks = store
         .projects
         .into_iter()
         .filter(|(_, p)| !p.name.is_empty() || !p.color.is_empty() || !p.mark.is_empty())
         .map(|(root, p)| (root, (p.name, p.color, p.mark)))
         .collect();
-    Told { shelf, marks, without_ports }
+    Told { shelf, marks, without_ports, formerly }
 }
 
 /// The folder a project's new workspaces go into, on this computer, where

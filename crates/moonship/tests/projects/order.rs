@@ -226,6 +226,8 @@ fn a_project_whose_folder_moved_keeps_its_place_and_its_group() {
     assert!(said.contains(r#""joined":1,"note":"""#), "{said}");
     let list = host.ok(&["projects", "list"]);
     assert_eq!((listed(&list).as_str(), grouped(&list).as_str()), ("main Fix Atlas Notes", "Work/blue: Moved Atlas"));
+    // On its own row alone, whoever has it by its folder finds it again.
+    assert_eq!(list.matches(r#","formerly":["orbit-"#).count(), 1, "{list}");
 }
 
 #[test]

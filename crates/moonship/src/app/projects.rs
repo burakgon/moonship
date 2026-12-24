@@ -137,6 +137,7 @@ struct Directory {
     ports: Option<HashMap<String, u16>>,
     marks: HashMap<String, Mark>,
     missing: HashSet<String>,
+    formerly: HashMap<String, String>,
     pinned: HashSet<String>,
     archived: HashSet<String>,
     arranges: bool,
@@ -248,6 +249,7 @@ fn decode(body: &str) -> Option<Directory> {
     }
     let mut marks = HashMap::new();
     let mut missing = HashSet::new();
+    let mut formerly = HashMap::new();
     let (mut pinned, mut archived) = (HashSet::new(), HashSet::new());
     let mut row = |v: &Value, temp: bool| {
             // Since 0.29: a folder that is not there any more.
@@ -256,6 +258,11 @@ fn decode(body: &str) -> Option<Directory> {
                 && let Some(root) = text(v, "root")
             {
                 missing.insert(root);
+            }
+            // What it was called in the folders it was in before.
+            if !temp && let Some(root) = text(v, "root") {
+                let names = array(v, "formerly").unwrap_or_default().iter().filter_map(Value::as_str);
+                formerly.extend(names.map(|name| (name.to_string(), root.clone())));
             }
             // Since 0.31: pinned first in the lists, archived out of them;
             // a temp project is neither.
@@ -379,6 +386,7 @@ fn decode(body: &str) -> Option<Directory> {
         agents,
         marks,
         missing,
+        formerly,
         pinned,
         archived,
         arranges: says("projectOrder"),
@@ -510,6 +518,9 @@ pub struct Projects {
     pub marks: HashMap<String, Mark>,
     /// The projects whose folder is not there any more: since 0.29.
     pub missing: HashSet<String>,
+    /// The folders of the projects that moved, by what each was called in
+    /// the one before.
+    formerly: HashMap<String, String>,
     /// The projects pinned first in the lists, and those archived out of
     /// them, by their roots: since 0.31. The list (the frame's) reads
     /// [`Projects::pinned`] and [`Projects::archived`].
@@ -629,6 +640,13 @@ impl Projects {
     /// first checkout Moonship knew of it.
     pub fn main(&self, root: &str) -> Option<&Workspace> {
         self.saved().filter(|ws| ws.root == root).min_by_key(|ws| (!ws.main(), ws.added))
+    }
+
+    /// The folder a project is in now that is not in this one any more, but
+    /// moved: none of one that is gone.
+    pub fn moved_from(&self, root: &str) -> Option<&str> {
+        let to = self.formerly.get(&crate::review::workspaces::destination_name(root))?;
+        (self.main(root).is_none() && self.main(to).is_some()).then_some(to)
     }
 
     /// The same for the project a folder is in: its own, a checkout's or one
@@ -864,6 +882,7 @@ impl Projects {
         self.named_workspaces = rows.named_workspaces;
         self.marks = rows.marks;
         self.missing = rows.missing;
+        self.formerly = rows.formerly;
         (self.pinned_roots, self.archived_roots) = (rows.pinned, rows.archived);
         (self.arranges, self.groups) = (rows.arranges, rows.groups);
         self.ready = true;
@@ -1126,6 +1145,26 @@ mod tests {
         projects.remember(1);
         projects.remember(2);
         assert_eq!(projects.latest(|_| true).map(|ws| ws.id.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn a_project_is_found_again_by_the_folder_it_was_in_before_unless_another_is_there_now() {
+        let row = |id: &str, folder: &str, more: &str| format!(r#"{{"id":"{id}","project":"{id}","root":"{folder}","name":"{id}","folder":"{folder}","branch":"","terminals":[]{more}}}"#);
+        let told = |rows: &[String]| {
+            let listing = decode(&format!(r#"{{"version":1,"workspaces":[{}],"agents":[]}}"#, rows.join(","))).unwrap();
+            let mut projects = Projects { workspaces: listing.workspaces, formerly: listing.formerly, ..Projects::default() };
+            projects.index();
+            projects
+        };
+        let names = ["/code/orbit", "/code/old"].map(crate::review::workspaces::destination_name);
+        let moved = row("a", "/work/orbit", &format!(r#","formerly":["{}","{}"]"#, names[0], names[1]));
+        let projects = told(std::slice::from_ref(&moved));
+        for before in ["/code/orbit", "/code/old"] {
+            assert_eq!(projects.moved_from(before), Some("/work/orbit"));
+        }
+        assert_eq!((projects.moved_from("/work/orbit"), projects.moved_from("/code/atlas")), (None, None));
+        assert_eq!(told(&[moved, row("b", "/code/orbit", "")]).moved_from("/code/orbit"), None);
+        assert_eq!(told(&[row("a", "/work/orbit", "")]).moved_from("/code/orbit"), None);
     }
 
     #[test]

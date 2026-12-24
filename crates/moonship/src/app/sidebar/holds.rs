@@ -75,6 +75,23 @@ impl Bar {
         self
     }
 
+    /// What a window that holds this is for from now on, as its project's
+    /// folder moved: none where that is where it was, or gone.
+    pub fn moved_to(&self, holds: &Holds) -> Option<Holds> {
+        let Holds::Project(root) = holds else { return None };
+        self.projects.moved_from(root).map(|to| Holds::Project(to.to_owned()))
+    }
+
+    /// This window goes along to where its project is now, with what is in
+    /// front in it.
+    pub fn go_along(&mut self, to: Holds) {
+        for held in self.windows.windows.iter_mut().filter(|held| **held == self.holds) {
+            held.clone_from(&to);
+        }
+        self.holds = to;
+        self.lay_out(self.size, self.scale);
+    }
+
     /// Tells which windows are open for a project or a workspace of this
     /// computer. What one of them has now is in front here no more, and does
     /// not come back in front as that window closes. Whether they are others

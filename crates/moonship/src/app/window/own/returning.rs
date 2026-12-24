@@ -6,12 +6,16 @@ use super::*;
 impl Viewer {
     pub(super) fn tend_returning(&mut self, view: View) {
         self.look_where_one_was(view);
-        for stands in windows::returning() {
+        for mut stands in windows::returning() {
+            let Some(bar) = self.list_there(&stands.computer) else { continue };
+            if let Some(to) = bar.moved_to(&stands.holds) {
+                windows::returns_for(&stands.computer, &stands.holds, &to);
+                stands.holds = to;
+            }
             let on_its_way = self.among.opening.iter().any(|opening| opening.is_for(&stands));
             if on_its_way || windows::with(&stands.computer, &stands.holds).is_some() {
                 continue;
             }
-            let Some(bar) = self.list_there(&stands.computer) else { continue };
             if bar.name_held(&stands.holds).is_none() {
                 windows::returns_no_more(&stands.computer, &stands.holds);
                 self.say_gone(view, Some(stands.name));

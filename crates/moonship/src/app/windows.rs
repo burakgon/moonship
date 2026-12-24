@@ -343,11 +343,18 @@ pub fn comes_in_front(view: View) -> bool {
 }
 
 /// A window of its own knows its computer's list by now, and with it the
-/// `project` of its workspace. Told once: from here on the others know that
-/// it has what it holds, and the one that had it is to give it.
+/// `project` of its workspace, whose folder can move later. The first time
+/// the others know from here on that it has what it holds, and the one that
+/// had it is to give it.
 pub fn ready(view: View, project: Option<String>) {
     let begins = REGISTER.with_borrow_mut(|register| {
-        let Some(at) = register.open.iter().position(|known| known.view == view && !known.ready) else { return false };
+        let Some(at) = register.open.iter().position(|known| known.view == view) else { return false };
+        if register.open[at].ready {
+            if project.is_some() {
+                register.open[at].project = project;
+            }
+            return false;
+        }
         let mut known = register.open.remove(at);
         (known.project, known.ready) = (project, true);
         if let Some(has) = register.instead_of(&known) {
@@ -359,6 +366,16 @@ pub fn ready(view: View, project: Option<String>) {
     if begins {
         wake_all();
     }
+}
+
+/// The folder of a window's project moved: it holds that where it is now.
+pub fn go_along(view: View, to: Holds) {
+    REGISTER.with_borrow_mut(|register| {
+        if let Some(known) = register.known(view) {
+            known.holds = to;
+        }
+    });
+    wake_all();
 }
 
 /// What a window that was asked for is to be given, and the way to its
@@ -628,7 +645,7 @@ pub fn stands(view: View, name: Option<&str>, shape: Shape, front: Option<u32>) 
     let news = REGISTER.with_borrow_mut(|register| {
         let several = register.open.len() > 1;
         let Some(known) = register.known(view).filter(|known| !known.awaits) else { return false };
-        let same = known.stands.as_ref().is_some_and(|stands| stands.shape == shape && stands.front == front && name.is_none_or(|name| stands.name == name));
+        let same = known.stands.as_ref().is_some_and(|stands| stands.holds == known.holds && stands.shape == shape && stands.front == front && name.is_none_or(|name| stands.name == name));
         if !same {
             let before = known.stands.take().map(|stands| stands.name).unwrap_or_default();
             known.stands = Some(Stands { computer: known.computer.clone(), holds: known.holds.clone(), name: name.map_or(before, str::to_owned), shape, front });
@@ -816,6 +833,15 @@ pub fn come_back(computer: &str) {
 /// Those that are still to come back.
 pub fn returning() -> Vec<Stands> {
     REGISTER.with_borrow(|register| register.returning.iter().filter(|(_, failed)| !failed).map(|(stands, _)| stands.clone()).collect())
+}
+
+/// The folder of the project of one of them moved: it comes back there.
+pub fn returns_for(computer: &str, holds: &Holds, to: &Holds) {
+    REGISTER.with_borrow_mut(|register| {
+        for (stands, _) in register.returning.iter_mut().filter(|(stands, _)| stands.is(computer, holds)) {
+            stands.holds.clone_from(to);
+        }
+    });
 }
 
 /// What one of them held is gone.

@@ -380,9 +380,9 @@ impl Snapshot {
         // What a person keeps of each project's actions.
         let actions = super::actions::load();
         // What each project is called and marked with, where it says.
-        // And which are pinned or archived (0.31), and which of them give
-        // their workspaces no ports.
-        let super::settings::Told { shelf, marks, without_ports } = super::settings::told();
+        // And which are pinned or archived (0.31), which of them give their
+        // workspaces no ports, and which moved here from another folder.
+        let super::settings::Told { shelf, marks, without_ports, formerly } = super::settings::told();
         let list = |of: &Self| {
             let rows: Vec<_> = of.saved().enumerate().map(|(n, (w, ids))| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -406,6 +406,11 @@ impl Snapshot {
                     flags += &started.row(&w.folder);
                     // Since 0.29 its actions, its setup among them.
                     flags += &super::actions::row(&w.folder, &actions, &saved);
+                    // By what it was called where it was before, whoever has
+                    // it by its folder finds it again.
+                    if let Some(names) = formerly.get(&w.folder) {
+                        flags += &format!(r#","formerly":[{}]"#, names.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(","));
+                    }
                 }
                 // Since 0.29: its folder is gone, moved or deleted.
                 if of.titles && checkout.is_none() && !Path::new(&w.folder).exists() {

@@ -456,13 +456,15 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     let repaired = linked.is_empty() || git_said(to_path, &repair, Duration::from_secs(30)).ok;
     let added = super::exchange(core, false, &["add", to])?;
     let workspace = workspace_of(&added, to).unwrap_or_default();
+    // What is kept of it moves while its rows are still there: no list is
+    // told in which it is gone and nothing says where it is.
+    let kept = super::settings::moved(root, to);
     // It keeps its place in the list and its group, which go with the last
     // of its rows.
     let _ = super::exchange(core, false, &["moved", root, to]);
     for id in ids {
         let _ = super::exchange(core, false, &["forget", &id]);
     }
-    let kept = super::settings::moved(root, to);
     let _ = super::exchange(core, false, &["list-changed"]);
     let mut note = if repaired { String::new() } else { "Git could not join every workspace to the new folder: run git worktree repair in it.".to_owned() };
     if let Err(why) = kept {

@@ -387,7 +387,8 @@ workspace is in one window at a time:
   button or with **Close Window** (**⇧⌘W** on a Mac): that asks nothing and ends
   nothing.
 - A workspace you delete, or a project you remove, takes its window along. One
-  that is done, snoozed or archived keeps it.
+  that is done, snoozed or archived keeps it, and so does a project whose folder
+  you moved, once you gave Moonship the new one.
 
 The first window is the **main window**. It has the whole list, Settings, your
 computers and the bar at the bottom, and it rings and notifies for all of them.
@@ -810,7 +811,10 @@ moonship projects remove FOLDER [--look | KEY]
   has settings of its own, and one whose Git keeps a workspace of the same
   name for another folder. Where the folder may hold another repository
   (another origin, a copy, nothing noted to tell) it answers how it
-  differs as `"differs"` and does nothing; `--anyway` goes on.
+  differs as `"differs"` and does nothing; `--anyway` goes on. In `list` the
+  row of the new folder then says in `formerly` what the folder of the
+  project's workspaces was called for each one it was in before, the last one
+  first: by that, whoever has the project by its folder finds it again.
 - `order` puts a project, named by its folder, beside another one or beside a
   group, named by its id: beside a project of a group it goes into that group,
   beside the group itself into none. It moves a group the same way, and a

@@ -124,10 +124,18 @@ impl Viewer {
     }
 
     /// Closes this window of its own where what it is for is not there any
-    /// more, as it was deleted or removed, here or elsewhere. Whether it did.
+    /// more, as it was deleted or removed, here or elsewhere. Whether it did:
+    /// it goes along with a project whose folder moved.
     pub(in crate::app::window) fn closes_with_its_own(&mut self, view: View) -> bool {
-        let told = self.bar.as_ref().filter(|bar| !self.main() && self.told && bar.projects.ready && !self.connection.stale());
-        if told.is_none_or(|bar| bar.name_held(bar.window_holds()).is_some()) {
+        if self.main() || !self.told || self.connection.stale() {
+            return false;
+        }
+        let gone = |bar: &&mut Bar| bar.projects.ready && bar.name_held(bar.window_holds()).is_none();
+        let Some(bar) = self.bar.as_mut().filter(gone) else { return false };
+        if let Some(to) = bar.moved_to(bar.window_holds()).filter(|to| windows::with(self.connection.name(), to).is_none()) {
+            bar.go_along(to.clone());
+            windows::go_along(view, to);
+            self.show(view);
             return false;
         }
         let name = windows::called(view);
