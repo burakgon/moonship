@@ -15,6 +15,7 @@ copy_chat="$PWD/mobile/Scripts/copy-chat.py"
 conversations="$PWD/mobile/Scripts/conversations.py"
 round_chat="$PWD/mobile/Scripts/round-chat.py"
 lab_gh="$PWD/mobile/Scripts/lab-gh"
+repositories="$PWD/mobile/Scripts/repositories.py"
 if [[ "${MS_TEST_LOAD:-}" == offline-question ]]; then
     codex_cli="$(command -v codex)" || { echo "Install Codex CLI for this optional check." >&2; exit 1; }
 fi
@@ -432,6 +433,14 @@ os.chmod(sys.argv[1], 0o600)
 RUNS
         fi
     fi
+fi
+# MS_TEST_REPOSITORIES=1, with MS_TEST_PROJECTS=1: projects of several Git
+# repositories, as repositories.py tells them, and with MS_TEST_CHAT_AGENT=1
+# two chats in them.
+if [[ "${MS_TEST_REPOSITORIES:-}" == 1 ]]; then
+    talks=
+    if [[ "${MS_TEST_CHAT_AGENT:-}" == 1 ]]; then talks=chats; fi
+    python3 -I "$repositories" $talks
 fi
 fixture focus "${scene_focus:-$first}"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

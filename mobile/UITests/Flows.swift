@@ -7651,6 +7651,76 @@ final class Flows: XCTestCase {
         leavePages()
     }
 
+    /// Changes of a work in several repositories, from its row in the list.
+    private func startSeveral(_ work: String) throws {
+        try needs(["MS_TEST_REPOSITORIES": "1", "MS_TEST_PROJECTS": "1"])
+        try start(list: true)
+        let row = app.buttons["workspace-row-" + work].firstMatch
+        if !row.waitForExistence(timeout: 10) { for _ in 0..<5 where !row.exists { turnList(up: true) } }
+        row.tap()
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        XCTAssertTrue(element("changes-repository-server").waitForExistence(timeout: 20), app.debugDescription)
+    }
+
+    /// Waits until the button says `words`, and for the moment in which it
+    /// takes no press after its name has changed.
+    private func next(_ words: String) {
+        let told = expectation(
+            for: NSPredicate(format: "label == %@", words), evaluatedWith: app.buttons["next-step"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [told], timeout: 25), .completed, app.debugDescription)
+        sleep(1)
+    }
+
+    /// The button names the repository it is for. What is committed and
+    /// pushed there is of that one alone, a press on a file of another opens
+    /// its diff and chooses nothing, and a message waits in its own.
+    func testChangesCommitsAndPushesTheSecondOfSeveral() throws {
+        try startSeveral("Keep the login")
+        next("Commit 2 Files in web…")
+        element("changes-file-server:src/db.py").tap()
+        XCTAssertTrue(diffLine("limit=100").waitForExistence(timeout: 10), app.debugDescription)
+        back()
+        next("Commit 2 Files in web…")
+        button("next-step").tap()
+        let message = element("commit-message")
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        message.typeText("Half a sentence")
+        capture("Changes in web, a message", fold: false)
+        element("changes-repository-server").tap()
+        next("Commit 2 Files in server…")
+        capture("Changes in server", fold: false)
+        button("changes-unstage-server:tests/test_login.py").tap()
+        next("Commit 1 File in server…")
+        button("next-step").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(words(of: message), "")
+        message.typeText("Give back a hundred rows")
+        button("commit-confirm").tap()
+        // One file is left there: it stays chosen.
+        next("Commit 1 File in server…")
+        button("next-step").tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        message.typeText("Test the login")
+        button("commit-confirm").tap()
+        // Nothing is: the next one with changes is, where the message waits.
+        XCTAssertTrue(holds(element("changes-result"), "Committed in server."), app.debugDescription)
+        XCTAssertTrue(holds(message, "Half a sentence"), app.debugDescription)
+        capture("Committed in server", fold: false)
+        element("changes-repository-server").tap()
+        next("Push 3 Commits in server")
+        button("next-step").tap()
+        XCTAssertTrue(holds(element("changes-repository-server"), "No changes"), app.debugDescription)
+        XCTAssertTrue(element("changes-file-web:src/app/session.ts").exists, app.debugDescription)
+        element("changes-repository-web").tap()
+        XCTAssertTrue(holds(message, "Half a sentence"), app.debugDescription)
+        leavePages()
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        XCTAssertTrue(holds(message, "Half a sentence"), app.debugDescription)
+        button("commit-cancel").tap()
+        next("Commit 2 Files in web…")
+        leavePages()
+    }
+
     /// The system ends an app that is not in front. What was written in
     /// Changes is where it was: the note on a line, and a commit's message,
     /// which is gone for good once it was committed.

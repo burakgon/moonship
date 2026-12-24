@@ -348,5 +348,6 @@ and to settings saved by earlier versions. The flows open a workspace, go
 back with the edge swipe, start new work, commit from Changes and visit
 Notifications, Tasks and a wide screen. `MS_TEST_BIN` picks the Moonship
 serving the test computer; Changes and New Work need one
-that knows `projects ship`. `verify.sh` checks a signed build, its
-Turkish strings and its licenses.
+that knows `projects ship`. With `MS_TEST_REPOSITORIES=1` it also has projects
+with several Git repositories, for the flows that are about those. `verify.sh`
+checks a signed build, its Turkish strings and its licenses.
