@@ -67,6 +67,9 @@ internal class WorkWords {
     val message = CommitWords()
     val amended = CommitWords()
 
+    /** One message to several repositories, written on their row. */
+    val together = CommitWords()
+
     /** Of pull requests that are not opened yet, by their branch. */
     val requests = mutableStateMapOf<String, RequestWords>()
 
@@ -74,12 +77,13 @@ internal class WorkWords {
     fun json(): JSONObject? {
         val asked = JSONObject()
         for ((branch, words) in requests) asked.put(branch, words.json())
-        return JSONObject().putOpt("message", message.json()).putOpt("amended", amended.json()).putOpt("requests", asked.takeIf { it.length() > 0 })
+        return JSONObject().putOpt("message", message.json()).putOpt("amended", amended.json()).putOpt("together", together.json()).putOpt("requests", asked.takeIf { it.length() > 0 })
             .takeIf { it.length() > 0 }
     }
 
     fun read(json: JSONObject) {
-        for ((name, words) in listOf("message" to message, "amended" to amended)) json.optJSONObject(name)?.let { words.put(it.optString("text"), it.optString("proposed")) }
+        for ((name, words) in listOf("message" to message, "amended" to amended, "together" to together))
+            json.optJSONObject(name)?.let { words.put(it.optString("text"), it.optString("proposed")) }
         json.optJSONObject("requests")?.let { asked -> for (branch in asked.keys()) asked.optJSONObject(branch)?.let { requests[branch] = RequestWords.of(it) } }
     }
 }

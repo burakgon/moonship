@@ -31,7 +31,8 @@ internal class AppWords(val locale: Locale, vararg folders: String) {
 
     fun list(name: String) = lists.getValue(name)
 
-    fun say(words: Say) = words.words({ id, values -> one(id, values) }, { id, n, values -> some(id, n, values) })
+    /** [their] says what a computer said. */
+    fun say(words: Say, their: (String) -> String = { it }) = words.words({ id, values -> one(id, values) }, { id, n, values -> some(id, n, values) }, their)
 
     private fun Element.said() = textContent.replace("\\'", "'").replace("\\\"", "\"")
     private fun Class<*>.called(id: Int) = fields.first { it.getInt(null) == id }.name
@@ -41,5 +42,8 @@ internal class AppWords(val locale: Locale, vararg folders: String) {
         val turkish by lazy { AppWords(Locale.forLanguageTag("tr"), "values", "values-tr") }
         /** What a computer says, in Turkish. */
         val engine by lazy { EngineWords(File("src/main/res/raw/engine_words.tsv").readText()) }
+
+        /** What both languages say. */
+        fun says(words: Say?) = words?.let { english.say(it) } to words?.let { turkish.say(it, engine::sentences) }
     }
 }

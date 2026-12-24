@@ -105,16 +105,16 @@ internal fun wholeLines(room: Float, line: Float, around: Float): Float = maxOf(
  * the button: "Commit 2 Files". The [chips] are the other ways to end it, each a [FootChip].
  *
  * With [keyboard] the field comes with the keyboard up, and [focus] brings it up later. [leave] is called once the keyboard has gone
- * and nothing is written: a field that was opened for one line goes with it. */
+ * and nothing is written: a field that was opened for one line goes with it. One that [takesNothing] can be sent as it is. */
 @Composable
 internal fun FootField(field: TextFieldState, hint: String, icon: G, name: String, send: () -> Unit, modifier: Modifier = Modifier, tag: String = "foot",
     ready: Boolean = true, busy: Boolean = false, keyboard: Boolean = false, focus: FocusRequester = remember { FocusRequester() },
-    leave: (() -> Unit)? = null, chips: (@Composable () -> Unit)? = null) {
-    val written by remember(field) { derivedStateOf { field.text.isNotBlank() } }
+    leave: (() -> Unit)? = null, takesNothing: Boolean = false, chips: (@Composable () -> Unit)? = null) {
+    val written by remember(field, takesNothing) { derivedStateOf { takesNothing || field.text.isNotBlank() } }
     val able = ready && !busy
     val manager = LocalFocusManager.current
     fun give() {
-        if (!able || field.text.isBlank()) return
+        if (!able || !written) return
         manager.clearFocus()
         send()
     }

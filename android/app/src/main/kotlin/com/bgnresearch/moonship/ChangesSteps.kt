@@ -94,6 +94,15 @@ internal object ChangesSteps {
         MainStep.Hand -> Say.of(R.string.changes_hand)
     }
 
+    /** The same with the name of its [repository], where there are several: "Commit 3 Files in web…". The workspace is deleted as a whole. */
+    fun title(step: MainStep, ship: ShipStatus, taken: Int, repository: String?): Say {
+        val name = repository?.takeIf { step != MainStep.Delete }?.let(RepositoryWords::short)
+        val pull = ship.pr
+        // A request has its repository's name before its number wherever it is told of.
+        return if (step == MainStep.View && pull != null && name != null) Say.of(R.string.repository_view, pull.number.toString(), name)
+        else title(step, ship, taken).within(name)
+    }
+
     private fun push(ship: ShipStatus) = if (ship.ahead < 1) Say.of(R.string.changes_push_branch) else Say.some(R.plurals.changes_push, ship.ahead)
     private fun pull(ship: ShipStatus) = if (ship.behind < 1) Say.of(R.string.changes_pull_bare) else Say.some(R.plurals.changes_pull, ship.behind)
 

@@ -1,0 +1,340 @@
+package com.bgnresearch.moonship
+
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import com.bgnresearch.moonship.ChangesBook.Writing
+import com.bgnresearch.moonship.AppWords.Companion.says
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.ProjectRepository
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Changes of a workspace with several Git repositories: which one the button is for, and what is done in it alone. */
+class RepositoriesTest {
+    private fun CommitWords.type(words: String) = field.setTextAndPlaceCursorAtEnd(words)
+    private fun List<ProjectRepository>.names() = map { it.name }
+
+    /** The button's words for the chosen one, as the page writes them. */
+    private fun ToldRepositories.button(): Pair<String?, String?> {
+        val book = changes(chosen)
+        val ship = checkNotNull(book.ship)
+        return says(ChangesSteps.title(checkNotNull(ChangesSteps.main(ship)).step, ship, book.choice.taken.size, book.name))
+    }
+
+    /** Commits in the chosen one as the page's button and field do. */
+    private suspend fun ToldRepositories.commit(words: String) {
+        idle()
+        val book = changes(chosen)
+        until { several.takes(book.id) && book.ship != null }
+        book.begin(Writing.Commit)
+        book.message.type(words)
+        book.commit()
+        until { book.step == null }
+    }
+
+    // What stands there.
+
+    @Test fun theFirstWithChangesIsChosenAndTheButtonNamesIt() {
+        // Beside each other: the work's own has changes.
+        withRepositories("beside", 1) {
+            open()
+            assertEquals("web", chosen)
+            assertEquals(listOf("web") to listOf("server"), several.order.let { it.changed.names() to it.quiet.names() })
+            assertTrue(several.isOpen(id("web")))
+            assertEquals(3, several.files)
+            assertEquals("Commit 2 Files in web…" to "web: 2 Dosyayı Commit Et…", button())
+            // The second one has a commit to push, and no change: its heading says so.
+            val waits = checkNotNull(RepositoryWords.waiting(checkNotNull(several.looks[id("server")])))
+            assertEquals("1 commit to push" to "Gönderilecek 1 commit", says(waits.words))
+            assertFalse(waits.held)
+            assertTrue(several.haveRequest)
+        }
+        // In a folder without Git.
+        withRepositories("inside a folder", 1) {
+            open()
+            assertEquals("api", chosen)
+            val held = checkNotNull(RepositoryWords.waiting(checkNotNull(several.looks[id("api")])))
+            assertEquals("2 conflicts" to "2 çakışma", says(held.words))
+            assertTrue(held.held)
+        }
+        // In a repository that holds another: not the project's own, which has nothing to commit.
+        withRepositories("inside a repository", 0) {
+            open()
+            assertEquals("engine", chosen)
+            assertEquals(listOf("engine") to listOf("site", "app"), several.order.let { it.changed.names() to it.quiet.names() })
+            // One whose folder is gone says so, and is not to be chosen.
+            assertFalse(several.isThere(several.all.last()))
+            assertEquals("Its folder is not there.", several.looks[id("site")]?.problem)
+            several.press(id("site"))
+            assertEquals("engine", chosen)
+        }
+    }
+
+    @Test fun aProjectOfOneRepositoryAndAnEarlierComputerNameNone() {
+        for (name in listOf("one", "an earlier version")) for (row in Examples.list(Examples.repositories("lists", name)).workspaces) {
+            assertFalse(row.hasSeveral)
+            assertSame(row, row.part(row.id))
+        }
+        // Nor does what is said and asked of a workspace of one.
+        withChanges {
+            assertNull(book.name)
+            assertEquals("Fix it", book.about("Fix it"))
+        }
+    }
+
+    /** More without changes than three stand in one row; the chosen one is never among them, nor one that has something else to say. */
+    @Test fun manyWithoutChangesStandTogether() = withRepositories("beside", 1, listOf("a", "b", "c", "d", "e")) {
+        open()
+        assertEquals(5 to listOf("server"), several.order.let { it.folded to it.quiet.names() })
+        several.press(id("c"))
+        until { chosen == "c" }
+        assertEquals(4 to listOf("server", "c"), several.order.let { it.folded to it.quiet.names() })
+        several.showQuiet()
+        assertEquals(0 to listOf("server", "a", "b", "c", "d", "e"), several.order.let { it.folded to it.quiet.names() })
+    }
+
+    /** With more than four that have changes the page would be all files: only the chosen one's stand there, until a name is pressed. */
+    @Test fun ofManyWithChangesOnlyTheChosenOneIsOpen() =
+        withRepositories("beside", 1, listOf("a", "b", "c", "d"), { all -> all.forEachIndexed { at, one -> if (at != 1) one.files = listOf("x.rs" to false) } }) {
+            fun open() = several.all.filter { several.isOpen(it.id) }.names()
+            this.open()
+            assertEquals(listOf("web", "a", "b", "c", "d"), several.order.changed.names())
+            assertEquals(listOf("web"), open())
+            several.press(id("b"))
+            until { chosen == "b" }
+            assertEquals(listOf("web", "b"), open())
+            // Its heading stands behind the files of web and the names before it.
+            assertEquals(3, several.placeOf(id("b")))
+        }
+
+    // Choosing.
+
+    @Test fun aPressOnANameTurnsTheButtonAndARowDoesNot() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false) }) {
+        open()
+        val (web, server) = id("web") to id("server")
+        assertTrue(several.chosen == web && several.takes(web) && several.isOpen(server))
+        several.press(server)
+        until { several.chosen == server }
+        // The name on the button is new: for half a second it takes nothing, and never a press that was meant for the one before.
+        assertFalse(several.takes(server) || several.takes(web))
+        assertTrue(several.isOpen(web) && several.isOpen(server))
+        until { several.takes(server) }
+        assertFalse(several.takes(web))
+        assertEquals("Commit 1 File in server…" to "server: 1 Dosyayı Commit Et…", button())
+        // Pressed again it folds, and stays the chosen one.
+        several.press(server)
+        assertTrue(several.chosen == server && !several.isOpen(server))
+        // The order is the computer's, whichever is chosen.
+        assertEquals(listOf("web", "server"), several.order.changed.names())
+    }
+
+    @Test fun whatWasTypedForOneWaitsThere() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false) }) {
+        open()
+        changes("web").begin(Writing.Commit)
+        changes("web").message.type("Half a sentence")
+        several.press(id("server"))
+        until { chosen == "server" }
+        assertNotSame(changes("web"), changes("server"))
+        assertFalse(changes("server").message.written)
+        changes("server").message.type("Another")
+        // The page is left and opened again: both are where they were.
+        several.arrive()
+        assertEquals("Half a sentence" to "Another", changes("web").message.text to changes("server").message.text)
+        assertTrue(did.isEmpty())
+    }
+
+    /** What is asked for while web is on the button is done in web, however late the answers come and whatever is chosen meanwhile. */
+    @Test fun aLateAnswerCommitsAndPushesNowhereElse() = withRepositories("beside", 1, change = {
+        it[0].ahead = 1
+        it[1].files = listOf("db.rs" to true)
+    }) {
+        open()
+        val web = changes("web")
+        web.begin(Writing.Commit)
+        web.message.type("For web")
+        holds += "commit web"
+        assertTrue(several.takes(web.id))
+        web.commit()
+        until { asked("commit").isNotEmpty() }
+        several.press(id("server"))
+        until { several.takes(id("server")) }
+        answerAll()
+        until { web.step == null }
+        assertEquals(listOf("commit web: For web"), did)
+        // It was done where nobody looks any more: the choice stays.
+        assertTrue(chosen == "server" && this["server"].files.size == 1)
+        holds += "push web"
+        web.push()
+        until { asked("push").isNotEmpty() }
+        assertEquals("server", chosen)
+        answerAll()
+        until { web.step == null }
+        assertEquals(listOf("commit web: For web", "push web"), did)
+        assertEquals(1, this["server"].ahead)
+    }
+
+    /** All of web is staged but one file. */
+    @Test fun onlyACommitThatLeavesNothingGoesOnToTheNext() = withRepositories("beside", 1, change = {
+        it[0].files = listOf("a.rs" to true, "b.rs" to false)
+        it[1].files = listOf("db.rs" to true)
+    }) {
+        open()
+        commit("One")
+        assertEquals(listOf("commit web: One"), did)
+        assertTrue(chosen == "web" && several.said == null)
+        commit("Two")
+        until { chosen == "server" }
+        assertEquals("Committed in web." to "web commit edildi.", says(several.said))
+        assertEquals(id("server"), several.bring?.id)
+        assertFalse(several.takes(id("server")))
+        // Neither a push nor a commit with nothing left anywhere moves it.
+        commit("Three")
+        assertEquals("server", chosen)
+        changes("server").push()
+        until { changes("server").step == null }
+        assertTrue(chosen == "server" && did.last() == "push server" && this["web"].ahead == 2)
+    }
+
+    /** With a push after it the whole of it has to go before the next one is chosen; with a pull request the person stays. */
+    @Test fun whatFollowsACommitIsDoneBeforeTheNextIsChosen() = withRepositories("beside", 1, change = {
+        it[0].files = listOf("a.rs" to true)
+        it[1].files = listOf("db.rs" to true)
+    }) {
+        open()
+        val web = changes("web")
+        web.write(ChangesBook.After.Push)
+        until { web.step == null }
+        web.message.type("Both")
+        // Hooks ask first: nothing went yet, and web stays in front.
+        hooks += "web"
+        web.commit()
+        until { web.question != null }
+        assertEquals("web" to listOf("commit web: Both"), chosen to did)
+        assertEquals("Push ms/fix to origin in web?", says(web.question?.title).first)
+        web.question!!.yes()
+        web.question = null
+        until { did.size == 2 && web.step == null }
+        assertEquals("web", chosen)
+        // Where nothing is asked it goes on, and says what was done last.
+        this["web"].files = listOf("b.rs" to true)
+        web.refresh()
+        hooks.clear()
+        until { web.files.isNotEmpty() }
+        web.write(ChangesBook.After.Push)
+        until { web.step == null }
+        web.message.type("Again")
+        web.commit()
+        until { chosen == "server" }
+        assertEquals("Pushed web." to "web gönderildi.", says(several.said))
+        assertEquals(listOf("commit web: Again", "push web"), did.takeLast(2))
+    }
+
+    // All of them.
+
+    @Test fun oneMessageCommitsInAllAndStopsAtTheFirstThatRefuses() = withRepositories("beside", 1, change = { it[1].files = listOf("db.rs" to false, "api.rs" to false) }) {
+        open()
+        val step = checkNotNull(several.together(push = false))
+        // Of web what is staged there, of server all it has.
+        assertEquals(listOf("web", "server") to 4, step.names to step.files)
+        assertEquals("Commit 4 Files in web and server…" to "web ve server: 4 Dosyayı Commit Et…", says(RepositoryWords.title(step)))
+        refuses["server"] = "A hook stopped the commit."
+        several.write(step)
+        until { several.field?.let(several::isRead) == true && several.ready }
+        several.message.type("Both")
+        several.commit()
+        assertTrue(several.round != null && several.together(push = false) == null)
+        until { several.round == null }
+        assertEquals(listOf("commit web: Both") to "server", did to chosen)
+        assertEquals("Committed in web. server: A hook stopped the commit.", says(several.said).first)
+        assertTrue(checkNotNull(says(several.said).second).startsWith("web commit edildi. server: "))
+        // Its message stands in its field, to be sent once more.
+        assertEquals("Both" to Writing.Commit, changes("server").message.text to changes("server").field)
+        // Then what is left goes with a message of its own where none is written.
+        this["web"].files = listOf("c.rs" to true)
+        several.look()
+        until { several.looks[id("web")]?.files == 1 }
+        idle()
+        several.write(checkNotNull(several.together(push = false)))
+        until { several.field?.let(several::isRead) == true && several.ready && several.takesPress }
+        several.message.type("")
+        several.commit()
+        until { several.round == null && did.size == 3 }
+        assertEquals(listOf("commit web: Change web", "commit server: Both"), did.takeLast(2))
+        assertEquals("Committed in web and server." to "web ve server commit edildi.", says(several.said))
+    }
+
+    @Test fun aPushOfAllAsksOnceWhereHooksRun() = withRepositories("beside", 1, change = { it[0].ahead = 2 }) {
+        open()
+        val step = checkNotNull(several.together(push = true))
+        assertEquals("Push web and server" to "web ve server: Gönder", says(RepositoryWords.title(step)))
+        hooks += "server"
+        several.push(step)
+        until { several.asking != null }
+        assertTrue(did.isEmpty())
+        val asks = checkNotNull(several.asking?.question)
+        assertEquals("Push web and server?" to "web ve server gönderilsin mi?", says(asks.title))
+        asks.yes()
+        until { several.round == null && did.size == 2 }
+        assertEquals(listOf("push web", "push server") to "web", did to chosen)
+        assertNull(several.together(push = true))
+    }
+
+    /** The connection goes in the middle of the look: what was there stays, and the page does not wait for ever. */
+    @Test fun aConnectionThatGoesLeavesTheNamesThere() = withRepositories("beside", 1) {
+        holds += "ship web"
+        several.arrive()
+        until { asked("ship").isNotEmpty() }
+        assertFalse(several.shown)
+        ready = false
+        answers["ship"] = { throw LinkException(Failure.Offline) }
+        answerAll()
+        until { several.shown }
+        assertEquals(listOf("web", "server"), several.order.quiet.names())
+        assertTrue(several.looks.isEmpty())
+    }
+
+    // Words.
+
+    @Test fun namesStandAsTheListHasThem() {
+        assertEquals("web", RepositoryWords.short("web"))
+        assertEquals("a-name-th…for-long", RepositoryWords.short("a-name-that-goes-on-for-long"))
+        assertEquals("web and server" to "web ve server", says(RepositoryWords.together(listOf("web", "server"))))
+        assertEquals("3 repositories" to "3 depo", says(RepositoryWords.together(listOf("web", "server", "docs"))))
+        assertEquals("web, server and docs" to "web, server ve docs", says(RepositoryWords.listed(listOf("web", "server", "docs"))))
+        // What ends the words stays at their end.
+        assertEquals("Commit 3 Files in web…" to "web: 3 Dosyayı Commit Et…", says(Say.some(R.plurals.changes_commit, 3).within("web")))
+        assertEquals("Push Branch in web" to "web: Dalı Gönder", says(Say.of(R.string.changes_push_branch).within("web")))
+        assertEquals("Open Pull Request in web…" to "web: Pull Request Aç…", says(Say.of(R.string.changes_open).within("web")))
+        assertEquals("View #12 in web" to "Görüntüle: web #12", says(Say.of(R.string.repository_view, "12", "web")))
+        // From three on they are how many: on a button in capitals, as its other words.
+        val three = Repositories.Together(push = true, listOf("1", "2", "3"), listOf("web", "server", "docs"), 9)
+        assertEquals("Push in 3 Repositories" to "3 Depo: Gönder", says(RepositoryWords.title(three)))
+        assertEquals("Commit 9 Files in 3 Repositories…" to "3 Depo: 9 Dosyayı Commit Et…", says(RepositoryWords.title(three.copy(push = false))))
+        assertEquals("Goes with server #8" to "server #8 ile birlikte", says(Say.of(R.string.repository_goes_with, "server #8")))
+        assertEquals("5 more without changes" to "Değişiklik olmayan 5 depo daha", says(Say.some(R.plurals.repository_more, 5)))
+    }
+
+    /** What is said to an agent, which may have begun in another of them, names the one that is meant and its folder. */
+    @Test fun anAgentIsToldWhichOneIsMeant() = withRepositories("beside", 1) {
+        assertEquals("Fix it\n\nThis is about the repository server, in /home/dev/Moonship Workspaces/web-0000/fix/server.", changes("server").about("Fix it"))
+    }
+
+    /** What stands open says what its files say: a look that counts otherwise has them read again, and does not go before them. */
+    @Test fun aHeadingFollowsItsFiles() = withRepositories("beside", 1) {
+        open()
+        this["web"].files += "new.rs" to false
+        holds += "ship web"
+        val before = asked("ship").size
+        several.look()
+        until { asked("ship").size > before }
+        // The look at all of them was held back with it: web is asked for by the same word.
+        answerAll()
+        until { several.looks[id("web")]?.files == 4 }
+        assertEquals(4, changes("web").files.size)
+    }
+}

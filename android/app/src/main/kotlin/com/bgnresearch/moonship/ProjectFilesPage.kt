@@ -9,6 +9,9 @@ import com.bgnresearch.moonship.bridge.Project
 import com.bgnresearch.moonship.bridge.ProjectCatalog
 import com.bgnresearch.moonship.bridge.ProjectDocument
 import com.bgnresearch.moonship.bridge.ProjectDocuments
+import com.bgnresearch.moonship.bridge.ProjectRepository
+import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.Request
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -31,12 +34,16 @@ internal val DocumentIssue.message: Int get() = when (this) {
 
 internal enum class DocumentJob { Catalog, Open, Save, Check, Excerpt }
 
+/** The text files of the folder a Terminal is in; of several repositories, those of the one that is named ([repository]), wherever the Terminal is. */
 internal class ProjectFilesPage(
     val terminal: Session, initial: ExactFile? = null, val tab: WorkspaceFile? = null,
-    private val workspace: Fleet? = null,
+    private val workspace: Fleet? = null, val repository: ProjectRepository? = null,
 ) : TaskPanel() {
     val host = terminal.host
-    val folder = terminal.facts.folder
+    val folder = repository?.folder ?: terminal.facts.folder
+
+    /** A file as the agent finds it from the workspace's folder: "../server/src/lib.rs". */
+    fun named(path: String) = repository?.beside(host.ships)?.path(path) ?: path
     private val greeting = host.profile.greeting
     private val account = host.profile.endpoint.user
     private val drafts get() = terminal.projectDrafts
@@ -66,7 +73,7 @@ internal class ProjectFilesPage(
     var overflow by mutableStateOf(false)
     val sameTarget get() = greeting != null && !terminal.raw && host.profile.greeting == greeting &&
         host.profile.endpoint.user == account && host.sessions[terminal.id] === terminal && (terminal.active || alone != null) &&
-        terminal.facts.folder == folder && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
+        (repository != null || terminal.facts.folder == folder) && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
     val online get() = sameTarget && host.interactive
     val validListing get() = online && sourceLink == host.connectionId && catalog != null
     val canRequest get() = !busy && online && (editor == null || editor?.folder == folder)
@@ -124,11 +131,11 @@ internal class ProjectFilesPage(
             problem = issue.message
         }) {
             try {
-                val service = Project(terminal.id, folder) { command ->
+                val send: suspend (Request) -> Reply = { command ->
                     if (!valid(target)) throw DocumentException(DocumentIssue.Changed)
                     host.request(command)
-                }.documents(greeting)
-                block(target, service)
+                }
+                block(target, (if (repository == null) Project(terminal.id, folder, send) else Project(repository.id, folder, send)).documents(greeting))
             } finally {
                 operation = null
             }
@@ -310,7 +317,7 @@ internal class ProjectFilesPage(
     fun question(kind: String): FileQuestion? {
         val current = editor ?: return null
         if (!canAsk) return null
-        val excerpt = current.draft.excerpt(current.path)
+        val excerpt = current.draft.excerpt(named(current.path))
         val updated = excerpt.quote(kind, terminal.agent.text)
         if (updated == null) {
             problem = if (excerpt.content.isBlank()) R.string.doc_empty_quote else R.string.doc_long_quote

@@ -52,6 +52,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
         if (next == null) return
         told++
         host.app.starts.listed(host.id, next)
+        host.ships.listed()
     }
 
     /** The list as something else asked of the computer told it: newer than any that is on its way. */

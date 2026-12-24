@@ -90,13 +90,14 @@ internal class BranchChoice(private val current: String, private val local: List
 }
 
 /** Switch Branch: the branches the project's folder can go to, under a search. A name that no branch has makes a new one from here. A press switches
- * and goes back to Changes, which says how it went. */
-internal class BranchesPage(val from: ChangesPage) : TaskPanel() {
+ * and goes back to Changes, which says how it went. Of several repositories it is about the one with the id [repository], whichever is chosen by then. */
+internal class BranchesPage(val from: ChangesPage, private val repository: String? = null) : TaskPanel() {
     val host get() = from.host
-    override val subject get() = listOf("branches", from.session)
+    override val subject get() = listOf("branches", from.session, repository)
+    val book: ChangesBook get() = repository?.let(host.ships::book) ?: from.book
 
     /** What is looked for. The name of a branch that could not be made stands in it again. */
-    val field = TextFieldState(from.book.newBranch)
+    val field = TextFieldState(book.newBranch)
 
     /** What is changed and not committed stays behind in Git's stash, instead of going along. */
     var keeps by mutableStateOf(false)
@@ -106,7 +107,6 @@ internal class BranchesPage(val from: ChangesPage) : TaskPanel() {
         private set
 
     fun read() {
-        val book = from.book
         failure = if (book.item == null) Say.of(R.string.changes_no_workspace) else null
         if (failure == null) run({ failure = host.ships.words(it) }) { branches = book.branches() }
     }
@@ -114,24 +114,24 @@ internal class BranchesPage(val from: ChangesPage) : TaskPanel() {
     fun switch(fleet: Fleet, name: String, new: Boolean) {
         val branches = branches ?: return
         if (!able || !fleet.close(this)) return
-        from.book.switch(branches, name, new, keep = keeps && branches.changed > 0)
+        book.switch(branches, name, new, keep = keeps && branches.changed > 0)
     }
 
     /** An agent that works in the folder would have its files changed under it. */
-    val able get() = from.book.let { it.ready && it.step == null && !it.agentWorks }
+    val able get() = book.let { it.ready && it.step == null && !it.agentWorks }
 }
 
 @Composable
 internal fun BranchesScreen(fleet: Fleet, page: BranchesPage) {
     val host = page.host
-    val book = page.from.book
+    val book = page.book
     val branches = page.branches
     val connect = connecting(fleet)
     // One that could not be read is read by itself, once the computer is reached anew and has told its workspaces again.
     LaunchedEffect(page, host.connectionId, host.interactive, book.item != null) { if (host.interactive && page.branches == null) page.read() }
     LaunchedEffect(page) { snapshotFlow { page.field.text.isEmpty() }.collect { if (it) book.newBranch = "" } }
     Column(Modifier.fillMaxSize().testTag("branches")) {
-        PageHead(t(R.string.changes_switch), back = { fleet.back() })
+        PageHead(t(R.string.changes_switch), subtitle = book.name, back = { fleet.back() })
         if (branches == null) {
             val place = PlaceState.of(host.interactive, host.connecting, able = true, read = false, failed = page.failure != null, empty = false)
             PlaceState(place, visibleText(host.profile.name), Modifier.weight(1f), "branches-place", { connect(host) }, page::read,

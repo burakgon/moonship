@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- A project, or a piece of work, that has several Git repositories. -->
+    <!-- A step or a question, and what it is for: "Commit 3 Files in web", "Discard 3 files in web and server". -->
+    <string name="repository_step">%1$s in %2$s</string>
+    <!-- The first is the number of a pull request, the second the name of its repository. -->
+    <string name="repository_view">View #%1$s in %2$s</string>
+    <plurals name="repository_count">
+        <item quantity="one">%1$d repository</item>
+        <item quantity="other">%1$d repositories</item>
+    </plurals>
+    <!-- The same on a button. -->
+    <plurals name="repository_count_title">
+        <item quantity="one">%1$d Repository</item>
+        <item quantity="other">%1$d Repositories</item>
+    </plurals>
+    <!-- What waits in one, beside its name. -->
+    <string name="repository_chosen">chosen</string>
+    <string name="repository_same">No changes</string>
+    <plurals name="repository_added">
+        <item quantity="one">%1$d added</item>
+        <item quantity="other">%1$d added</item>
+    </plurals>
+    <plurals name="repository_removed">
+        <item quantity="one">%1$d removed</item>
+        <item quantity="other">%1$d removed</item>
+    </plurals>
+    <plurals name="repository_conflicts">
+        <item quantity="one">%1$d conflict</item>
+        <item quantity="other">%1$d conflicts</item>
+    </plurals>
+    <plurals name="repository_to_push">
+        <item quantity="one">%1$d commit to push</item>
+        <item quantity="other">%1$d commits to push</item>
+    </plurals>
+    <string name="repository_waits">Waits for your Allow</string>
+    <!-- The rows for all of them. -->
+    <string name="repository_calm">No changes since the last commit.</string>
+    <plurals name="repository_more">
+        <item quantity="one">%1$d more without changes</item>
+        <item quantity="other">%1$d more without changes</item>
+    </plurals>
+    <string name="repository_no_pull">No pull request</string>
+    <!-- Its commits, over their rows. -->
+    <string name="repository_commits">Commits</string>
+    <string name="repository_commits_pushed">Pushed commits</string>
+    <string name="repository_commits_unpushed">Unpushed commits</string>
+    <!-- What is done in several, one after another. -->
+    <string name="repository_own_words">Left empty, each gets a message of its own.</string>
+    <string name="repository_push">Push %1$s</string>
+    <string name="repository_push_ask">Push %1$s?</string>
+    <string name="repository_hooks">Hooks run on %1$s before anything goes to a remote.</string>
+    <string name="repository_committed">Committed in %1$s.</string>
+    <string name="repository_pushed">Pushed %1$s.</string>
+    <!-- What is said of one of them, by its name. -->
+    <string name="repository_says">%1$s: %2$s</string>
+    <!-- On the page of a pull request: "Goes with server #8". -->
+    <string name="repository_goes_with">Goes with %1$s</string>
+</resources>

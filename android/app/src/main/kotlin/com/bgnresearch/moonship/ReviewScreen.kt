@@ -45,7 +45,8 @@ internal fun ReviewScreen(fleet: Fleet, page: ReviewPage) {
         page.focus != null -> if (viewed != null) PatchScreen(fleet, page, viewed, expanded = false, back) else {
             val path = visibleText(page.focus)
             Column(Modifier.fillMaxSize()) {
-                PageHead(path.substringAfterLast('/'), subtitle = path.substringBeforeLast('/', "").ifEmpty { null }, back = back)
+                val subtitle = listOfNotNull(page.within, path.substringBeforeLast('/', "").ifEmpty { null }).joinToString(" · ").ifEmpty { null }
+                PageHead(path.substringAfterLast('/'), subtitle = subtitle, back = back)
                 ReviewPlace(fleet, page, Modifier.weight(1f))
             }
         }
@@ -114,7 +115,7 @@ internal fun NotesTool(page: ReviewPage) {
 private fun ChangeList(fleet: Fleet, page: ReviewPage) {
     val files = page.repo?.changes.orEmpty()
     Column(Modifier.fillMaxSize()) {
-        Top(visibleText(page.name), page.about, { Tool(G.ArrowLeft, t(R.string.back)) { page.back(fleet) } }) {
+        Top(visibleText(page.name), listOfNotNull(page.within, page.about).joinToString(" · ").ifEmpty { null }, { Tool(G.ArrowLeft, t(R.string.back)) { page.back(fleet) } }) {
             NotesTool(page)
         }
         if (files.isEmpty()) return@Column ReviewPlace(fleet, page, Modifier.weight(1f))

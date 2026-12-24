@@ -10,10 +10,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.bgnresearch.moonship.bridge.Branches
+import com.bgnresearch.moonship.bridge.CommitChoice
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.GitPreview
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.OwnCommit
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.PullForm
 import com.bgnresearch.moonship.bridge.PushPreview
 import com.bgnresearch.moonship.bridge.Reply
@@ -35,8 +37,14 @@ internal interface ChangesDesk {
     /** Its name, as the person knows it. */
     val computer: String
     suspend fun request(command: Request): Reply
-    /** The workspace, as the computer lists it now. */
-    fun item(workspace: String): WorkspaceInfo?
+    /** The row a workspace's id is of, as the computer lists it now: the workspace itself, or the one that has the repository of that id. */
+    fun row(workspace: String): WorkspaceInfo?
+    /** The workspace itself; one repository of several as one of its own. */
+    fun item(workspace: String): WorkspaceInfo? = row(workspace)?.part(workspace)
+    /** What is done with the changes of a workspace, or of one repository of several. */
+    fun book(workspace: String): ChangesBook
+    /** The repositories of the row a workspace's id is of, where it has several and a page showed them. */
+    fun several(workspace: String): Repositories?
     fun ship(workspace: String): ShipStatus?
     /** Why the last look at it did not go; none once one went. */
     fun failure(workspace: String): Say?
@@ -147,6 +155,15 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** How a step ended: taken, refused because the workspace or its remote changed since the preview, or refused. */
     private enum class Ending { Done, Moved, Refused }
 
+    /** How this one's part of a step for several repositories ended. */
+    sealed interface Ended {
+        data object Done : Ended
+
+        /** There was nothing to do in it. */
+        data object Nothing : Ended
+        data class Refused(val why: Say) : Ended
+    }
+
     /** The workspace's id on its computer; empty for a folder that the computer names no workspace of. */
     var id by mutableStateOf(id)
         private set
@@ -164,6 +181,16 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
 
     var step by mutableStateOf<Step?>(null)
         private set
+
+    /** The step at work, to wait for its end. */
+    private var working: Job? = null
+
+    /** A commit went, and nobody was told yet: with what follows it by itself the whole of it is over. */
+    private var committed = false
+
+    /** The step is this one's part of one for several repositories, which tells what [kept] it. */
+    private var partly = false
+    private var kept: Say? = null
 
     /** The step has been at work for some seconds: Git may merge, rebase or run hooks there for minutes. */
     var slow by mutableStateOf(false)
@@ -253,6 +280,21 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     // What is there.
 
     val item: WorkspaceInfo? get() = desk.item(id)
+
+    /** The others of its row with it, where there are several. */
+    private val several: Repositories? get() = desk.several(id)
+
+    /** The repository itself, where its row has several. */
+    val repository: ProjectRepository? get() = desk.row(id)?.takeIf { it.hasSeveral }?.repositories?.firstOrNull { it.id == id }
+
+    /** Its name, where its row has several repositories: then all that is said of it and asked says that name. */
+    val name: String? get() = repository?.name?.let(::visibleText)
+
+    /** Something is asked or told over the page, and waits for a person. */
+    val asks: Boolean get() = question != null || issue != null || refused || proposing
+
+    /** Words for an agent, which may have begun in another of them. */
+    fun about(words: String): String = repository?.let { RepositoryWords.about(it, words) } ?: words
     val ship: ShipStatus? get() = desk.ship(id)
     val ready: Boolean get() = desk.ready
     val asksGitHub: Boolean get() = desk.asksGitHub(id)
@@ -401,37 +443,66 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         writing = null
     }
 
-    /** Commits the files that are ticked, as they are ticked. What the computer has staged by now is compared first: a file staged there
-     * meanwhile is not taken unseen. */
+    /** Commits the files that are ticked, as they are ticked. */
     fun commit() {
         val choice = choice
         val text = message.text
         val then = after
         if (choice.taken.isEmpty() || text.isBlank()) return
         run(Step.Committing) { item ->
-            staging?.join()
-            try {
-                var preview = api.commitPreview(item.id)
-                var names = choice.names(preview.staged, preview.unstaged)
-                // More names than one request holds: they are staged first, all of them, and the commit names none.
-                if (names is CommitNames.Files && !fits(names.paths, text) && choice.whole) {
-                    api.stageAll(item.id, true)
-                    preview = api.commitPreview(item.id)
-                    names = choice.names(preview.staged, preview.unstaged)
-                }
-                if (names == CommitNames.Moved) {
-                    result = Say.of(R.string.changes_staged_moved)
-                    return@run
-                }
-                result = Say.theirs(api.commit(preview, text, (names as? CommitNames.Files)?.paths))
-                message.sent(text)
-                writing = null
-                none = false
-                refusal = null
-                if (then != After.Nothing) next = { push(then == After.Open) }
-            } finally {
-                refresh()
+            if (!commit(item, choice) { text } || then == After.Nothing) return@run
+            // With its pull request the person stays here.
+            if (then == After.Open) committed = false
+            next = { push(then == After.Open) }
+        }
+    }
+
+    /** Its part of a commit in several repositories: the files as they were ticked ([choice]), with the words written for it alone, else with the
+     * [common] ones, else with those the computer proposes for it. What keeps it leaves the field standing with these words. */
+    suspend fun commit(choice: Choice, common: String): Ended {
+        ended()
+        val ship = ship
+        if (ship == null || ship.paused != null || choice.taken.isEmpty()) return Ended.Nothing
+        if (ChangesSteps.waits(ship)) return Ended.Refused(Say.of(R.string.repository_waits))
+        return part(Step.Committing) { item ->
+            commit(item, choice) { preview ->
+                if (!message.written) message.put(common.ifEmpty { preview.message }, preview.message)
+                hooks = preview.hooks
+                signed = preview.signed
+                after = After.Nothing
+                writing = Writing.Commit
+                message.text
             }
+        }
+    }
+
+    /** What the computer has staged by now is compared first: a file staged there meanwhile is not taken unseen. Whether it went. */
+    private suspend fun commit(item: WorkspaceInfo, choice: Choice, words: (CommitChoice) -> String): Boolean {
+        staging?.join()
+        try {
+            var preview = api.commitPreview(item.id)
+            val text = words(preview)
+            var names = choice.names(preview.staged, preview.unstaged)
+            // More names than one request holds: they are staged first, all of them, and the commit names none.
+            if (names is CommitNames.Files && !fits(names.paths, text) && choice.whole) {
+                api.stageAll(item.id, true)
+                preview = api.commitPreview(item.id)
+                names = choice.names(preview.staged, preview.unstaged)
+            }
+            if (names == CommitNames.Moved) {
+                val moved = Say.of(R.string.changes_staged_moved)
+                if (partly) kept = moved else result = moved
+                return false
+            }
+            result = Say.theirs(api.commit(preview, text, (names as? CommitNames.Files)?.paths))
+            message.sent(text)
+            writing = null
+            none = false
+            refusal = null
+            committed = true
+            return true
+        } finally {
+            refresh()
         }
     }
 
@@ -459,6 +530,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
             amending = null
             writing = null
             refusal = null
+            committed = true
         }
     }
 
@@ -473,7 +545,10 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         } catch (_: Exception) {
             null
         }
+        kept = desk.words(error)
         if (output == null) {
+            // The step for several says it, with this one's name.
+            if (partly) return
             // What there is to look at says first what it is about.
             val bare = step == Step.Pushing && said.startsWith("Check ")
             issue = listOfNotNull(Say.of(R.string.changes_push_stopped).takeIf { bare }, desk.words(error))
@@ -494,7 +569,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         run(Step.Pushing) { item ->
             val preview = api.pushPreview(item.id)
             if (!preview.hooks) return@run send(preview, open)
-            question = ChangesQuestion(Say.of(R.string.changes_push_ask, visibleText(Conflict.plain(preview.branch)), visibleText(preview.remote)),
+            question = ChangesQuestion(Say.of(R.string.changes_push_ask, visibleText(Conflict.plain(preview.branch)), visibleText(preview.remote)).within(name),
                 listOfNotNull(Say.of(R.string.changes_push_hooks, desk.computer, visibleText(preview.destination)), Say.of(R.string.changes_push_signed).takeIf { preview.signed }),
                 Say.of(R.string.changes_push_yes)) { run(Step.Pushing) { send(preview, open) } }
         }
@@ -507,6 +582,18 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         } finally {
             refresh(github = true)
         }
+    }
+
+    /** What its part of a push in several repositories would send, and where. */
+    suspend fun planPush(): PushPreview {
+        ended()
+        return api.pushPreview(item?.id ?: throw LinkException(Failure.Conflict))
+    }
+
+    /** That part, as it was looked at. */
+    suspend fun push(preview: PushPreview): Ended {
+        ended()
+        return part(Step.Pushing) { send(preview, open = false) }
     }
 
     /** Opens the pull request's form, with the words left in it. */
@@ -584,7 +671,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     /** What is asked before the step, by its preview; none where it goes at once. */
     private fun asking(onward: Onward, preview: GitPreview, paths: List<String>): ChangesQuestion? {
         val operation = preview.json.optString("operation", "merge")
-        fun ask(title: Say, lines: List<Say>, button: Say, danger: Boolean = true, vararg more: String) = ChangesQuestion(title, lines, button, danger) {
+        fun ask(title: Say, lines: List<Say>, button: Say, danger: Boolean = true, vararg more: String) = ChangesQuestion(title.within(name), lines, button, danger) {
             run(working(onward)) {
                 val ending = if (onward == Onward.Discard) finish("discard") {
                     val kept = api.discard(preview, paths)
@@ -679,7 +766,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
     fun settle(path: String, how: String, sure: Boolean = false) {
         if (!ready || step != null && step != Step.Settling || settling.any { it.first == path }) return
         if (!sure && how == "undo" && ship?.paused?.conflicts?.contains(path) == true) {
-            question = ChangesQuestion(Say.of(R.string.changes_undo_ask, visibleText(path.substringAfterLast('/'))),
+            question = ChangesQuestion(Say.of(R.string.changes_undo_ask, visibleText(path.substringAfterLast('/'))).within(name),
                 listOf(Say.of(R.string.changes_undo_line)), Say.of(R.string.changes_undo_yes), danger = true) { settle(path, how, sure = true) }
             return
         }
@@ -718,19 +805,38 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
 
     // One at a time.
 
+    /** Returns once no step is at work here. */
+    private suspend fun ended() {
+        while (step != null) working?.join() ?: return
+    }
+
+    /** Takes a step as this one's part of one for several. */
+    private suspend fun part(next: Step, work: suspend (WorkspaceInfo) -> Unit): Ended {
+        partly = true
+        try {
+            if (!run(next, work)) return Ended.Refused(desk.words(LinkException(Failure.Offline)))
+            ended()
+            return kept?.let { Ended.Refused(it) } ?: Ended.Done
+        } finally {
+            partly = false
+        }
+    }
+
     /** Takes one step at a time: nothing starts while another is at work. */
     private fun run(next: Step, work: suspend (WorkspaceInfo) -> Unit): Boolean {
         val item = item
         if (step != null || item == null || !desk.ready) return false
+        if (!partly) several?.forgetSaid()
         step = next
         slow = false
         result = null
         stash = null
+        kept = null
         val clock = desk.scope.launch {
             delay(SLOW)
             slow = true
         }
-        desk.scope.launch {
+        working = desk.scope.launch {
             try {
                 work(item)
             } catch (cancelled: CancellationException) {
@@ -748,6 +854,11 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
             this@ChangesBook.next = null
             // Pressed while the last of them was being shown.
             if (begins != null) begins() else if (settling.isNotEmpty()) settleNext()
+            if (step == null && committed) {
+                committed = false
+                // What was not taken, or waits for an answer, keeps the person here; so does what was to follow and could not begin.
+                if (!asks && begins == null) several?.committed(id, pushed = next == Step.Pushing)
+            }
         }
         return true
     }

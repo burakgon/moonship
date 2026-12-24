@@ -21,14 +21,15 @@ internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
     /** The things done most, side by side at the top, each with its icon over its word: three of them, or as many as there are now. */
     fun trio(rows: MenuGroup.() -> Unit) { said += MenuGroup(null, beside = true).apply(rows) }
 
-    /** Rows that belong together. [heading] is what the menu asks, where it is a question ("Snooze until"). */
-    fun group(heading: String? = null, rows: MenuGroup.() -> Unit) { said += MenuGroup(heading, beside = false).apply(rows) }
+    /** Rows that belong together. [heading] is what the menu asks, where it is a question ("Snooze until"), or what its rows are about.
+     * [apart]: they are about something else than the rest, and come after all of it. */
+    fun group(heading: String? = null, apart: Boolean = false, rows: MenuGroup.() -> Unit) { said += MenuGroup(heading, beside = false, apart).apply(rows) }
 
     /** The groups as they are drawn: the trio on top, none that has nothing to offer now, and what destroys last, in its group and
      * in the menu, wherever the page said it. */
     val groups: List<MenuGroup>
         get() = said.filter { it.rows.isNotEmpty() }.sortedBy { group ->
-            if (group.beside) 0 else if (group.rows.any(MenuRow::danger)) 2 else 1
+            if (group.beside) 0 else if (group.apart) 3 else if (group.rows.any(MenuRow::danger)) 2 else 1
         }
 
     /** The menu at the end of [way], the rows gone into one after the other, with the row that opened it. A row that has gone since
@@ -45,7 +46,7 @@ internal class MenuRows(private val say: (Int, Array<out Any>) -> String) {
     }
 }
 
-internal class MenuGroup(val heading: String?, val beside: Boolean) {
+internal class MenuGroup(val heading: String?, val beside: Boolean, val apart: Boolean = false) {
     private val said = mutableListOf<MenuRow>()
     val rows: List<MenuRow> get() = said.sortedBy(MenuRow::danger)
 

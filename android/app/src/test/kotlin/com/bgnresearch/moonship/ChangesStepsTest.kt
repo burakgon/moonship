@@ -33,6 +33,11 @@ class ChangesStepsTest {
             Triple(""""step":"delete"""", 0, Say.of(R.string.changes_delete)),
         )
         for ((fields, taken, title) in cases) assertEquals(fields, title to true, main(fields, taken))
+        // Of one of several repositories it says which; the workspace is deleted as a whole.
+        val one = ship(""""step":"view",${pull(12804)}""")
+        assertEquals(Say.of(R.string.repository_view, "12804", "web"), ChangesSteps.title(MainStep.View, one, 0, "web"))
+        assertEquals(Say.of(R.string.changes_push_branch).within("web"), ChangesSteps.title(MainStep.Push, one, 0, "web"))
+        assertEquals(Say.of(R.string.changes_delete), ChangesSteps.title(MainStep.Delete, one, 0, "web"))
         // An older Moonship there says it with fewer words.
         assertEquals(ChangesSteps.Next(MainStep.Commit, true), ChangesSteps.main(shipBefore("commit", """"files":2""")))
     }

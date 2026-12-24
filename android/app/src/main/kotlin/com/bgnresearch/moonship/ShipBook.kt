@@ -52,6 +52,8 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
 
     /** What is done with each workspace's changes: the step at work, the commit being written. It outlives the page and the connection. */
     private val books = HashMap<String, ChangesBook>()
+    /** The repositories of each row that has several, as its Changes shows them. */
+    private val several = HashMap<String, Repositories>()
     /** The workspace each Terminal was seen in last. */
     private val homes = HashMap<Int, WorkspaceInfo>()
 
@@ -66,6 +68,7 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
         answers.clear()
         books.values.forEach(ChangesBook::close)
         books.clear()
+        several.clear()
         homes.clear()
         supported = null
         refusedOn = NEVER
@@ -105,7 +108,10 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
                 throw cancelled
             } catch (error: Exception) {
                 // The last answer stays; a page that has none yet says why.
-                if (host.bridge === bridge) failures[workspace] = words(error)
+                if (host.bridge === bridge) {
+                    failures[workspace] = words(error)
+                    several(workspace)?.missed(workspace)
+                }
                 return@launch
             }
             if (host.bridge !== bridge) return@launch
@@ -145,6 +151,7 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
     private fun store(workspace: String, status: ShipStatus) {
         answers[workspace] = status
         books[workspace]?.told()
+        several(workspace)?.read(workspace, status)
     }
 
     // What the changes of a workspace need of their computer.
@@ -152,7 +159,8 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
     override val scope get() = host.scope
     override val ready get() = host.interactive
     override val computer get() = host.profile.name
-    override fun item(workspace: String) = host.projects.listing.workspaces.firstOrNull { it.id == workspace }
+    override fun row(workspace: String) = host.projects.listing.workspaces.holding(workspace)
+    override fun several(workspace: String) = if (several.isEmpty()) null else row(workspace)?.takeIf { it.hasSeveral }?.let { several[it.id] }
     override fun ship(workspace: String) = answers[workspace]
     override fun failure(workspace: String) = failures[workspace]
     override fun asksGitHub(workspace: String) = workspace in asking
@@ -171,16 +179,41 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
         return bridge.request(command).also { if (host.bridge !== bridge) throw LinkException(Failure.Offline) }
     }
 
-    /** The changes of the workspace [session] works in; of its folder where the computer names no workspace. */
+    override fun book(workspace: String): ChangesBook = books.getOrPut(workspace) { ChangesBook(this, workspace, words(item(workspace))) }
+
+    /** What is written on a workspace, or on one repository of several, and was not sent yet. */
+    private fun words(on: WorkspaceInfo?): WorkWords {
+        if (on == null) return WorkWords()
+        return WorkShelf.of(host.app).words(host.id, on, host.projects.listing.workspaces.flatMap { row -> listOf(row) + row.repositories.map(row::alone) })
+    }
+
+    /** The repositories of a row by its id, where it has several. One that is not in the list now stays as it was. */
+    fun repositories(row: String): Repositories? {
+        val item = host.projects.listing.workspaces.firstOrNull { it.id == row } ?: return several[row]
+        return if (item.hasSeveral) several.getOrPut(row) { Repositories(this, row, words(item)) } else null
+    }
+
+    /** Those of the row that [session] is in. */
+    fun repositories(session: Session): Repositories? = home(session)?.let { repositories(it.id) }
+
+    /** What stands for a row where one repository is meant, by its id: the row itself; the chosen one of several; the only one in a folder that has no
+     * Git of its own. */
+    fun stands(row: WorkspaceInfo): String = repositories(row.id)?.chosen ?: row.repositories.firstOrNull()?.id ?: row.id
+
+    /** The computer told its list. */
+    fun listed() = several.values.toList().forEach(Repositories::listed)
+
+    /** The changes of the workspace [session] works in, of several repositories those of the chosen one; of its folder where the computer names no
+     * workspace. */
     fun changes(session: Session): ChangesBook {
-        val home = home(session)
+        val home = home(session)?.let { it.part(stands(it)) }
         val folder = if (session.raw) "raw ${session.id}" else session.facts.folder.ifEmpty { session.workspaceFolder }
         val key = home?.id ?: folder
         books[key]?.let { return it }
         // Opened before the computer had named the workspace: the page goes on with what it read. A folder elsewhere, where the tab only is by
         // now, is another page's.
         val own = home != null && (folder == home.folder || folder.startsWith(home.folder + "/"))
-        val words = if (home == null) WorkWords() else WorkShelf.of(host.app).words(host.id, home, host.projects.listing.workspaces)
+        val words = words(home)
         val left = if (own) books.remove(folder) else null
         val book = left?.also { it.moves(key, words) } ?: ChangesBook(this, home?.id.orEmpty(), words)
         books[key] = book
@@ -202,12 +235,18 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
         return row
     }
 
-    /** The workspace was deleted here: what was written on it goes with it. */
-    fun forget(workspace: String) {
-        books.remove(workspace)?.close()
-        answers.remove(workspace)
-        WorkShelf.of(host.app).forget(host.id, workspace)
+    /** The workspace was deleted here: what was written on it and on each of its repositories goes with it. */
+    fun forget(row: WorkspaceInfo) {
+        several.remove(row.id)
+        for (id in row.ids) {
+            books.remove(id)?.close()
+            answers.remove(id)
+            WorkShelf.of(host.app).forget(host.id, id)
+        }
     }
+
+    /** Whether something was written on it, or on one of its repositories, and not sent. */
+    fun holds(row: WorkspaceInfo): Boolean = row.ids.any { WorkShelf.of(host.app).holds(host.id, it) }
 
     private companion object {
         const val MINUTE = 60_000L

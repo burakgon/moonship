@@ -7,8 +7,10 @@ import com.bgnresearch.moonship.bridge.Change
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.GitReview
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Project
 import com.bgnresearch.moonship.bridge.ProjectException
 import com.bgnresearch.moonship.bridge.ProjectIssue
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.Repository
 import com.bgnresearch.moonship.bridge.ReviewRevision
 import com.bgnresearch.moonship.bridge.ReviewedChange
@@ -18,25 +20,33 @@ import kotlinx.coroutines.withContext
 internal data class PatchView(val reviewed: ReviewedChange, val patch: ReviewPatch) {
     val file get() = reviewed.file
     val repo get() = reviewed.repo
-    val source get() = ReviewSource(file.path, file.staged, repo.revision?.key)
 }
 
 /** One turn of a chat, to see what it changed (0.29): the trees its checkpoints kept, which turn it is, and its files' line. */
 internal data class ChatTurn(val began: String, val ended: String, val number: Int, val files: String)
 
 /** What changed in one file ([focus]), in a commit of the branch, or in one turn of a chat; without any of these the notes that were written on
- * such lines. [chosen] is the folder the person named, over SSH alone. */
+ * such lines. [chosen] is the folder the person named, over SSH alone, and [repository] the one it is about, where the workspace has several: that
+ * one is asked for by its id, wherever the Terminal is. */
 internal class ReviewPage(
     val terminal: Session, val focus: String? = null, private val commit: ChangesBook.Commits.Row? = null, private val turn: ChatTurn? = null,
-    private val chosen: String? = null,
+    private val chosen: String? = null, val repository: ProjectRepository? = null,
 ) : TaskPanel() {
     val host = terminal.host
     override val subject get() = when {
-        focus != null -> listOf("diff", terminal, focus)
-        commit != null -> listOf("commit", terminal, commit.key)
-        turn != null -> listOf("turn", terminal, turn.number)
+        focus != null -> listOf("diff", terminal, focus, repository?.id)
+        commit != null -> listOf("commit", terminal, commit.key, repository?.id)
+        turn != null -> listOf("turn", terminal, turn.number, repository?.id)
         else -> listOf("notes", terminal)
     }
+
+    /** The name of that repository. */
+    val within get() = repository?.name?.let(::visibleText)
+
+    private val beside = repository?.beside(host.ships)
+
+    /** A file as the agent finds it from the workspace's folder: "../server/src/lib.rs". */
+    fun named(path: String) = beside?.path(path) ?: path
 
     /** The commit or the turn by its name; empty for a file as it is now. */
     val name get() = commit?.subject ?: turn?.let { host.app.getString(R.string.review_turn, it.number) }.orEmpty()
@@ -54,7 +64,8 @@ internal class ReviewPage(
     private val projectFolder = terminal.facts.folder
     var anchor by mutableStateOf(ProjectAnchor(terminal))
         private set
-    val connected get() = anchor.valid && (terminal.raw || anchor.folder == projectFolder)
+    private val reached get() = if (repository != null) anchor.target.valid else anchor.valid
+    val connected get() = reached && (terminal.raw || repository != null || anchor.folder == projectFolder)
     val ready get() = connected && !busy
     val notes get() = terminal.review.notes(projectFolder)
     val canRestore get() = terminal.review.canUndo(projectFolder)
@@ -70,13 +81,13 @@ internal class ReviewPage(
 
     /** A computer that takes no step of Changes here stages a file from its diff, after a question. */
     var confirming by mutableStateOf(false)
-    val older get() = commit == null && turn == null && host.ships.takesNone(terminal)
+    val older get() = commit == null && turn == null && repository == null && host.ships.takesNone(terminal)
     var uncertain by mutableStateOf(false)
         private set
     val status get() = when {
         !host.interactive -> R.string.project_offline
-        terminal.facts.folder != projectFolder && !terminal.raw -> R.string.project_folder_changed
-        !anchor.valid -> R.string.review_unavailable
+        terminal.facts.folder != projectFolder && !terminal.raw && repository == null -> R.string.project_folder_changed
+        !reached -> R.string.review_unavailable
         else -> problem
     }
 
@@ -87,10 +98,19 @@ internal class ReviewPage(
 
     init { refresh() }
 
-    private fun api(): GitReview {
+    /** The computer is reached as it was, and what the Terminal's folder says is still said of that folder. */
+    private fun check() {
+        if (repository != null) return anchor.target.check()
         anchor.check()
         if (!terminal.raw && terminal.facts.folder != projectFolder) throw ProjectException(ProjectIssue.FolderChanged)
-        return client ?: anchor.review(chosen ?: projectFolder.ifEmpty { "." }).also { client = it }
+    }
+
+    private fun api(): GitReview {
+        check()
+        return client ?: (if (repository == null) anchor.review(chosen ?: projectFolder.ifEmpty { "." }) else Project(repository.id, repository.folder) { command ->
+            check()
+            host.request(command)
+        }.review).also { client = it }
     }
 
     /** A commit or a turn is named to the computer by the connection it is asked over, so it is made anew with that. */
@@ -105,14 +125,14 @@ internal class ReviewPage(
 
     /** The changes of the file at [path]: as the repository names it, or as a chat does, from its folder or whole. */
     private fun Repository.of(path: String): List<Change> {
-        val whole = if (path.startsWith('/')) path else projectFolder.trimEnd('/') + "/" + path
+        val whole = if (path.startsWith('/')) path else (repository?.folder ?: projectFolder).trimEnd('/') + "/" + path
         return listOf(path, whole.removePrefix(root.trimEnd('/') + "/")).firstNotNullOfOrNull { way -> changes.filter { it.path == way }.ifEmpty { null } }.orEmpty()
     }
 
     /** Reads what changed. What is in sight stays until it is there anew. */
     fun refresh() {
         if (busy) return
-        if (!anchor.valid) {
+        if (!reached) {
             anchor = ProjectAnchor(terminal)
             client = null
         }
@@ -123,7 +143,7 @@ internal class ReviewPage(
             val git = api()
             val revision = revision(git)
             val list = git.list(revision)
-            anchor.check()
+            check()
             val files = if (focus != null) list.of(focus) else seen?.let { list.of(it.path) }.orEmpty()
             val file = files.firstOrNull { it.staged == seen?.staged } ?: files.firstOrNull { !it.staged } ?: files.firstOrNull()
             val view = file?.let { read(list, it) }
@@ -136,7 +156,7 @@ internal class ReviewPage(
     private suspend fun read(list: Repository, file: Change): PatchView {
         val reviewed = api().preview(list, file)
         val patch = withContext(Dispatchers.Default) { ReviewPatch(reviewed.text) }
-        anchor.check()
+        check()
         return PatchView(reviewed, patch)
     }
 
@@ -178,7 +198,7 @@ internal class ReviewPage(
     }
 
     fun matches(file: Change): List<ReviewComment> {
-        val current = ReviewSource(file.path, file.staged, source?.key)
+        val current = ReviewSource(file.path, file.staged, source?.key, beside?.id)
         return notes.filter { it.source == current }
     }
 
@@ -206,7 +226,8 @@ internal class ReviewPage(
         if (detail !== value) return
         try {
             val quote = value.patch.excerpt(title, range)
-            if (addNote) edit(ReviewComment(value.source, value.patch.fingerprint, range, quote))
+            val source = ReviewSource(value.file.path, value.file.staged, value.repo.revision?.key, beside?.id)
+            if (addNote) edit(ReviewComment(source, value.patch.fingerprint, range, quote))
             else hand(fleet, quote)
         } catch (_: LinkException) {
             problem = R.string.review_too_long

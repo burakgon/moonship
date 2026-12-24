@@ -27,28 +27,30 @@ import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.inPage
 
-/** What a hook of the repository printed as it refused a commit, with the agent that is to mend it as the page's one action. */
-internal class HookPage(val from: ChangesPage) : TaskPanel() {
+/** What a hook of the repository printed as it refused a commit, with the agent that is to mend it as the page's one action. Of several repositories it
+ * is the one with the id [repository], whichever is chosen by then. */
+internal class HookPage(val from: ChangesPage, private val repository: String? = null) : TaskPanel() {
     val host get() = from.host
-    override val subject get() = listOf("hook", from.session)
+    override val subject get() = listOf("hook", from.session, repository)
+    val book: ChangesBook get() = repository?.let(host.ships::book) ?: from.book
 
     /** Puts what the hook said, and the commit it refused, into the field of the workspace's agent. */
     fun hand(fleet: Fleet) {
-        val book = from.book
+        val book = book
         val item = book.item ?: return
         val refusal = book.refusal ?: return
-        if (book.ready) handToAgent(fleet, host, item, refusal.words(Conflict.plain(book.ship?.branch.orEmpty())))
+        if (book.ready) handToAgent(fleet, host, item, book.about(refusal.words(Conflict.plain(book.ship?.branch.orEmpty()))))
     }
 }
 
 @Composable
 internal fun HookScreen(fleet: Fleet, page: HookPage) {
     val host = page.host
-    val book = page.from.book
+    val book = page.book
     val refusal = book.refusal
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().testTag("hook")) {
-        PageHead(t(R.string.changes_output), back = { fleet.back() }) {
+        PageHead(t(R.string.changes_output), subtitle = book.name, back = { fleet.back() }) {
             if (refusal != null) PageMenu("hook-more") { group { item(t(R.string.changes_copy_log), G.Copy, "hook-copy") { context.copy(refusal.output) } } }
         }
         // Another commit was made meanwhile.

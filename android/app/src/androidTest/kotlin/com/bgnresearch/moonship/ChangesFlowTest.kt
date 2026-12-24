@@ -277,7 +277,7 @@ internal class ChangesFlowTest : Tour() {
         waitFor("the picture", 10_000) { reader.screen?.text?.lines()?.any { it.trim() == "DOT_THERE" } == true }
         // Each time it is asked for: its folder is listed first, and what is to be opened must not get lost at the end of that.
         for ((time, name) in (List(8) { "dot.png" } + "gone.png").withIndex()) {
-            main { (fleet.panel as ChangesPage).opens(fleet)!!(name) }
+            main { (fleet.panel as ChangesPage).opens(fleet, book)!!(name) }
             if (name == "gone.png") waitFor("why it does not come") { (fleet.panel as? ProjectFilesPage)?.let { !it.busy && it.message != null } == true }
             else waitFor("it is shown", 20_000) { (fleet.panel as? ProjectFilesPage)?.looked?.preview?.image != null }
             if (time > 6) shot("conflict-$name".removeSuffix(".png"), 500)

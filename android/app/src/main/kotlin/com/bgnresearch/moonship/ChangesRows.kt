@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
@@ -51,8 +52,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.GitPaused
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.PullRequest
 import com.bgnresearch.moonship.bridge.ShipStatus
 import com.bgnresearch.moonship.kit.Brand
@@ -121,11 +124,13 @@ internal fun SignRow(sign: G, modifier: Modifier = Modifier, tint: Color = ink.m
 @Composable
 internal fun WaySign(sign: G) = Glyph(sign, tint = ink.quiet, size = 16.dp)
 
-/** What a row is called and, in quieter words, what there is to say of it: side by side while both fit whole in one line, else under each other. */
+/** What a row is called and, in quieter words, what there is to say of it: side by side while both fit whole in one line, else under each other, the
+ * second in [most] lines. */
 @Composable
-internal fun NameAndAbout(name: String, about: String?, modifier: Modifier = Modifier, lines: Int = 3, tint: Color = ink.text) = Layout({
-    NameText(name, color = tint, style = ChangesRow.name, maxLines = lines)
-    if (!about.isNullOrEmpty()) NameText(about, color = ink.muted, style = Type.second, maxLines = 2)
+internal fun NameAndAbout(name: String, about: String?, modifier: Modifier = Modifier, lines: Int = 3, tint: Color = ink.text, style: TextStyle = ChangesRow.name,
+    most: Int = 2) = Layout({
+    NameText(name, color = tint, style = style, maxLines = lines)
+    if (!about.isNullOrEmpty()) NameText(about, color = ink.muted, style = Type.second, maxLines = most)
 }, modifier) { pieces, constraints ->
     val loose = constraints.copy(minWidth = 0, minHeight = 0)
     val gap = 12.dp.roundToPx()
@@ -133,20 +138,20 @@ internal fun NameAndAbout(name: String, about: String?, modifier: Modifier = Mod
     val first = pieces.first().measure(loose)
     val second = pieces.getOrNull(1)?.measure(loose)
     when {
-        second == null -> layout(first.width, first.height) { first.placeRelative(0, 0) }
+        second == null -> layout(constraints.constrainWidth(first.width), first.height) { first.placeRelative(0, 0) }
         beside -> {
             // Both on one line of writing.
             val line = maxOf(first[FirstBaseline], second[FirstBaseline])
             val over = line - first[FirstBaseline]
             val under = line - second[FirstBaseline]
-            layout(first.width + gap + second.width, maxOf(over + first.height, under + second.height)) {
+            layout(constraints.constrainWidth(first.width + gap + second.width), maxOf(over + first.height, under + second.height)) {
                 first.placeRelative(0, over)
                 second.placeRelative(first.width + gap, under)
             }
         }
         else -> {
             val between = 2.dp.roundToPx()
-            layout(maxOf(first.width, second.width), first.height + between + second.height) {
+            layout(constraints.constrainWidth(maxOf(first.width, second.width)), first.height + between + second.height) {
                 first.placeRelative(0, 0)
                 second.placeRelative(0, first.height + between)
             }
@@ -166,12 +171,16 @@ internal fun branchName(book: ChangesBook): String {
     }
 }
 
-/** The branch and where it comes from, or what Git does to it now. [switch] opens the branches it can be switched to. */
+/** The branch and where it comes from, or what Git does to it now. [switch] opens the branches it can be switched to. Of several repositories it is the
+ * chosen one's, which is said by the name of that [repository] where it is read aloud. */
 @Composable
-internal fun BranchRow(name: String, ship: ShipStatus?, ready: Boolean, switch: (() -> Unit)?) {
+internal fun BranchRow(name: String, ship: ShipStatus?, ready: Boolean, switch: (() -> Unit)?, repository: String? = null) {
     val about = ship?.paused?.let { said(Conflict.doing(it)) } ?: ship?.since?.let { t(R.string.changes_from, visibleText(Conflict.plain(it))) }
     SignRow(G.GitBranch, Modifier.tagged(if (switch == null) "changes-branch" else "changes-switch"), press = switch, enabled = ready, does = t(R.string.changes_switch),
-        end = if (switch == null) null else ({ WaySign(G.ChevronsUpDown) })) { NameAndAbout(name, about) }
+        end = if (switch == null) null else ({ WaySign(G.ChevronsUpDown) })) {
+        NameAndAbout(name, about, if (repository == null) Modifier else
+            Modifier.clearAndSetSemantics { contentDescription = listOfNotNull(repository, name, about).joinToString(", ") })
+    }
 }
 
 /** The branch's pull request: its number, where it stands and its checks. [out]: it opens on GitHub, where the computer has no page for it. */
@@ -198,9 +207,9 @@ internal fun RequestRow(pull: PullRequest, out: Boolean, open: () -> Unit) =
         } }) { NameAndAbout("#${pull.number}", state) }
     }
 
-/** GitHub could not be asked for the branch's pull request, and why. */
+/** GitHub could not be asked for the branch's pull request, and why; or that there is none, where others beside it have one. */
 @Composable
-internal fun MissedRow(words: String) = SignRow(G.GitPullRequest, Modifier.tagged("changes-no-github"), style = Type.second, first = true) {
+internal fun MissedRow(words: String, sign: G = G.GitPullRequest) = SignRow(sign, Modifier.tagged("changes-no-github"), style = Type.second, first = true) {
     NameText(saidSentences(visibleText(words)), color = ink.muted, style = Type.second)
 }
 
@@ -275,9 +284,10 @@ internal fun ChangeLetter(code: Char) {
 }
 
 /** Whether a file goes into the next commit: a press puts it in whole, or takes it out. A dash says that only a part of it is staged. The finger
- * has all of the row before the file's own words. */
+ * has all of the row before the file's own words. What the button at the foot does not take, being of another repository, is a ring in place of the
+ * full round ([taken]). [tag] knows the file. */
 @Composable
-private fun FileMark(file: ChangedFile, tick: Tick, enabled: Boolean, press: () -> Unit) {
+private fun FileMark(file: ChangedFile, tick: Tick, enabled: Boolean, taken: Boolean, tag: String, press: () -> Unit) {
     val place = Modifier.width(ChangesRow.words).heightIn(min = Measure.target)
     if (file.unmerged) {
         Box(place.padding(start = Measure.margin, end = 12.dp), contentAlignment = Alignment.Center) { StatusGlyph(Status.Failed, size = 18.dp, silent = true) }
@@ -289,29 +299,32 @@ private fun FileMark(file: ChangedFile, tick: Tick, enabled: Boolean, press: () 
         Tick.Part -> ToggleableState.Indeterminate
         Tick.Off -> ToggleableState.Off
     }
-    Box(place.triStateToggleable(state, enabled, Role.Checkbox, onClick = press).tagged("mark-" + file.path).semantics { contentDescription = words }
+    Box(place.triStateToggleable(state, enabled, Role.Checkbox, onClick = press).tagged("mark-$tag").semantics { contentDescription = words }
         .padding(start = Measure.margin, end = 12.dp).alpha(if (enabled) 1f else .5f), contentAlignment = Alignment.Center) {
         val size = minOf(20.dp.grown(), ChangesRow.sign)
         if (tick == Tick.Off) Glyph(G.Circle, tint = ink.quiet, size = size)
         // As wide as the ring round it is while it is empty.
-        else Box(Modifier.size(size * .92f).background(ink.text, CircleShape), contentAlignment = Alignment.Center) {
-            Glyph(if (tick == Tick.On) G.Check else G.Minus, tint = ink.base, size = size * .64f)
+        else Box(Modifier.size(size * .92f).then(if (taken) Modifier.background(ink.text, CircleShape) else Modifier.border(1.5.dp, ink.muted, CircleShape)),
+            contentAlignment = Alignment.Center) {
+            Glyph(if (tick == Tick.On) G.Check else G.Minus, tint = if (taken) ink.base else ink.muted, size = size * .64f)
         }
     }
 }
 
 /** A changed file: what the next commit takes of it, where a commit can be made here ([tick]), Git's letter, its name and folder, and its lines.
- * Held, it offers what it can do alone ([discard]): back to how the last commit has it. */
+ * Held, it offers what it can do alone ([discard]): back to how the last commit has it. [tag] is its path, after the name of its repository where
+ * there are several, and [taken] whether the button at the foot is for that one. */
 @Composable
-internal fun ChangedRow(file: ChangedFile, tick: Tick?, marks: Boolean, mark: () -> Unit, open: () -> Unit, discard: (() -> Unit)?) {
+internal fun ChangedRow(file: ChangedFile, tick: Tick?, marks: Boolean, mark: () -> Unit, open: () -> Unit, discard: (() -> Unit)?, tag: String = file.path,
+    taken: Boolean = true) {
     var held by remember { mutableStateOf(false) }
     val gone = file.code == 'D'
     val single = t(if (gone) R.string.changes_restore_file else R.string.changes_discard_file)
     Row(Modifier.inPage().lined(if (tick == null) Measure.margin else ChangesRow.words), verticalAlignment = Alignment.CenterVertically) {
-        if (tick != null) FileMark(file, tick, marks, mark)
+        if (tick != null) FileMark(file, tick, marks, taken, tag, mark)
         Box(Modifier.weight(1f)) {
             Row(Modifier.fillMaxWidth().combinedClickable(role = Role.Button, onLongClickLabel = if (discard == null) null else single,
-                onLongClick = if (discard == null) null else ({ held = true }), onClick = open).tagged("change-" + file.path).heightIn(min = Measure.target)
+                onLongClick = if (discard == null) null else ({ held = true }), onClick = open).tagged("change-$tag").heightIn(min = Measure.target)
                 .padding(start = if (tick == null) Measure.margin else 0.dp, end = Measure.margin).padding(vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ChangeLetter(file.code)
@@ -325,16 +338,17 @@ internal fun ChangedRow(file: ChangedFile, tick: Tick?, marks: Boolean, mark: ()
                 }
             }
             if (discard != null) MenuPopup(held, { held = false }) {
-                group { item(single, if (gone) G.RotateCcw else G.Undo2, "discard-" + file.path, danger = !gone, onClick = discard) }
+                group { item(single, if (gone) G.RotateCcw else G.Undo2, "discard-$tag", danger = !gone, onClick = discard) }
             }
         }
     }
 }
 
 /** A file in conflict: under its name what settles it, or what became of it, with the way back where there is one. A press on it opens the
- * file, to settle it by hand; none where it is not there. */
+ * file, to settle it by hand; none where it is not there. [tag] is as that of a changed file. */
 @Composable
-internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settling: Boolean, enabled: Boolean, open: (() -> Unit)?, settle: (String) -> Unit) {
+internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settling: Boolean, enabled: Boolean, open: (() -> Unit)?, tag: String = path,
+    settle: (String) -> Unit) {
     val stands = path in paused.unresolved
     val ended = Conflict.outcome(paused, path, branch)?.let { said(it) }
     val torn = t(R.string.changes_file_conflict)
@@ -345,7 +359,7 @@ internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settli
     }
     Column(Modifier.inPage().lined()) {
         val opens = t(R.string.changes_open_file)
-        Row((if (open == null) Modifier else Modifier.clickable(onClickLabel = opens, role = Role.Button, onClick = open)).tagged("conflict-open-$path")
+        Row((if (open == null) Modifier else Modifier.clickable(onClickLabel = opens, role = Role.Button, onClick = open)).tagged("conflict-open-$tag")
             .semantics(mergeDescendants = true) {}.fillMaxWidth().heightIn(min = Measure.target).padding(horizontal = Measure.margin, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.width(ChangesRow.sign).then(if (stands) Modifier.semantics { contentDescription = torn } else Modifier), contentAlignment = Alignment.Center) {
@@ -365,7 +379,7 @@ internal fun ConflictRow(path: String, paused: GitPaused, branch: String, settli
             }
         }
         if (ways.isNotEmpty()) FlowRow(Modifier.padding(start = ChangesRow.words, end = Measure.margin, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
-            for ((words, how) in ways) SideWay(words, "settle-$how-$path", enabled && !settling) { settle(how) }
+            for ((words, how) in ways) SideWay(words, "settle-$how-$tag", enabled && !settling) { settle(how) }
         }
     }
 }
@@ -421,42 +435,69 @@ internal fun LazyListScope.conflicts(book: ChangesBook, paused: GitPaused, branc
         PartTitle(if (open == 0) t(R.string.changes_settled_all) else pluralStringResource(R.plurals.changes_conflicts, open, open), "changes-paused",
             end = if (done == 0 || open == 0) null else ({ NameText(t(R.string.changes_settled, done), color = ink.muted, style = Type.second) }))
     }
-    items(files, { "conflict/$it" }, { "conflict" }) { path ->
-        ConflictRow(path, paused, branch, book.settling.any { it.first == path }, book.ready && (book.step == null || book.step == ChangesBook.Step.Settling),
-            look?.takeIf { Conflict.stands(paused, path) }?.let { { it(path) } }) { book.settle(path, it) }
-    }
+    conflictRows(book, paused, branch, look) { path, how -> book.settle(path, how) }
 }
 
-/** The changed files, each with a mark for what the next commit takes of it. While Git waits, the files in conflict stand over them by themselves,
- * and the operation takes these as they are. */
+/** What the rows of one repository are known by, where there are several: a file of the same name may lie in each. */
+internal class Within(val repository: ProjectRepository, val taken: Boolean) {
+    val key get() = repository.id + "/"
+    val tag get() = repository.name + ":"
+}
+
+/** A row for each file in conflict, with the ways to settle it. */
+internal fun LazyListScope.conflictRows(book: ChangesBook, paused: GitPaused, branch: String, look: ((String) -> Unit)?, within: Within? = null,
+    settle: (String, String) -> Unit) = items(Conflict.files(paused), { "conflict/${within?.key.orEmpty()}$it" }, { "conflict" }) { path ->
+    ConflictRow(path, paused, branch, book.settling.any { it.first == path }, book.ready && (book.step == null || book.step == ChangesBook.Step.Settling),
+        look?.takeIf { Conflict.stands(paused, path) }?.let { { it(path) } }, within?.tag.orEmpty() + path) { settle(path, it) }
+}
+
+/** While Git waits, the files in conflict stand over the others by themselves, and the operation takes these as they are. */
+internal fun ChangesBook.shown(): List<Pair<ChangedFile, Tick>> {
+    val apart = ship?.paused?.let { (it.conflicts + it.unresolved).toSet() }.orEmpty()
+    return choice.files.filter { it.first.path !in apart }
+}
+
+/** The changed files under how many they are. */
 internal fun LazyListScope.changedFiles(book: ChangesBook, open: (ChangedFile) -> Unit) {
     val ship = book.ship
-    val paused = ship?.paused
-    val apart = paused?.let { (it.conflicts + it.unresolved).toSet() }.orEmpty()
-    val files = book.choice.files.filter { it.first.path !in apart }
-    if (files.isEmpty()) return
+    val count = book.shown().size
+    if (count == 0) return
+    item("files", "title") {
+        PartTitle(pluralStringResource(R.plurals.file_count, count, count), "changes-files",
+            end = if (ship == null || !ship.linesComplete || ship.paused != null) null else ({ LineCounts(ship.added, ship.removed) }))
+    }
+    fileRows(book, open)
+}
+
+/** The changed files, each with a mark for what the next commit takes of it. [first] comes before what is done with one of them. */
+internal fun LazyListScope.fileRows(book: ChangesBook, open: (ChangedFile) -> Unit, within: Within? = null, first: () -> Unit = {}) {
+    val ship = book.ship
     // Only a workspace's files can be committed from here.
-    val marked = paused == null && book.item != null && ship?.changes != null
+    val marked = ship?.paused == null && book.item != null && ship?.changes != null
     // Of one that Moonship there can put back: not while Git waits, which would take it as settled.
     val single = marked && ship.step != null && book.ready && book.step == null
-    item("files", "title") {
-        PartTitle(pluralStringResource(R.plurals.file_count, files.size, files.size), "changes-files",
-            end = if (ship == null || !ship.linesComplete || paused != null) null else ({ LineCounts(ship.added, ship.removed) }))
-    }
-    items(files, { "file/" + it.first.path }, { "file" }) { (file, tick) ->
-        ChangedRow(file, tick.takeIf { marked }, book.marks, { book.press(file) }, { open(file) }, if (single) ({ book.take(Onward.Discard, file.names) }) else null)
+    items(book.shown(), { "file/" + within?.key.orEmpty() + it.first.path }, { "file" }) { (file, tick) ->
+        ChangedRow(file, tick.takeIf { marked }, book.marks, {
+            first()
+            book.press(file)
+        }, { open(file) }, if (!single) null else ({
+            first()
+            book.take(Onward.Discard, file.names)
+        }), within?.tag.orEmpty() + file.path, within?.taken != false)
     }
 }
 
-/** The branch's commits: those its remote does not have yet, then the rest. */
+/** The branch's commits: those its remote does not have yet, then the rest. Of several repositories they are the chosen one's, and say its name. */
 internal fun LazyListScope.commits(book: ChangesBook, clock: Long, open: (ChangesBook.Commits.Row) -> Unit) {
     val commits = book.commits
     val whole = book.ship?.remoteless == true
-    fun part(key: String, rows: List<ChangesBook.Commits.Row>, words: Int, last: Boolean) {
+    val name = book.name
+    fun part(key: String, rows: List<ChangesBook.Commits.Row>, words: Int, bare: Int, last: Boolean) {
         if (rows.isEmpty()) return
         val more = last && commits.more
         // "+" where the list goes on.
-        item(key, "title") { PartTitle(t(words, "${rows.size}" + if (more) "+" else ""), "changes-$key") }
+        val count = "${rows.size}" + if (more) "+" else ""
+        item(key, "title") { PartTitle(if (name == null) t(words, count) else said(Say.of(bare).within(name)) + " · " + count, "changes-$key") }
         items(rows, { "commit/" + it.key }, { "commit" }) { CommitRow(it, clock) { open(it) } }
         if (more) item("$key/more", "more") {
             Row(Modifier.inPage().clickable(book.ready && !book.readingOlder, role = Role.Button) { book.showMore() }.tagged("changes-commits-more")
@@ -467,6 +508,7 @@ internal fun LazyListScope.commits(book: ChangesBook, clock: Long, open: (Change
             }
         }
     }
-    part("unpushed", commits.unpushed, R.string.changes_commits_unpushed, last = commits.pushed.isEmpty())
-    part("pushed", commits.pushed, if (whole) R.string.changes_commits else R.string.changes_commits_pushed, last = true)
+    part("unpushed", commits.unpushed, R.string.changes_commits_unpushed, R.string.repository_commits_unpushed, last = commits.pushed.isEmpty())
+    part("pushed", commits.pushed, if (whole) R.string.changes_commits else R.string.changes_commits_pushed,
+        if (whole) R.string.repository_commits else R.string.repository_commits_pushed, last = true)
 }

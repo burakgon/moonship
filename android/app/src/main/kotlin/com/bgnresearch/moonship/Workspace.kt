@@ -134,16 +134,28 @@ private class SeenKeyboard { var up: Boolean? = null; var since = 0L; var own = 
 internal fun ShipWatch(host: Computer, workspace: WorkspaceInfo? = host.projects.active) {
     val row = workspace ?: return
     if (row.id.isEmpty() || !host.interactive) return
+    // Of several repositories it is the chosen one that is read whole.
+    val one = host.ships.stands(row)
     val signals = row.terminals.mapNotNull(host.sessions::get).map { it.signal }
     val working = Signal.Working in signals
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(host, row.id, signals, host.connectionId) {
-        host.ships.read(row.id, github = true)
+    LaunchedEffect(host, one, signals, host.connectionId) {
+        host.ships.read(one, github = true)
         if (!working) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             while (true) {
                 delay(4_000)
-                host.ships.read(row.id)
+                host.ships.read(one)
+            }
+        }
+    }
+    if (row.hasSeveral) LaunchedEffect(host, row.id, signals, host.connectionId) {
+        host.ships.repositories(row.id)?.look()
+        if (!working) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(Repositories.EVERY)
+                host.ships.repositories(row.id)?.look()
             }
         }
     }

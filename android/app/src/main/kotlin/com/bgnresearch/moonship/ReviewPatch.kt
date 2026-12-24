@@ -129,7 +129,8 @@ internal class ReviewPatch(val original: String) {
 
 internal const val REVIEW_LIMIT = 16_384
 
-internal data class ReviewSource(val file: String, val staged: Boolean, val revision: String?)
+/** The changes of a file that a note is on. [beside] is the id of the repository it is in, where that is another than the workspace's own. */
+internal data class ReviewSource(val file: String, val staged: Boolean, val revision: String?, val beside: String? = null)
 internal data class ReviewComment(
     val source: ReviewSource, val fingerprint: String, val range: IntRange, val quote: String,
     val text: String = "", val id: String = UUID.randomUUID().toString(),

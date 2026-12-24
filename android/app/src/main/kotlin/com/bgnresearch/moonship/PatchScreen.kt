@@ -86,19 +86,19 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
     }
 
     Column(Modifier.fillMaxSize()) {
-        val folder = file.path.substringBeforeLast('/', "")
+        val folder = listOfNotNull(page.within, visibleText(file.path.substringBeforeLast('/', "")).ifEmpty { null }).joinToString(" · ")
         val counts = listOfNotNull("+${patch.additions}".takeIf { patch.additions > 0 }, "−${patch.deletions}".takeIf { patch.deletions > 0 })
-        Top(visibleText(file.filename), (listOfNotNull(visibleText(folder).takeIf { it.isNotEmpty() }) + counts).joinToString("  "), {
+        Top(visibleText(file.filename), (listOfNotNull(folder.ifEmpty { null }) + counts).joinToString("  "), {
             Tool(if (expanded) G.X else G.ArrowLeft, t(R.string.back), enabled = !page.busy, onClick = back)
         }) {
             NotesTool(page)
             if (!page.terminal.raw && !view.repo.readOnly) {
                 val anchorLine = range?.first?.let { patch.lines.getOrNull(it)?.after }
-                val current = ExactFile(page.anchor.folder, view.repo.root, file.path, anchorLine ?: 1)
+                val current = ExactFile(page.repository?.folder ?: page.anchor.folder, view.repo.root, file.path, anchorLine ?: 1)
                 val session = page.terminal
                 Tool(G.FileCode, t(R.string.doc_open_working), Modifier.testTag("open-project-file"),
                     enabled = page.ready && session.active && !session.ended && session.facts.folder.startsWith('/')) {
-                    if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current))
+                    if (session.host.sessions[session.id] === session && session.active) fleet.open(ProjectFilesPage(session, current, repository = page.repository))
                 }
             }
             Tool(G.TextWrap, t(R.string.review_wrap), active = wrap) { wrap = !wrap }
@@ -172,7 +172,7 @@ internal fun PatchScreen(fleet: Fleet, page: ReviewPage, view: PatchView, expand
         val start = patch.lines[span.first]
         val end = patch.lines[span.last]
         val portion = context.lineLabel(start) + if (start == end) "" else " → " + context.lineLabel(end)
-        val title = visibleText(file.path) + " · " + mode + " · " + portion
+        val title = visibleText(page.named(file.path)) + " · " + mode + " · " + portion
         val existing = selectedNotes.firstOrNull { span.first in it.range }
         val dismiss = { range = null }
         fun action(note: Boolean, hunk: Boolean) {

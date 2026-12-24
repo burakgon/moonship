@@ -194,6 +194,10 @@ internal class EngineWords(table: String) {
     }
 }
 
+/** The words of a computer in the phone's language; none where that is the computer's own. */
+@Composable
+internal fun saidThere(): EngineWords? = EngineWords.of(LocalContext.current, LocalConfiguration.current.locales[0].language)
+
 /** A step's title in the phone's language. */
 @Composable
 internal fun saidStep(title: String, verb: String, state: String): String {

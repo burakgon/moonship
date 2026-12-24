@@ -235,7 +235,7 @@ internal fun ProjectEditorScreen(
                 }
                 Rule()
                 Detail(t(R.string.doc_copy_location), icon = G.Link) {
-                    page.copyText(context, buffer.excerpt(editor.path).reference)
+                    page.copyText(context, buffer.excerpt(page.named(editor.path)).reference)
                     close()
                 }
                 Rule()
