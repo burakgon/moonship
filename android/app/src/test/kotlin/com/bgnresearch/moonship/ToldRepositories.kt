@@ -129,6 +129,7 @@ internal class ToldRepositories(scope: CoroutineScope, name: String, at: Int, mo
             .put("behind", one.look.optInt("behind")).put("changes", JSONArray(one.files.mapIndexed { at, (path, staged) ->
                 JSONObject(changed(path, staged, status = if (at < conflicts) "U" else "M"))
             }))
+        one.look.optString("why").takeIf { it.isNotEmpty() }?.let { ship.put("why", it) }
         one.look.optJSONObject("pull")?.let { ship.put("pr", JSONObject(it.toString()).put("title", "Fix").put("base", "main")) }
         one.look.optString("paused").takeIf { it.isNotEmpty() }?.let {
             val named = JSONArray(one.files.take(conflicts).map { file -> file.first })

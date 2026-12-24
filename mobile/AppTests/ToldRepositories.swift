@@ -200,6 +200,7 @@ enum Told {
                 ]
             },
         ]
+        if let why = one.look["why"] as? String { ship["why"] = why }
         if let pull = one.look["pull"] as? [String: Any] {
             ship["pr"] = pull.merging(["title": "Fix", "base": "main"]) { $1 }
         }

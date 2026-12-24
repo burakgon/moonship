@@ -20,7 +20,7 @@ struct RepositorySections: View {
             }
         }
         Section {
-            if order.changed.isEmpty, !several.looks.isEmpty { calm }
+            if several.calm { calm }
             ForEach(order.quiet) { heading($0, changed: false) }
             if order.folded > 0 { others(order.folded) }
         }
@@ -40,8 +40,8 @@ struct RepositorySections: View {
         let doing = chosen ? nil : several.doing(in: key) ?? book(one).step?.words
         return RepositoryHeading(
             name: ReviewSource.visible(one.name), short: several.all.short(one), look: look, gone: one.isMissing,
-            there: several.isThere(one), chosen: chosen, changed: changed, open: several.isOpen(key), branch: branch,
-            doing: doing
+            there: several.isThere(one), chosen: chosen, changed: changed, open: several.isOpen(key),
+            calm: several.calm, branch: branch, doing: doing
         ) {
             withAnimation(.snappy) { several.press(key) }
         }
@@ -141,6 +141,8 @@ struct RepositoryHeading: View {
     /// It has something to commit: its files stand under it.
     let changed: Bool
     let open: Bool
+    /// That nothing changed is said over all of them.
+    var calm = false
     var branch: String?
     /// What is being done in it while another is chosen.
     var doing: String?
@@ -300,7 +302,7 @@ struct RepositoryHeading: View {
     private func beside(_ words: Bool) -> String? {
         if let problem { return ChatWords.sentences(problem) }
         guard let look else { return nil }
-        guard look.files > 0 else { return look.changed ? nil : String(localized: "No changes") }
+        guard look.files > 0 else { return look.changed || calm ? nil : String(localized: "No changes") }
         return words ? RepositoryWords.files(look.files) : String(look.files)
     }
 

@@ -908,7 +908,9 @@ private struct ChangesFoot: View {
         if main?.ready != true, book.asksGitHub, !ship.checked { return Text("Checking GitHub…") }
         // What kept GitHub from being asked stands where its row would.
         let words = main?.ready == true ? ship.why : ship.about
-        return words.isEmpty || !ship.git ? nil : Text(verbatim: ChatWords.sentences(words))
+        guard !words.isEmpty, ship.git else { return nil }
+        let said = several == nil ? words : several?.rest(words)
+        return said.map { Text(verbatim: ChatWords.sentences($0)) }
     }
 
     private func field(_ writing: ChangesBook.Writing) -> some View {

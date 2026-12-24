@@ -161,6 +161,19 @@ final class Repositories {
         return Order(changed: changed, quiet: telling + plain.filter { $0.id.key == chosen }, folded: folded)
     }
 
+    /// Nothing changed in any of them. It is said over their names, once for
+    /// all.
+    var calm: Bool { !looks.isEmpty && !all.contains(where: isChanged) }
+
+    /// What is `said` under the button of the chosen one: with nothing changed
+    /// anywhere only what is more than that, "web: Everything is pushed."
+    func rest(_ said: String) -> String? {
+        let nothing = "Nothing to commit."
+        guard calm, said.hasPrefix(nothing) else { return said }
+        let more = said.dropFirst(nothing.count).trimmingCharacters(in: .whitespaces)
+        return more.isEmpty ? nil : RepositoryWords.of(name(of: chosen), more)
+    }
+
     /// Its files are in sight.
     func isOpen(_ key: Data) -> Bool {
         guard looks[key]?.changed == true else { return false }

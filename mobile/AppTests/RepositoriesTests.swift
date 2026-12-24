@@ -730,6 +730,28 @@ import Testing
         ] { #expect([english, turkish].contains(RepositoryWords.step(words, in: "web"))) }
     }
 
+    /// That nothing changed is said once, over all of them. Under the button
+    /// stands only what is more than that, with the name it is so of.
+    @Test func thatNothingChangedIsSaidOnceForAll() async throws {
+        let pushed = "Nothing to commit. Everything is pushed."
+        for (why, other, rest) in [
+            ("Nothing to commit.", false, nil), (pushed, false, "web: Everything is pushed."),
+            ("Nothing to commit. This repository has no remote.", false, "web: This repository has no remote."),
+            // Where another has changes each says what is so of it.
+            (pushed, true, pushed),
+        ] {
+            let there = try await ToldRepositories("beside", row: 1) {
+                for at in $0.indices { ($0[at].files, $0[at].ahead) = ([], 0) }
+                if other { $0[1].files = [("db.rs", false)] }
+                $0[0].look["why"] = why
+            }
+            defer { there.stop() }
+            let several = try await there.open()
+            several.turn(to: there.key("web"))
+            #expect(several.calm != other && several.rest(why) == rest)
+        }
+    }
+
     /// Two whose names would read the same where they are cut are told apart
     /// there by what sets them apart. A sentence has them whole.
     @Test func twoLongNamesDoNotReadTheSame() async throws {

@@ -440,6 +440,10 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
                 "Only on this computer",
                 "Yalnızca bu bilgisayarda"
             ),
+            (
+                "web: Everything is pushed.",
+                "web: Her şey gönderildi."
+            ),
             // What an agent was told of them: our words to it stay as it got them.
             (
                 "Kimi was told: This work has several Git repositories: web (here), server (../server). Each has its own branch and commits.",

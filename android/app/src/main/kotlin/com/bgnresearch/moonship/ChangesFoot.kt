@@ -148,7 +148,7 @@ internal fun footLine(book: ChangesBook, typing: Boolean, several: Repositories?
     several?.said != null -> several.said
     book.result != null -> book.result
     book.field != null -> about(book, typing)
-    else -> book.ship?.let { why(book, it) }
+    else -> book.ship?.let { why(book, it, several) }
 }
 
 /** What goes with the commit that is written. Of several repositories it says first which one it is for: the round button in the field has no name
@@ -180,7 +180,7 @@ private fun note(book: ChangesBook, typing: Boolean): Say? {
 }
 
 /** What the next step is about, or why it cannot be taken now. */
-private fun why(book: ChangesBook, ship: ShipStatus): Say? {
+private fun why(book: ChangesBook, ship: ShipStatus, several: Repositories?): Say? {
     val next = ChangesSteps.main(ship)
     val ready = next?.ready == true
     val said = if (ready) ship.why else ship.about
@@ -192,6 +192,7 @@ private fun why(book: ChangesBook, ship: ShipStatus): Say? {
         !ready && book.asksGitHub && !ship.checked -> Say.of(R.string.changes_asks_github)
         // Of a folder outside Git the page itself says it.
         said.isEmpty() || !ship.git -> null
+        several != null -> several.rest(said)
         else -> Say.theirs(said)
     }
 }

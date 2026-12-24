@@ -184,6 +184,15 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             return if (quietOpen) Order(changed, telling + plain, 0) else Order(changed, telling + plain.filter { it.id == chosen }, folded)
         }
 
+    /** Nothing changed in any of them. It is said over their names, once for all. */
+    val calm: Boolean get() = looks.isNotEmpty() && all.none(::isChanged)
+
+    /** What is [said] under the button of the chosen one: with nothing changed anywhere only what is more than that, "web: Everything is pushed." */
+    fun rest(said: String): Say? {
+        if (!calm || !said.startsWith(NOTHING)) return Say.theirs(said)
+        return said.removePrefix(NOTHING).trim().ifEmpty { null }?.let { RepositoryWords.of(name(chosen), Say.theirs(it)) }
+    }
+
     /** Its files are in sight. */
     fun isOpen(id: String): Boolean {
         if (looks[id]?.changed != true) return false
@@ -646,6 +655,9 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
 
         /** More without changes than this stand together in one row. */
         const val QUIET = 3
+
+        /** How the computer begins to say that there is nothing to do in one. */
+        const val NOTHING = "Nothing to commit."
 
         /** How long the button takes no press once another name is on it. */
         const val NAMED = 500L

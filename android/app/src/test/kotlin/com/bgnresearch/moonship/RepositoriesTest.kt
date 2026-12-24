@@ -567,6 +567,25 @@ class RepositoriesTest {
         assertNull(several.together(push = true))
     }
 
+    /** That nothing changed is said once, over all of them. Under the button stands only what is more than that, with the name it is so of. */
+    @Test fun thatNothingChangedIsSaidOnceForAll() {
+        fun said(why: String, change: (List<ToldRepositories.Repository>) -> Unit, says: Pair<String?, String?>, calm: Boolean = true) =
+            withRepositories("beside", 1, change = { change(it); it[0].look.put("why", why) }) {
+                open()
+                several.turn(id("web"))
+                until { several.takesPress && changes("web").ship != null }
+                assertEquals(calm, several.calm)
+                assertEquals(says, says(footLine(changes("web"), typing = false, several = several)))
+            }
+        val none = { all: List<ToldRepositories.Repository> -> all.forEach { it.files = emptyList(); it.ahead = 0 } }
+        said("Nothing to commit.", none, null to null)
+        said("Nothing to commit. Everything is pushed.", none, "web: Everything is pushed." to "web: Her şey gönderildi.")
+        said("Nothing to commit. This repository has no remote.", none, "web: This repository has no remote." to "web: Bu deponun uzak deposu yok.")
+        // Where another has changes each says what is so of it.
+        said("Nothing to commit. Everything is pushed.", { all -> none(all); all[1].files = listOf("db.rs" to false) },
+            "Nothing to commit. Everything is pushed." to "Commit edilecek bir şey yok. Her şey gönderildi.", calm = false)
+    }
+
     /** The connection goes in the middle of the look: what was there stays, and the page does not wait for ever. */
     @Test fun aConnectionThatGoesLeavesTheNamesThere() = withRepositories("beside", 1) {
         holds += "ship web"

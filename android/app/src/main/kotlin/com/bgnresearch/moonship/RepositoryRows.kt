@@ -52,7 +52,7 @@ internal fun LazyListScope.repositories(several: Repositories, look: (ChangesBoo
         heading(several, one, changed = true)
         if (several.isOpen(one.id)) files(several, one, look, open)
     }
-    if (order.changed.isEmpty() && several.looks.isNotEmpty()) item("repositories/none", "none") { Calm() }
+    if (several.calm) item("repositories/none", "none") { Calm() }
     for (one in order.quiet) heading(several, one, changed = false)
     if (order.folded > 0) item("repositories/more", "more") { Others(order.folded, several::showQuiet) }
 }
@@ -65,7 +65,7 @@ internal fun Repositories.placeOf(id: String): Int? {
         if (one.id == id) return at
         at += 1 + if (isOpen(one.id)) rowsOf(one.id) else 0
     }
-    return order.quiet.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { at + it + if (order.changed.isEmpty() && looks.isNotEmpty()) 1 else 0 }
+    return order.quiet.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { at + it + if (calm) 1 else 0 }
 }
 
 private fun Repositories.rowsOf(id: String): Int {
@@ -83,7 +83,7 @@ private fun LazyListScope.heading(several: Repositories, one: ProjectRepository,
     // The branch on top of the page is not said once more.
     val branch = look?.branch?.takeIf { it.isNotEmpty() && it != several.looks[several.chosen]?.branch }?.let(Conflict::plain)
     RepositoryHeading(visibleText(one.name), look, gone = one.missing, there = several.isThere(one), chosen = chosen, changed = changed, open = several.isOpen(one.id),
-        branch = branch?.let(::visibleText), doing = if (chosen) null else several.doing(one.id) ?: several.book(one.id).doing, short = several.all.short(one)) { several.press(one.id) }
+        branch = branch?.let(::visibleText), doing = if (chosen) null else several.doing(one.id) ?: several.book(one.id).doing, short = several.all.short(one), calm = several.calm) { several.press(one.id) }
 }
 
 private fun LazyListScope.files(several: Repositories, one: ProjectRepository, look: (ChangesBook) -> ((String) -> Unit)?, open: (ChangesBook, ChangedFile) -> Unit) {
@@ -137,13 +137,13 @@ private fun FoldSign(open: Boolean) = Box(Modifier.width(ChangesRow.sign), conte
  *
  * [look] is what waits there; without one only the name is told. [gone]: its folder is not there any more. [there]: it can be chosen. [changed]: it has
  * something to commit, and its files stand under it. [doing] is what is done in it while another is chosen. [short]: its name where the whole one has
- * no room. */
+ * no room. [calm]: that nothing changed is said over all of them. */
 @Composable
 internal fun RepositoryHeading(name: String, look: RepositoryLook?, gone: Boolean, there: Boolean, chosen: Boolean, changed: Boolean, open: Boolean, branch: String?,
-    doing: Say?, short: String = RepositoryWords.short(name), press: () -> Unit) {
+    doing: Say?, short: String = RepositoryWords.short(name), calm: Boolean = false, press: () -> Unit) {
     val folds = (look?.files ?: 0) > 0
     val problem = if (gone) "Its folder is not there." else look?.takeIf { !it.changed }?.problem?.ifEmpty { null }
-    val heading = Heading(name, short, look?.files ?: 0, same = look != null && !look.changed, branch, look?.takeIf { there }?.let(RepositoryWords::waiting),
+    val heading = Heading(name, short, look?.files ?: 0, same = look != null && !look.changed && !calm, branch, look?.takeIf { there }?.let(RepositoryWords::waiting),
         look?.pull?.takeIf { there }?.let { PullNote(it.number.toLong(), it.state, it.checks, conflict = false) }, look?.added ?: 0, look?.removed ?: 0,
         counted = look?.complete == true, doing?.let { said(it) }, if (chosen) ink.text else ink.muted)
     val why = problem?.let { saidSentences(it) }
