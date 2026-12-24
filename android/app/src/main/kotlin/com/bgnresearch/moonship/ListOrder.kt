@@ -56,6 +56,14 @@ internal fun List<Row>.past(thing: String, up: Boolean): List<String>? {
     return (if (up) steps?.up else steps?.down)?.let { listOf("order", thing, if (up) "before" else "after", it) }
 }
 
+/** The words that make a group again that was taken apart, of those of its projects that are in none of the [groups] there are by then; none where all of them are. */
+internal fun ProjectGroup.again(groups: List<ProjectGroup>): List<String>? =
+    projects.filter { root -> groups.none { root in it.projects } }.takeIf { it.isNotEmpty() }?.let { listOf("groups", "new", name) + it }
+
+/** The words that then give it the colour it had: it is another group to its computer, with a colour that no other one has. */
+internal fun ProjectGroup.coloured(groups: List<ProjectGroup>): List<String>? =
+    groups.firstOrNull { it.name == name }?.let { listOf("groups", "color", it.id, color?.let(WorkspaceInfo.COLORS::get) ?: "none") }
+
 /** Why the list of a computer was not changed as a person asked. */
 internal sealed class Unarranged {
     /** Its Moonship keeps no order of a person's yet. */
@@ -129,8 +137,17 @@ internal class Arranger(private val fleet: Fleet, private val host: Computer) {
 
     fun colour(group: String, colour: Int?) = change { listOf("groups", "color", group, colour?.let(WorkspaceInfo.COLORS::get) ?: "none") }
 
-    /** Takes a group apart: its projects stay where they stand. */
-    fun apart(group: String) = change { listOf("groups", "apart", group) }
+    /** Takes a group apart: its projects stay where they stand. That is said, with the way back. */
+    fun apart(group: ProjectGroup) {
+        host.scope.launch {
+            host.projects.arrange { listOf("groups", "apart", group.id) }?.let { return@launch say(it) }
+            ListFoot.say(host.app.getString(R.string.group_apart_done), { again(group) })
+        }
+    }
+
+    private fun again(group: ProjectGroup) {
+        host.scope.launch { (host.projects.arrange { group.again(groups) } ?: host.projects.arrange { group.coloured(groups) })?.let(::say) }
+    }
 
     /** Says that its Moonship is too old for this. */
     fun older() = say(Unarranged.Older)

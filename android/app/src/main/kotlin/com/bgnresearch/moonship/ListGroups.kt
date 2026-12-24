@@ -85,7 +85,7 @@ private fun groupRows(page: ListPage, host: Computer, row: GroupRow, fold: () ->
                 group { item(none, tag = "colour-none", chosen = group.color == null, mark = { GroupDot(null) }) { arranger.colour(group.id, null) } }
             }
         }
-        group { item(t(R.string.group_apart), G.SquareSlash, "group-apart") { arranger.apart(group.id) } }
+        group { item(t(R.string.group_apart), G.SquareSlash, "group-apart") { arranger.apart(group) } }
     }
 }
 

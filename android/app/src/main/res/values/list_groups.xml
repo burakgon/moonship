@@ -25,6 +25,7 @@
     <string name="group_yellow">Yellow</string>
     <string name="group_plain">None</string>
     <string name="group_apart">Take Group Apart</string>
+    <string name="group_apart_done">Taken apart. Its projects stay where they are.</string>
     <string name="list_up">Move Up</string>
     <string name="list_down">Move Down</string>
     <string name="list_older">Update Moonship on %1$s to arrange its projects.</string>

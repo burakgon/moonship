@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.bgnresearch.moonship.bridge.ProjectDirectory
@@ -188,11 +189,22 @@ internal class ArrangedListFlowTest : Tour() {
         pick(atlas, "row-group", "to-no-group")
         awaits("[WORK] orbit atlas ledger notes")
         assertEquals(listOf(own("orbit").root), groups().single().projects)
+        // The list shows all of this, and nothing is said.
+        assertFalse(exists("list-undo"))
+        assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
+
+        // Taken apart it is gone with its name and its colour: that is said, and Undo makes it again as it was.
+        pick("group-WORK", "group-colour", "colour-pink")
+        waitFor("its colour once more") { groups().single().color == WorkspaceInfo.COLORS.indexOf("pink") }
         pick("group-WORK", "group-apart")
         awaits("orbit atlas ledger notes")
         assertEquals(emptyList<ProjectGroup>(), groups())
-        // The list shows all of this, and nothing is said.
-        assertFalse(exists("list-undo"))
+        wait("list-undo")
+        assertEquals(1, ui.onAllNodesWithText(words(R.string.group_apart_done)).fetchSemanticsNodes().size)
+        shot("group-apart")
+        tap("list-undo")
+        awaits("[WORK] orbit atlas ledger notes")
+        waitFor("the colour it had") { groups().single().let { it.color == WorkspaceInfo.COLORS.indexOf("pink") && it.projects == listOf(own("orbit").root) } }
         assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
     }
 

@@ -262,6 +262,12 @@ internal class TourList : Tour() {
             see("workspace-" + workspace("notes"))
             shot("arranged-archived", 700)
         }
+        part("apart") {
+            main { Arranger(fleet, host).apart(host.projects.listing.groups.first { it.name == "Home" }) }
+            waitFor("the word of it") { fleet.notices.shown?.action != null }
+            shot("arranged-apart", 700)
+            main { while (fleet.notices.shown != null) fleet.notices.turn() }
+        }
         part("older") {
             main { Arranger(fleet, host).older() }
             shot("arranged-older", 700)

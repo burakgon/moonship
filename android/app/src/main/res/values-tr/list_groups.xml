@@ -24,6 +24,7 @@
     <string name="group_yellow">Sarı</string>
     <string name="group_plain">Yok</string>
     <string name="group_apart">Grubu Dağıt</string>
+    <string name="group_apart_done">Dağıtıldı. Projeleri yerinde kalır.</string>
     <string name="list_up">Yukarı Taşı</string>
     <string name="list_down">Aşağı Taşı</string>
     <string name="list_older">Projelerini düzenlemek için %1$s üzerindeki Moonship’i güncelleyin.</string>
