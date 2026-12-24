@@ -242,6 +242,9 @@ fn words_are_written_on_a_picture_with_the_keyboard() {
     app.ask("resize 1300 900");
     app.ask("focus in");
     see(&mut app, "\ntalk-picture one/0 ");
+    // Drawn once at its new size: until then the message's field takes a
+    // press where it stood before, which is over the picture.
+    app.ask(&format!("frame {}", host.0.join("resized.png").display()));
     app.click("talk-picture one/0");
     app.click("talk-look-button mark-up");
     see(&mut app, "says \"Drag a box");
