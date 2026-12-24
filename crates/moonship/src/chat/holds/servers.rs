@@ -24,6 +24,9 @@ pub struct Given {
     /// while that is not known, as where it does not run: it is given the
     /// list as it starts.
     pub now: Option<J>,
+    /// What it waits for before its first start, in a sentence; empty for
+    /// most.
+    pub waits: &'static str,
     /// The process in a Terminal that was given them as it started.
     pub pid: Option<sys::Pid>,
     /// It takes only servers that are a command.

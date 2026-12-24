@@ -251,7 +251,11 @@ pub fn ask(later: &mut Later, head: &J, follows: bool, key: &str, request: &J, d
             });
         }
         ("look", "mcp") if servers::untold(&agent, follows) => {
-            let of = servers::Of::new(head, follows, driver.given());
+            let given = driver.given();
+            if !given.waits.is_empty() {
+                return Some(Err(given.waits.into()));
+            }
+            let of = servers::Of::new(head, follows, given);
             later.job("mcp", key, false, move || Ok(of.map(|of| of.with_the_list(None)).unwrap_or_default()));
         }
         (_, at) => {

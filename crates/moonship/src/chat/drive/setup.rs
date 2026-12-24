@@ -6,6 +6,7 @@
 
 use super::process::{Guarded, MARK};
 use super::{open, Driver, Event, Message};
+use crate::chat::holds::servers::Given;
 use crate::chat::js::J;
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
@@ -304,6 +305,10 @@ impl Driver for Setup {
         self.inner.waiting();
     }
 
+    fn outdated(&mut self) -> bool {
+        self.inner.outdated()
+    }
+
     fn fds(&self) -> Vec<RawFd> {
         let mut fds = self.inner.fds();
         if let Phase::Running { out, .. } = &self.phase {
@@ -422,6 +427,11 @@ impl Driver for Setup {
             return Err(FIRST.into());
         }
         self.inner.asks(key, what, request)
+    }
+
+    fn given(&self) -> Given {
+        let waits = if matches!(self.phase, Phase::Done) { "" } else { FIRST };
+        Given { waits, ..self.inner.given() }
     }
 
     fn control(&mut self, what: &str, request: &J) -> Result<(), String> {

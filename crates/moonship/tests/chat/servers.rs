@@ -130,6 +130,32 @@ fn a_change_is_there_with_the_next_message() {
     assert!(said.contains("session session/new") && said.contains("session session/resume"), "{said}");
 }
 
+/// The same where a workspace's setup came first. Until that is over the panel
+/// of its servers says what every other does.
+#[test]
+fn a_chat_that_began_with_a_setup_has_a_change_too() {
+    let ms = agents();
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let (folder, hang) = (folder.to_str().unwrap(), ms.dir.join("home/hang"));
+    std::fs::write(&hang, "").unwrap();
+    let setup = format!("while [ -e '{}' ]; do sleep 0.05; done", hang.display());
+    let mut client = begun(&ms, "pi", &["--first", "first", "--setup", &setup, "--setup-root", folder, "--setup-path", folder, "--setup-name", "first"], "pi", include_str!("pi.pl"));
+    let early = client.ask(r#"{"do":"look","at":"mcp"}"#);
+    assert!(early.contains("The agent has not started yet: the setup comes first."), "{early}");
+    std::fs::remove_file(&hang).unwrap();
+    client.until(|line| line.contains("You said: first"));
+    quiet(&mut client);
+    for (servers, text) in [(&[MEMORY][..], "second"), (&[], "third")] {
+        list(&ms, servers);
+        send(&mut client, text);
+        client.until(|line| line.contains(&format!("You said: {text}")));
+        quiet(&mut client);
+    }
+    let said = log(&ms, "pi");
+    let given: Vec<bool> = said.lines().filter(|line| line.starts_with("argv ")).map(|line| line.contains("--extension")).collect();
+    assert_eq!(given, [false, true, false], "{said}");
+}
+
 /// One found in History is told by its agent as that takes it up: once, though
 /// it begins again for each change of the list.
 #[test]
