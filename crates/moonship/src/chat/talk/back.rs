@@ -637,8 +637,9 @@ pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
             None => i.num("at").is_some_and(|a| a < next),
         })
         .filter(|i| i.str("kind") != Some("user") || sent(&i))
-        // What can still be undone there cannot be here.
-        .filter(|i| !(i.get("action").is_some() && i.str("id").is_some_and(|id| id.starts_with("back-"))))
+        // A going back from what came after this answer is none of the
+        // copy's, and what can still be undone there cannot be here.
+        .filter(|i| !(i.str("id").is_some_and(|id| id.starts_with("back-")) && (i.get("action").is_some() || i.num("at").is_some_and(|a| a > turn_at))))
         .collect();
     let within = within.remove(&turn);
     Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions, within, until })
