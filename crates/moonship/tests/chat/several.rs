@@ -1,6 +1,7 @@
 //! A conversation in a project with several repositories: what its turns
 //! change is kept, shown and taken back in each of them.
-use super::claude::{STAND_IN, send};
+use super::claude::{STAND_IN, log, send};
+use super::copies::goes_on;
 use super::*;
 
 /// A chat with the stand-in for Claude Code in `web`, whose project has
@@ -154,4 +155,56 @@ fn an_older_viewers_undo_takes_back_what_it_shows() {
     let (_, answer) = asks(&mut client, r#"{"do":"undo"}"#);
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     assert_eq!(files(&all), ["one", "mine", "notes.txt one.txt"]);
+}
+
+/// The id of the turn that a line tells of.
+fn turn_in(line: &str) -> &str {
+    line.split_once(r#"","kind":"turn""#).unwrap().0.rsplit('"').next().unwrap()
+}
+
+/// A fork in a workspace of its own is a piece of work as a person makes one,
+/// with a branch in each repository where the turn's commit was, and the
+/// files of each as the turn left them. One that is in the project since then
+/// begins as it is committed.
+#[test]
+fn a_fork_in_a_workspace_of_its_own_has_every_repository_as_the_turn_left_it() {
+    let (ms, all, id, mut client) = both();
+    let (_, first) = writes(&mut client, "one");
+    let commit = |at: &PathBuf| git_in(at, &["rev-parse", "HEAD"]);
+    let then = [commit(&all[0]), commit(&all[1])];
+    for at in &all {
+        git_in(at, &["add", "-A"]);
+        git_in(at, &["commit", "-q", "-m", "Since"]);
+    }
+    writes(&mut client, "two");
+    // The answer before it, as Claude Code keeps it in its own record: what
+    // a copy goes on from.
+    let session = log(&ms).split("--session-id ").nth(1).and_then(|rest| rest.split_whitespace().next()).unwrap().to_owned();
+    let record = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let kept = std::fs::read_to_string(&record).unwrap();
+    let message = kept.rsplit_once(r#""uuid":""#).unwrap().1.split('"').next().unwrap();
+    let answer = r#"{"type":"assistant","uuid":"a-1"}"#;
+    std::fs::write(&record, format!("{kept}{answer}\n{{\"type\":\"user\",\"uuid\":\"{message}\",\"parentUuid\":\"a-1\"}}\n")).unwrap();
+    let docs = repository(&ms.dir.join("folder/docs"));
+    std::fs::write(docs.join("draft.txt"), "not committed\n").unwrap();
+    project(&ms, &all[0], &[&docs]);
+    let (_, hello) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
+    let chat = field(&hello[0], "chat").unwrap();
+    let (_copy, told) = goes_on(&ms, "chat:claude", &chat, turn_in(&first), &["--as", "own"]);
+    let own = PathBuf::from(field(&told, "folder").unwrap());
+    let forked = ["web", "server"].map(|name| own.with_file_name(name));
+    assert_eq!(forked[0], own, "{told}");
+    assert_eq!(files(&forked), ["one", "one", "notes.txt one.txt"]);
+    assert_eq!(forked.each_ref().map(commit), then);
+    let branch = git_in(&own, &["branch", "--show-current"]);
+    let docs_there = own.with_file_name("docs");
+    for at in [&forked[1], &docs_there] {
+        assert_eq!(git_in(at, &["branch", "--show-current"]), branch);
+    }
+    assert!(commit(&docs_there) == commit(&docs) && !docs_there.join("draft.txt").exists());
+    assert!(told.contains(&format!("into a workspace of its own on branch {} in web, server and docs, with the files as they were then.", branch.trim())), "{told}");
+    // It is in the list as any other, and what it was made of is as it was.
+    assert!(ms.ok(&["projects", "list"]).contains(&format!(r#""folder":"{}""#, own.display())));
+    assert_eq!(files(&all), ["two", "two", "notes.txt one.txt two.txt"]);
+    assert_eq!(git_in(&all[1], &["branch", "--show-current"]).trim(), "main");
 }

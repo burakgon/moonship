@@ -1216,7 +1216,8 @@ A chat begun as a copy of another of this computer, up to the end of a turn (0.2
 `--fork FILE`); `--as side` makes it a side question, beside the chat (what is said there does not go back); `--as continue` lets any agent go on with it,
 told what was said with its first message (the first message whole, the last four turns whole, each turn between in a
 line with the files it changed, at most 48 KB, and the files as they are now); `--as own` forks it into a workspace of its own, a new branch
-`ms/fork-…` at the turn's commit with its files laid over. A copy the same agent goes on with has the model and the
+`ms/fork-…` at the turn's commit with its files laid over, in a project with several repositories in each of them, as
+`moonship projects create` makes a piece of work; one that is in the project since that turn begins as it is committed. A copy the same agent goes on with has the model and the
 effort chosen in that chat, unless its start says others; its mode is that of every new chat (rule 7), not that chat's.
 `--draft TEXT` puts words in its field, unsent; `--first TEXT` sends them. Its hello has
 `"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.

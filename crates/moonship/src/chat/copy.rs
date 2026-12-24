@@ -10,6 +10,8 @@ use super::drive::back::Fork;
 use super::js::J;
 use super::talk::{self, Copied, Talk};
 
+mod work;
+
 pub struct Copy {
     copied: Copied,
     /// As the head keeps it: `{"chat","at","as","agent","name"}`.
@@ -17,7 +19,8 @@ pub struct Copy {
     pub fork: Option<Fork>,
     /// What another agent is told with the first message.
     carry: Option<String>,
-    /// The branch of a workspace of its own.
+    /// The branch of a workspace of its own, and in which repositories it
+    /// is where the project has several.
     branch: Option<String>,
     /// Words its field begins with, unsent: told in the hello until the
     /// first message goes.
@@ -236,20 +239,29 @@ fn claude_fork(copied: &Copied, find: impl Fn(&J, &[String], Option<&str>) -> Re
     find(&copied.head, &copied.sessions, next.as_deref())
 }
 
+const NO_FILES: &str = "That turn has no checkpoint of its files.";
+
 /// A workspace of its own for a fork of the conversation whose checkpoints
 /// are kept as `from`: a work tree on a new branch at the commit of the end
-/// of its turn, with its files as the checkpoint kept them then. Its folder
-/// and branch.
+/// of its turn, with its files as the checkpoint kept them then; one of each
+/// repository where the project has several. Its folder and branch.
 fn own_workspace(from: &str, copied: &Copied, place: &str, chat: &str) -> Result<(String, String), String> {
-    let repo = Repo::of(std::path::Path::new(place)).ok_or("That conversation's folder is not in a Git repository.")?;
     let turn = copied.items.iter().find(|i| i.str("id") == Some(copied.turn.as_str())).ok_or("That turn is not kept.")?;
-    let checkpoint = turn.get(talk::CHECKPOINT).ok_or("That turn has no checkpoint of its files.")?;
-    let tree = checkpoint.str("after").ok_or("That turn has no checkpoint of its files.")?;
-    let head = checkpoint.str("then").ok_or("The repository had no commit at that turn, so a branch cannot begin there.")?;
     let label = format!("fork-{}", chat.get(..8).unwrap_or(chat));
-    let target = repo.own_place(&label)?;
-    let branch = format!("ms/{label}");
-    let inside = repo.branch_at(from, &target, &branch, head, tree)?;
+    let (inside, branch) = match turn.get(talk::CHECKPOINT).map(|checkpoint| work::make(from, checkpoint, place, &label)).transpose()?.flatten() {
+        Some(made) => made,
+        None => {
+            let repo = Repo::of(std::path::Path::new(place)).ok_or("That conversation's folder is not in a Git repository.")?;
+            let checkpoint = turn.get(talk::CHECKPOINT).ok_or(NO_FILES)?;
+            let tree = checkpoint.str("after").ok_or(NO_FILES)?;
+            let head = checkpoint.str("then").ok_or("The repository had no commit at that turn, so a branch cannot begin there.")?;
+            let target = repo.own_place(&label)?;
+            let branch = format!("ms/{label}");
+            (repo.branch_at(from, &target, &branch, head, tree)?, branch)
+        }
+    };
+    // As a folder is named everywhere else: with no slash at its end.
+    let inside: std::path::PathBuf = inside.components().collect();
     std::env::set_current_dir(&inside).map_err(|e| format!("The new workspace could not be opened ({e})."))?;
     Ok((inside.display().to_string(), branch))
 }

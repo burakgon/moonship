@@ -358,7 +358,7 @@ impl Repo {
     }
 
     /// The commit HEAD is at; none in a repository without one.
-    fn head(&self) -> Option<String> {
+    pub fn head(&self) -> Option<String> {
         self.text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"], &[]).ok().filter(|h| object_id(h))
     }
 
@@ -1751,6 +1751,18 @@ impl Repo {
         let inside = new.top.join(&self.scope);
         std::fs::create_dir_all(&inside).map_err(|e| format!("The conversation's folder could not be made there ({e})."))?;
         Ok(inside)
+    }
+
+    /// Lays the files of tree `tree`, a checkpoint of `conversation`, in the
+    /// work tree of this repository at `folder`, which was just made at
+    /// commit `head`: they are its uncommitted changes, as `branch_at` leaves
+    /// them in the one it makes itself.
+    pub fn lay_in(&self, conversation: &str, folder: &Path, head: &str, tree: &str) -> Result<(), String> {
+        let record = self.record(conversation, tree).filter(|_| object_id(head) && self.has(tree)).ok_or(LOST)?;
+        let mut there = Repo::of(folder).ok_or("Git made no work tree there.")?;
+        let head_tree = there.text(&["rev-parse", "--verify", &format!("{head}^{{tree}}")], &[])?;
+        there.scope = self.scope.clone();
+        there.lay(tree, &record, Taken { tree: head_tree, ..Taken::default() }, None, false).map(drop)
     }
 }
 
