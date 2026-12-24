@@ -277,6 +277,52 @@ private final class WhatRanMarker {}
         }
     }
 
+    /// Where the work has several repositories each run says which it was in,
+    /// and its command goes without the way there.
+    @Test func aRunInOneOfSeveralRepositoriesSaysWhich() throws {
+        let members = #"""
+            "line":"passed","about":"tests","n":59,"runs":[
+              {"step":"s1","kind":"tests","what":"cargo test","how":"passed","passed":42,
+               "at":{"id":"01","name":"web","what":"cargo test"}},
+              {"step":"s2","kind":"tests","what":"cd \"/home/dev/Acme Work/server\" && cargo test","how":"passed",
+               "passed":17,"ms":8200,"at":{"id":"02","name":"server","what":"cargo test"}},
+              {"step":"s3","kind":"build","what":"cd /home/dev && npm run build","how":"passed"},
+              {"step":"s4","kind":"lint","what":"cd ../docs && make lint","how":"passed",
+               "at":{"id":"03","name":"documentation-and-handbook","what":"make lint"}}]
+            """#
+        #expect(
+            rows(turn(members), [], english) == [
+                "cargo test in web | 42 passed", "cargo test in server | 17 passed · 8 s",
+                "cd /home/dev && npm run build | passed", "make lint in documenta…handbook | passed",
+            ])
+        #expect(
+            try rows(turn(members), [], turkish) == [
+                "cargo test · web | 42 geçti", "cargo test · server | 17 geçti · 8 sn",
+                "cd /home/dev && npm run build | geçti", "make lint · documenta…handbook | geçti",
+            ])
+        // The button says what it did.
+        #expect(line(members, english)?.words == "59 tests passed")
+        let runs = try #require(ChatRan(turn(members), bundle: english)).runs
+        #expect(runs.map(\.place?.words) == ["in web", "in server", nil, "in documenta…handbook"])
+        #expect(
+            try ChatRan(turn(members), bundle: turkish)?.runs.map(\.place?.words)
+                == ["web", "server", nil, "documenta…handbook"])
+        // To copy one it is there as it was typed; two of the same are two.
+        #expect(runs[1].typed == #"cd "/home/dev/Acme Work/server" && cargo test"#)
+        #expect(Set(runs.map(\.id)).count == 4)
+        // One that is not told whole, and one of a project with one
+        // repository: as it was typed.
+        for at in [
+            "", #","at":{"id":"3"}"#, #","at":{"id":"3","name":"","what":"make lint"}"#,
+            #","at":{"id":"3","name":"docs"}"#, #","at":"docs""#,
+        ] {
+            let told = turn(
+                #""line":"passed","about":"lint","runs":[{"step":"s","kind":"lint","what":"cd ../docs && make lint","how":"passed"\#(at)}]"#
+            )
+            #expect(rows(told, [], english) == ["cd ../docs && make lint | passed"], "\(at)")
+        }
+    }
+
     /// The endings are those the number or the name is read with.
     @Test func turkishEndsANumberAndANameAsTheyAreRead() throws {
         let turkish = try turkish
@@ -315,7 +361,9 @@ private final class WhatRanMarker {}
     private func told(_ row: ChatRan.Row) -> String {
         switch row {
         case .untested: "untested"
-        case .run(let run): [run.what, run.ended, run.more].filter { !$0.isEmpty }.joined(separator: " | ")
+        case .run(let run):
+            [[run.what, run.place?.after].compactMap { $0 }.joined(separator: " "), run.ended, run.more]
+                .filter { !$0.isEmpty }.joined(separator: " | ")
         case .rest(_, let words, let failed): [words, failed].compactMap { $0 }.joined(separator: " | ")
         case .pictures(let all): "pictures " + all.map(\.id).joined(separator: ", ")
         case .clip(_, let name, let size, let path): [name, size, path].compactMap { $0 }.joined(separator: " | ")

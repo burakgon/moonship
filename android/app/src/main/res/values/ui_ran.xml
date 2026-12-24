@@ -66,6 +66,9 @@
     <string name="ran_end_unfinished">did not finish</string>
     <string name="ran_end_unknown">result not known</string>
     <string name="ran_end_refused">not allowed</string>
+    <!-- Which of several repositories one was in: by itself, and after its command. -->
+    <string name="ran_in">in %1$s</string>
+    <string name="ran_in_after">in %1$s</string>
 
     <!-- What more there is to know of it. -->
     <string name="ran_piped">Its output went through %1$s, which hides how it ended.</string>

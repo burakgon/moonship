@@ -2250,6 +2250,8 @@
 "1 other command" = "1 komut daha";
 "%lld other commands" = "%lld komut daha";
 "ran.others.failed %@" = "%@ başarısız";
+"ran.in %@" = "%@";
+"ran.in.after %@" = "· %@";
 "Opens the turn" = "Turu açar";
 "Allowed %@" = "%@ için izin verildi";
 "Not allowed: %@" = "İzin verilmedi: %@";

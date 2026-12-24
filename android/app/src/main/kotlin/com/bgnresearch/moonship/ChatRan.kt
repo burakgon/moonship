@@ -110,14 +110,24 @@ internal class ChatRan private constructor(private val turn: ChatItem, private v
     data class Run(
         /** Its step and its command: one step may hold several. */
         val id: String,
-        val step: String, val what: String, val sign: Sign,
+        val step: String,
+        /** Its command; of one in one of several repositories without the `cd` that leads there. */
+        val what: String,
+        val sign: Sign,
         /** "96 passed · 8 s". */
         val ended: String,
         /** Since when it runs, by its computer's clock, where it still does. */
         val began: Long?,
         /** What more there is to know of it, in sentences. */
         val more: String,
+        /** The command as it was typed. */
+        val typed: String = what,
+        /** The repository it was in, where the work has several. */
+        val place: Place? = null,
     ) {
+        /** "in web", in Turkish "web"; and as it stands [after] the command, in Turkish "· web". */
+        data class Place(val words: String, val after: String)
+
         /** How it ended, or for how long it runs by [now], in milliseconds of its computer's clock; nothing from a beginning that is not believable. */
         fun ended(now: Long, words: Words): String {
             val time = began?.let { now - it }?.takeIf { it in 0 until 24 * 3_600_000L }?.let { lasted(it, words) }
@@ -164,8 +174,13 @@ internal class ChatRan private constructor(private val turn: ChatItem, private v
             else -> Sign.Unknown to say(R.string.ran_end_unknown)
         }
         val time = told.number("ms")?.takeIf { how in setOf("passed", "failed", "none") }?.let { lasted(it, words) }
-        return Run(id, told.word("step").orEmpty(), told.plain("what").orEmpty(), sign, if (time == null) ended else "$ended · $time",
+        val typed = told.plain("what").orEmpty()
+        val run = Run(id, told.word("step").orEmpty(), typed, sign, if (time == null) ended else "$ended · $time",
             told.number("began").takeIf { sign == Sign.Running }, more(told, how))
+        // Of one in none of several repositories nothing is told but how it was typed; and that stands where one is not told whole.
+        val at = told.optJSONObject("at")
+        val name = at?.plain("name")?.let(RepositoryWords::short) ?: return run
+        return run.copy(what = at.plain("what") ?: return run, place = Run.Place(say(R.string.ran_in, name), say(R.string.ran_in_after, name)))
     }
 
     /** What hides how a run ended, what came after it, which of several it was and whose. */

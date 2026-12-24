@@ -250,7 +250,13 @@ extension ChatRan {
         /// Its step and its command: one step may hold several.
         let id: String
         let step: String
+        /// Its command; of one in one of several repositories without the
+        /// `cd` that leads there.
         let what: String
+        /// The command as it was typed.
+        let typed: String
+        /// The repository it was in, where the work has several.
+        let place: Place?
         let sign: Sign
         /// "96 passed · 8 s".
         let ended: String
@@ -258,6 +264,13 @@ extension ChatRan {
         let began: Double?
         /// What more there is to know of it, in sentences.
         let more: String
+
+        struct Place: Hashable {
+            /// "in web", in Turkish "web".
+            let words: String
+            /// The same after the command, in Turkish "· web".
+            let after: String
+        }
 
         /// How it ended, or for how long it runs by now.
         func ended(at now: Date, bundle: Bundle = .main) -> String {
@@ -389,9 +402,23 @@ extension ChatRan {
         {
             ended += " · " + time
         }
+        let typed = Self.plain(told["what"]) ?? ""
+        let at = place(told["at"])
         return Run(
-            id: id, step: told["step"]?.string ?? "", what: Self.plain(told["what"]) ?? "", sign: sign, ended: ended,
-            began: sign == .running ? told["began"]?.number : nil, more: more(told))
+            id: id, step: told["step"]?.string ?? "", what: at?.what ?? typed, typed: typed, place: at?.place,
+            sign: sign, ended: ended, began: sign == .running ? told["began"]?.number : nil, more: more(told))
+    }
+
+    /// Which of several repositories a run was in, and its command without
+    /// the way there. Of one in none of them nothing is told but how it was
+    /// typed; and that stands where one is not told whole.
+    private func place(_ at: ChatValue?) -> (place: Run.Place, what: String)? {
+        guard let name = Self.plain(at?["name"]).map(RepositoryWords.short), let what = Self.plain(at?["what"])
+        else { return nil }
+        let place = Run.Place(
+            words: String(localized: "ran.in %@", defaultValue: "in \(name)", bundle: bundle),
+            after: String(localized: "ran.in.after %@", defaultValue: "in \(name)", bundle: bundle))
+        return (place, what)
     }
 
     /// What hides how a run ended, what came after it, which of several it

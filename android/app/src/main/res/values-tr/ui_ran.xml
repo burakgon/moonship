@@ -63,6 +63,8 @@
     <string name="ran_end_unfinished">bitmedi</string>
     <string name="ran_end_unknown">sonuç bilinmiyor</string>
     <string name="ran_end_refused">izin verilmedi</string>
+    <string name="ran_in">%1$s</string>
+    <string name="ran_in_after">· %1$s</string>
 
     <string name="ran_piped">Çıktısı %1$s geçti, nasıl bittiği görünmüyor.</string>
     <string name="ran_piped_other">Çıktısı başka bir komuttan geçti, nasıl bittiği görünmüyor.</string>

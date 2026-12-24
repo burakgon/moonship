@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
@@ -72,12 +74,14 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -321,15 +325,40 @@ private fun RanHead(room: ChatRoom, run: ChatRan.Run?, back: () -> Unit, close: 
         if (run != null) HeadControl(G.ChevronLeft, t(R.string.back), tag = "ran-back", onClick = back)
         Column(Modifier.weight(1f).padding(end = Measure.gap).semantics(mergeDescendants = true) { heading() }.testTag("ran-title")) {
             NameText(run?.what ?: t(R.string.ran_title), style = Type.title, maxLines = if (run == null) 2 else 1)
-            if (run != null) RanEnd(room, run)
+            if (run != null) RanEnd(room, run, run.place?.words)
         }
         HeadControl(G.X, t(R.string.close), tag = "ran-close", onClick = close)
     }
 
-/** How a run ended; of one that goes on, for how long it has. */
+/** How a run ended; of one that goes on, for how long it has. [before] it stands which of several repositories that was in, where nothing over it says so. */
 @Composable
-private fun RanEnd(room: ChatRoom, run: ChatRan.Run) =
-    Text(if (run.began == null) run.ended else run.ended(clockOf(room.host), appWords()), color = ink.muted, style = Type.second.merge(FIGURES))
+private fun RanEnd(room: ChatRoom, run: ChatRan.Run, before: String? = null) =
+    Quiet(listOfNotNull(before, if (run.began == null) run.ended else run.ended(clockOf(room.host), appWords())).joinToString(" · "))
+
+/** The command of a run and how that ended. Which of several repositories it was in stands after the command where one line has room for both, else before how it
+ * ended: no name is cut, and a long command keeps the whole width. */
+@Composable
+private fun ColumnScope.RanWhat(room: ChatRoom, run: ChatRan.Run) {
+    val style = LocalTextStyle.current.merge(Type.row.copy(fontFamily = FontFamily.Monospace))
+    @Composable fun command(modifier: Modifier = Modifier) = Text(run.what, modifier, style = style, maxLines = if (largeText) 6 else 3, overflow = TextOverflow.Ellipsis)
+    val place = run.place ?: return run {
+        command()
+        RanEnd(room, run)
+    }
+    val measurer = rememberTextMeasurer(2)
+    val quiet = LocalTextStyle.current.merge(Type.second)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = listOf(run.what to style, place.after to quiet).sumOf { (words, style) -> measurer.measure(words, style, softWrap = false, maxLines = 1).size.width }
+        val beside = wide + with(LocalDensity.current) { RAN_PLACE.roundToPx() } <= constraints.maxWidth
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (beside) Row(horizontalArrangement = Arrangement.spacedBy(RAN_PLACE)) {
+                command(Modifier.alignByBaseline())
+                Quiet(place.after, Modifier.alignByBaseline())
+            } else command()
+            RanEnd(room, run, place.words.takeUnless { beside })
+        }
+    }
+}
 
 @Composable
 private fun ColumnScope.RanRows(room: ChatRoom, rows: List<ChatRan.Row>, scroll: ScrollState, openTurn: () -> Unit) =
@@ -346,6 +375,8 @@ private fun RanRule(modifier: Modifier = Modifier) = Box(modifier.padding(horizo
 /** The room of a row's sign, and from it to the words. */
 private val RAN_SIGN = 20.dp
 private val RAN_GAP = 12.dp
+/** From a command to the repository it was in. */
+private val RAN_PLACE = 8.dp
 
 @Composable
 private fun RanRow(room: ChatRoom, row: ChatRan.Row, openTurn: () -> Unit) {
@@ -353,8 +384,7 @@ private fun RanRow(room: ChatRoom, row: ChatRan.Row, openTurn: () -> Unit) {
     when (row) {
         is ChatRan.Row.Untested -> RanLine(ChatRan.Sign.Unfinished, tag) { Text(row.words, style = Type.row) }
         is ChatRan.Row.Ran -> RanLine(row.run.sign, tag, t(R.string.ran_open_output), { room.ran.open(row.run) }) {
-            Text(row.run.what, style = Type.row.copy(fontFamily = FontFamily.Monospace), maxLines = if (largeText) 6 else 3, overflow = TextOverflow.Ellipsis)
-            RanEnd(room, row.run)
+            RanWhat(room, row.run)
             if (row.run.more.isNotEmpty()) Quiet(row.run.more)
         }
         is ChatRan.Row.Rest -> RanLine(null, tag, t(R.string.ran_open_turn), openTurn) {
@@ -428,7 +458,7 @@ private fun ColumnScope.RanOutput(room: ChatRoom, run: ChatRan.Run) {
         }
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("ran-output"), list, PaddingValues(start = Measure.margin, end = Measure.margin, bottom = Measure.margin)) {
-        item("command") { RanCommand(step?.copied?.ifEmpty { null } ?: run.what, run.more) }
+        item("command") { RanCommand(step?.copied?.ifEmpty { null } ?: run.typed, run.more) }
         item("missing") {
             when {
                 // What was asked for without a connection comes with the next one.

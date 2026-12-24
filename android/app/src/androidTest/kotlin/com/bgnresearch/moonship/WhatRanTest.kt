@@ -242,6 +242,18 @@ internal class WhatRanTest {
         assertNull(main { room.ran.turn })
     }
 
+    /** In a work with several repositories each says which it was in, and so does the page of one. The command to copy goes where that was. */
+    @Test fun aRunSaysWhichOfSeveralRepositoriesItWasIn() {
+        open(turn("t", 1, PLACES), run("s1", "cargo test", "42 passed"), answer("x", "t", 20))
+        ui.onNodeWithTag("ran-row-run-s1 cargo test").assertTextEquals("cargo test", "in web", "42 passed")
+        ui.onNodeWithTag("ran-row-run-s2 cd ../server && cargo test").assertTextEquals("cargo test", "in server", "17 passed · 8\u00A0s", "Files changed after this.")
+        ui.onNodeWithTag("ran-row-run-s4 cd /home/dev && npm run build").assertTextEquals("cd /home/dev && npm run build", "passed")
+        tap("ran-row-run-s2 cd ../server && cargo test")
+        seen("ran-output")
+        ui.onNodeWithTag("ran-title").assertTextEquals("cargo test", "in server · 17 passed · 8\u00A0s")
+        ui.onNodeWithTag("ran-command", useUnmergedTree = true).assertTextEquals("cd ../server && cargo test")
+    }
+
     /** The rows of What Ran, from top to bottom. */
     private fun rows() = places().filterKeys { it.startsWith("ran-row-") }.entries.sortedBy { it.value.top }.map { it.key.removePrefix("ran-row-") }
 
@@ -493,13 +505,13 @@ internal class WhatRanTest {
     @Test fun nothingOfItIsCutInAnyLook() {
         draw { if (page) Column(Modifier.fillMaxSize().background(ink.sheet)) { RanPage(room, "t") {} } else Rows() }
         val wrong = mutableListOf<String>()
-        for ((theme, window) in LOOKS) for (name in listOf("feet", "rows", "printed")) {
+        for ((theme, window) in LOOKS) for (name in listOf("feet", "rows", "printed", "places", "placed")) {
             main {
                 settings.selectTheme(theme)
                 shown = window
                 page = name != "feet"
-                chat = if (name == "feet") feet() else told(turn("t", 1, EVERY).put("access", "full"), run("s3", LONG, REPORT), answer("x", "t", 20))
-                if (name == "printed") chat!!.room.ran.run { open("t"); open(ChatRan.of(chat!!.room.items.first(), appWords(), Locale.forLanguageTag(window.language))!!.runs[2]) }
+                chat = if (name == "feet") feet() else told(turn("t", 1, if (name.startsWith("place")) PLACES else EVERY).put("access", "full"), run("s3", LONG, REPORT), answer("x", "t", 20))
+                if (name in setOf("printed", "placed")) chat!!.room.ran.run { open("t"); open(ChatRan.of(chat!!.room.items.first(), appWords(), Locale.forLanguageTag(window.language))!!.runs[2]) }
             }
             ui.mainClock.advanceTimeBy(1_000)
             ui.waitForIdle()
@@ -574,6 +586,12 @@ internal class WhatRanTest {
             {"step":"s8","kind":"tests","what":"npm test","how":"running"}],
             "more":2,"others":4,"othersFailed":1,"clips":[{"step":"s9","path":"/Users/ada/Developer/orbit/recordings/status-page.mp4","bytes":4200000}],
             "answers":[{"ask":"a1","said":"yes","what":"git push","by":"Ada’s phone"},{"ask":"a2","said":"no","what":"rm -rf build","by":"MacBook"}],"allowed":1,"refused":1,"unseen":true"""
+        /** In a work with several repositories: in its first, in another one, in one with a long name, and in none of them. */
+        val PLACES = """"line":"passed","about":"tests","n":59,"runs":[
+            {"step":"s1","kind":"tests","what":"cargo test","at":{"id":"1","name":"web","what":"cargo test"},"how":"passed","passed":42},
+            {"step":"s2","kind":"tests","what":"cd ../server && cargo test","at":{"id":"2","name":"server","what":"cargo test"},"how":"passed","passed":17,"ms":8200,"stale":true},
+            {"step":"s3","kind":"tests","what":"cd ../notes && $LONG","at":{"id":"3","name":"customer-notifications-service","what":"$LONG"},"how":"passed","passed":12412,"ms":148000},
+            {"step":"s4","kind":"build","what":"cd /home/dev && npm run build","how":"passed"}]"""
         val LOOKS = listOf(
             "light" to Shown(360.dp), "dark" to Shown(360.dp, language = "tr"), "oled" to Shown(411.dp), "oled" to Shown(360.dp, text = 1.3f, language = "tr"),
             "light" to Shown(360.dp, high = 2_600.dp, text = 2f, language = "tr"), "oled" to Shown(360.dp, high = 2_600.dp, text = 2f), "light" to Shown(700.dp, high = 900.dp),

@@ -89,9 +89,7 @@ private struct ChatRanRow: View {
                 feed.ranPath = [run]
             } label: {
                 line(run.sign, opens: true) {
-                    Text(verbatim: run.what).chatFont(size: ChatType.line, design: .monospaced)
-                        .lineLimit(size.isAccessibilitySize ? 6 : 3)
-                    ChatRanEnd(run: run).chatFont(size: 14, digits: true).foregroundStyle(Ink.secondary)
+                    what(run)
                     if !run.more.isEmpty { quiet(run.more) }
                 }
             }
@@ -145,6 +143,39 @@ private struct ChatRanRow: View {
         }
     }
 
+    /// The command of a run and how that ended. Which of several repositories
+    /// it was in stands after the command where one line has room for both,
+    /// else before how it ended: no name is cut, and a long command keeps the
+    /// whole width.
+    @ViewBuilder private func what(_ run: ChatRan.Run) -> some View {
+        let command = Text(verbatim: run.what).chatFont(size: ChatType.line, design: .monospaced)
+        let lines = size.isAccessibilitySize ? 6 : 3
+        if let place = run.place {
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        command
+                        quiet(place.after)
+                    }
+                    .lineLimit(1).fixedSize()
+                    // The line over it alone says whether there is room.
+                    ended(run).frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    command.lineLimit(lines)
+                    ended(run, in: place.words)
+                }
+            }
+        } else {
+            command.lineLimit(lines)
+            ended(run)
+        }
+    }
+
+    private func ended(_ run: ChatRan.Run, in place: String? = nil) -> some View {
+        ChatRanEnd(run: run, place: place).chatFont(size: 14, digits: true).foregroundStyle(Ink.secondary)
+    }
+
     private func line(_ sign: ChatRan.Sign?, opens: Bool = false, @ViewBuilder words: () -> some View) -> some View {
         HStack(spacing: Self.gap) {
             Group { if let sign { ChatRanSign(sign: sign, size: 16) } else { Color.clear.frame(height: 1) } }
@@ -167,17 +198,21 @@ private struct ChatRanRow: View {
     }
 }
 
-/// How a run ended; of one that goes on, for how long it has.
+/// How a run ended; of one that goes on, for how long it has. Before it
+/// which of several repositories that was in, where nothing over it says so.
 private struct ChatRanEnd: View {
     let run: ChatRan.Run
+    var place: String?
 
     var body: some View {
         if run.began != nil {
-            TimelineView(.periodic(from: .now, by: 1)) { Text(verbatim: run.ended(at: $0.date)) }
+            TimelineView(.periodic(from: .now, by: 1)) { words(run.ended(at: $0.date)) }
         } else {
-            Text(verbatim: run.ended)
+            words(run.ended)
         }
     }
+
+    private func words(_ ended: String) -> Text { Text(verbatim: (place.map { $0 + " · " } ?? "") + ended) }
 }
 
 /// A run opened from What Ran: its command whole, what there is to know of
@@ -215,7 +250,7 @@ struct ChatRanOutput: View {
         let run = run
         let fetched = fetched
         let step = fetched ?? held
-        let command = step?.copied ?? run.what
+        let command = step?.copied ?? run.typed
         // What the phone holds is little, and all of it is laid out: so this
         // opens at its end, where it is told how it ended. The rest may be as
         // long as a file: each part is laid out as it comes into sight.
@@ -249,7 +284,7 @@ struct ChatRanOutput: View {
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .defaultScrollAnchor(.top, for: .alignment)
         .navigationTitle(Text(verbatim: run.what)).navigationBarTitleDisplayMode(.inline)
-        .barSubtitle(run.ended, sheet: true)
+        .barSubtitle([run.place?.words, run.ended].compactMap { $0 }.joined(separator: " · "), sheet: true)
         // Over the connection that is there, or once there is one again.
         .task(id: misses ? again : nil) {
             while misses, !Task.isCancelled, await !fetch() { try? await Task.sleep(for: .seconds(1)) }

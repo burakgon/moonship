@@ -221,6 +221,32 @@ class ChatRanTest {
         }
     }
 
+    /** Where the work has several repositories each run says which it was in, and its command goes without the way there. */
+    @Test fun aRunInOneOfSeveralRepositoriesSaysWhich() {
+        val members = """"line":"passed","about":"tests","n":59,"runs":[
+            {"step":"s1","kind":"tests","what":"cargo test","at":{"id":"01","name":"web","what":"cargo test"},"how":"passed","passed":42},
+            {"step":"s2","kind":"tests","what":"cd \"/home/dev/Acme Work/server\" && cargo test","at":{"id":"02","name":"server","what":"cargo test"},"how":"passed","passed":17,"ms":8200},
+            {"step":"s3","kind":"build","what":"cd /home/dev && npm run build","how":"passed"},
+            {"step":"s4","kind":"lint","what":"cd ../docs && make lint","at":{"id":"03","name":"documentation-and-handbook","what":"make lint"},"how":"passed"}]""".lines().joinToString("") { it.trim() }
+        for ((turkish, words) in listOf(
+            false to listOf("cargo test in web | 42 passed", "cargo test in server | 17 passed · 8 s", "cd /home/dev && npm run build | passed", "make lint in documenta…handbook | passed"),
+            true to listOf("cargo test · web | 42 geçti", "cargo test · server | 17 geçti · 8 sn", "cd /home/dev && npm run build | geçti", "make lint · documenta…handbook | geçti"),
+        )) {
+            val ran = ran(members, turkish)!!
+            assertEquals(words, ran.runs.map { told(ChatRan.Row.Ran(it)) })
+            assertEquals("the button says what it did", if (turkish) "59 test geçti" else "59 tests passed", ran.line.words)
+            assertEquals(if (turkish) listOf("web", "server", null, "documenta…handbook") else listOf("in web", "in server", null, "in documenta…handbook"), ran.runs.map { it.place?.words })
+            // To copy one it is there as it was typed.
+            assertEquals("cd \"/home/dev/Acme Work/server\" && cargo test", ran.runs[1].typed)
+            assertEquals("two of the same command are two", 4, ran.runs.map { it.id }.distinct().size)
+        }
+        // One that is not told whole, and one of a project with one repository: as it was typed.
+        for (at in listOf("", ""","at":{"id":"3"}""", ""","at":{"id":"3","name":"","what":"make lint"}""", ""","at":{"id":"3","name":"docs"}""", ""","at":"docs"""")) {
+            val told = ran(""""line":"passed","about":"lint","runs":[{"step":"s","kind":"lint","what":"cd ../docs && make lint","how":"passed"$at}]""")!!.runs.single()
+            assertEquals(at, listOf("cd ../docs && make lint", null), listOf(told.what, told.place))
+        }
+    }
+
     /** The endings are those the number or the name is read with. */
     @Test fun turkishEndsANumberAndANameAsTheyAreRead() {
         val english = ran(""""line":"untested"""")!!
@@ -248,7 +274,7 @@ class ChatRanTest {
     /** A row in words: its sign where it is not the run's own, then all it says. */
     private fun told(row: ChatRan.Row): String = when (row) {
         is ChatRan.Row.Untested -> "untested | ${row.words}"
-        is ChatRan.Row.Ran -> listOf(row.run.what, row.run.ended.replace('\u00A0', ' '), row.run.more).filter { it.isNotEmpty() }.joinToString(" | ")
+        is ChatRan.Row.Ran -> listOf(listOfNotNull(row.run.what, row.run.place?.after).joinToString(" "), row.run.ended.replace('\u00A0', ' '), row.run.more).filter { it.isNotEmpty() }.joinToString(" | ")
         is ChatRan.Row.Rest -> listOfNotNull(row.words, row.failed).joinToString(" | ")
         is ChatRan.Row.Pictures -> "pictures " + row.all.joinToString { it.id }
         is ChatRan.Row.Clip -> "${row.words} | ${row.path}"
