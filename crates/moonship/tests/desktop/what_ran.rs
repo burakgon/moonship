@@ -151,7 +151,7 @@ fn cases() -> Vec<Case> {
             "3 pictures, 1 recording",
             &["shots shots shots", "[recording] clip.mp4 4.2 MB"],
         ),
-        (vec![card("p1", "git push", "allow"), card("p2", "rm -rf build", "deny")], "1 allowed, 1 not", &["[allowed] Allowed git push · you, on Ada’s iPhone", "[refused] Don’t Allow: rm -rf build · you, on Ada’s iPhone"]),
+        (vec![card("p1", "git push", "allow"), card("p2", "rm -rf build", "deny")], "1 allowed, 1 not", &["[allowed] Allowed git push · you, on Ada’s iPhone", "[refused] Not allowed: rm -rf build · you, on Ada’s iPhone"]),
     ]
 }
 

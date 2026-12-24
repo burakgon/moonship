@@ -2021,7 +2021,7 @@ mod tests {
             words(row).lines().collect::<Vec<_>>(),
             [
                 "[allowed] Allowed git push · you, here",
-                "[refused] Don’t Allow: rm -rf target · you, on Ada’s iPhone",
+                "[refused] Not allowed: rm -rf target · you, on Ada’s iPhone",
                 "[allowed] Always Allow npm test in This Chat · you, on Ada’s iPhone",
                 "[allowed] Allowed Preview",
                 "[refused] Not allowed: git fetch · you, on Ada’s iPhone",
@@ -2029,7 +2029,7 @@ mod tests {
             ]
         );
         let cards: Vec<String> = built.rows.iter().filter(|row| matches!(row.body, Body::Answered { .. })).map(words).collect();
-        assert_eq!(cards[..2], ["Allowed git push · you, here", "Don’t Allow: rm -rf target · you, on Ada’s iPhone"]);
+        assert_eq!(cards[..2], ["Allowed git push · you, here", "Not allowed: rm -rf target · you, on Ada’s iPhone"]);
     }
 
     #[test]
