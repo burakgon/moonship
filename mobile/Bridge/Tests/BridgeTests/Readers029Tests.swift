@@ -572,6 +572,24 @@ private func line(_ json: String) -> [String: ChatValue] {
         for (english, turkish) in notes { #expect(words.sentences(english) == turkish) }
     }
 
+    /// Why a file of Moonship's own does not read is said with the rest of
+    /// its sentence, to its last word.
+    @Test func whyAFileOfMoonshipsDoesNotReadIsSaid() throws {
+        let words = try turkish
+        let sentences = [
+            "Moonship could not read your MCP servers in ~/.config/moonship/mcp-servers: others may read it, and Moonship reads it only as its owner’s alone (mode 600, it is 644). It changes none of them until that file reads again.":
+                "Moonship MCP sunucularınızı okuyamadı (~/.config/moonship/mcp-servers): dosyayı başkaları da okuyabiliyor, Moonship ise onu yalnızca sahibine açıksa okur (izinleri 600 olmalı, şimdi 644). O dosya yeniden okunana kadar hiçbirini değiştirmez.",
+            "Moonship could not read your MCP servers in ~/.config/moonship/mcp-servers: its server linear does not read (it has no name). It changes none of them until that file reads again.":
+                "Moonship MCP sunucularınızı okuyamadı (~/.config/moonship/mcp-servers): içindeki linear sunucusu okunamıyor (it has no name). O dosya yeniden okunana kadar hiçbirini değiştirmez.",
+            "Moonship could not read the projects’ settings in ~/.config/moonship/projects: it is a link, and Moonship reads only a file of its own there. It changes none of them until that file reads again.":
+                "Moonship projelerin ayarlarını okuyamadı (~/.config/moonship/projects): dosya bir bağlantı, Moonship ise orada yalnızca dosyanın kendisini okur. O dosya yeniden okunana kadar hiçbirini değiştirmez.",
+        ]
+        for (english, turkish) in sentences {
+            #expect(words.sentences(english) == turkish)
+            #expect(words.local(english) == turkish)
+        }
+    }
+
     /// Who made a task, in the computer's three forms,
     /// said in Turkish wherever a phone shows one, and nowhere else.
     @Test func aMakerIsSaidWhereAMakerStands() throws {

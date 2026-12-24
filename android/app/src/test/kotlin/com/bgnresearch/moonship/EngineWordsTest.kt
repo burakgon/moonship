@@ -211,6 +211,27 @@ class EngineWordsTest {
         assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
     }
 
+    /** Why a file of Moonship's own does not read is said with the rest of its sentence, to its last word. */
+    @Test fun whyAFileOfMoonshipsDoesNotReadIsSaidInTurkish() {
+        for ((english, turkish) in listOf(
+            "Moonship could not read your MCP servers in ~/.config/moonship/mcp-servers: others may read it, and Moonship reads it only as its " +
+                "owner’s alone (mode 600, it is 644). It changes none of them until that file reads again." to
+                "Moonship MCP sunucularınızı okuyamadı (~/.config/moonship/mcp-servers): dosyayı başkaları da okuyabiliyor, Moonship ise onu " +
+                "yalnızca sahibine açıksa okur (izinleri 600 olmalı, şimdi 644). O dosya yeniden okunana kadar hiçbirini değiştirmez.",
+            "Moonship could not read your MCP servers in ~/.config/moonship/mcp-servers: its server linear does not read (it has no name). It " +
+                "changes none of them until that file reads again." to
+                "Moonship MCP sunucularınızı okuyamadı (~/.config/moonship/mcp-servers): içindeki linear sunucusu okunamıyor (it has no name). O " +
+                "dosya yeniden okunana kadar hiçbirini değiştirmez.",
+            "Moonship could not read the projects’ settings in ~/.config/moonship/projects: it is a link, and Moonship reads only a file of its " +
+                "own there. It changes none of them until that file reads again." to
+                "Moonship projelerin ayarlarını okuyamadı (~/.config/moonship/projects): dosya bir bağlantı, Moonship ise orada yalnızca " +
+                "dosyanın kendisini okur. O dosya yeniden okunana kadar hiçbirini değiştirmez.",
+        )) {
+            assertEquals(english, turkish, words.sentences(english))
+            assertEquals(english, turkish, words.say(english))
+        }
+    }
+
     /** The two kinds of notification of 0.31 as the Core words them (`usage/alerts.rs`): the limit's name a renewed one
      * carries and the time a banked reset ends in come out whole in Turkish; a name no row knows stays as the Core wrote it. */
     @Test fun aRenewedLimitAndABankedResetAreSaidWhole() {
