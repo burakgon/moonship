@@ -32,7 +32,8 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
             asked.append(words)
             let said = answers[words.first ?? ""] ?? "Unknown Projects command."
             var answer = Writer()
-            answer.tag(said.hasPrefix("{") ? 18 : 4)
+            // A list, a name to a line, is an answer too.
+            answer.tag(said.hasPrefix("{") || said.hasSuffix("\n") ? 18 : 4)
             answer.string(said)
             var whole = Writer()
             whole.blob(answer.data)
@@ -433,12 +434,13 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         #expect(read.repos.map(\.from?.name) == ["main", "develop", nil])
         #expect(read.repos.map(\.here?.name) == ["half-done", "develop", nil])
         #expect(read.repos.map(\.why) == ["", "", "Make the first commit there to start branches."])
+        #expect(read.repos.map(\.at) == [".", "../server", "../notes"])
         #expect(read.repos[0].id == project.id && read.beside.isEmpty && read.left.isEmpty)
 
         computer.answers["bases"] = try works("bases in a folder")
         let folder = try await bridge.bases(of: project.id)
         #expect(folder.beside == ["README.md", "docs"] && folder.left == ["recording.mov"])
-        #expect(folder.repos.map(\.from?.id.digits) == [key(1), key(2)])
+        #expect(folder.repos.map(\.from?.id.digits) == [key(1), key(2)] && folder.repos.map(\.at) == ["api", "web"])
 
         // One without a place to start from has no tick, whatever is told.
         func change(_ at: Int, _ what: @escaping (inout [String: Any]) -> Void) throws -> String {
@@ -450,6 +452,12 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         }
         computer.answers["bases"] = try change(2) { $0["ticked"] = true }
         #expect(try await bridge.bases(of: project.id).repos[2].ticked == false)
+        // The way there is for names alone: one it is not told of can start
+        // all the same.
+        for way in ["a\nb", 3, nil] as [Any?] {
+            computer.answers["bases"] = try change(1) { $0["at"] = way }
+            #expect(try await bridge.bases(of: project.id).repos[1].at == "")
+        }
         // One that says neither where nor why cannot be offered.
         for told in try [
             change(1) { $0["from"] = nil }, change(1) { $0["here"] = "main" }, change(2) { $0["why"] = nil },
@@ -465,6 +473,21 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         // Nothing was committed anywhere yet.
         computer.answers["bases"] = "Make the first commit before creating a workspace."
         await #expect(throws: WorkspaceIssue.noHistory) { try await bridge.bases(of: project.id) }
+    }
+
+    @Test @MainActor func theFilesOfARepositoryAreToldAsTheyAreThereAndAsTheyAreOnABranch() async throws {
+        let (computer, project, _) = try await computer(["files": "README.md\nsrc/a b.rs\nsrc/ı\r.rs\n"])
+        let bridge = try #require(computer.bridge)
+        let server = project.repos[1].id
+        let names = ["README.md", "src/a b.rs", "src/ı\r.rs"]
+        #expect(try await bridge.files(of: server) == names)
+        #expect(try await bridge.files(of: server, on: Data(digits: key(3))) == names)
+        #expect(computer.asked("files") == [["files", id(2)], ["files", id(2), key(3)]])
+        computer.answers["files"] = nil
+        await #expect(throws: BridgeFailure.remote("Unknown Projects command.")) { try await bridge.files(of: server) }
+        // The ids of another connection name nothing on this one.
+        let (_, other, _) = try await self.computer([:])
+        await #expect(throws: WorkspaceIssue.changed) { try await bridge.files(of: other.id) }
     }
 
     @Test @MainActor func aStartNamesTheRepositoriesAndWhereItBeginsInEach() async throws {

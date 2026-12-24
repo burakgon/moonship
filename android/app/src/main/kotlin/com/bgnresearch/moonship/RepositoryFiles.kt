@@ -70,18 +70,13 @@ internal class FilePart(val place: FilePlace, val name: String?, val catalog: Pr
 /** Of how many repositories the files are listed at the same time. */
 private const val AT_ONCE = 4
 
-/** [own], the files of the folder a Terminal is in, with those of [all] repositories of its project, in their order; what is in none of them comes last.
- * [list] asks the computer for those of one, and one that cannot be listed is left out. */
-internal suspend fun filesOfAll(
-    home: FilePlace, own: ProjectCatalog, all: List<ProjectRepository>, list: suspend (ProjectRepository) -> ProjectCatalog,
-): List<FilePart> {
-    val here = all.firstOrNull { it.folder == own.root }
-    val parts = mutableListOf<FilePart>()
-    for (some in all.filter { it !== here }.chunked(AT_ONCE)) parts += coroutineScope {
+/** What [read] finds for each, in their order; what cannot be read is left out. */
+internal suspend fun <A, B : Any> List<A>.readEach(read: suspend (A) -> B): List<B> = chunked(AT_ONCE).flatMap { some ->
+    coroutineScope {
         some.map { one ->
             async {
                 try {
-                    FilePart(FilePlace(one.folder, one), one.name, list(one))
+                    read(one)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -90,6 +85,15 @@ internal suspend fun filesOfAll(
             }
         }.awaitAll().filterNotNull()
     }
+}
+
+/** [own], the files of the folder a Terminal is in, with those of [all] repositories of its project, in their order; what is in none of them comes last.
+ * [list] asks the computer for those of one, and one that cannot be listed is left out. */
+internal suspend fun filesOfAll(
+    home: FilePlace, own: ProjectCatalog, all: List<ProjectRepository>, list: suspend (ProjectRepository) -> ProjectCatalog,
+): List<FilePart> {
+    val here = all.firstOrNull { it.folder == own.root }
+    val parts = all.filter { it !== here }.readEach { FilePart(FilePlace(it.folder, it), it.name, list(it)) }.toMutableList()
     // Its folder can be written in another way than the computer names it there, as over a link: then it is the one with the same root.
     val same = parts.filter { it.catalog.root == own.root }.toSet()
     parts -= same

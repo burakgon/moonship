@@ -55,6 +55,8 @@ internal class StartSeveral private constructor(private val told: StartBranches,
         val usual: BranchBase?, val here: BranchBase?,
         /** The branch chosen for it, by its name. */
         val chosen: String?,
+        /** The way to it in the new work from where its agent starts; "" where its computer does not say. */
+        val at: String,
     ) {
         private val base get() = if (chosen == HEAD) here else usual
         /** It starts from a commit no branch is at. */
@@ -62,6 +64,13 @@ internal class StartSeveral private constructor(private val told: StartBranches,
         /** What it starts from, as a person knows it: a branch by its name, the default one by its own wherever its newest commit is, and a commit by the start of its number. */
         val from: String get() = if (commit) base?.short.orEmpty().take(7) else chosen ?: usual?.name?.removePrefix("origin/").orEmpty()
         fun starts(base: BranchBase) = base.name == (chosen ?: usual?.name)
+
+        /** Its files as they are on that branch, each by the way [at] to it. */
+        fun files(at: String): StartFiles? {
+            val name = chosen ?: usual?.name ?: return null
+            val base = listOfNotNull(usual, here).firstOrNull { it.name == name }
+            return StartFiles(asks, at, base?.key, name.takeIf { base == null })
+        }
     }
 
     /** Why the tick of one stays as it is. */
@@ -82,11 +91,11 @@ internal class StartSeveral private constructor(private val told: StartBranches,
             val there = source.repositories.let { rows -> rows.firstOrNull { known != null && it.source == known.source } ?: rows.firstOrNull { it.name == one.name } }
             val own = at == 0 && (project ?: source).git
             One(one.id, (if (there == null && own && source.repositories.isEmpty()) source.id else there?.id) ?: one.id, one.name, own,
-                one.why.isEmpty() && (own || chosen.on?.contains(one.id) ?: one.ticked), one.why, one.from, one.here, chosen.from[one.id])
+                one.why.isEmpty() && (own || chosen.on?.contains(one.id) ?: one.ticked), one.why, one.from, one.here, chosen.from[one.id], one.at)
         }
         // Somewhere it has to be.
         val first = if (all.none { it.ticked }) all.firstOrNull { it.why.isEmpty() } else null
-        ones = all.map { if (it === first) One(it.id, it.asks, it.name, it.own, true, it.why, it.usual, it.here, it.chosen) else it }
+        ones = all.map { if (it === first) One(it.id, it.asks, it.name, it.own, true, it.why, it.usual, it.here, it.chosen, it.at) else it }
     }
 
     val taking get() = ones.filter { it.ticked }
@@ -98,6 +107,14 @@ internal class StartSeveral private constructor(private val told: StartBranches,
     val large get() = told.large
     /** The branches that came along are of this one. */
     val first: One? get() = told.repositories.firstOrNull { it.ticked }?.let { one -> ones.firstOrNull { it.id == one.id } } ?: ones.firstOrNull()
+
+    /** What "@" names files of in the new work: of the project's own, or of what goes along from the folder [source] where that is in no Git, and then of the others that
+     * get the branch. */
+    fun files(source: String): List<StartFiles>? {
+        val own = ones.firstOrNull { it.own }
+        val first = if (own == null) StartFiles(source) else own.files("") ?: return null
+        return listOf(first) + taking.filter { it !== own && it.at.isNotEmpty() }.mapNotNull { it.files(it.at) }
+    }
 
     fun fixed(one: One): Fixed? = when {
         one.why.isNotEmpty() -> Fixed.Never

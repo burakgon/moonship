@@ -172,15 +172,13 @@ internal open class ChangesComputer(override val scope: CoroutineScope, val answ
         Snapshot.sendApplyNotifications()
         delay(30)
     }
+}
 
-    private companion object {
-        /** What stands in a request, word by word. */
-        fun spoken(request: Request): List<String> {
-            val frame = ByteBuffer.wrap(Request::class.java.getDeclaredField("frame").apply { isAccessible = true }.get(request) as ByteArray).order(ByteOrder.LITTLE_ENDIAN)
-            frame.position(5)
-            return List(frame.getInt()) { ByteArray(frame.getInt()).also { word -> frame.get(word) }.decodeToString() }
-        }
-    }
+/** What stands in a request, word by word. */
+internal fun spoken(request: Request): List<String> {
+    val frame = ByteBuffer.wrap(Request::class.java.getDeclaredField("frame").apply { isAccessible = true }.get(request) as ByteArray).order(ByteOrder.LITTLE_ENDIAN)
+    frame.position(5)
+    return List(frame.getInt()) { ByteArray(frame.getInt()).also { word -> frame.get(word) }.decodeToString() }
 }
 
 /** What a computer's changes do with these [answers]. What the book keeps going ends with the [test]. */

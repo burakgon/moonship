@@ -79,6 +79,9 @@ struct StartSeveral {
         let usual, here: WorkspaceBase?
         /// The branch chosen for it, by its name.
         let chosen: String?
+        /// The way to it in the new work from where its agent starts; ""
+        /// where its computer does not say.
+        let at: String
 
         /// It starts from a commit no branch is at.
         var commit: Bool { (chosen ?? usual?.name) == WorkspaceBase.head }
@@ -90,6 +93,13 @@ struct StartSeveral {
             return chosen ?? usual.map { Onward.plain($0.name) } ?? ""
         }
         func starts(from base: WorkspaceBase) -> Bool { base.name == chosen ?? usual?.name }
+
+        /// Its files as they are on that branch, each by the way `at` to it.
+        func files(at: String) -> StartFiles? {
+            guard let name = chosen ?? usual?.name else { return nil }
+            let base = [usual, here].compactMap { $0 }.first { $0.name == name }
+            return StartFiles(id: asks, at: at, key: base?.id, branch: base == nil ? name : nil)
+        }
     }
 
     /// Why the tick of one stays as it is.
@@ -132,7 +142,7 @@ struct StartSeveral {
             return One(
                 id: one.id, asks: there?.id ?? (own && source.repos.isEmpty ? source.id : one.id), name: one.name,
                 own: own, ticked: one.why.isEmpty && (own || chosen.on?.contains(one.id.word) ?? one.ticked),
-                why: one.why, usual: one.from, here: one.here, chosen: chosen.from[one.id.word])
+                why: one.why, usual: one.from, here: one.here, chosen: chosen.from[one.id.word], at: one.at)
         }
         // Somewhere it has to be.
         var ones = all
@@ -156,6 +166,15 @@ struct StartSeveral {
     /// The project's own, where it is the one that keeps the others from
     /// starting.
     var lacks: String? { ones.first { $0.own && !$0.why.isEmpty }?.name }
+
+    /// What "@" names files of in the new work: of the project's own, or of
+    /// what goes along from the folder `source` where that is in no Git, and
+    /// then of the others that get the branch.
+    func files(in source: ProjectID) -> [StartFiles]? {
+        let own = ones.first(where: \.own)
+        guard let first = own.map({ $0.files(at: "") }) ?? StartFiles(id: source) else { return nil }
+        return [first] + taking.filter { !$0.own && !$0.at.isEmpty }.compactMap { $0.files(at: $0.at) }
+    }
 
     func fixed(_ one: One) -> Fixed? {
         if !one.why.isEmpty { return .never }

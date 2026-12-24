@@ -5,6 +5,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import org.junit.Test
@@ -284,6 +285,9 @@ internal class TourRepositories : SceneTour() {
             shot("repos-work-named", 600)
             write("new-workspace-task")
             shot("repos-work-keyboard", 500)
+            node("new-workspace-task").performTextInput(" @re")
+            wait("suggest-../server/README.md")
+            shot("repos-work-names", 500)
             hide()
             main { fleet.back(); fleet.app.starts.end(draft) }
         }

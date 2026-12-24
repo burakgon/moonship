@@ -55,6 +55,8 @@ data class RepositoryBase(
     val here: BranchBase?,
     /** Why no branch can start there. */
     val why: String = "",
+    /** The way to it in the new work from where its agent starts, such as "../server": "." is that folder. "" where the computer does not say. */
+    val at: String = "",
 ) {
     internal companion object {
         /** None where the project has one repository, or its computer keeps one for each. */
@@ -63,7 +65,8 @@ data class RepositoryBase(
             val here = (opt("here") as? JSONObject)?.base()
             val why = (opt("why") as? String).orEmpty().take(2000)
             verify(from != null && here != null || why.isNotEmpty())
-            RepositoryBase(text("id"), text("name"), opt("ticked") == true && from != null, from, here, why).also { verify(it.id.safeLabel() && ids.add(it.id)) }
+            val at = (opt("at") as? String)?.takeIf { it.safeLabel(4096) }.orEmpty()
+            RepositoryBase(text("id"), text("name"), opt("ticked") == true && from != null, from, here, why, at).also { verify(it.id.safeLabel() && ids.add(it.id)) }
         }
     }
 }

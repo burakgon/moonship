@@ -190,6 +190,21 @@ internal class StartNow(
         val place = draft.place?.takeIf { it != StartPlace.Row } ?: last.place ?: StartPlace.Main
         return if (place == StartPlace.Folder && !sharesFolder) StartPlace.Main else place
     }
+    /** What "@" names files of, that in which its agent starts first: of the folders the work goes in, as they are, or of the branch it starts from in each. Null as long as that
+     * is not known. */
+    val files: List<StartFiles>? get() {
+        val source = source ?: return null
+        val place = place
+        if (place == StartPlace.Row || place == StartPlace.Folder) {
+            val folder = row ?: home ?: source
+            return listOf(StartFiles(folder.id)) + folder.repositories.filter { it.id != folder.id && !it.missing }.map { StartFiles(it.id, it.at) }
+        }
+        several?.let { return it.files(source.id) }
+        val base = (if (place is StartPlace.From) branches?.bases?.named(place.name) else defaultBase) ?: return null
+        // In a folder without Git what lies beside its one repository goes along.
+        val only = source.repositories.singleOrNull()?.takeIf { !source.git } ?: return listOf(StartFiles(source.id, key = base.key))
+        return listOf(StartFiles(source.id), StartFiles(only.id, branches?.repositories?.singleOrNull()?.at?.ifEmpty { null } ?: only.at, base.key))
+    }
     /** Who is at work in the project's own folders, and in which of its repositories where nobody is in the one that agents start in. */
     private val workers: Pair<List<Worker>, List<String>> get() {
         val there = there ?: return emptyList<Worker>() to emptyList()

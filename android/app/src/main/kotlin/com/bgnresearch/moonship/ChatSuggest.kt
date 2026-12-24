@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -180,9 +181,10 @@ internal fun suggestions(room: ChatRoom, session: Session): Suggestions? {
 }
 
 /** The commands or files that may be meant, in the plane over the field: the likeliest on top, some four and a half of them in sight, so that
- * one sees there are more. */
+ * one sees there are more. [reading] and [unread] stand there for files that are on their way, or did not come. */
 @Composable
-internal fun SuggestionList(all: Suggestions, modifier: Modifier = Modifier, choose: (Suggestion) -> Unit) {
+internal fun SuggestionList(all: Suggestions, modifier: Modifier = Modifier, @StringRes reading: Int = R.string.foot_reading_files,
+    @StringRes unread: Int = R.string.foot_no_files, choose: (Suggestion) -> Unit) {
     val state = rememberLazyListState()
     LaunchedEffect(all.sought.word) { state.scrollToItem(0) }
     val row = maxOf(Measure.target, with(LocalDensity.current) { Type.row.lineHeight.toDp() } + 12.dp)
@@ -192,7 +194,7 @@ internal fun SuggestionList(all: Suggestions, modifier: Modifier = Modifier, cho
             Row(Modifier.fillMaxWidth().heightIn(min = row).padding(horizontal = Measure.inset, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Measure.gap)) {
                 if (all.reads) TurningRing(size = 18.dp.grown())
-                Text(t(if (all.reads) R.string.foot_reading_files else R.string.foot_no_files), color = ink.muted, style = Type.row)
+                Text(t(if (all.reads) reading else unread), color = ink.muted, style = Type.row)
             }
         }
         items(all.rows, key = { it.value }) { one -> SuggestionRow(one, all.sought.file, row) { choose(one) } }

@@ -165,6 +165,12 @@ internal class StartDraft(
         selection = TextRange(at + words.length)
     }
 
+    /** Other words stand in the field, and the caret in them. */
+    fun write(words: String, caret: Int) = field.edit {
+        replace(0, length, words)
+        selection = TextRange(caret)
+    }
+
     /** The words were taken out of the field, by whichever way: those files that were missed for them are missed no more. */
     fun emptied() { if (field.text.isEmpty()) missing = emptyList() }
 

@@ -1,6 +1,8 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.BranchBase
+import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.ProjectDirectory
 import com.bgnresearch.moonship.bridge.ProjectListing
 import com.bgnresearch.moonship.bridge.Reply
@@ -12,6 +14,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -218,6 +221,84 @@ class StartRepositoriesTest {
         // On no branch it goes on from its commit.
         val off = fix.copy(repositories = fix.repositories.mapIndexed { at, one -> if (at == 0) one else one.copy(branch = "") })
         assertEquals(HEAD, StartTicks.of(off, beside)!!.from[id(2)])
+    }
+
+    /** "@" finds what the work will have: each repository it takes, by the way its agent goes there. */
+    @Test fun filesAreNamedOfEveryRepositoryTheWorkTakes() {
+        fun key(at: Int) = "%064x".format(at)
+        val read = read()
+        val now = StartNow(there(), draft(), read)
+        assertEquals(listOf(StartFiles(id(1), key = key(2)), StartFiles(id(2), "../server", key(3))), now.files)
+        // One that gets no branch has no files there.
+        val alone = now.several!!.run { turned(ones[1]) }
+        assertEquals(listOf(StartFiles(id(1), key = key(2))), StartNow(there(), draft(ticks = alone), read).files)
+        // Of a branch that was chosen only the name may be known.
+        val elsewhere = StartTicks(from = mapOf(id(1) to "half-done", id(2) to "next"))
+        assertEquals(listOf(StartFiles(id(1), key = key(1)), StartFiles(id(2), "../server", branch = "next")), StartNow(there(), draft(ticks = elsewhere), read).files)
+        // The project's own folders have all of them, whatever is ticked, as they are.
+        assertEquals(listOf(StartFiles(id(1)), StartFiles(id(2), "../server")), StartNow(there(), draft(place = StartPlace.Folder, ticks = alone), read).files)
+        val gone = web.copy(repositories = web.repositories.mapIndexed { at, one -> one.copy(missing = at == 1) })
+        assertEquals(listOf(StartFiles(id(1))), StartNow(there(beside.with(workspaces = listOf(gone))), draft(gone, StartPlace.Folder), read).files)
+        // So has the folder of a work, and one that goes on from it is asked for there.
+        val mine = fix.repositories.map { it.id }
+        assertEquals(listOf(StartFiles(mine[0]), StartFiles(mine[1], "../server")), StartNow(there(), draft(fix, StartPlace.Row), read(source = fix)).files)
+        assertEquals(listOf(StartFiles(mine[0], branch = "ms/fix"), StartFiles(mine[1], "../server", branch = "ms/fix")),
+            StartNow(there(), draft(fix, StartPlace.Main, StartTicks.of(fix, beside)), read(source = fix)).files)
+        // Not before it is known what it starts from.
+        assertNull(StartNow(there(), draft()).files)
+    }
+
+    @Test fun inAFolderWithoutGitWhatLiesThereIsNamedToo() {
+        fun key(at: Int) = "%064x".format(at)
+        val acme = folder.workspaces[0]
+        val ids = acme.repositories.map { it.id }
+        val read = read("bases in a folder", acme) { all -> ids.forEachIndexed { at, id -> all.getJSONArray("repositories").getJSONObject(at).put("id", id) } }
+        assertEquals(listOf(StartFiles(acme.id), StartFiles(ids[0], "api", key(1)), StartFiles(ids[1], "web", key(2))), StartNow(there(folder), draft(acme), read).files)
+        assertEquals(listOf(StartFiles(acme.id), StartFiles(ids[0], "api"), StartFiles(ids[1], "web")), StartNow(there(folder), draft(acme, StartPlace.Folder), read).files)
+        // One that holds one repository, which no page names.
+        val (only, work) = Examples.folderOfOne()
+        val listing = folder.with(workspaces = listOf(only, work))
+        val one = read("bases in a folder", only) { it.getJSONArray("repositories").remove(0) }
+        assertEquals(listOf(StartFiles(only.id), StartFiles(ids[1], "web", key(1))), StartNow(there(listing), draft(only), one).files)
+        assertEquals(listOf(StartFiles(only.id), StartFiles(ids[1], "web")), StartNow(there(listing), draft(only, StartPlace.Folder), one).files)
+    }
+
+    @Test fun withOneRepositoryItsFilesAreNamedAsTheWorkHasThem() {
+        fun key(at: Int) = "%064x".format(at)
+        val row = web.copy(repositories = emptyList())
+        val (listing, read) = beside.with(workspaces = listOf(row)) to read { it.remove("repositories") }
+        fun files(place: StartPlace?) = StartNow(there(listing), draft(row, place), read).files
+        assertEquals(listOf(StartFiles(id(1), key = key(2))), files(null))
+        assertEquals(listOf(StartFiles(id(1), key = key(1))), files(StartPlace.From("half-done")))
+        assertEquals(listOf(StartFiles(id(1))), files(StartPlace.Folder))
+        assertNull(files(StartPlace.From("gone")))
+    }
+
+    @Test fun aRepositoryThatCannotBeReadKeepsNoOtherFromBeingNamed() = runBlocking {
+        val key = "%064x".format(3)
+        val asked = ArrayList<List<String>>()
+        val studio = ProjectDirectory { request ->
+            val words = spoken(request).also { asked += it }
+            Reply.Text(when (words.drop(1)) {
+                listOf("1") -> "README.md\nsrc/draw.rs\n"
+                listOf("2", key) -> "src/draw.rs\nsrc/page.rs\n"
+                listOf("4") -> """{"version":1,"bases":[{"key":"$key","name":"next","detail":"Local branch","short":"1"}]}"""
+                listOf("4", key) -> "next.md\n"
+                else -> throw LinkException(Failure.Remote, "These files cannot be read.")
+            })
+        }
+        val all = listOf(StartFiles("1"), StartFiles("2", "../server", key), StartFiles("3", "../gone"), StartFiles("4", "../docs", branch = "next"), StartFiles("4", "../old", branch = "old"))
+        val soon = ArrayList<List<String>>()
+        val named = all.named(studio) { soon += it.toList() }
+        assertEquals(listOf("src/draw.rs", "../server/src/draw.rs"), named.mentioned("draw"))
+        assertEquals(setOf("README.md", "src/draw.rs", "../server/src/draw.rs", "../server/src/page.rs", "../docs/next.md"), named.toSet())
+        // Its own are there before the others.
+        assertEquals(listOf(listOf("README.md", "src/draw.rs")), soon)
+        assertTrue(asked.toString(), asked.containsAll(listOf(listOf("files", "1"), listOf("files", "2", key), listOf("files", "4", key))))
+        // Without those of the folder its agent starts in there is nothing to say; a computer of before the question names none.
+        assertThrows(LinkException::class.java) { runBlocking { listOf(StartFiles("3"), StartFiles("1", "../web")).named(studio) } }
+        val older = ProjectDirectory { throw LinkException(Failure.Remote, "Unknown Projects command.") }
+        assertTrue(all.named(older).isEmpty())
     }
 
     @Test fun aProjectThatHadOneRepositoryKeepsWhatWasChosenForIt() {

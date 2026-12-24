@@ -201,10 +201,14 @@ class RepositoriesTest {
         assertEquals(listOf("web" to true, "server" to true, "notes" to false), read.repositories.map { it.name to it.ticked })
         assertEquals(listOf("main" to "half-done", "develop" to "develop", null to null), read.repositories.map { it.from?.name to it.here?.name })
         assertEquals(listOf("", "", "Make the first commit there to start branches."), read.repositories.map { it.why })
+        assertEquals(listOf(".", "../server", "../notes"), read.repositories.map { it.at })
         assertTrue(read.loose.isEmpty() && read.large.isEmpty())
         val folder = works("bases in a folder") { bases(id(1)) }
         assertEquals(listOf("README.md", "docs") to listOf("recording.mov"), folder.loose to folder.large)
-        assertEquals(listOf(key(1), key(2)), folder.repositories.map { it.from?.key })
+        assertEquals(listOf(key(1) to "api", key(2) to "web"), folder.repositories.map { it.from?.key to it.at })
+        // The way there is for names alone: one it is not told of can start all the same.
+        assertEquals(listOf("", ""), works("bases", { for (at in 0..1) it.getJSONArray("repositories").getJSONObject(at).put("at", if (at == 0) JSONObject.NULL else "a\nb") }) { bases(id(1)) }
+            .repositories.take(2).map { it.at })
         // One without a place to start from has no tick, whatever is told, and one that says neither where nor why cannot be offered.
         assertFalse(works("bases", { it.getJSONArray("repositories").getJSONObject(2).put("ticked", true) }) { bases(id(1)) }.repositories[2].ticked)
         for (change in listOf<(JSONArray) -> Unit>({ it.getJSONObject(1).remove("from") }, { it.getJSONObject(1).put("here", "main") }, { it.getJSONObject(2).remove("why") },
@@ -212,6 +216,27 @@ class RepositoriesTest {
             assertThrows(LinkException::class.java) { works("bases", { change(it.getJSONArray("repositories")) }) { bases(id(1)) } }
         // One repository, and a computer that keeps one for each project.
         assertTrue(works("bases", { it.remove("repositories") }) { bases(id(1)) }.repositories.isEmpty())
+    }
+
+    @Test fun theFilesOfARepositoryAreToldAsTheyAreThereAndAsTheyAreOnABranch() = runBlocking {
+        val asked = mutableListOf<List<String>>()
+        var reply: Reply = Reply.Text("README.md\nsrc/a b.rs\nsrc/ı\r.rs\n")
+        val directory = ProjectDirectory { request ->
+            val wire = Reader(request.frame.copyOfRange(4, request.frame.size))
+            assertEquals(56, wire.byte())
+            asked += List(wire.int()) { wire.string() }
+            reply
+        }
+        assertEquals(listOf("README.md", "src/a b.rs", "src/ı\r.rs"), directory.files(id(2)))
+        assertEquals(listOf("README.md", "src/a b.rs", "src/ı\r.rs"), directory.files(id(2), key(3)))
+        assertEquals(listOf(listOf("files", id(2)), listOf("files", id(2), key(3))), asked)
+        reply = Reply.Text("")
+        assertTrue(directory.files(id(2)).isEmpty())
+        // What only reads never keeps a lost connection waiting.
+        assertFalse(Request.projects(arrayOf("files", id(2))).blocksRecovery)
+        reply = Reply.Done
+        assertThrows(LinkException::class.java) { runBlocking { directory.files(id(2)) } }
+        Unit
     }
 
     @Test fun aStartNamesTheRepositoriesAndWhereItBeginsInEach() {

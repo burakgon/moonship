@@ -114,6 +114,8 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
         focuses.clearFocus()
     }
     val source = now.source
+    var writes by remember { mutableStateOf(false) }
+    val named = if (writes && page.sent == null && host?.online == true) startSuggestions(draft, now, host)?.takeIf { it.shows } else null
     val able = fleet.saved.filter { it.profile.isBridge && it.interactive && it.projects.known }
     Column(Modifier.fillMaxSize().testTag("new-workspace-page")) {
         PageHead(if (source == null) t(R.string.new_work) else visibleText(source.project),
@@ -123,10 +125,15 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
         StartRoom(page, now, host, Modifier.weight(1f), rest)
         val claim = now.claim(appWords(), planClock(host?.clockNow ?: 0), away = host?.online != true, sent = page.sent != null, slow,
             unread = host?.projects?.let { if (it.legacy) R.string.project_old else it.failure }?.let { t(it) })
+        // While a file is being named its list has the room of what else stands over the field.
         StartFoot(Modifier.align(Alignment.CenterHorizontally).widthIn(max = Measure.page).foot(),
-            claim = if (claim == null) null else ({ StartNotice(page, host, claim, rest) }),
-            choices = if (page.sent != null) null else ({ StartChoices(page, now, host) })) {
-            StartField(page, now) {
+            claim = when {
+                named != null -> ({ StartNames(draft, named) })
+                claim != null -> ({ StartNotice(page, host, claim, rest) })
+                else -> null
+            },
+            choices = if (page.sent != null || named != null) null else ({ StartChoices(page, now, host) })) {
+            StartField(page, now, { writes = it }) {
                 rest()
                 fleet.send(page, now)
             }
@@ -376,6 +383,14 @@ private fun StartFoot(modifier: Modifier, claim: (@Composable () -> Unit)?, choi
 /** The page is a low one, as over the keyboard on a small screen. */
 private val LOW = 400.dp
 
+/** The files that the word at the caret may mean. The chosen one takes its place, as in a chat. */
+@Composable
+private fun StartNames(draft: StartDraft, named: Suggestions) =
+    SuggestionList(named, reading = R.string.new_work_reading_files, unread = R.string.new_work_no_files) { one ->
+        val (words, caret) = inPlace(draft.words, named.sought, one.value)
+        draft.write(words, caret)
+    }
+
 /** The one thing there is to say of it now. Longer than its room it scrolls, with the field in sight under it. Where the keyboard leaves hardly any the words are
  * written smaller: what leads on stands under large ones, and out of sight nobody would look for it. */
 @Composable
@@ -417,7 +432,7 @@ private fun Going(start: Starting) {
 
 /** The field as a chat has it: "+", the words, and Start. Once they are sent it is free, and waits for the conversation. */
 @Composable
-private fun StartField(page: NewWork, now: StartNow, start: () -> Unit) {
+private fun StartField(page: NewWork, now: StartNow, writes: (Boolean) -> Unit, start: () -> Unit) {
     val draft = page.draft
     val sent = page.sent
     val asks = sent?.order?.asks ?: (!now.known || now.asks)
@@ -440,7 +455,10 @@ private fun StartField(page: NewWork, now: StartNow, start: () -> Unit) {
         act = { RoundButton(t(R.string.new_work_start), "start-workspace", sent == null && now.ready, waits = page.opening || sent == null && draft.reading.isNotEmpty(), press = start) },
         // Large words leave room for what stands over them.
         share = if (largeText) .25f else .4f) {
-        BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) { focused = it }.onPreviewKeyEvent { key ->
+        BasicTextField(field, Modifier.fillMaxWidth().keepsFocus(field, asks = false, focus) {
+            focused = it
+            writes(it)
+        }.onPreviewKeyEvent { key ->
             // As in a chat: Return starts it, and with Shift begins a line. Held down it goes once.
             if (key.key != Key.Enter && key.key != Key.NumPadEnter || key.isShiftPressed) return@onPreviewKeyEvent false
             if (key.type == KeyEventType.KeyDown && key.nativeKeyEvent.repeatCount == 0 && now.ready) start()

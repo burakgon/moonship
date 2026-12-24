@@ -205,8 +205,16 @@ internal class RepositoriesFlowTest : Tour() {
         wait("start-repositories")
         back()
         gone("start-repositories")
+        // After "@" there are the files the work will have, by the way to each: this one is on that branch alone. They have the room of the choices, until one is taken.
+        val named = "../server/src/next.py"
+        node("new-workspace-task").performTextInput("Look at @next")
+        wait("suggest-$named")
+        assertFalse(exists("new-workspace-branch"))
+        tap("suggest-$named")
+        waitFor("it in the words") { draft.words == "Look at @$named " }
+        wait("new-workspace-branch")
         main { draft.choose("") }
-        node("new-workspace-task").performTextInput("Turn the pages")
+        node("new-workspace-task").performTextReplacement("Turn the pages")
         hide()
         tap("start-workspace")
         waitFor("the new work", 60_000) { host.projects.listing.workspaces.any { it.name == "Turn the pages" && it.terminals.isNotEmpty() } }

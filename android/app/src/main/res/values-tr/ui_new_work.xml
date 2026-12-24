@@ -97,6 +97,8 @@
     <string name="new_work_message">Mesaj</string>
     <string name="new_work_name_short">Ad</string>
     <string name="new_work_start">Başlat</string>
+    <string name="new_work_reading_files">Projenin dosyaları okunuyor…</string>
+    <string name="new_work_no_files">Projenin dosyaları okunamadı.</string>
     <string name="new_work_form">Biçim</string>
     <!-- Kimin yaptığı -->
     <string name="new_work_terminal_only">Yalnızca Terminal</string>

@@ -84,7 +84,6 @@ struct ChatComposer<Over: View>: View {
     let plane: Over
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
-    @ScaledMetric(relativeTo: .subheadline) private var suggestionRow: CGFloat = 40
     /// The draft lives with the feed: a card sends it along.
     private var text: String {
         get { feed.draft }
@@ -136,12 +135,9 @@ struct ChatComposer<Over: View>: View {
 
     private var access: ChatAccess? { ChatAccess(feed.state) }
 
-    /// The word being written: what stands after the last space or line break.
-    private var word: String { String(text.reversed().prefix { !$0.isWhitespace }.reversed()) }
-
-    /// That word, when it is a "/" command or an "@" file.
+    /// The word being written, when it is a "/" command or an "@" file.
     private var asking: (mark: Character, query: String)? {
-        let word = word
+        let word = text.lastWord
         guard let first = word.first, first == "/" || first == "@" else { return nil }
         if first == "/" && text != word { return nil }
         return (first, String(word.dropFirst()))
@@ -154,22 +150,15 @@ struct ChatComposer<Over: View>: View {
         asking?.mark == "@" ? "@" : ChatAsk.words(text)?.first == "/" ? "/" : nil
     }
 
-    /// One row of the suggestions: a command, or a file of the workspace.
-    private struct Suggestion: Hashable {
-        let name: String
-        let about: String
-        /// A command of the computer alone: shown dimmed, and does nothing here.
-        let away: Bool
-    }
-
-    private var suggestions: [Suggestion] {
+    /// The commands after "/", the workspace's files after "@".
+    private var suggestions: [FieldSuggestions.Row] {
         guard let asking else { return [] }
         if asking.mark == "/" {
             return ChatSlash.filter(ChatSlash.all(feed, agents: feed.commands), asking.query).prefix(60).map {
-                Suggestion(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
+                .init(name: $0.name, about: $0.about, away: $0.run == .computerOnly)
             }
         }
-        return (feed.paths?.named(asking.query) ?? []).map { Suggestion(name: $0, about: "", away: false) }
+        return (feed.paths?.named(asking.query) ?? []).map { .init(name: $0, isFile: true) }
     }
 
     /// What the plane shows now, the highest claim first.
@@ -195,7 +184,7 @@ struct ChatComposer<Over: View>: View {
         VStack(spacing: Measure.gap) {
             switch shown {
             case .chat: plane
-            case .suggestions: suggestionList
+            case .suggestions: FieldSuggestions(rows: suggestions, choose: choose)
             case .ways: ways.disabled(waits)
             case nil: EmptyView()
             }
@@ -604,51 +593,15 @@ struct ChatComposer<Over: View>: View {
         }
     }
 
-    /// The commands after "/", the workspace's files after "@": rows of one
-    /// line, four and a half in sight, the rest a scroll away.
-    private var suggestionList: some View {
-        let rows = suggestions
-        let files = asking?.mark == "@"
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(rows, id: \.self) { row in
-                    Button {
-                        let all = files ? [] : ChatSlash.all(feed, agents: feed.commands)
-                        if let slash = all.first(where: { $0.name == row.name }) {
-                            choose(slash)
-                        } else {
-                            complete(with: files ? "@" + row.name : row.name)
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            if files {
-                                Image(systemName: "doc.text").font(.footnote).foregroundStyle(.secondary)
-                                Text(verbatim: (row.name as NSString).lastPathComponent).font(.subheadline.monospaced())
-                                    .lineLimit(1).layoutPriority(1)
-                                let folder = (row.name as NSString).deletingLastPathComponent
-                                if !folder.isEmpty {
-                                    Text(verbatim: folder).font(.subheadline).foregroundStyle(.secondary)
-                                        .lineLimit(1).truncationMode(.head)
-                                }
-                            } else {
-                                Text(verbatim: row.name).font(.subheadline.monospaced()).fixedSize()
-                                Text(verbatim: row.about).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, Measure.inset).frame(height: suggestionRow).contentShape(.rect)
-                        .opacity(row.away ? 0.45 : 1)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(row.away)
-                    .accessibilityIdentifier("suggest-" + row.name)
-                }
-            }
+    /// One of what is offered: a file goes into the field after its "@", and
+    /// a command does its thing or goes there too.
+    private func choose(_ row: FieldSuggestions.Row) {
+        if row.isFile { return complete(with: "@" + row.name) }
+        if let slash = ChatSlash.all(feed, agents: feed.commands).first(where: { $0.name == row.name }) {
+            choose(slash)
+        } else {
+            complete(with: row.name)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // Four rows and half of the next: the half says there are more.
-        .frame(height: min(CGFloat(rows.count) * suggestionRow, suggestionRow * 4.5))
-        .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
     }
 
     private func load(_ mark: Character) async {
@@ -719,9 +672,7 @@ struct ChatComposer<Over: View>: View {
         feed.typed()
     }
 
-    private func complete(with chosen: String) {
-        feed.write(String(text.dropLast(word.count)) + chosen + " ")
-    }
+    private func complete(with chosen: String) { feed.write(text.completed(with: chosen)) }
 
     private func send(after asked: Bool) {
         guard !waits else { return }

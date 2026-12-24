@@ -19,6 +19,8 @@ struct StartPage: View {
     @State private var choices: CGFloat = 0
     /// The computer has kept the page waiting for its projects.
     @State private var slow = false
+    /// The files that can be named after "@".
+    @State private var named: StartNames.Told?
     @State private var refusal: String?
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
     @Environment(\.dynamicTypeSize) private var type
@@ -100,6 +102,7 @@ struct StartPage: View {
         // Where there is no project yet, its folder comes first.
         .task(id: draft.asked) { if draft.typing, !covered, !now.known || now.source != nil { typing = true } }
         .modifier(StartReads(now: now, slow: $slow))
+        .modifier(StartNames(now: now, asks: typing && draft.sent == nil && draft.mention != nil, told: $named))
     }
 
     private func title(_ now: StartNow) -> String {
@@ -115,8 +118,17 @@ struct StartPage: View {
         return [what, place].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// The files that the word being written may mean.
+    private func offered(_ now: StartNow) -> [FieldSuggestions.Row] {
+        guard typing, draft.sent == nil, let mention = draft.mention, let computer = now.computer, computer.online,
+            let named, named.computer == computer.id, named.of == now.files
+        else { return [] }
+        return named.files.named(mention).map { .init(name: $0, isFile: true) }
+    }
+
     private func foot(_ now: StartNow) -> some View {
         let claim = now.claim(slow: slow)
+        let files = offered(now)
         let bottom = Measure.foot(below: below, column: fleet.sideBar)
         let low = height < 400
         let top: CGFloat = low ? 2 : 6
@@ -126,7 +138,13 @@ struct StartPage: View {
         let room = height - top - bottom - field
         let said = claim == nil ? 0 : Measure.line * (type.isAccessibilitySize ? 3 : 1.5) + Measure.gap
         return VStack(alignment: .leading, spacing: 0) {
-            if let claim {
+            if !files.isEmpty {
+                // In the room of what else stands over the field.
+                FieldSuggestions(rows: files, most: max(room - Measure.gap, Measure.line)) {
+                    draft.write(draft.words.completed(with: "@" + $0.name), for: draft.id)
+                }
+                .padding(.bottom, Measure.gap)
+            } else if let claim {
                 AtMost(height: max(Measure.line, room - choices - Measure.gap)) {
                     StartNotice(claim: claim, now: now)
                 }
@@ -135,7 +153,7 @@ struct StartPage: View {
                 .onTapGesture { typing = false }
                 .padding(.bottom, Measure.gap)
             }
-            if draft.sent == nil {
+            if draft.sent == nil, files.isEmpty {
                 let left = max(room - said, 0)
                 AtMost(height: left) { StartChoose(gap: low ? Measure.gap : 12, room: left) }
                     .onGeometryChange(for: CGFloat.self) {
@@ -154,6 +172,7 @@ struct StartPage: View {
         .frame(maxWidth: measure)
         .padding(.horizontal, Measure.edge).padding(.top, top).padding(.bottom, bottom)
         .animation(.snappy(duration: 0.25), value: claim)
+        .animation(.snappy(duration: 0.25), value: files.isEmpty)
         .animation(.snappy(duration: 0.25), value: choices == 0)
     }
 }

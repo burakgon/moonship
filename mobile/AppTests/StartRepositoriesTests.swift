@@ -365,6 +365,133 @@ extension NewWorkRules {
             ])
     }
 
+    /// What "@" names files of: of which, by which way, and on which branch.
+    private func files(_ now: StartNow) -> [[String]]? {
+        now.files?.map { [$0.id.word, $0.at, $0.key?.digits ?? $0.branch ?? "as it is"] }
+    }
+
+    /// "@" finds what the work will have: each repository it takes, by the
+    /// way its agent goes there.
+    @Test func filesAreNamedOfEveryRepositoryTheWorkTakes() throws {
+        let page = try page()
+        let draft = page.fleet.startDraft
+        // Not before it is known what it starts from.
+        #expect(files(StartNow(page.fleet)) == nil)
+        let now = try read(on: page)
+        #expect(files(now) == [[id(1), "", key(2)], [id(2), "../server", key(3)]])
+        // One that gets no branch has no files there.
+        let alone = StartTicks(on: [id(1)])
+        draft.ticks = alone
+        #expect(files(now) == [[id(1), "", key(2)]])
+        // Of a branch that was chosen only the name may be known.
+        draft.ticks = StartTicks(from: [id(1): "half-done", id(2): "next"])
+        #expect(files(now) == [[id(1), "", key(1)], [id(2), "../server", "next"]])
+        // The project's own folders have all of them, whatever is ticked, as
+        // they are.
+        (draft.ticks, draft.place) = (alone, .folder)
+        #expect(files(now) == [[id(1), "", "as it is"], [id(2), "../server", "as it is"]])
+        let gone = try self.page { rows in
+            var all = rows[0]["repositories"] as? [[String: Any]] ?? []
+            all[1]["missing"] = true
+            rows[0]["repositories"] = all
+        }
+        gone.fleet.startDraft.place = .folder
+        #expect(files(StartNow(gone.fleet)) == [[id(1), "", "as it is"]])
+
+        // So has the folder of a work, and one that goes on from it is asked
+        // for there.
+        let work = try self.page(row: 1)
+        work.fleet.startDraft.place = .row
+        let there = try read(on: work)
+        #expect(files(there) == [[id(3), "", "as it is"], [id(4), "../server", "as it is"]])
+        work.fleet.startBranch(from: work.source, on: work.host)
+        #expect(files(there) == [[id(3), "", "ms/fix"], [id(4), "../server", "ms/fix"]])
+    }
+
+    @Test func inAFolderWithoutGitWhatLiesThereIsNamedToo() throws {
+        let acme = try page("inside a folder")
+        let ids = acme.source.repos.map(\.id.word)
+        func own(_ told: inout [String: Any]) {
+            let all = told["repositories"] as? [[String: Any]] ?? []
+            told["repositories"] = zip(all, ids).map { one, id in one.merging(["id": id]) { $1 } }
+        }
+        let now = try read("bases in a folder", on: acme, own)
+        #expect(files(now) == [[id(1), "", "as it is"], [ids[0], "api", key(1)], [ids[1], "web", key(2)]])
+        acme.fleet.startDraft.place = .folder
+        #expect(files(now) == [[id(1), "", "as it is"], [ids[0], "api", "as it is"], [ids[1], "web", "as it is"]])
+        // One that holds one repository, which no page names.
+        let only = try page("inside a folder", Self.webAlone)
+        let one = try read("bases in a folder", on: only) { told in
+            told["repositories"] = (told["repositories"] as? [[String: Any]])?.suffix(1).map { $0 }
+        }
+        #expect(files(one) == [[id(1), "", "as it is"], [ids[1], "web", key(1)]])
+        only.fleet.startDraft.place = .folder
+        #expect(files(one) == [[id(1), "", "as it is"], [ids[1], "web", "as it is"]])
+    }
+
+    @Test func withOneRepositoryItsFilesAreNamedAsTheWorkHasThem() throws {
+        let page = try page { $0[0]["repositories"] = nil }
+        let now = try read(on: page) { $0["repositories"] = nil }
+        #expect(files(now) == [[id(1), "", key(2)]])
+        for (place, said) in [
+            (.from("half-done"), [[id(1), "", key(1)]]), (.folder, [[id(1), "", "as it is"]]), (.from("gone"), nil),
+        ] as [(StartPlace, [[String]]?)] {
+            page.fleet.startDraft.place = place
+            #expect(files(now) == said, "\(place)")
+        }
+    }
+
+    @Test func aFileIsBeingNamedWhileItsWordIsWritten() throws {
+        let draft = try page().fleet.startDraft
+        for (words, mention) in [
+            ("@", ""), ("Fix @dr", "dr"), ("Fix @dr ", nil), ("Fix\n@src/d", "src/d"), ("ada@work", nil), ("Fix", nil),
+            ("Fix @", ""), ("", nil),
+        ] {
+            draft.words = words
+            #expect(draft.mention == mention, "\(words)")
+        }
+    }
+
+    @Test func aRepositoryThatCannotBeReadKeepsNoOtherFromBeingNamed() async throws {
+        let bases = Told.text(try Told.repositories("works", "bases"))
+        let docs = String(format: "%032x", 0xa0)
+        let there = try await ToldRepositories(
+            "beside", row: 1, more: ["docs", "old", "gone"],
+            make: { answers in
+                try await ScriptedComputer(
+                    answers.merging([
+                        "bases": { _ in bases },
+                        "files": { [self] words in
+                            switch Array(words.dropFirst()) {
+                            case [id(3)]: "README.md\nsrc/draw.rs\n"
+                            case [id(4), key(3)]: "src/draw.rs\nsrc/page.rs\n"
+                            case [docs, key(1)]: "next.md\n"
+                            default: "These files cannot be read."
+                            }
+                        },
+                    ]) { $1 })
+            })
+        defer { there.stop() }
+        let bridge = try #require(there.host.bridge)
+        let ids = try #require(there.host.projects.catalog?.workspaces[1]).repos.map(\.id)
+        let all = [
+            StartFiles(id: ids[0]), StartFiles(id: ids[1], at: "../server", key: Data(digits: key(3))),
+            // By its name, which one of them has and the other has not.
+            StartFiles(id: ids[2], at: "../docs", branch: "half-done"),
+            StartFiles(id: ids[3], at: "../old", branch: "old"), StartFiles(id: ids[4], at: "../gone"),
+        ]
+        var soon = [[String]]()
+        let named = try await all.named(over: bridge) { soon.append($0.named("")) }
+        #expect(named.named("draw") == ["src/draw.rs", "../server/src/draw.rs"])
+        #expect(named.named("page") == ["../server/src/page.rs"] && named.named("next") == ["../docs/next.md"])
+        #expect(named.named("").count == 5)
+        // Its own are there before the others.
+        #expect(soon == [["README.md", "src/draw.rs"]])
+        // Without those of the folder its agent starts in there is nothing
+        // to say.
+        await #expect(throws: BridgeFailure.self) { try await [all[4], all[0]].named(over: bridge) { _ in } }
+    }
+
     @Test func whatIsAskedForSaysWhichOnlyWhereThatIsChosen() throws {
         let page = try page()
         // The next new branch of the project is made in the same ones, so its

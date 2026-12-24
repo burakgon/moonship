@@ -66,6 +66,38 @@ import XCTest
         XCTAssertEqual(several?.chosen, there.key("server"))
     }
 
+    /// After "@" new work offers the files of each repository it takes. The
+    /// choices give way to them until one is taken, by the way there.
+    func testNewWorkNamesAFileOfAnotherRepository() async throws {
+        let bases = Told.text(try Told.repositories("works", "bases"))
+        let there = try await ToldRepositories(
+            "beside", row: 1,
+            make: { [self] in
+                var answers = $0
+                answers["bases"] = { _ in bases }
+                answers["files"] = { $0[1].hasSuffix("2") ? "src/draw.rs\nsrc/page.rs\n" : "README.md\nsrc/draw.rs\n" }
+                stage = try await Stage(answers)
+                return stage.computer
+            })
+        defer { stage.close() }
+        let fleet = stage.fleet
+        fleet.openPage(of: try XCTUnwrap(stage.host.projects.catalog?.workspaces.first), on: stage.host)
+        fleet.startDraft.place = .main
+        try await stage.until("Its branches are not read") { fleet.startDraft.branches?.repos.isEmpty == false }
+        try await stage.until("The choices are not there") { self.stage.takes("new-workspace-branch") }
+        try await stage.write("Look at @draw", in: XCTUnwrap(stage.area("")))
+        try await stage.until("The choices stand there too") {
+            self.stage.takes("suggest-src/draw.rs") && !self.stage.takes("new-workspace-branch")
+        }
+        try await stage.press("suggest-../server/src/draw.rs")
+        XCTAssertEqual(fleet.startDraft.words, "Look at @../server/src/draw.rs ")
+        try await stage.until("The choices do not come back") { self.stage.takes("new-workspace-branch") }
+        let (web, server) = (String(format: "%032x", 1), String(format: "%032x", 2))
+        XCTAssertEqual(
+            Array(there.computer.asked("files").prefix(2)),
+            [["files", web, String(format: "%064x", 2)], ["files", server, String(format: "%064x", 3)]])
+    }
+
     /// Six more have no changes: they are one row, until it is pressed.
     func testThoseWithoutChangesOpenFromOneRow() async throws {
         _ = try await page(["a", "b", "c", "d"])

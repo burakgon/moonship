@@ -97,6 +97,8 @@
     <string name="new_work_message">Message</string>
     <string name="new_work_name_short">Name</string>
     <string name="new_work_start">Start</string>
+    <string name="new_work_reading_files">Reading the project’s files…</string>
+    <string name="new_work_no_files">The project’s files could not be read.</string>
     <string name="new_work_form">Form</string>
     <!-- Who does it -->
     <string name="new_work_terminal_only">Terminal Only</string>

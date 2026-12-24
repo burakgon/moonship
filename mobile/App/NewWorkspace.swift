@@ -67,10 +67,15 @@ final class StartDraft {
             guard words != oldValue else { return }
             let long = words.utf8.count > StartOrder.longest
             if long != self.long { self.long = long }
+            let word = words.lastWord
+            let mention = word.hasPrefix("@") ? String(word.dropFirst()) : nil
+            if mention != self.mention { self.mention = mention }
             wrote()
             changed()
         }
     }
+    /// What follows the "@" of the word being written: a file is being named.
+    private(set) var mention: String?
     /// Something is written, or is on its way.
     private(set) var begun = false
     /// They are more than an agent is started with.
@@ -1110,6 +1115,29 @@ struct StartNow {
         let chosen = draft.place == .row ? nil : draft.place
         let place = chosen ?? last.place ?? .main
         return place == .folder && !sharesFolder ? .main : place
+    }
+
+    /// What "@" names files of, that in which its agent starts first: of the
+    /// folders the work goes in, as they are, or of the branch it starts from
+    /// in each. nil as long as that is not known.
+    var files: [StartFiles]? {
+        guard let source else { return nil }
+        let place = place
+        if place == .row || place == .folder {
+            let folder = row ?? home ?? source
+            let others = folder.repos.filter { $0.id != folder.id && !$0.isMissing }
+            return [StartFiles(id: folder.id)] + others.map { StartFiles(id: $0.id, at: $0.at) }
+        }
+        if let several { return several.files(in: source.id) }
+        var base = defaultBase
+        if case .from(let name) = place { base = branches?.bases.named(name) }
+        guard let base else { return nil }
+        // In a folder without Git what lies beside its one repository goes along.
+        guard !source.isGit, source.repos.count == 1, let only = source.repos.first else {
+            return [StartFiles(id: source.id, key: base.id)]
+        }
+        let at = branches?.repos.first?.at.nilIfEmpty ?? only.at
+        return [StartFiles(id: source.id), StartFiles(id: only.id, at: at, key: base.id)]
     }
 
     // MARK: Whether it can start

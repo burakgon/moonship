@@ -421,7 +421,7 @@ public struct ProjectRequest: Sendable {
 
     var readOnly: Bool {
         switch args.first {
-        case "list", "ship", "bases", "conversations", "pulls", "pull-page", "pull-log": true
+        case "list", "ship", "bases", "files", "conversations", "pulls", "pull-page", "pull-log": true
         case "actions", "ports": args.count == 2
         default: false
         }
@@ -429,18 +429,30 @@ public struct ProjectRequest: Sendable {
 
     // Decode only this request's response, off the terminal transport.
     @concurrent fileprivate func decode<Value: ProjectResponse>(_ data: Data) async throws -> Value {
+        let json = try Self.told(data)
+        let decoder = JSONDecoder()
+        decoder.userInfo[ProjectID.key] = connection
+        guard let value = try? decoder.decode(Value.self, from: json), value.version == 1 else {
+            throw BridgeFailure.malformed
+        }
+        try value.validate()
+        return value
+    }
+
+    /// An answer that is a list, one to a line.
+    @concurrent fileprivate func lines(_ data: Data) async throws -> [String] {
+        try Self.told(data).split(separator: UInt8(ascii: "\n")).map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    /// What the computer said, or its words where it refused.
+    private static func told(_ data: Data) throws -> Data {
         var r = Reader(data)
         let tag = try r.u8()
         if tag == 4 { throw BridgeFailure.remote(try r.string()) }
         guard tag == 18 else { throw BridgeFailure.malformed }
-        let json = try r.blob()
-        let decoder = JSONDecoder()
-        decoder.userInfo[ProjectID.key] = connection
-        guard r.available == 0, let value = try? decoder.decode(Value.self, from: json),
-            value.version == 1
-        else { throw BridgeFailure.malformed }
-        try value.validate()
-        return value
+        let answer = try r.blob()
+        guard r.available == 0 else { throw BridgeFailure.malformed }
+        return answer
     }
 }
 
@@ -573,6 +585,18 @@ extension Bridge {
         do { return try await project("bases", id) } catch BridgeFailure.remote(Self.unborn) {
             throw WorkspaceIssue.noHistory
         }
+    }
+
+    /// The files of a workspace's folder, or of one repository of its project
+    /// by that one's id, for a name after "@": as they are there now, or as
+    /// they are on the branch whose `key` `bases` told. A computer of before
+    /// does not know the question.
+    public func files(of id: ProjectID, on key: Data? = nil) async throws -> [String] {
+        guard id.connection == projectConnection else { throw WorkspaceIssue.changed }
+        let call = ProjectRequest(
+            args: ["files", id.value] + (key.map { [$0.digits] } ?? []), connection: projectConnection)
+        guard case .projects(let data) = try await request(.projects(call)) else { throw BridgeFailure.malformed }
+        return try await call.lines(data)
     }
 
     /// One more repository of its project for a piece of work: a branch of

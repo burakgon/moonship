@@ -215,7 +215,8 @@ import Testing
             held.append((id, words))
             return
         }
-        pipe.reply(id, said, told: words.first == "models")
+        // A list, a name to a line, is an answer too.
+        pipe.reply(id, said, told: words.first == "models" || said.hasSuffix("\n"))
     }
 
     /// A question of one agent to another in a Terminal, and its answer.

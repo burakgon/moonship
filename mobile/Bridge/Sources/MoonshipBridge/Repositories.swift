@@ -151,8 +151,11 @@ public struct RepositoryBase: Identifiable, Decodable, Sendable, Equatable {
     public let here: WorkspaceBase?
     /// Why no branch can start there.
     public let why: String
+    /// The way to it in the new work from where its agent starts, such as
+    /// "../server": "." is that folder. "" where the computer does not say.
+    public let at: String
 
-    private enum Key: String, CodingKey { case id, name, ticked, from, here, why }
+    private enum Key: String, CodingKey { case id, name, ticked, from, here, why, at }
 
     public init(from decoder: any Decoder) throws {
         let told = try decoder.container(keyedBy: Key.self)
@@ -161,6 +164,8 @@ public struct RepositoryBase: Identifiable, Decodable, Sendable, Equatable {
         from = try told.decodeIfPresent(WorkspaceBase.self, forKey: .from)
         here = try told.decodeIfPresent(WorkspaceBase.self, forKey: .here)
         why = String((try told.decodeIfPresent(String.self, forKey: .why) ?? "").prefix(2000))
+        let way = (try? told.decodeIfPresent(String.self, forKey: .at)) ?? ""
+        at = way.utf8.count <= 4096 && !way.contains(where: \.isNewline) ? way : ""
         guard !name.isEmpty, from != nil && here != nil || !why.isEmpty else { throw BridgeFailure.malformed }
         ticked = try told.decodeIfPresent(Bool.self, forKey: .ticked) == true && from != nil
     }

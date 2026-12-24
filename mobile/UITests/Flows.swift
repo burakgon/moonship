@@ -7761,6 +7761,19 @@ final class Flows: XCTestCase {
         capture("Repositories", fold: false)
         button("Close").tap()
         XCTAssertTrue(holds(branch, "next in server"), app.debugDescription)
+        // After "@" there are the files the work will have, by the way to
+        // each: this one is on that branch alone. They have the room of the
+        // choices, until one is taken.
+        field.tap()
+        field.typeText("Look at @next")
+        let named = button("suggest-../server/src/next.py")
+        XCTAssertTrue(branch.waitForNonExistence(timeout: 4), app.debugDescription)
+        capture("A file of one of several is named", fold: false)
+        named.tap()
+        XCTAssertTrue(branch.waitForExistence(timeout: 4), app.debugDescription)
+        let words = "Look at @../server/src/next.py "
+        XCTAssertEqual(field.value as? String, words)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: words.count))
         startWork("Turn the pages", in: field, picture: "New work from two branches")
         XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 40), app.debugDescription)
         XCTAssertTrue(
@@ -8056,6 +8069,10 @@ final class Flows: XCTestCase {
                 element("new-workspace-task").tap()
                 element("new-workspace-task").typeText("Turn the pages")
                 picture("work-keyboard")
+                element("new-workspace-task").typeText(" @re")
+                let named = element("suggest-../server/README.md")
+                XCTAssertTrue(named.waitForExistence(timeout: 10), app.debugDescription)
+                picture("work-names")
             }
             backToList()
         }

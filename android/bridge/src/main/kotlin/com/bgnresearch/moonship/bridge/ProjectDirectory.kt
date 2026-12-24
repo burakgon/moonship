@@ -187,6 +187,13 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
             (opt("changed") as? Number)?.toInt()?.takeIf { it >= 0 }, RepositoryBase.list(this), beside("loose"), beside("large"))
     }
 
+    /** The files of a workspace's folder, or of one repository of its project by that one's id, for a name after "@": as they are there now, or as they are on the
+     * branch of a [key] that [bases] told. A computer of before refuses it as unknown ([unknownThere]). Only read. */
+    suspend fun files(id: String, key: String? = null): List<String> {
+        val told = reply(*listOfNotNull("files", id, key).toTypedArray())
+        return withContext(Dispatchers.Default) { told.split('\n').filter { it.isNotEmpty() } }
+    }
+
     /** One write, never repeated: `create` with a branch of its own, or `share`
      * in the project's folder (`road-0170/start/CONTRACT.md`). */
     suspend fun start(
@@ -306,15 +313,19 @@ class ProjectDirectory(private val send: suspend (Request) -> Reply) {
 
     /** [call] for an answer that counts no version. */
     internal suspend fun <T> read(vararg args: String, parse: JSONObject.() -> T): T {
-        val request = validated { Request.projects(args) }
-        val reply = send(request) as? Reply.Text ?: throw LinkException(Failure.Invalid)
+        val told = reply(*args)
         return withContext(Dispatchers.Default) {
             validated {
-                val source = boundedJson(reply.text.encodeToByteArray(), 8 * MIB) as? JSONObject
+                val source = boundedJson(told.encodeToByteArray(), 8 * MIB) as? JSONObject
                     ?: throw LinkException(Failure.Invalid)
                 source.parse()
             }
         }
+    }
+
+    private suspend fun reply(vararg args: String): String {
+        val request = validated { Request.projects(args) }
+        return (send(request) as? Reply.Text ?: throw LinkException(Failure.Invalid)).text
     }
 }
 
