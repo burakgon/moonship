@@ -8,7 +8,6 @@ order can change. Tell us in an
 
 ## Next
 
-- A new branch in several repositories of a project at once.
 - A pane with a phone simulator beside the code.
 - Notifications pushed to the phone while its app is closed.
 - Moonship on Windows.

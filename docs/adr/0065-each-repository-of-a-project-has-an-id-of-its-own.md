@@ -22,6 +22,16 @@ Git tells of a repository inside another as one new entry of the outer one, and 
 
 A panel that shows five repositories cannot read five as it reads one: a whole read asks for every line and every commit. There is a second, light read for all of a row at once: how many files, how many staged, the lines, what is to be pushed, what Git waits in, and the pull request as it was last seen. It asks no server and starts at most four Gits at a time. The one a person chose is read whole. The same light read says whether anything is still to be done in a repository, so that a piece of work is only offered for deletion once every one of them is done, in the window and on the phones alike.
 
+## A piece of work in several
+
+New Branch makes a worktree of each repository, all on a branch of one name. They stand in one folder made for the work, and **there as they stand on the disk**: in the deepest folder that has all of them. A compose file that says `./server`, a script that goes to `../server` and an agent that was told of either find it. So no repository is ever the work's folder itself, and one that is added later has its place. Where only the home folder, or nothing, has them all, they stand beside each other by name.
+
+- **All or none.** The name is looked for in every one before anything is made. They are made side by side, an outer one before those inside it, and never two at once in one repository: Git then loses what one of them writes to its settings. Where one cannot be made, the others are taken back with their branches.
+- **Deleting is the same the other way round.** Each is planned as a worktree alone would be, by the rules of [ADR 0014](0014-deleting-a-workspace-keeps-the-work.md), and what one refuses keeps all. Then each is set aside with what was not committed in its own repository's stash, and only when all are, they go: an inner one first, as Git removes an outer one with everything that is in it.
+- **Beside the repositories of a folder without Git are files of nobody's.** The work gets copies, not links: tools follow a link to the project's own folder and take the repositories there for theirs, and what an agent writes to one is written there. A copy that was changed is named before a deletion, as no Git has it.
+- **A row in the kept file is one Moonship made**, whatever its depth. An earlier Moonship knows a folder of its own by its place alone, takes this one for a person's, and leaves it.
+- **A workspace of one repository stays what it was**, a worktree by itself. When its project gets a second one, that can join it, and stands beside it: inside, it would be a file of the first.
+
 ## Considered options
 
 - **A group of projects**, each with its own row: an agent would still start in one of them and know nothing of the others, and a branch would still be made by hand in each.
@@ -36,6 +46,8 @@ A panel that shows five repositories cannot read five as it reads one: a whole r
 - `moonship projects list` gains `"projectRepositories":true` and, on a row with several, `repositories`, the one agents start in first. `moonship projects repositories FOLDER` lists them, with those found that the project does not have, and adds or takes one out. Without a folder it lists the repositories on GitHub, as before.
 - New words of the Core for its own worker: `place`, `repositories-of`, `repository-add`, `repository-remove` and `repositories-found`. A worker that meets a Core of before goes on with one repository. The list a window gets has a section more, which earlier ones pass over.
 - `folder ID` of a workspace in a folder without Git is its first repository, for those who know of no other; `place ID` is the folder itself, for the files in it.
+- `projects create` of a project with several makes all that are ticked, so that a phone or a window of before, which asks for one branch, gets the whole work. `--repositories`, `--from` and `projects join` are new, and the Core's words for them are `open-created-with`, `repositories-ticked` and `repository-join`. A Core of before is asked first and says no before anything is made.
+- What `projects delete` told of one worktree is now the sum of all, and its key stands for all of them; `repositories` and `loose` say which is where.
 - A notification names the repository, "server: Checks failed". One that is in two projects, or a project itself, is asked for once and rings once.
 - A project whose folder moved keeps its repositories. One without Git, which has no first commit to be known by, is known again by the repositories in it.
 - A repository opened by itself, as a Terminal in its folder does, is a project of its own beside the one that has it, with its own variables.

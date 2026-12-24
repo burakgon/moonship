@@ -24,7 +24,7 @@ One of the Git repositories a project has. The project's own is the one its fold
 _Avoid_: repo, subproject, module, root; submodule (Git's own, which comes with the repository it is in)
 
 **Workspace**
-A task’s saved place on one computer: its name, the folder it starts in and its Terminals. It works in the project's own folder, or in a Git repository on a branch in a folder of its own. It can share the folder of another workspace. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
+A task’s saved place on one computer: its name, the folder it starts in and its Terminals. It works in the project's own folder, or in a Git repository on a branch in a folder of its own; in a project with several **Repositories**, in a folder with a worktree of each, all on a branch of one name. One left out can **join** later. It can share the folder of another workspace. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **Temp project**
 A shell in a folder as it is, as a project of its own that is never saved: it has a row at the end of its computer's list for as long as it has a Terminal, and none after. It has what a workspace has: tabs, splits, agents, chats, Files and Changes. Nothing of it is in the saved lists, and its folder is never touched. **Keep as Project** saves it with its Terminals; where its folder is in a saved project, **Keep as Workspace** saves it as a workspace of that project.

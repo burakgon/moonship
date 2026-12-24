@@ -49,17 +49,43 @@ to 32. A submodule comes with the repository it is in, and of a worktree the
 repository itself is added.
 
 **Project Folder** has the agent work in all of them where they are. **New
-Branch** makes a branch in the project’s own repository alone, and is not
-offered where the project’s folder has no Git. The variables, the actions, the
-name and the mark are the project’s. The setup, the folders brought along, what
-new work starts from and the programs you allowed are each repository’s own.
-[Why it works this
+Branch** makes a branch in each, all with one name:
+
+- The new workspace is a folder with a worktree of each repository in it, where
+  they stand as they stand on your disk. So `../server` is there for an agent in
+  `web` as it always was, and a script that knows the way still finds it.
+- **Repositories**, under the line that says what the branch starts from, has a
+  tick for each. The next new branch is made in the same ones. The project’s own
+  is always among them, and each starts from its own usual branch unless you
+  choose another there.
+- A name that one of them has is not used in any: Moonship names the repository,
+  and you write another name or untick that one. If one cannot be made, for
+  instance because the disk is full, none is.
+- Where the project’s folder has no Git, what stands beside the repositories is
+  copied: a README, a compose file, a folder of notes. A change to a copy stays
+  in this workspace. A folder of more than 200 MB or 5,000 files is not copied.
+- The setup of each runs in its own folder, one after the other, before the
+  agent starts.
+- One that was left out can join later, on a branch of the same name: **Add
+  Repository** in the menu of the workspace. A workspace from before the project
+  had several takes it too: it then stands beside it, as `fix-login-server`.
+
+**Delete…** takes all of them, and names the repository of each file that would
+be lost. Every one is looked at first: while one of them has a merge under way,
+nothing is deleted. What was made or changed beside them is named too, since no
+Git keeps it.
+
+The variables, the actions, the name and the mark are the project’s. The setup,
+the folders brought along, what new work starts from and the programs you
+allowed are each repository’s own. [Why it works this
 way](adr/0065-each-repository-of-a-project-has-an-id-of-its-own.md).
 
 ```sh
 moonship projects repositories ~/acme
 moonship projects repositories ~/dev/web add ~/dev/server
 moonship projects repositories ~/dev/web remove ~/dev/server
+moonship projects create WORKSPACE_ID "Fix login"
+moonship projects join WORKSPACE_ID REPOSITORY_ID
 ```
 
 ## Open a temp project
@@ -539,6 +565,8 @@ moonship projects keep ID
 moonship projects bases WORKSPACE
 moonship projects create WORKSPACE "Search tests" --latest KEY --agent codex --task 'Test the new filters'
 moonship projects create WORKSPACE "" --agent claude --model claude-haiku-5-5 --effort high --task - < task.txt
+moonship projects create WORKSPACE "Search tests" --repositories ID,ID --from ID KEY
+moonship projects join WORKSPACE REPOSITORY [--from KEY]
 moonship projects share WORKSPACE "Read the docs" --agent claude
 moonship projects open WORKSPACE
 moonship projects rename WORKSPACE "New name"
@@ -602,9 +630,36 @@ moonship projects remove FOLDER [--look | KEY]
   with `chat:` before its name. They are for that start alone: neither the
   agent's settings nor the profile change. `list` says `"agentModels":true`
   where the computer takes them.
+- In a project with [several repositories](#several-repositories-in-one-project)
+  the other fields of `bases` are of the first one that takes part, `changed` is
+  the sum of all, and it adds each of them:
+  `"repositories":[{"id","name","ticked","from":{…},"here":{…}}]`, where `from`
+  is what a new branch of it starts from and `here` the branch checked out in
+  the folder `bases` was asked for, both with `key`, `name`, `detail` and
+  `short`. One that can have no new branch has `why` in their place, and no
+  tick. `bases` with the id of a repository lists every starting point of that
+  one. Where the project’s folder has no Git, `loose` names what stands beside
+  the repositories and is copied, and `large` what is too large for that.
+- `create` makes the branch in each that is ticked, or of a workspace in those
+  it has. `--repositories ID,ID` says which, beside the project’s own, and ticks
+  them for the next time. `--from ID KEY` says where one starts, at its newest,
+  and `--from ID HASH` at which commit; `--base`, `--latest` and `--commit` are
+  for the first. From a workspace, `--base` with its own branch starts the
+  others from theirs there, and `--commit` from the commits they are at. Before
+  any is made, the name is looked for in all of them, and `--branch` names it in
+  all. The reply adds the `workspace`’s id and
+  `"repositories":[{"id","name","head","baseStatus"}]`.
+- `join ID REPOSITORY` gives a workspace one more repository of its project, on
+  a branch of the name its first one has: the reply has its new `id`, its
+  `folder`, `branch` and `head`, and the `terminal` its setup runs in, or 0.
+  Only a person does: every agent of the workspace gets the folder.
 - `share` starts a workspace in the same folder.
 - `delete` shows what would happen, with a key. Run it again with the key to
-  confirm.
+  confirm. Of a workspace with several repositories its counts are of all of
+  them and `lost` has the repository’s name before each file. `repositories`
+  has the same of each, with its `folder`, and `loose` what was made or changed
+  beside them; those too are in `lost`. Once it is deleted, `repositories` says
+  of each what was kept: its `stash` and its `branch`.
 - `setup` says the setup of the project that the folder is in:
   `{"command","on","from"}`, where `from` is the file it was proposed from and
   empty for your own command, or `{}`. `--on` ticks what is shown, and with a
@@ -903,40 +958,45 @@ Commands return JSON with `version` set to `1`. See `moonship projects help`
 for the commands. Update the host if a connected computer lacks Projects.
 Workspace IDs, receipts and Terminal numbers belong to that host.
 
-The Core writes private files beside Restore in `$XDG_STATE_HOME/moonship`
-or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
-within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
-the workspaces that share a folder. `restore.projects.order` holds the order
-you gave the list and your groups, and is not there until you moved something;
-one that cannot be read is left as it is, and the list then stands as it was
-added. `restore.projects.ports` holds which folder has which ten ports, and the
-tens given back, by their first. `restore.projects.repositories` holds which
-[repositories](#several-repositories-in-one-project) a project has beside its
-own, each with its id, and is not there until one is added or found; an earlier
-Moonship leaves it alone, and one that cannot be read is left as it is: each
-project then goes on with one. `restore.setup` holds each project’s setup
-command, whether it is ticked, and the SHA-256 of what it was proposed from.
-`restore.actions` holds each project’s own actions, the SHA-256 of each
-repository action you allowed to run at its moment, and the one run last.
-`restore.projects.settings` holds each project's own settings and
-those of all projects, its variables too, readable by you alone; they
-never go into the repository or to a phone. `restore.projects.clones`
-holds the clones in the making and those that ended, one file each, and
-`restore.projects.cleaned` what the last cleanup by itself deleted. Each
-is written whole under a name of its own and then put in place. A clone
-whose process ended while its Git still runs has its Git ended and the
-folder Git began taken away, so that it can be tried again: only the very
-Git it started, by its number, its start to the second and its group, and
-never the group of the Core, the Keeper or the one that looks; only the
-very folder Git made, by its disk, number and birth; and never a folder
-that Moonship lists as a project or a workspace, inside one or holding
-one, nor any where Moonship's list does not answer. Where Git had ended
-too, as after a restart, the folder stays and `said` names it. A clone
-Git finished stays whatever became of its process; where that ended
-before the project was added, `said` says so and Add Project… takes the
-folder. A command of these with too few or too many words after it says
-how it goes on the command line; another computer and the App are told
-it is unknown, as an earlier Moonship tells them.
+The Core writes private files beside Restore in
+`$XDG_STATE_HOME/moonship` or `~/.local/state/moonship`.
+`restore.projects` holds up to 1,024 workspaces within 1 MiB.
+`restore.projects.names` holds the names you gave workspaces, and the
+workspaces that share a folder. `restore.projects.order` holds the order
+you gave the list and your groups, and is not there until you moved
+something; one that cannot be read is left as it is, and the list then
+stands as it was added. `restore.projects.ports` holds which folder has
+which ten ports, and the tens given back, by their first.
+`restore.projects.repositories` holds which
+[repositories](#several-repositories-in-one-project) a project has
+beside its own, each with its id, and the worktrees of a workspace that
+has several, and is not there until a repository is added or found. An
+earlier Moonship leaves it alone, takes such a workspace for a folder of
+yours and deletes nothing of it; one that cannot be read is left as it
+is, and each project goes on with one repository. `restore.setup` holds
+each project’s setup command, whether it is ticked, and the SHA-256 of
+what it was proposed from. `restore.actions` holds each project’s own
+actions, the SHA-256 of each repository action you allowed to run at its
+moment, and the one run last. `restore.projects.settings` holds each
+project's own settings and those of all projects, its variables too,
+readable by you alone; they never go into the repository or to a phone.
+`restore.projects.clones` holds the clones in the making and those that
+ended, one file each, and `restore.projects.cleaned` what the last
+cleanup by itself deleted. Each is written whole under a name of its own
+and then put in place. A clone whose process ended while its Git still
+runs has its Git ended and the folder Git began taken away, so that it
+can be tried again: only the very Git it started, by its number, its
+start to the second and its group, and never the group of the Core, the
+Keeper or the one that looks; only the very folder Git made, by its
+disk, number and birth; and never a folder that Moonship lists as a
+project or a workspace, inside one or holding one, nor any where
+Moonship's list does not answer. Where Git had ended too, as after a
+restart, the folder stays and `said` names it. A clone Git finished
+stays whatever became of its process; where that ended before the
+project was added, `said` says so and Add Project… takes the folder. A
+command of these with too few or too many words after it says how it
+goes on the command line; another computer and the App are told it is
+unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 `asleep` holds what an agent you put to sleep comes back by: the last
