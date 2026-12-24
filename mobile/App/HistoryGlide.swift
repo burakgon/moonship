@@ -1,41 +1,15 @@
 import MoonshipBridge
 import UIKit
 
-/// Distinguish a short correction from a deliberate fling. A fast
-/// lift after a one-row drag can report the same speed as a long swipe.
-/// Base the allowance on displacement, independent of network timing.
-enum ScrollRelease {
-    static func speed(_ velocity: CGFloat, displacement: CGFloat, row: CGFloat) -> CGFloat {
-        guard velocity.isFinite, displacement.isFinite, row.isFinite, row > 0,
-            abs(velocity) > 180, displacement * velocity > 0
-        else { return 0 }
-        let precision = max(36, min(56, 2.4 * row))
-        let travel = abs(displacement) - precision
-        guard travel > 0 else { return 0 }
-        let ramp = min(1, travel / max(64, 4 * row))
-        let gain = ramp * ramp * (3 - 2 * ramp)
-        let limit = min(9000, 10 * travel)
-        return copysign(min(abs(velocity) * gain, limit), velocity)
-    }
-
-    /// The moving band can be much shorter than the grid when a prompt
-    /// or menu owns part of the screen. Keep the landing within that band.
-    static func coastLimit(rows: Int, row: CGFloat, viewport: CGFloat) -> CGFloat {
-        guard rows > 0, row > 0, viewport > 0 else { return 0 }
-        let visible = min(CGFloat(rows) * row, viewport)
-        let fraction = min(3, max(0, CGFloat(rows - 5) / 5))
-        return visible * fraction
-    }
-}
-
 /// Exponential decay integrated over the actual time between display
 /// frames. A 120 Hz display, a 60 Hz display and a missed frame cover
 /// the same distance for a given velocity and elapsed time.
 struct ScrollVelocity {
+    static let limit: CGFloat = 14_000
     private(set) var speed: CGFloat
     private let rate: CGFloat
     init(speed: CGFloat, rate: CGFloat = 0.998) {
-        self.speed = speed.isFinite ? max(-9000, min(9000, speed)) : 0
+        self.speed = speed.isFinite ? max(-Self.limit, min(Self.limit, speed)) : 0
         self.rate = log(min(0.9999, max(0.9, rate))) * 1000
     }
 
@@ -56,6 +30,8 @@ final class HistoryPages {
     struct Slice {
         let screen: Screen
         let offset: CGFloat
+        /// Its first row, counted from where the pages began.
+        let top: Int
     }
     private var pages = [UInt64: Screen]()
     private var requests = [UInt64: Task<Void, Never>]()
@@ -100,11 +76,21 @@ final class HistoryPages {
         let nearby = pages.keys.filter { abs(difference($0) - offset) < count }
         guard let first = nearby.filter({ difference($0) <= offset }).max(), let above = pages[first] else { return [] }
         let dy = difference(first) - offset
-        var answer = [Slice(screen: above, offset: dy)]
+        var answer = [Slice(screen: above, offset: dy, top: Int(difference(first)))]
         if dy < 0, let second = nearby.filter({ difference($0) > offset }).min(), let below = pages[second] {
-            answer.append(Slice(screen: below, offset: difference(second) - offset))
+            answer.append(
+                Slice(screen: below, offset: difference(second) - offset, top: Int(difference(second))))
         }
         return answer
+    }
+
+    /// The page that has the row of this number, counted as a slice's top.
+    func row(_ number: Int) -> (page: Screen, row: Int)? {
+        let place = ScrollbackPosition.shifted(origin, by: number)
+        guard difference(place) == CGFloat(number),
+            let top = pages.keys.filter({ $0 <= place && place - $0 < UInt64(rows) }).max(), let page = pages[top]
+        else { return nil }
+        return (page, Int(place - top))
     }
 
     private func difference(_ row: UInt64) -> CGFloat {
@@ -409,59 +395,53 @@ final class HistoryPages {
     }
 }
 
-/// Rasterize each history page once, even while crossing a page seam.
-/// A display-link tick only moves layers, never the SwiftUI layout.
+/// The pages of the history as rows, for as long as they are in sight.
 @MainActor
-final class HistoryImages {
-    private struct Image {
-        let screen: Screen
-        let pixels: CGImage
+final class HistoryRows {
+    private var pages = [(screen: Screen, rows: [DrawnRow])]()
+
+    func reset() { pages.removeAll() }
+
+    private func rows(of screen: Screen, _ painter: GridPainter) -> [DrawnRow] {
+        if let known = pages.first(where: { $0.screen === screen }) { return known.rows }
+        let rows = painter.rows(of: screen)
+        pages.append((screen, rows))
+        return rows
     }
-    private var cache = [Image]()
-    private weak var previous: GridPainter?
-    private var extent: CGSize = .zero
-    private var density: CGFloat = 0
 
-    func reset() { cache.removeAll() }
-
-    func present(
-        _ pages: HistoryPages, on view: UIView, surface: ScrollSurface, painter: GridPainter,
-        area: CGRect, scale: CGFloat
+    /// `ahead` is the way the pages go, less than 0 for older rows. What time of
+    /// the frame is left gives pictures to the rows that come next.
+    func show(
+        _ history: HistoryPages, on view: UIView, surface: ReelSurface, pictures: RowPictures, painter: GridPainter,
+        area: CGRect, scale: CGFloat, ahead: Int, until deadline: CFTimeInterval
     ) {
-        let slices = pages.slices
+        let slices = history.slices
         guard let first = slices.first else { return }
-        let sample = first.screen
-        let ratio = GridProjection(area, cell: painter.cell, columns: sample.columns, rows: sample.rows).ratio
-        let row = painter.cell.height * ratio
-        let height = row * CGFloat(sample.rows)
-        let size = CGSize(width: area.width, height: height)
+        let count = Int(first.screen.rows)
+        let ratio = GridProjection(
+            area, cell: painter.cell, columns: first.screen.columns, rows: first.screen.rows
+        ).ratio
+        let height = painter.cell.height * ratio
         guard height > 0 else { return }
-        if extent != size || density != scale || previous !== painter {
-            reset()
-            extent = size
-            density = scale
-            previous = painter
+        if pages.count > 4 { pages.removeAll { page in !slices.contains { $0.screen === page.screen } } }
+        pictures.begin(painter, scale: scale, ratio: ratio)
+        let parts = slices.map { (top: $0.top, rows: rows(of: $0.screen, painter)) }
+        func row(_ n: Int) -> DrawnRow? {
+            for part in parts where n >= part.top && n < part.top + part.rows.count { return part.rows[n - part.top] }
+            return nil
         }
-        if cache.count > 2 { cache.removeAll { image in !slices.contains { $0.screen === image.screen } } }
-        func image(_ screen: Screen) -> CGImage? {
-            if let cached = cache.first(where: { $0.screen === screen }) { return cached.pixels }
-            guard let pixels = ScrollPixels.make(screen, painter: painter, size: size, scale: scale, cursor: false)
-            else { return nil }
-            cache.append(Image(screen: screen, pixels: pixels))
-            return pixels
-        }
-        guard let main = image(first.screen) else { return }
-        let second = slices.count > 1 ? slices.last : nil
-        let current = second.flatMap { image($0.screen) }
-        let offset = first.offset * row
-        // Round the first edge once. Both textures meet at that pixel.
-        let joint = (offset * scale).rounded() / scale + (height * scale).rounded() / scale
-        let next = min(joint, (second?.offset ?? 0) * row)
         surface.show(
-            on: view, area: CGRect(origin: area.origin, size: size), scale: scale,
-            background: UIColor(rgb: painter.theme.background).cgColor,
-            current: current ?? main, offset: current == nil ? offset : next,
-            previous: current == nil ? nil : main, previousOffset: offset)
+            on: view, area: area, scale: scale, row: height, background: painter.ground(reversed: false),
+            rows: count, band: 0..<count, shift: -history.offset * height, grid: { _ in nil },
+            text: { row($0).flatMap { pictures.picture($0) } })
+        let top = Int(history.offset.rounded(.down))
+        pictures.warm(from: ahead < 0 ? top : top + count, by: ahead < 0 ? -1 : 1, count: count, until: deadline) {
+            row($0)
+                ?? history.row($0).flatMap { place in
+                    let rows = rows(of: place.page, painter)
+                    return rows.indices.contains(place.row) ? rows[place.row] : nil
+                }
+        }
     }
 }
 

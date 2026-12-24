@@ -1,0 +1,572 @@
+import QuartzCore
+import Testing
+import UIKit
+
+@testable import Moonship
+
+/// The text that a finger moves over a program that scrolls by itself: what is
+/// known of it, where it is shown, and what the wheel does for it.
+@MainActor
+struct ReelTests {
+    private func rows(_ words: [String], ground: [Int: UInt64] = [:]) -> [ReelText<Int>.Row] {
+        words.enumerated().map { index, words in
+            // The same number for the same words, 0 for none.
+            let mark = words.utf8.reduce(words.isEmpty ? 0 : 7) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+            return .init(row: .init(words: mark, look: mark, ground: ground[index] ?? 0), ink: index)
+        }
+    }
+
+    private func words(_ words: [String]) -> [UInt64] { rows(words).map(\.row.words) }
+
+    // MARK: Which rows moved
+
+    @Test func scrollingAProgramLeavesThePromptAndStatusRowsInPlace() {
+        let a = words(["Title", "First", "", "Second", "", "Third", "", "Fourth", "Status", "Input"])
+        let b = words(["Title", "", "First", "", "Second", "", "Third", "", "Status", "Input"])
+        #expect(RowTranslation.measure(a, b, direction: 1) == .init(rows: 1..<8, distance: 1, most: 1..<8))
+        #expect(RowTranslation.measure(b, a, direction: -1) == .init(rows: 1..<8, distance: -1, most: 1..<8))
+        // The answer to a notch from before the finger turned round.
+        #expect(RowTranslation.measure(b, a, direction: 1)?.distance == -1)
+        #expect(RowTranslation.measure(a, a, direction: -1) == nil)
+        let menu = words(["Title", "First", "", "selected", "", "updated", "", "Fourth", "Status", "Input"])
+        #expect(RowTranslation.measure(menu, a, direction: -1) == nil)
+    }
+
+    /// Lines of a change have a ground of their own, as what a program lays over
+    /// its text has. That one stays while the text goes.
+    @Test func aLineOfAChangeAtTheEdgeGoesWithTheTextAndWhatLiesOverItStays() throws {
+        let document = (0..<40).map { "row \($0)" }
+        let foot = ["", "prompt"]
+        /// The rows from `top`, those of `changed` on a ground.
+        func grid(_ top: Int, changed: Set<Int> = [], pill: Bool = false) -> [ReelText<Int>.Row] {
+            var ground = [Int: UInt64]()
+            for row in 0..<10 where changed.contains(top + row) { ground[row] = 5 }
+            var text = Array(document[top..<(top + 10)])
+            if pill {
+                text[9] = "Jump to bottom"
+                ground[9] = 9
+            }
+            return rows(text + foot, ground: ground)
+        }
+        let changed: Set = [20, 28]
+        var text = ReelText(grid(21, changed: changed))
+        #expect(text.take(grid(20, changed: changed), direction: 1) == .moved(1))
+        #expect(text.area == 0..<10 && text.band == 0..<10)
+        #expect(text.take(grid(19, changed: changed), direction: 1) == .moved(1))
+        #expect(text.band == 0..<10 && text.place == 2)
+        // It comes over a text that stands, and stays as that goes on.
+        #expect(text.take(grid(19, changed: changed, pill: true), direction: 1) == .none)
+        #expect(text.band == 0..<9)
+        #expect(text.take(grid(17, changed: changed, pill: true), direction: 1) == .moved(2))
+        #expect(text.band == 0..<9 && text.place == 4)
+        // At the end it is gone, in the same frame as the text moves.
+        #expect(text.take(grid(21, changed: changed), direction: -1) == .moved(-4))
+        #expect(text.band == 0..<10 && text.place == 0)
+        // Every row that was seen is known, and none of what lay over it.
+        for row in -4..<10 {
+            #expect(text[row]?.row.words == words([document[21 + row]])[0])
+        }
+        #expect(text.reach == 0...4)
+    }
+
+    /// A question can leave the text a few rows, of which one alone has words, or
+    /// the line between two rows of a table stands twice.
+    @Test func aFewRowsThatAreKnownToScrollAreToldByWhatTheyHave() {
+        let table = words(["a", "──", "b", "──", "c", "──", "d", "──", "e"])
+        func measure(_ from: Int, _ to: Int, count: Int = 4, known: Range<Int>? = 0..<4) -> Int? {
+            RowTranslation.measure(
+                Array(table[from..<(from + count)]), Array(table[to..<(to + count)]), direction: from > to ? 1 : -1,
+                known: known)?.distance
+        }
+        #expect(measure(3, 2) == 1 && measure(2, 3) == -1 && measure(3, 2, known: nil) == 1)
+        let one = [words(["x", "", "y", ""]), words(["", "x", "", "y"]), words(["", "", "x", ""])]
+        #expect(RowTranslation.measure(one[0], one[1], direction: 1, known: 0..<4)?.distance == 1)
+        #expect(RowTranslation.measure(one[1], one[2], direction: 1, known: 0..<4)?.distance == 1)
+        #expect(RowTranslation.measure(one[1], one[2], direction: 1) == nil)
+        // Its one word is another: nothing says that it moved.
+        #expect(RowTranslation.measure(one[1], words(["", "", "z", ""]), direction: 1, known: 0..<4) == nil)
+    }
+
+    @Test func aTextThatTheRowsSeenDoNotLeadToBeginsAnew() {
+        var text = ReelText(rows((0..<12).map { "row \($0 + 20)" } + ["", "prompt"]))
+        #expect(text.take(rows((0..<12).map { "row \($0 + 18)" } + ["", "prompt"]), direction: 1) == .moved(2))
+        #expect(text.take(rows((0..<12).map { "other \($0)" } + ["", "prompt"]), direction: 1) == .torn)
+        #expect(text.band == 0..<12)
+        // The next drag knows the rows of this one as long as the grid says the same.
+        let same = text.again(text.grid)
+        #expect(same.place == text.place && same.reach == same.place...same.place)
+        let other = text.again(rows((0..<12).map { "else \($0)" } + ["", "prompt"]))
+        #expect(other.area == 0..<12 && other.reach == 0...0)
+        #expect(text.again(rows((0..<12).map { "else \($0)" } + ["question", "yes"])).area == nil)
+    }
+
+    // MARK: Where it is shown
+
+    private let known = ReelMotion.Ends(older: 90, newer: -90, view: 30)
+
+    @Test func theTextIsWhereTheFingerHasItAndComesToRestOnARow() {
+        for rate in [60.0, 120.0] {
+            var motion = ReelMotion(view: 30)
+            motion.step(1 / rate, within: known)
+            for step in 1...40 {
+                motion.drag(0.3)
+                motion.step(1 / rate, within: known)
+                #expect(abs(motion.place - 0.3 * CGFloat(step)) < 0.0001)
+            }
+            motion.drag(-0.4)
+            motion.step(1 / rate, within: known)
+            #expect(abs(motion.place - 11.6) < 0.0001)
+            motion.release(0, at: 1, least: 7)
+            #expect(motion.goal == 12)
+            var ticks = 0
+            while !motion.rests(within: 0.005), ticks < 100 {
+                let before = motion.place
+                motion.step(1 / rate, within: known)
+                #expect(motion.place >= before)
+                ticks += 1
+            }
+            #expect(Double(ticks) / rate < 0.4)
+        }
+    }
+
+    @Test func aFlickRunsAsFarAtEitherRefreshRateAndASecondOneAddsUp() {
+        func flick(_ speed: CGFloat, view: CGFloat = 30, rate: Double, then second: CGFloat? = nil) -> (CGFloat, Double)
+        {
+            var motion = ReelMotion(view: view)
+            let ends = ReelMotion.Ends(older: 9000, newer: -9000, view: view)
+            var time = 1.0
+            motion.release(speed, at: time, least: 7)
+            if let second {
+                for _ in 0..<Int(0.2 * rate) { motion.step(1 / rate, within: ends) }
+                time += 0.2
+                motion.hold(at: time)
+                motion.release(second, at: time + 0.05, least: 7)
+            }
+            while !motion.rests(within: 0.005), time < 20 {
+                motion.step(1 / rate, within: ends)
+                time += 1 / rate
+            }
+            return (motion.place, time - 1)
+        }
+        let (slow, fast) = (flick(100, rate: 60), flick(100, rate: 120))
+        #expect(abs(slow.0 - 50) < 0.01 && abs(fast.0 - 50) < 0.01)
+        #expect(abs(slow.1 - fast.1) < 0.1 && fast.1 < 3)
+        #expect(abs(flick(-100, rate: 60).0 + 50) < 0.01)
+        // It has less than half of its speed left as the second one comes.
+        #expect(flick(100, rate: 60, then: 100).0 > 80)
+        #expect(flick(100, rate: 60, then: -100).0 < 0)
+        #expect(flick(3, rate: 60).0 == 0)
+        // A question left five rows of the text: a short flick does not run to its
+        // top, also where that is known only after it.
+        #expect(abs(flick(500, view: 5, rate: 60).0 - 25) < 0.01)
+        var motion = ReelMotion(view: 40)
+        motion.release(500, at: 1, least: 7)
+        #expect(motion.goal == 200)
+        motion.step(1.0 / 60, within: .init(older: 9000, newer: -9000, view: 5))
+        #expect(motion.goal == 25)
+        #expect(flick(.infinity, rate: 60).0 == 0)
+    }
+
+    @Test func rowsThatComeLateAreMadeGoodWithoutALeap() {
+        for sign: CGFloat in [1, -1] {
+            for rate in [60.0, 120.0] {
+                var motion = ReelMotion(view: 30)
+                var (place, speed) = (CGFloat(0), CGFloat(0))
+                for tick in 0..<Int(rate) {
+                    let time = Double(tick) / rate
+                    // The finger goes on; 12 rows come after a third of a second.
+                    if time < 0.5 { motion.drag(sign * 20 / rate) }
+                    let far: CGFloat = time < 0.33 ? 0 : 12
+                    motion.step(
+                        1 / rate, within: .init(older: sign > 0 ? far : 0, newer: sign > 0 ? 0 : -far, view: 30))
+                    let now = (motion.place - place) * rate
+                    // It runs a little past the rows, never back, and no frame
+                    // leaps ahead of the one before.
+                    #expect(now * sign >= -0.001)
+                    #expect(abs(now - speed) / rate < 1)
+                    #expect(motion.place * sign <= far + ReelMotion.grace)
+                    (place, speed) = (motion.place, now)
+                }
+                #expect(abs(place * sign - 10) < 0.05)
+            }
+        }
+    }
+
+    /// A finger has gone some way before that is a drag. The text does not leap.
+    @Test func theFirstMoveOfADragIsMadeGoodOverAFewFrames() {
+        for sign: CGFloat in [1, -1] {
+            for rate in [60.0, 120.0] {
+                var motion = ReelMotion(view: 30)
+                motion.step(1 / rate, within: known)
+                motion.begin(sign * 0.8, step: 0.2)
+                var (place, most) = (CGFloat(0), CGFloat(0))
+                for tick in 1...Int(rate / 4) {
+                    motion.step(1 / rate, within: known)
+                    #expect((motion.place - place) * sign >= 0)
+                    most = max(most, abs(motion.place - place))
+                    place = motion.place
+                    if tick > 1 { motion.drag(sign * 0.2 * 60 / rate) }
+                }
+                #expect(most < 0.45, "\(most)")
+                // By then it is under the finger.
+                motion.step(1 / rate, within: known)
+                #expect(abs(motion.place - motion.wanted) < 0.02, "\(motion.place), \(motion.wanted)")
+            }
+        }
+        var owed = Owed()
+        owed.add(9)
+        var paid: CGFloat = 0
+        for _ in 0..<40 { paid += owed.pay(1.0 / 60, least: 0.3) }
+        #expect(owed.way == 0 && abs(paid - 9) < 0.001)
+    }
+
+    @Test func theTextGivesWayAtItsEndAndComesBack() {
+        var motion = ReelMotion(view: 30)
+        let ends = ReelMotion.Ends(older: 4, newer: 0, view: 30, first: true)
+        for _ in 0..<60 {
+            motion.drag(0.5)
+            motion.step(1.0 / 60, within: ends)
+        }
+        #expect(motion.place > 8 && motion.place < 20)
+        motion.release(40, at: 1, least: 7)
+        for _ in 0..<90 { motion.step(1.0 / 60, within: ends) }
+        #expect(motion.place == 4 && motion.rests(within: 0.001))
+    }
+
+    // MARK: The wheel
+
+    @Test func claudeCodeGetsItsNotchesApartAndOneMoreAfterATurn() {
+        var wheel = ReelWheel(grows: true)
+        #expect(wheel.notches(for: 0.6, view: 30, at: 1, exactly: false) == 2)
+        #expect(wheel.ahead == 1)
+        #expect(wheel.notches(for: 3, view: 30, at: 1.03, exactly: false) == 0)
+        #expect(wheel.notches(for: 1, view: 30, at: 1.05, exactly: true) == 1)
+        #expect(wheel.went(1, at: 1.06, known: true) == true)
+        #expect(wheel.went(1, at: 1.07, known: true) == true)
+        #expect(!wheel.waits)
+        // Closer notches go further: 1, 1, 1, 1, 2 and 2 rows.
+        #expect(wheel.notches(for: 8, view: 30, at: 1.2, exactly: true) == 6)
+        #expect(wheel.ahead == 8)
+        #expect(wheel.went(8, at: 1.21, known: true) == true)
+        #expect(wheel.notches(for: -1, view: 30, at: 1.3, exactly: true) == -2)
+        // Without an answer it has no more rows that way, but it has on the other.
+        wheel.expire(at: 2, after: 1)
+        #expect(wheel.ended == -1 && !wheel.waits)
+        #expect(wheel.notches(for: -1, view: 30, at: 2.1, exactly: true) == 0)
+        #expect(wheel.notches(for: 1, view: 30, at: 2.2, exactly: true) == 2)
+    }
+
+    /// The way to the computer can hold notches up and bring them together: Claude
+    /// Code then goes further for each, and its rows have to tell how far.
+    @Test func noMoreNotchesAreOnTheirWayThanTheRowsInSightCanTell() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        var sent = 0
+        for tick in 0..<40 { sent += wheel.notches(for: 90, view: 31, at: 1 + Double(tick) * 0.05, exactly: false) }
+        #expect(sent > 7 && sent < 40)
+        // A question leaves four rows of the text: they go one by one.
+        var few = ReelWheel(grows: true, stride: 1)
+        #expect(few.notches(for: 9, view: 4, at: 1, exactly: false) == 2)
+        #expect(few.notches(for: 8, view: 4, at: 1.05, exactly: false) == 0)
+        #expect(few.went(1, at: 1.06, known: true) == true)
+        // That one was held up: what is sent now would come close after it.
+        #expect(few.notches(for: 8, view: 4, at: 1.07, exactly: false) == 0)
+        #expect(few.notches(for: 8, view: 4, at: 1.11, exactly: false) == 1)
+    }
+
+    @Test func theWheelLearnsHowFarANotchGoes() {
+        // Claude Code set to three times its own speed.
+        var claude = ReelWheel(grows: true)
+        #expect(claude.notches(for: 9, view: 30, at: 1, exactly: false) == 3)
+        #expect(claude.went(6, at: 1.02, known: true) == true)
+        #expect(claude.stride == 3)
+        claude.expire(at: 2, after: 1)
+        #expect(claude.notches(for: 6, view: 30, at: 2.1, exactly: true) == 2)
+        #expect(claude.ahead == 6)
+        // Any other: three rows for each.
+        var other = ReelWheel(grows: false)
+        #expect(other.notches(for: 1, view: 30, at: 1, exactly: false) == 1)
+        #expect(other.went(3, at: 1.02, known: false) == true)
+        #expect(other.stride == 3)
+        #expect(other.notches(for: 7, view: 30, at: 1.1, exactly: true) == 2)
+    }
+
+    /// Whether a program goes as far for each of many notches is learned, too, and
+    /// that it goes less far only once that is seen twice: its text may have ended.
+    @Test func theWheelLearnsWhetherManyNotchesGoFurther() {
+        /// Four packets after each other, and so many rows for each of their notches.
+        func scroll(_ wheel: inout ReelWheel, from start: Double, _ rows: Int) -> Double {
+            var time = start
+            for _ in 0..<4 {
+                let sent = wheel.notches(for: 12, view: 30, at: time, exactly: false)
+                _ = wheel.went(rows * sent, at: time + 0.02, known: false)
+                time += 0.05
+            }
+            wheel.expire(at: time + 1, after: nil)
+            return time + 2
+        }
+        var pager = ReelWheel(grows: false)
+        var time = scroll(&pager, from: 1, 1)
+        #expect(pager.stride == 1 && pager.gain == .unknown)
+        _ = scroll(&pager, from: time, 1)
+        #expect(pager.stride == 1 && pager.gain == .even)
+        // Three rows for each are known at once, and less than that the second time.
+        var far = ReelWheel(grows: false)
+        time = scroll(&far, from: 1, 3)
+        #expect(far.stride == 3)
+        time = scroll(&far, from: time, 1)
+        #expect(far.stride == 3)
+        _ = scroll(&far, from: time, 1)
+        #expect(far.stride == 1)
+        // Closer notches that go further and further, as Claude Code's do.
+        var other = ReelWheel(grows: false)
+        #expect(other.notches(for: 1, view: 30, at: 1, exactly: false) == 1)
+        #expect(other.went(1, at: 1.02, known: false) == true)
+        var sent = 0
+        for tick in 1...4 { sent += other.notches(for: 12, view: 30, at: 1 + Double(tick) * 0.05, exactly: false) }
+        #expect(sent > 4)
+        #expect(other.went(sent * 3, at: 1.3, known: false) == true)
+        #expect(other.gain == .grows)
+    }
+
+    /// What the way to the computer held up is an answer all the same. Text that
+    /// goes on long after the last notches is new output.
+    @Test func aLateAnswerIsOneAndNewOutputIsNone() {
+        var wheel = ReelWheel(grows: false, stride: 1)
+        #expect(wheel.notches(for: -3, view: 30, at: 1, exactly: true) < 0)
+        wheel.expire(at: 1.3, after: nil)
+        #expect(!wheel.waits && !wheel.settled(at: 1.3) && wheel.ended == 0)
+        #expect(wheel.went(-3, at: 1.35, known: false) == true)
+        #expect(wheel.settled(at: 1.35))
+        #expect(wheel.went(-1, at: 3, known: false) == false)
+        // Claude Code shows that it has more: then nothing else can move it.
+        #expect(wheel.went(-1, at: 3, known: true) == true)
+        // An answer cannot come before the way there and back is gone.
+        var far = ReelWheel(grows: true, stride: 1)
+        far.allow(0.1)
+        let first = far.notches(for: 9, view: 31, at: 1, exactly: false)
+        #expect(first > 1 && far.notches(for: 9, view: 31, at: 1.05, exactly: false) > 0)
+        let second = far.ahead
+        #expect(far.went(20, at: 1.1, known: true) == true)
+        #expect(far.waits && far.ahead < second)
+    }
+
+    /// Claude Code lays its words over the text a moment after that stands, which
+    /// can be too late for the drag before.
+    @Test func whatIsLaidOverTheTextBetweenTwoDragsIsNoneOfIt() {
+        let document = (0..<40).map { "row \($0)" }
+        func grid(_ top: Int, laid: Bool) -> [ReelText<Int>.Row] {
+            var text = Array(document[top..<(top + 10)])
+            guard laid else { return rows(text + ["", "prompt"]) }
+            (text[0], text[9]) = ("my message", "Jump to bottom")
+            return rows(text + ["", "prompt"], ground: [0: 7, 9: 9])
+        }
+        var text = ReelText(grid(20, laid: false))
+        #expect(text.take(grid(18, laid: false), direction: 1) == .moved(2))
+        #expect(!text.marked)
+        var next = text.again(grid(18, laid: true))
+        #expect(next.band == 1..<9 && next.marked && next.over.last)
+        #expect(text.reach == 0...2 && next.reach == -1...3)
+        #expect(next.take(grid(15, laid: true), direction: 1) == .moved(3))
+        for row in -4..<10 { #expect(next[row]?.row.words == words([document[20 + row]])[0]) }
+    }
+
+    /// A line of a change has a ground, too: at the foot of the text it is no word
+    /// that Claude Code lays there.
+    @Test func aLineOfAChangeAtTheFootOfTheTextIsNotTakenForAWordOverIt() {
+        let document = (0..<40).map { "row \($0)" }
+        func grid(_ top: Int) -> [ReelText<Int>.Row] {
+            var ground = [Int: UInt64]()
+            for row in 0..<10 where (28...33).contains(top + row) { ground[row] = 5 }
+            return rows(Array(document[top..<(top + 10)]) + ["", "prompt"], ground: ground)
+        }
+        for way in [1, -1] {
+            var text = ReelText(grid(20))
+            for step in 1...6 {
+                #expect(text.take(grid(20 - way * step), direction: way) == .moved(way))
+                #expect(!text.marked && text.band == 0..<10)
+            }
+        }
+    }
+
+    /// A message in the text has the very ground of the words that Claude Code lays
+    /// over it. What is known of the row tells the one from the other.
+    @Test func theWordOverTheTextIsToldFromAMessageUnderIt() {
+        let document = (0..<60).map { [20, 21, 40, 41].contains($0) ? "message \($0)" : "row \($0)" }
+        func grid(_ top: Int, laid: Bool = true) -> [ReelText<Int>.Row] {
+            var text = Array(document[top..<(top + 10)])
+            var ground = [Int: UInt64]()
+            for row in 0..<10 where text[row].hasPrefix("message") { ground[row] = 5 }
+            if laid {
+                if let asked = [40, 20].first(where: { $0 < top }) { (text[0], ground[0]) = ("message \(asked)", 5) }
+                text[9] = text[9].prefix(2) + " Jump to bottom"
+                ground[9] = ground[9] ?? 9
+            }
+            return rows(text + ["", "prompt"], ground: ground)
+        }
+        var text = ReelText(grid(50, laid: false))
+        #expect(text.take(grid(49, laid: false), direction: 1) == .moved(1))
+        #expect(!text.marked && text.band == 0..<10)
+        #expect(text.take(grid(49), direction: 1) == .none)
+        for (top, way) in (5..<49).reversed().map({ ($0, 1) }) + (6..<50).map({ ($0, -1) }) {
+            #expect(text.take(grid(top), direction: way) == .moved(way))
+            #expect(text.marked && text.over.last && !text.unsure && text.band?.upperBound == 9, "\(top)")
+        }
+        // At the end it is gone.
+        #expect(text.take(grid(50, laid: false), direction: -1) == .moved(-1))
+        #expect(text.band == 0..<10 && !text.over.last && !text.unsure)
+        for row in -45..<10 { #expect(text[row]?.row.words == words([document[50 + row]])[0]) }
+
+        // Rows that were never seen come from below: of a message it cannot be told
+        // whether the word still lies over it.
+        text = ReelText(grid(25))
+        for top in 26..<40 {
+            #expect(text.take(grid(top), direction: -1) == .moved(-1))
+            #expect(text.over.last && text.marked && text.unsure == (31...32).contains(top), "\(top)")
+        }
+    }
+
+    /// The line between the rows of a table can stand where it stood though the
+    /// text went on: it goes with it all the same.
+    @Test func theLinesOfATableAreRowsOfTheText() {
+        let table = ["a", "──", "b", "──", "c", "──", "d", "──", "e", "──", "f"]
+        let before = words(["title"] + table[2..<9] + ["", "prompt"])
+        let after = words(["title"] + table[0..<7] + ["", "prompt"])
+        let moved = RowTranslation.measure(before, after, direction: 1)
+        #expect(moved?.distance == 2 && moved?.rows == 1..<8)
+        // Only the way that it was asked to go, where the other cannot be.
+        #expect(RowTranslation.measure(after, before, direction: 1)?.distance == -2)
+        #expect(RowTranslation.measure(after, before, direction: 1, both: false)?.distance != -2)
+    }
+
+    // MARK: The surface
+
+    /// Every pixel of the layers, as the display gets them.
+    private func pixels(_ size: CGSize, _ scale: CGFloat, _ draw: (CGContext) -> Void) throws -> [UInt8] {
+        let (width, height) = (Int(size.width * scale), Int(size.height * scale))
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try #require(
+                CGContext(
+                    data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: space,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+            context.translateBy(x: 0, y: CGFloat(height))
+            context.scaleBy(x: scale, y: -scale)
+            draw(context)
+        }
+        return bytes
+    }
+
+    private static func written(_ lines: Range<Int>) -> Data {
+        let rows = lines.map { n in
+            "\u{1B}[\(n - lines.lowerBound + 1);1H"
+                + [
+                    "\u{1B}[1mTitle \(n)\u{1B}[0m and \u{1B}[4munderlined\u{1B}[0m ğüşıöç",
+                    "\u{1B}[48;2;20;60;30m+ let added = \(n)      \u{1B}[0m",
+                    "┌──────┬─────┐ \u{1B}[7mreversed\u{1B}[0m",
+                    "│ \u{1B}[31mred\u{1B}[0m  │ \u{1B}[3m\(n)\u{1B}[0m",
+                    "",
+                    "日本語 🙂 \u{1B}[9mgone\u{1B}[0m \(n)",
+                ][n % 6] + "\u{1B}[K"
+        }
+        return Data(("\u{1B}[0m" + rows.joined()).utf8)
+    }
+
+    /// What glides is what the program's own screen shows, and at rest, when that
+    /// comes back in its place, no pixel of it changes.
+    @Test(arguments: [2.0, 3.0] as [CGFloat])
+    func theRowsLookAsTheWholeScreenDoes(scale: CGFloat) throws {
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: scale)
+        let (columns, count) = (30, 12)
+        let size = CGSize(width: CGFloat(columns) * painter.cell.width, height: CGFloat(count) * painter.cell.height)
+        let area = CGRect(x: 8, y: 4, width: size.width.rounded(.up), height: size.height)
+        let all = Screen(UInt16(columns), UInt16(count + 1))
+        all.feed(Self.written(100..<(101 + count)))
+        let lines = painter.rows(of: all)
+        let (surface, pictures) = (ReelSurface(), RowPictures())
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: area.maxX + 8, height: area.maxY + 4))
+        view.backgroundColor = .black
+        func shown(_ shift: CGFloat, band: Range<Int>) throws -> [UInt8] {
+            pictures.begin(painter, scale: scale, ratio: 1)
+            surface.show(
+                on: view, area: area, scale: scale, row: painter.cell.height,
+                background: painter.ground(reversed: false),
+                rows: count, band: band, shift: shift, grid: { pictures.picture(lines[$0]) },
+                text: { lines.indices.contains($0) ? pictures.picture(lines[$0]) : nil })
+            return try pixels(area.size, scale) { context in
+                context.translateBy(x: -area.minX, y: -area.minY)
+                view.layer.render(in: context)
+            }
+        }
+        /// The program's own screen, its rows from the first or the second.
+        func own(_ first: Int) throws -> [UInt8] {
+            let screen = Screen(UInt16(columns), UInt16(count))
+            screen.feed(Self.written((100 + first)..<(100 + first + count)))
+            return try pixels(area.size, scale) { context in
+                UIGraphicsPushContext(context)
+                _ = painter.draw(
+                    screen, in: CGRect(origin: .zero, size: area.size), using: context, selection: nil, match: nil,
+                    cursor: false, scale: scale)
+                UIGraphicsPopContext()
+            }
+        }
+        let still = try own(0)
+        #expect(try shown(0, band: 0..<count) == still)
+        #expect(try shown(0, band: 2..<9) == still)
+        #expect(try shown(0, band: 0..<0) == still)
+        // A row further, all of it moved.
+        #expect(try shown(-painter.cell.height, band: 0..<count) == own(1))
+        // Part of a row: the same lines of it, by whole pixels.
+        let part = CGFloat(5) / scale
+        let moved = try shown(-part, band: 0..<count)
+        let line = Int(area.width * scale) * 4
+        let height = Int(area.height * scale)
+        #expect(moved[..<(line * (height - 5))].elementsEqual(still[(line * 5)...]))
+        // What stands beside the text stays where it is.
+        let beside = try shown(-part, band: 3..<9)
+        let tall = Int(painter.cell.height * scale)
+        #expect(beside[..<(line * tall * 3)].elementsEqual(still[..<(line * tall * 3)]))
+        #expect(beside[(line * tall * 9)...].elementsEqual(still[(line * tall * 9)...]))
+        surface.clear()
+        #expect(!surface.shows && view.layer.sublayers?.isEmpty != false)
+    }
+
+    @Test func aRowIsDrawnOnceHoweverOftenItIsShown() throws {
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        let pictures = RowPictures()
+        func rows(_ first: Int) -> [DrawnRow] {
+            let screen = Screen(30, 12)
+            screen.feed(Self.written(first..<(first + 12)))
+            return painter.rows(of: screen)
+        }
+        pictures.begin(painter, scale: 2, ratio: 1)
+        let first = rows(100).map { pictures.picture($0) }
+        // Two of the twelve are empty, and two others look the same.
+        #expect(first.count { $0 == nil } == 2 && pictures.count == 9)
+        // The same rows in another grid, two rows further up.
+        pictures.begin(painter, scale: 2, ratio: 1)
+        for (row, picture) in zip(rows(102), first.dropFirst(2)) { #expect(pictures.picture(row) === picture) }
+        #expect(pictures.count == 9)
+        pictures.begin(painter, scale: 3, ratio: 1)
+        #expect(pictures.count == 0)
+    }
+
+    /// One piece of output can hold several frames of a program.
+    @Test func eachFrameOfAProgramIsToldOfAsItEnds() {
+        let host = Computer(Profile(name: "Test", endpoint: .init(host: "host.invalid", user: "test"), mode: .shell))
+        let terminal = Terminal(id: 1, host: host)
+        let screen = Screen(20, 4)
+        terminal.ready = true
+        terminal.live = screen
+        var seen = [String]()
+        terminal.onFrame = { seen.append(screen.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let frames = (1...3).map { "\u{1B}[?2026h\u{1B}[H\u{1B}[2Jframe \($0)\u{1B}[?2026l" }
+        terminal.ingest(.output(Data((frames.joined() + "\u{1B}[?2026h\u{1B}[H\u{1B}[2Jhalf").utf8)))
+        #expect(seen == ["frame 1", "frame 2", "frame 3"])
+        #expect(screen.synchronized)
+        terminal.onFrame = nil
+        terminal.ingest(.output(Data((" of it\u{1B}[?2026l").utf8)))
+        #expect(seen.count == 3 && screen.text.contains("half of it"))
+    }
+}

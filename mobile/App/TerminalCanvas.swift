@@ -297,6 +297,24 @@ extension Screen {
     }
 }
 
+/// UIKit can report the velocity from the last move even after the
+/// finger came to rest. Use touch timestamps so a stalled main thread
+/// or network delay cannot turn a deliberate flick into a hold.
+struct VerticalRelease {
+    private var last: (y: CGFloat, time: TimeInterval)?
+
+    mutating func sample(y: CGFloat, at time: TimeInterval) {
+        guard y.isFinite && time.isFinite else { return }
+        if let last, abs(y - last.y) < 1.5 || time < last.time { return }
+        last = (y, time)
+    }
+
+    func held(y: CGFloat, at time: TimeInterval) -> Bool {
+        guard let last else { return false }
+        return abs(y - last.y) < 1.5 && time - last.time >= 0.095
+    }
+}
+
 /// UIKit resets translation at the recognition threshold. Keep the
 /// original contact so a drag out and back ends on the original row.
 private final class GridPan: UIPanGestureRecognizer {
@@ -355,17 +373,26 @@ final class GridView: UIView {
     private var fitting: GridSize?
     private var lastRow: CGFloat = 0
     private var interrupted = false
-    private let historyImages = HistoryImages()
-    private let scrollSurface = ScrollSurface()
+    private let historyRows = HistoryRows()
+    private let pictures = RowPictures()
+    private let surface = ReelSurface()
     private var program: ProgramScroll?
-    private var recentBand: ProgramScroll.Band?
+    /// What the last drag over a program saw of its text.
+    private var memory: ProgramScroll.Memory?
+    /// How fast the history went as a finger stopped it: a flick after it adds up.
+    private var caught: (speed: CGFloat, time: CFTimeInterval)?
     private var clock: CADisplayLink?
     private var velocity = ScrollVelocity(speed: 0)
+    /// What a finger went before that was a drag of the history.
+    private var owed = Owed()
+    private var begins = false
     private var dragging = false
     private var panTicket: UInt64?
     private var lastFrame: CFTimeInterval = 0
     private var stoppedByTouch = false
     private let planes = GridPlanes()
+    /// Which way the history goes: less than 0 while older rows come.
+    private var way = -1
     /// How far a page of the history that is higher than the view is pulled
     /// down from its last rows, and the match it was last pulled to.
     private var pulled: CGFloat = 0
@@ -438,7 +465,6 @@ final class GridView: UIView {
         }
         terminal.observe(self) { [weak self, weak terminal] in
             guard let self else { return }
-            recentBand = nil
             program?.outputChanged()
             if program == nil && terminal?.pages.active != true { setNeedsDisplay() }
         }
@@ -482,9 +508,9 @@ final class GridView: UIView {
 
     func releaseInput(keepingKeyboard: Bool = false) {
         cancelGlide(settle: true)
-        recentBand = nil
-        historyImages.reset()
-        scrollSurface.clear()
+        memory = nil
+        historyRows.reset()
+        surface.clear()
         wantsKeyboard = false
         if terminal?.inputOwner === input { terminal?.inputOwner = nil }
         if terminal?.input === input { terminal?.input = nil }
@@ -638,7 +664,7 @@ final class GridView: UIView {
             return
         }
         guard let screen = terminal.landing ?? terminal.visible, !area.isEmpty else {
-            scrollSurface.clear()
+            surface.clear()
             return
         }
         if terminal.pages.presenting {
@@ -646,9 +672,9 @@ final class GridView: UIView {
             showHistory(terminal)
             return
         }
-        historyImages.reset()
-        if program?.presenting == true { return }
-        scrollSurface.clear()
+        historyRows.reset()
+        if program?.shows == true { return }
+        surface.clear()
         let caret = painter.draw(
             screen, in: plane.area, using: ctx, selection: terminal.selection,
             match: terminal.match, cursor: active && !terminal.showingHistory, scale: scale)
@@ -661,11 +687,29 @@ final class GridView: UIView {
         updateReadingValue(screen)
     }
 
+    /// So long of each frame goes into pictures of rows that come next.
+    private static let ahead: CFTimeInterval = 0.0025
+
     private func showHistory(_ terminal: Terminal) {
         guard let painter else { return }
-        historyImages.present(
-            terminal.pages, on: self, surface: scrollSurface, painter: painter,
-            area: planes.front.frame.insetBy(dx: 8, dy: 0), scale: scale)
+        historyRows.show(
+            terminal.pages, on: self, surface: surface, pictures: pictures, painter: painter,
+            area: planes.front.frame.insetBy(dx: 8, dy: 0), scale: scale, ahead: way,
+            until: CACurrentMediaTime() + Self.ahead)
+    }
+
+    /// The rows in sight get their pictures while a finger is down that may
+    /// drag them, so that its first step has none to draw.
+    private func warm() {
+        guard clock == nil, let painter, let terminal, !terminal.pages.active,
+            let screen = terminal.landing ?? terminal.visible, screen.rows > 0
+        else { return }
+        let deadline = CACurrentMediaTime() + Self.ahead
+        pictures.wake()
+        pictures.begin(painter, scale: scale, ratio: rowHeight / painter.cell.height)
+        let rows = painter.rows(of: screen)
+        pictures.warm(from: 0, by: 1, count: rows.count, until: deadline) { rows[$0] }
+        pictures.rest()
     }
 
     private func updateReadingValue(_ screen: Screen) {
@@ -706,14 +750,48 @@ final class GridView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         stoppedByTouch = clock != nil && !dragging
-        if stoppedByTouch && program?.stopSending() != true { cancelGlide(settle: true) }
+        if stoppedByTouch {
+            if let program {
+                program.hold()
+            } else {
+                let speed = velocity.speed
+                cancelGlide(settle: true)
+                caught = (speed, CACurrentMediaTime())
+            }
+        } else {
+            warm()
+        }
         super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        warm()
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        letGo()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        letGo()
+    }
+
+    /// A finger that stopped the text and did not drag it lets it come to rest. A
+    /// drag that begins takes the touches away from the view, too.
+    private func letGo() {
+        guard program != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            if let self, !dragging { program?.letGo() }
+        }
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         if stoppedByTouch || clock != nil || terminal?.pages.active == true {
             stoppedByTouch = false
-            if program?.stopSending() != true { cancelGlide(settle: true) }
+            if let program { program.letGo() } else { cancelGlide(settle: true) }
             return
         }
         guard let terminal else { return }
@@ -794,6 +872,7 @@ final class GridView: UIView {
 
     private func tick() {
         guard clock == nil else { return }
+        pictures.wake()
         lastFrame = 0
         let display = CADisplayLink(target: ScrollClock(self), selector: #selector(ScrollClock.frame(_:)))
         let rate = Float(window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
@@ -805,15 +884,18 @@ final class GridView: UIView {
     private func cancelGlide(settle: Bool) {
         clock?.invalidate()
         clock = nil
+        pictures.rest()
         if dragging { interrupted = true }
         if program != nil {
             program = nil
+            terminal?.onFrame = nil
             // Remove the overlay in draw(_:) together with its replacement.
             // The UIView backing store can still contain the pre-drag grid.
             setNeedsDisplay()
         }
         dragging = false
         velocity = .init(speed: 0)
+        owed = Owed()
         defer { panTicket = nil }
         if settle, let terminal, panTicket == terminal.scrollGeneration, terminal.pages.active { terminal.finishPan() }
     }
@@ -831,8 +913,12 @@ final class GridView: UIView {
                 cancelGlide(settle: false)
                 return
             }
-            if !program.frame(on: self, surface: scrollSurface, terminal: terminal, dt: dt) {
-                recentBand = program.settledBand
+            if program.frame(terminal: terminal, dt: dt) {
+                program.show(
+                    on: self, surface: surface, pictures: pictures, scale: scale, caret: active,
+                    until: CACurrentMediaTime() + Self.ahead)
+            } else {
+                memory = program.memory
                 cancelGlide(settle: false)
             }
             return
@@ -842,16 +928,28 @@ final class GridView: UIView {
             return
         }
         let pages = terminal.pages
-        let coast = !dragging && abs(velocity.speed) > 35
-        move(coast ? -velocity.travel(seconds: dt) : 0, on: terminal, elapsed: dt)
-        if !dragging && !pages.waiting && (pages.atEdge || !coast || pages.blocked) {
+        let coast = !dragging && abs(velocity.speed) > 20
+        if coast { way = velocity.speed > 0 ? 1 : -1 }
+        let travel = owed.pay(CGFloat(dt), least: 0.3) - (coast ? velocity.travel(seconds: dt) : 0)
+        move(travel, on: terminal, elapsed: dt)
+        if !dragging && !pages.waiting && owed.way == 0 && (pages.atEdge || !coast || pages.blocked) {
             cancelGlide(settle: true)
         }
     }
 
+    /// The history goes with the finger. What that went before it was a drag is
+    /// no leap: it is made good over a few frames.
+    private func drag(_ points: CGFloat, on terminal: Terminal, speed: CGFloat) {
+        guard points != 0 else { return }
+        way = points > 0 ? -1 : 1
+        let step = begins ? copysign(min(abs(points), abs(speed) / 60), points) : points
+        begins = false
+        owed.add(points - step)
+        move(step, on: terminal)
+    }
+
     @objc private func scrolled(_ pan: GridPan) {
         guard let terminal else { return }
-        let delta = pan.translation(in: self)
         guard let screen = terminal.visible else { return }
         switch pan.state {
         case .began:
@@ -864,7 +962,6 @@ final class GridView: UIView {
             let continuing =
                 pan.sendsWheel && active && acceptsWheel && !reduceMotion
                 && program?.valid(for: terminal, painter: painter, area: area) == true
-                && point.map { program?.continueDrag(at: $0) == true } == true
             if !continuing { cancelGlide(settle: false) }
             interrupted = false
             if let contact = pan.contact {
@@ -874,20 +971,22 @@ final class GridView: UIView {
             lastRow = 0
             if terminal.selection != nil { terminal.selection = nil }
             if continuing {
+                if let point { program?.resume(at: point) }
                 dragging = true
             } else if pan.sendsWheel, !planes.waits, let painter, let point,
                 let scroll = ProgramScroll(
-                    terminal, grid: screen, hit: point, painter: painter, area: area, scale: scale, rowHeight: rowHeight
-                )
+                    terminal, grid: screen, hit: point, painter: painter, area: area, rowHeight: rowHeight,
+                    memory: memory)
             {
-                if !reduceMotion, let recentBand { scroll.use(recentBand) }
-                recentBand = nil
+                memory = nil
                 program = scroll
+                terminal.onFrame = { [weak self] in self?.program?.frameEnded() }
                 dragging = true
                 tick()
             } else if !pan.sendsWheel && !screen.alternate && terminal.beginPan() {
                 panTicket = terminal.scrollGeneration
                 dragging = true
+                begins = true
                 tick()
             }
             fallthrough
@@ -897,15 +996,15 @@ final class GridView: UIView {
             let dy = translation - lastRow
             if let program {
                 lastRow = translation
-                if !acceptsWheel || !program.valid(for: terminal, painter: painter, area: area)
-                    || !program.move(dy, terminal: terminal)
-                {
+                guard acceptsWheel, program.valid(for: terminal, painter: painter, area: area) else {
                     cancelGlide(settle: false)
+                    return
                 }
+                program.move(dy, speed: pan.velocity(in: self).y)
             } else if let panTicket {
                 guard terminal.scrollGeneration == panTicket && terminal.pages.active else { return }
                 lastRow = translation
-                move(dy, on: terminal)
+                drag(dy, on: terminal, speed: pan.velocity(in: self).y)
             } else {
                 let n = Int(dy / rowHeight)
                 guard n != 0 else { return }
@@ -923,27 +1022,34 @@ final class GridView: UIView {
         case .ended:
             let final = pan.translation(in: self).y - lastRow
             if let program {
-                guard acceptsWheel, program.valid(for: terminal, painter: painter, area: area),
-                    program.move(final, terminal: terminal)
-                else {
+                guard acceptsWheel, program.valid(for: terminal, painter: painter, area: area) else {
                     cancelGlide(settle: false)
                     return
                 }
+                program.move(final, speed: pan.velocity(in: self).y)
                 dragging = false
                 let speed = pan.rested ? 0 : pan.velocity(in: self).y
                 program.release(speed: speed, reduceMotion: reduceMotion)
                 return
             }
             guard dragging, panTicket == terminal.scrollGeneration else { return }
-            if final != 0 { move(final, on: terminal) }
+            drag(final, on: terminal, speed: pan.velocity(in: self).y)
             dragging = false
-            let speed =
-                pan.rested ? 0 : ScrollRelease.speed(-pan.velocity(in: self).y, displacement: -delta.y, row: rowHeight)
+            var speed = pan.rested ? 0 : -pan.velocity(in: self).y
+            // Lifted slowly, it was not meant to go on.
+            if abs(speed) < 130 { speed = 0 }
+            if let caught, speed * caught.speed > 0, CACurrentMediaTime() - caught.time < 0.4 {
+                speed += caught.speed * 0.8
+            }
+            caught = nil
             velocity = ScrollVelocity(
                 speed: reduceMotion ? 0 : speed,
                 rate: UIScrollView.DecelerationRate.normal.rawValue)
             lastFrame = 0
-            if reduceMotion { cancelGlide(settle: true) }
+            if reduceMotion {
+                move(owed.way, on: terminal)
+                cancelGlide(settle: true)
+            }
         case .cancelled, .failed: cancelGlide(settle: true)
         default: break
         }

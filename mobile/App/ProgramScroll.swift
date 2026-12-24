@@ -1,119 +1,135 @@
+import MoonshipBridge
 import UIKit
 
-/// Remote wheel input must keep its original cell and session. Animation
-/// is local, while only whole wheel notches travel on the wire.
+/// A drag over a program that scrolls its text by itself. The finger moves rows
+/// that the phone has seen, at once and by the pixel; notches of the wheel, always
+/// at the cell that was touched, keep the program ahead of it. Once the text has
+/// come to rest, the program is brought to the same place, unseen, and its own
+/// screen is shown again.
 @MainActor
 final class ProgramScroll {
-    /// Retain only the range of rows that actually moved, never the text
-    /// or a stale picture. A fresh gesture must still earn its own coast.
-    struct Band {
+    /// What a drag has seen, kept for the next: that one does not wait to learn
+    /// which rows move, nor for those that it has.
+    struct Memory {
         fileprivate weak var grid: Screen?
         fileprivate let columns, lines: UInt16
-        fileprivate let rows: Range<Int>
-        fileprivate let generation, input: UInt64
-        fileprivate let deadline: CFTimeInterval
+        fileprivate let text: ReelText<RowInk>
+        fileprivate let wheel: ReelWheel
     }
-    private(set) var settledBand: Band?
-    private let columns, lines: UInt16
+
     private let grid: Screen
-    private var point: GridProjection.Hit
-    private let painter: GridPainter
-    private let area: CGRect
-    private let scale: CGFloat
-    private let height: CGFloat
-    private let background: CGColor
+    private let columns, lines: UInt16
     private let alternate: Bool
+    let painter: GridPainter
+    let area: CGRect
+    let height: CGFloat
     private let generation: UInt64
     private var sent: UInt64
-    private var frames = WheelFrames<ScrollPicture>()
-    private var latency: TimeInterval = 0
-    private var pixels: CGImage?
-    private var text: [Substring]
-    private var region: Range<Int>?
-    /// Rows at the edges of the text that did not move with it, twice in a
-    /// row, and those that did not the last time.
-    private var standing = Set<Int>()
-    private var doubted = Set<Int>()
-    private var motion = WheelTravel()
-    private var lastResponse: CFTimeInterval
-    private var lastRequest: CFTimeInterval = 0
-    private var rest: CFTimeInterval = 0
-    private var firstRequest: CFTimeInterval?
-    private var responseWindow: CFTimeInterval = 0.15
+    private var point: GridProjection.Hit
+    private(set) var text: ReelText<RowInk>
+    private var motion: ReelMotion
+    private var wheel: ReelWheel
+    /// The program scrolls for the wheel: it was seen to, or is known for it. Any
+    /// other gets a notch for each row the finger has gone, and none ahead.
+    private var trusted: Bool
+    private var isMenu = false
+    /// Notches that a program got of which it is not known.
+    private var given: CGFloat
+    private var first = true
+    private let origin: CGFloat
+    /// A finger that went less than this, in rows, only holds the text.
+    private static let least: CGFloat = 0.15
+    private var answered = false
+    /// Which way the text goes: less than 0 while older rows come.
+    private(set) var way = -1
+    /// Whether the finger has pulled, or only holds the text.
+    private var pulls = false
     private var isDirty = false
-    private var unfinished: CFTimeInterval?
-    private var released: CFTimeInterval?
-    private var stopping = false
-    private var reduceMotion = false
-    private var velocity = ScrollVelocity(speed: 0)
-    private var dragDistance: CGFloat = 0
-    private var distance: CGFloat = 0
-    /// Rows the finger has gone since the last frame, and its speed.
-    private var travelled: CGFloat = 0
+    /// The finger came down while the program drew a frame: only once that is
+    /// whole it is known what the drag begins with.
+    private var isHalf: Bool
+    /// The grid as it was last read.
+    private var taken: UInt64
+    private var changed = false
+    private var unfinished: TimeInterval?
+    /// It says when a frame is whole, so that none is missed.
+    private var says = false
+    /// How fast the finger goes, in rows a second, over some frames.
     private var pull: CGFloat = 0
-    private(set) var presenting = false
-    var displayedOffset: CGFloat { region == nil ? 0 : frames.offset }
+    private var travelled: CGFloat = 0
+    /// Which way it went last: there the program is ahead of it.
+    private var heading: CGFloat = 0
+    private var landings = 0
+    /// The program went on by itself, as with new output at the end of its text:
+    /// how many rows since the finger pulled last.
+    private var ownMoves = 0
+    private let claude: Bool
+    /// The program was at its end as the finger came down, as far as can be told.
+    private var begins: Bool
+    /// When the text last went to older rows.
+    private var rose = -TimeInterval.infinity
+    /// The program got notches in this drag.
+    private var asks = false
+    /// The finger had the text go to its end, where new output comes, and has not
+    /// pulled it back since.
+    private var stays = false
+    /// Nothing showed yet that it was the end: only no answer came.
+    private var guessed = false
+    /// Since when the text goes after an end that goes on.
+    private var follows: TimeInterval?
+    /// When the finger let go.
+    private var released: TimeInterval?
+
+    /// How many rows the text is shown down from where it was at first.
+    var place: CGFloat { motion.place }
+    /// Whether anything is to be seen that the program's own screen, as it was
+    /// drawn before, does not show.
+    var shows: Bool { changed || text.band != nil && motion.place != origin }
 
     init?(
-        _ terminal: Terminal, grid: Screen, hit: GridProjection.Hit,
-        painter: GridPainter, area: CGRect, scale: CGFloat, rowHeight: CGFloat
+        _ terminal: Terminal, grid: Screen, hit: GridProjection.Hit, painter: GridPainter, area: CGRect,
+        rowHeight: CGFloat, memory: Memory? = nil
     ) {
         guard grid === terminal.live, terminal.canType, !terminal.showingHistory,
-            Int(grid.columns) * Int(grid.rows) <= 65_536, rowHeight > 0, !area.isEmpty,
-            grid.tracksMouse
+            Int(grid.columns) * Int(grid.rows) <= 65_536, rowHeight > 0, !area.isEmpty, grid.tracksMouse
         else { return nil }
         self.grid = grid
-        columns = grid.columns
-        lines = grid.rows
+        (columns, lines) = (grid.columns, grid.rows)
         self.painter = painter
         self.area = area
-        self.scale = scale
         point = hit
         height = rowHeight
-        background = UIColor(rgb: painter.theme.background).cgColor
         alternate = grid.alternate
         sent = terminal.inputGeneration
         generation = terminal.scrollGeneration
-        lastResponse = CACurrentMediaTime()
-        text = grid.text.split(separator: "\n", omittingEmptySubsequences: false)
-        pixels = ScrollPixels.make(grid, painter: painter, size: area.size, scale: scale, cursor: true)
-        if let latency = terminal.host?.latency { allowResponse(after: latency / 1000) }
+        let rows = painter.rows(of: grid)
+        taken = grid.fed
+        isHalf = grid.synchronized
+        var known = memory
+        if isHalf || known?.grid !== grid || known?.columns != grid.columns || known?.lines != grid.rows { known = nil }
+        var text = known?.text.again(rows) ?? ReelText(rows)
+        if let area = text.area, !area.contains(Int(hit.cell.row)) { text = ReelText(rows) }
+        claude = grid.alternate && AgentName.program(terminal.facts) == "claude"
+        motion = ReelMotion(view: CGFloat(text.area?.count ?? Int(grid.rows)), at: CGFloat(text.place))
+        if let known, known.wheel.grows == claude, claude || text.area != nil {
+            wheel = known.wheel.again(known: text.area != nil)
+        } else {
+            wheel = ReelWheel(grows: claude)
+        }
+        begins = claude && (!text.marked || text.unsure || !text.over.last)
+        trusted = claude || text.area != nil
+        origin = motion.place
+        given = origin
+        self.text = text
+        if let latency = terminal.host?.latency { wheel.allow(latency / 1000) }
+        motion.step(0, within: reach)
     }
 
-    /// Give the final notch a chance to arrive even when it was sent
-    /// before the finger lifted. Bound the wait when a menu ignores it.
-    private func allowResponse(after seconds: TimeInterval) {
-        guard seconds.isFinite else { return }
-        latency = max(latency, min(0.4, seconds))
-        responseWindow = max(responseWindow, min(0.55, seconds * 1.5 + 0.04))
-    }
-
-    func outputChanged() { isDirty = true }
-
-    func use(_ band: Band, now: CFTimeInterval = CACurrentMediaTime()) {
-        guard band.grid === grid, band.input == sent, band.generation == generation,
-            band.lines == lines, band.columns == columns, now < band.deadline,
-            band.rows.contains(Int(point.cell.row)), !isDirty, !presenting
-        else { return }
-        region = band.rows
-    }
-
-    /// A second drag can overtake the replies to the first one.
-    /// Keep the visible frame pair, but use the new gesture's cell, speed
-    /// and travel. No extra wheel input is sent at the transition.
-    func continueDrag(at hit: GridProjection.Hit) -> Bool {
-        guard released != nil, !reduceMotion, motion.confirmed, presenting,
-            let region, region.contains(Int(hit.cell.row)), frames.previous != nil
-        else { return false }
-        point = hit
-        motion.resume(at: frames.offset)
-        stopping = false
-        released = nil
-        rest = 0
-        velocity = ScrollVelocity(speed: 0)
-        distance = 0
-        dragDistance = 0
-        return true
+    /// For the next drag. What this one was given is still good if it asked for
+    /// nothing, or pulled at the end of what Claude Code shows.
+    var memory: Memory? {
+        guard text.area != nil, answered || claude || !asks else { return nil }
+        return Memory(grid: grid, columns: columns, lines: lines, text: text, wheel: wheel)
     }
 
     func valid(for terminal: Terminal, painter: GridPainter?, area: CGRect) -> Bool {
@@ -125,49 +141,83 @@ final class ProgramScroll {
             && grid.tracksMouse
     }
 
-    func move(_ delta: CGFloat, terminal: Terminal, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
-        guard grid.tracksMouse else { return false }
-        guard delta.isFinite else { return false }
-        if released == nil { dragDistance += delta }
-        travelled += abs(delta / height)
-        return send(motion.advance(delta / height, soon: now < rest), on: terminal, at: now)
+    // MARK: The finger
+
+    /// The finger went on by so many points, at `speed` points a second.
+    func move(_ points: CGFloat, speed: CGFloat) {
+        guard points.isFinite, speed.isFinite, motion.phase == .held else { return }
+        if pulls || points == 0 {
+            motion.drag(points / height)
+        } else {
+            motion.begin(points / height, step: min(abs(points), abs(speed) / 60) / height)
+        }
+        travelled += points / height
+        pulls = pulls || points != 0
+        if points != 0 { ownMoves = 0 }
     }
 
-    /// Programs move further for notches that follow each other closely:
-    /// Claude Code up to six rows for each one that comes within 40 ms of the
-    /// last. The text then ran many rows ahead of the finger. Notches go
-    /// together, with a rest after them.
-    private func send(_ steps: Int, on terminal: Terminal, at now: CFTimeInterval) -> Bool {
-        guard steps != 0 else { return true }
-        guard terminal.sendWheel(steps, on: grid, at: point) else { return false }
-        sent = terminal.inputGeneration
-        lastRequest = now
-        rest = now + 0.045
-        if firstRequest == nil { firstRequest = now }
-        return true
-    }
-
-    func release(speed: CGFloat, reduceMotion: Bool = false, now: CFTimeInterval = CACurrentMediaTime()) {
-        self.reduceMotion = reduceMotion
+    func release(speed: CGFloat, reduceMotion: Bool = false, now: TimeInterval = CACurrentMediaTime()) {
+        // The finger pulled at the end of the text, and at nothing else.
+        if begins, rose < 0, goesOn != true, motion.wanted <= origin - Self.least {
+            (stays, guessed) = (true, goesOn == nil)
+        }
+        // Below this, a finger that was lifted slowly would push the text on.
+        motion.release(reduceMotion ? 0 : speed / height, at: now, least: 130 / height) { [self] row in
+            let there = CGFloat(text.place) + wheel.ahead
+            return there + ((row - there) / wheel.stride).rounded() * wheel.stride
+        }
+        travelled = 0
+        pull = 0
         released = now
-        let launch = ScrollRelease.speed(speed, displacement: dragDistance, row: height)
-        velocity = ScrollVelocity(speed: launch, rate: UIScrollView.DecelerationRate.normal.rawValue)
     }
 
-    /// Stop sending at touch-down. Keep the surface only while already
-    /// requested rows are arriving, so a tap cannot expose the live grid
-    /// several rows ahead of what was on screen.
-    func stopSending() -> Bool {
-        guard released != nil, !reduceMotion, latency > 0.075 || abs(displayedOffset) > 0.35 else { return false }
-        stopping = true
-        velocity = ScrollVelocity(speed: 0)
-        return true
+    /// A finger comes down while the text glides: it holds it.
+    func hold(now: TimeInterval = CACurrentMediaTime()) {
+        motion.hold(at: now)
+        wheel.anew()
+        landings = 0
+        pulls = false
+        guessed = false
+        follows = nil
+        released = nil
+    }
+
+    /// The finger drags it on. The wheel stays on the text where that one is not.
+    func resume(at hit: GridProjection.Hit) {
+        if motion.phase != .held { hold() }
+        if text.area?.contains(Int(hit.cell.row)) != false { point = hit }
+    }
+
+    /// It was only a touch.
+    func letGo(now: TimeInterval = CACurrentMediaTime()) {
+        guard motion.phase == .held else { return }
+        motion.release(0, at: now, least: 1)
+        released = now
+    }
+
+    // MARK: The program
+
+    /// The program wrote something.
+    func outputChanged(now: TimeInterval = CACurrentMediaTime()) {
+        guard grid.fed != taken else { return }
+        isDirty = true
+        if grid.synchronized {
+            says = true
+        } else if says {
+            take(now)
+        }
+    }
+
+    /// A frame of the program is whole, and another can follow in the same output.
+    func frameEnded(now: TimeInterval = CACurrentMediaTime()) {
+        says = true
+        if !grid.synchronized { take(now) }
     }
 
     /// While the program draws a frame (mode 2026), the grid has new rows above
-    /// old ones. It is read once it is whole, or a program that never says so
-    /// has had its time.
-    private func isWhole(_ now: CFTimeInterval) -> Bool {
+    /// old ones. It is read once it is whole, or a program that never ends it has
+    /// had its time.
+    private func isWhole(_ now: TimeInterval) -> Bool {
         guard grid.synchronized else {
             unfinished = nil
             return true
@@ -176,137 +226,212 @@ final class ProgramScroll {
         return now - (unfinished ?? now) >= 0.15
     }
 
-    private func receive(_ now: CFTimeInterval) -> Bool {
+    /// Whether the text has more rows below: Claude Code lays its “Jump to bottom”
+    /// over the last one wherever it has. nil where that does not show.
+    private var goesOn: Bool? { claude && text.marked && !text.unsure ? text.over.last : nil }
+
+    /// It comes there a moment after the text has left its end.
+    private func atBottom(_ now: TimeInterval) -> Bool { goesOn == false && now - rose > 0.1 }
+
+    private func take(_ now: TimeInterval) {
         isDirty = false
+        taken = grid.fed
+        let rows = painter.rows(of: grid)
+        if isHalf {
+            (isHalf, changed, text) = (false, true, ReelText(rows))
+            return
+        }
+        let differs = !(changed && trusted) && zip(rows, text.grid).contains { $0.row.look != $1.row.look }
+        changed = changed || differs
+        let way = (wheel.ahead != 0 ? wheel.ahead : CGFloat(wheel.turned)) < 0 ? -1 : 1
+        let atBottom = atBottom(now)
+        // New output has text go to newer rows where it ends: not where Claude Code
+        // shows that there are more.
+        let both = goesOn != true || wheel.since(-way, now) < 0.8
+        switch text.take(rows, direction: way, both: both) {
+        case .none:
+            // Its mark went on, and the text did not.
+            if differs, asks, !trusted, !answered { isMenu = true }
+        case .moved(let rows):
+            if rows > 0 { rose = now }
+            // New output where the text ends is no answer.
+            let shows = goesOn != nil
+            let bounced = motion.phase == .bouncing
+            let grows = wheel.ended < 0 && (bounced || rows >= -2 && wheel.since(-1, now) > 0.3)
+            if rows < 0, shows ? atBottom : grows {
+                ownMoves += rows
+            } else {
+                if !answered, let asked = wheel.asked { wheel.allow(now - asked) }
+                let answers = wheel.went(rows, at: now, known: shows)
+                ownMoves = answers ? 0 : ownMoves + rows
+                // It shows that the text had not ended there. Claude Code says so
+                // itself, but as long as it never did, new output looks the same.
+                if answers, !claude || text.marked {
+                    if rows < 0 { begins = false }
+                    if guessed { (stays, guessed) = (false, false) }
+                }
+            }
+            answered = true
+            trusted = true
+        case .torn:
+            wheel.forget()
+            answered = true
+            let first = text.band.map { CGFloat($0.lowerBound) - motion.place } ?? 0
+            text.keep(Int(first.rounded(.down)), Int(first.rounded(.up)) + Int(lines))
+        }
+    }
+
+    /// The next frame of the display, `dt` after the last. False once the
+    /// program's own screen can be shown in place of it.
+    func frame(terminal: Terminal, dt: TimeInterval, now: TimeInterval = CACurrentMediaTime()) -> Bool {
+        if isDirty, isWhole(now) { take(now) }
         guard grid.tracksMouse else { return false }
-        let next = grid.text.split(separator: "\n", omittingEmptySubsequences: false)
-        defer {
-            text = next
-            pixels = ScrollPixels.make(grid, painter: painter, size: area.size, scale: scale, cursor: true)
-        }
-        // Highlight and cursor changes can leave the text unchanged.
-        if next == text, region != nil { return true }
-        let expected = motion.pending == 0 ? motion.direction : motion.pending
-        let translation = RowTranslation.measure(
-            text, next, direction: expected, known: motion.confirmed ? region : nil, standing: standing)
-        // The first answer goes the finger's way. Text that moves the other way
-        // before it is the program's own: new output at its end.
-        if let translation, motion.confirmed || translation.distance * expected > 0 {
-            // A part of the text that made room for something is no scroll of all of it.
-            if let region, translation.rows.count * 2 < region.count { return jump() }
-            hold(outside: translation.rows)
-            let seen = region
-            region = translation.rows
-            if let pixels {
-                frames.accept(
-                    .init(image: pixels, rows: seen), shift: translation.distance, rows: translation.rows.count)
-            }
-            if !motion.confirmed, let firstRequest { allowResponse(after: now - firstRequest) }
-            motion.accept(translation.distance)
-            lastResponse = now
-        } else if !motion.confirmed {
-            // A changed prompt or menu has no established scrolling rows.
-            region = nil
-        } else if let region {
-            guard RowTranslation.stays(text, next, in: region) else { return jump() }
-            // What the program just laid over the text's first or last row
-            // does not glide.
-            func laid(_ row: Int) -> Bool { text[row] != next[row] }
-            var rows = region
-            if let row = rows.first(where: { laid($0) || !next[$0].isEmpty }), laid(row) {
-                rows = (row + 1)..<rows.upperBound
-            }
-            if let row = rows.last(where: { laid($0) || !next[$0].isEmpty }), laid(row) {
-                rows = rows.lowerBound..<row
-            }
-            if rows.count > 2 { self.region = rows }
-        }
-        return true
-    }
-
-    /// The rows next to the text that stayed where they are while it moved.
-    /// One that changed by itself just then moves on with the next reply.
-    private func hold(outside rows: Range<Int>) {
-        let outside = Set([rows.lowerBound - 1, rows.upperBound].filter { (0..<Int(lines)).contains($0) })
-        standing.formUnion(outside.intersection(doubted))
-        standing.subtract(rows)
-        doubted = outside
-    }
-
-    /// The grid has gone further than its rows can tell, or is another page.
-    /// The pictures before it do not continue it: show it alone, as it is.
-    private func jump() -> Bool {
-        frames = WheelFrames()
-        motion.land()
-        return true
-    }
-
-    /// Only coast after an actual scroll was observed. A menu, application
-    /// switch, lost connection or boundary must not accumulate wheel input.
-    func frame(
-        on view: UIView, surface: ScrollSurface, terminal: Terminal, dt: CFTimeInterval,
-        now: CFTimeInterval = CACurrentMediaTime()
-    ) -> Bool {
-        let redraw = isDirty || !presenting
-        if isDirty, isWhole(now), !receive(now) { return false }
-        var settling = false
-        if let released {
-            let limit = ScrollRelease.coastLimit(rows: region?.count ?? 0, row: height, viewport: area.height)
-            let coasting =
-                !stopping && !reduceMotion && motion.confirmed && now - lastResponse < 0.16 && now - released < 1.35
-                && abs(velocity.speed) >= 40 && distance < limit
-            if coasting {
-                let step = velocity.travel(seconds: dt)
-                let delta = copysign(min(abs(step), limit - distance), step)
-                distance += abs(delta)
-                guard move(delta, terminal: terminal, now: now) else { return false }
-            } else if now - lastRequest > responseWindow || motion.pending == 0 {
-                motion.settle(dt)
-                settling = true
-            }
-        }
-        if !stopping, now >= rest, !send(motion.due(), on: terminal, at: now) { return false }
+        // A coast is not cut short by a program that is late once. Text that stands
+        // where all of its rows are known can wait for it.
+        let known = text.reach
+        let stands =
+            motion.phase == .landing && CGFloat(known.lowerBound) <= motion.goal
+            && motion.goal <= CGFloat(known.upperBound)
+        wheel.expire(at: now, after: motion.phase == .held ? 1 : stands ? nil : 2)
+        if let goesOn, goesOn || atBottom(now) { wheel.arrive(-1, !goesOn) }
+        let before = motion.place
+        motion.step(dt, within: reach)
+        if motion.place != before { way = motion.place > before ? -1 : 1 }
         // Not every frame has a touch of its own.
-        pull = max(dt > 0 ? travelled / dt : 0, pull * exp(-dt * 12))
+        pull = pull + (CGFloat(dt > 0 ? travelled / dt : 0) - pull) * CGFloat(-expm1(-dt * 30))
         travelled = 0
-        motion.constrain(overlap: frames.overlap)
-        frames.position(
-            finger: motion.offset, coasting: released != nil && !reduceMotion, latency: latency, dt: dt,
-            stopping: stopping, pull: pull)
-        if settling && abs(frames.offset) * height * scale < 0.5 {
-            if !reduceMotion, motion.confirmed, motion.pending == 0, let region {
-                settledBand = Band(
-                    grid: grid, columns: columns, lines: lines, rows: region, generation: generation,
-                    input: sent, deadline: now + 1.5)
-            }
+        let end = CGFloat(text.place)
+        if guessed, goesOn == true { (stays, guessed) = (false, false) }
+        let isSeen = atBottom(now)
+        let isThere = ends(-1) || isSeen
+        if isThere, motion.wanted < end - 0.3 {
+            (stays, guessed) = (true, !isSeen && (guessed || !stays))
+        } else if motion.phase == .held, pull > 0.5, !isThere || motion.wanted > end + 0.3 {
+            stays = false
+        }
+        guard drive(terminal, now) else { return false }
+        if motion.rests(within: 0.005), motion.goal == CGFloat(text.place) || text.band == nil,
+            wheel.settled(at: now)
+        {
             return false
         }
-        guard let pixels else { return false }
-        presenting = true
-        guard let region else {
-            // Draw the unshifted grid on the same layer as the scrolling
-            // frames. A reply between draw(_:) and the first display tick
-            // must never flash a whole row before its fractional offset.
-            if redraw {
-                surface.show(
-                    on: view, area: area, scale: scale, background: background, current: pixels,
-                    offset: 0, previous: nil, previousOffset: 0)
+        if let band = text.band {
+            // Two screens of rows on either side are enough to come back over.
+            let top = CGFloat(band.lowerBound) - motion.place
+            let more = CGFloat(band.count) * 3
+            text.keep(Int((top - more).rounded(.down)), Int((top + CGFloat(band.count) + more).rounded(.up)))
+        }
+        return true
+    }
+
+    /// Between which places its rows are known now.
+    private var reach: ReelMotion.Ends {
+        let known = text.reach
+        return .init(
+            older: CGFloat(known.upperBound), newer: CGFloat(known.lowerBound),
+            view: CGFloat(text.band?.count ?? Int(lines)),
+            first: ends(1), last: ends(-1), fast: text.band == nil)
+    }
+
+    /// Whether the text has no more rows that way. A program that did not scroll
+    /// at all has none on either side.
+    private func ends(_ way: Int) -> Bool { wheel.ended == way || (wheel.ended != 0 && !answered) }
+
+    private func drive(_ terminal: Terminal, _ now: TimeInterval) -> Bool {
+        let there = CGFloat(text.place) + wheel.ahead
+        var need: CGFloat
+        var exactly = false
+        if motion.phase == .held, pulls {
+            if isMenu, !trusted {
+                // It gets a notch for each row of the finger's.
+                let rows = Int(motion.wanted - given)
+                guard rows != 0 else { return true }
+                wheel.turn(rows, at: now)
+                return send(rows, terminal)
+            } else if !trusted {
+                // The first answer to a single notch tells how the program goes.
+                need = motion.wanted - given
+                guard abs(need) >= (first ? 0.22 : 1), !wheel.waits else { return true }
+                need = need < 0 ? -1 : 1
+                wheel.anew()
+            } else {
+                let gone = motion.wanted - origin
+                guard abs(gone) >= Self.least || asks else { return true }
+                // Where the finger rests, the program stays ahead that way.
+                if abs(pull) > 0.5 || heading == 0 { heading = abs(pull) > 0.5 ? pull : gone }
+                let sign: CGFloat = heading < 0 ? -1 : 1
+                let lead = min(CGFloat(text.band?.count ?? 12) * 0.8, abs(pull) * (CGFloat(wheel.latency) + 0.08) + 2)
+                need = motion.wanted + sign * lead - there
+                // It is not called back for a finger that only rests.
+                guard need * sign > 0 else { return true }
             }
+        } else if motion.phase == .held {
+            // A finger that only holds the text finds the program where it is
+            // shown, once it selects a word there.
+            guard answered else { return true }
+            need = motion.place.rounded() - there
+            exactly = true
+            if need == 0 || !wheel.settled(at: now) { return true }
+        } else if !answered, !trusted {
+            // Whether it scrolls at all is not known, or it does not.
+            if !wheel.waits { motion.land(on: origin) }
+            return true
+        } else {
+            // Where the program stood before it went on by itself.
+            let short = (motion.goal - CGFloat(text.place - ownMoves)) * (ownMoves < 0 ? 1 : -1)
+            let tooLate = now - (released ?? now) > 4
+            if tooLate, goesOn == true { stays = false }
+            if stays || ownMoves != 0 && short <= 3 && !wheel.waits {
+                // The text goes on with it, as with new output at its end. Where
+                // that is one row more, the program's own screen shows it at once,
+                // and so it does if there is always another.
+                let end = CGFloat(text.place)
+                motion.follow(end)
+                if motion.phase == .coasting { return true }
+                guard stays, goesOn == true else {
+                    // It can be called back yet by what the finger did before. An
+                    // end that does not go on is come back to as any other.
+                    if ownMoves == 0 || wheel.since(1, now) < 0.6 { return true }
+                    let since = follows ?? now
+                    follows = since
+                    return abs(motion.place - end) > 1.05 && now - since < 0.4
+                }
+                // It was called back, or its end went on faster than it came there.
+                need = -CGFloat(lines)
+            } else {
+                // The way to the computer is too slow for all of it, or the program
+                // does not come there, whatever it was asked.
+                if tooLate { motion.land(on: there) }
+                need = motion.goal - there
+            }
+            exactly = true
+            // The last of the way goes one answer at a time.
+            if need == 0 || wheel.waits(against: need) || abs(need) < 10 && !wheel.settled(at: now) { return true }
+        }
+        let lands = exactly && motion.phase != .held
+        // What Claude Code lays over the first and the last row of its text can
+        // come at any moment, and takes them away.
+        let view = CGFloat(text.area.map { $0.count - (wheel.grows ? 2 : 0) } ?? Int(lines))
+        let notches = wheel.notches(for: need, view: view, at: now, exactly: exactly)
+        if notches == 0 {
+            // A coast runs into the end of the text by itself.
+            let runs = motion.phase == .coasting && wheel.ended != 0
+            if lands, !runs, wheel.settled(at: now), !wheel.rests(at: now) { motion.land(on: CGFloat(text.place)) }
             return true
         }
-        let rows = ScrollRows(
-            now: region, before: frames.previous?.rows, count: Int(lines),
-            arrived: frames.offset * CGFloat(frames.overlap) >= 0)
-        func points(_ rows: Range<Int>) -> ClosedRange<CGFloat> {
-            let start = height * CGFloat(rows.lowerBound)
-            return start...max(start, min(area.height, height * CGFloat(rows.upperBound)))
+        if exactly, !lands {
+            landings += 1
+            if landings > 6 { return true }
         }
-        let band = points(rows.gliding)
-        guard band.upperBound > band.lowerBound else { return false }
-        surface.show(
-            on: view, area: area, scale: scale, background: background, current: pixels,
-            offset: height * frames.offset, previous: frames.previous?.image,
-            previousOffset: height * frames.previousOffset, band: band, held: rows.held.map(points))
+        return send(notches, terminal)
+    }
+
+    private func send(_ notches: Int, _ terminal: Terminal) -> Bool {
+        guard terminal.sendWheel(notches, on: grid, at: point) else { return false }
+        if !trusted { (given, first) = (given + CGFloat(notches), false) }
+        ownMoves = 0
+        asks = true
+        sent = terminal.inputGeneration
         return true
     }
 }

@@ -27,7 +27,12 @@ final class Screen {
 
     isolated deinit { ms_free(handle) }
 
-    func feed(_ data: Data) { data.borrowed { ms_feed(handle, $0) } }
+    /// How often it was given output: whether it can be another by now.
+    private(set) var fed: UInt64 = 0
+    func feed(_ data: Data) {
+        fed &+= 1
+        data.borrowed { ms_feed(handle, $0) }
+    }
     func number(_ first: UInt64) { ms_number(handle, first) }
     var first: UInt64 { ms_first(handle) }
     var start: UInt64 { ms_start(handle) }
@@ -679,7 +684,7 @@ final class Terminal: Identifiable {
                 remaining -= UInt64(bytes.count)
                 if remaining == 0 { publish() }
             } else if let live {
-                live.feed(bytes)
+                take(bytes, into: live)
                 if evictedTop != nil, live.alternate { bottom() }
                 let copied = live.clipboard
                 if !previewOnly && !copied.isEmpty { clipboard = copied }
@@ -697,6 +702,23 @@ final class Terminal: Identifiable {
             ready = false
         default: break
         }
+    }
+
+    /// Told of each frame that a program finishes (mode 2026) while a finger
+    /// scrolls it: one piece of output can hold several, and by the last alone it
+    /// would seem to leap.
+    @ObservationIgnored var onFrame: (() -> Void)?
+    private static let frameEnd = Data("\u{1b}[?2026l".utf8)
+
+    private func take(_ bytes: Data, into live: Screen) {
+        guard let onFrame else { return live.feed(bytes) }
+        var rest = bytes[...]
+        while let end = rest.range(of: Self.frameEnd) {
+            live.feed(Data(rest[..<end.upperBound]))
+            rest = rest[end.upperBound...]
+            onFrame()
+        }
+        if !rest.isEmpty { live.feed(Data(rest)) }
     }
 
     private func publish() {

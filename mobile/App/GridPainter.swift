@@ -78,6 +78,8 @@ final class GridPainter {
         background = UIColor(rgb: theme.background)
     }
 
+    func ground(reversed: Bool) -> CGColor { (reversed ? foreground : background).cgColor }
+
     func fit(_ bounds: CGRect, scale: CGFloat) -> GridSize {
         .init(
             columns: UInt16(max(2, min(1024, floor(bounds.width / cell.width)))),
@@ -173,19 +175,52 @@ final class GridPainter {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.setShouldAntialias(true)
         context.setShouldSmoothFonts(true)
-        if previous !== screen {
-            imageCache.removeAllObjects()
-            previous = screen
-        }
+        keepImages(of: screen)
         let pictures = UnsafeBufferPointer(start: frame.images, count: frame.imageCount)
         let runs = UnsafeBufferPointer(start: frame.runs, count: frame.runCount)
         let text = UnsafeBufferPointer(start: frame.text.data, count: frame.text.count)
         for image in pictures where image.z < 0 { drawImage(image, scale: scale) }
+        draw(runs, text: text, reverse: frame.reverse != 0, using: context)
+        for image in pictures where image.z >= 0 { drawImage(image, scale: scale) }
+        if let match {
+            highlight(context, frame, match.first, match.last, color: UIColor.systemOrange.withAlphaComponent(0.47))
+        }
+        if let (a, b) = selection {
+            let position: (CellPoint) -> Position = { Position(frame.first &+ UInt64($0.row), UInt32($0.col)) }
+            highlight(
+                context, frame, position(min(a, b)), position(max(a, b)),
+                color: UIColor(rgb: theme.cursor).withAlphaComponent(0.36))
+        }
+        let caret = CGRect(
+            x: CGFloat(frame.column) * cell.width, y: CGFloat(frame.row) * cell.height,
+            width: cell.width, height: cell.height)
+        if cursor && frame.cursor != 0 { drawCaret(in: caret, style: frame.cursor, using: context) }
+        return caret.applying(.init(scaleX: ratio, y: ratio)).offsetBy(dx: rect.minX, dy: rect.minY)
+    }
+
+    private func drawCaret(in cell: CGRect, style: UInt8, using context: CGContext) {
+        var caret = cell
+        var alpha: CGFloat = 1
+        switch style == 1 ? type.cursor : Int(style) - 2 {
+        case 0: alpha = 0.55
+        case 1:
+            caret.origin.y = caret.maxY - 2
+            caret.size.height = 2
+        default: caret.size.width = 2
+        }
+        context.setFillColor(UIColor(rgb: theme.cursor).withAlphaComponent(alpha).cgColor)
+        context.fill(caret)
+    }
+
+    private func draw(
+        _ runs: UnsafeBufferPointer<MSRun>, text: UnsafeBufferPointer<UInt8>, reverse: Bool, using context: CGContext
+    ) {
+        let base = reverse ? foreground : background
         for run in runs {
             let r = CGRect(
                 x: CGFloat(run.col) * cell.width, y: CGFloat(run.row) * cell.height,
                 width: CGFloat(run.columns) * cell.width, height: cell.height)
-            let (fg, bg) = ink(run, reverse: frame.reverse != 0)
+            let (fg, bg) = ink(run, reverse: reverse)
             if bg !== base {
                 context.setFillColor(bg.cgColor)
                 context.fill(r)
@@ -215,33 +250,132 @@ final class GridPainter {
                 if run.attrs & 128 != 0 { context.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: 1)) }
             }
         }
-        for image in pictures where image.z >= 0 { drawImage(image, scale: scale) }
-        if let match {
-            highlight(context, frame, match.first, match.last, color: UIColor.systemOrange.withAlphaComponent(0.47))
+    }
+
+    // MARK: Rows by themselves
+
+    private static func mix(_ hash: inout UInt64, _ value: UInt64) {
+        hash = (hash ^ value) &* 0x9E37_79B9_7F4A_7C15
+        hash ^= hash >> 29
+    }
+
+    /// The rows of the grid, to be drawn one by one while the text glides.
+    func rows(of screen: Screen) -> [DrawnRow] {
+        let frame = screen.frame
+        let runs = Array(UnsafeBufferPointer(start: frame.runs, count: frame.runCount))
+        let text = Array(UnsafeBufferPointer(start: frame.text.data, count: frame.text.count))
+        if frame.imageCount > 0 { keepImages(of: screen) }
+        let images = UnsafeBufferPointer(start: frame.images, count: frame.imageCount).compactMap { place in
+            image(place).map { (place: place, image: $0) }
         }
-        if let (a, b) = selection {
-            let position: (CellPoint) -> Position = { Position(frame.first &+ UInt64($0.row), UInt32($0.col)) }
-            highlight(
-                context, frame, position(min(a, b)), position(max(a, b)),
-                color: UIColor(rgb: theme.cursor).withAlphaComponent(0.36))
-        }
-        var caret = CGRect(
-            x: CGFloat(frame.column) * cell.width, y: CGFloat(frame.row) * cell.height,
-            width: cell.width, height: cell.height)
-        if cursor && frame.cursor != 0 {
-            let style = frame.cursor == 1 ? type.cursor : Int(frame.cursor) - 2
-            var alpha: CGFloat = 1
-            switch style {
-            case 0: alpha = 0.55
-            case 1:
-                caret.origin.y = caret.maxY - 2
-                caret.size.height = 2
-            default: caret.size.width = 2
+        let count = Int(frame.rows)
+        var marks = [ReelRow]()
+        marks.reserveCapacity(count)
+        var starts = [Int]()
+        starts.reserveCapacity(count + 1)
+        var next = 0
+        for row in 0..<count {
+            starts.append(next)
+            var mark = ReelRow()
+            var ground: (first: UInt16, end: UInt16, color: UInt32)?
+            if frame.reverse != 0 { Self.mix(&mark.look, 1) }
+            while next < runs.count, Int(runs[next].row) == row {
+                let run = runs[next]
+                next += 1
+                Self.mix(&mark.look, UInt64(run.fg) | UInt64(run.bg) << 32)
+                Self.mix(
+                    &mark.look,
+                    UInt64(run.underlineColor) | UInt64(run.attrs) << 32 | UInt64(run.underline) << 40
+                        | UInt64(run.col) << 48)
+                let start = Int(run.offset)
+                let single = Int(run.length) == Int(run.columns)
+                for index in 0..<Int(run.length) {
+                    let byte = UInt64(text[start + index])
+                    Self.mix(&mark.look, byte)
+                    // The same words are the same however they are colored, and
+                    // wherever that divides them.
+                    if byte != 0x20, run.attrs & 32 == 0 {
+                        Self.mix(&mark.words, byte | UInt64(Int(run.col) + (single ? index : 0) + 1) << 8)
+                    }
+                }
+                let color = run.attrs & 16 != 0 ? ~run.fg : run.bg
+                if let last = ground, last.color == color, last.end == run.col {
+                    ground?.end = run.col + run.columns
+                } else {
+                    if let last = ground {
+                        Self.mix(&mark.ground, UInt64(last.first) | UInt64(last.end) << 16 | 1 << 40)
+                    }
+                    ground = color == 0 ? nil : (run.col, run.col + run.columns, color)
+                }
             }
-            context.setFillColor(UIColor(rgb: theme.cursor).withAlphaComponent(alpha).cgColor)
-            context.fill(caret)
+            if let last = ground { Self.mix(&mark.ground, UInt64(last.first) | UInt64(last.end) << 16 | 1 << 40) }
+            for (place, image) in images where rect(of: place, size: image.size, scale: 1).intersects(line(row)) {
+                Self.mix(&mark.look, place.serial)
+                Self.mix(&mark.look, UInt64(bitPattern: Int64(row) - Int64(place.row)) << 32 | UInt64(place.offsetX))
+                Self.mix(&mark.look, UInt64(place.x) | UInt64(place.y) << 32)
+            }
+            marks.append(mark)
         }
-        return caret.applying(.init(scaleX: ratio, y: ratio)).offsetBy(dx: rect.minX, dy: rect.minY)
+        starts.append(next)
+        let ink = GridInk(
+            text: text, runs: runs, starts: starts, columns: Int(frame.columns), reverse: frame.reverse != 0,
+            images: images, caret: frame.cursor == 0 ? nil : (Int(frame.row), Int(frame.column), frame.cursor))
+        return marks.enumerated().map { DrawnRow(row: $1, ink: RowInk(grid: ink, row: $0)) }
+    }
+
+    private func line(_ row: Int) -> CGRect {
+        CGRect(x: 0, y: CGFloat(row) * cell.height, width: .greatestFiniteMagnitude, height: cell.height)
+    }
+
+    /// One row, as wide as what stands in it, as the whole grid shows it.
+    func picture(of row: RowInk, caret: Bool, scale: CGFloat, ratio: CGFloat) -> CGImage? {
+        let (grid, number) = (row.grid, row.row)
+        guard grid.starts.indices.contains(number + 1) else { return nil }
+        let runs = grid.starts[number]..<grid.starts[number + 1]
+        let images = grid.images.filter {
+            rect(of: $0.place, size: $0.image.size, scale: scale).intersects(line(number))
+        }
+        var columns = grid.reverse || !images.isEmpty ? grid.columns : 0
+        if let last = grid.runs[runs].last { columns = max(columns, Int(last.col) + Int(last.columns)) }
+        if caret, let mark = grid.caret { columns = max(columns, mark.column + 1) }
+        columns = min(columns, grid.columns)
+        let width = Int((CGFloat(columns) * cell.width * ratio * scale).rounded(.up))
+        let height = Int((cell.height * ratio * scale).rounded(.up))
+        guard width > 0, height > 0, width <= 16_384, height <= 4_096,
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        context.setFillColor((grid.reverse ? foreground : background).cgColor)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // As a view's own: from the top left down, in points.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale * ratio, y: -scale * ratio)
+        context.translateBy(x: 0, y: -CGFloat(number) * cell.height)
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        context.setShouldAntialias(true)
+        context.setShouldSmoothFonts(true)
+        func pictures(_ wanted: (MSImage) -> Bool) {
+            guard !images.isEmpty else { return }
+            UIGraphicsPushContext(context)
+            for (place, image) in images where wanted(place) { draw(image, as: place, scale: scale) }
+            UIGraphicsPopContext()
+        }
+        pictures { $0.z < 0 }
+        grid.runs.withUnsafeBufferPointer { all in
+            grid.text.withUnsafeBufferPointer { text in
+                draw(UnsafeBufferPointer(rebasing: all[runs]), text: text, reverse: grid.reverse, using: context)
+            }
+        }
+        pictures { $0.z >= 0 }
+        if caret, let mark = grid.caret {
+            drawCaret(
+                in: CGRect(
+                    x: CGFloat(mark.column) * cell.width, y: CGFloat(mark.row) * cell.height, width: cell.width,
+                    height: cell.height), style: mark.style, using: context)
+        }
+        return context.makeImage()
     }
 
     private func highlight(_ context: CGContext, _ f: MSFrame, _ start: Position, _ end: Position, color: UIColor) {
@@ -258,48 +392,68 @@ final class GridPainter {
         }
     }
 
+    /// Their numbers are the screen's own: those of another are not mixed up
+    /// with them.
+    private func keepImages(of screen: Screen) {
+        guard previous !== screen else { return }
+        imageCache.removeAllObjects()
+        previous = screen
+    }
+
     private func drawImage(_ p: MSImage, scale: CGFloat) {
-        let image: UIImage
-        if let cached = imageCache.object(forKey: NSNumber(value: p.serial)) {
-            image = cached
+        if let image = image(p) { draw(image, as: p, scale: scale) }
+    }
+
+    /// The image itself, whose bytes are only lent.
+    private func image(_ p: MSImage) -> UIImage? {
+        if let cached = imageCache.object(forKey: NSNumber(value: p.serial)) { return cached }
+        guard p.width > 0, p.height > 0, UInt64(p.width) * UInt64(p.height) <= 16 << 20 else { return nil }
+        let cg: CGImage?
+        if p.format == 2 {
+            let data = p.bytes.bytes
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                info[kCGImagePropertyPixelWidth] as? Int == Int(p.width),
+                info[kCGImagePropertyPixelHeight] as? Int == Int(p.height)
+            else { return nil }
+            cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
         } else {
-            guard p.width > 0, p.height > 0, UInt64(p.width) * UInt64(p.height) <= 16 << 20 else { return }
-            let cg: CGImage?
-            if p.format == 2 {
-                let data = p.bytes.bytes
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                    let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                    info[kCGImagePropertyPixelWidth] as? Int == Int(p.width),
-                    info[kCGImagePropertyPixelHeight] as? Int == Int(p.height)
-                else { return }
-                cg = CGImageSourceCreateImageAtIndex(source, 0, nil)
-            } else {
-                let componentCount = p.format == 0 ? 3 : 4
-                guard p.bytes.count == componentCount * Int(p.width) * Int(p.height),
-                    let source = CGDataProvider(data: p.bytes.bytes as CFData)
-                else { return }
-                let alpha: CGImageAlphaInfo = p.format == 0 ? .none : .last
-                cg = CGImage(
-                    width: Int(p.width), height: Int(p.height), bitsPerComponent: 8,
-                    bitsPerPixel: componentCount * 8, bytesPerRow: componentCount * Int(p.width),
-                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue),
-                    provider: source, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-            }
-            guard let cg else { return }
-            image = UIImage(cgImage: cg)
-            imageCache.setObject(
-                image, forKey: NSNumber(value: p.serial), cost: cg.width * cg.height * max(4, cg.bitsPerPixel / 8))
+            let componentCount = p.format == 0 ? 3 : 4
+            guard p.bytes.count == componentCount * Int(p.width) * Int(p.height),
+                let source = CGDataProvider(data: p.bytes.bytes as CFData)
+            else { return nil }
+            let alpha: CGImageAlphaInfo = p.format == 0 ? .none : .last
+            cg = CGImage(
+                width: Int(p.width), height: Int(p.height), bitsPerComponent: 8,
+                bitsPerPixel: componentCount * 8, bytesPerRow: componentCount * Int(p.width),
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue),
+                provider: source, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
         }
+        guard let cg else { return nil }
+        let image = UIImage(cgImage: cg)
+        imageCache.setObject(
+            image, forKey: NSNumber(value: p.serial), cost: cg.width * cg.height * max(4, cg.bitsPerPixel / 8))
+        return image
+    }
+
+    private func cropped(_ image: UIImage, _ p: MSImage) -> UIImage {
         let source = CGRect(x: CGFloat(p.x), y: CGFloat(p.y), width: CGFloat(p.w), height: CGFloat(p.h))
-        let cropped = image.cgImage?.cropping(to: source).map { UIImage(cgImage: $0) } ?? image
-        let width = p.fitX > 0 ? CGFloat(p.fitX) * cell.width : cropped.size.width / scale
-        let height = p.fitY > 0 ? CGFloat(p.fitY) * cell.height : cropped.size.height / scale
-        let w = p.fitX == 0 && p.fitY != 0 ? height * cropped.size.width / cropped.size.height : width
-        let h = p.fitY == 0 && p.fitX != 0 ? width * cropped.size.height / cropped.size.width : height
-        cropped.draw(
-            in: CGRect(
-                x: CGFloat(p.col) * cell.width + CGFloat(p.offsetX) / scale,
-                y: CGFloat(p.row) * cell.height + CGFloat(p.offsetY) / scale,
-                width: w, height: h))
+        return image.cgImage?.cropping(to: source).map { UIImage(cgImage: $0) } ?? image
+    }
+
+    /// Where an image stands in the grid.
+    private func rect(of p: MSImage, size: CGSize, scale: CGFloat) -> CGRect {
+        let width = p.fitX > 0 ? CGFloat(p.fitX) * cell.width : size.width / scale
+        let height = p.fitY > 0 ? CGFloat(p.fitY) * cell.height : size.height / scale
+        let w = p.fitX == 0 && p.fitY != 0 ? height * size.width / size.height : width
+        let h = p.fitY == 0 && p.fitX != 0 ? width * size.height / size.width : height
+        return CGRect(
+            x: CGFloat(p.col) * cell.width + CGFloat(p.offsetX) / scale,
+            y: CGFloat(p.row) * cell.height + CGFloat(p.offsetY) / scale, width: w, height: h)
+    }
+
+    private func draw(_ image: UIImage, as p: MSImage, scale: CGFloat) {
+        let part = cropped(image, p)
+        part.draw(in: rect(of: p, size: part.size, scale: scale))
     }
 }
