@@ -42,6 +42,14 @@ neither the app's start nor a Terminal waits for it. Built with NDK
 30.0.16248370 it measured 12,653,864 bytes on arm64-v8a and 15,400,736 on
 x86_64. [Its notices](../draw/NOTICES.txt) are in Settings.
 
+## The package's size
+
+One package serves both processors. It holds the libraries compressed, and
+Android unpacks those of its own processor as it installs the app. With the
+libraries as they are above it is 25.2 MB, and 52.0 MB where they lie in it
+uncompressed. Installed on x86_64 it takes 50.3 MB instead of 51.9 MB, and it
+starts as fast.
+
 ## Android libraries
 
 Kotlin and AndroidX supply Compose, lifecycle integration, camera preview,

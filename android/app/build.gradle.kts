@@ -43,6 +43,12 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
+    // The libraries lie compressed in the package, which is half as large so. Android unpacks those of its own processor as it installs it.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
     lint {
         checkDependencies = true
         abortOnError = true
