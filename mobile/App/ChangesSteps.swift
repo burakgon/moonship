@@ -62,8 +62,7 @@ enum ChangesSteps {
 
     static func title(_ step: Main, _ ship: ShipStatus, taking count: Int) -> String {
         switch step {
-        case .commit where count == 0: String(localized: "Commit")
-        case .commit: count == 1 ? String(localized: "Commit 1 File…") : String(localized: "Commit \(count) Files…")
+        case .commit: commit(count)
         case .push: push(ship)
         case .open: String(localized: "Open Pull Request…")
         case .view: view(ship)
@@ -73,6 +72,25 @@ enum ChangesSteps {
         case .replace: String(localized: "Push and Replace Remote Branch…")
         case .goOn: Onward.goOn(ship.paused?.operation ?? "merge")
         case .hand: String(localized: "Ask an Agent to Resolve the Conflicts")
+        }
+    }
+
+    /// The same with the name of its repository, where there are several:
+    /// "Commit 3 Files in web…". The workspace is deleted as a whole.
+    static func title(_ step: Main, _ ship: ShipStatus, taking count: Int, in repository: String?) -> String {
+        let title = title(step, ship, taking: count)
+        guard let name = repository.map(RepositoryWords.short), step != .delete else { return title }
+        // A request has its repository's name before its number wherever it
+        // is told of.
+        if step == .view, let pull = ship.pr { return String(localized: "View #\(String(pull.number)) in \(name)") }
+        return RepositoryWords.step(title, in: name)
+    }
+
+    static func commit(_ count: Int) -> String {
+        switch count {
+        case 0: String(localized: "Commit")
+        case 1: String(localized: "Commit 1 File…")
+        default: String(localized: "Commit \(count) Files…")
         }
     }
 

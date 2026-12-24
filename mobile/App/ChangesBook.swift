@@ -169,7 +169,7 @@ final class ChangesBook {
     /// The message field stands at the foot, for a commit or to amend one.
     enum Writing { case commit, amend }
 
-    @ObservationIgnored private var key: Data
+    @ObservationIgnored private(set) var key: Data
     @ObservationIgnored private weak var host: Computer?
     @ObservationIgnored private weak var terminal: Terminal?
     /// The computer's name as the window says it.
@@ -195,6 +195,14 @@ final class ChangesBook {
     // MARK: What is done
 
     private(set) var step: Step?
+    /// The step at work, to wait for its end.
+    @ObservationIgnored private var working: Task<Void, Never>?
+    /// A commit went, and nobody was told yet.
+    @ObservationIgnored private var committed = false
+    /// The step is this one's part of one for several repositories, which
+    /// tells what kept it.
+    @ObservationIgnored private var partly = false
+    @ObservationIgnored private var kept: String?
     /// The step has been at work for some seconds: Git may merge, rebase or
     /// run hooks there for minutes.
     private(set) var slow = false
@@ -219,8 +227,10 @@ final class ChangesBook {
 
     /// What is written here and not sent yet, kept on this device.
     private(set) var words = WorkWords()
-    /// The notes written on the changes, to send to the agent.
-    var notes: ReviewBook { words.notes }
+    /// The notes written on the changes, to send to the agent. Those on the
+    /// repositories of one row go to it together.
+    var notes: ReviewBook { shared ?? words.notes }
+    private var shared: ReviewBook?
 
     // MARK: The next commit
 
@@ -256,14 +266,35 @@ final class ChangesBook {
         self.host = host
     }
 
-    /// The computer has named the workspace that its folder stood for.
-    func moves(to key: Data, with words: WorkWords) {
+    /// The computer has named the workspace that its folder stood for. One
+    /// of several repositories shares the `notes` of its row.
+    func moves(to key: Data, with words: WorkWords, notes: ReviewBook? = nil) {
         self.key = key
-        words.notes.take(notes)
+        (notes ?? words.notes).take(self.notes)
         self.words = words
+        shared = notes
     }
 
-    var item: ProjectWorkspace? { host?.projects.rows.first { $0.workspace?.id.key == key }?.workspace }
+    /// The workspace, or the one repository of several as one of its own.
+    var item: ProjectWorkspace? { host?.projects.item(key) }
+    /// It is one of the repositories a row names: the computer reads it by its
+    /// id, whatever Terminal is in front and wherever that stands.
+    var isRepository: Bool { host?.projects.repository(key) != nil }
+    /// The others of its row with it, where there are several.
+    private var several: Repositories? { host?.projects.repositories(holding: key) }
+    /// Its name, where its row has several repositories.
+    var name: String? { host?.projects.called(key) }
+    /// What a page that is about it names it by: nothing where it is alone.
+    var among: Data? { name == nil ? nil : key }
+    /// Something is asked or told over the page, and waits for a person.
+    var asks: Bool { question != nil || issue != nil || refused || proposing }
+    /// Words with its name, where there are several: "Discard 3 files in web?".
+    func named(_ words: String) -> String { name.map { RepositoryWords.step(words, in: $0) } ?? words }
+    /// Words for an agent, which may have begun in another of them.
+    func about(_ words: String) -> String {
+        guard name != nil, let one = host?.projects.repository(key) else { return words }
+        return RepositoryWords.about(one, words)
+    }
     var ship: ShipStatus? { host?.projects.ships[key] ?? last }
     var ready: Bool { host?.canInteract == true }
     /// GitHub is being asked what it knows of the branch.
@@ -541,33 +572,60 @@ final class ChangesBook {
     /// Puts the field away; what was written in it stays for the next time.
     func stopWriting() { writing = nil }
 
-    /// Commits the files that are ticked, as they are ticked. What the
-    /// computer has staged by now is compared first: a file staged there
-    /// meanwhile is not taken unseen.
+    /// Commits the files that are ticked, as they are ticked.
     func commit() {
         let choice = choice
         let text = message.text
         guard !choice.taken.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        run(.committing) { [self] item, host in
-            await staging?.value
-            guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
-            let preview = try await bridge.previewCommit(item.id)
-            defer { refresh() }
-            let paths: [String]?
-            switch Self.names(choice, in: preview) {
-            case .staged: paths = nil
-            case .files(let files): paths = files
-            case .moved:
-                result = String(localized: "The staged files changed. Look at them, then commit.")
-                return
+        run(.committing) { [self] item, host in try await commit(choice, item, host) { _ in text } }
+    }
+
+    /// Its part of a commit in several repositories: the files as they were
+    /// ticked, with the words written for it alone, else with the `common`
+    /// ones, else with those the computer proposes for it. What keeps it
+    /// leaves the field standing with these words.
+    func commit(_ choice: Choice, among common: String) async -> Ended {
+        await ended()
+        guard let ship, ship.paused == nil, !choice.taken.isEmpty else { return .nothing }
+        guard !ChangesSteps.waits(ship) else { return .refused(String(localized: "Waits for your Allow")) }
+        return await part(.committing) { [self] item, host in
+            try await commit(choice, item, host) { [self] preview in
+                if !message.written {
+                    let proposed = preview.message ?? ""
+                    message = CommitWords(text: common.nilIfEmpty ?? proposed, proposed: proposed)
+                }
+                writing = .commit
+                return message.text
             }
-            result = try await bridge.commit(item.id, preview, message: text, paths: paths).message
-            // What was written on meanwhile, as in another window, stays.
-            if message.text == text { message = CommitWords(text: "", proposed: "") }
-            writing = nil
-            none = false
-            refusal = nil
         }
+    }
+
+    /// What the computer has staged by now is compared first: a file staged
+    /// there meanwhile is not taken unseen.
+    private func commit(
+        _ choice: Choice, _ item: ProjectWorkspace, _ host: Computer, _ words: (CommitPreview) -> String
+    ) async throws {
+        await staging?.value
+        guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+        let preview = try await bridge.previewCommit(item.id)
+        defer { refresh() }
+        let text = words(preview)
+        let paths: [String]?
+        switch Self.names(choice, in: preview) {
+        case .staged: paths = nil
+        case .files(let files): paths = files
+        case .moved:
+            kept = String(localized: "The staged files changed. Look at them, then commit.")
+            if !partly { result = kept }
+            return
+        }
+        result = try await bridge.commit(item.id, preview, message: text, paths: paths).message
+        // What was written on meanwhile, as in another window, stays.
+        if message.text == text { message = CommitWords(text: "", proposed: "") }
+        writing = nil
+        none = false
+        refusal = nil
+        committed = true
     }
 
     /// What a commit names for the files that are ticked.
@@ -620,15 +678,19 @@ final class ChangesBook {
             amending = nil
             writing = nil
             refusal = nil
+            committed = true
         }
     }
 
     /// Says why a step was refused. Where a hook did it, with what it said.
     private func fail(_ words: String, on host: Computer) async {
+        kept = words
         guard HookRefusal.said(words), let item,
             case .success(let answer) = await host.projectAnswer(["refused", item.id.word]),
             let output = answer["output"]?.string?.nilIfEmpty
         else {
+            // The step for several says it, with this one's name.
+            guard !partly else { return }
             // What there is to look at says first what it is about.
             let bare = step == .pushing && words.hasPrefix("Check ")
             issue = bare ? String(localized: "The push did not go.") + " " + words : words
@@ -657,7 +719,7 @@ final class ChangesBook {
             var message = String(localized: "Hooks run on \(computer) before it goes to \(preview.destination).")
             if preview.signed { message += " " + String(localized: "The commits are signed there.") }
             question = ChangesQuestion(
-                title: String(localized: "Push \(preview.branch) to \(preview.remote)?"), message: message,
+                title: named(String(localized: "Push \(preview.branch) to \(preview.remote)?")), message: message,
                 button: String(localized: "Push")
             ) { [self] in
                 run(.pushing) { item, host in
@@ -671,6 +733,24 @@ final class ChangesBook {
     private func push(_ preview: PushPreview, _ item: ProjectWorkspace, _ bridge: Bridge) async throws {
         defer { refresh(github: true) }
         result = try await bridge.push(item.id, preview).message
+    }
+
+    /// What its part of a push in several repositories would send, and where.
+    func planPush() async -> Result<PushPreview, Refusal> {
+        await ended()
+        guard let item, let host, host.canInteract, let bridge = host.bridge else { return .failure(Self.away) }
+        do { return .success(try await bridge.previewPush(item.id)) } catch {
+            return .failure(Refusal(error.localizedDescription))
+        }
+    }
+
+    /// That part, as it was looked at.
+    func push(_ preview: PushPreview) async -> Ended {
+        await ended()
+        return await part(.pushing) { [self] item, host in
+            guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+            try await push(preview, item, bridge)
+        }
     }
 
     /// Opens the pull request's form, with the words left in it.
@@ -764,7 +844,7 @@ final class ChangesBook {
         func question(_ title: String, _ message: String, _ button: String, _ words: [String], destructive: Bool = true)
             -> ChangesQuestion
         {
-            ChangesQuestion(title: title, message: message, button: button, destructive: destructive) { [self] in
+            ChangesQuestion(title: named(title), message: message, button: button, destructive: destructive) { [self] in
                 run(working) { [self] _, host in
                     // What changed while it was asked is asked again, as it is now.
                     if await finish(words, on: host) == .moved { again = onward }
@@ -872,7 +952,7 @@ final class ChangesBook {
 
     /// An agent works in the folder: a switch would change its files under it.
     var agentWorks: Bool {
-        guard let host, let row = host.projects.rows.first(where: { $0.workspace?.id.key == key }) else { return false }
+        guard let host, let row = host.projects.row(holding: key) else { return false }
         return row.terminals.contains { host.state(of: $0) == .working }
     }
 
@@ -898,7 +978,7 @@ final class ChangesBook {
         if !sure, how == "undo", ship?.paused?.conflicts.contains(path) == true {
             let name = ReviewSource.visible((path as NSString).lastPathComponent)
             question = ChangesQuestion(
-                title: String(localized: "Undo the resolution of “\(name)”?"),
+                title: named(String(localized: "Undo the resolution of “\(name)”?")),
                 message: String(
                     localized: "Git’s markers come back, and what was written in it to resolve the conflict is lost."),
                 button: String(localized: "Undo Resolution"), destructive: true
@@ -942,20 +1022,46 @@ final class ChangesBook {
     /// The step to ask of again once the one at work is over.
     @ObservationIgnored private var again: OnwardStep?
 
+    /// How this one's part of a step for several repositories ended.
+    enum Ended: Equatable {
+        case done, nothing
+        case refused(String)
+    }
+
+    private static var away: Refusal {
+        Refusal(String(localized: "Connect to the computer first."))
+    }
+
+    /// Returns once no step is at work here.
+    func ended() async { while let working { await working.value } }
+
+    /// Takes a step as this one's part of one for several.
+    private func part(
+        _ next: Step, _ work: @escaping @MainActor (ProjectWorkspace, Computer) async throws -> Void
+    ) async -> Ended {
+        partly = true
+        defer { partly = false }
+        guard run(next, work) else { return .refused(Self.away.words) }
+        await ended()
+        return kept.map { .refused($0) } ?? .done
+    }
+
     /// Takes one step at a time: nothing starts while another is at work.
     @discardableResult private func run(
         _ next: Step, _ work: @escaping @MainActor (ProjectWorkspace, Computer) async throws -> Void
     ) -> Bool {
         guard step == nil, let item, let host, host.canInteract else { return false }
+        if !partly { several?.forgetSaid() }
         step = next
         slow = false
         result = nil
         stash = nil
+        kept = nil
         let clock = Task { [weak self] in
             try await Task.sleep(for: .seconds(4))
             self?.slow = true
         }
-        Task {
+        working = Task {
             do { try await work(item, host) } catch { await fail(error.localizedDescription, on: host) }
             // It is over once the page can show what came of it. What only
             // asks or opens a field changed nothing: an answer is taken at once.
@@ -963,6 +1069,11 @@ final class ChangesBook {
             clock.cancel()
             step = nil
             slow = false
+            working = nil
+            if committed {
+                committed = false
+                several?.committed(key)
+            }
             if let onward = again {
                 again = nil
                 take(onward)
@@ -1015,11 +1126,41 @@ final class ChangesBook {
         return others.compactMap { host.terminals[$0] }.first { $0.reads(in: folder) } ?? terminal
     }
 
-    /// A file of the folder for the page that opens it: asked of the Terminal
-    /// that reads the changes, in the folder it has now.
+    /// The folder its paths are in.
+    var root: String? { isRepository ? item?.folder : repo?.root }
+
+    /// This one, where it lies beside the row's own: an agent names a file of
+    /// it from its own folder.
+    var beside: ProjectRepository? {
+        guard let one = host?.projects.repository(key), one.at != "." else { return nil }
+        return one
+    }
+
+    /// A file of it can be opened as it is now.
+    var opens: Bool { root != nil && reader != nil }
+
+    /// That file for the page that opens it, at a line: asked of the Terminal
+    /// that reads the changes, in the folder it has now, or of the repository
+    /// by its id.
     func target(_ path: String, line: Int = 1) -> ProjectTarget? {
-        guard let root = repo?.root, let reader else { return nil }
-        return ProjectTarget(terminal: reader, path: path, root: root, folder: reader.facts.folder, line: line)
+        guard let root, let reader else { return nil }
+        return ProjectTarget(
+            terminal: reader, path: path, root: root, folder: reader.facts.folder, line: line,
+            repository: isRepository ? item?.id : nil)
+    }
+
+    /// Git's list of its changes as they are now, or as they are in a commit.
+    func list(of commit: ReviewRevision? = nil) async throws -> Repository {
+        guard let host, host.canInteract else { throw BridgeFailure.disconnected }
+        if isRepository, let item {
+            guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+            guard let commit else { return try await bridge.repository(of: item.id) }
+            return try await bridge.compare(commit, of: item.id)
+        }
+        guard let terminal = reader else { throw BridgeFailure.disconnected }
+        guard let commit else { return try await Self.repository(for: terminal, on: host) }
+        guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
+        return try await bridge.compare(commit, terminal: terminal.id, in: terminal.changesFolder)
     }
 
     /// Git's list of the changes, over whichever connection reads it here.
@@ -1042,6 +1183,11 @@ final class ChangesBook {
             olderOf = ship.head
             older = []
             olderMore = true
+        }
+        // The look tells all there is of one repository of several.
+        if isRepository {
+            failure = host.projects.troubles[key]
+            return
         }
         do {
             guard let reader else { throw BridgeFailure.disconnected }

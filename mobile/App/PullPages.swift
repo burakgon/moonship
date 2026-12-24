@@ -6,10 +6,12 @@ import SwiftUI
 struct PullFilesPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     @AppStorage("pull-hide-viewed") private var hideViewed = false
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        let book = host.projects.pull(of: terminal, on: host, in: repository)
         let files = book.more?.files ?? []
         let viewed = files.count { $0.viewed == "viewed" }
         let shown = files.filter { !hideViewed || $0.viewed != "viewed" }
@@ -39,7 +41,7 @@ struct PullFilesPage: View {
             }
         }
         .navigationTitle("Files").navigationBarTitleDisplayMode(.inline)
-        .barSubtitle(book.page.map { "#\($0.number)" })
+        .barSubtitle(book.called)
         .toolbar {
             PageMenu {
                 Toggle("Hide Viewed", systemImage: "eye.slash", isOn: $hideViewed)
@@ -74,7 +76,7 @@ struct PullFilesPage: View {
             .buttonStyle(.plain).disabled(!book.free)
             .accessibilityLabel("Viewed").accessibilityValue(on ? Text("On") : Text("Off"))
             .accessibilityIdentifier("pull-viewed-" + file.path)
-            NavigationLink(value: WorkRoute(.pullFile(file.path, line: nil), terminal, on: host)) {
+            NavigationLink(value: WorkRoute(.pullFile(file.path, line: nil), terminal, on: host, in: repository)) {
                 VStack(alignment: .leading, spacing: -4) {
                     FileRow(
                         file: ChangedFile(path: file.path, code: file.code, added: file.added, removed: file.removed))
@@ -98,6 +100,8 @@ struct PullFilesPage: View {
 struct PullFileView: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     let path: String
     /// The line it opens at, and whether that is counted before the change.
     var line: Int?
@@ -116,7 +120,7 @@ struct PullFileView: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        let book = host.projects.pull(of: terminal, on: host, in: repository)
         ScrollViewReader { reader in
             content(book)
                 .pageFoot { foot(book) }
@@ -128,7 +132,7 @@ struct PullFileView: View {
                 .onChange(of: diff == nil) { if diff != nil, let line { show(line, reader) } }
         }
         .navigationTitle(Text(verbatim: ReviewSource.visible((path as NSString).lastPathComponent)))
-        .barSubtitle(PatchWords.subtitle(path, diff), beside: 3)
+        .barSubtitle(PatchWords.subtitle(path, diff, in: book.name), beside: 3)
         .navigationBarTitleDisplayMode(.inline)
         .modifier(PullIssue(book: book))
         .task(id: reading) { await read(book) }
@@ -297,8 +301,8 @@ struct PullFileView: View {
     }
 
     private func open(_ next: String) {
-        let here = WorkRoute(.pullFile(path, line: line, old: old), terminal, on: host)
-        stack.replace(here, with: WorkRoute(.pullFile(next, line: nil), terminal, on: host))
+        let here = WorkRoute(.pullFile(path, line: line, old: old), terminal, on: host, in: repository)
+        stack.replace(here, with: WorkRoute(.pullFile(next, line: nil), terminal, on: host, in: repository))
     }
 
     @ViewBuilder private func menu(_ book: PullBook) -> some View {
@@ -322,9 +326,11 @@ struct PullFileView: View {
 struct PullCommitsPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        let book = host.projects.pull(of: terminal, on: host, in: repository)
         let commits = book.more?.commits ?? []
         List {
             // Only the last ones are listed, and what came before stands before them.
@@ -360,7 +366,7 @@ struct PullCommitsPage: View {
             }
         }
         .navigationTitle("Commits").navigationBarTitleDisplayMode(.inline)
-        .barSubtitle(book.page.map { "#\($0.number)" })
+        .barSubtitle(book.called)
         .refreshable {
             book.refresh()
             await book.settled()
@@ -374,13 +380,15 @@ struct PullCommitsPage: View {
 struct PullChecksPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        let book = host.projects.pull(of: terminal, on: host, in: repository)
         let checks = PullSteps.ranked(book.page?.checks ?? [])
         List {
             ForEach(checks) { check in
-                CheckRow(check: check, route: WorkRoute(.pullCheck(check.id), terminal, on: host))
+                CheckRow(check: check, route: WorkRoute(.pullCheck(check.id), terminal, on: host, in: repository))
                     .listRowInsets(ChangesRow.insets)
                     .listRowSeparator(check.id == checks.first?.id ? .hidden : .automatic, edges: .top)
             }
@@ -394,7 +402,7 @@ struct PullChecksPage: View {
             }
         }
         .navigationTitle("Checks").navigationBarTitleDisplayMode(.inline)
-        .barSubtitle(book.page.map { "#\($0.number)" })
+        .barSubtitle(book.called)
         .refreshable {
             book.refresh()
             await book.settled()
@@ -409,6 +417,8 @@ struct PullChecksPage: View {
 struct PullCheckPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     let check: String
     @Environment(\.openURL) private var openURL
     @State private var log: String?
@@ -418,7 +428,7 @@ struct PullCheckPage: View {
     @State private var handing: HandedWords?
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        let book = host.projects.pull(of: terminal, on: host, in: repository)
         let check = book.check(check)
         PrintedText(log ?? "", title: step)
             .id(log == nil)
@@ -449,8 +459,7 @@ struct PullCheckPage: View {
             .navigationTitle(Text(verbatim: check?.name ?? String(self.check.prefix { $0 != "\u{1}" })))
             .navigationBarTitleDisplayMode(.inline)
             .barSubtitle(
-                [book.page.map { "#\($0.number)" }, check.map(PullLook.detail)?.nilIfEmpty]
-                    .compactMap { $0 }.joined(separator: " · ")
+                [book.called, check.map(PullLook.detail)?.nilIfEmpty].compactMap { $0 }.joined(separator: " · ")
             )
             .toolbar {
                 PageMenu {
@@ -472,7 +481,7 @@ struct PullCheckPage: View {
 
     private func read(_ job: String) async {
         failure = nil
-        guard !job.isEmpty, let id = host.projects.row(for: terminal.id)?.workspace?.id.word else {
+        guard !job.isEmpty, let id = host.projects.pull(of: terminal, on: host, in: repository).item?.id.word else {
             failure = String(localized: "This check is no longer on the pull request.")
             return
         }
@@ -490,6 +499,8 @@ struct PullCheckPage: View {
 struct PullThreadPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     let thread: String
     @PageStack private var stack
     @Environment(\.openURL) private var openURL
@@ -499,7 +510,7 @@ struct PullThreadPage: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        let book = host.projects.pull(of: terminal, on: host)
+        let book = host.projects.pull(of: terminal, on: host, in: repository)
         let thread = book.thread(thread)
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -529,13 +540,13 @@ struct PullThreadPage: View {
         }
         .pageFoot { if let thread, let page = book.page { foot(thread, page, book) } }
         .navigationTitle(Text(verbatim: thread.map(PullLook.place) ?? "")).navigationBarTitleDisplayMode(.inline)
-        .barSubtitle(subtitle(thread, book.page))
+        .barSubtitle(subtitle(thread, book))
         .toolbar {
             PageMenu {
                 if let thread, !thread.outdated, !book.older {
                     Button("Show in Diff", systemImage: "plusminus") {
                         let there = WorkPage.pullFile(thread.path, line: thread.line, old: thread.old)
-                        stack.open(WorkRoute(there, terminal, on: host))
+                        stack.open(WorkRoute(there, terminal, on: host, in: repository))
                     }
                 }
                 if let url = PullLook.link(thread?.comments.first?.url ?? "") ?? book.page?.page {
@@ -551,9 +562,9 @@ struct PullThreadPage: View {
         .onChange(of: thread?.comments, initial: true) { if let thread { book.shown(thread.comments) } }
     }
 
-    private func subtitle(_ thread: PullPage.Thread?, _ page: PullPage?) -> String {
-        guard let thread, let page else { return "" }
-        return "#\(page.number) · "
+    private func subtitle(_ thread: PullPage.Thread?, _ book: PullBook) -> String {
+        guard let thread, let called = book.called else { return "" }
+        return called + " · "
             + (thread.resolved ? String(localized: "resolved") : String(localized: "waiting for an answer"))
     }
 

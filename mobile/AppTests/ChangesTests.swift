@@ -77,6 +77,12 @@ private func commit(_ name: String, pushed: Bool?) -> [String: Any] {
             let main = try #require(try main(fields, taking: count))
             #expect(main.0 == title && main.1)
         }
+        // Of one of several repositories it says which; the workspace is deleted as a whole.
+        let one = try ship(["step": "view", "pr": pull])
+        #expect(ChangesSteps.title(.view, one, taking: 0, in: "web") == String(localized: "View #\("128") in \("web")"))
+        let push = RepositoryWords.step(String(localized: "Push Branch"), in: "web")
+        #expect(ChangesSteps.title(.push, one, taking: 0, in: "web") == push)
+        #expect(ChangesSteps.title(.delete, one, taking: 0, in: "web") == String(localized: "Delete Workspace…"))
         // An older Moonship there says it with fewer words.
         let before = try #require(try main(["files": 2, "next": "commit", "step": ""], taking: 2))
         #expect(before.0 == String(localized: "Commit \(2) Files…") && before.1)

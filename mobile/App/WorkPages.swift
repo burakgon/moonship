@@ -69,15 +69,19 @@ struct WorkRoute: Hashable {
     let computer: UUID
     let terminal: TerminalID
     let page: WorkPage
+    /// Which of the workspace's Git repositories it is about, where that has
+    /// several. A page that names none is about the one chosen in Changes.
+    let repository: Data?
 
-    @MainActor init(_ page: WorkPage, _ terminal: Terminal, on host: Computer) {
-        self.init(page, terminal.id, on: host)
+    @MainActor init(_ page: WorkPage, _ terminal: Terminal, on host: Computer, in repository: Data? = nil) {
+        self.init(page, terminal.id, on: host, in: repository)
     }
 
-    @MainActor init(_ page: WorkPage, _ terminal: TerminalID, on host: Computer) {
+    @MainActor init(_ page: WorkPage, _ terminal: TerminalID, on host: Computer, in repository: Data? = nil) {
         computer = host.id
         self.terminal = terminal
         self.page = page
+        self.repository = repository
     }
 }
 
@@ -118,7 +122,7 @@ extension Fleet {
 
     /// Opens a page over its session, with that session in front. Where a
     /// wide screen's column can show it, it stands there instead.
-    func open(_ page: WorkPage, of terminal: TerminalID, on host: Computer) {
+    func open(_ page: WorkPage, of terminal: TerminalID, on host: Computer, in repository: Data? = nil) {
         if current !== host || host.selected != terminal || !showsDetail { select(host, terminal) }
         guard host.selected == terminal else { return }
         if pagesInColumn, let tool = page.tool {
@@ -126,7 +130,7 @@ extension Fleet {
             if tool == .about { host.aboutAsked = AboutAsked(terminal: terminal, page: page) }
             Preferences.shared.column = true
         } else {
-            pages = [WorkRoute(page, terminal, on: host)]
+            pages = [WorkRoute(page, terminal, on: host, in: repository)]
         }
     }
 
@@ -175,6 +179,12 @@ struct PageStack: DynamicProperty {
         }
     }
 
+    /// Leads to another page like this one: back, where this one was opened
+    /// from it.
+    func go(to next: WorkRoute, from route: WorkRoute) {
+        if (column?.pages ?? fleet.openPages).dropLast().last == next { back(from: route) } else { open(next) }
+    }
+
     /// Puts another page in the place of the one in front.
     func replace(_ route: WorkRoute, with next: WorkRoute) {
         if let column {
@@ -201,22 +211,26 @@ struct WorkPageView: View {
             if let host = fleet.computers.first(where: { $0.id == route.computer }),
                 let terminal = host.terminals[route.terminal]
             {
+                let one = route.repository
                 switch route.page {
                 case .changes: ChangesView(host: host, terminal: terminal)
-                case .branches: BranchesPage(host: host, terminal: terminal)
-                case .commit(let commit): CommitPage(host: host, terminal: terminal, commit: commit)
+                case .branches: BranchesPage(host: host, terminal: terminal, repository: one)
+                case .commit(let commit): CommitPage(host: host, terminal: terminal, repository: one, commit: commit)
                 case .diff(let path, let commit):
-                    PatchView(host: host, terminal: terminal, path: path, version: commit)
+                    PatchView(host: host, terminal: terminal, repository: one, path: path, version: commit)
                 case .notes: ReviewNotes(host: host, terminal: terminal)
-                case .refusal: HookRefusalPage(host: host, terminal: terminal)
-                case .pull: PullRequestPage(host: host, terminal: terminal)
-                case .pullFiles: PullFilesPage(host: host, terminal: terminal)
+                case .refusal: HookRefusalPage(host: host, terminal: terminal, repository: one)
+                case .pull: PullRequestPage(host: host, terminal: terminal, repository: one)
+                case .pullFiles: PullFilesPage(host: host, terminal: terminal, repository: one)
                 case .pullFile(let path, let line, let old):
-                    PullFileView(host: host, terminal: terminal, path: path, line: line, old: old).id(path)
-                case .pullCommits: PullCommitsPage(host: host, terminal: terminal)
-                case .pullChecks: PullChecksPage(host: host, terminal: terminal)
-                case .pullCheck(let check): PullCheckPage(host: host, terminal: terminal, check: check)
-                case .pullThread(let thread): PullThreadPage(host: host, terminal: terminal, thread: thread)
+                    PullFileView(host: host, terminal: terminal, repository: one, path: path, line: line, old: old)
+                        .id(path)
+                case .pullCommits: PullCommitsPage(host: host, terminal: terminal, repository: one)
+                case .pullChecks: PullChecksPage(host: host, terminal: terminal, repository: one)
+                case .pullCheck(let check):
+                    PullCheckPage(host: host, terminal: terminal, repository: one, check: check)
+                case .pullThread(let thread):
+                    PullThreadPage(host: host, terminal: terminal, repository: one, thread: thread)
                 case .folder(let path): FolderPage(host: host, terminal: terminal, asked: path)
                 case .file(let id): FilePage(host: host, terminal: terminal, id: id)
                 case .about(let part):

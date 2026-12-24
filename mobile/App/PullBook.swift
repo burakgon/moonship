@@ -156,7 +156,7 @@ final class PullBook {
     /// The field that stands at the foot of the request's page.
     enum Writing { case comment, changes }
 
-    @ObservationIgnored private let key: Data
+    @ObservationIgnored let key: Data
     @ObservationIgnored private weak var host: Computer?
 
     // MARK: What is there
@@ -242,7 +242,12 @@ final class PullBook {
         self.words = words
     }
 
-    var item: ProjectWorkspace? { host?.projects.rows.first { $0.workspace?.id.key == key }?.workspace }
+    /// The workspace, or the one repository of several as one of its own.
+    var item: ProjectWorkspace? { host?.projects.item(key) }
+    /// The name of its repository, where the row has several.
+    var name: String? { host?.projects.called(key) }
+    /// The request by its number, after that name: "web #12".
+    var called: String? { page.map { [name, "#\($0.number)"].compactMap { $0 }.joined(separator: " ") } }
     var ready: Bool { host?.canInteract == true }
     /// Whether the agent hears of its news by itself; nil where there is
     /// nothing to choose: nobody watches the pull request of another branch.
@@ -404,7 +409,8 @@ final class PullBook {
                 String(localized: "This branch’s commits are not here yet. Pull it in Changes first."))
         }
         do {
-            return try await FileDiff.read(path, of: revision, in: host.projects.changes(of: terminal, on: host), on: host)
+            let changes = host.projects.changes(of: terminal, on: host, in: key)
+            return try await FileDiff.read(path, of: revision, in: changes, on: host)
         } catch is FileDiff.Gone { return nil }
     }
 

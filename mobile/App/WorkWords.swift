@@ -45,6 +45,8 @@ final class WorkWords {
     /// The next commit's message, and the last one's where it is amended.
     var message = CommitWords(text: "", proposed: "") { didSet { tell() } }
     var amended = CommitWords(text: "", proposed: "") { didSet { tell() } }
+    /// The message of a commit in several of a row's repositories.
+    var together = CommitWords(text: "", proposed: "") { didSet { tell() } }
     /// Of pull requests that are not opened yet, by their branch.
     var requests = [String: RequestWords]() { didSet { tell() } }
     /// About each pull request, by its number.
@@ -65,12 +67,14 @@ final class WorkWords {
         var notes = [ReviewComment]()
         /// Those in the field of a file's page.
         var writing = [ReviewComment]()
+        var together: CommitWords?
     }
 
     init(_ kept: Kept = Kept()) {
         notes = ReviewBook(kept.notes, writing: kept.writing)
         if let words = kept.message { message = words }
         if let words = kept.amended { amended = words }
+        if let words = kept.together { together = words }
         requests = kept.requests
         pulls = kept.pulls
     }
@@ -78,7 +82,8 @@ final class WorkWords {
     fileprivate var kept: Kept {
         Kept(
             message: message.written ? message : nil, amended: amended.written ? amended : nil, requests: requests,
-            pulls: pulls.compactMapValues(\.written), notes: notes.notes, writing: notes.writing)
+            pulls: pulls.compactMapValues(\.written), notes: notes.notes, writing: notes.writing,
+            together: together.written ? together : nil)
     }
 }
 
@@ -249,7 +254,10 @@ final class WorkShelf {
 extension Projects {
     /// The words of a workspace or a folder, as the list has it now.
     func words(of workspace: Data?, in folder: Data?, on host: Computer) -> WorkWords {
-        shelf.words(of: workspace, in: folder, among: catalog?.workspaces ?? [], on: host.profile)
+        let list = catalog?.workspaces ?? []
+        // Each repository of several has words of its own, by its id.
+        let others = list.flatMap { item in item.repos.filter { $0.id != item.id }.map(item.alone) }
+        return shelf.words(of: workspace, in: folder, among: list + others, on: host.profile)
     }
 }
 

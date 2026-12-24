@@ -8,8 +8,11 @@ import SwiftUI
 struct PullRequestPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var size
+    @PageStack private var stack
     @State private var handing: HandedWords?
     /// The request as it stood when merging it was asked about.
     @State private var merging: PullPage?
@@ -27,11 +30,12 @@ struct PullRequestPage: View {
     }
 
     var body: some View {
-        @Bindable var book = host.projects.pull(of: terminal, on: host)
+        @Bindable var book = host.projects.pull(of: terminal, on: host, in: repository)
         List {
             if let page = book.page {
                 Section {
                     heading(page)
+                    beside(page, book)
                     untold(book)
                     facts(page, book)
                 }
@@ -48,6 +52,7 @@ struct PullRequestPage: View {
         .overlay { if book.page == nil { PullWaiting(host: host, book: book) } }
         .pageFoot { foot(book) }
         .navigationTitle("Pull Request").navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(book.name)
         .toolbar { PageMenu { if let page = book.page { menu(page, book) } } }
         .refreshable {
             book.refresh()
@@ -64,11 +69,12 @@ struct PullRequestPage: View {
         }
         .onAppear {
             book.refresh()
+            host.projects.repositories(of: terminal, on: host)?.look()
         }
         .followsPull(book, of: terminal, on: host)
     }
 
-    private func route(_ page: WorkPage) -> WorkRoute { WorkRoute(page, terminal, on: host) }
+    private func route(_ page: WorkPage) -> WorkRoute { WorkRoute(page, terminal, on: host, in: repository) }
 
     // MARK: What it is
 
@@ -93,6 +99,20 @@ struct PullRequestPage: View {
         .listRowSeparator(.hidden)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The open requests that go with it, from a branch of the same name in
+    /// another repository of the workspace. Each leads to its own page.
+    @ViewBuilder private func beside(_ page: PullPage, _ book: PullBook) -> some View {
+        let several = host.projects.repositories(of: terminal, on: host)
+        ForEach(several?.requests(beside: book.key, on: page.branch) ?? []) { request in
+            Button {
+                stack.go(to: WorkRoute(.pull, terminal, on: host, in: request.id), from: route(.pull))
+            } label: {
+                PullFact(link: true) { Text("Goes with \(request.called)") }
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("pull-beside-" + request.called)
+        }
     }
 
     /// What the agent was not told, and the way to hand it over. What people
@@ -272,7 +292,7 @@ struct PullRequestPage: View {
                     WholeComment(comment: comment, page: page, open: whole.contains(comment.id)) {
                         withAnimation(.snappy) { if whole.remove(comment.id) == nil { whole.insert(comment.id) } }
                     } read: {
-                        host.projects.pull(of: terminal, on: host).shown([comment])
+                        host.projects.pull(of: terminal, on: host, in: repository).shown([comment])
                     }
                 }
                 .listRowInsets(ChangesRow.insets)

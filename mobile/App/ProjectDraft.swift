@@ -41,6 +41,8 @@ struct ProjectTarget {
     let root: String
     let folder: String
     let line: Int
+    /// The repository it is in, where the computer reads that by its id.
+    var repository: ProjectID?
 }
 
 /// UITextView reports UTF-16 offsets. A selection ending just after a

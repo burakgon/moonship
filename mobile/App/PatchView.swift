@@ -21,10 +21,12 @@ struct FileDiff: Sendable {
     let longest: Int
     /// The branch and commit it was read in; none for the folder.
     let area: String?
+    /// The repository beside the row's own that the file is in.
+    let beside: ProjectRepository?
     /// More of one line than this is no longer read, only laid out.
     static let shown = 2000
 
-    init(_ read: [(staged: Bool, patch: ReviewPatch)], area: String? = nil) {
+    init(_ read: [(staged: Bool, patch: ReviewPatch)], area: String? = nil, beside: ProjectRepository? = nil) {
         var halves = [Half]()
         var changes = [Int]()
         for (staged, patch) in read {
@@ -43,6 +45,7 @@ struct FileDiff: Sendable {
         self.halves = halves
         self.changes = changes
         self.area = area
+        self.beside = beside
         added = halves.reduce(0) { $0 + $1.patch.additions }
         removed = halves.reduce(0) { $0 + $1.patch.deletions }
         numberWidth = halves.map(\.patch.numberWidth).max() ?? 1
@@ -71,15 +74,18 @@ struct FileDiff: Sendable {
         }
         let span = try half.patch.selection(first - half.offset, through: last - half.offset)
         return ReviewComment(
-            source: ReviewSource(path, staged: half.staged, version: commit?.id), commit: commit, range: span,
-            anchor: half.patch.anchor(span), quote: try quote(span, of: half, on: path))
+            source: ReviewSource(path, staged: half.staged, version: commit?.id, repository: beside?.id.key),
+            commit: commit, range: span, anchor: half.patch.anchor(span), quote: try quote(span, of: half, on: path))
     }
 
     private func quote(_ span: ClosedRange<Int>, of half: Half, on path: String) throws -> String {
         try half.patch.excerpt(
-            at: span.lowerBound, file: path, staged: half.staged, wholeChange: false, through: span.upperBound,
+            at: span.lowerBound, file: named(path), staged: half.staged, wholeChange: false, through: span.upperBound,
             revision: area)
     }
+
+    /// The file as an agent finds it, from the folder it started in.
+    func named(_ path: String) -> String { beside?.path(path) ?? path }
 
     /// Each note where its lines stand in this diff, and with their numbers
     /// here; one whose lines are gone keeps what it says of them.
@@ -89,7 +95,7 @@ struct FileDiff: Sendable {
             // What was staged meanwhile, or taken out again, went to the other half.
             for half in halves.sorted(by: { a, _ in a.staged == note.source.staged }) {
                 guard let span = half.patch.place(of: note.anchor) else { continue }
-                note.source = ReviewSource(note.source.path, staged: half.staged, version: note.source.version)
+                note.source = note.source.half(staged: half.staged)
                 note.range = span
                 note.anchor = half.patch.anchor(span)
                 note.quote = (try? quote(span, of: half, on: note.source.path)) ?? note.quote
@@ -109,19 +115,20 @@ struct FileDiff: Sendable {
     @MainActor static func read(
         _ path: String, of commit: ReviewRevision?, in book: ChangesBook, on host: Computer
     ) async throws -> FileDiff {
-        guard host.canInteract, let terminal = book.reader else { throw BridgeFailure.disconnected }
+        let beside = book.beside
         if let commit {
-            guard let bridge = host.bridge else { throw BridgeFailure.disconnected }
-            let repo = try await bridge.compare(commit, terminal: terminal.id, in: terminal.changesFolder)
+            let repo = try await book.list(of: commit)
             guard let file = repo.changes.first(where: { $0.path == path }) else { throw Gone() }
-            return FileDiff([(false, try await patch(file, false, in: repo, on: host))], area: repo.branch)
+            return FileDiff(
+                [(false, try await patch(file, false, in: repo, on: host))], area: repo.branch, beside: beside)
         }
         // The list may be older than the file: then it is read again, once.
-        if let known = book.repo, let read = try? await halves(path, in: known, on: host) { return FileDiff(read) }
+        if host.canInteract, let known = book.repo, let read = try? await halves(path, in: known, on: host) {
+            return FileDiff(read, beside: beside)
+        }
         try Task.checkCancellation()
-        let fresh = try await ChangesBook.repository(for: terminal, on: host)
-        guard let read = try await halves(path, in: fresh, on: host) else { throw Gone() }
-        return FileDiff(read)
+        guard let read = try await halves(path, in: try await book.list(), on: host) else { throw Gone() }
+        return FileDiff(read, beside: beside)
     }
 
     @MainActor private static func halves(
@@ -313,6 +320,8 @@ struct DiffJumps: ToolbarContent {
 struct PatchView: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     let path: String
     /// The commit whose changes are shown; none for the folder as it is.
     var version: ReviewRevision?
@@ -336,11 +345,14 @@ struct PatchView: View {
     @AppStorage("diff-wrap") private var wrap = true
     @FocusState private var typing: Bool
 
-    private var source: ReviewSource { ReviewSource(path, staged: false, version: version?.id) }
+    private var book: ChangesBook { host.projects.changes(of: terminal, on: host, in: repository) }
+    private var source: ReviewSource {
+        ReviewSource(path, staged: false, version: version?.id, repository: book.beside?.id.key)
+    }
     private var takesNotes: Bool { host.profile.mode == .moonship }
 
     var body: some View {
-        let book = host.projects.changes(of: terminal, on: host)
+        let book = book
         ScrollViewReader { reader in
             content(book)
                 .pageFoot { foot(book, reader) }
@@ -352,7 +364,7 @@ struct PatchView: View {
                 .task(id: query) { await search(reader) }
         }
         .navigationTitle(Text(verbatim: ReviewSource.visible((path as NSString).lastPathComponent)))
-        .barSubtitle(PatchWords.subtitle(path, diff), beside: 3)
+        .barSubtitle(PatchWords.subtitle(path, diff, in: book.name), beside: 3)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let opened { ProjectPicker(host: host, terminal: opened.terminal, initial: opened) }
@@ -581,7 +593,7 @@ struct PatchView: View {
     /// that opens files, and this is not an older version of it.
     private func opens(_ diff: FileDiff, _ book: ChangesBook) -> Bool {
         version == nil && !terminal.raw && !diff.about.contains(.deleted) && !diff.about.contains(.binary)
-            && book.repo != nil && book.reader != nil
+            && book.opens
     }
 
     private func open(_ diff: FileDiff, _ book: ChangesBook) {
@@ -595,7 +607,8 @@ struct PatchView: View {
         do {
             handing = HandedWords(
                 try half.patch.excerpt(
-                    at: row - half.offset, file: path, staged: half.staged, wholeChange: whole, revision: diff.area))
+                    at: row - half.offset, file: diff.named(path), staged: half.staged, wholeChange: whole,
+                    revision: diff.area))
         } catch { issue = error.localizedDescription }
     }
 
@@ -742,12 +755,12 @@ enum PatchWords {
             .contains((path as NSString).pathExtension.lowercased())
     }
 
-    /// The file's folder, and how many lines came and went.
-    static func subtitle(_ path: String, _ diff: FileDiff?) -> String {
+    /// The file's folder, and how many lines came and went; the name of its
+    /// `repository` before both, where there are several.
+    static func subtitle(_ path: String, _ diff: FileDiff?, in repository: String? = nil) -> String {
         let folder = ReviewSource.visible((path as NSString).deletingLastPathComponent)
-        guard let diff, diff.added + diff.removed > 0 else { return folder }
-        let counts = [diff.added > 0 ? "+\(diff.added)" : "", diff.removed > 0 ? "−\(diff.removed)" : ""]
-        return ([folder] + [counts.filter { !$0.isEmpty }.joined(separator: " ")]).filter { !$0.isEmpty }
+        let counts = [("+", diff?.added ?? 0), ("−", diff?.removed ?? 0)].filter { $0.1 > 0 }.map { "\($0.0)\($0.1)" }
+        return [repository ?? "", folder, counts.joined(separator: " ")].filter { !$0.isEmpty }
             .joined(separator: " · ")
     }
 

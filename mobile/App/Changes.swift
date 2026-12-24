@@ -5,6 +5,9 @@ import SwiftUI
 /// the session. The branch, its pull request, the files with a mark for what
 /// the next commit takes of each, and the branch's commits. One main action
 /// at the foot follows where the branch stands; everything else is in "…".
+/// Where the workspace has several Git repositories their files stand each
+/// under its name, and all else is of the chosen one, whose name is on the
+/// main action.
 struct ChangesView: View {
     let host: Computer
     let terminal: Terminal
@@ -17,63 +20,129 @@ struct ChangesView: View {
     @State private var file: ProjectTarget?
 
     var body: some View {
+        let several = host.projects.repositories(of: terminal, on: host)
+        // Of several the chosen one's.
         let book = host.projects.changes(of: terminal, on: host)
-        let ship = book.ship
-        let choice = book.choice
-        let commits = book.commits
-        List {
-            Section {
-                branch(book, ship)
-                if let pull = ship?.pr {
-                    request(pull)
-                } else if let words = ship.flatMap(ChangesSteps.missed) {
-                    MissedRow(words: words)
+        ScrollViewReader { reader in
+            list(book, several)
+                .onChange(of: several?.bring) { _, bring in
+                    if let bring { withAnimation(.snappy) { reader.scrollTo(bring.key) } }
                 }
-                if let ship, ChangesSteps.waits(ship) { ProgramsRow(programs: ship.programs) }
-            }
-            .listRowInsets(ChangesRow.insets)
-            if let paused = ship?.paused {
-                ConflictSection(book: book, paused: paused, branch: ship?.branch ?? "", open: opens(book))
-            }
-            FileSection(host: host, terminal: terminal, book: book, choice: choice, ship: ship)
-            CommitSections(host: host, terminal: terminal, book: book, commits: commits, ship: ship)
         }
-        .listStyle(.plain)
-        .scrollDismissesKeyboard(.interactively)
-        .overlay { empty(book, ship, commits) }
-        .pageFoot {
-            ChangesFoot(host: host, book: book, choice: choice) { take($0, book) }
-                .handsWords($handing, host: host, terminal: terminal) { book.say($0) }
-        }
+        .pageFoot { foot(book, several) }
         .navigationTitle("Changes").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            PageMenu { ChangesMenu(book: book, notes: route(.notes)) { take($0, book) }.equatable() }
+            PageMenu {
+                ChangesMenu(book: book, several: several, notes: route(.notes, of: nil)) { take($0, book) }.equatable()
+            }
         }
         .refreshable {
+            if let several { return await several.refresh() }
             book.refresh(github: true)
             await book.settled()
         }
-        .modifier(ChangesAsking(book: book, output: route(.refusal)))
+        .modifier(asking(several?.asking ?? book))
         .navigationDestination(isPresented: Binding(get: { file != nil }, set: { if !$0 { file = nil } })) {
             if let file { ProjectPicker(host: host, terminal: file.terminal, initial: file) }
         }
         .onAppear {
-            book.show(for: terminal, computer: fleet.computerName(host))
-            if !opened { book.open() }
+            let computer = fleet.computerName(host)
+            book.show(for: terminal, computer: computer)
+            if !opened {
+                book.open()
+                several?.arrive(at: terminal, computer: computer)
+            } else {
+                several?.look()
+            }
             book.refresh(github: !opened)
             opened = true
         }
         // The computer named the workspace while the page was open.
         .onChange(of: ObjectIdentifier(book)) { book.show(for: terminal, computer: fleet.computerName(host)) }
+        .onChange(of: several.map { ObjectIdentifier($0) }) {
+            several?.arrive(at: terminal, computer: fleet.computerName(host))
+        }
         // The agents' turns change the files; a computer reached anew tells them again.
-        .onChange(of: ShipWatch(host: host, terminal: terminal.id)) { book.refresh(github: true) }
+        .onChange(of: ShipWatch(host: host, terminal: terminal.id)) {
+            several?.look()
+            book.refresh(github: true)
+        }
+        // While one works, those that nobody reads whole are looked at too.
+        .task(id: several != nil && book.agentWorks) {
+            guard let several, book.agentWorks else { return }
+            while (try? await Task.sleep(for: Repositories.every)) != nil { several.look() }
+        }
     }
 
-    private func route(_ page: WorkPage) -> WorkRoute { WorkRoute(page, terminal, on: host) }
+    private func list(_ book: ChangesBook, _ several: Repositories?) -> some View {
+        let ship = book.ship
+        let commits = book.commits
+        let shown = several?.shown != false
+        return List {
+            if shown {
+                Section {
+                    branch(book, ship)
+                    if let pull = ship?.pr {
+                        request(pull, book)
+                    } else if let words = ship.flatMap(ChangesSteps.missed) {
+                        MissedRow(words: words)
+                    } else if several?.haveRequest == true {
+                        // The rows under it stay where they are as another is chosen.
+                        MissedRow(words: String(localized: "No pull request"))
+                    }
+                    if let ship, ChangesSteps.waits(ship) { ProgramsRow(programs: ship.programs) }
+                    // Where its files would stand under its name, it is said there.
+                    if let several, !several.isOpen(book.key), ship == nil, let failure = book.failure {
+                        MissedRow(words: failure, symbol: "exclamationmark.triangle")
+                    }
+                }
+                .listRowInsets(ChangesRow.insets)
+                if let several {
+                    RepositorySections(host: host, terminal: terminal, several: several, open: opens)
+                } else {
+                    if let paused = ship?.paused {
+                        ConflictSection(book: book, paused: paused, branch: ship?.branch ?? "", open: opens(book))
+                    }
+                    FileSection(host: host, terminal: terminal, book: book, choice: book.choice, ship: ship)
+                }
+                CommitSections(host: host, terminal: terminal, book: book, commits: commits, ship: ship)
+            }
+        }
+        .listStyle(.plain)
+        .scrollDismissesKeyboard(.interactively)
+        .overlay {
+            if several == nil { empty(book, ship, commits) } else if !shown { ProgressView() }
+        }
+    }
+
+    private func foot(_ book: ChangesBook, _ several: Repositories?) -> some View {
+        Group {
+            if several?.shown == false {
+                HostLine(host: host)
+            } else if let several, several.field != nil {
+                TogetherFoot(host: host, several: several)
+            } else {
+                ChangesFoot(host: host, book: book, choice: book.choice, several: several) { take($0, book) }
+                    // Another one's words and keyboard are not this one's.
+                    .id(ObjectIdentifier(book))
+            }
+        }
+        .handsWords($handing, host: host, terminal: terminal) { book.say($0) }
+    }
+
+    /// What `book` asks and tells, over the page.
+    private func asking(_ book: ChangesBook) -> ChangesAsking {
+        ChangesAsking(book: book, output: route(.refusal, of: book))
+    }
+
+    /// A page of the workspace, about the repository of `book` where it has several.
+    private func route(_ page: WorkPage, of book: ChangesBook?) -> WorkRoute {
+        WorkRoute(page, terminal, on: host, in: book?.among)
+    }
 
     /// Opens a file of the folder, on a computer that opens files.
     private func opens(_ book: ChangesBook) -> ((String) -> Void)? {
-        guard !terminal.raw, book.repo != nil, book.reader != nil else { return nil }
+        guard !terminal.raw, book.opens else { return nil }
         return { file = book.target($0) }
     }
 
@@ -85,7 +154,7 @@ struct ChangesView: View {
         let switches = !own && ship?.git == true && ship?.paused == nil && host.canInteract && book.step == nil
         return Group {
             if switches {
-                NavigationLink(value: route(.branches)) { BranchRow(book: book, ship: ship, switches: true) }
+                NavigationLink(value: route(.branches, of: book)) { BranchRow(book: book, ship: ship, switches: true) }
                     .navigationLinkIndicatorVisibility(.hidden)
                     .accessibilityHint("Switch Branch…")
                     .accessibilityIdentifier("changes-switch")
@@ -96,10 +165,10 @@ struct ChangesView: View {
         .listRowSeparator(.hidden, edges: .top)
     }
 
-    @ViewBuilder private func request(_ pull: ShipStatus.PullRequest) -> some View {
+    @ViewBuilder private func request(_ pull: ShipStatus.PullRequest, _ book: ChangesBook) -> some View {
         Group {
             if host.readsPulls {
-                NavigationLink(value: route(.pull)) { RequestRow(pull: pull, symbol: "chevron.right") }
+                NavigationLink(value: route(.pull, of: book)) { RequestRow(pull: pull, symbol: "chevron.right") }
                     .navigationLinkIndicatorVisibility(.hidden)
             } else {
                 // A computer that reads no pull requests: GitHub's own page.
@@ -141,41 +210,50 @@ struct ChangesView: View {
 
     // MARK: Steps
 
+    /// A press is taken for the one whose name it was made on: of several
+    /// repositories the chosen one, once its name has stood there a moment.
+    private func takes(_ book: ChangesBook) -> Bool {
+        host.projects.repositories(of: terminal, on: host)?.takes(book.key) ?? true
+    }
+
     private func take(_ step: ChangesSteps.Main, _ book: ChangesBook) {
+        guard takes(book) else { return }
         switch step {
         case .commit: book.write()
         case .push: book.push()
         case .open: book.propose()
         case .view:
             if host.readsPulls {
-                stack.open(route(.pull))
+                stack.open(route(.pull, of: book))
             } else if let url = (book.ship?.pr?.url).flatMap(URL.init(string:)) {
                 openURL(url)
             }
-        case .delete: delete(book)
+        case .delete: delete()
         case .pull: book.take(.pull)
         case .update: book.take(.update)
         case .replace: book.take(.replace)
         case .goOn: book.take(.continue)
         case .hand:
             guard let ship = book.ship, let paused = ship.paused else { return }
-            handing = HandedWords(Onward.conflictWords(paused, branch: ship.branch))
+            handing = HandedWords(book.about(Onward.conflictWords(paused, branch: ship.branch)))
         }
     }
 
     private func take(_ step: ChangesSteps.Other, _ book: ChangesBook) {
+        guard step == .delete || takes(book) else { return }
         switch step {
         case .push: book.push()
         case .open: book.propose()
-        case .delete: delete(book)
+        case .delete: delete()
         case .amend: book.writeAmend()
         case .all(let on): book.pressAll(on)
         case .onward(let step): book.take(step)
         }
     }
 
-    private func delete(_ book: ChangesBook) {
-        if let item = book.item { fleet.panel = .delete(host.id, item) }
+    /// The workspace goes as a whole, with the folder of each repository.
+    private func delete() {
+        if let item = host.projects.row(for: terminal.id)?.workspace { fleet.panel = .delete(host.id, item) }
     }
 }
 
@@ -229,6 +307,7 @@ private struct BranchRow: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: [book.name, name, beside].compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("changes-branch")
     }
 
@@ -292,13 +371,15 @@ private struct RequestRow: View {
     }
 }
 
-/// GitHub could not be asked for the branch's pull request, and why.
+/// GitHub could not be asked for the branch's pull request, and why; or that
+/// there is none, where others beside it have one.
 private struct MissedRow: View {
     let words: String
+    var symbol = "arrow.triangle.pull"
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            RowSign(symbol: "arrow.triangle.pull")
+            RowSign(symbol: symbol)
             Text(verbatim: ChatWords.sentences(words)).font(.subheadline).foregroundStyle(Ink.secondary)
         }
         .accessibilityElement(children: .combine)
@@ -435,15 +516,7 @@ private struct ConflictSection: View {
                 }
                 .foregroundStyle(Ink.secondary)
                 .titleRow().accessibilityIdentifier("changes-paused")
-                ForEach(listed, id: \.self) { path in
-                    ConflictRow(
-                        path: path, paused: paused, branch: branch,
-                        settling: book.settling.contains { $0.path == path },
-                        enabled: book.ready && (book.step == nil || book.step == .settling),
-                        open: Onward.stands(path, paused) ? open.map { open in { open(path) } } : nil
-                    ) { book.settle(path, $0) }
-                    .listRowInsets(EdgeInsets(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
-                }
+                ConflictRows(book: book, paused: paused, branch: branch, open: open) { book.settle($0, $1) }
             }
         }
     }
@@ -457,7 +530,28 @@ private struct ConflictSection: View {
     }
 }
 
-/// The changed files, each with a mark for what the next commit takes of it.
+/// A row for each of them, with the ways to settle it.
+struct ConflictRows: View {
+    let book: ChangesBook
+    let paused: ShipStatus.Paused
+    let branch: String
+    let open: ((String) -> Void)?
+    let settle: (String, String) -> Void
+
+    var body: some View {
+        ForEach(Onward.files(paused), id: \.self) { path in
+            ConflictRow(
+                path: path, paused: paused, branch: branch,
+                settling: book.settling.contains { $0.path == path },
+                enabled: book.ready && (book.step == nil || book.step == .settling),
+                open: Onward.stands(path, paused) ? open.map { open in { open(path) } } : nil
+            ) { settle(path, $0) }
+            .listRowInsets(EdgeInsets(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
+        }
+    }
+}
+
+/// The changed files under how many they are.
 private struct FileSection: View {
     let host: Computer
     let terminal: Terminal
@@ -466,50 +560,79 @@ private struct FileSection: View {
     let ship: ShipStatus?
 
     var body: some View {
-        // While Git waits, the files in conflict stand above by themselves,
-        // and the operation takes the others as they are.
-        let paused = ship?.paused
-        let apart = Set((paused?.conflicts ?? []) + (paused?.unresolved ?? []))
-        let files = choice.files.filter { !apart.contains($0.file.path) }
-        // Only a workspace's files can be committed from here.
-        let marked = paused == nil && book.item != nil
-        if !files.isEmpty {
+        let count = FileRows.shown(choice, ship).count
+        if count > 0 {
             Section {
                 HStack {
-                    Text(files.count == 1 ? "1 file" : "\(files.count) files").font(.subheadline.weight(.semibold))
+                    Text(count == 1 ? "1 file" : "\(count) files").font(.subheadline.weight(.semibold))
                     Spacer(minLength: 8)
-                    if let ship, ship.linesComplete, paused == nil {
+                    if let ship, ship.linesComplete, ship.paused == nil {
                         LineCounts(added: ship.added, removed: ship.removed)
                     }
                 }
                 .foregroundStyle(Ink.secondary).titleRow()
-                let words = marked ? ChangesRow.words : Measure.margin
-                ForEach(files, id: \.file.id) { file, tick in
-                    HStack(spacing: 0) {
-                        if marked {
-                            FileMark(file: file, tick: tick) { book.press(file) }
-                                .disabled(!book.marks)
-                        }
-                        NavigationLink(value: WorkRoute(.diff(file.path, of: nil), terminal, on: host)) {
-                            FileRow(file: file)
-                        }
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        .accessibilityIdentifier("changes-file-" + file.path)
-                    }
-                    .listRowInsets(
-                        EdgeInsets(top: 0, leading: marked ? 0 : Measure.margin, bottom: 0, trailing: Measure.margin))
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in words }
-                }
+                FileRows(host: host, terminal: terminal, book: book, choice: choice) { book.press($0) }
             }
         }
     }
 }
 
+/// The changed files, each with a mark for what the next commit takes of it.
+struct FileRows: View {
+    let host: Computer
+    let terminal: Terminal
+    let book: ChangesBook
+    let choice: ChangesBook.Choice
+    /// Which of several repositories they are in.
+    var repository: ProjectRepository?
+    /// The button at the foot takes those that are marked.
+    var taken = true
+    let press: (ChangedFile) -> Void
+
+    /// While Git waits, the files in conflict stand above by themselves, and
+    /// the operation takes the others as they are.
+    static func shown(_ choice: ChangesBook.Choice, _ ship: ShipStatus?)
+        -> [(file: ChangedFile, tick: ChangesBook.Tick)]
+    {
+        let apart = Set((ship?.paused?.conflicts ?? []) + (ship?.paused?.unresolved ?? []))
+        return choice.files.filter { !apart.contains($0.file.path) }
+    }
+
+    var body: some View {
+        // Only a workspace's files can be committed from here.
+        let marked = book.ship?.paused == nil && book.item != nil
+        let words = marked ? ChangesRow.words : Measure.margin
+        let within = repository.map { $0.name + ":" } ?? ""
+        let insets = EdgeInsets(top: 0, leading: marked ? 0 : Measure.margin, bottom: 0, trailing: Measure.margin)
+        ForEach(Self.shown(choice, book.ship), id: \.file.id) { file, tick in
+            HStack(spacing: 0) {
+                if marked {
+                    FileMark(file: file, tick: tick, taken: taken, within: within) { press(file) }
+                        .disabled(!book.marks)
+                }
+                let diff = WorkRoute(.diff(file.path, of: nil), terminal, on: host, in: repository?.id.key)
+                NavigationLink(value: diff) {
+                    FileRow(file: file)
+                }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("changes-file-" + within + file.path)
+            }
+            .listRowInsets(insets)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in words }
+        }
+    }
+}
+
 /// Whether a file goes into the next commit: a press puts it in whole, or
-/// takes it out. A dash says that only a part of it is staged.
+/// takes it out. A dash says that only a part of it is staged. What the
+/// button at the foot does not take, being of another repository, has a ring
+/// in place of the full round.
 private struct FileMark: View {
     let file: ChangedFile
     let tick: ChangesBook.Tick
+    let taken: Bool
+    /// Its repository before its path, where there are several.
+    let within: String
     let press: () -> Void
 
     var body: some View {
@@ -519,23 +642,27 @@ private struct FileMark: View {
         } else {
             Button(action: press) {
                 Image(systemName: symbol).font(.title3).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .foregroundStyle(tick == .off ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    .foregroundStyle(ink)
                     .frame(width: ChangesRow.sign).padding(.leading, Measure.margin).padding(.trailing, 12)
                     .frame(minHeight: Measure.target).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(tick == .on ? Text("Unstage \(file.path)") : Text("Stage \(file.path)"))
             .accessibilityAddTraits(tick == .on ? .isSelected : [])
-            .accessibilityIdentifier((tick == .on ? "changes-unstage-" : "changes-stage-") + file.path)
+            .accessibilityIdentifier((tick == .on ? "changes-unstage-" : "changes-stage-") + within + file.path)
         }
     }
 
     private var symbol: String {
         switch tick {
-        case .on: "checkmark.circle.fill"
-        case .part: "minus.circle.fill"
+        case .on: taken ? "checkmark.circle.fill" : "checkmark.circle"
+        case .part: taken ? "minus.circle.fill" : "minus.circle"
         case .off: "circle"
         }
+    }
+
+    private var ink: AnyShapeStyle {
+        tick == .off ? AnyShapeStyle(.tertiary) : taken ? AnyShapeStyle(.primary) : AnyShapeStyle(Ink.secondary)
     }
 }
 
@@ -571,6 +698,7 @@ struct FileRow: View {
 }
 
 /// The branch's commits: those its remote does not have yet, then the rest.
+/// Of several repositories they are the chosen one's, and say its name.
 private struct CommitSections: View {
     let host: Computer
     let terminal: Terminal
@@ -579,19 +707,26 @@ private struct CommitSections: View {
     let ship: ShipStatus?
 
     var body: some View {
+        let name = book.name
         if !commits.unpushed.isEmpty {
             Section {
-                TitleRow(Text("Unpushed commits · \(count(commits.unpushed, last: commits.pushed.isEmpty))"))
+                let count = count(commits.unpushed, last: commits.pushed.isEmpty)
+                let what = String(localized: "Unpushed commits")
+                TitleRow(
+                    name.map { Text(verbatim: RepositoryWords.step(what, in: $0) + " · " + count) }
+                        ?? Text("Unpushed commits · \(count)"))
                 rows(commits.unpushed)
                 if commits.more, commits.pushed.isEmpty { more }
             }
         }
         if !commits.pushed.isEmpty {
             Section {
+                let count = count(commits.pushed, last: true)
+                let alone = ship?.remoteless == true
+                let what = alone ? String(localized: "Commits") : String(localized: "Pushed commits")
                 TitleRow(
-                    ship?.remoteless == true
-                        ? Text("Commits · \(count(commits.pushed, last: true))")
-                        : Text("Pushed commits · \(count(commits.pushed, last: true))"))
+                    name.map { Text(verbatim: RepositoryWords.step(what, in: $0) + " · " + count) }
+                        ?? (alone ? Text("Commits · \(count)") : Text("Pushed commits · \(count)")))
                 rows(commits.pushed)
                 if commits.more { more }
             }
@@ -605,7 +740,7 @@ private struct CommitSections: View {
 
     private func rows(_ rows: [ChangesBook.Commits.Row]) -> some View {
         ForEach(rows) { commit in
-            NavigationLink(value: WorkRoute(.commit(commit.revision), terminal, on: host)) {
+            NavigationLink(value: WorkRoute(.commit(commit.revision), terminal, on: host, in: book.among)) {
                 CommitRow(subject: commit.revision.name, time: commit.time)
             }
             .navigationLinkIndicatorVisibility(.hidden)
@@ -673,6 +808,9 @@ private struct ChangesFoot: View {
     let host: Computer
     let book: ChangesBook
     let choice: ChangesBook.Choice
+    /// The others beside it, where the row has several repositories: then
+    /// all that is said and pressed here names the one it is for.
+    let several: Repositories?
     let take: (ChangesSteps.Main) -> Void
     @FocusState private var typing: Bool
     @State private var selection: TextSelection?
@@ -682,13 +820,14 @@ private struct ChangesFoot: View {
         let main = ship.flatMap(ChangesSteps.main)
         VStack(spacing: 0) {
             HostLine(host: host)
+            if let several { OthersUndo(several: several) }
             if host.canInteract || book.step != nil { line(ship, main) }
-            if let words = book.step?.words {
+            if let words = several?.round?.words ?? book.step?.words {
                 MainAction(Text(verbatim: words), busy: true) {}.accessibilityIdentifier("next-step")
             } else if let writing = book.field {
                 field(writing)
             } else if let ship, let main {
-                let title = ChangesSteps.title(main.step, ship, taking: choice.taken.count)
+                let title = ChangesSteps.title(main.step, ship, taking: choice.taken.count, in: book.name)
                 let ready = main.ready && !(main.step == .commit && choice.taken.isEmpty) && book.ready
                 MainAction(Text(verbatim: title), busy: book.step == .preparing) { take(main.step) }
                     .disabled(!ready)
@@ -706,8 +845,10 @@ private struct ChangesFoot: View {
     @ViewBuilder private func line(_ ship: ShipStatus?, _ main: (step: ChangesSteps.Main, ready: Bool)?) -> some View {
         if book.slow {
             FootLine(text: Text("Still working on the computer…"), id: "changes-still-working")
-        } else if book.step?.words != nil {
+        } else if book.step?.words != nil || several?.round != nil {
             EmptyView()
+        } else if let said = several?.said {
+            FootLine(text: Text(verbatim: said), id: "changes-result")
         } else if let result = book.result {
             FootLine(
                 text: Text(verbatim: ChatWords.sentences(result)), id: "changes-result", undoID: "changes-undo",
@@ -720,22 +861,36 @@ private struct ChangesFoot: View {
     }
 
     /// What goes with the commit being written. While the keyboard is up
-    /// only what keeps it from being made.
+    /// only what keeps it from being made, and of several repositories which
+    /// one it is for: the round button in the field has no name on it.
     private func about(_ writing: ChangesBook.Writing) -> Text? {
+        var lines = [String]()
+        if let name = book.name {
+            let files = writing == .commit ? choice.taken.count : 0
+            lines.append(files > 0 ? name + " · " + RepositoryWords.files(files) : name)
+        }
+        if let note = note(writing) { lines.append(note) }
+        return lines.isEmpty ? nil : Text(verbatim: lines.joined(separator: "\n"))
+    }
+
+    private func note(_ writing: ChangesBook.Writing) -> String? {
         switch writing {
         case .commit:
-            if choice.taken.isEmpty { return Text("Choose at least one file.") }
+            if choice.taken.isEmpty { return String(localized: "Choose at least one file.") }
             guard !typing else { return nil }
             return book.hooks
-                ? Text("Hooks run on the computer before the commit.")
-                : book.signed ? Text("The commit is signed on the computer.") : nil
+                ? String(localized: "Hooks run on the computer before the commit.")
+                : book.signed ? String(localized: "The commit is signed on the computer.") : nil
         case .amend:
             guard let draft = book.amending else { return nil }
-            if !draft.on.isEmpty { return Text("\(Onward.plain(draft.on)) has this commit already: the next push replaces it there.") }
+            if !draft.on.isEmpty {
+                return String(
+                    localized: "\(Onward.plain(draft.on)) has this commit already: the next push replaces it there.")
+            }
             switch choice.taken.count {
-            case 0: return Text("Only its message changes: nothing is staged.")
-            case 1: return Text("The 1 staged file goes into it too.")
-            case let count: return Text("The \(count) staged files go into it too.")
+            case 0: return String(localized: "Only its message changes: nothing is staged.")
+            case 1: return String(localized: "The 1 staged file goes into it too.")
+            case let count: return String(localized: "The \(count) staged files go into it too.")
             }
         }
     }
@@ -756,15 +911,16 @@ private struct ChangesFoot: View {
     private func field(_ writing: ChangesBook.Writing) -> some View {
         @Bindable var book = book
         let count = choice.taken.count
+        let commits = count == 1 ? String(localized: "Commit 1 File") : String(localized: "Commit \(count) Files")
         return Group {
             switch writing {
             case .commit:
                 FootField(
                     Text("Message"), text: $book.message.text, selection: $selection, focused: $typing,
-                    symbol: "checkmark", name: count == 1 ? Text("Commit 1 File") : Text("Commit \(count) Files"),
-                    ready: count > 0 && book.ready && book.step == nil, fieldID: "commit-message",
-                    confirmID: "commit-confirm"
+                    symbol: "checkmark", name: named(commits), ready: count > 0 && book.ready && book.step == nil,
+                    fieldID: "commit-message", confirmID: "commit-confirm"
                 ) {
+                    guard several?.takes(book.key) != false else { return }
                     typing = false
                     book.commit()
                 } beside: {
@@ -773,9 +929,10 @@ private struct ChangesFoot: View {
             case .amend:
                 FootField(
                     Text("Message"), text: $book.amended.text, selection: $selection, focused: $typing,
-                    symbol: "checkmark", name: Text("Amend Last Commit"), ready: book.ready && book.step == nil,
-                    fieldID: "amend-message", confirmID: "amend-confirm"
+                    symbol: "checkmark", name: named(String(localized: "Amend Last Commit")),
+                    ready: book.ready && book.step == nil, fieldID: "amend-message", confirmID: "amend-confirm"
                 ) {
+                    guard several?.takes(book.key) != false else { return }
                     typing = false
                     book.amend()
                 } beside: {
@@ -785,6 +942,9 @@ private struct ChangesFoot: View {
         }
         .accessibilityAction(.escape) { book.stopWriting() }
     }
+
+    /// What the field's round button does, read aloud with the repository it is for.
+    private func named(_ words: String) -> Text { Text(verbatim: book.named(words)) }
 
     /// The way back to the page's other steps, once the keyboard is down:
     /// what was written waits for the next time.
@@ -800,11 +960,14 @@ private struct ChangesFoot: View {
 /// around it, as `SessionMenu` is: an open menu stays as it is.
 private struct ChangesMenu: View, Equatable {
     let book: ChangesBook
+    let several: Repositories?
     let notes: WorkRoute
     let take: (ChangesSteps.Other) -> Void
     @PageStack private var stack
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.book === b.book && a.notes == b.notes }
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.book === b.book && a.several === b.several && a.notes == b.notes
+    }
 
     var body: some View {
         let ship = book.ship
@@ -818,24 +981,32 @@ private struct ChangesMenu: View, Equatable {
         }
         if let ship, ship.git, book.item != nil {
             // Git takes no step until its programs are allowed.
-            let off = !book.ready || book.step != nil || ChangesSteps.waits(ship)
+            let off = !book.ready || book.step != nil || several?.round != nil || ChangesSteps.waits(ship)
             let groups = ChangesSteps.others(ship, choice: choice, canDelete: book.item?.canDelete == true)
             ForEach(groups, id: \.self) { group in
-                Section {
-                    ForEach(group, id: \.self) { step in
-                        Button(role: ChangesSteps.destroys(step) ? .destructive : nil) {
-                            take(step)
-                        } label: {
-                            Label {
-                                Text(verbatim: ChangesSteps.title(step, ship))
-                            } icon: {
-                                Image(systemName: ChangesSteps.symbol(step))
-                            }
-                        }
-                        .disabled(off && step != .delete)
-                    }
+                // The steps of the chosen one of several stand under its name.
+                if group == groups.first, let name = book.name {
+                    Section(name) { steps(group, ship, off) }
+                } else {
+                    Section { steps(group, ship, off) }
                 }
             }
+        }
+        if let several { TogetherSteps(several: several) }
+    }
+
+    private func steps(_ group: [ChangesSteps.Other], _ ship: ShipStatus, _ off: Bool) -> some View {
+        ForEach(group, id: \.self) { step in
+            Button(role: ChangesSteps.destroys(step) ? .destructive : nil) {
+                take(step)
+            } label: {
+                Label {
+                    Text(verbatim: ChangesSteps.title(step, ship))
+                } icon: {
+                    Image(systemName: ChangesSteps.symbol(step))
+                }
+            }
+            .disabled(off && step != .delete)
         }
     }
 }
@@ -850,7 +1021,8 @@ private struct ChangesAsking: ViewModifier {
     func body(content: Content) -> some View {
         content
             .inSystemInk {
-                $0.alert("A hook refused the commit", isPresented: $book.refused) {
+                let title = book.named(String(localized: "A hook refused the commit"))
+                return $0.alert(Text(verbatim: title), isPresented: $book.refused) {
                     Button("Show Output") { stack.open(output) }.keyboardShortcut(.defaultAction)
                     Button("OK", role: .cancel) {}
                 } message: {
@@ -880,7 +1052,8 @@ private struct ChangesAsking: ViewModifier {
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(verbatim: ChatWords.sentences(book.issue ?? ""))
+                let words = ChatWords.sentences(book.issue ?? "")
+                Text(verbatim: book.name.map { RepositoryWords.of($0, words) } ?? words)
             }
             .sheet(isPresented: $book.proposing) {
                 if let draft = Binding($book.proposal) {

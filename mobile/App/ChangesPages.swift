@@ -86,6 +86,8 @@ struct BranchChoice: Identifiable, Equatable {
 struct BranchesPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     @PageStack private var stack
     @State private var choice: BranchChoice?
     @State private var failure: String?
@@ -93,7 +95,7 @@ struct BranchesPage: View {
     @State private var reading = 0
 
     var body: some View {
-        let book = host.projects.changes(of: terminal, on: host)
+        let book = host.projects.changes(of: terminal, on: host, in: repository)
         List {
             if let choice {
                 Section {
@@ -142,6 +144,7 @@ struct BranchesPage: View {
         .onChange(of: typed) { if typed.isEmpty { book.newBranch = "" } }
         .background { SearchFieldName(id: "branch-search").frame(width: 0, height: 0) }
         .navigationTitle("Switch Branch").navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(book.name)
         .task(id: reading) {
             failure = nil
             guard let item = book.item else {
@@ -194,7 +197,7 @@ struct BranchesPage: View {
             } else {
                 book.switchBranch(choice, to: row.name, new: false)
             }
-            stack.back(from: WorkRoute(.branches, terminal, on: host))
+            stack.back(from: WorkRoute(.branches, terminal, on: host, in: repository))
         } label: {
             label()
         }
@@ -234,6 +237,8 @@ struct BranchesPage: View {
 struct CommitPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     let commit: ReviewRevision
     @State private var repo: Repository?
     @State private var failure: String?
@@ -257,9 +262,8 @@ struct CommitPage: View {
                     TitleRow(repo.changes.count == 1 ? "1 file" : "\(repo.changes.count) files")
                     ForEach(repo.changes) { change in
                         let file = ChangedFile([change], lines: nil)
-                        NavigationLink(value: WorkRoute(.diff(file.path, of: commit), terminal, on: host)) {
-                            FileRow(file: file)
-                        }
+                        let diff = WorkRoute(.diff(file.path, of: commit), terminal, on: host, in: repository)
+                        NavigationLink(value: diff) { FileRow(file: file) }
                         .navigationLinkIndicatorVisibility(.hidden)
                         .listRowInsets(
                             EdgeInsets(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
@@ -279,12 +283,11 @@ struct CommitPage: View {
             }
         }
         .navigationTitle("Commit").navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(host.projects.changes(of: terminal, on: host, in: repository).name)
         .task(id: reading) {
             failure = nil
             do {
-                guard let bridge = host.bridge, host.canInteract else { throw BridgeFailure.disconnected }
-                let reader = host.projects.changes(of: terminal, on: host).reader ?? terminal
-                repo = try await bridge.compare(commit, terminal: reader.id, in: reader.changesFolder)
+                repo = try await host.projects.changes(of: terminal, on: host, in: repository).list(of: commit)
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
         }
         // Reached anew after it could not be read: it is read by itself.
@@ -368,10 +371,12 @@ struct PullRequestForm: View {
 struct HookRefusalPage: View {
     let host: Computer
     let terminal: Terminal
+    /// Which of the workspace's repositories it is about, where it has several.
+    var repository: Data?
     @State private var handing: HandedWords?
 
     var body: some View {
-        let book = host.projects.changes(of: terminal, on: host)
+        let book = host.projects.changes(of: terminal, on: host, in: repository)
         let output = book.refusal?.output ?? ""
         PrintedText(output)
             .overlay {
@@ -386,7 +391,7 @@ struct HookRefusalPage: View {
                     if let refusal = book.refusal {
                         if let result = book.result { FootLine(text: Text(verbatim: ChatWords.sentences(result))) }
                         MainAction("Ask an Agent to Fix It") {
-                            handing = HandedWords(refusal.words(on: Onward.plain(book.ship?.branch ?? "")))
+                            handing = HandedWords(book.about(refusal.words(on: Onward.plain(book.ship?.branch ?? ""))))
                         }
                         .disabled(!book.ready)
                         .accessibilityIdentifier("refusal-hand")
@@ -395,6 +400,7 @@ struct HookRefusalPage: View {
                 .handsWords($handing, host: host, terminal: terminal) { book.say($0) }
             }
             .navigationTitle("What the Hook Printed").navigationBarTitleDisplayMode(.inline)
+            .barSubtitle(book.name)
             .toolbar { PageMenu { PrintedText.Copy(output) } }
     }
 }

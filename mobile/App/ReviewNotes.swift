@@ -8,15 +8,24 @@ struct ReviewSource: Hashable, Codable, Sendable {
     let file: Data
     let staged: Bool
     let version: Data?
+    /// The repository beside the row's own that the file is in.
+    let repository: Data?
 
-    init(_ file: String, staged: Bool, version: Data?) {
+    init(_ file: String, staged: Bool, version: Data?, repository: Data? = nil) {
         self.file = Data(file.utf8)
         self.staged = staged
         self.version = version
+        self.repository = repository
     }
 
     /// The file and where its changes are, staged or not: one page.
-    var page: ReviewSource { ReviewSource(path, staged: false, version: version) }
+    var page: ReviewSource { half(staged: false) }
+
+    /// The same file's changes that are staged, or those that are not.
+    func half(staged: Bool) -> ReviewSource {
+        ReviewSource(path, staged: staged, version: version, repository: repository)
+    }
+
     var path: String { String(decoding: file, as: UTF8.self) }
 
     static func visible(_ text: String) -> String {
@@ -258,7 +267,7 @@ struct ReviewNotes: View {
     private func edit(_ note: ReviewComment, in notes: ReviewBook) {
         do {
             try notes.open(note)
-            stack.open(WorkRoute(note.page, terminal, on: host))
+            stack.open(WorkRoute(note.page, terminal, on: host, in: host.projects.key(of: note.source, for: terminal)))
         } catch { issue = error.localizedDescription }
     }
 

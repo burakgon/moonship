@@ -16,6 +16,8 @@ struct FootField<Beside: View>: View {
     var ready = true
     /// What was written is on its way: a spinner turns in the button.
     var busy = false
+    /// Left empty it is taken too: `beside` says what comes of that.
+    var takesNothing = false
     var fieldID: String?
     var confirmID: String?
     let confirm: () -> Void
@@ -24,7 +26,7 @@ struct FootField<Beside: View>: View {
     init(
         _ prompt: Text, text: Binding<String>, selection: Binding<TextSelection?> = .constant(nil),
         focused: FocusState<Bool>.Binding, symbol: String, name: Text, ready: Bool = true, busy: Bool = false,
-        fieldID: String? = nil, confirmID: String? = nil, confirm: @escaping () -> Void,
+        takesNothing: Bool = false, fieldID: String? = nil, confirmID: String? = nil, confirm: @escaping () -> Void,
         @ViewBuilder beside: () -> Beside
     ) {
         self.prompt = prompt
@@ -35,6 +37,7 @@ struct FootField<Beside: View>: View {
         self.name = name
         self.ready = ready
         self.busy = busy
+        self.takesNothing = takesNothing
         self.fieldID = fieldID
         self.confirmID = confirmID
         self.confirm = confirm
@@ -46,7 +49,8 @@ struct FootField<Beside: View>: View {
             beside
             SendField(
                 prompt: prompt, text: $text, selection: $selection, focused: focused, symbol: symbol, name: name,
-                ready: ready, busy: busy, fieldID: fieldID, confirmID: confirmID, confirm: confirm)
+                ready: ready, busy: busy, takesNothing: takesNothing, fieldID: fieldID, confirmID: confirmID,
+                confirm: confirm)
         }
         .padding(.horizontal, Measure.edge).padding(.top, 6)
         .padding(.bottom, focused.wrappedValue ? Measure.gap : -9)
@@ -69,6 +73,8 @@ struct SendField: View {
     var busy = false
     /// Spaces and new lines alone are something to send too.
     var takesBlanks = false
+    /// So is nothing at all.
+    var takesNothing = false
     /// How high it grows before its words scroll.
     var lines = 1...5
     var fieldID: String?
@@ -76,8 +82,9 @@ struct SendField: View {
     let confirm: () -> Void
 
     private var taken: Bool {
-        ready && !busy
-            && !(takesBlanks ? text.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        guard ready, !busy else { return false }
+        return takesNothing
+            || !(takesBlanks ? text.isEmpty : text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {

@@ -584,6 +584,34 @@
 "Send Again" = "Yeniden Gönder";
 "Trusted %@" = "%@ klasörüne güvenildi";
 "trusted.folders %@" = "%@ klasörlerine güvenildi";
+
+/* A project of several repositories: the first place of repository.step is a step or a question, the second the name */
+"repository.step %@ %@" = "%2$@: %1$@";
+"View #%@ in %@" = "Görüntüle: %2$@ #%1$@";
+"repository.chosen" = "seçili";
+"%lld repositories" = "%lld depo";
+"%lld Repositories" = "%lld Depo";
+"%lld more without changes" = "Değişiklik olmayan %lld depo daha";
+"No changes" = "Değişiklik yok";
+"No changes since the last commit." = "Son commit’ten beri değişiklik yok.";
+"%lld added" = "%lld eklendi";
+"%lld removed" = "%lld silindi";
+"1 conflict" = "1 çakışma";
+"%lld conflicts" = "%lld çakışma";
+"1 commit to push" = "Gönderilecek 1 commit";
+"%lld commits to push" = "Gönderilecek %lld commit";
+"Waits for your Allow" = "İzninizi bekliyor";
+"No pull request" = "Pull request yok";
+"Goes with %@" = "%@ ile birlikte";
+"Unpushed commits" = "Gönderilmemiş commit’ler";
+"Pushed commits" = "Gönderilen commit’ler";
+"Left empty, each gets a message of its own." = "Boş bırakırsanız her biri kendi mesajını alır.";
+"Committed in %@." = "%@ commit edildi.";
+"Push %@" = "%@: Gönder";
+"Push %@?" = "%@ gönderilsin mi?";
+"Pushed %@." = "%@ gönderildi.";
+"Hooks run on %@ before anything goes to a remote." = "Uzak depolara bir şey gitmeden önce %@ üzerinde kancalar çalışır.";
+
 "You said, %@" = "Siz dediniz ki: %@";
 "%@ said, %@" = "%1$@ dedi ki: %2$@";
 "%@ asks: %@" = "%1$@ soruyor: %2$@";

@@ -1,0 +1,710 @@
+import MoonshipBridge
+import SwiftUI
+
+/// The Git repositories of a row that has several, as its Changes shows them
+/// together: what waits in each, which stand open, and the chosen one, which
+/// the button at the foot is for. It outlives the page and the connection, as
+/// each one's own `ChangesBook` does. With one repository none of it is there.
+@MainActor @Observable
+final class Repositories {
+    /// More with changes than this, and only the chosen one stands open at first.
+    static let few = 4
+    /// More without changes than this stand together in one row.
+    static let quiet = 3
+    /// How long the button takes no press once another name is on it.
+    static let named = Duration.milliseconds(500)
+    /// How often all of them are looked at while an agent works there.
+    static let every = Duration.seconds(30)
+
+    /// How one stands in the list.
+    private struct Stand {
+        /// Its files are in sight, as long as nobody says otherwise.
+        var opens = false
+        /// What a person did with it last.
+        var byHand: Bool?
+        /// It had changes when they were looked at last.
+        var had = false
+    }
+
+    /// The row's key.
+    @ObservationIgnored let row: Data
+    @ObservationIgnored private weak var host: Computer?
+    /// The Terminal whose Changes shows them, and what its computer is called.
+    @ObservationIgnored private weak var terminal: Terminal?
+    @ObservationIgnored private var computer = ""
+
+    // MARK: What waits in them
+
+    /// What each heading says: of one that is read whole what was read, of
+    /// the others the computer's last look at all of them.
+    private(set) var looks = [Data: RepositoryLook]()
+    /// That last look by itself.
+    @ObservationIgnored private var told = [Data: RepositoryLook]()
+    /// When each was read whole last, by the count of all such reads.
+    @ObservationIgnored private var reads = [Data: Int]()
+    @ObservationIgnored private var count = 0
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var again = false
+    /// The page shows them: all that stands open was read, or a moment has
+    /// passed. It comes at once, and nothing in it moves for what comes late.
+    private(set) var shown = false
+    @ObservationIgnored private var looked = false
+    @ObservationIgnored private var late = false
+    /// Which there were as they were listed last.
+    @ObservationIgnored private var known = [Data]()
+
+    // MARK: What a person made of them
+
+    /// The one the button is for: the project's own until they were looked at.
+    private(set) var chosen: Data
+    /// It was chosen by what waits in them, or by a person: from then on it
+    /// is theirs, and goes on by itself only after a commit that leaves
+    /// nothing in it.
+    @ObservationIgnored private var settled = false
+    private var stands = [Data: Stand]()
+    /// Those without changes stand each in a row of its own.
+    private(set) var quietOpen = false
+    /// The button takes a press: the name on it is not a new one.
+    private(set) var takesPress = true
+    @ObservationIgnored private var naming: Task<Void, Never>?
+    /// The one to be chosen as soon as it is read.
+    @ObservationIgnored private var next: Data?
+    /// The heading that is to come into sight, as the choice went on to it.
+    private(set) var bring: Bring?
+
+    struct Bring: Equatable {
+        let key: Data
+        private let id = UUID()
+
+        init(_ key: Data) { self.key = key }
+    }
+
+    // MARK: What is done with several
+
+    /// A step that goes through several of them, one after another.
+    private(set) var round: Round?
+    /// What was done last where the choice went on by itself, or in several
+    /// at once. The next step or choice puts it away.
+    private(set) var said: String?
+    /// Those one message is written for, in a field at the foot.
+    private(set) var writing: [Data]?
+    /// Counts up each time that field is to take the keyboard.
+    private(set) var focusRequests = 0
+    @ObservationIgnored private var keyboard = false
+    /// What is written on the row as a whole, kept on this device.
+    private let words: WorkWords
+
+    init(_ row: Data, on host: Computer) {
+        self.row = row
+        self.host = host
+        words = host.projects.words(of: row, in: nil, on: host)
+        chosen = host.projects.row(holding: row)?.workspace?.repos.first?.id.key ?? row
+    }
+
+    // MARK: Which there are
+
+    /// They as the computer lists them: the project's own first.
+    var all: [ProjectRepository] { host?.projects.row(holding: row)?.workspace?.repos ?? [] }
+
+    func name(of key: Data) -> String { all.first { $0.id.key == key }?.name ?? "" }
+
+    /// The Changes of one of them.
+    private func book(_ key: Data) -> ChangesBook? {
+        guard let host else { return nil }
+        let book = host.projects.changes(in: key, of: row, on: host)
+        if let terminal { book.show(for: terminal, computer: computer) }
+        return book
+    }
+
+    /// Something can be done in it: its folder is there, and holds a repository.
+    func isThere(_ one: ProjectRepository) -> Bool {
+        guard !one.isMissing else { return false }
+        return looks[one.id.key].map { $0.problem.isEmpty || $0.changed || !$0.branch.isEmpty } ?? true
+    }
+
+    private func isChanged(_ one: ProjectRepository) -> Bool { looks[one.id.key]?.changed == true }
+
+    /// The list's order. A choice changes nothing in it.
+    struct Order: Equatable {
+        /// Those with changes, each with its files under its name.
+        var changed = [ProjectRepository]()
+        /// The others, each a row: first those that have something else to say.
+        var quiet = [ProjectRepository]()
+        /// How many more stand together in the last row.
+        var folded = 0
+    }
+
+    var order: Order {
+        let all = all
+        func isPlain(_ one: ProjectRepository) -> Bool {
+            guard !one.isMissing, let look = looks[one.id.key] else { return false }
+            return look.ahead == 0 && look.pull == nil && look.problem.isEmpty
+        }
+        let others = all.filter { !isChanged($0) }
+        var plain = others.filter(isPlain)
+        var folded = plain.count { $0.id.key != chosen }
+        if quietOpen || folded <= Self.quiet { folded = 0 } else { plain.removeAll { $0.id.key != chosen } }
+        return Order(changed: all.filter(isChanged), quiet: others.filter { !isPlain($0) } + plain, folded: folded)
+    }
+
+    /// Its files are in sight.
+    func isOpen(_ key: Data) -> Bool {
+        guard looks[key]?.changed == true else { return false }
+        return stands[key]?.byHand ?? (stands[key]?.opens == true || key == chosen)
+    }
+
+    /// The next with something to commit after this one, going round.
+    private func after(_ key: Data) -> ProjectRepository? {
+        let all = all
+        guard let at = all.firstIndex(where: { $0.id.key == key }) else { return nil }
+        return (all[(at + 1)...] + all[..<at]).first { isThere($0) && looks[$0.id.key].map { $0.files > 0 } == true }
+    }
+
+    // MARK: Reading
+
+    /// The page of the Changes of `terminal` was opened.
+    func arrive(at terminal: Terminal, computer: String) {
+        self.terminal = terminal
+        self.computer = computer
+        (said, next, quietOpen) = (nil, nil, false)
+        // A message nobody wrote in is no longer asked for.
+        if round == nil, !message.written { writing = nil }
+        unfold(afresh: true)
+        look()
+        guard !shown else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            late = true
+            show()
+        }
+    }
+
+    /// Looks at all of them once; no server is asked. Asked for while a look
+    /// is on its way, one more follows it.
+    func look() {
+        guard let host, host.canInteract, let id = host.projects.row(holding: row)?.workspace?.id else { return }
+        guard looking == nil else {
+            again = true
+            return
+        }
+        let connection = host.connectionID
+        looking = Task {
+            repeat {
+                again = false
+                let begun = count
+                let answer = await host.projectAnswer(["ship", id.word, "--repositories"])
+                guard host.connectionID == connection, host.canInteract else { break }
+                if case .success(let words) = answer, let told = RepositoryLook.all(words, of: id) {
+                    take(told, since: begun)
+                }
+                looked = true
+                settle()
+            } while again
+            looking = nil
+            // Asked for over the next connection while this one ended.
+            if again { look() }
+        }
+    }
+
+    /// Reads all of them anew, as a person asks for it.
+    func refresh() async {
+        look()
+        for one in all where one.id.key == chosen || isOpen(one.id.key) { read(one) }
+        while let looking { await looking.value }
+        await book(chosen)?.settled()
+    }
+
+    private func take(_ told: [Data: RepositoryLook], since begun: Int) {
+        self.told = told
+        func whole(_ one: ProjectRepository, _ look: RepositoryLook) -> RepositoryLook? {
+            host?.projects.ships[one.id.key].map { RepositoryLook($0, of: one.id, before: look) }
+        }
+        for one in all {
+            let key = one.id.key
+            guard let look = told[key] else { continue }
+            // What stands open says what its files say.
+            let read = reads[key, default: 0] > begun || key == chosen || isOpen(key)
+            looks[key] = look.problem.isEmpty && read ? whole(one, look) ?? look : look
+        }
+        unfold(afresh: false)
+        // Where the computer counts otherwise now, they are read again, and
+        // the heading follows them.
+        for one in all where one.id.key == chosen || isOpen(one.id.key) {
+            guard let look = told[one.id.key], let whole = whole(one, look), !look.counts(as: whole) else { continue }
+            read(one, github: false)
+        }
+    }
+
+    /// One was read whole.
+    func read(_ ship: ShipStatus, of key: Data) {
+        guard let one = all.first(where: { $0.id.key == key }) else { return }
+        count += 1
+        reads[key] = count
+        looks[key] = RepositoryLook(ship, of: one.id, before: told[key] ?? looks[key])
+        unfold(afresh: false)
+        if next == key { turn(to: key) }
+        show()
+    }
+
+    /// It could not be read: nothing waits for it.
+    func missed(_ key: Data) {
+        if next == key { turn(to: key) }
+        show()
+    }
+
+    /// The computer told its list: the project may have others by now.
+    func listed() {
+        let keys = all.map(\.id.key)
+        guard !keys.isEmpty, keys != known else { return }
+        let first = known.isEmpty
+        known = keys
+        if !keys.contains(chosen) { choose() }
+        if !first { look() }
+    }
+
+    private func settle() {
+        guard !all.isEmpty else { return }
+        if !settled && !looks.isEmpty { choose() }
+        for one in all where isOpen(one.id.key) && host?.projects.ships[one.id.key] == nil { read(one) }
+        show()
+    }
+
+    /// Chooses the first with changes, else the project's own.
+    private func choose() {
+        let there = all.filter(isThere)
+        guard let first = there.first(where: isChanged) ?? there.first ?? all.first else { return }
+        settled = !looks.isEmpty
+        guard first.id.key != chosen else { return }
+        chosen = first.id.key
+        if shown { rename() }
+        read(first)
+    }
+
+    /// Reads one whole, and of the chosen one what GitHub says.
+    private func read(_ one: ProjectRepository, github: Bool = true) {
+        guard let host else { return }
+        if one.id.key == chosen {
+            book(one.id.key)?.refresh(github: github)
+        } else if let item = host.projects.item(one.id.key) {
+            host.projects.ship(item, on: host)
+        }
+    }
+
+    private func show() {
+        guard !shown, let host, looked || late && !host.canInteract else { return }
+        shown =
+            late
+            || all.allSatisfy { one in
+                let key = one.id.key
+                guard key == chosen || isOpen(key) else { return true }
+                return host.projects.ships[key] != nil || host.projects.troubles[key] != nil
+            }
+    }
+
+    /// Those that got changes stand open, unless they are many; one that has
+    /// none any more folds, whatever a person did with it.
+    private func unfold(afresh: Bool) {
+        let all = all
+        let many = all.count(where: isChanged) > Self.few
+        for one in all {
+            var stand = stands[one.id.key] ?? Stand()
+            let has = isChanged(one)
+            if !has {
+                (stand.opens, stand.byHand) = (false, nil)
+            } else if afresh || !stand.had {
+                stand.opens = !many
+            }
+            stand.had = has
+            stands[one.id.key] = stand
+        }
+    }
+
+    // MARK: Choosing
+
+    /// A press on a name: chooses it and opens it; on the chosen one it folds
+    /// and opens. One that was not read yet is chosen as soon as it is, or
+    /// after a moment.
+    func press(_ key: Data) {
+        guard let host, let one = all.first(where: { $0.id.key == key }), isThere(one) else { return }
+        if key == chosen {
+            next = nil
+            stands[key, default: Stand()].byHand = !isOpen(key)
+            return
+        }
+        stands[key, default: Stand()].byHand = true
+        writing = nil
+        guard host.projects.ships[key] == nil, host.canInteract else { return turn(to: key) }
+        next = key
+        read(one)
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            if next == key { turn(to: key) }
+        }
+    }
+
+    /// The button is for this one from now on. What was typed for another
+    /// waits with that one.
+    func turn(to key: Data) {
+        (next, said) = (nil, nil)
+        guard key != chosen, let one = all.first(where: { $0.id.key == key }) else { return }
+        // The one before stays as it stands.
+        stands[chosen, default: Stand()].opens = isOpen(chosen)
+        chosen = key
+        settled = true
+        rename()
+        read(one)
+    }
+
+    /// Another name is on the button: a finger on its way there meant the
+    /// one before.
+    private func rename() {
+        takesPress = false
+        naming?.cancel()
+        naming = Task {
+            try? await Task.sleep(for: Self.named)
+            if !Task.isCancelled { takesPress = true }
+        }
+    }
+
+    /// A press on what the button said is taken: it was made for this one,
+    /// and its name had stood there long enough to be read.
+    func takes(_ key: Data) -> Bool { takesPress && round == nil && key == chosen }
+
+    /// Those that stood together in one row stand each in its own.
+    func showQuiet() { quietOpen = true }
+
+    /// A commit went in this one. Where it left nothing there, the next one
+    /// that has something to commit is chosen; nowhere else does the choice
+    /// move by itself.
+    func committed(_ key: Data) {
+        guard round == nil, key == chosen, looks[key]?.changed == false, let next = after(key) else { return }
+        go(on: next, saying: RepositoryWords.done(.committed, [name(of: key)]))
+    }
+
+    private func go(on one: ProjectRepository, saying words: String?) {
+        turn(to: one.id.key)
+        bring = Bring(one.id.key)
+        said = words
+    }
+
+    /// A step is taken: what was said of the last one is over.
+    func forgetSaid() { said = nil }
+
+    // MARK: Several at once
+
+    /// What a step for several takes: those it goes through, by name.
+    struct Together: Equatable {
+        let push: Bool
+        var keys = [Data]()
+        var names = [String]()
+        var files = 0
+    }
+
+    struct Round: Equatable {
+        let push: Bool
+        /// The one it is at.
+        var at: Data?
+        var words: String { push ? String(localized: "Pushing…") : String(localized: "Committing…") }
+    }
+
+    /// The one that refused, and why.
+    private typealias Stop = (key: Data, why: String)
+
+    /// The message to several of them, until they were committed.
+    var message: CommitWords {
+        get { words.together }
+        set { words.together = newValue }
+    }
+
+    /// How many files a commit of this one takes: those its marks show.
+    private func takes(_ key: Data, _ look: RepositoryLook) -> Int {
+        if host?.projects.ships[key] != nil, let book = book(key) { return book.choice.taken.count }
+        return look.staged > 0 ? look.staged : max(0, look.files - look.conflicts)
+    }
+
+    /// The step for all that have something to it; nil where that is one or
+    /// none. `keys`: for those of them alone, and be it one.
+    func together(push: Bool, of keys: [Data]? = nil) -> Together? {
+        guard round == nil else { return nil }
+        var step = Together(push: push)
+        for one in all where isThere(one) && keys?.contains(one.id.key) != false {
+            guard let look = looks[one.id.key], look.paused.isEmpty, look.conflicts == 0 else { continue }
+            let files = push ? 0 : takes(one.id.key, look)
+            guard push ? look.ahead > 0 && look.behind == 0 : files > 0 else { continue }
+            step.keys.append(one.id.key)
+            step.names.append(one.name)
+            step.files += files
+        }
+        return step.keys.count > (keys == nil ? 1 : 0) ? step : nil
+    }
+
+    /// What one message is written for: those it was begun for that still
+    /// have something to commit. None joins them by itself.
+    var field: Together? { writing.flatMap { together(push: false, of: $0) } }
+
+    /// They are all read whole: what goes in is what their marks show.
+    func isRead(_ step: Together) -> Bool {
+        step.keys.allSatisfy { host?.projects.ships[$0] != nil || host?.projects.troubles[$0] != nil }
+    }
+
+    /// A step for several can begin.
+    var ready: Bool { round == nil && host?.canInteract == true && book(chosen)?.step == nil }
+
+    /// Opens the field for the message of such a step.
+    func write(_ step: Together) {
+        guard ready, takesPress, let host else { return }
+        said = nil
+        writing = step.keys
+        keyboard = true
+        focusRequests += 1
+        for one in all where step.keys.contains(one.id.key) && host.projects.ships[one.id.key] == nil { read(one) }
+    }
+
+    /// The field is to take the keyboard: once each time it is opened.
+    func takesKeyboard() -> Bool {
+        defer { keyboard = false }
+        return keyboard
+    }
+
+    func stopWriting() { writing = nil }
+
+    /// Commits all of them, one after another, with one message to each that
+    /// has none of its own; left empty, each gets one that is proposed for
+    /// it. It stops at the first that refuses, which is chosen then, with its
+    /// message in the field.
+    func commit() {
+        guard ready, takesPress, let step = field, isRead(step) else { return }
+        let common = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = step.keys.compactMap { key in book(key).map { (key, $0, $0.choice) } }
+        said = nil
+        round = Round(push: false)
+        Task {
+            var went = [String]()
+            var stop: Stop?
+            for (key, book, choice) in parts where stop == nil {
+                round?.at = key
+                switch await book.commit(choice, among: common) {
+                case .done: went.append(name(of: key))
+                case .nothing: break
+                case .refused(let why): stop = (key, why)
+                }
+            }
+            round = nil
+            writing = nil
+            if stop == nil { message = CommitWords(text: "", proposed: "") }
+            end(went, .committed, stop)
+            if stop == nil, looks[chosen]?.changed == false, let next = after(chosen) { go(on: next, saying: said) }
+        }
+    }
+
+    /// What such a step does in this one now, as its heading says it.
+    func doing(in key: Data) -> String? {
+        guard let round, round.at == key else { return nil }
+        return round.words
+    }
+
+    /// Pushes each that has commits its remote lacks, one after another.
+    /// Asks before, once, where hooks run on the computer as they go.
+    func push(_ step: Together) {
+        guard ready, takesPress else { return }
+        said = nil
+        round = Round(push: true)
+        Task {
+            var plans = [Plan]()
+            var stop: Stop?
+            for key in step.keys where stop == nil {
+                guard let book = book(key) else { continue }
+                switch await book.planPush() {
+                case .success(let preview): plans.append(Plan(key: key, book: book, preview: preview))
+                case .failure(let refusal): stop = (key, refusal.words)
+                }
+            }
+            guard plans.contains(where: \.preview.hooks) else { return await push(plans, stop) }
+            round = nil
+            var words = String(localized: "Hooks run on \(computer) before anything goes to a remote.")
+            if plans.contains(where: \.preview.signed) {
+                words += " " + String(localized: "The commits are signed there.")
+            }
+            book(chosen)?.question = ChangesQuestion(
+                title: RepositoryWords.asksToPush(step.names), message: words, button: String(localized: "Push")
+            ) { [self] in
+                guard round == nil else { return }
+                round = Round(push: true)
+                Task { await push(plans, stop) }
+            }
+        }
+    }
+
+    private struct Plan {
+        let key: Data
+        let book: ChangesBook
+        let preview: PushPreview
+    }
+
+    private func push(_ plans: [Plan], _ refused: Stop?) async {
+        var went = [String]()
+        var stop: Stop?
+        for plan in plans where stop == nil {
+            round?.at = plan.key
+            switch await plan.book.push(plan.preview) {
+            case .done: went.append(name(of: plan.key))
+            case .nothing: break
+            case .refused(let why): stop = (plan.key, why)
+            }
+        }
+        round = nil
+        end(went, .pushed, stop ?? refused)
+    }
+
+    /// Says how far it got. The one that refused is chosen.
+    private func end(_ went: [String], _ done: RepositoryWords.Done, _ stop: Stop?) {
+        if let stop { turn(to: stop.key) }
+        let first = went.isEmpty ? [] : [RepositoryWords.done(done, went)]
+        let last = stop.map { [RepositoryWords.of(name(of: $0.key), ChatWords.sentences($0.why))] } ?? []
+        said = (first + last).joined(separator: " ").nilIfEmpty
+    }
+
+    /// What was thrown away in the others, with the way back: it is told
+    /// whichever is chosen.
+    var undos: [(name: String, book: ChangesBook)] {
+        all.filter { $0.id.key != chosen }.compactMap { one in
+            guard let book = book(one.id.key), book.stash != nil, book.step == nil else { return nil }
+            return (one.name, book)
+        }
+    }
+
+    // MARK: The row as a whole
+
+    /// The one that asks or tells something over the page, whichever is chosen.
+    var asking: ChangesBook? { all.lazy.compactMap { [self] in book($0.id.key) }.first { $0.asks } }
+
+    /// One of them has a pull request: the page keeps a row for it.
+    var haveRequest: Bool { all.contains { looks[$0.id.key]?.pull != nil } }
+
+    /// A pull request of one of them, by the name of its repository.
+    struct Request: Identifiable, Equatable {
+        let id: Data
+        /// "server #8"
+        let called: String
+    }
+
+    /// The open ones of the others that go with one from `branch`: those from
+    /// a branch of the same name.
+    func requests(beside key: Data, on branch: String) -> [Request] {
+        all.compactMap { one in
+            guard one.id.key != key, let look = looks[one.id.key], look.branch == branch, let pull = look.pull,
+                ["open", "draft"].contains(pull.state)
+            else { return nil }
+            return Request(id: one.id.key, called: RepositoryWords.short(one.name) + " #\(pull.number)")
+        }
+    }
+
+    /// How many files are changed in all of them, as their headings say it.
+    var files: Int { all.reduce(0) { $0 + (looks[$1.id.key]?.files ?? 0) } }
+
+    /// The pull request a row's one way there leads to: the chosen one's, or
+    /// that of the one that needs a look first.
+    var pull: PullNote? {
+        looks[chosen]?.pull ?? PullNote.first(of: all.compactMap { looks[$0.id.key]?.pull })
+    }
+}
+
+/// How the pages name one repository of several, and more of them together.
+enum RepositoryWords {
+    /// How many letters of a name a button has room for.
+    static let most = 18
+
+    /// A name as a button says it: a long one is cut in its middle.
+    static func short(_ name: String) -> String {
+        let name = ReviewSource.visible(name)
+        guard name.count > most else { return name }
+        return name.prefix(most / 2) + "…" + name.suffix(most / 2 - 1)
+    }
+
+    /// Words with what they are for: "Commit 3 Files in web…", "Discard 3
+    /// files in web?". What ends them stays at their end.
+    static func step(_ words: String, in name: String) -> String {
+        let end = words.last.flatMap { "…?".contains($0) ? String($0) : nil } ?? ""
+        let bare = String(words.dropLast(end.count))
+        return String(localized: "repository.step %@ %@", defaultValue: "\(bare) in \(name)") + end
+    }
+
+    /// Those a step goes through: "web and server", and from three on how
+    /// many they are. `title`: on a button, whose words begin in capitals.
+    static func together(_ names: [String], title: Bool = false) -> String {
+        guard names.count > 1 else { return names.first.map(short) ?? "" }
+        guard names.count == 2 else {
+            return title
+                ? String(localized: "\(names.count) Repositories") : String(localized: "\(names.count) repositories")
+        }
+        return String(localized: "\(short(names[0])) and \(short(names[1]))")
+    }
+
+    static func files(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 file") : String(localized: "\(count) files")
+    }
+
+    /// What one waits for, and whether that holds a commit up: a conflict
+    /// before all else, then an operation Git paused, its own programs, and
+    /// last what is to be pushed.
+    static func waiting(_ look: RepositoryLook) -> (words: String, held: Bool)? {
+        if look.conflicts > 0 {
+            let one = look.conflicts == 1
+            return (one ? String(localized: "1 conflict") : String(localized: "\(look.conflicts) conflicts"), true)
+        }
+        switch look.paused {
+        case "": break
+        case "rebase": return (String(localized: "Rebasing"), true)
+        case "cherry-pick": return (String(localized: "Cherry-picking"), true)
+        case "revert": return (String(localized: "Reverting"), true)
+        default: return (String(localized: "Merging"), true)
+        }
+        if look.waits, look.files > 0 { return (String(localized: "Waits for your Allow"), true) }
+        guard look.ahead > 0 else { return nil }
+        let one = look.ahead == 1
+        return (one ? String(localized: "1 commit to push") : String(localized: "\(look.ahead) commits to push"), false)
+    }
+
+    /// Whether what is under a name is in sight, read aloud.
+    static func stands(open: Bool) -> String {
+        open ? String(localized: "fold.open", defaultValue: "Open") : String(localized: "Folded")
+    }
+
+    /// Every name in a sentence: "web, server and docs".
+    static func listed(_ names: [String]) -> String {
+        let names = names.map(ReviewSource.visible)
+        guard names.count > 1, let last = names.last else { return names.first ?? "" }
+        return String(localized: "\(names.dropLast().joined(separator: ", ")) and \(last)")
+    }
+
+    /// The step of the menu for several: "Commit 4 Files in web and server…",
+    /// "Push web and server".
+    static func title(_ step: Repositories.Together) -> String {
+        let names = together(step.names, title: true)
+        guard step.push else { return self.step(ChangesSteps.commit(step.files), in: names) }
+        // "Push web and server", but "Push in 3 Repositories".
+        return step.names.count > 2
+            ? self.step(String(localized: "Push"), in: names) : String(localized: "Push \(names)")
+    }
+
+    static func asksToPush(_ names: [String]) -> String { String(localized: "Push \(together(names))?") }
+
+    enum Done { case committed, pushed }
+
+    /// What a step did in some: "Committed in web and server."
+    static func done(_ what: Done, _ names: [String]) -> String {
+        let names = together(names)
+        return switch what {
+        case .committed: String(localized: "Committed in \(names).")
+        case .pushed: String(localized: "Pushed \(names).")
+        }
+    }
+
+    /// What is said of one: "server: Its folder is not there."
+    static func of(_ name: String, _ words: String) -> String { ReviewSource.visible(name) + ": " + words }
+
+    /// Words for an agent, which may have begun in another of them.
+    static func about(_ one: ProjectRepository, _ words: String) -> String {
+        words + "\n\nThis is about the repository \(one.name), in \(one.folder)."
+    }
+}

@@ -53,6 +53,8 @@ final class Projects {
     @ObservationIgnored private var missed = [Data: String]()
     /// The workspaces GitHub is being asked about now, each by its look.
     private var asking = [Data: UUID]()
+    /// Why the computer's newest look at each failed, until one goes well.
+    private(set) var troubles = [Data: String]()
     /// What was written on the workspaces and is not sent yet.
     @ObservationIgnored var shelf = WorkShelf.shared
     /// What is done with each workspace's changes: the step at work, the
@@ -60,6 +62,8 @@ final class Projects {
     @ObservationIgnored private var books = [Data: ChangesBook]()
     /// The same of each workspace's pull request.
     @ObservationIgnored private var pulls = [Data: PullBook]()
+    /// The repositories of each row that has several, as its Changes shows them.
+    @ObservationIgnored private var several = [Data: Repositories]()
     /// The workspace each Terminal was seen in last.
     @ObservationIgnored private var homes = [TerminalID: Data]()
     /// Workspaces on their way, shown last in their project until listed.
@@ -87,6 +91,7 @@ final class Projects {
         seen = [:]
         missed = [:]
         asking = [:]
+        troubles = [:]
         last = [:]
         catalog = nil
         failure = nil
@@ -98,7 +103,7 @@ final class Projects {
     /// Another account's work is not this one's.
     func forget() {
         (rows, groups, told, labels, ungrouped, known) = ([], [], [], [:], [], [])
-        (books, pulls, homes) = ([:], [:], [:])
+        (books, pulls, several, homes) = ([:], [:], [:], [:])
     }
 
     func retry(on host: Computer) {
@@ -162,6 +167,7 @@ final class Projects {
         self.catalog = catalog
         failure = nil
         arrange(on: host)
+        for repositories in several.values { repositories.listed() }
         for item in catalog.workspaces { given[item.root]?.remove(item.name.lowercased()) }
         // What was started over a line that ended before the answer.
         for start in starts where start.unsure { start.look(in: catalog) }
@@ -181,12 +187,20 @@ final class Projects {
         looks[key]?.cancel()
         if refresh { asking[key] = look }
         let local = Task { [weak self, weak host] () -> ShipStatus? in
-            let local = try? await bridge.ship(item.id)
+            let read: Result<ShipStatus, Error>
+            do { read = .success(try await bridge.ship(item.id)) } catch { read = .failure(error) }
             guard let self, let host, !Task.isCancelled else { return nil }
             looks[key] = nil
-            guard host.bridge === bridge, let local else { return nil }
-            store(local.with(seen[key]).missing(missed[key]), for: key)
-            return local
+            guard host.bridge === bridge else { return nil }
+            switch read {
+            case .success(let local):
+                store(local.with(seen[key]).missing(missed[key]), for: key)
+                return local
+            case .failure(let error):
+                troubles[key] = error.localizedDescription
+                repositories(holding: key)?.missed(key)
+                return nil
+            }
         }
         looks[key] = local
         shipping[key] = Task { [weak self, weak host] in
@@ -202,7 +216,17 @@ final class Projects {
 
     private func store(_ status: ShipStatus, for key: Data) {
         ships[key] = status
+        troubles[key] = nil
         books[key]?.last = status
+        repositories(holding: key)?.read(status, of: key)
+    }
+
+    /// Reads what waits in a row that came in front, and what GitHub says of
+    /// it. Of several repositories the computer looks at all of them once,
+    /// and GitHub is asked of the chosen one.
+    func look(at row: ProjectWorkspace, on host: Computer) {
+        repositories(of: row.id.key, on: host)?.look()
+        if let item = item(stands(for: row.id.key, on: host)) { ship(item, on: host, refresh: true) }
     }
 
     /// Returns once the computer's newest look at the workspace is there.
@@ -214,30 +238,113 @@ final class Projects {
     func asksGitHub(_ key: Data) -> Bool { asking[key] != nil }
 
     /// The changes of the workspace `terminal` works in; of its folder where
-    /// the computer names no workspace.
-    func changes(of terminal: Terminal, on host: Computer) -> ChangesBook {
+    /// the computer names no workspace. Where that has several Git
+    /// repositories they are those of one: of `repository`, which a page
+    /// names, else of the chosen one.
+    func changes(of terminal: Terminal, on host: Computer, in repository: Data? = nil) -> ChangesBook {
         let folder = Data(terminal.changesFolder.utf8)
         let home = home(of: terminal)
-        let key = home ?? folder
-        if let book = books[key] { return book }
+        guard let key = repository ?? home.map({ stands(for: $0, on: host) }) else {
+            return books[folder] ?? open(folder, of: nil, in: folder, on: host)
+        }
         // Opened before the computer had named the workspace: the page goes
         // on with what it read, and the notes written on it stay. Those of a
         // folder elsewhere, where the tab only is by now, are not its own.
-        let own = home == nil || row(for: terminal.id)?.workspace.map { terminal.reads(in: $0.folder) } == true
-        let book = (own ? books.removeValue(forKey: folder) : nil) ?? ChangesBook(key: key, host: host)
-        book.moves(to: key, with: words(of: home, in: own ? folder : nil, on: host))
+        let own = item(key).map { terminal.reads(in: $0.folder) } == true
+        let row = home ?? row(holding: key)?.workspace?.id.key
+        return books[key] ?? open(key, of: row, in: own ? folder : nil, on: host)
+    }
+
+    /// The changes of one of the repositories of a row, by its key.
+    func changes(in repository: Data, of row: Data, on host: Computer) -> ChangesBook {
+        books[repository] ?? open(repository, of: row, in: nil, on: host)
+    }
+
+    private func open(_ key: Data, of row: Data?, in folder: Data?, on host: Computer) -> ChangesBook {
+        let book = folder.flatMap { books.removeValue(forKey: $0) } ?? ChangesBook(key: key, host: host)
+        // The notes on several repositories go to the agent together: the row
+        // keeps them.
+        let notes = row == key ? nil : row.map { words(of: $0, in: nil, on: host).notes }
+        book.moves(to: key, with: words(of: row == nil ? nil : key, in: folder, on: host), notes: notes)
         books[key] = book
         return book
     }
 
-    /// The pull request of the workspace `terminal` works in.
-    func pull(of terminal: Terminal, on host: Computer) -> PullBook {
-        let home = home(of: terminal)
-        let key = home ?? Data()
-        if let book = pulls[key] { return book }
-        let book = PullBook(key: key, host: host, words: words(of: home, in: nil, on: host))
-        pulls[key] = book
+    /// The pull request of the workspace `terminal` works in, of the same
+    /// repository as its changes.
+    func pull(of terminal: Terminal, on host: Computer, in repository: Data? = nil) -> PullBook {
+        let key = repository ?? home(of: terminal).map { stands(for: $0, on: host) }
+        if let book = pulls[key ?? Data()] { return book }
+        let book = PullBook(key: key ?? Data(), host: host, words: words(of: key, in: nil, on: host))
+        pulls[key ?? Data()] = book
         return book
+    }
+
+    // MARK: Several repositories
+
+    /// The Git repositories of the row `terminal` is in, where it has several.
+    func repositories(of terminal: Terminal, on host: Computer) -> Repositories? {
+        home(of: terminal).flatMap { repositories(of: $0, on: host) }
+    }
+
+    /// Those of a row, by its key.
+    func repositories(of row: Data, on host: Computer) -> Repositories? {
+        guard let item = rows.first(where: { $0.workspace?.id.key == row })?.workspace, item.repos.count > 1 else {
+            return nil
+        }
+        if let known = several[row] { return known }
+        let made = Repositories(row, on: host)
+        several[row] = made
+        return made
+    }
+
+    /// Those that one belongs to, where a page showed them.
+    func repositories(holding key: Data) -> Repositories? {
+        guard !several.isEmpty, let item = row(holding: key)?.workspace, item.repos.count > 1 else { return nil }
+        return several[item.id.key]
+    }
+
+    /// What stands for a row where one repository is meant: itself; the
+    /// chosen one of several; the only one in a folder that has no Git of its own.
+    private func stands(for row: Data, on host: Computer) -> Data {
+        if let several = repositories(of: row, on: host) { return several.chosen }
+        return rows.first { $0.workspace?.id.key == row }?.workspace?.repos.first?.id.key ?? row
+    }
+
+    /// The row that a key is of: its own, or that of one of its repositories.
+    func row(holding key: Data) -> Row? {
+        rows.first { $0.workspace?.id.key == key }
+            ?? rows.first { $0.workspace?.repos.contains { $0.id.key == key } == true }
+    }
+
+    /// What the repository with this key is called, where its row has several.
+    func called(_ key: Data) -> String? {
+        guard let item = row(holding: key)?.workspace, item.repos.count > 1 else { return nil }
+        return item.repos.first { $0.id.key == key }.map { ReviewSource.visible($0.name) }
+    }
+
+    /// The repository with this key, of a row that names its repositories.
+    func repository(_ key: Data) -> ProjectRepository? {
+        row(holding: key)?.workspace?.repos.first { $0.id.key == key }
+    }
+
+    /// A workspace by its key; one repository of several as one of its own.
+    func item(_ key: Data) -> ProjectWorkspace? {
+        guard let item = row(holding: key)?.workspace else { return nil }
+        return item.repos.first { $0.id.key == key }.map(item.alone) ?? item
+    }
+
+    /// The repository a note was written in, as a page names it; nothing
+    /// where there are not several.
+    func key(of note: ReviewSource, for terminal: Terminal) -> Data? {
+        guard let item = row(for: terminal.id)?.workspace, item.repos.count > 1 else { return nil }
+        return note.repository ?? item.id.key
+    }
+
+    /// Every id that is done something with in a row: its own and those of
+    /// its repositories.
+    static func ids(of item: ProjectWorkspace) -> [ProjectID] {
+        [item.id] + item.repos.map(\.id).filter { $0 != item.id }
     }
 
     /// The workspace a Terminal is in. A computer reached anew has no list
