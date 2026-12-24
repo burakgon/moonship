@@ -83,6 +83,10 @@ pub struct Part {
     front: Option<Front>,
 }
 
+/// Where a Terminal stands, which outlives its number: its workspace, its
+/// tab among those there, and its Pane in that.
+pub type TabPlace = (String, usize, usize);
+
 /// What keys went to of it, where that was in front, and the Pane zoomed.
 #[derive(Debug, Clone)]
 pub struct Front {
@@ -175,8 +179,12 @@ impl Bar {
     }
 
     /// Where the Terminal in front stands: its workspace, its tab among
-    /// those there, and its Pane in that.
-    pub fn front_place(&self) -> Option<(String, usize, usize)> {
+    /// those there, and its Pane in that. While another Keeper has yet to
+    /// tell what is there, where the one stood that is to be in front.
+    pub fn front_place(&self) -> Option<TabPlace> {
+        if self.front_at.is_some() {
+            return self.front_at.clone();
+        }
         let front = self.sidebar.helpers.root(self.focus()?);
         let workspace = self.workspace_id(front)?.to_owned();
         let tabs = self.tabs_of(&workspace);
@@ -186,14 +194,35 @@ impl Bar {
     }
 
     /// What stands there is in front, as after another Keeper brought the
-    /// tabs back, with other numbers. Nobody pressed anything, so the Core is
-    /// not asked to look at it.
-    pub fn bring_front(&mut self, (workspace, tab, pane): (String, usize, usize)) {
-        let tabs = self.tabs_of(&workspace);
-        if let Some(ids) = tabs.get(tab).or(tabs.first()) {
-            self.focus = ids.get(pane).or(ids.first()).copied();
-            self.lay_out(self.size, self.scale);
+    /// tabs back, with other numbers: at once, or as soon as that told them.
+    /// Nobody pressed anything, so the Core is not asked to look at it.
+    pub fn bring_front(&mut self, place: TabPlace) {
+        self.front_at = Some(place);
+        self.find_front();
+        self.lay_out(self.size, self.scale);
+    }
+
+    /// The same, once there is what to go by.
+    pub(super) fn find_front(&mut self) {
+        let Some(place @ (workspace, tab, pane)) = &self.front_at else { return };
+        let there = self.tabs_of(workspace).get(*tab).is_some_and(|ids| ids.len() > *pane);
+        // Until a listing is in that was asked for since the tabs were told,
+        // more of them can be of that workspace.
+        if !there && (self.sidebar.rows.is_empty() || self.projects.busy()) {
+            return;
         }
+        if let Some(id) = self.terminal_at(place) {
+            // What the Core has in front by itself is no news any more.
+            (self.focus, self.told_focus) = (Some(id), self.sidebar.focus);
+        }
+        self.front_at = None;
+    }
+
+    /// What stands there, else the first of its tab, or of its workspace.
+    fn terminal_at(&self, (workspace, tab, pane): &TabPlace) -> Option<u32> {
+        let tabs = self.tabs_of(workspace);
+        let ids = tabs.get(*tab).or(tabs.first())?;
+        ids.get(*pane).or(ids.first()).copied()
     }
 
     /// The tabs of a workspace, in their order, by the Terminals of each.

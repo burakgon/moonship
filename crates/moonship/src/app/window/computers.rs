@@ -5,7 +5,7 @@ use super::*;
 use crate::app::computers::{self, Choice, Computers, Link, Machine, Next, Trouble};
 use crate::app::connection::Line;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::sidebar::{task_lines::TaskLine, Action, Group, Holds};
+use crate::app::sidebar::{parts::TabPlace, task_lines::TaskLine, Action, Group, Holds};
 use crate::app::windows::Reach;
 use crate::bridge::{self, Computer, Step};
 use std::collections::HashSet;
@@ -45,6 +45,9 @@ pub(super) struct Fleet {
     /// The next way to the computer of a window of its own, while its first
     /// stream is opened.
     next: Option<(Line, mpsc::Receiver<UnixStream>)>,
+    /// Where that stood which was in front of a computer that is not itself
+    /// in front, until there is a way to the next Keeper there.
+    fronts: HashMap<String, TabPlace>,
 }
 
 /// What is done to a saved computer, beside the window: SSH and the
@@ -366,7 +369,7 @@ impl Fleet {
 
     /// Whether a window of its own that `holds` this can go over by `way`,
     /// as its computer told all there is.
-    fn there(&mut self, view: View, way: &Connection, holds: &Holds) -> Option<&mut Bar> {
+    fn there(&mut self, view: View, way: &Connection, holds: &Holds) -> bool {
         if let Some((line, stream)) = self.next.take_if(|(line, _)| line.route.same(way)) {
             match stream.try_recv() {
                 Ok(stream) => {
@@ -375,9 +378,9 @@ impl Fleet {
                 Err(_) => self.next = Some((line, stream)),
             }
         }
-        let parked = self.others.get_mut(way.name()).filter(|parked| parked.connection.same(way))?;
+        let Some(parked) = self.others.get_mut(way.name()).filter(|parked| parked.connection.same(way)) else { return false };
         parked.take_told(view);
-        (parked.ready() && !parked.bar.projects.untold()).then_some(&mut parked.bar)
+        parked.ready() && !parked.bar.projects.untold()
     }
 
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
@@ -589,6 +592,10 @@ impl Fleet {
                         let waits = !outdated && windows::shown(name);
                         if !waits && self.others.get(name).is_some_and(|p| p.connection.same(&old)) {
                             let mut gone = self.others.remove(name).unwrap();
+                            // Another Keeper numbers its Terminals anew.
+                            if let Some(place) = gone.bar.front_place().filter(|_| outdated) {
+                                self.fronts.insert(name.to_owned(), place);
+                            }
                             self.join_next(name, gone.bar.part(&sidebar::parts::Goes::default().with_all()));
                             old.retire();
                         }
@@ -603,6 +610,9 @@ impl Fleet {
                             let mut next = Parked::open(view, route.line(&view.own_waker()), writer, None);
                             for left in self.left.remove(&name).into_iter().flatten() {
                                 next.bar.join(left);
+                            }
+                            if let Some(place) = self.fronts.remove(&name) {
+                                next.bar.bring_front(place);
                             }
                             self.others.insert(name, next);
                         }
@@ -1059,10 +1069,13 @@ impl Viewer {
             self.fleet.after = None;
         }
         if let Some((name, then, until)) = self.fleet.after.clone() {
+            // What was in front is found among the next Keeper's tabs by
+            // their workspaces.
+            let untold = name == self.connection.name() && self.fleet.others.get(&name).is_some_and(|parked| parked.bar.projects.untold());
             if Instant::now() > until {
                 self.fleet.after = None;
                 self.opening_failed(view, "Connection timed out · input paused");
-            } else if !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) && !self.awaits_projects(&then) {
+            } else if !untold && !self.fleet.jobs.contains_key(&name) && self.activate(view, &name, None) && !self.awaits_projects(&then) {
                 self.fleet.after = None;
                 self.once_there(view, then);
             }
@@ -1203,6 +1216,11 @@ impl Viewer {
         }
         next.bar.inherit(current);
         if name == self.connection.name() {
+            // The Core knows one Terminal in front for all windows. What was
+            // in this one is by where it stood.
+            if let Some(place) = current.front_place() {
+                next.bar.bring_front(place);
+            }
             // The pages of the browser are the window's own. The Terminals
             // they stood beside are gone, and their numbers others'.
             current.browsers.retain(|_| false);
@@ -1463,15 +1481,10 @@ impl Viewer {
             windows::goes_over(view, line.clone());
             self.fleet.go_over(view, line);
         }
-        let Some(bar) = &self.bar else { return };
-        let (holds, front) = (bar.window_holds().clone(), bar.front_place());
+        let Some(holds) = self.bar.as_ref().map(|bar| bar.window_holds().clone()) else { return };
         // A page or question in front holds it up, as in the main one.
         let blocked = self.machine_blocked();
-        let Some(next) = self.fleet.there(view, &way, &holds).filter(|_| !blocked) else { return };
-        if let Some(front) = front {
-            next.bring_front(front);
-        }
-        if self.activate(view, &name, None) {
+        if self.fleet.there(view, &way, &holds) && !blocked && self.activate(view, &name, None) {
             windows::went_over(view);
             view.waker().wake();
         }

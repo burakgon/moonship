@@ -578,6 +578,9 @@ pub struct Bar {
     asked: VecDeque<u32>,
     /// The Terminal keys go to, the Core told it or not yet.
     focus: Option<u32>,
+    /// Where the one stands that is to be in front, until the Keeper that
+    /// brought the tabs back has told them.
+    front_at: Option<parts::TabPlace>,
     /// The Terminal the user looks at: the one keys go to, while the
     /// window takes them.
     looked: Option<u32>,
@@ -700,6 +703,7 @@ impl Bar {
             told_focus: None,
             asked: VecDeque::new(),
             focus: None,
+            front_at: None,
             looked: None,
             browsers: Default::default(),
             browser_agents: String::new(),
@@ -1492,6 +1496,7 @@ impl Bar {
         if self.drag.is_some_and(|d| !self.sidebar.contains(d.id) && self.browsers.page(d.id).is_none()) {
             self.drag = None;
         }
+        self.find_front();
         self.list.reveal |= self.focus() != before;
         self.lay_out(self.size, self.scale);
         let update = if following && self.focus() != before {
@@ -1872,6 +1877,7 @@ impl Bar {
         if self.has_here(key) == Some(false) {
             return;
         }
+        self.front_at = None;
         if let Some(old) = self.selection().filter(|&old| !self.same_workspace(old, key)) {
             self.leave(old);
         }

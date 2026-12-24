@@ -133,6 +133,87 @@ fn what_happened_to_the_background_program_is_said_in_the_main_window_where_no_o
     });
 }
 
+/// The main window goes on with the tab it had too where another has the keys,
+/// and with them what the computer has in front: in sight, closed or
+/// minimized.
+#[test]
+fn the_main_window_goes_on_with_the_tab_it_had_whichever_window_has_the_keys() {
+    for sight in ["beside", "closed", "minimized"] {
+        let host = Client::new();
+        let gone = terminal_in(&host, "Orbit", "Gone");
+        terminal_in(&host, "Orbit", "Shell");
+        let [_, had] = ["Notes", "Logs"].map(|name| terminal_in(&host, "Atlas", name));
+        let beside = terminal_in(&host, "Comet", "Server");
+        host.ok(&["close", &gone]);
+        let mut app = main_window(&host, &beside);
+        let own = open(&mut app, &workspace(&host, "Comet"));
+        app.back_to("local.Atlas");
+        app.click(&format!("tab {had}"));
+        works(&mut app, &host, "Logs", "before");
+        match sight {
+            "closed" => drop(app.ask("command 347")),
+            "minimized" => drop(app.ask("minimized on")),
+            _ => {}
+        }
+        keys_to(&mut app, Some(own));
+        within(&mut app, own, |app| {
+            app.click(&format!("tab {beside}"));
+            works(app, &host, "Server", "before");
+        });
+
+        kill_keeper(&host);
+        within(&mut app, own, |app| {
+            see(app, CARD);
+            app.click("ended ok");
+            works(app, &host, "Server", "after");
+        });
+        // Every number is another now.
+        until(|| answers(&mut app) && !front(&mut app).is_empty() && tabs(&mut app).1 != had);
+        assert_eq!(front(&mut app), "Logs", "{sight}: {}", app.scene());
+        match sight {
+            "closed" => within(&mut app, own, |app| drop(app.ask("command 348"))),
+            "minimized" => drop(app.ask("minimized off")),
+            _ => {}
+        }
+        works(&mut app, &host, "Logs", "after");
+    }
+}
+
+/// So does it at the computer it is not at: what it had there is in front as
+/// it goes back.
+#[test]
+fn the_main_window_finds_the_tab_it_had_at_a_computer_whose_background_program_ended_meanwhile() {
+    let pair = Pair::new();
+    let mut app = both(&pair);
+    let [_, had] = ["One", "Two"].map(|name| terminal_in(&pair.here, "Atlas", name));
+    let beside = terminal_in(&pair.here, "Comet", "Server");
+    until(|| app.row("local.Comet").is_some());
+    let own = open(&mut app, &workspace(&pair.here, "Comet"));
+    app.back_to("local.Atlas");
+    app.click(&format!("tab {had}"));
+    works(&mut app, &pair.here, "Two", "before");
+    app.back_to("studio.Orbit");
+    works_in(&mut app, &pair, "studio.Orbit", "1", "there");
+    keys_to(&mut app, Some(own));
+    within(&mut app, own, |app| {
+        app.click(&format!("tab {beside}"));
+        works(app, &pair.here, "Server", "before");
+    });
+    kill_keeper(&pair.here);
+    within(&mut app, own, |app| {
+        see(app, CARD);
+        app.click("ended ok");
+        works(app, &pair.here, "Server", "after");
+    });
+    until(|| app.row("local.Atlas").is_some_and(|row| row.terminal != "0"));
+    app.menu_from("button computers");
+    app.choose(if cfg!(target_os = "macos") { "This Mac" } else { "This computer" });
+    see(&mut app, "active-computer local ");
+    until(|| answers(&mut app) && !front(&mut app).is_empty());
+    assert_eq!(front(&mut app), "Two", "{}", app.scene());
+    works(&mut app, &pair.here, "Two", "after");
+}
+
 /// The main window is at another computer: a window of its own here says what
 /// goes on, and is at the tab it had once all of them are back.
 #[test]

@@ -271,9 +271,10 @@ impl Bar {
     }
 
     /// A listing came: it may tell now which window the Core's front is in,
-    /// where nothing did before. Whether that is to be taken again.
+    /// where nothing did before, or where the one stands that is to be in
+    /// front here. Whether that is to be taken again.
     pub(super) fn look_again(&self) -> bool {
-        let waits = self.sidebar.focus != self.told_focus;
+        let waits = self.sidebar.focus != self.told_focus || self.front_at.is_some();
         lock(&self.told).changed |= waits;
         waits
     }
