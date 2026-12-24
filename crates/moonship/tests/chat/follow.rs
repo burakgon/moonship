@@ -381,8 +381,10 @@ fn a_message_from_a_client_is_pasted_into_the_terminal_once_what_was_typed_there
     assert!(lines.contains(&format!(r#""id":"{mine}","kind":"user""#)) && lines.contains(r#""state":"sent""#), "{lines}");
     assert!(!lines.contains(r#""text":"from the window","files":[],"state":"sent","by":"Terminal""#), "told twice: {lines}");
     shows(&ms, &id, "❯ half a thought");
+    // The Claude Code that is asked for the models writes there meanwhile.
     let logged = log(&ms);
-    assert!(logged.contains("stash\npasted 15\nmessage 15\n"), "{logged}");
+    let went: Vec<&str> = logged.lines().filter(|line| ["stash", "pasted 15", "message 15"].contains(line)).collect();
+    assert_eq!(went, ["stash", "pasted 15", "message 15"], "{logged}");
     ms.ok(&["write", &id, "\x15"]);
     shows(&ms, &id, "❯ Try \"refactor <filepath>\"");
     // Sixty lines go as one message, shown short in the prompt.

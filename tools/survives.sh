@@ -64,8 +64,9 @@ The connection to another computer breaks
 EOF
 }
 
-# Short, as the sockets of the tests lie in it.
-work=$(mktemp -d /tmp/ms.XXXXXX) || exit 2
+# Short, as the sockets of the tests lie in it, and as programs are told it: a
+# Mac's /tmp is a link.
+work=$(cd "$(mktemp -d /tmp/ms.XXXXXX)" && pwd -P) || exit 2
 # What still runs of the tests: all they start has their folder in its
 # environment. A Mac tells that of every program but its own, which end with
 # the Terminal they are in.

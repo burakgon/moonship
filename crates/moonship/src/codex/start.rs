@@ -322,7 +322,8 @@ mod tests {
 
     #[test]
     fn a_codex_shares_its_server_unless_its_words_or_the_persons_settings_keep_it_by_itself() {
-        let home = std::env::temp_dir().join(format!("ms-codex-shares-{}", std::process::id()));
+        // Short, as a socket lies in it: a Mac's own folder for such is not.
+        let home = PathBuf::from("/tmp").join(format!("ms-codex-shares-{}", std::process::id()));
         std::fs::create_dir_all(home.join("app-server-control")).unwrap();
         let shares = |words: &[&str]| shares(&words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>(), |_| false, Some(&home));
         assert!(shares(&[]) && shares(&["-m", "gpt-6"]) && shares(&["--add-dir", "/x"]));

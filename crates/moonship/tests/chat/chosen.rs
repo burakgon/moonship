@@ -125,15 +125,18 @@ fn what_a_person_types_meanwhile_is_neither_lost_nor_taken_for_a_choice() {
     assert!(raced * 3 >= terminals * rounds(), "{raced} raced");
 }
 
+/// Whether the chip offers no model, and says `why`.
+fn offers_none(line: &str, why: &str) -> bool {
+    line.contains(&format!(r#""shown":"Haiku 5.5","choices":[],"locked":true,"why":"{why}""#))
+}
+
 /// Before Claude Code told its models none can be chosen: the chip says what
-/// it waits for, and where they never come, that it is chosen there.
+/// it waits for.
 #[test]
-fn a_model_that_cannot_be_chosen_yet_or_at_all_says_why() {
+fn a_model_that_cannot_be_chosen_yet_says_why() {
     let ms = agents();
-    let slow = ms.dir.join("home/slow-models");
-    let says = |line: &str, why: &str| line.contains(&format!(r#""shown":"Haiku 5.5","choices":[],"locked":true,"why":"{why}""#));
-    let asks = |line: &str| says(line, "Asking Claude Code for its models…");
-    std::fs::write(&slow, "1.5\n").unwrap();
+    let asks = |line: &str| offers_none(line, "Asking Claude Code for its models…");
+    std::fs::write(ms.dir.join("home/slow-models"), "1.5\n").unwrap();
     let id = claude_terminal(&ms);
     let (mut client, first) = Client::reach(&ms, &id);
     if !first.iter().any(|l| asks(l)) {
@@ -141,13 +144,23 @@ fn a_model_that_cannot_be_chosen_yet_or_at_all_says_why() {
     }
     let known = client.until(choices).pop().unwrap();
     assert!(!known.contains(r#""locked""#) && !known.contains(r#""why":"A"#), "{known}");
-    // Of another account, which has none to tell.
-    std::fs::write(&slow, "none\n").unwrap();
+}
+
+/// Where Claude Code has none to tell, the chip says that the model is chosen
+/// there: here of another account than the one that told its own. The
+/// stand-in's variables say which it is, and macOS tells nobody those of its
+/// own perl.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_model_that_cannot_be_chosen_at_all_says_why() {
+    let ms = agents();
+    drop(opened(&ms));
+    std::fs::write(ms.dir.join("home/slow-models"), "none\n").unwrap();
     let id = ms.open(&["sh", "-c", "CLAUDE_CONFIG_DIR=$HOME/.claude-work exec claude"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
     say(&ms, &id, "begun in the terminal", "answered", 1);
     let (mut client, first) = Client::reach(&ms, &id);
-    let there = |line: &str| says(line, "Choose it in the Terminal.");
+    let there = |line: &str| offers_none(line, "Choose it in the Terminal.");
     if !first.iter().any(|l| there(l)) {
         client.until(there);
     }
