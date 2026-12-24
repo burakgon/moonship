@@ -412,7 +412,7 @@ private fun TaskLine(page: ListPage, host: Computer, row: TaskRow, gone: Boolean
     val said = entry.line.takeIf { entry.says }
     val since = entry.since.takeIf { entry.says }
     val muted = mark != null && host.board.muted(mark)
-    val pull = host.board.pull(ws.id)
+    val pull = host.board.pull(ws)
     val name = visibleText(entry.name)
     val press = {
         if (page.leads(host)) {

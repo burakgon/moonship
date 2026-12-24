@@ -161,8 +161,8 @@ internal class ChangesPage(val session: Session) : TaskPanel() {
     /** The branch's pull request, on a page of the app where the computer reads pull requests, else on GitHub's own. */
     fun pull(fleet: Fleet, out: (String) -> Unit) {
         val pull = book.ship?.pr ?: return
-        val item = book.item
-        if (item != null && host.board.able) fleet.open(PullPage(host, item, pull.number.toLong())) else out(pull.url)
+        val row = host.ships.row(book.id)
+        if (row != null && host.board.able) fleet.open(PullPage(host, row, pull.number.toLong(), book.id)) else out(pull.url)
     }
 
     private fun delete(fleet: Fleet) {

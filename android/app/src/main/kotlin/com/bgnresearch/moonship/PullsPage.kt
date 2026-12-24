@@ -42,10 +42,10 @@ internal fun PullsScreen(fleet: Fleet, page: PullsPage) {
     val hosts = fleet.saved.filter { it.board.able }
     LaunchedEffect(hosts.map { it.connectionId }) { for (host in hosts) host.board.readPulls(force = true) }
     val rows = hosts.flatMap { host ->
-        host.board.pulls.mapNotNull { (id, pull) -> host.projects.listing.workspaces.firstOrNull { it.id == id }?.let { Triple(host, it, pull) } }
-    }.sortedWith(compareByDescending<Triple<Computer, WorkspaceInfo, JSONObject>> { it.third.needsYou }
-        .thenByDescending { it.third.optString("state").lowercase() == "open" }
-        .thenByDescending { (it.third.opt("number") as? Number)?.toLong() ?: 0L })
+        host.board.pulls.mapNotNull { (id, pull) -> host.projects.listing.workspaces.holding(id)?.let { WatchedPull(host, it, id, pull) } }
+    }.sortedWith(compareByDescending<WatchedPull> { it.pull.needsYou }
+        .thenByDescending { it.pull.optString("state").lowercase() == "open" }
+        .thenByDescending { (it.pull.opt("number") as? Number)?.toLong() ?: 0L })
     Column(Modifier.fillMaxSize().testTag("pulls-page")) {
         Top(t(R.string.more_pulls), null, { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
@@ -53,18 +53,23 @@ internal fun PullsScreen(fleet: Fleet, page: PullsPage) {
                 hosts.isEmpty() -> item("older") { Quiet(t(R.string.pulls_older)) }
                 rows.isEmpty() -> item("none") { Quiet(t(R.string.pulls_none)) }
             }
-            for ((host, ws, pull) in rows) item(host.id + "/" + ws.id) { PullRow(fleet, host, ws, pull, hosts.size > 1) }
+            for (one in rows) item(one.host.id + "/" + one.of) { PullRow(fleet, one, hosts.size > 1) }
         }
     }
 }
+
+/** One of the list: that of a workspace, or [of] one repository of several there. */
+private class WatchedPull(val host: Computer, val row: WorkspaceInfo, val of: String, val pull: JSONObject)
 
 @Composable
 private fun Quiet(words: String) = Text(words, Modifier.padding(horizontal = 8.dp, vertical = 16.dp), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
 
 /** A pull request: its number and its workspace's name, its state in words, and where it is. */
 @Composable
-private fun PullRow(fleet: Fleet, host: Computer, ws: WorkspaceInfo, pull: JSONObject, named: Boolean) {
+private fun PullRow(fleet: Fleet, one: WatchedPull, named: Boolean) {
+    val (host, ws, pull) = Triple(one.host, one.row, one.pull)
     val number = (pull.opt("number") as? Number)?.toLong() ?: return
+    val called = listOfNotNull(ws.called(one.of), "#$number").joinToString(" ")
     val state = pull.optString("state").lowercase()
     val (words, tone) = when {
         state == "merged" -> t(R.string.pull_merged) to ink.quiet
@@ -77,12 +82,12 @@ private fun PullRow(fleet: Fleet, host: Computer, ws: WorkspaceInfo, pull: JSONO
         else -> t(R.string.pulls_open) to ink.muted
     }
     val where = listOfNotNull(visibleText(ws.project), host.profile.name.takeIf { named }?.let(::visibleText)).joinToString(" · ")
-    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { fleet.open(PullPage(host, ws, number)) }
-        .semantics(mergeDescendants = true) {}.testTag("pulls-row-$number").padding(horizontal = 10.dp, vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { fleet.open(PullPage(host, ws, number, one.of)) }
+        .semantics(mergeDescendants = true) {}.testTag("pulls-row-" + called.removePrefix("#")).padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Glyph(G.GitPullRequest, tint = tone, size = 18.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("#$number " + visibleText(ws.name), color = ink.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(called + " " + visibleText(ws.name), color = ink.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(where, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(words, color = tone, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)

@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.Reply
+import com.bgnresearch.moonship.bridge.RepositoryLook
 import com.bgnresearch.moonship.bridge.Request
 import com.bgnresearch.moonship.bridge.ShipSeen
 import com.bgnresearch.moonship.bridge.ShipStatus
@@ -199,6 +200,10 @@ internal class ShipBook(private val host: Computer) : ChangesDesk {
     /** What stands for a row where one repository is meant, by its id: the row itself; the chosen one of several; the only one in a folder that has no
      * Git of its own. */
     fun stands(row: WorkspaceInfo): String = repositories(row.id)?.chosen ?: row.repositories.firstOrNull()?.id ?: row.id
+
+    /** What was seen last of all that is in a row: of each of its repositories, or of the only one. */
+    fun looksOf(row: WorkspaceInfo): List<RepositoryLook> = repositories(row.id)?.let { several -> several.all.mapNotNull { several.looks[it.id] } }
+        ?: listOfNotNull(answers[stands(row)]?.let { RepositoryLook.of(it) })
 
     /** The computer told its list. */
     fun listed() = several.values.toList().forEach(Repositories::listed)

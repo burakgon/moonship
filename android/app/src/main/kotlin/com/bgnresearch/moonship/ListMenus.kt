@@ -113,7 +113,7 @@ private fun MenuRows.startRows(page: ListPage, host: Computer, ws: WorkspaceInfo
         item(t(R.string.home_new_tab), G.Plus, "row-new-tab") { host.projects.open(fleet, ws) }
         item(t(R.string.home_from_here), G.GitBranchPlus, "row-from-here") { fleet.newBranch(host, ws) }
     }
-    host.board.pull(ws.id)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull") { fleet.open(PullPage(host, ws)) } }
+    host.board.pull(ws)?.let { item(t(R.string.home_pull, it.number), G.GitPullRequest, "row-pull", note = ws.called(it.of)) { fleet.open(PullPage(host, ws, of = it.of)) } }
 }
 
 /** Taking a workspace away, which is asked first: a folder Moonship made goes, any other stays. A project's own row takes the project with it. */

@@ -30,6 +30,10 @@ internal fun WorkspaceInfo.part(id: String): WorkspaceInfo = repositories.firstO
 /** It has more than one Git repository: its pages say which of them they are about. */
 internal val WorkspaceInfo.hasSeveral get() = repositories.size > 1
 
+/** What a page calls the repository with this [id] by, where the workspace has several. */
+internal fun WorkspaceInfo.called(id: String): String? =
+    if (hasSeveral) repositories.firstOrNull { it.id == id }?.let { visibleText(it.name) } else null
+
 /** This one where it is another than the workspace's own, in whose folder its agents begin: its files are named to them from there. */
 internal fun ProjectRepository.beside(desk: ChangesDesk): ProjectRepository? = takeIf { desk.row(id)?.id != id }
 

@@ -196,6 +196,55 @@ class InboxTest {
         assertEquals("The agent was not told.", line("Checks failed", "The agent was not told."))
     }
 
+    /** Of several repositories a notification names the one its pull request is of: the row has that name, waits by that one's note, and leads to its
+     * page. */
+    @Test fun ofSeveralRepositoriesTheRowIsOfTheOneThatIsNamed() {
+        val item = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
+        val (web, server) = item.repositories.map { it.id }
+        val (eight, twelve) = listOf("https://github.com/acme/server/pull/8", "https://github.com/acme/web/pull/12")
+        val told = news(
+            notice(4, "checks", "server: Checks failed", """"workspace":"${item.id}","link":"$eight"""", at = 1500),
+            notice(3, "checks", "web: Merged", """"workspace":"${item.id}","link":"$twelve"""", at = 1400))
+        val place = InboxComputer.Place("web", "Fix", repositories = item.repositories.associate { it.name to it.id })
+        fun rows(vararg checks: Pair<String, String>, of: InboxComputer.Place? = place) = computer(told, workspaces = if (of == null) emptyMap() else mapOf(item.id to of),
+            pulls = checks.associate { (id, checks) -> id to PullNote(if (id == web) 12 else 8, "open", checks, false, of = id) })
+        val rows = rows()
+        assertEquals(listOf("server #8 Fix", "web #12 Fix") to listOf("web", "web"), rows.map { it.title } to rows.map { it.place })
+        assertEquals(listOf("Checks failed", "Merged"), rows.map { it.line.text })
+        assertEquals(listOf(Signal.Failed, Signal.Done) to listOf(false, false), rows.map { it.sign } to rows.map { it.waits })
+        assertEquals(listOf(Goes.Pull(item.id, 8, eight, server), Goes.Pull(item.id, 12, twelve, web)), rows.map { it.goes })
+        // What the other one's checks do says nothing of this one.
+        assertTrue(rows(web to "failing", server to "passing")[0].let { !it.waits && it.past })
+        assertTrue(rows(web to "passing", server to "failing")[0].waits)
+        // Its workspace is gone, or that repository is no more of it: what is left is its page of the web, by its own name.
+        assertEquals("server #8" to Goes.Page(eight), rows(of = null)[0].let { it.title to it.goes })
+        assertEquals("server #8 Fix" to Goes.Page(eight), rows(of = InboxComputer.Place("web", "Fix", repositories = mapOf("web" to web)))[0].let { it.title to it.goes })
+    }
+
+    /** The only repository in a folder without Git is not named, and its request has a note by an id of its own. */
+    @Test fun theOnlyRepositoryOfAFolderHasItsOwnNote() {
+        val told = news(notice(4, "checks", "Checks failed", """"workspace":"row","link":"$pull7"""", at = 1500))
+        fun row(checks: String) = computer(told, workspaces = mapOf("row" to InboxComputer.Place("acme", "acme", repositories = mapOf("web" to "one"))),
+            pulls = mapOf("one" to PullNote(7, "open", checks, false))).single()
+        assertTrue(row("failing").waits && !row("passing").waits)
+        assertEquals("#7 acme" to Goes.Pull("row", 7, pull7, "one"), row("failing").let { it.title to it.goes })
+    }
+
+    /** A row has one mark, however many repositories have a request: of the one that needs a look first. */
+    @Test fun theRequestThatNeedsALookIsTheRowsMark() {
+        fun note(of: String, state: String = "open", checks: String = "passing", conflict: Boolean = false, review: String = "none") = PullNote(1, state, checks, conflict, review, of = of)
+        val order = listOf(note("conflicts", conflict = true), note("asked", review = "changes"), note("running", checks = "running"), note("open"), note("merged", "merged", "failing"),
+            note("closed", "closed", "failing"))
+        for (at in order.indices) assertEquals(order[at].of, PullNote.first(order.drop(at).reversed())?.of)
+        // Of two alike it is the one that the computer has first.
+        assertEquals("web", PullNote.first(listOf(note("web", checks = "failing"), note("server", conflict = true)))?.of)
+        assertNull(PullNote.first(emptyList()))
+        val item = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
+        assertEquals(listOf("web", "server", null), item.repositories.map { item.called(it.id) } + item.called("none"))
+        val one = Examples.list(Examples.repositories("lists", "one")).workspaces.first()
+        assertNull(one.called(one.id))
+    }
+
     @Test fun aTasksNewsWaitsUntilItIsLookedAt() {
         val told = news(
             notice(3, "tasks", "Made by an agent in Terminal 4", """"body":"“Tidy”, Every day at 09:00. Switch it on in Scheduled Tasks to let it run."""", at = 1500),

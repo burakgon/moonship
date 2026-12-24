@@ -57,15 +57,20 @@ import com.bgnresearch.moonship.kit.foot
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** [go]: where a press on a request that goes with this one leads. */
 @Composable
-internal fun PullScreen(fleet: Fleet, page: PullPage) {
+internal fun PullScreen(fleet: Fleet, page: PullPage, go: (Repositories.Request) -> Unit = { page.go(fleet, it) }) {
     // One that is opened while its computer is reached is read once that is there.
     val comes = page.host.connecting && page.pull == null
-    LaunchedEffect(page, comes) { if (!comes) page.load() }
+    LaunchedEffect(page, comes) {
+        if (comes) return@LaunchedEffect
+        page.load()
+        page.host.ships.repositories(page.ws.id)?.look()
+    }
     val pull = page.pull
     val context = LocalContext.current
     Column(Modifier.fillMaxSize().testTag("pull-page")) {
-        Top(page.shown?.let { "#$it" } ?: t(R.string.pull_title), visibleText(page.ws.name),
+        Top(page.called ?: t(R.string.pull_title), visibleText(page.ws.name),
             if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.pull_refresh), Modifier.testTag("pull-refresh")) { page.load() }
             if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { context.openOut(pull.text("url")) }
@@ -87,6 +92,7 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
                 return@LazyColumn
             }
             item("head") { PullHead(pull) }
+            for (one in page.beside) item("beside " + one.id) { GoesWith(one) { go(one) } }
             // 0.31: four tabs, as the window's page and T3 Code's on the phone have them.
             item("tabs") { PullTabs(page, pull) }
             when (page.tab) {
@@ -147,6 +153,17 @@ private fun PullHead(pull: JSONObject) {
         }
         Text(t(R.string.pull_size, pull.whole("added"), pull.whole("removed"), pull.whole("files").coerceAtMost(Int.MAX_VALUE.toLong()).toInt().let { pluralStringResource(R.plurals.file_count, it, it) }) + " · " + visibleText(pull.text("author", 100)),
             color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A request of another repository that goes with this one, and the way to it. */
+@Composable
+private fun GoesWith(one: Repositories.Request, go: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = go)
+        .testTag("pull-beside-${one.called}"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Glyph(G.GitPullRequest, tint = ink.muted, size = 15.dp)
+        Text(t(R.string.repository_goes_with, one.called), Modifier.weight(1f), color = ink.text, fontSize = 15.sp, lineHeight = 20.sp)
+        Glyph(G.ChevronRight, tint = ink.quiet, size = 13.dp)
     }
 }
 

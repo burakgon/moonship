@@ -34,14 +34,17 @@ import kotlinx.coroutines.launch
 internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifier) {
     val session = host.selectedSession ?: return
     val row = host.projects.active
-    val ship = row?.id?.let { host.ships.answers[it] }
+    val files = row?.id?.let { host.ships.repositories(it)?.files ?: host.ships.answers[host.ships.stands(row)]?.files } ?: 0
     val ws = row?.takeIf { it.id.isNotEmpty() && host.board.able }
-    val pull = ws?.let { host.board.pulls[it.id] }
-    val number = (pull?.opt("number") as? Number)?.toLong()
+    val request = ws?.let { host.request(it) }
+    // One that goes with it, once that was gone to from its page.
+    var beside by remember(ws?.id, request?.of, request?.number) { mutableStateOf<Repositories.Request?>(null) }
+    val number = beside?.number ?: request?.number
+    val of = beside?.id ?: request?.of ?: ws?.let { host.ships.stands(it) }.orEmpty()
     val room = host.chatShown(session)
     // 0.31: Changes, the pull request and About in one column, each named at its head.
     val tabs = buildList {
-        if (!session.raw) add("changes" to (t(R.string.changes) + (ship?.files?.takeIf { it > 0 }?.let { " $it" } ?: "")))
+        if (!session.raw) add("changes" to (t(R.string.changes) + (if (files > 0) " $files" else "")))
         if (ws != null) add("pull" to (if (number != null) t(R.string.tabs_pull_number, number) else t(R.string.pull_menu)))
         if (room != null) add("about" to t(R.string.panel_about))
         add("files" to t(R.string.files))
@@ -67,9 +70,9 @@ internal fun SidePanel(fleet: Fleet, host: Computer, modifier: Modifier = Modifi
                     else CopyText(t(R.string.file_sftp_missing), Modifier.padding(14.dp))
                 }
                 "pull" -> if (ws != null) {
-                    val page = remember(ws.id, number) { fleet.take(PullPage(host, ws, number)) }
+                    val page = remember(of, number) { fleet.take(PullPage(host, ws, number, of)) }
                     DisposableEffect(page) { onDispose { fleet.putAside(page) } }
-                    androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { PullScreen(fleet, page) }
+                    androidx.compose.runtime.CompositionLocalProvider(LocalAsTab provides true) { PullScreen(fleet, page) { beside = it } }
                 }
                 "about" -> if (room != null) AboutColumn(fleet, session, room)
                 else -> if (!session.raw) {

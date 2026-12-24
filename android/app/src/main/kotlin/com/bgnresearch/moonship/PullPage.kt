@@ -11,9 +11,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** A workspace's pull request on the phone (part `pr`, 0.29): `pull-page` reads it, `pull-log` a failed check's log,
- * `pull-ask` what goes to the agent, `pull-do` reruns, resolves a thread and merges, `pull-watch` opens or closes the eye. [link]: where it is on
- * GitHub, as far as whatever led here knew. */
-internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val number: Long? = null, private val link: String = "") : TaskPanel() {
+ * `pull-ask` what goes to the agent, `pull-do` reruns, resolves a thread and merges, `pull-watch` opens or closes the eye. [of]: whose it is, the
+ * workspace's own or that of one of its repositories, by its id. [link]: where it is on GitHub, as far as whatever led here knew. */
+internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val number: Long? = null, val of: String = ws.id, private val link: String = "") : TaskPanel() {
     var pull by mutableStateOf<JSONObject?>(null)
         private set
     var read by mutableStateOf(false)
@@ -51,14 +51,29 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     /** The sheet open over the page: review (with its kind), request, edit, close, or a line of a file. */
     var asking by mutableStateOf<String?>(null)
     var linePath by mutableStateOf<String?>(null)
-    override val subject get() = listOf("pull", host, ws.id, number)
+    override val subject get() = subject(host, of, number)
     override val unsent get() = comment.isNotBlank() || replies.values.any { it.isNotBlank() }
     private val api = ProjectDirectory(host::request)
-    private val id get() = ws.id
+    private val id get() = of
     val shown get() = pull?.whole("number")?.takeIf { it > 0 }
     /** What is known of it without its page: what the computer noted, else what led here. */
     val known: PullNote? get() = host.board.pull(id)?.takeIf { number == null || it.number == number }
-        ?: number?.let { PullNote(it, "", "", conflict = false, link = link) }
+        ?: number?.let { PullNote(it, "", "", conflict = false, link = link, of = id) }
+
+    /** It by its number, after the name of its repository where the workspace has several: "web #12". */
+    val called: String? get() = shown?.let { number -> listOfNotNull(ws.called(of), "#$number").joinToString(" ") }
+
+    /** The open ones that go with it, from a branch of the same name in another repository of the workspace. */
+    val beside: List<Repositories.Request> get() =
+        pull?.text("branch", 200)?.takeIf { it.isNotEmpty() }?.let { host.ships.repositories(ws.id)?.requests(of, it) }.orEmpty()
+
+    /** Goes to one that goes with it; back, where this page was opened from there. */
+    fun go(fleet: Fleet, to: Repositories.Request) {
+        val pages = fleet.pages(fleet.tab)
+        val before = pages.getOrNull(pages.indexOf(this) - 1) as? PullPage
+        if (before != null && before.host === host && before.of == to.id && (before.shown ?: before.number) == to.number) fleet.back()
+        else fleet.open(PullPage(host, ws, to.number, to.id))
+    }
 
     fun load() = act { refresh() }
 
@@ -205,5 +220,9 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
         val text = api.answer("pull-ask", id, n.toString(), *what).text("text", 200_000)
         // A computer that put it into the agent's field itself says no text.
         if (text.isBlank()) told = host.app.getString(R.string.pull_handed) else handToAgent(fleet, host, ws, text)
+    }
+
+    companion object {
+        fun subject(host: Computer, of: String, number: Long?) = listOf("pull", host, of, number)
     }
 }

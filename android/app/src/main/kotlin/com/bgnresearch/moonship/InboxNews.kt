@@ -75,6 +75,12 @@ private val FROM_TERMINAL = Regex("From Terminal [0-9]+")
 /** The second it came, by its computer's clock. */
 internal val Notice.second get() = if (at > 100_000_000_000) at / 1000 else at
 
+/** What a notification says of a pull request, and of which repository, whose name stands before it where the workspace has several ("server: Merged"). */
+internal val Notice.pullNews: Pair<String?, String> get() {
+    val end = if (kind == "checks" && !byProgram) title.lastIndexOf(": ") else -1
+    return if (end < 0) null to title else title.substring(0, end) to title.substring(end + 2)
+}
+
 /** What a scheduled task's notification says, in its parts. */
 internal data class TaskNews(val name: String, val what: What) {
     enum class What(val ending: String) {
@@ -143,7 +149,8 @@ internal data class InboxRow(
         data class Tab(val terminal: Int) : Goes
         /** The workspace of a tab that was closed since. */
         data class Workspace(val id: String) : Goes
-        data class Pull(val workspace: String, val number: Long?, val link: String) : Goes
+        /** [of]: whose it is, the workspace's or that of one of its repositories, by its id. */
+        data class Pull(val workspace: String, val number: Long?, val link: String, val of: String = workspace) : Goes
         data class Page(val link: String) : Goes
         /** A scheduled task; its id where its computer's tasks were read. */
         data class Task(val id: String?, val name: String) : Goes
@@ -202,7 +209,11 @@ internal class InboxComputer(
         }
     }
 
-    class Place(val project: String, val name: String, val apart: Boolean = false)
+    class Place(
+        val project: String, val name: String, val apart: Boolean = false,
+        /** The ids of its repositories by their names, where the computer names them. */
+        val repositories: Map<String, String> = emptyMap(),
+    )
 
     /** What was read of a computer, and in which second by its clock it was asked. */
     class Read<out T>(val of: T, val at: Long)
@@ -248,7 +259,11 @@ internal class InboxComputer(
 
     private fun since(notice: Notice) = notice.second.takeIf { it > 0 }?.let { it - ahead }
 
-    private fun title(notice: Notice) = words.say(notice.title)
+    /** What it is titled, after the name of the repository it is of. */
+    private fun title(notice: Notice): String {
+        val (repository, news) = notice.pullNews
+        return listOfNotNull(repository, words.say(news)).joinToString(": ")
+    }
 
     /** What was said, under a name, in one line: the notification's words, else what it is titled. */
     private fun said(notice: Notice) = words.sentences(notice.body).summaryLine().ifEmpty { title(notice) }
@@ -288,22 +303,27 @@ internal class InboxComputer(
     private fun pull(link: String, item: InboxNews.Item): InboxRow {
         val notice = item.newest
         val number = link.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').toLongOrNull()
-        val note = pulls[notice.workspace]?.takeIf { it.number == number }
-        val merged = notice.title == "Merged"
+        val (repository, news) = notice.pullNews
+        val workspace = workspaces[notice.workspace]
+        // Each repository of several has a note of its own, and so has the only one in a folder without Git.
+        val of = if (repository == null) workspace?.repositories?.values?.singleOrNull() ?: notice.workspace else workspace?.repositories?.get(repository)
+        val note = of?.let { pulls[it] }?.takeIf { it.number == number }
+        val merged = news == "Merged"
         val waits = !merged && note?.waits == true
-        val asks = notice.title == "A review came" || notice.title.startsWith("Comments came")
+        val asks = news == "A review came" || news.startsWith("Comments came")
         // Why its agent was not told stands beside what came. A reason that begins with that says it alone.
         val untold = ", and the agent was not told"
-        val why = notice.title.endsWith(untold) && notice.body.isNotEmpty()
-        val came = if (notice.body.startsWith("The agent was not told")) notice.title.removeSuffix(untold) else notice.title
-        val workspace = workspaces[notice.workspace]
+        val why = news.endsWith(untold) && notice.body.isNotEmpty()
+        val came = if (notice.body.startsWith("The agent was not told")) news.removeSuffix(untold) else news
+        val told = if (notice.body.isEmpty()) words.say(news) else said(notice)
         val called = note?.title?.let(::visibleText).orEmpty().ifEmpty { workspace?.name ?: notice.about }
-        val name = listOf(number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
+        val name = listOf(repository.orEmpty(), number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
         return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
             // The project's own folder is called as the project is: that once.
             workspace?.project?.takeIf { it != called }.orEmpty(),
-            if (why) joined(words.say(came), said(notice)) else said(notice), if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
-            if (workspace == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(notice.workspace, number, link), past = !merged && !waits, waits = waits)
+            if (why) joined(words.say(came), told) else told, if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
+            // A page of the web where it is of no workspace, or of a repository, that is there.
+            if (workspace == null || of == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(notice.workspace, number, link, of), past = !merged && !waits, waits = waits)
     }
 
     /** A task's news that left no tab. One an agent made, or that switched itself off, waits until it is switched on or taken away. */

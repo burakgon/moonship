@@ -8,11 +8,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import com.bgnresearch.moonship.bridge.AgentProgram
+import com.bgnresearch.moonship.bridge.RepositoryLook
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.MenuGroup
 import com.bgnresearch.moonship.kit.MenuRows
 import com.bgnresearch.moonship.kit.PageMenu
-import org.json.JSONObject
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
@@ -101,8 +101,8 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     val document = session.document
     return SessionOffers(
         file = document != null, chat = document == null && room != null, named = !session.raw,
-        changed = host.projects.active?.id?.let { host.ships.answers[it] }?.let { changedWords(it.paused?.unresolved?.size ?: 0, it.files, it.added, it.removed) },
-        files = host.canUseFiles || !session.raw, pull = ws?.let { host.board.pulls[it.id] }?.let { pullWords(it) } ?: ws?.let { host.ships.answers[it.id]?.pr }?.let { "#${it.number}" },
+        changed = host.projects.active?.let { changedWords(host.ships.looksOf(it)) },
+        files = host.canUseFiles || !session.raw, pull = ws?.let { row -> host.request(row)?.let { pullWords(it, row.called(it.of), watched = host.board.pulls[it.of] != null) } },
         screens = host.canReadVideo,
         // Before 0.19 a computer can show no conversation that goes on in its Terminal: there a chat takes its place.
         asChat = document == null && state.otherForm(session) == null && !host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
@@ -112,31 +112,39 @@ private fun offers(state: WorkspaceState, session: Session, room: ChatRoom?, ws:
     )
 }
 
-/** What changed in the workspace, as short as it can be said: the conflicts first, for Git waits for them, else the lines. */
+/** What changed in the workspace, in all its repositories together, as short as it can be said: the conflicts first, for Git waits for them, else the
+ * lines. */
 @Composable
-private fun changedWords(conflicts: Int, files: Int, added: Int, removed: Int): String? = when {
-    conflicts > 0 -> t(R.string.git_conflicts_mark, conflicts)
-    added > 0 || removed > 0 -> lineWords(added, removed)
-    files > 0 -> pluralStringResource(R.plurals.file_count, files, files)
-    else -> null
+private fun changedWords(looks: List<RepositoryLook>): String? {
+    val conflicts = looks.sumOf { it.conflicts }
+    val added = looks.sumOf { it.added }
+    val removed = looks.sumOf { it.removed }
+    val files = looks.sumOf { it.files }
+    return when {
+        conflicts > 0 -> t(R.string.git_conflicts_mark, conflicts)
+        added > 0 || removed > 0 -> lineWords(added, removed)
+        files > 0 -> pluralStringResource(R.plurals.file_count, files, files)
+        else -> null
+    }
 }
 
-/** A watched pull request: its number, and how it stands where that is to be said. */
+/** A pull request: its number, after the [name] of its repository where there are several, and how it stands where that is [watched] and to be said. */
 @Composable
-private fun pullWords(pull: JSONObject): String? {
-    val number = (pull.opt("number") as? Number)?.toLong() ?: return null
+private fun pullWords(pull: PullNote, name: String?, watched: Boolean): String {
     val state = when {
-        pull.text("state").equals("merged", ignoreCase = true) -> R.string.pull_merged
-        pull.text("state").equals("closed", ignoreCase = true) -> R.string.pull_closed
-        pull.optBoolean("conflict") -> R.string.pull_conflict
-        else -> when (pull.text("checks")) {
+        !watched -> null
+        pull.state == "merged" -> R.string.pull_merged
+        pull.state == "closed" -> R.string.pull_closed
+        pull.conflict -> R.string.pull_conflict
+        else -> when (pull.checks) {
             "failing" -> R.string.pull_failing
             "running" -> R.string.pull_running
             "passing" -> R.string.pull_passing
             else -> null
         }
     }
-    return if (state == null) "#$number" else "#$number · " + t(state)
+    val called = listOfNotNull(name, "#${pull.number}").joinToString(" ")
+    return if (state == null) called else called + " · " + t(state)
 }
 
 /** Does what a row says, for the tab the menu was opened on. Where the window has a third column, its pages open there. */
@@ -148,7 +156,7 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
     when (act) {
         SessionAct.Changes -> openChanges()
         SessionAct.Files -> if (!target.selected || !fleet.beside("files")) open { if (host.canUseFiles) FileBrowser(host, session) else ProjectFilesPage(session) }
-        SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws) }
+        SessionAct.Pull -> if (ws != null && (!target.selected || !fleet.beside("pull"))) open { PullPage(host, ws, of = host.request(ws)?.of ?: host.ships.stands(ws)) }
         SessionAct.Find -> target.session.openFind()
         SessionAct.About -> if (target.selected && room != null) fleet.about(session, room)
         SessionAct.Browser -> open { BrowserPage(host) }

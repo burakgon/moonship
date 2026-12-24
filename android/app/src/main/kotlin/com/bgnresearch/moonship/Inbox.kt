@@ -271,7 +271,7 @@ private fun lit(page: ListPage, host: Computer, row: InboxRow): Boolean {
     val fleet = page.fleet
     return when (val goes = row.goes) {
         is InboxRow.Goes.Tab -> fleet.selected === host && host.selected == goes.terminal && fleet.below == null
-        is InboxRow.Goes.Pull -> fleet.shows(listOf("pull", host, goes.workspace, goes.number))
+        is InboxRow.Goes.Pull -> fleet.shows(PullPage.subject(host, goes.of, goes.number))
         is InboxRow.Goes.Task -> goes.id != null && fleet.shows(TaskPage.subject(host, goes.id))
         else -> false
     }
@@ -293,7 +293,7 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
         when (goes) {
             is InboxRow.Goes.Tab -> fleet.show(host, goes.terminal)
             is InboxRow.Goes.Workspace -> host.workspace(goes.id)?.let { host.projects.activate(fleet, it) } ?: say(R.string.inbox_gone)
-            is InboxRow.Goes.Pull -> host.workspace(goes.workspace)?.let { fleet.openRow(PullPage(host, it, goes.number, link = goes.link)) } ?: context.openOut(goes.link)
+            is InboxRow.Goes.Pull -> host.workspace(goes.workspace)?.let { fleet.openRow(PullPage(host, it, goes.number, goes.of, goes.link)) } ?: context.openOut(goes.link)
             is InboxRow.Goes.Page -> context.openOut(goes.link)
             is InboxRow.Goes.Task -> if (goes.id != null) fleet.openRow(TaskPage(host, goes.id)) else find(host, goes.name)
             InboxRow.Goes.Usage -> {
@@ -349,7 +349,9 @@ private fun Computer.inboxRows(fleet: Fleet, words: InboxWords): List<InboxRow> 
     val listing = projects.listing.workspaces
     return InboxComputer(id, words, now = System.currentTimeMillis() / 1000, ahead = clockOffset ?: 0L, board.noticeBook.news ?: InboxNews(), agents,
         tabs = sessions.values.filterNot { it.closing }.map { it.id }.toSet(), unseen = sidebar.unseen,
-        workspaces = listing.associate { it.id to InboxComputer.Place(visibleText(it.project), visibleText(it.displayName), it.apart) },
+        workspaces = listing.associate { row ->
+            row.id to InboxComputer.Place(visibleText(row.project), visibleText(row.displayName), row.apart, row.repositories.associate { it.name to it.id })
+        },
         projects = listing.associate { it.root to visibleText(it.project) },
         pulls = board.pulls.keys.mapNotNull { of -> board.pull(of)?.let { of to it } }.toMap(),
         tasks = schedule.tasks?.let { InboxComputer.Read(it, schedule.clock.now) }, mutes = board.noticeBook::mutes).rows()

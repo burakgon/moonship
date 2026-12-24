@@ -31,6 +31,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.ListRow
+import com.bgnresearch.moonship.bridge.PullRequest
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.DialogAnswer
 import com.bgnresearch.moonship.kit.NameAlert
 import com.bgnresearch.moonship.kit.NameText
@@ -42,16 +44,47 @@ import kotlinx.coroutines.delay
 /** How a workspace's pull request stands, as its watcher last saw it. */
 internal class PullNote(val number: Long, val state: String, val checks: String, val conflict: Boolean, val review: String = "",
     /** What it is called, and its page on GitHub; empty where the computer does not say. */
-    val title: String = "", val link: String = "") {
+    val title: String = "", val link: String = "",
+    /** Whose it is: the workspace's id or that of one repository of several. */
+    val of: String = "") {
+    /** As the look at a branch names it. */
+    constructor(pull: PullRequest, of: String) : this(pull.number.toLong(), pull.state, pull.checks, conflict = false, of = of)
+
     /** It cannot go on without somebody: it is open, and its checks fail, it conflicts with its base or changes are asked for. */
     val waits get() = (state == "open" || state == "draft") && (checks == "failing" || conflict || review == "changes")
+
+    /** What fails needs a look first, then what waits for the person, what is on its way, what is open and what is over. */
+    private val need get() = when {
+        state == "merged" -> 4
+        state == "closed" -> 5
+        conflict || checks == "failing" -> 0
+        review == "changes" -> 1
+        checks == "running" -> 2
+        else -> 3
+    }
+
+    companion object {
+        /** The one of several that needs a look first; of two alike the one that comes first. */
+        fun first(notes: List<PullNote>): PullNote? = notes.minByOrNull { it.need }
+    }
 }
 
-internal fun ListBoard.pull(workspace: String): PullNote? {
-    val pull = pulls[workspace] ?: return null
+/** That of a workspace by its id, or of one repository of several by its own. */
+internal fun ListBoard.pull(id: String): PullNote? {
+    val pull = pulls[id] ?: return null
     val number = (pull.opt("number") as? Number)?.toLong() ?: return null
     return PullNote(number, pull.optString("state").lowercase(), pull.optString("checks"), pull.optBoolean("conflict"), pull.optString("review"),
-        pull.text("title", 600), pull.text("url", 2000))
+        pull.text("title", 600), pull.text("url", 2000), id)
+}
+
+/** The one a row has a mark for: of several repositories that of the one that needs a look first. */
+internal fun ListBoard.pull(row: WorkspaceInfo): PullNote? = PullNote.first(row.ids.mapNotNull(::pull))
+
+/** The one that a row's one way there leads to: of several repositories the chosen one's, or that of the one that needs a look first. */
+internal fun Computer.request(row: WorkspaceInfo): PullNote? {
+    val several = ships.repositories(row.id)
+    fun of(id: String) = board.pull(id) ?: (several?.looks?.get(id)?.pull ?: ships.answers[id]?.pr)?.let { PullNote(it, id) }
+    return of(ships.stands(row)) ?: several?.let { PullNote.first(it.all.mapNotNull { one -> of(one.id) }) }
 }
 
 /** A pull request before the sign of its row: its number, in the colour of how it stands. Red where its checks fail or it conflicts with its base, amber
