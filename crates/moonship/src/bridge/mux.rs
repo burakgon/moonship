@@ -273,6 +273,8 @@ struct Channel {
     /// Refused here: told why, and closed once what went before it went.
     refused: bool,
     bulk: bool,
+    /// Which of all that went was its last.
+    turn: u64,
     socket: UnixStream,
     read: bool,
     ready: Queue,
@@ -376,6 +378,7 @@ struct Link<'a> {
     channels: HashMap<u32, Channel>,
     ids: HashMap<RawFd, u32>,
     next: u32,
+    turn: u64,
     slow: bool,
     flight: Flight,
     pending: usize,
@@ -419,29 +422,33 @@ pub(super) fn run(reader: File, writer: File, side: Side<'_>) -> io::Result<bool
         listen(&events, host.clients.as_raw_fd(), true)?;
     }
     listen(&events, stop, true)?;
-    Link {
-        stop,
-        stopped: false,
-        keeper,
-        events,
-        reader,
-        writer,
-        input: Queue::default(),
-        output: Queue::default(),
-        channels: HashMap::new(),
-        ids: HashMap::new(),
-        next: 1,
-        slow: false,
-        flight: Flight::new(Instant::now()),
-        pending: 0,
-        local,
-        heartbeat: Heartbeat::new(Instant::now()),
-        asks: HashMap::new(),
-    }
-    .serve()
+    Link { keeper, local, ..Link::new(reader, writer, events, stop) }.serve()
 }
 
 impl Link<'_> {
+    fn new(reader: File, writer: File, events: sys::Kqueue, stop: RawFd) -> Self {
+        Self {
+            stop,
+            stopped: false,
+            keeper: None,
+            events,
+            reader,
+            writer,
+            input: Queue::default(),
+            output: Queue::default(),
+            channels: HashMap::new(),
+            ids: HashMap::new(),
+            next: 1,
+            turn: 0,
+            slow: false,
+            flight: Flight::new(Instant::now()),
+            pending: 0,
+            local: None,
+            heartbeat: Heartbeat::new(Instant::now()),
+            asks: HashMap::new(),
+        }
+    }
+
     fn packet(&mut self, kind: u8, id: u32, data: &[u8]) {
         self.output.push(&[kind]);
         self.output.push(&id.to_le_bytes());
@@ -481,6 +488,7 @@ impl Link<'_> {
                 socket,
                 read,
                 bulk: false,
+                turn: 0,
                 ready: Queue::default(),
                 partial: Queue::default(),
                 closing: false,
@@ -518,7 +526,12 @@ impl Link<'_> {
     }
 
     fn refresh(&mut self) -> io::Result<()> {
-        for id in self.channels.keys().copied().collect::<Vec<_>>() {
+        // A narrow line has room for one at a time, and those that wait are told
+        // of in the order they are listened to again. The one whose last turn was
+        // longest ago goes first: otherwise the same one took all there was.
+        let mut ids: Vec<(u64, u32)> = self.channels.iter().map(|(&id, ch)| (ch.turn, id)).collect();
+        ids.sort_unstable();
+        for (_, id) in ids {
             self.watch(id)?;
         }
         Ok(())
@@ -547,6 +560,8 @@ impl Link<'_> {
                     self.heartbeat.last_write = Some(Instant::now());
                 }
                 ch.bulk = n >= 1024;
+                self.turn += 1;
+                ch.turn = self.turn;
                 let negotiate = ch.outgoing.preview && !ch.duplex && ch.outgoing.remaining == 0;
                 if negotiate {
                     ch.duplex = true;
@@ -1492,5 +1507,50 @@ mod tests {
         pulse.reply(t + ms(7510));
         assert!(pulse.last_write.is_none());
         assert_eq!(pulse.poll(t + ms(8600), true).unwrap(), (Some(4), ms(2000)));
+    }
+
+    #[test]
+    fn two_that_flood_get_as_much_of_a_narrow_line() -> io::Result<()> {
+        let file = || io::Result::Ok(File::from(std::os::fd::OwnedFd::from(UnixStream::pair()?.0)));
+        let mut link = Link::new(file()?, file()?, sys::Kqueue::new()?, -1);
+        let mut programs = vec![];
+        for id in 1..=2 {
+            let (core, program) = UnixStream::pair()?;
+            program.set_nonblocking(true)?;
+            link.add(id, core)?;
+            programs.push(program);
+        }
+        let (mut came, mut marks) = ([0; 2], std::collections::VecDeque::new());
+        let (mut batch, mut buffer) = ([EMPTY; 64], vec![0; 2 * CHUNK]);
+        while came.iter().sum::<usize>() < WINDOW / 2 {
+            for program in &mut programs {
+                while program.write(&[7; 4096]).is_ok() {}
+            }
+            let n = link.events.wait(&mut batch, Some(Duration::ZERO))?;
+            for event in &batch[..n] {
+                if let Some(id) = link.ids.get(&(event.ident as RawFd)).copied() {
+                    link.send(id, &mut buffer)?;
+                }
+            }
+            let sent = std::mem::take(&mut link.output);
+            let mut sent = sent.as_slice();
+            while !sent.is_empty() {
+                let id = u32::from_le_bytes(sent[1..5].try_into().unwrap());
+                let len = u32::from_le_bytes(sent[5..9].try_into().unwrap()) as usize;
+                match sent[0] {
+                    DATA => came[id as usize - 1] += len,
+                    MARK => marks.push_back(id),
+                    kind => panic!("{kind}"),
+                }
+                sent = &sent[9 + len..];
+            }
+            // The line has room for one more only when something came out.
+            if link.flight.blocked(true) {
+                std::thread::sleep(Duration::from_millis(1));
+                link.receive(ACK, marks.pop_front().unwrap(), &[])?;
+            }
+        }
+        assert!(came[0].abs_diff(came[1]) < WINDOW / 16, "{came:?}");
+        Ok(())
     }
 }
