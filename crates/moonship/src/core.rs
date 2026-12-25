@@ -2581,6 +2581,9 @@ impl Core {
         } else if self.layout.infer_waiting(id, asked.unwrap_or_default()) {
             self.keep_layout();
         }
+        // A question found on a screen that went quiet: nothing else of the
+        // Terminal changes then by which the windows would hear of it.
+        self.changed.insert(id);
     }
 
     /// Checkpoints Terminal `id`, whose gone program's records were just
