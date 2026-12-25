@@ -140,6 +140,7 @@ struct Directory {
     conversations: bool,
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
+    updates: bool,
     last_start: Option<super::new_tab::LastStart>,
     actions: Option<HashMap<String, super::actions::Actions>>,
     pulls: bool,
@@ -388,6 +389,8 @@ fn decode(body: &str) -> Option<Directory> {
         profiles: super::new_tab::profiles(&root),
         // Since 0.26: it tells the version of each profile's agent.
         versions: says("agentVersions"),
+        // Since 0.42.2: it keeps its agents' updates itself.
+        updates: says(crate::updates::FLAG),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
         // Since 0.29: each project's actions, on the row of its own folder.
@@ -503,6 +506,9 @@ pub struct Projects {
     pub profiles: Option<Vec<super::new_tab::Profile>>,
     /// The computer tells the version of each profile's agent: since 0.26.
     pub versions: bool,
+    /// The computer updates its agents itself, in no Terminal of a window's:
+    /// since 0.42.2.
+    pub updates: bool,
     /// What new work starts with there, in each project and in all: since
     /// 0.27.
     pub last_start: Option<super::new_tab::LastStart>,
@@ -894,6 +900,7 @@ impl Projects {
         self.conversations = rows.conversations;
         self.profiles = rows.profiles;
         self.versions = rows.versions;
+        self.updates = rows.updates;
         self.pulls = rows.pulls;
         self.ports = rows.ports;
         self.temps = rows.temps;

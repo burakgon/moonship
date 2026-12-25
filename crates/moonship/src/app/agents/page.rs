@@ -20,9 +20,14 @@ use super::super::{
 use super::environment::{self, DOTS, Half, Kept};
 use super::{Act, Agents, Given, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
+use crate::updates;
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::time::{Duration, Instant};
+
+mod going;
+pub use going::{Deed, LeftOut, goes, offered};
+use going::{Going, Marked, Printed};
 
 /// Sizes, in points, as the mock-up has them.
 const WIDE: f64 = 900.;
@@ -109,6 +114,16 @@ pub enum Spot {
     /// an agent's Install in a Terminal and the Copy after its line.
     Install(Agent),
     CopyLine(Agent),
+    /// The chevron beside Update N Agents: one computer alone.
+    UpdateWhere,
+    /// Of an update that goes on or came to an end, by its tab and the
+    /// number it has there; the × that puts them away; and what one
+    /// printed, with its Copy and its ×.
+    Going(Deed, usize, u32),
+    Away,
+    Printed,
+    PrintedCopy,
+    PrintedClose,
 }
 
 impl Spot {
@@ -155,12 +170,18 @@ impl Spot {
             Spot::Pickers => "pickers",
             Spot::Shows(false) => "shows-left",
             Spot::Shows(true) => "shows-used",
+            Spot::UpdateWhere => "update-where",
+            Spot::Going(deed, ..) => deed.word(),
+            Spot::Away => "updates-away",
+            Spot::Printed => "printed",
+            Spot::PrintedCopy => "printed-copy",
+            Spot::PrintedClose => "printed-close",
         }
     }
 
     /// Whether a press on it does something, for the pointer.
     fn pressable(&self) -> bool {
-        !matches!(self, Spot::Field(_))
+        !matches!(self, Spot::Field(_) | Spot::Printed)
     }
 }
 
@@ -188,6 +209,12 @@ pub enum Outcome {
     Row,
     /// The computer's list of MCP servers.
     Servers,
+    /// The Terminal of an update comes to the front, of the tab and with
+    /// the number it has there.
+    Answer(usize, u32),
+    /// The computers whose agents can be updated, one alone, under the
+    /// chevron.
+    Where(Rect),
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -271,7 +298,7 @@ enum Part {
     Empty(String),
     /// Welcome's install row of an agent, with its makers' line, and
     /// whether it has its button; its Copy, a part of its own.
-    InstallRow(Agent, String, bool),
+    InstallRow(Agent, String, Option<&'static str>),
     CopyLine(Agent),
 }
 
@@ -325,6 +352,10 @@ pub struct Layout {
     top: Vec<(Part, Rect)>,
     /// For a computer of before profiles: its sentence, in the body.
     earlier: Option<Rect>,
+    /// How the updates go, over the list; and what one printed, in its
+    /// place.
+    going: Going,
+    printed: Option<Printed>,
     /// Only tiles in the list.
     tiles: bool,
     scale: f64,
@@ -354,6 +385,11 @@ impl Layout {
     fn spots(&self, page: &Agents) -> Vec<(Spot, Rect)> {
         let mut spots: Vec<(Spot, Rect)> = self.page_head.spots.parts.iter().filter_map(|&(part, r)| self.head_spot(part).map(|spot| (spot, r))).collect();
         spots.extend(self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)));
+        spots.extend(self.going.away.map(|r| (Spot::Away, r)));
+        spots.extend(self.going.buttons.iter().map(|(spot, _, _, r)| (spot.clone(), *r)));
+        if let Some(printed) = &self.printed {
+            spots.extend([(Spot::PrintedCopy, printed.copy), (Spot::PrintedClose, printed.close), (Spot::Printed, printed.words)]);
+        }
         for (pick, r) in &self.rows {
             if let Pick::Profile(id) = pick
                 && let Some(sign_in) = self.row_sign_in(page, id, *r)
@@ -375,6 +411,7 @@ impl Layout {
         let in_view = |spot: &Spot, r: &Rect| {
             let view = match spot {
                 Spot::Row(_) | Spot::RowSignIn(_) => self.rows_view,
+                Spot::Going(..) => self.going.view,
                 _ if self.parts.iter().any(|(part, at)| at == r && part.spot().as_ref() == Some(spot)) => self.detail_view,
                 _ => self.sheet,
             };
@@ -396,6 +433,7 @@ impl Layout {
         match part {
             page::Part::Plain(at) => self.head_spots.get(at).cloned(),
             page::Part::Main => Some(Spot::UpdateAll),
+            page::Part::MainArrow => Some(Spot::UpdateWhere),
             page::Part::More => Some(Spot::More),
             _ => None,
         }
@@ -518,28 +556,48 @@ fn folder_example(agent: Agent) -> &'static str {
 type Shown = (String, Option<(String, Ink)>, Option<(Spot, String)>);
 
 /// What the page puts in Settings' head: when its versions were read, Check
-/// Again, New Profile, "…" with its profiles file, and Update N Agents,
-/// blue but while the form's Add Profile is.
+/// Again, New Profile, "…" with its profiles file, and Update N Agents of
+/// every computer, blue but while the form's Add Profile is, or an updater
+/// asks something.
 struct HeadWords {
     checked: Option<String>,
     add: bool,
     more: bool,
     update: Option<String>,
+    /// More than one computer has some: a chevron offers one alone.
+    places: bool,
     update_main: bool,
 }
 
 impl HeadWords {
-    fn of(page: &Agents) -> HeadWords {
+    /// As they fit in the head at `r`: what is updated is said in fewer
+    /// words before a button of the head goes under its "…".
+    fn of(page: &Agents, r: Rect, scale: f64) -> HeadWords {
         let section = page.section();
-        let updatable = section.map(Section::updatable).unwrap_or_default();
-        HeadWords {
+        let (updates, places) = page.update_words();
+        let mut words = HeadWords {
             checked: section.and_then(Section::checked).map(|read| super::checked_words(read, limits::now())),
             // The form open is the new profile.
             add: page.adding.is_none() && section.is_some_and(|section| section.profiles.is_some() && section.no_agent().is_none() && !section.installed().is_empty()),
             more: section.is_some_and(|section| !section.file.is_empty()),
-            update: (!updatable.is_empty()).then(|| super::update_all_words(updatable.len())),
+            update: None,
+            places,
             update_main: page.update_look() == Look::Primary,
-        }
+        };
+        // Whether all has room beside it, and whether it has it itself.
+        let mut fits = |said: &String| {
+            words.update = Some(said.clone());
+            let (buttons, _) = words.buttons();
+            let bits = words.bits();
+            let laid = page::head_at(r, &words.head(&buttons, &bits), scale);
+            let whole = laid.spots.rect(page::Part::Main).is_none_or(|main| main.width >= the::button_wide(said, false, scale));
+            (laid.folded.is_empty() && whole, whole)
+        };
+        // Which computers it is about is said only with room to spare.
+        let least = usize::from(updates.len() > 1);
+        let at = updates.iter().position(|said| fits(said).0).or_else(|| updates.iter().skip(least).position(|said| fits(said).1).map(|at| at + least));
+        words.update = at.and_then(|at| updates.get(at)).or(updates.last()).cloned();
+        words
     }
 
     /// Its plain buttons, and what each is.
@@ -563,7 +621,7 @@ impl HeadWords {
     }
 
     fn head<'a>(&'a self, buttons: &'a [page::Button<'a>], bits: &'a [page::Bit<'a>]) -> page::Head<'a> {
-        let main = self.update.as_deref().filter(|_| self.update_main).map(page::Main::new);
+        let main = self.update.as_deref().filter(|_| self.update_main).map(|words| page::Main { arrow: self.places, arrow_tip: "One Computer Alone", ..page::Main::new(words) });
         page::Head { state: bits, plain: buttons, main, more: self.more, ..page::Head::default() }
     }
 }
@@ -586,9 +644,20 @@ fn version_parts(section: &Section, profile: &Profile) -> Shown {
             (installed, Some((format!("{newest} is out"), Ink::Label)), button)
         }
         End::Updating(installed) => (installed, Some((UPDATING.to_owned(), Ink::Secondary)), None),
+        End::Goes { installed, entry } => {
+            let ink = match Marked::of(&entry.state) {
+                Marked::Done => Ink::Done,
+                Marked::Asks => Ink::Blocked,
+                _ => Ink::Secondary,
+            };
+            (installed, Some((entry.short(), ink)), None)
+        }
         End::Missing => (String::new(), Some((MISSING.to_owned(), Ink::Tertiary)), None),
     }
 }
+
+/// What is said of an update on a computer that does not keep it.
+const EARLIER: &str = "The Moonship there is older: its updates open a Terminal.";
 
 /// How an agent was installed, as the foot of the detail says it.
 fn method_words(method: &str) -> &'static str {
@@ -605,9 +674,10 @@ fn method_words(method: &str) -> &'static str {
 
 impl Agents {
     /// Update N Agents is the one filled button in sight, but while the
-    /// form or the pasted variables, whose own main button is, stand open.
+    /// form or the pasted variables, whose own main button is, stand open,
+    /// or an updater asks something, whose Answer… is.
     fn update_look(&self) -> Look {
-        if self.adding.is_some() || self.env_paste.is_some() { Look::Plain } else { Look::Primary }
+        if self.adding.is_some() || self.env_paste.is_some() || self.one_asks() { Look::Plain } else { Look::Primary }
     }
 
     /// The reading of an account of the chosen computer.
@@ -619,7 +689,7 @@ impl Agents {
     /// its version.
     fn second_line(&self, section: &Section, pick: &Pick) -> String {
         let profile = match pick {
-            Pick::Missing(_) => return format!("Not installed on {}", section.place()),
+            Pick::Missing(agent) => return section.install(*agent).map_or_else(|| format!("Not installed on {}", section.place()), updates::Entry::short),
             Pick::Profile(id) => section.profile(id),
         };
         let Some(profile) = profile else { return String::new() };
@@ -642,6 +712,7 @@ impl Agents {
     fn second_lines(&self, section: &Section, pick: &Pick) -> Vec<String> {
         let mut lines = vec![self.second_line(section, pick)];
         match pick {
+            Pick::Missing(agent) if section.install(*agent).is_some() => {}
             Pick::Missing(_) => lines.push("Not installed".to_owned()),
             Pick::Profile(id) => {
                 let Some(profile) = section.profile(id) else { return lines };
@@ -657,8 +728,9 @@ impl Agents {
                 if !version.is_empty() {
                     lines.push(version);
                 }
-                if let End::Behind { installed, .. } = end {
-                    lines.push(installed);
+                match end {
+                    End::Behind { installed, .. } | End::Goes { installed, .. } if !installed.is_empty() => lines.push(installed),
+                    _ => {}
                 }
             }
         }
@@ -673,11 +745,6 @@ impl Agents {
         let window = new_tab::shown_window(&told)?;
         let (left, tone) = new_tab::left_of(window);
         Some((left, tone, limits::said(window, self.used).0))
-    }
-
-    /// Whether a row's agent can be brought up to date.
-    fn row_behind(section: &Section, profile: &Profile) -> bool {
-        matches!(section.end(profile), End::Behind { .. })
     }
 
     pub fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
@@ -702,14 +769,15 @@ impl Agents {
         // read, Check Again, New Profile, "…", and Update N Agents.
         let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
         let count = self.sections.len();
-        let words = HeadWords::of(self);
+        let head_rect = self.inside.map_or(head, |place| place.head_rect(scale));
+        let words = HeadWords::of(self, head_rect, scale);
         let (buttons, head_spots) = words.buttons();
         let bits = words.bits();
-        let page_head = page::head_at(self.inside.map_or(head, |place| place.head_rect(scale)), &words.head(&buttons, &bits), scale);
+        let page_head = page::head_at(head_rect, &words.head(&buttons, &bits), scale);
         // Its computers, on a line of their own under the head.
         let (mut tabs_box, mut tabs) = (None, Vec::new());
         if count > 1 {
-            let tab_words: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
+            let tab_words: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.titled(s.most_behind()), scale) + px(20.)).collect();
             let need: i32 = tab_words.iter().sum::<i32>() + px(4.);
             let (line_x, line_y, room) = (sheet.x + px(20.), head.y + head.height + px(4.), sheet.width - px(40.));
             head.height += px(36.);
@@ -724,6 +792,9 @@ impl Agents {
         }
         let section = self.section();
         let body = Rect { x: sheet.x, y: head.y + head.height + px(1.), width: sheet.width, height: (sheet.y + sheet.height - head.y - head.height - px(1.)).max(0) };
+        // How the updates go stands over all of it.
+        let going = self.lay_going(body, scale);
+        let body = Rect { y: body.y + going.rect.height, height: (body.height - going.rect.height).max(0), ..body };
         let tiles = width < px(LEAST);
         let list_w = if tiles { px(LIST_TILES) } else { (width - px(480.)).clamp(px(LIST_LEAST), px(LIST)) };
         let mut layout = Layout {
@@ -746,9 +817,17 @@ impl Agents {
             foot: Vec::new(),
             top: Vec::new(),
             earlier: None,
+            going,
+            printed: self.lay_printed(body, scale),
             tiles,
             scale,
         };
+        // What an update printed takes the place of the list and the detail.
+        if layout.printed.is_some() {
+            layout.list = Rect { width: 0, ..body };
+            layout.detail = body;
+            return layout;
+        }
         let Some(section) = section else { return layout };
         if section.profiles.is_none() {
             layout.earlier = Some(Rect { x: body.x + px(22.), y: body.y + px(18.), width: body.width - px(44.), height: px(20.) });
@@ -1042,7 +1121,7 @@ impl Agents {
         }
         // Install runs here only; another computer's rows have Copy alone.
         let here = !section.connection.remote();
-        let button_w = if here { welcome::install_button_wide(scale) } else { 0 };
+        let words = welcome::install_button(section.keeps);
         let missing: Vec<Agent> = self.rows().into_iter().filter_map(|pick| match pick {
             Pick::Missing(agent) => Some(agent),
             Pick::Profile(_) => None,
@@ -1050,17 +1129,21 @@ impl Agents {
         for agent in &missing {
             let Some(entry) = welcome::catalogue::entry(*agent) else { continue };
             let line = entry.line();
+            // One that is on its way is told over the list, with what can be
+            // done about it.
+            let words = here.then(|| if self.installs(*agent) { "Installing…" } else { words });
+            let button_w = words.map_or(0, |words| welcome::install_button_wide(words, scale));
             let row = welcome::install_row_at(Rect { x, y, width, height: 0 }, &line, button_w, scale);
-            parts.push((Part::InstallRow(*agent, line, here), row.row));
+            parts.push((Part::InstallRow(*agent, line, words), row.row));
             parts.push((Part::CopyLine(*agent), row.copy));
-            if let Some(b) = row.button {
-                parts.push((Part::Button(Spot::Install(*agent), welcome::INSTALL_BUTTON.to_owned(), Look::Plain), b));
+            if let (Some(b), Some(words)) = (row.button, words) {
+                parts.push((Part::Button(Spot::Install(*agent), words.to_owned(), Look::Plain), b));
             }
             y = row.row.y + row.row.height + px(8.);
         }
         if !missing.is_empty() {
             y += px(4.);
-            for line in lines_of(&welcome::install_note(&missing, here, &section.place()), Style::Note, width, 5, scale) {
+            for line in lines_of(&welcome::install_note(&missing, here, section.keeps, &section.place()), Style::Note, width, 5, scale) {
                 parts.push((Part::Words(line, Ink::Tertiary, Style::Note), Rect { x, y, width, height: px(16.) }));
                 y += px(17.);
             }
@@ -1363,6 +1446,14 @@ impl Agents {
         y += px(TILE + 8.);
         if wrap {
             y += px(CONTROL + 8.);
+        }
+        // One of before 0.42.2 can only open a Terminal for it.
+        if !section.keeps && self.removing.is_none() && matches!(section.end(&profile), End::Behind { act: Some(Act::Update), .. }) {
+            for words in lines_of(EARLIER, Style::Note, r.width, 2, scale) {
+                parts.push((Part::Words(words, Ink::Tertiary, Style::Note), Rect { x: r.x, y, width: r.width, height: px(16.) }));
+                y += px(17.);
+            }
+            y += px(4.);
         }
         // Its head ends here: it stays as what follows scrolls.
         let head = Some((parts.len(), y - r.y));
@@ -1866,6 +1957,15 @@ impl Agents {
         }
     }
 
+    /// Puts `text` on the pasteboard, which the button of `spot` says for a
+    /// moment.
+    fn copy(&mut self, view: View, spot: Spot, text: &str, waker: &Waker) {
+        if !text.is_empty() && view.set_pasteboard_text(text).is_ok() {
+            self.copied = Some((spot, Instant::now()));
+            waker.wake_after(COPIED_FOR + Duration::from_millis(5));
+        }
+    }
+
     /// Whether the Copy Command of `spot` was pressed a moment ago.
     fn was_copied(&self, spot: &Spot) -> bool {
         self.copied.as_ref().is_some_and(|(copied, at)| copied == spot && at.elapsed() < COPIED_FOR)
@@ -1874,7 +1974,12 @@ impl Agents {
     /// Whether `spot` is the Update or "Update N Agents" that was pressed
     /// and waits.
     fn waits(&self, spot: &Spot) -> bool {
-        self.pressing.as_ref().is_some_and(|pressing| pressing.spot == *spot)
+        if let Spot::Install(agent) = spot
+            && self.installs(*agent)
+        {
+            return true;
+        }
+        self.pressing.as_ref().is_some_and(|pressing| pressing.spot == *spot) || self.starts.as_ref().is_some_and(|(pressed, _)| pressed == spot)
     }
 
     /// The controls Tab goes through, in the detail's order.
@@ -1883,6 +1988,10 @@ impl Agents {
         // from a name to its value and to the next row's name.
         let mut controls: Vec<Spot> = layout.top.iter().chain(&layout.parts).chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_))).collect();
         controls.dedup();
+        // What stands over the list comes first, as it is read first.
+        let over = layout.going.buttons.iter().map(|(spot, ..)| spot.clone()).chain(layout.going.away.map(|_| Spot::Away));
+        let printed = layout.printed.iter().flat_map(|_| [Spot::Printed, Spot::PrintedCopy, Spot::PrintedClose]);
+        controls.splice(0..0, over.chain(printed));
         // What stands over a profile's name comes after all under it: how
         // every limit is said, then its head's Duplicate… and Remove…, the
         // very last. Tab from the list reaches its name first, and Shift-Tab
@@ -1961,11 +2070,24 @@ impl Agents {
             return Outcome::Stay;
         }
         match spot {
-            Spot::Tab(at) => self.choose_tab(at),
+            Spot::Tab(at) => {
+                self.close_output();
+                self.choose_tab(at);
+            }
             Spot::Refresh => return Outcome::Refresh,
-            Spot::UpdateAll => {
-                let ids = self.section().map(Section::updatable).unwrap_or_default();
-                self.press_update(spot, ids, waker);
+            Spot::UpdateAll => self.update_all(waker),
+            Spot::UpdateWhere => return Outcome::Where(layout.rect(self, &Spot::UpdateWhere).unwrap_or_default()),
+            Spot::Going(Deed::Command, at, id) => {
+                let command = self.command_of(at, id);
+                self.copy(view, spot, &command, waker);
+            }
+            Spot::Going(deed, at, id) => return self.press_going(deed, at, id, waker),
+            Spot::Away => self.press_away(waker),
+            Spot::Printed => self.focus = Some(Spot::Printed),
+            Spot::PrintedClose => self.close_output(),
+            Spot::PrintedCopy => {
+                let printed = self.output.as_ref().map(|output| output.said.field.value.clone()).unwrap_or_default();
+                self.copy(view, spot, &printed, waker);
             }
             Spot::Row(pick) => {
                 self.leave_form();
@@ -1983,22 +2105,22 @@ impl Agents {
             Spot::More => return Outcome::More(layout.rect(self, &Spot::More).unwrap_or_default()),
             Spot::Update(ref id) => {
                 let ids = vec![id.clone()];
-                self.press_update(spot, ids, waker);
+                if self.section().is_some_and(|section| section.keeps) {
+                    self.begin(spot, vec![(section, ids)], waker);
+                } else {
+                    self.press_update(spot, ids, waker);
+                }
             }
+            Spot::Install(agent) if self.installs(agent) => {}
+            Spot::Install(agent) if self.section().is_some_and(|section| section.keeps) => self.begin_install(section, agent, waker),
             Spot::Install(agent) => return Outcome::Install(agent),
             Spot::CopyLine(agent) => {
                 let line = crate::app::welcome::catalogue::entry(agent).map(|entry| entry.line()).unwrap_or_default();
-                if !line.is_empty() && view.set_pasteboard_text(&line).is_ok() {
-                    self.copied = Some((spot, Instant::now()));
-                    waker.wake_after(COPIED_FOR + Duration::from_millis(5));
-                }
+                self.copy(view, spot, &line, waker);
             }
             Spot::Copy(ref id) => {
                 let command = self.section().and_then(|s| s.connection.version(id)).map(|told| told.command).unwrap_or_default();
-                if !command.is_empty() && view.set_pasteboard_text(&command).is_ok() {
-                    self.copied = Some((spot, Instant::now()));
-                    waker.wake_after(COPIED_FOR + Duration::from_millis(5));
-                }
+                self.copy(view, spot, &command, waker);
             }
             Spot::OwnLogin(id) => self.own_login(&id, true, waker),
             Spot::SharedLogin(id) => self.own_login(&id, false, waker),
@@ -2111,7 +2233,7 @@ impl Agents {
     /// the word `head_chosen` takes.
     pub fn folded_head(&self, size: (usize, usize), scale: f64) -> Vec<(String, &'static str)> {
         let layout = self.lay_out(size, scale);
-        let words = HeadWords::of(self);
+        let words = HeadWords::of(self, layout.page_head.rect, scale);
         let (buttons, _) = words.buttons();
         layout
             .page_head
@@ -2139,13 +2261,24 @@ impl Agents {
                 self.begin_add();
                 self.detail_top = 0.;
             }
-            "update-all" => {
-                let ids = self.section().map(Section::updatable).unwrap_or_default();
-                self.press_update(Spot::UpdateAll, ids, waker);
-            }
+            "update-all" => self.update_all(waker),
             _ => {}
         }
         Outcome::Stay
+    }
+
+    /// Update N Agents: of every computer that keeps its updates; the tab's
+    /// own, in a Terminal, where that is an earlier one.
+    pub fn update_all(&mut self, waker: &Waker) {
+        if self.earlier_updates() {
+            let ids = self.section().map(Section::updatable).unwrap_or_default();
+            self.press_update(Spot::UpdateAll, ids, waker);
+        } else {
+            let which = self.behind();
+            // What it leaves out is named with what it does.
+            self.names_left = !which.is_empty();
+            self.begin(Spot::UpdateAll, which, waker);
+        }
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
@@ -2281,8 +2414,15 @@ impl Agents {
                         None if self.removing.is_some() => self.cancel_remove(),
                         None if self.env_removing.is_some() => self.keep_key(),
                         None if self.adding.is_some() => self.cancel_add(),
+                        None if self.output.is_some() => self.close_output(),
                         None => return Outcome::Close,
                     },
+                    // What a program printed is read, not written.
+                    _ if self.focus == Some(Spot::Printed) && going::reads(key) => {
+                        if let (Some(output), Some(printed)) = (&mut self.output, &layout.printed) {
+                            output.said.key(view, key, printed.words, scale);
+                        }
+                    }
                     (0x30, 0 | modifiers::SHIFT) => {
                         let controls = self.controls(&layout);
                         if !controls.is_empty() {
@@ -2432,6 +2572,11 @@ impl Agents {
                     field.composing_cursor = *selected;
                 }
             }
+            Event::Copy if self.focus == Some(Spot::Printed) => {
+                if let Some(words) = self.output.as_ref().and_then(|output| output.said.field.selected_text()) {
+                    let _ = view.set_pasteboard_text(words);
+                }
+            }
             Event::Copy => {
                 if let Some(field) = field.and_then(|control| self.field(control))
                     && let Some(words) = field.selected_text()
@@ -2442,7 +2587,13 @@ impl Agents {
             Event::Scroll(scroll) => {
                 let (x, y) = (scroll.x, scroll.y);
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
-                if layout.rows_view.contains(x, y) {
+                if let Some(printed) = layout.printed.as_ref().filter(|printed| printed.words.contains(x, y)) {
+                    if let Some(output) = &self.output {
+                        output.said.scroll(scroll.dy, scroll.precise, printed.words, scale);
+                    }
+                } else if layout.going.view.contains(x, y) && layout.going.room(scale) > 0. {
+                    (self.going_top, self.going_to) = ((layout.going.top - by).clamp(0., layout.going.room(scale)), None);
+                } else if layout.rows_view.contains(x, y) {
                     let room = f64::from((layout.rows_full - layout.rows_view.height).max(0)) / scale;
                     self.list_top = (self.list_top - by).clamp(0., room);
                 } else if layout.detail_view.contains(x, y) {
@@ -2456,7 +2607,7 @@ impl Agents {
                 match mouse.kind {
                     MouseKind::Moved => {
                         window::set_pointer(match &spot {
-                            Some(Spot::Field(_)) => Pointer::Text,
+                            Some(Spot::Field(_) | Spot::Printed) => Pointer::Text,
                             Some(spot) if spot.pressable() => Pointer::Link,
                             _ => Pointer::Arrow,
                         });
@@ -2499,6 +2650,13 @@ impl Agents {
                                 text.pointer_in(face(control), mouse, words, scale);
                             }
                         }
+                        Some(Spot::Printed) => {
+                            self.blur(&waker);
+                            self.focus = Some(Spot::Printed);
+                            if let (Some(output), Some(printed)) = (&mut self.output, &layout.printed) {
+                                output.said.mouse(mouse, printed.words, scale);
+                            }
+                        }
                         Some(spot) => {
                             if !matches!(spot, Spot::Row(_) | Spot::Tab(_)) {
                                 self.focus = self.focus.take().filter(|focus| *focus == spot || matches!(focus, Spot::Field(_)));
@@ -2510,6 +2668,11 @@ impl Agents {
                             self.focus = None;
                         }
                     },
+                    MouseKind::Dragged | MouseKind::Up if self.focus == Some(Spot::Printed) => {
+                        if let (Some(output), Some(printed)) = (&mut self.output, &layout.printed) {
+                            output.said.mouse(mouse, printed.words, scale);
+                        }
+                    }
                     MouseKind::Dragged | MouseKind::Up => {
                         if let Some(control) = field
                             && let Some(r) = layout.rect(self, &Spot::Field(control))
@@ -2586,18 +2749,18 @@ impl Agents {
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         // Its part of the head.
         {
-            let words = HeadWords::of(self);
+            let words = HeadWords::of(self, layout.page_head.rect, scale);
             let (buttons, _) = words.buttons();
             let bits = words.bits();
             let of = |spot: &Option<Spot>| spot.as_ref().and_then(|spot| layout.head_part(spot));
-            let pressed = [Spot::UpdateAll].into_iter().find(|spot| self.waits(spot)).and_then(|spot| layout.head_part(&spot));
+            let pressed = [Spot::UpdateAll, Spot::UpdateWhere].into_iter().find(|spot| self.waits(spot)).and_then(|spot| layout.head_part(&spot));
             let lit = page::Lit { hover: of(&self.hover), pressed, keys: of(&self.focus) };
             page::head(&mut p, &layout.page_head, &words.head(&buttons, &bits), lit, theme, &mut |_, _, _| {});
         }
         // The computers as the window's segments.
         if let Some(r) = layout.tabs_box {
             let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();
-            let titles: Vec<String> = layout.tabs.iter().map(|&(at, _)| self.sections.get(at).map(|s| visible(&s.title)).unwrap_or_default()).collect();
+            let titles: Vec<String> = layout.tabs.iter().map(|&(at, _)| self.sections.get(at).map(|s| visible(&s.titled(s.updatable().len()))).unwrap_or_default()).collect();
             let words: Vec<&str> = titles.iter().map(String::as_str).collect();
             let chosen = layout.tabs.iter().position(|&(at, _)| at == self.tab);
             let hover = layout.tabs.iter().position(|&(at, _)| lit(&Spot::Tab(at)));
@@ -2605,6 +2768,11 @@ impl Agents {
         }
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
+        self.draw_going(&mut p, &layout, theme);
+        if let Some(printed) = &layout.printed {
+            self.draw_printed(&mut p, printed, theme);
+            return caret;
+        }
         let Some(section) = self.section() else { return caret };
         if let Some(r) = layout.earlier {
             p.text(r, &Agents::without_profiles(section), Style::Quiet, Align::Start, c.secondary);
@@ -2651,10 +2819,8 @@ impl Agents {
             };
             draw_tile(&mut p, tile, agent, profile.is_none(), theme);
             if layout.tiles {
-                if let Some(profile) = profile
-                    && Self::row_behind(section, profile)
-                {
-                    p.fill(Rect { x: tile.x + tile.width - p.px(4.), y: tile.y - p.px(2.), width: p.px(6.), height: p.px(6.) }, 3., tint(theme.accent(), 0xff));
+                if let Some(marked) = profile.and_then(|profile| section.marked(profile)) {
+                    p.fill(Rect { x: tile.x + tile.width - p.px(4.), y: tile.y - p.px(2.), width: p.px(6.), height: p.px(6.) }, 3., tint(marked.ink(theme), 0xff));
                 }
                 continue;
             }
@@ -2682,10 +2848,19 @@ impl Agents {
                     marks::ring(&mut p, ring, 0., Tone::Plain, theme);
                     end = ring.x - p.px(6.);
                 }
-                if Self::row_behind(section, profile) {
-                    let dot = Rect { x: end - p.px(6.), y: r.y + (r.height - p.px(6.)) / 2, width: p.px(6.), height: p.px(6.) };
-                    p.fill(dot, 3., tint(theme.accent(), 0xff));
-                    end = dot.x - p.px(6.);
+                match section.marked(profile) {
+                    None => {}
+                    Some(Marked::Behind) => {
+                        let dot = Rect { x: end - p.px(6.), y: r.y + (r.height - p.px(6.)) / 2, width: p.px(6.), height: p.px(6.) };
+                        p.fill(dot, 3., tint(theme.accent(), 0xff));
+                        end = dot.x - p.px(6.);
+                    }
+                    // How its update stands, in the dot's place.
+                    Some(marked) => {
+                        let sign = Rect { x: end - p.px(14.), width: p.px(14.), ..*r };
+                        p.sized(sign, marked.icon(self.step.get()), 14., marked.ink(theme));
+                        end = sign.x - p.px(6.);
+                    }
                 }
             }
             let x = tile.x + tile.width + p.px(11.);
@@ -2949,7 +3124,7 @@ impl Agents {
                     }
                 }
                 Part::InstallRow(agent, line, button) => {
-                    let button_w = if *button { crate::app::welcome::install_button_wide(scale) } else { 0 };
+                    let button_w = button.map_or(0, |words| crate::app::welcome::install_button_wide(words, scale));
                     let row = crate::app::welcome::install_row_at(Rect { height: 0, ..*r }, line, button_w, scale);
                     let spot = Spot::CopyLine(*agent);
                     crate::app::welcome::paint_install_row(&mut p, &row, *agent, self.was_copied(&spot), lit(&spot) || focused(&spot), theme);
@@ -2972,7 +3147,7 @@ impl Agents {
         let computer = &section.computer;
         let focused = |spot: &Spot| if self.focus.as_ref() == Some(spot) { " focused" } else { "" };
         for &(at, r) in &layout.tabs {
-            let _ = writeln!(out, "agents-tab {} {r}{} | {}", self.sections[at].computer, if at == self.tab { " chosen" } else { "" }, self.sections[at].title);
+            let _ = writeln!(out, "agents-tab {} {r}{} | {}", self.sections[at].computer, if at == self.tab { " chosen" } else { "" }, self.sections[at].titled(self.sections[at].updatable().len()));
         }
         // Its part of the head.
         if let Some(r) = layout.rect(self, &Spot::Refresh) {
@@ -2982,9 +3157,16 @@ impl Agents {
             let _ = writeln!(out, "agents-checked {}{} | {words}", computer, if layout.page_head.spots.rect(page::Part::Bit(0)).is_some() { "" } else { " hidden" });
         }
         if let Some(r) = layout.rect(self, &Spot::UpdateAll) {
-            let words = HeadWords::of(self).update.unwrap_or_default();
+            let words = HeadWords::of(self, layout.page_head.rect, scale).update.unwrap_or_default();
             let look = if self.update_look() == Look::Primary { "" } else { " plain" };
             let _ = writeln!(out, "button agents-update-all {computer} {r}{}{}{look} | {words}", if self.waits(&Spot::UpdateAll) { " pressed" } else { "" }, focused(&Spot::UpdateAll));
+        }
+        if let Some(r) = layout.rect(self, &Spot::UpdateWhere) {
+            let _ = writeln!(out, "button agents-update-where {computer} {r}{}", focused(&Spot::UpdateWhere));
+        }
+        out.push_str(&self.describe_going(&layout));
+        if layout.printed.is_some() {
+            return out;
         }
         if layout.earlier.is_some() {
             let what = if section.unread { "agents-reading" } else { "agents-earlier" };
@@ -3015,7 +3197,7 @@ impl Agents {
             match pick {
                 Pick::Profile(id) => {
                     let Some(profile) = section.profile(id) else { continue };
-                    let update = if Self::row_behind(section, profile) { " update" } else { "" };
+                    let update = section.marked(profile).map(|marked| format!(" {}", marked.word())).unwrap_or_default();
                     let _ = writeln!(out, "agents-account {computer}.{id} {r}{chosen}{update} | {} | {} | {}", profile.title, self.second_line(section, pick), ends(profile));
                     if let Some(b) = layout.row_sign_in(self, id, *r) {
                         let _ = writeln!(out, "button agents-row-sign-in {computer}.{id} {b}");
@@ -3256,7 +3438,7 @@ mod tests {
 
     /// The lab: Claude Code Personal 12% and Work 81%, Codex 59% and behind,
     /// Pi on its own key, Antigravity signed out, OpenCode not installed.
-    fn lab() -> Agents {
+    pub(super) fn lab() -> Agents {
         let now = limits::now();
         let window = |kind, scope: &str, used, resets| Window { kind, scope: scope.into(), used, resets: Some(now + resets), binds: false };
         let usage = |plan: &str, used: f32| Told::Left(Usage { plan: plan.into(), windows: vec![window(Kind::FiveHours, "", 10., 10_000), window(Kind::Week, "", used, 300_000), window(Kind::Week, "Opus", 6., 300_000)], ..Default::default() }, Some(1));

@@ -1574,6 +1574,12 @@ impl Bar {
         hash.finish()
     }
 
+    /// How the updates of its agents stand, as the computer keeps them
+    /// (`crate::updates`): empty where there are none.
+    pub fn updates(&self) -> &str {
+        &self.sidebar.updates
+    }
+
     pub fn terminal_facts(&self, id: u32) -> Option<&Facts> {
         self.facts.get(&id)
     }
@@ -2164,10 +2170,11 @@ impl Bar {
         true
     }
 
-    /// Tells the bar's end what Update All would bring on the computer in
-    /// front, each program in a few words.
-    pub fn tell_foot_updates(&mut self, updates: Vec<String>) -> bool {
-        if !self.foot.tell_updates(updates) {
+    /// Tells the bar's end what can be updated on the connected computers,
+    /// each program in a few words, and how what goes on there stands.
+    pub fn tell_foot_updates(&mut self, updates: Vec<crate::app::foot::Offered>, going: Option<crate::app::foot::Goes>) -> bool {
+        let told = self.foot.tell_updates(updates);
+        if !(self.foot.tell_going(going) || told) {
             return false;
         }
         self.lay_out_foot();

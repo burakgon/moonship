@@ -5,7 +5,11 @@
 use super::*;
 use crate::agents::Agent;
 use crate::app::new_tab::Told;
+use crate::updates::{Entry, Kind, State};
 use crate::app::welcome::{self, Alerts, Found, Is, Now, Outcome, Step, Welcome, catalogue, state};
+
+/// How long a row says that its install begins before the computer told it.
+const BEGUN: Duration = Duration::from_secs(3);
 
 pub(super) struct WelcomeCard {
     page: Welcome,
@@ -18,6 +22,8 @@ pub(super) struct WelcomeCard {
     adding: Option<mpsc::Receiver<Result<usize, String>>>,
     /// The agents whose install's Terminal was open at the last look.
     installing: Vec<Agent>,
+    /// The install its computer was just asked to keep, until it tells it.
+    begun: Option<(Agent, Instant)>,
     /// Put away while an install it started runs in front: it comes back
     /// when that ends, or where its Terminal never opened.
     aside: bool,
@@ -49,7 +55,7 @@ pub(super) fn at_first_start() -> Option<WelcomeCard> {
 impl WelcomeCard {
     pub(super) fn new(step: Step) -> WelcomeCard {
         let saved = state::path().map(|path| state::read(&path)).unwrap_or_default();
-        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), aside: false, pending: None, asked: Vec::new(), hooked: false, alerts: None, fonts: None }
+        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), begun: None, aside: false, pending: None, asked: Vec::new(), hooked: false, alerts: None, fonts: None }
     }
 }
 
@@ -131,14 +137,33 @@ impl Viewer {
         }
     }
 
-    /// Whether the page shows and takes events.
+    /// Whether the page shows and takes events. Settings, opened from it,
+    /// takes its place: it is there again as they close.
     pub(super) fn welcome_in_front(&self) -> bool {
-        self.welcome.as_ref().is_some_and(|card| !card.aside)
+        self.screen.is_none() && self.welcome.as_ref().is_some_and(|card| !card.aside)
     }
 
     /// A card it opened, or one opened over it, comes first.
     fn welcome_covered(&self) -> bool {
         self.computers.is_some() || self.hooking.is_some() || self.screen.is_some() || self.finding.is_some() || self.starting.choosing() || self.notes.is_some() || self.confirmation.is_some()
+    }
+
+    /// Whether the computer in front runs installs itself, and is this one:
+    /// the page has the others' lines to copy.
+    fn keeps_installs(&self) -> bool {
+        !self.connection.remote() && self.bar.as_ref().is_some_and(|bar| bar.projects.ready && bar.projects.updates)
+    }
+
+    /// The installs the computer in front keeps.
+    fn kept_installs(&self) -> Vec<Entry> {
+        let mut kept = self.bar.as_ref().map(|bar| crate::updates::read(bar.updates())).unwrap_or_default();
+        kept.retain(|entry| entry.kind == Kind::Install);
+        kept
+    }
+
+    /// Whether something on the page turns while it is looked at.
+    pub(super) fn welcome_turns(&self) -> bool {
+        self.welcome_in_front() && (self.welcome.as_ref().is_some_and(|card| card.begun.is_some()) || self.kept_installs().iter().any(|entry| !entry.state.over()))
     }
 
     /// The agents whose install's Terminal is open on the computer in front.
@@ -164,14 +189,21 @@ impl Viewer {
         let ready = bar.is_some_and(|bar| bar.projects.ready);
         let profiles = bar.filter(|_| ready).and_then(|bar| bar.projects.profiles.as_ref());
         let installing = self.installs_open();
+        let kept = self.kept_installs();
+        let begun = self.welcome.as_ref().and_then(|card| card.begun).map(|(agent, _)| agent);
         let connection = &self.connection;
         let agents = catalogue::CATALOGUE
             .iter()
             .map(|entry| {
                 let agent = entry.agent;
                 let profile = profiles.and_then(|profiles| profiles.iter().find(|profile| profile.agent == agent && profile.name.is_empty()).or_else(|| profiles.iter().find(|profile| profile.agent == agent)));
-                let mut found = Found { agent, is: Is::Missing, version: String::new(), plan: String::new(), at: String::new() };
-                if installing.contains(&agent) {
+                let mut found = Found { agent, is: Is::Missing, version: String::new(), plan: String::new(), at: String::new(), install: None };
+                let install = kept.iter().find(|entry| entry.profile == agent.name());
+                if let Some(entry) = install.filter(|entry| !entry.state.over()) {
+                    (found.is, found.install) = (Is::Installing, Some(entry.clone()));
+                    return found;
+                }
+                if begun == Some(agent) || installing.contains(&agent) {
                     found.is = Is::Installing;
                     return found;
                 }
@@ -179,10 +211,13 @@ impl Viewer {
                     // A computer of before profiles tells its agents alone.
                     found.is = match (ready, profiles.is_some()) {
                         (false, _) => Is::Checking,
+                        // Installed, and not listed yet.
+                        (true, true) if install.is_some_and(|entry| entry.state == State::Done) => Is::Checking,
                         (true, true) => Is::Missing,
                         (true, false) if connection.available(agent) => Is::Ready,
                         (true, false) => Is::Missing,
                     };
+                    found.install = install.filter(|entry| entry.state != State::Done).cloned();
                     return found;
                 };
                 if let Some(told) = connection.version(&profile.id) {
@@ -236,6 +271,8 @@ impl Viewer {
             projects: roots.len(),
             computers: self.fleet.machines(&self.connection).len(),
             here: !connection.remote(),
+            keeps: self.keeps_installs(),
+            turned: self.turned_step(),
             place,
         }
     }
@@ -289,7 +326,10 @@ impl Viewer {
         }
         // An install ended: its agent is listed once the computer is asked
         // again, and the page comes back where it was put away for it.
-        let open = self.installs_open();
+        let mut open = self.installs_open();
+        // What its computer keeps is told in the page's own rows.
+        open.extend(self.kept_installs().iter().filter(|entry| !entry.state.over()).filter_map(|entry| Agent::offered(&entry.profile)));
+        card.begun.take_if(|(agent, at)| open.contains(agent) || at.elapsed() > BEGUN);
         // One that ended before it was ever seen running, as an install
         // that fails at once does, brings the page back as well.
         let ended = card.pending.as_ref().is_some_and(|(agent, _, before)| self.installs().iter().any(|(id, of, running)| of == agent && !running && !before.contains(id)));
@@ -301,8 +341,10 @@ impl Viewer {
             if let Some(bar) = &mut self.bar {
                 bar.projects.refresh();
             }
-            card.aside = false;
-            card.page.go(Step::Agents);
+            if card.aside {
+                card.aside = false;
+                card.page.go(Step::Agents);
+            }
         }
         card.installing = open;
         if card.hooked && self.hooking.is_none() {
@@ -374,6 +416,14 @@ impl Viewer {
             Outcome::Stay => {}
             Outcome::Close => self.close_welcome(view),
             Outcome::Install(agent) => self.install_agent(view, agent),
+            Outcome::Answer(agent) => self.answer_install(view, agent),
+            Outcome::Output(agent) => {
+                let id = self.kept_installs().iter().find(|entry| entry.profile == agent.name()).map(|entry| entry.id);
+                self.open_agents(view, crate::app::agents::Show::First);
+                if let (Some(card), Some(id)) = (&mut self.agents_card, id) {
+                    card.show_output(self.connection.name(), id, &view.waker());
+                }
+            }
             Outcome::SignIn(agent) => {
                 let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()).and_then(|profiles| profiles.iter().find(|profile| profile.agent == agent && profile.name.is_empty()).cloned());
                 if let Some(profile) = profile {
@@ -481,9 +531,39 @@ impl Viewer {
     /// Opens the Terminal that installs `agent` by its makers' line, in
     /// front, where the person watches it; the page waits aside until it
     /// ends.
+    ///
+    /// Where the computer keeps its installs it is asked for one, and the
+    /// page stays: its row tells how it goes.
     fn install_agent(&mut self, view: View, agent: Agent) {
+        if self.keeps_installs() {
+            let asked = Entry { kind: Kind::Install, profile: agent.name().to_owned(), title: agent.title().to_owned(), ..Entry::default() }.asked();
+            if self.requests.send((Request::Updates(vec!["start".into(), asked]), None)).is_ok()
+                && let Some(card) = &mut self.welcome
+            {
+                card.begun = Some((agent, Instant::now()));
+                view.waker().wake_after(BEGUN + Duration::from_millis(5));
+            }
+            view.request_frame();
+            return;
+        }
         let before = self.installs().into_iter().map(|(id, _, _)| id).collect();
         if !self.open_install(view, agent) {
+            return;
+        }
+        if let Some(card) = &mut self.welcome {
+            card.aside = true;
+            card.pending = Some((agent, Instant::now(), before));
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    /// Brings to the front the Terminal of an install that asks something,
+    /// which nobody saw until now; the page waits aside until it ends.
+    fn answer_install(&mut self, view: View, agent: Agent) {
+        let Some(id) = self.kept_installs().iter().find(|entry| entry.profile == agent.name()).map(|entry| entry.id) else { return };
+        let before = self.installs().into_iter().map(|(id, _, _)| id).collect();
+        if !self.show_kept(view, id) {
             return;
         }
         if let Some(card) = &mut self.welcome {
@@ -536,7 +616,7 @@ impl Viewer {
     }
 
     pub(super) fn draw_welcome(&self, over: &mut Vec<Mark<'_>>) {
-        let Some(card) = self.welcome.as_ref().filter(|card| !card.aside) else { return };
+        let Some(card) = self.welcome.as_ref().filter(|_| self.welcome_in_front()) else { return };
         let now = self.welcome_now();
         card.page.draw(&now, self.size, self.glyphs.scale, &self.theme, over);
         // The skill's question, asked from it, stands over it.
@@ -546,7 +626,7 @@ impl Viewer {
     }
 
     pub(super) fn describe_welcome(&self) -> String {
-        let Some(card) = self.welcome.as_ref().filter(|card| !card.aside) else { return String::new() };
+        let Some(card) = self.welcome.as_ref().filter(|_| self.welcome_in_front()) else { return String::new() };
         let now = self.welcome_now();
         card.page.describe(&now, self.size, self.glyphs.scale)
     }

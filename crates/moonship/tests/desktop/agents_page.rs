@@ -851,7 +851,7 @@ fn the_keys_go_through_the_list_and_the_detail_and_return_presses() {
 }
 
 #[test]
-fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_state() {
+fn each_version_says_its_state_and_an_update_under_an_agent_at_work_asks_nothing() {
     let host = Client::new();
     let now = clock();
     lab(&host.0, now);
@@ -882,19 +882,17 @@ fn update_all_asks_first_while_an_agent_is_at_work_and_each_version_says_its_sta
     assert_eq!(state(&mut app, "local.opencode", "agents-missing"), " | not installed");
     // Update 1 Agent: Codex alone, for Pi's command is the person's.
     reads(&mut app, "button agents-update-all local ", " | Update 1 Agent");
-    // A Codex at work: asked first.
+    // A Codex at work: its updater lays the new version beside the old one,
+    // so nothing is asked and nothing waited for.
     let script = "printf '\\033]7501;state=working:app=codex\\007'; exec cat";
     let out = guarded(&mut host.command(&["open", "--", "/bin/sh", "-c", script])).output().unwrap();
     assert!(out.status.success(), "{out:?}");
     until(|| host.ok(&["status"]).lines().any(|line| line.contains("\tworking\t-\tcodex\t")));
-    let before = host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let before = tabs(&host);
     app.click("button agents-update-all local");
-    see(&mut app, "\nupdate card ");
-    assert!(line(&mut app, "update card ").ends_with(" Update Codex now?"), "{}", app.scene());
-    app.click("update cancel");
-    until(|| !app.scene().contains("\nupdate card "));
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count(), before);
+    until(|| line(&mut app, "agents-account local.codex ").contains(" · 0.179.0 | "));
+    assert_eq!(tabs(&host), before);
+    assert!(!app.scene().contains("\nupdate card "), "{}", app.scene());
     see(&mut app, "\nagents page ");
 }
 
@@ -1628,7 +1626,6 @@ fn a_computer_of_before_shows_a_profiles_program_and_the_names_of_its_variables_
         assert!(!scene.contains(offered), "{offered}: {scene}");
     }
 }
-
 
 #[test]
 fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_marks_its_field() {

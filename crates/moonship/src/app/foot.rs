@@ -51,6 +51,9 @@ pub const EVERY: Duration = Duration::from_secs(10 * 60);
 /// How often the window looks for the servers of the computer in front
 /// while it keeps up.
 pub const LOOK: Duration = Duration::from_secs(30);
+/// How often it asks a computer that is not in front for the versions of its
+/// agents: they are kept that long there.
+pub const HOURLY: Duration = Duration::from_secs(60 * 60);
 
 /// What a profile of the computer in front has left, as a chip says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +77,6 @@ impl Plan {
     pub fn called(&self) -> &str {
         if self.name.is_empty() { self.agent.title() } else { &self.name }
     }
-
 }
 
 /// The profiles each first of a reading, in their order: one that shares
@@ -96,8 +98,6 @@ pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Ve
         })
         .collect()
 }
-
-
 
 /// The cup at the bar's end, as the computer in front is kept awake
 /// (0.31): held now, lit with its words; allowed but not needed now, dim;
@@ -124,9 +124,11 @@ pub struct Foot {
     /// Whether what is said is what was used rather than what is left, as
     /// the card's Left / Used says.
     pub used: bool,
-    /// What Update All would bring there, each program as the tip says
-    /// it: `Codex 0.178.0 → 0.179.0`.
-    updates: Vec<String>,
+    /// What can be updated on the connected computers, each program as the
+    /// tip says it: `Codex 0.178.0 → 0.179.0`.
+    updates: Vec<Offered>,
+    /// How those that go on stand, in the updates' place while any does.
+    going: Option<Goes>,
     /// Its development servers, each its tool and port, as last looked.
     servers: Vec<(&'static str, u16)>,
     /// How the computer in front is kept awake, and whether it is this
@@ -137,7 +139,7 @@ pub struct Foot {
 
 impl Default for Foot {
     fn default() -> Self {
-        Foot { on: true, computer: String::new(), plans: Vec::new(), front: None, used: false, updates: Vec::new(), servers: Vec::new(), awake: None, laid: Laid::default() }
+        Foot { on: true, computer: String::new(), plans: Vec::new(), front: None, used: false, updates: Vec::new(), going: None, servers: Vec::new(), awake: None, laid: Laid::default() }
     }
 }
 
@@ -359,9 +361,9 @@ impl Foot {
         true
     }
 
-    /// What Update All would bring on the computer in front, as the Agents
-    /// card counts it: whether that changes what it shows.
-    pub fn tell_updates(&mut self, updates: Vec<String>) -> bool {
+    /// What the button at the head of the Agents page would bring, on every
+    /// connected computer: whether that changes what it shows.
+    pub fn tell_updates(&mut self, updates: Vec<Offered>) -> bool {
         if self.updates == updates {
             return false;
         }
@@ -369,22 +371,45 @@ impl Foot {
         true
     }
 
-    /// What its end says of the updates: `2 agents to update`.
+    /// How the updates that go on stand, while any does: whether that
+    /// changes what it shows. Those that go on only where nothing is heard
+    /// of them leave its place to what can be updated.
+    pub fn tell_going(&mut self, going: Option<Goes>) -> bool {
+        let going = going.filter(|going| !going.away || self.updates.is_empty());
+        std::mem::replace(&mut self.going, going) != self.going
+    }
+
+    /// What its end says of the updates: `2 agents to update`, and of those
+    /// that go on, `Updating 2 of 5…`.
     fn updates_word(&self) -> String {
-        match self.updates.len() {
+        if let Some(going) = &self.going {
+            return going.word.clone();
+        }
+        match self.to_update() {
             1 => "1 agent to update".into(),
             n => format!("{n} agents to update"),
         }
     }
 
-    /// What each update would change, the first three: `Codex 0.178.0 →
-    /// 0.179.0, Pi 1.9.0 → 1.10.0`.
+    fn to_update(&self) -> usize {
+        self.updates.iter().map(|offered| offered.agents.len()).sum()
+    }
+
+    /// What each update would change, the first three of a computer: `Codex
+    /// 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0`; a line for each computer.
     fn updates_tip(&self) -> String {
-        let mut said: Vec<&str> = self.updates.iter().take(3).map(String::as_str).collect();
-        if self.updates.len() > 3 {
-            said.push("…");
+        if let Some(going) = &self.going {
+            return going.tip.clone();
         }
-        said.join(", ")
+        let line = |offered: &Offered| {
+            let mut said: Vec<&str> = offered.agents.iter().take(3).map(String::as_str).collect();
+            if offered.agents.len() > 3 {
+                said.push("…");
+            }
+            let said = said.join(", ");
+            if offered.on.is_empty() { said } else { format!("{}: {said}", offered.on) }
+        };
+        self.updates.iter().map(line).collect::<Vec<_>>().join("\n")
     }
 
     /// What its end says of the servers: `3 servers`.
@@ -497,7 +522,7 @@ impl Foot {
             laid.servers = piece(words(&self.servers_word()), end);
             end = laid.servers.map_or(end, |r| r.x + px(PAD) - px(DOT));
         }
-        if shows.updates && !self.updates.is_empty() {
+        if shows.updates && (!self.updates.is_empty() || self.going.is_some()) {
             laid.updates = piece(words(&self.updates_word()), end);
         }
         whole
@@ -751,7 +776,9 @@ impl Foot {
                 }
                 p.sized(icon, if state == Cup::Never { Icon::CupNever } else { Icon::Cup }, 14., ink);
             } else {
-                p.text(*r, words, Style::Note, Align::Center, quiet(*piece));
+                // An updater that asks something waits for the person.
+                let asks = *piece == Piece::Updates && self.going.as_ref().is_some_and(|going| going.asks);
+                p.text(*r, words, Style::Note, Align::Center, if asks { theme.status_label("blocked") } else { quiet(*piece) });
             }
             // A dot between two.
             if at + 1 < ends.len() {
@@ -829,7 +856,10 @@ impl Foot {
             }
         }
         if let Some(r) = laid.updates {
-            let _ = writeln!(out, "foot-updates updates {r} {} {}", self.updates.len(), self.updates_tip());
+            let _ = match &self.going {
+                Some(going) => writeln!(out, "foot-updates updates {r} going {} | {}", going.word, going.tip.replace('\n', " ⏎ ")),
+                None => writeln!(out, "foot-updates updates {r} {} {}", self.to_update(), self.updates_tip().replace('\n', " ⏎ ")),
+            };
         }
         if let Some(r) = laid.servers {
             let _ = writeln!(out, "foot-servers servers {r} {}", self.servers_word());
@@ -889,14 +919,65 @@ impl Asking {
     }
 }
 
-/// The Terminals that update agents on the computer in front, as the
-/// window last saw them, and those that ended since: each counts as still
-/// updating until the versions there were asked anew and have come, so
-/// that the bar never counts again what the update just brought. They are
-/// asked only while the window keeps up.
+/// What can be updated on one computer: its name, where the bar is to say it,
+/// and each agent with its versions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    pub on: String,
+    pub agents: Vec<String>,
+}
+
+/// How the updates that go on stand, on every connected computer, as the bar
+/// says it: its word, what each does, and whether one asks something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goes {
+    pub word: String,
+    pub tip: String,
+    pub asks: bool,
+    /// All that is left goes on where nothing is heard of it now.
+    pub away: bool,
+}
+
+/// One of them, for the bar.
+#[derive(Debug, Clone)]
+pub struct Going<'a> {
+    pub entry: &'a crate::updates::Entry,
+    /// Its agent, with its computer where there are several.
+    pub title: String,
+    /// What the page says of it.
+    pub says: String,
+    /// Its computer is away: how it goes there is told once it is back.
+    pub away: bool,
+}
+
+impl Goes {
+    pub fn of(all: &[Going<'_>]) -> Option<Goes> {
+        use crate::updates::{Kind, State};
+        let left: Vec<_> = all.iter().filter(|going| !going.entry.state.over()).collect();
+        let first = left.first()?;
+        let (total, over) = (all.len(), all.len() - left.len());
+        let asks = left.iter().any(|going| !going.away && matches!(going.entry.state, State::Asks(_)));
+        let (doing, what) = if all.iter().all(|going| going.entry.kind == Kind::Install) { ("Installing", "install") } else { ("Updating", "update") };
+        let word = if asks {
+            format!("An {what} asks something")
+        } else if left.iter().all(|going| going.away || matches!(going.entry.state, State::Waits(_))) {
+            if left.len() == 1 { format!("1 {what} waits") } else { format!("{} {what}s wait", left.len()) }
+        } else if total == 1 {
+            format!("{doing} {}…", first.entry.title)
+        } else {
+            format!("{doing} {} of {total}…", over + 1)
+        };
+        let tip = left.iter().take(3).map(|going| format!("{}: {}", going.title, going.says)).collect::<Vec<_>>().join("\n");
+        Some(Goes { word, tip, asks, away: left.iter().all(|going| going.away) })
+    }
+}
+
+/// What updates agents on one computer, as the window last saw it, and what
+/// ended since: each counts as still updating until the versions there were
+/// asked anew and have come, so that the bar never counts again what the
+/// update just brought. They are asked only while the window keeps up.
 #[derive(Debug, Default)]
 pub struct Updates {
-    computer: String,
     running: Vec<String>,
     /// Each that ended, and since when what was asked for it is asked.
     ended: Vec<(String, Option<Instant>)>,
@@ -910,14 +991,10 @@ pub struct Updates {
 const FIND_WITHIN: Duration = Duration::from_secs(30);
 
 impl Updates {
-    /// Takes the names of the update Terminals that run on `computer` now:
-    /// whether the versions there are to be asked anew, which is then
-    /// taken to be done. `read_since` tells whether what was asked from
-    /// then on has come.
-    pub fn tell(&mut self, computer: &str, running: Vec<String>, keeps_up: bool, now: Instant, read_since: impl Fn(Instant) -> bool) -> bool {
-        if self.computer != computer {
-            *self = Updates { computer: computer.to_owned(), ..Updates::default() };
-        }
+    /// Takes the names of what is updated there now: whether the versions
+    /// there are to be asked anew, which is then taken to be done.
+    /// `read_since` tells whether what was asked from then on has come.
+    pub fn tell(&mut self, running: Vec<String>, keeps_up: bool, now: Instant, read_since: impl Fn(Instant) -> bool) -> bool {
         self.ended.retain(|&(_, since)| !since.is_some_and(&read_since));
         let ended: Vec<String> = self.running.iter().filter(|name| !running.contains(name)).cloned().collect();
         self.ended.extend(ended.into_iter().map(|name| (name, None)));
@@ -929,30 +1006,24 @@ impl Updates {
         due
     }
 
-    /// Follows the update Terminal `id` this window opened on `computer`
-    /// for `name`, by its number: it counts as running until a list says
-    /// it ended, however soon that was.
-    pub fn follow(&mut self, computer: &str, id: u32, name: String, now: Instant) {
-        if self.computer != computer {
-            *self = Updates { computer: computer.to_owned(), ..Updates::default() };
-        }
+    /// Follows the update Terminal `id` this window opened there for `name`,
+    /// by its number: it counts as running until a list says it ended,
+    /// however soon that was.
+    pub fn follow(&mut self, id: u32, name: String, now: Instant) {
         self.followed.push((id, name, false, now));
     }
 
-    /// What the Terminals followed on `computer` update, while they run.
-    pub fn followed(&self, computer: &str) -> Vec<String> {
-        self.followed.iter().filter(|_| self.computer == computer).map(|(_, name, ..)| name.clone()).collect()
+    /// What the Terminals followed there update, while they run.
+    pub fn followed(&self) -> Vec<String> {
+        self.followed.iter().map(|(_, name, ..)| name.clone()).collect()
     }
 
-    /// What those followed on `computer` update that still run, as
-    /// `ended` tells each by its number (none where the list has it not
-    /// yet): one the list never had counts as running for `FIND_WITHIN`.
-    /// One that ended is followed no more, and counts as one that ended
-    /// also where the window never saw it run.
-    pub fn following(&mut self, computer: &str, ended: impl Fn(u32) -> Option<bool>, now: Instant) -> Vec<String> {
-        if self.computer != computer {
-            return Vec::new();
-        }
+    /// What those followed there update that still run, as `ended` tells
+    /// each by its number (none where the list has it not yet): one the list
+    /// never had counts as running for `FIND_WITHIN`. One that ended is
+    /// followed no more, and counts as one that ended also where the window
+    /// never saw it run.
+    pub fn following(&mut self, ended: impl Fn(u32) -> Option<bool>, now: Instant) -> Vec<String> {
         let (mut running, mut over) = (Vec::new(), Vec::new());
         self.followed.retain_mut(|(id, name, seen, since)| {
             let runs = match ended(*id) {
@@ -1028,9 +1099,55 @@ mod tests {
         Profile { id: id.into(), agent, title, name: name.into(), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() }
     }
 
+    /// What can be updated on the computer in front alone.
+    fn here(agents: &[&str]) -> Vec<Offered> {
+        let agents: Vec<String> = agents.iter().map(|agent| (*agent).to_owned()).collect();
+        if agents.is_empty() { Vec::new() } else { vec![Offered { on: String::new(), agents }] }
+    }
+
     fn left(windows: &[(Kind, &str, f32)], show: Option<usize>) -> Told {
         let windows = windows.iter().map(|&(kind, scope, used)| Window { kind, scope: scope.into(), used, resets: None, binds: false }).collect();
         Told::Left(Usage { plan: "Max".into(), windows, ..Default::default() }, show)
+    }
+
+    #[test]
+    fn what_goes_on_stands_in_the_place_of_what_could_be_updated() {
+        use crate::updates::{Entry, State};
+        let entry = |title: &str, state: State| Entry { title: title.into(), profile: title.to_lowercase(), from: "1".into(), to: "2".into(), state, ..Entry::default() };
+        fn all(entries: &[Entry]) -> Vec<Going<'_>> {
+            entries.iter().map(|entry| Going { entry, title: entry.title.clone(), says: entry.says(), away: false }).collect()
+        }
+        let word = |entries: &[Entry]| Goes::of(&all(entries)).map(|going| going.word);
+        assert_eq!(word(&[]), None);
+        assert_eq!(word(&[entry("Codex", State::Done), entry("Pi", State::Failed("no network".into()))]), None);
+        assert_eq!(word(&[entry("Codex", State::Runs)]).as_deref(), Some("Updating Codex…"));
+        assert_eq!(word(&[entry("Codex", State::Done), entry("Pi", State::Runs), entry("Claude Code", State::Queued)]).as_deref(), Some("Updating 2 of 3…"));
+        assert_eq!(word(&[entry("Codex", State::Done), entry("Pi", State::Waits(2))]).as_deref(), Some("1 update waits"));
+        let entries = [entry("Codex", State::Asks("Password:".into())), entry("Pi", State::Queued)];
+        let asks = Goes::of(&all(&entries)).unwrap();
+        assert_eq!((asks.word.as_str(), asks.tip.as_str(), asks.asks), ("An update asks something", "Codex: It asks “Password:”\nPi: Waits for its turn", true));
+        let install = |state: State| [Entry { kind: crate::updates::Kind::Install, ..entry("Codex", state) }];
+        assert_eq!(word(&install(State::Runs)).as_deref(), Some("Installing Codex…"));
+        assert_eq!(word(&install(State::Asks(String::new()))).as_deref(), Some("An install asks something"));
+        let mut foot = Foot::default();
+        foot.tell_updates(here(&["Pi 1 → 2"]));
+        assert!(foot.tell_going(Some(asks.clone())) && !foot.tell_going(Some(asks)));
+        assert_eq!(foot.updates_word(), "An update asks something");
+        assert!(foot.tell_going(None));
+        assert_eq!(foot.updates_word(), "1 agent to update");
+        // One that goes on where nothing is heard of it neither failed nor
+        // is done, and nobody can answer it now: it waits.
+        let mut away = all(&entries);
+        away.iter_mut().for_each(|going| going.away = true);
+        let waits = Goes::of(&away).unwrap();
+        assert_eq!((waits.word.as_str(), waits.asks, waits.away), ("2 updates wait", false, true));
+        // What can be updated meanwhile is said before it.
+        assert!(!foot.tell_going(Some(waits.clone())));
+        foot.tell_updates(Vec::new());
+        assert!(foot.tell_going(Some(waits)));
+        assert_eq!(foot.updates_word(), "2 updates wait");
+        away[1].away = false;
+        assert_eq!(Goes::of(&away).unwrap().word, "Updating 1 of 2…");
     }
 
     #[test]
@@ -1106,7 +1223,7 @@ mod tests {
         foot.tell_front(Some(("claude".into(), true)));
         assert!(foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some((Cup::Held, true))));
         assert!(!foot.tell_end(None, Some((Cup::Held, true))));
-        assert!(foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
+        assert!(foot.tell_updates(here(&["Codex 0.178.0 → 0.179.0", "Pi 1.9.0 → 1.10.0"])));
         foot.lay_out((1400, 800), 1., Some(284));
         let laid = foot.laid().clone();
         let (updates, servers, awake) = (laid.updates.unwrap(), laid.servers.unwrap(), laid.awake.unwrap());
@@ -1115,6 +1232,11 @@ mod tests {
         assert_eq!(foot.tip(Piece::Servers).unwrap(), "Vite on 5173, Python on 8000");
         assert_eq!(foot.tip(Piece::Updates).unwrap(), "Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0");
         assert_eq!(foot.updates_word(), "2 agents to update");
+        // Those of several computers together, a line for each.
+        let on = |on: &str, agents: usize| Offered { on: on.into(), agents: (1..=agents).map(|n| format!("Pi 1.{n} → 2")).collect() };
+        assert!(foot.tell_updates(vec![on("This Mac", 2), on("studio", 5)]));
+        assert_eq!(foot.updates_word(), "7 agents to update");
+        assert_eq!(foot.tip(Piece::Updates).unwrap(), "This Mac: Pi 1.1 → 2, Pi 1.2 → 2\nstudio: Pi 1.1 → 2, Pi 1.2 → 2, Pi 1.3 → 2, …");
         foot.tell("studio", Vec::new());
         foot.tell_end(None, Some((Cup::Held, false)));
         assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake now");
@@ -1148,7 +1270,7 @@ mod tests {
                     foot.tell("local", plans(&profiles, reading));
                     foot.tell_front(Some((front.into(), new)));
                     foot.tell_end(Some(vec![("Vite", 5173); servers]), awake);
-                    foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(); updates]);
+                    foot.tell_updates(here(&vec!["Codex 0.178.0 → 0.179.0"; updates]));
                     for scale in [1., 2.] {
                         let mut before = 0;
                         for width in (320..1600).step_by(9).rev() {
@@ -1204,21 +1326,17 @@ mod tests {
     fn an_update_that_ended_counts_as_updating_until_its_versions_asked_anew_have_come() {
         let (start, mut updates) = (Instant::now(), Updates::default());
         let at = |ms: u64| start + Duration::from_millis(ms);
-        assert!(!updates.tell("local", vec!["Codex".into()], true, at(0), |_| false));
+        assert!(!updates.tell(vec!["Codex".into()], true, at(0), |_| false));
         assert_eq!(updates.updating(), ["Codex"]);
         // Ended while the window is not the key window: nothing is asked
         // until it is, and it counts as updating meanwhile.
-        assert!(!updates.tell("local", Vec::new(), false, at(10), |_| true));
+        assert!(!updates.tell(Vec::new(), false, at(10), |_| true));
         assert_eq!(updates.updating(), ["Codex"]);
-        assert!(updates.tell("local", Vec::new(), true, at(20), |_| false));
-        assert!(!updates.tell("local", Vec::new(), true, at(30), |_| false));
+        assert!(updates.tell(Vec::new(), true, at(20), |_| false));
+        assert!(!updates.tell(Vec::new(), true, at(30), |_| false));
         assert_eq!(updates.updating(), ["Codex"]);
         // What was asked from then on has come: no longer.
-        assert!(!updates.tell("local", Vec::new(), true, at(40), |since| since == at(20)));
-        assert!(updates.updating().is_empty());
-        // Another computer in front starts anew.
-        updates.tell("local", vec!["Pi".into()], true, at(50), |_| false);
-        assert!(!updates.tell("studio", Vec::new(), true, at(60), |_| false));
+        assert!(!updates.tell(Vec::new(), true, at(40), |since| since == at(20)));
         assert!(updates.updating().is_empty());
     }
 
@@ -1227,34 +1345,32 @@ mod tests {
         let (start, mut updates) = (Instant::now(), Updates::default());
         let at = |ms: u64| start + Duration::from_millis(ms);
         let step = |updates: &mut Updates, ended: Option<bool>, ms: u64, read: bool| {
-            let running = updates.following("local", |id| if id == 7 { ended } else { None }, at(ms));
-            updates.tell("local", running, true, at(ms), |_| read)
+            let running = updates.following(|id| if id == 7 { ended } else { None }, at(ms));
+            updates.tell(running, true, at(ms), |_| read)
         };
         // Opened, and not in the list yet: it runs.
-        updates.follow("local", 7, "Codex".into(), at(0));
+        updates.follow(7, "Codex".into(), at(0));
         assert!(!step(&mut updates, None, 10, false));
         assert_eq!(updates.updating(), ["Codex"]);
         // The first list that has it says it ended already: the versions
         // are asked anew, and it counts as updating until they have come.
         assert!(step(&mut updates, Some(true), 20, false));
         assert_eq!(updates.updating(), ["Codex"]);
-        assert!(updates.followed("local").is_empty());
+        assert!(updates.followed().is_empty());
         assert!(!step(&mut updates, None, 30, true));
         assert!(updates.updating().is_empty());
         // One never seen in a list before it ended is asked anew too.
-        updates.follow("local", 8, "Pi".into(), at(40));
-        let running = updates.following("local", |id| (id == 8).then_some(true), at(50));
+        updates.follow(8, "Pi".into(), at(40));
+        let running = updates.following(|id| (id == 8).then_some(true), at(50));
         assert!(running.is_empty());
-        assert!(updates.tell("local", running, true, at(50), |_| false));
+        assert!(updates.tell(running, true, at(50), |_| false));
         assert_eq!(updates.updating(), ["Pi"]);
         // One a list never had goes after a while, asked anew all the same.
         let mut updates = Updates::default();
-        updates.follow("local", 9, "Claude Code".into(), at(0));
-        assert_eq!(updates.following("local", |_| None, at(1000)), ["Claude Code"]);
-        assert!(updates.following("local", |_| None, start + FIND_WITHIN + Duration::from_secs(1)).is_empty());
+        updates.follow(9, "Claude Code".into(), at(0));
+        assert_eq!(updates.following(|_| None, at(1000)), ["Claude Code"]);
+        assert!(updates.following(|_| None, start + FIND_WITHIN + Duration::from_secs(1)).is_empty());
         assert_eq!(updates.updating(), ["Claude Code"]);
-        // Of another computer, nothing.
-        assert!(updates.following("studio", |_| Some(true), at(10)).is_empty() && updates.followed("studio").is_empty());
     }
 
     #[test]

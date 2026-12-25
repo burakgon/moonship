@@ -1201,7 +1201,7 @@ impl Viewer {
             Launch::Sent { result, .. } => match result.try_recv() {
                 Ok(Ok(id)) => {
                     if let Some(updates) = job.update.take() {
-                        self.updates.follow(job.route.name(), id, updates, Instant::now());
+                        self.updates.entry(job.route.name().to_owned()).or_default().follow(id, updates, Instant::now());
                     }
                     if let Some((workspace, _)) = job.into.take()
                         && let Some(bar) = &mut self.bar

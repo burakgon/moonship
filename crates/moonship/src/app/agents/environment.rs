@@ -876,7 +876,7 @@ impl Agents {
         match spot {
             Spot::Unset(at) => Some(name(*at).map_or_else(|| "Remove this row".to_owned(), |name| format!("Remove {name}"))),
             Spot::Eye(at) => Some(if self.eye(*at) == Some(true) { "Hide its value" } else { "Show its value" }.to_owned()),
-            _ => None,
+            _ => self.deed_tip(spot),
         }
     }
 

@@ -21,6 +21,7 @@ use super::{
     theme::{DARK, LIGHT, OLED, Rgb, Theme, scale},
 };
 use crate::agents::Agent;
+use crate::updates::{Entry, State as Goes};
 use bring::Source;
 use desktop::window::{Event, KeyKind, MouseKind, Pointer, Waker, modifiers};
 pub use state::{STEPS, Step};
@@ -51,7 +52,8 @@ pub enum Is {
     Ready,
     SignedOut,
     Missing,
-    /// Its install's Terminal is open.
+    /// It is being installed: in a Terminal that is open, or as its
+    /// computer keeps it (`Found::install`).
     Installing,
     /// Installed, where whether it is signed in cannot be told without
     /// starting it: an agent that speaks ACP alone.
@@ -79,6 +81,9 @@ pub struct Found {
     pub version: String,
     pub plan: String,
     pub at: String,
+    /// How its install stands, or why it did not go through, where its
+    /// computer keeps it.
+    pub install: Option<Entry>,
 }
 
 /// Whether the system lets Moonship post alerts.
@@ -103,6 +108,11 @@ pub struct Now<'a> {
     pub computers: usize,
     /// The computer in front is this one, where installs run.
     pub here: bool,
+    /// Its computer runs installs itself and keeps how each stands: none
+    /// needs a Terminal in front.
+    pub keeps: bool,
+    /// Which step what turns is at.
+    pub turned: u8,
     pub place: String,
 }
 
@@ -172,6 +182,10 @@ pub enum Part {
     Back,
     Next,
     Install(Agent),
+    /// The Terminal of an install that asks something, to answer it there.
+    Answer(Agent),
+    /// What an install that did not go through printed.
+    Output(Agent),
     CopyLine(Agent),
     SignIn(Agent),
     AgentsPage,
@@ -206,6 +220,8 @@ impl Part {
             Part::Back => "back".into(),
             Part::Next => "next".into(),
             Part::Install(agent) => format!("install-{}", agent.name()),
+            Part::Answer(agent) => format!("answer-{}", agent.name()),
+            Part::Output(agent) => format!("output-{}", agent.name()),
             Part::CopyLine(agent) => format!("copy-{}", agent.name()),
             Part::SignIn(agent) => format!("sign-in-{}", agent.name()),
             Part::AgentsPage => "agents-page".into(),
@@ -238,6 +254,8 @@ pub enum Outcome {
     Stay,
     Close,
     Install(Agent),
+    Answer(Agent),
+    Output(Agent),
     SignIn(Agent),
     AgentsPage,
     Write(&'static str, String),
@@ -538,6 +556,8 @@ impl Welcome {
                 Outcome::Stay
             }
             Part::Install(agent) => Outcome::Install(agent),
+            Part::Answer(agent) => Outcome::Answer(agent),
+            Part::Output(agent) => Outcome::Output(agent),
             Part::CopyLine(agent) => match catalogue::entry(agent) {
                 Some(entry) => self.copy(Part::CopyLine(agent), entry.line()),
                 None => Outcome::Stay,
@@ -900,9 +920,10 @@ impl<'a> Pen<'_, '_, 'a> {
 }
 
 /// What is said under the install rows of `missing`: how an install runs,
-/// and what their lines need that not every computer has; or, of another
-/// computer, `place`, that its installs are not run from here.
-pub fn install_note(missing: &[Agent], here: bool, place: &str) -> String {
+/// on a computer that `keeps` it as on an earlier one, and what their lines
+/// need that not every computer has; or, of another computer, `place`, that
+/// its installs are not run from here.
+pub fn install_note(missing: &[Agent], here: bool, keeps: bool, place: &str) -> String {
     let needing: Vec<(Agent, Option<u8>)> = missing.iter().filter_map(|agent| Some((*agent, catalogue::entry(*agent)?.needs()?.1))).collect();
     let titles: Vec<&str> = needing.iter().map(|(agent, _)| agent.title()).collect();
     let mut needs = match titles.as_slice() {
@@ -915,7 +936,9 @@ pub fn install_note(missing: &[Agent], here: bool, place: &str) -> String {
             needs.push_str(&format!(" {}'s line needs Node.js {version} or later.", agent.title()));
         }
     }
-    if here {
+    if here && keeps {
+        format!("Each install runs its makers' own line. If it asks something, its row says so.{needs}")
+    } else if here {
         format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{needs}")
     } else {
         let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
@@ -923,15 +946,20 @@ pub fn install_note(missing: &[Agent], here: bool, place: &str) -> String {
     }
 }
 
+/// What shows what an install that did not go through printed.
+const OUTPUT: &str = "Show Output";
+
 /// The least room a row's name takes beside its button, in points: with
 /// less, the button goes under what the row says.
 const NAME_LEAST: f64 = 140.;
 
-/// The button of an install row, and how wide it is.
-pub const INSTALL_BUTTON: &str = "Install in a Terminal";
+/// The words on the button of an install row, and how wide it is.
+pub fn install_button(keeps: bool) -> &'static str {
+    if keeps { "Install" } else { "Install in a Terminal" }
+}
 
-pub fn install_button_wide(scale: f64) -> i32 {
-    the::button_wide(INSTALL_BUTTON, false, scale) + (6. * scale).round() as i32
+pub fn install_button_wide(words: &str, scale: f64) -> i32 {
+    the::button_wide(words, false, scale) + (6. * scale).round() as i32
 }
 
 /// Where the parts of an agent's install row lie: Welcome's first step
@@ -1328,9 +1356,31 @@ impl Welcome {
     /// A missing agent: the line its makers give, whole, with its Copy, and
     /// what installs it. The line goes beside the button where it fits
     /// there whole, else under the name and the button, as wide as the row.
-    fn install_row(pen: &mut Pen<'_, '_, '_>, at: Rect, agent: Agent, line: &str, button: Button<'_>, copied: bool) -> i32 {
+    fn install_row(pen: &mut Pen<'_, '_, '_>, at: Rect, agent: Agent, line: &str, button: Button<'_>, copied: bool, why: Option<&Entry>) -> i32 {
+        let scale = pen.scale;
+        let px = move |points: f64| (points * scale).round() as i32;
         let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
-        let row = install_row_at(at, line, button_w, pen.scale);
+        let mut row = install_row_at(at, line, button_w, pen.scale);
+        // Why it is not here though it was to be installed: under the rest,
+        // with what its program printed.
+        let failed = why.map(|entry| {
+            let output = entry.tells().then(|| pen.button_wide(OUTPUT));
+            let x = row.name.x;
+            let whole = row.row.x + row.row.width - px(14.) - x;
+            let beside = whole - output.map_or(0, |w| w + px(12.));
+            let below = output.is_some() && beside < px(NAME_LEAST);
+            let lines = wrap(&entry.says(), Style::Note, if below { whole } else { beside }, scale, 4);
+            let y = row.row.y + row.row.height;
+            let words_h = lines.len() as i32 * px(17.);
+            let high = if below { px(10.) + words_h + px(8. + BUTTON + 10.) } else { (words_h + px(20.)).max(px(BUTTON + 16.)) };
+            let button = output.map(|w| match below {
+                true => Rect { x, y: y + px(10.) + words_h + px(8.), width: w, height: px(BUTTON) },
+                false => Rect { x: x + whole - w, y: y + (high - px(BUTTON)) / 2, width: w, height: px(BUTTON) },
+            });
+            row.row.height += high;
+            let top = if below { y + px(10.) } else { y + (high - words_h) / 2 };
+            (y, lines.into_iter().enumerate().map(|(n, words)| (Rect { x, y: top + n as i32 * px(17.), width: whole, height: px(17.) }, words)).collect::<Vec<_>>(), button)
+        });
         let lit = pen.hover.as_ref() == Some(&Part::CopyLine(agent)) || pen.focus.as_ref() == Some(&Part::CopyLine(agent));
         if let Some((theme, p)) = &mut pen.paint {
             paint_install_row(p, &row, agent, copied, lit, theme);
@@ -1340,6 +1390,18 @@ impl Welcome {
         pen.layout.parts.push((Part::CopyLine(agent), row.copy));
         if let (Some((part, words, face)), Some(r)) = (button, row.button) {
             pen.button(r, part, words, face);
+        }
+        if let Some((y, lines, output)) = failed {
+            if let Some((theme, p)) = &mut pen.paint {
+                the::row_rule(p, row.row.x, y, row.row.width, theme);
+            }
+            for (r, words) in &lines {
+                pen.text(*r, words, Style::Note, Align::Start, |t| t.status_label("error"));
+            }
+            pen.said(&format!("{}: {}", agent.title(), lines.iter().map(|(_, words)| words.as_str()).collect::<Vec<_>>().join(" ")));
+            if let Some(r) = output {
+                pen.button(r, Part::Output(agent), OUTPUT, Face::Plain);
+            }
         }
         row.row.y + row.row.height
     }
@@ -1421,11 +1483,28 @@ impl Welcome {
             let known = |found: &Found| [found.version.as_str(), found.plan.as_str(), found.at.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
             y = match found.is {
                 Is::Missing => {
-                    let install = now.here.then_some((Part::Install(found.agent), INSTALL_BUTTON, Face::Plain));
+                    let words = if found.install.is_some() { "Try Again" } else { install_button(now.keeps) };
+                    let install = now.here.then_some((Part::Install(found.agent), words, Face::Plain));
                     let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyLine(found.agent));
-                    Self::install_row(pen, r, found.agent, &entry.line(), install, copied)
+                    Self::install_row(pen, r, found.agent, &entry.line(), install, copied, found.install.as_ref())
                 }
                 Is::Checking => Self::row(pen, r, Lead::Agent(found.agent, false), title_words, ("Checking…", Style::Note, |t| t.chrome.tertiary), None, None),
+                Is::Installing if now.keeps => {
+                    let state = found.install.as_ref().map(|entry| &entry.state);
+                    let button: Button<'_> = match state {
+                        Some(Goes::Asks(_)) => Some((Part::Answer(found.agent), "Answer…", Face::Primary)),
+                        Some(Goes::Quiet(_)) => Some((Part::Answer(found.agent), "Open Terminal", Face::Plain)),
+                        _ => None,
+                    };
+                    let turns = button.is_none();
+                    let says = found.install.as_ref().map_or_else(|| "Installing…".to_owned(), Entry::says);
+                    let ink: fn(&Theme) -> Rgb = if matches!(state, Some(Goes::Asks(_))) { |t| t.status_label("blocked") } else { |t| t.chrome.secondary };
+                    let end = Self::row(pen, r, Lead::Agent(found.agent, true), title_words, (&says, Style::Note, ink), button, None);
+                    if turns {
+                        pen.icon(Rect { x: r.x + r.width - px(14. + 18.), width: px(18.), height: end - r.y, ..r }, Icon::Spinner(now.turned), 16., |t| t.accent());
+                    }
+                    end
+                }
                 Is::Installing => Self::row(pen, r, Lead::Agent(found.agent, true), title_words, ("Installing in its Terminal…", Style::Note, |t| t.chrome.secondary), None, None),
                 Is::SignedOut => {
                     let line = format!("Not signed in{}", if known(found).is_empty() { String::new() } else { format!(" · {}", known(found)) });
@@ -1445,7 +1524,7 @@ impl Welcome {
         y += px(4.);
         // What the lines in sight need that not every computer has.
         let missing: Vec<Agent> = now.agents.iter().filter(|found| found.is == Is::Missing && (open || !more(found.agent))).map(|found| found.agent).collect();
-        let note = install_note(&missing, now.here, &now.place);
+        let note = install_note(&missing, now.here, now.keeps, &now.place);
         y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 5);
         y += px(12.);
         let wide = pen.button_wide("Agents…");
@@ -1827,9 +1906,12 @@ pub fn title(step: Step) -> &'static str {
 fn about(step: Step, now: &Now) -> String {
     let words = match step {
         Step::Agents if now.listing => "Moonship runs the coding agents you have. It is looking for them now.",
-        Step::Agents if !now.agents.iter().any(|found| found.is != Is::Missing) => {
-            return format!("Moonship runs the coding agents you have, and none was found on {} yet. Install one in a Terminal you watch, then sign in to it.", now.place);
+        // Also while the first one installs: nothing under it moves.
+        Step::Agents if now.agents.iter().all(|found| matches!(found.is, Is::Missing | Is::Installing)) => {
+            let how = if now.keeps { "Install one here" } else { "Install one in a Terminal you watch" };
+            return format!("Moonship runs the coding agents you have, and none was found on {} yet. {how}, then sign in to it.", now.place);
         }
+        Step::Agents if now.keeps => "Moonship runs the coding agents you have. One that is missing can be installed here.",
         Step::Agents => "Moonship runs the coding agents you have. One that is missing installs in a Terminal you watch.",
         Step::OpenAs => "A new agent opens as a chat or in its Terminal. Pick the one you would reach for first.",
         Step::Look => "The theme, the font and its size, or what your terminal has already. Each change shows at once.",
@@ -1976,7 +2058,7 @@ mod tests {
     use super::*;
 
     fn now(settings: &crate::settings::Settings) -> Now<'_> {
-        let found = |agent: Agent, is: Is| Found { agent, is, version: "1.0.0".into(), plan: String::new(), at: "~/.local/bin/x".into() };
+        let found = |agent: Agent, is: Is| Found { agent, is, version: "1.0.0".into(), plan: String::new(), at: "~/.local/bin/x".into(), install: None };
         Now {
             agents: vec![found(Agent::Claude, Is::Ready), found(Agent::Codex, Is::SignedOut), found(Agent::OpenCode, Is::Missing), found(Agent::Pi, Is::Checking), found(Agent::Antigravity, Is::Missing), found(Agent::Acp(0), Is::Missing), found(Agent::Acp(2), Is::Missing), found(Agent::Acp(5), Is::Found)],
             listing: false,
@@ -1986,6 +2068,8 @@ mod tests {
             projects: 0,
             computers: 0,
             here: true,
+            keeps: true,
+            turned: 0,
             place: "this Mac".into(),
         }
     }

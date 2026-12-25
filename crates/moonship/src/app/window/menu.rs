@@ -126,6 +126,9 @@ pub(super) enum Offer {
     AgentChange(usize, String, crate::app::agents::Change),
     /// What the Agents page's head had no room for, from its "…".
     AgentsHead(&'static str),
+    /// Update the agents of this computer alone, off the chevron beside
+    /// Update N Agents.
+    AgentsUpdate(String),
     /// What the menu of a row of the Agents page does, on that computer: as
     /// the button of its page.
     AgentRow(String, crate::app::agents::Spot),
@@ -1317,6 +1320,7 @@ impl Viewer {
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
             Offer::AgentsHead(word) => self.agents_head(view, word),
+            Offer::AgentsUpdate(computer) => self.agents_update(view, &computer),
             Offer::AgentRow(computer, spot) => self.agents_row(view, &computer, spot),
             Offer::Keys(word) => self.keys_more(view, word),
             Offer::KeysOf(command, what) => self.keys_of_row(view, command, what),

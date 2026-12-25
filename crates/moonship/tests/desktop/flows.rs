@@ -139,6 +139,8 @@ mod updated;
 mod upkeep;
 #[path = "versions.rs"]
 mod versions;
+mod agents_updates;
+mod agents_updates_pictures;
 #[path = "window_buttons.rs"]
 mod window_buttons;
 #[path = "welcome.rs"]

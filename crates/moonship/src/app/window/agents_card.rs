@@ -2,7 +2,8 @@
 //! chosen on it goes.
 use super::*;
 use super::menu::{Menu, Offer};
-use crate::app::agents::{Agents, Change, Outcome, Section, Show};
+use crate::app::agents::{Agents, Change, LeftOut, Outcome, Section, Show};
+use crate::app::computers::Link;
 use crate::app::settings_screen::{Now, Section as SettingsSection};
 
 /// The picker's doors to the Agents page.
@@ -57,31 +58,32 @@ impl Viewer {
     /// The page, made anew for the computers that answer: the one in front
     /// first.
     pub(super) fn make_agents(&mut self, view: View, show: Show) {
+        let mut page = Agents::new(self.agents_sections(), show);
+        page.used = self.settings.usage_used;
+        page.ask(&view.waker(), false);
+        self.agents_card = Some(page);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// A tab for each computer that answers, the one in front first; and for
+    /// one that was updating when it was lost, which tells how that went once
+    /// it is back.
+    pub(super) fn agents_sections(&self) -> Vec<Section> {
         let mut sections = Vec::new();
         match &self.bar {
             Some(bar) => sections.push(section(&self.connection, bar)),
             // Its list not come yet: read as it comes.
             None => sections.push(unread(&self.connection)),
         }
-        let routes = self.fleet.routes();
-        let mut others: Vec<Section> = Vec::new();
-        for (name, bar) in self.fleet.ready_bars() {
-            if name == self.connection.name() {
-                continue;
-            }
-            if let Some(route) = routes.iter().find(|route| route.name() == name) {
-                others.push(section(route, bar));
-            }
-        }
+        let there = self.fleet.every_bar().filter(|(name, ..)| *name != self.connection.name());
+        let mut others: Vec<Section> = there.map(|(_, connection, bar, _)| section(connection, bar)).collect();
+        sections.iter_mut().chain(&mut others).for_each(|section| (section.lost, section.wanted) = lost(&section.connection, &self.fleet));
+        others.retain(|section| !section.lost || section.goes_on());
         // This computer first among the others, as the Sidebar has it.
         others.sort_by_key(|section| section.computer != "local");
         sections.extend(others);
-        let mut page = Agents::new(sections, show);
-        page.used = self.settings.usage_used;
-        page.ask(&view.waker(), false);
-        self.agents_card = Some(page);
-        self.pressed = None;
-        self.forget_pointer(view);
+        sections
     }
 
     /// Left or Used, pressed on the page: kept, and the bar and its card say
@@ -249,6 +251,27 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
                 self.menu_to_end(under);
             }
+            Outcome::Answer(section, id) => self.answer_update(view, section, id),
+            Outcome::Where(under) => {
+                let mut menu = Menu::new();
+                for (computer, words) in card.update_places() {
+                    menu.add(words, Offer::AgentsUpdate(computer));
+                }
+                // And why the others are not among them.
+                if !card.left_out.is_empty() {
+                    menu.rule();
+                }
+                for left in &card.left_out {
+                    if left.earlier {
+                        menu.add(format!("Update Moonship on {}…", left.name), Offer::Command(Command::Computers));
+                    } else {
+                        menu.add(format!("{} is not connected", left.name), Offer::Command(Command::Computers));
+                        menu.off();
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+                self.menu_to_end(under);
+            }
             Outcome::Models(under) | Outcome::Efforts(under) => {
                 let effort = matches!(outcome_kind, Some(true));
                 // The form's are said of no profile.
@@ -308,26 +331,45 @@ impl Viewer {
         }
     }
 
-    /// Tells each tab of the page which Terminals named for an update run
-    /// on its computer, as its list has them now; and asks its versions
-    /// anew where one of them ended, so that the page shows what it brought.
+    /// Tells each tab of the page how the updates of its computer stand, as
+    /// its list has them now: of one that keeps them, each; of an earlier
+    /// one, which Terminals named for an update run there, and asks its
+    /// versions anew where one of them ended, so that the page shows what it
+    /// brought.
     fn tend_updates(&mut self, view: View) {
         let Some(card) = &mut self.agents_card else { return };
         let mut ended = Vec::new();
         let mut late = Vec::new();
+        let mut told = Vec::new();
+        let mut back = false;
         for (at, section) in card.sections.iter_mut().enumerate() {
-            let bar = match section.computer == self.connection.name() {
-                true => self.bar.as_ref(),
-                false => self.fleet.ready_bars().find(|(name, _)| *name == section.computer).map(|(_, bar)| bar),
+            let there = match section.computer == self.connection.name() {
+                true => self.bar.as_ref().map(|bar| (&self.connection, bar)),
+                false => self.fleet.every_bar().find(|(name, ..)| *name == section.computer).map(|(_, connection, bar, _)| (connection, bar)),
             };
+            // Connected anew, it is spoken to by the new way.
+            if let Some((way, _)) = there.filter(|(way, _)| !way.same(&section.connection)) {
+                way.go_on_from(&section.connection);
+                section.connection = way.clone();
+                back = true;
+            }
+            let (_, wanted) = lost(&section.connection, &self.fleet);
+            if std::mem::replace(&mut section.wanted, wanted) != wanted && section.lost {
+                view.request_frame();
+            }
+            let bar = there.filter(|(way, _)| !lost(way, &self.fleet).0).map(|(_, bar)| bar);
+            told.push((at, bar.map(|bar| bar.updates().to_owned())));
             if section.unread
                 && let Some(bar) = bar.filter(|bar| bar.projects.ready)
             {
                 late.push((section.computer.clone(), bar.projects.profiles.clone(), bar.projects.versions));
             }
-            let Some(mut now) = bar.map(updates_in) else { continue };
+            let Some(bar) = bar else { continue };
+            section.keeps = bar.projects.ready && bar.projects.updates;
+            let mut now = updates_in(bar);
             // And those this window opened that it follows to their end.
-            now.extend(self.updates.followed(&section.computer).into_iter().filter(|name| !now.contains(name)).collect::<Vec<_>>());
+            let followed = self.updates.get(&section.computer).map(crate::app::foot::Updates::followed).unwrap_or_default();
+            now.extend(followed.into_iter().filter(|name| !now.contains(name)).collect::<Vec<_>>());
             if section.updating.iter().any(|name| !now.contains(name)) {
                 ended.push(at);
             }
@@ -336,8 +378,25 @@ impl Viewer {
         for section in &mut card.sections {
             section.servers = self.mcp_page.given(&section.computer);
         }
+        // What the updates of all leave out: an earlier Moonship with
+        // something to update, and who is not connected.
+        let mut left: Vec<LeftOut> = card.sections.iter().filter(|section| section.earlier()).map(|section| LeftOut { name: section.title.clone(), earlier: true }).collect();
+        let away = self.fleet.machines(&self.connection).into_iter().filter(|machine| !matches!(machine.link, Link::Online | Link::Incoming));
+        // One that was updating when it was lost has its rows, which say so.
+        let away = away.filter(|machine| !card.sections.iter().any(|section| section.computer == machine.name && !section.going().is_empty()));
+        left.extend(away.map(|machine| LeftOut { name: machine.name, earlier: false }));
+        card.left_out = left;
+        for (at, told) in told {
+            if card.hear(at, told.as_deref(), &view.waker()) {
+                view.request_frame();
+            }
+        }
         for at in ended {
             card.ask_versions(at, &view.waker());
+            view.request_frame();
+        }
+        if back {
+            card.ask(&view.waker(), false);
             view.request_frame();
         }
         // The page opened before the window had read a computer's list.
@@ -352,8 +411,69 @@ impl Viewer {
         }
     }
 
+    /// Brings to the front the Terminal of the update with number `id` on
+    /// the computer of a tab, which nobody saw until now: it asks something.
+    fn answer_update(&mut self, view: View, section: usize, id: u32) {
+        let Some(computer) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)).map(|section| section.computer.clone()) else { return };
+        self.close_agents_card(view);
+        if computer != self.connection.name() && !self.go_to(view, &computer) {
+            return;
+        }
+        self.page_gives_way(view);
+        self.show_kept(view, id);
+    }
+
+    /// Asks the computer in front to make the Terminal of its update or
+    /// install with number `id` a tab, in front. Whether it was asked.
+    pub(super) fn show_kept(&mut self, view: View, id: u32) -> bool {
+        self.set_aside();
+        let request = Request::Updates(vec!["show".into(), id.to_string()]);
+        let answer = self.begin_opening(view, "the update".into(), false);
+        self.opening_for(&request);
+        let asked = self.requests.send((request, Some(Asker::Opened(answer)))).is_ok();
+        if !asked {
+            self.opening_failed(view, "Could not open terminal.");
+        }
+        asked
+    }
+
+    /// Which step what turns in this window is at.
+    pub(super) fn turned_step(&self) -> u8 {
+        if self.turning { self.step_at(Instant::now()) } else { self.stilled }
+    }
+
+    /// Updates all that is behind on one computer, chosen under the chevron.
+    pub(super) fn agents_update(&mut self, view: View, computer: &str) {
+        if let Some(card) = &mut self.agents_card {
+            card.update_on(computer, &view.waker());
+            view.request_frame();
+        }
+    }
+
+    /// What Search offers of the updates: what the button of the Agents page
+    /// would say, and which agents it is about; none where none is behind as
+    /// far as this window has read, or where updates go on already.
+    pub(super) fn search_updates(&self) -> Option<(String, String)> {
+        Agents::new(self.agents_sections(), Show::First).update_offer()
+    }
+
+    /// Updates all agents that are behind, as the button of the Agents page
+    /// does, which comes to the front to tell it.
+    pub(super) fn update_all_agents(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.update_all_agents(view));
+        }
+        self.open_agents(view, Show::First);
+        self.tend_updates(view);
+        if let Some(card) = &mut self.agents_card {
+            card.update_all(&view.waker());
+        }
+        view.request_frame();
+    }
+
     /// Updates the agents of `ids` of a tab in a Terminal on its computer,
-    /// as their versions were just read: where agents of theirs are at work
+    /// one whose Moonship is of before 0.42.2, as their versions were just
+    /// read: where agents of theirs are at work
     /// there, once the person says so.
     fn update_agents(&mut self, view: View, section: usize, ids: Vec<String>) {
         let Some(section) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)) else { return };
@@ -486,6 +606,7 @@ impl Viewer {
 
     pub(super) fn draw_agents_card(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(card) = &self.agents_card {
+            card.step.set(self.turned_step());
             let at = card.draw(self.size, self.glyphs.scale, &self.theme, over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
@@ -503,9 +624,19 @@ pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
     let mut section = unread(connection);
     section.profiles = profiles;
     section.versions = bar.projects.ready && bar.projects.versions;
+    section.keeps = bar.projects.ready && bar.projects.updates;
+    section.take_updates(bar.updates());
     section.unread = !bar.projects.ready;
     section.updating = updates_in(bar);
     section
+}
+
+/// Whether nothing is heard of a computer the window heard before, for more
+/// than the moment after which a way that broke is mostly there again; and
+/// whether Moonship tries to reach it again by itself.
+fn lost(connection: &Connection, fleet: &super::computers::Fleet) -> (bool, bool) {
+    let lost = connection.retired() || connection.disconnected() && connection.stale_for(Duration::from_secs(2));
+    (lost, fleet.connected(connection.name()) != Some(false))
 }
 
 /// The tab of the computer of `connection` before its list is read.

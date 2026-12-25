@@ -1470,8 +1470,8 @@ pub(super) struct Viewer {
     /// The scheduled tasks of the computer in front, as the list's rows of
     /// them and the Scheduled Tasks row read them (0.31).
     pub(super) task_rows: super::task_rows::TaskRows,
-    /// The Terminals that update agents on the computer in front.
-    updates: super::foot::Updates,
+    /// What updates agents on each computer, by its name.
+    updates: HashMap<String, super::foot::Updates>,
     /// What a chat's field waits for from elsewhere (0.29).
     writing: slash::Writing,
     /// The Welcome page, where it is open.
@@ -1693,7 +1693,7 @@ impl Viewer {
         self.tend_tidy(view);
         self.tend_sleeping(view);
         let now = Instant::now();
-        let section = self.updatable_section(view, now);
+        let sections = self.updatable_sections(view, now);
         let keeps_up = self.keeps_up(view);
         let Some(bar) = &mut self.bar else { return };
         let computer = self.connection.name();
@@ -1703,14 +1703,14 @@ impl Viewer {
             (super::foot::plans(profiles, |id| self.connection.reading(id)), ids)
         };
         let changed = bar.tell_foot(computer, plans);
-        if bar.tell_foot_updates(section.as_ref().map(crate::app::agents::Section::updates).unwrap_or_default()) || changed {
+        if bar.tell_foot_updates(super::agents::offered(&sections), super::agents::goes(&sections)) || changed {
             view.request_frame();
         }
         // The versions with the plans, as kept: the network is asked only
         // where what was kept is an hour old.
         if self.asking.due(keeps_up, became_key, computer, &ids, now) {
             self.connection.ask_usage(&ids, &view.waker(), false);
-            if section.is_some() {
+            if sections.first().is_some_and(|front| front.versions) {
                 self.connection.ask_versions(&ids, &view.waker(), false);
             }
             self.asking.asked(computer, &ids, now);
@@ -1720,35 +1720,47 @@ impl Viewer {
         }
     }
 
-    /// The part of the Agents card of the computer in front, for the bar to
-    /// count what Update All would bring there: none where the bar is off,
-    /// where that computer tells no versions, or where this one's settings
-    /// turn its updates off. Where an update there ended, its versions are
-    /// asked anew, as the card asks them, once the window keeps up; the
-    /// agents it updated count as updating until they are told.
-    fn updatable_section(&mut self, view: View, now: Instant) -> Option<crate::app::agents::Section> {
-        let bar = self.bar.as_ref().filter(|bar| bar.foot.on && bar.projects.ready && bar.projects.versions)?;
-        if !self.connection.remote() && !self.settings.agent_updates {
-            return None;
+    /// The tabs the Agents page would open with, for the bar to count what
+    /// can be updated and what goes on, on every connected computer: none
+    /// where the bar is off, and nothing to update here where this one's
+    /// settings turn that off. While the window keeps up, the versions on a
+    /// computer that is not in front are asked every hour, and those where
+    /// an update ended at once, as the page asks them; the agents it updated
+    /// count as updating until they are told.
+    fn updatable_sections(&mut self, view: View, now: Instant) -> Vec<crate::app::agents::Section> {
+        if !self.bar.as_ref().is_some_and(|bar| bar.foot.on) {
+            return Vec::new();
         }
-        let keeps_up = self.keeps_up(view);
-        let mut section = agents_card::section(&self.connection, bar);
-        let ids = section.ids();
-        let connection = &self.connection;
-        // Those this window opened, followed by their numbers, however
-        // soon they ended.
-        let mut running = std::mem::take(&mut section.updating);
-        let ended = |id: u32| bar.terminal_facts(id).map(|facts| facts.exited.is_some() || facts.title == crate::versions::ENDED);
-        for name in self.updates.following(connection.name(), ended, now) {
-            if !running.contains(&name) {
-                running.push(name);
+        let (keeps_up, waker) = (self.keeps_up(view), view.waker());
+        let mut sections = self.agents_sections();
+        for (at, section) in sections.iter_mut().enumerate() {
+            section.versions &= section.computer != "local" || self.settings.agent_updates;
+            let bar = match at {
+                0 => self.bar.as_ref(),
+                _ => self.fleet.bar(&section.connection),
+            };
+            let Some(bar) = bar.filter(|_| section.versions) else { continue };
+            let (ids, connection) = (section.ids(), &section.connection);
+            // Those this window opened, followed by their numbers, however
+            // soon they ended.
+            let mut running = std::mem::take(&mut section.updating);
+            // And those its computer keeps, by the names of their agents.
+            running.extend(section.going().iter().filter(|entry| !entry.state.over()).map(|entry| entry.title.clone()));
+            let ended = |id: u32| bar.terminal_facts(id).map(|facts| facts.exited.is_some() || facts.title == crate::versions::ENDED);
+            let updates = self.updates.entry(section.computer.clone()).or_default();
+            for name in updates.following(ended, now) {
+                if !running.contains(&name) {
+                    running.push(name);
+                }
             }
+            if updates.tell(running, keeps_up, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
+                connection.ask_versions(&ids, &waker, false);
+            } else if at > 0 && keeps_up && !connection.stale() {
+                connection.ask_versions_after(&ids, super::foot::HOURLY, &waker);
+            }
+            section.updating = updates.updating();
         }
-        if self.updates.tell(connection.name(), running, keeps_up, now, |since| ids.iter().all(|id| connection.version_read_since(id, since))) {
-            connection.ask_versions(&ids, &view.waker(), false);
-        }
-        section.updating = self.updates.updating();
-        Some(section)
+        sections
     }
 
     /// Tells the bar's end how many development servers the computer in
@@ -4551,7 +4563,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.sleeping_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.welcome_turns() || self.sleeping_turns()) {
             return;
         }
         let step = icons::STEP.as_micros();

@@ -2,8 +2,8 @@
 //! each plan has left, how each starts, which version of its agent each
 //! runs, and a usage popover from the bar at the window's bottom. Every
 //! change goes to the account's own computer as `Request::Profiles`, this
-//! one's too, and the page draws from its answer; an update is the
-//! window's, in a Terminal on that computer.
+//! one's too, and the page draws from its answer; an update is its
+//! computer's own, told with its list and followed on the page.
 use super::{
     agent_picker,
     connection::Connection,
@@ -13,6 +13,7 @@ use super::{
     text_field::TextField,
 };
 use crate::agents::Agent;
+use crate::updates;
 use crate::versions::Told as Version;
 use desktop::window::Waker;
 use std::collections::VecDeque;
@@ -24,7 +25,7 @@ pub mod limits;
 mod page;
 pub mod usage;
 
-pub use page::{Outcome, Spot};
+pub use page::{LeftOut, Outcome, Spot, goes, offered};
 /// How a paste of `NAME=value` lines is read, for a project's variables too.
 pub(super) use environment::pasted as pasted_variables;
 
@@ -45,8 +46,21 @@ pub struct Section {
     /// It tells the versions of its agents: none before 0.26 does, and
     /// none is asked.
     pub versions: bool,
+    /// It keeps the updates of its agents itself and tells how each stands
+    /// (`crate::updates`): since 0.42.2. An earlier one is given a Terminal
+    /// for them.
+    pub keeps: bool,
+    /// Those it keeps, and its words for them; that nothing is heard of it
+    /// now, so that they are as it told them last; and whether Moonship then
+    /// tries to reach it again by itself.
+    updates: Vec<updates::Entry>,
+    heard: String,
+    pub lost: bool,
+    pub wanted: bool,
+    /// The most agents that were behind there since the page opened.
+    counted: std::cell::Cell<usize>,
     /// What the Terminals named for an update that run there are called
-    /// after "Update ": "Codex and Pi".
+    /// after "Update ": "Codex and Pi". Of an earlier one.
     pub updating: Vec<String>,
     /// It makes a profile whole in one request, like another, and changes
     /// its program and one variable alone: none before 0.27 does.
@@ -73,7 +87,7 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, updating: vec![], setup: false, carries: false, servers: vec![], servers_due: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, servers: vec![], servers_due: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -81,6 +95,7 @@ impl Section {
         let root = crate::json::parse(body)?;
         self.profiles = Some(new_tab::profiles(&root)?);
         self.versions = flag(body, &root, crate::profiles::VERSIONS);
+        self.keeps = flag(body, &root, updates::FLAG);
         self.setup = flag(body, &root, crate::profiles::SETUP);
         self.carries = flag(body, &root, crate::profiles::CARRY);
         self.servers_due = !self.connection.remote() || flag(body, &root, crate::mcp_list::asked::HERE);
@@ -90,6 +105,17 @@ impl Section {
         }
         self.home = text(&root, "home").unwrap_or_default();
         text(&root, "added")
+    }
+
+    /// The updates its computer keeps, as it told them last.
+    pub fn going(&self) -> &[updates::Entry] {
+        &self.updates
+    }
+
+    /// Takes what its computer tells of them: those it told before.
+    pub fn take_updates(&mut self, told: &str) -> Vec<updates::Entry> {
+        self.heard = told.to_owned();
+        std::mem::replace(&mut self.updates, updates::read(told))
     }
 
     /// The agents installed there: those that have a profile of their own.
@@ -152,10 +178,14 @@ impl Section {
         self.profiles.as_ref()?.iter().find(|profile| profile.id == id)
     }
 
-    /// Whether the agent of `profile` is being updated: a Terminal named for
-    /// the update of it, or of a profile that runs the same program, runs
+    /// Whether the agent of `profile` is being updated, or waits to be: its
+    /// computer keeps an update of it, or, of before that, a Terminal named
+    /// for the update of it or of a profile that runs the same program runs
     /// there.
     fn being_updated(&self, profile: &Profile) -> bool {
+        if self.entry(&profile.id).is_some_and(|entry| !entry.state.over()) {
+            return true;
+        }
         if self.updating.is_empty() {
             return false;
         }
@@ -174,7 +204,13 @@ impl Section {
         if !self.versions {
             return End::Nothing;
         }
-        end_of(self.connection.version(&profile.id).as_ref(), self.being_updated(profile))
+        let told = self.connection.version(&profile.id);
+        // One that did not go through is behind as before.
+        if let Some(entry) = self.entry(&profile.id).filter(|entry| !matches!(entry.state, updates::State::Failed(_) | updates::State::Cut(_))) {
+            let installed = if entry.state == updates::State::Done && !entry.to.is_empty() { entry.to.clone() } else { told.map(|told| told.installed).filter(|installed| !installed.is_empty()).unwrap_or_else(|| entry.from.clone()) };
+            return End::Goes { installed, entry: Box::new(entry.clone()) };
+        }
+        end_of(told.as_ref(), self.being_updated(profile))
     }
 
     /// The profiles whose agents "Update N Agents" brings up to date there:
@@ -197,12 +233,11 @@ impl Section {
         ids
     }
 
-    /// What "Update N Agents" would bring there, each program by its first
-    /// profile's title and its versions as its row says them: `Codex
-    /// 0.178.0 → 0.179.0`.
-    pub fn updates(&self) -> Vec<String> {
-        let title = |id: &String| self.profiles.iter().flatten().find(|profile| profile.id == *id).map(|profile| profile.title.clone());
-        self.updatable().iter().filter_map(|id| Some(format!("{} {}", title(id)?, end_of(self.connection.version(id).as_ref(), false).version()))).collect()
+    /// What an update of the agents of `ids` would bring, each by its
+    /// profile's title and its versions as its row says them: `Codex 0.178.0
+    /// → 0.179.0`.
+    fn brings(&self, ids: &[String]) -> Vec<String> {
+        ids.iter().filter_map(|id| Some(format!("{} {}", self.profile(id)?.title, end_of(self.connection.version(id).as_ref(), false).version()))).collect()
     }
 
     /// When the oldest of the readings its accounts show was made, as its
@@ -311,7 +346,6 @@ pub fn update_all_words(n: usize) -> String {
     }
 }
 
-
 /// Whether a Terminal called "Update " and `name` updates the profile
 /// titled so: `name` is the titles it updates, as "A, B and C".
 pub fn named_in(name: &str, title: &str) -> bool {
@@ -335,6 +369,9 @@ pub enum End {
     Behind { installed: String, newest: String, act: Option<Act> },
     /// Its update's Terminal runs: the version it had.
     Updating(String),
+    /// Its computer keeps its update: the version there is, and how that
+    /// stands.
+    Goes { installed: String, entry: Box<updates::Entry> },
     Missing,
 }
 
@@ -390,7 +427,7 @@ impl End {
     pub fn version(&self) -> String {
         match self {
             End::Nothing => String::new(),
-            End::Version(installed) | End::Updating(installed) => installed.clone(),
+            End::Version(installed) | End::Updating(installed) | End::Goes { installed, .. } => installed.clone(),
             End::Behind { installed, newest, .. } => format!("{installed} → {newest}"),
             End::Missing => MISSING.to_owned(),
         }
@@ -401,6 +438,7 @@ impl End {
         match self {
             End::Updating(installed) if installed.is_empty() => UPDATING.to_owned(),
             End::Updating(installed) => format!("{installed} · {UPDATING}"),
+            End::Goes { entry, .. } if entry.state != updates::State::Done => entry.short(),
             _ => self.version(),
         }
     }
@@ -417,7 +455,6 @@ pub fn problems(body: &str, root: &crate::json::Value) -> Vec<String> {
     };
     array(root, "profileProblems").map(|all| all.iter().filter_map(said).collect()).unwrap_or_default()
 }
-
 
 /// Whether an agent can have a login of its own: a home Moonship gives it.
 pub fn has_login(agent: Agent) -> bool {
@@ -778,6 +815,24 @@ pub struct Agents {
     pressing: Option<Pressing>,
     /// When the versions of the agents being updated are asked again next.
     look: Option<Instant>,
+    /// The place over the list, of the updates each computer keeps (`page::going`):
+    /// a quiet line for each computer left out of them; the step of what
+    /// turns there; the button that was pressed and is not answered yet;
+    /// words on their way to a computer; since when all went well; how far
+    /// its rows are scrolled; and what one printed, shown in the list's
+    /// place.
+    pub left_out: Vec<page::LeftOut>,
+    /// They are named, as all were just updated from here.
+    names_left: bool,
+    pub step: std::cell::Cell<u8>,
+    starts: Option<(Spot, Instant)>,
+    telling: Vec<(usize, mpsc::Receiver<Result<(), String>>)>,
+    well: Option<Instant>,
+    going_top: f64,
+    /// The one among them that began to need the person: it stays in sight
+    /// until they scroll.
+    going_to: Option<(usize, u32)>,
+    output: Option<Showing>,
     /// Changes to send, in turn, and the one on its way.
     queue: VecDeque<Job>,
     sending: Option<(Job, mpsc::Receiver<Answer>)>,
@@ -797,6 +852,16 @@ pub struct Agents {
     /// or for the program of the form or of the chosen profile.
     pub asked_folder: bool,
     pub asked_program: bool,
+}
+
+/// What an update printed, as its computer has it: the tab and the number
+/// it has there.
+struct Showing {
+    at: usize,
+    id: u32,
+    said: super::multiline::Editor,
+    reading: Option<mpsc::Receiver<Result<String, String>>>,
+    why: Option<String>,
 }
 
 /// An Update or "Update N Agents" that waits: its button, the section, the
@@ -850,6 +915,15 @@ impl Agents {
             copied: None,
             pressing: None,
             look: None,
+            left_out: Vec::new(),
+            names_left: false,
+            step: std::cell::Cell::new(0),
+            starts: None,
+            telling: Vec::new(),
+            well: None,
+            going_top: 0.,
+            going_to: None,
+            output: None,
             queue: VecDeque::new(),
             sending: None,
             refused: None,
@@ -900,7 +974,7 @@ impl Agents {
                 }
             }
             Show::Updates => {
-                let at = self.sections.iter().position(|section| !section.updatable().is_empty()).unwrap_or(0);
+                let at = self.sections.iter().position(|section| !section.lost && !section.updatable().is_empty()).unwrap_or(0);
                 self.tab = at;
                 match self.sections.get(at).and_then(|section| section.updatable().into_iter().next()) {
                     Some(id) => self.choose(Pick::Profile(id)),
@@ -1072,6 +1146,7 @@ impl Agents {
             came = true;
         }
         came |= self.poll_values();
+        came |= self.tend_going(waker);
         for section in &mut self.sections {
             let Some(answer) = section.asking.as_ref().and_then(|rx| rx.try_recv().ok()) else { continue };
             section.asking = None;
@@ -1433,6 +1508,11 @@ impl Agents {
     }
 
     pub fn select_all(&mut self) {
+        if self.focus == Some(Spot::Printed)
+            && let Some(output) = &mut self.output
+        {
+            output.said.select_all();
+        }
         if let Some(Spot::Field(control)) = self.focus
             && let Some(field) = self.field(control)
         {
@@ -2016,7 +2096,7 @@ mod tests {
 
     /// A version as a computer tells it.
     pub(super) fn version(installed: &str, newest: &str, state: &str, program: &str, command: &str, runs: bool) -> Version {
-        Version { installed: installed.into(), newest: newest.into(), state: state.into(), program: program.into(), command: command.into(), runs, busy: 0, method: "brew".into() }
+        Version { installed: installed.into(), newest: newest.into(), state: state.into(), program: program.into(), command: command.into(), runs, busy: 0, method: "brew".into(), beside: false }
     }
 
     fn listed_model(id: &str, efforts: &[&str], default: &str) -> crate::models::Model {

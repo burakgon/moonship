@@ -1,25 +1,27 @@
 //! The Welcome page leads a computer without an agent to one: from the
-//! agent picker's "Set Up an Agent…" to its agents, whose install runs in a
-//! Terminal the person sees. Stand-ins take the makers' lines' places
+//! agent picker's "Set Up an Agent…" to its agents, whose install the row
+//! tells to its end. Stand-ins take the makers' lines' places
 //! (`MOONSHIP_AGENT_INSTALLS`, as every test's commands set it): nothing
 //! here installs anything or reaches the network.
+use super::talking::press;
 use super::*;
 
 /// Claude Code's installer as it stands in: it puts a Claude Code where
-/// the real one goes, which tells its version and nothing of a plan.
-const INSTALLER: &str = "#!/bin/sh\necho Installed.\nmkdir -p \"$HOME/.local/bin\"\nprintf '#!/bin/sh\\necho \"2.1.352 (Claude Code)\"\\n' > \"$HOME/.local/bin/claude.new\"\nchmod +x \"$HOME/.local/bin/claude.new\"\nmv \"$HOME/.local/bin/claude.new\" \"$HOME/.local/bin/claude\"\n";
+/// the real one goes, which tells its version and nothing of a plan. It
+/// waits, asks and fails as files in its home say.
+const INSTALLER: &str = "#!/bin/sh\nwhile [ -e \"$HOME/install-waits\" ]; do sleep 0.05; done\nif [ -e \"$HOME/install-asks\" ]; then printf 'Install it here? [y/N] '; read answer; [ \"$answer\" = y ] || exit 1; fi\nif [ -e \"$HOME/install-fails\" ]; then echo 'curl: (6) Could not resolve host: claude.ai'; exit 6; fi\necho Installed.\nmkdir -p \"$HOME/.local/bin\"\nprintf '#!/bin/sh\\necho \"2.1.352 (Claude Code)\"\\n' > \"$HOME/.local/bin/claude.new\"\nchmod +x \"$HOME/.local/bin/claude.new\"\nmv \"$HOME/.local/bin/claude.new\" \"$HOME/.local/bin/claude\"\n";
 
 /// The line of the window's scene that begins so.
 fn line(app: &mut App, start: &str) -> String {
     app.scene().lines().find(|line| line.starts_with(start)).unwrap_or_default().to_owned()
 }
 
-#[test]
-fn an_agent_installs_from_the_picker_in_a_terminal_named_for_it_and_the_page_comes_back_with_it_ready() {
-    let host = Client::new();
-    terminal_in(&host, "Orbit", "Shell");
+/// A window with a Terminal, over it the page the picker leads to, which has
+/// found no agent; Claude Code installs by its stand-in.
+fn at_the_page(host: &Client) -> App {
+    terminal_in(host, "Orbit", "Shell");
     crate::stand_ins::program(&host.lab().join("installs/install-claude"), INSTALLER);
-    let mut app = App::start(&host, &["app", "--control"]);
+    let mut app = App::start(host, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.scene().contains("\npane 1 "));
     // None found: the picker says so, and leads to the page in one press.
@@ -27,12 +29,69 @@ fn an_agent_installs_from_the_picker_in_a_terminal_named_for_it_and_the_page_com
     see(&mut app, "\nbutton picker-set-up ");
     app.click("button picker-set-up");
     see(&mut app, "\nwelcome-page ");
+    see(&mut app, "\nwelcome-button install-claude ");
+    app
+}
+
+#[test]
+fn an_agent_installs_in_the_page_whose_row_tells_it_to_its_end_and_nothing_opens_for_it() {
+    let host = Client::new();
+    std::fs::write(host.0.join("install-waits"), "").unwrap();
+    let mut app = at_the_page(&host);
     assert!(line(&mut app, "welcome-step agents ").ends_with(" open shown"), "{}", app.scene());
     assert!(!app.scene().contains("\nagent-picker "), "{}", app.scene());
-    // Installed by its stand-in, in a Terminal of its own name.
-    see(&mut app, "\nwelcome-button install-claude ");
+    let before = host.ok(&["layout"]);
     app.click("welcome-button install-claude");
-    see(&mut app, " Install Claude Code\n");
+    see(&mut app, "\nwelcome-says Claude Code: Installing…\n");
+    assert!(!app.scene().contains("\nwelcome-button install-claude "), "{}", app.scene());
+    assert_eq!(host.ok(&["layout"]), before);
+    // The person looks at another step meanwhile, and is left there.
+    app.click("welcome-step look");
+    std::fs::remove_file(host.0.join("install-waits")).unwrap();
+    until(|| line(&mut app, "welcome-step agents ").ends_with(" done"));
+    assert!(line(&mut app, "welcome-step look ").ends_with(" shown"), "{}", app.scene());
+    app.click("welcome-step agents");
+    see(&mut app, "\nwelcome-says Claude Code: 2.1.352");
+    see(&mut app, "\nwelcome-says ✓ Ready\n");
+    assert_eq!(host.ok(&["layout"]), before);
+}
+
+#[test]
+fn an_install_that_fails_says_why_in_its_row_and_shows_what_was_printed() {
+    let host = Client::new();
+    std::fs::write(host.0.join("install-fails"), "").unwrap();
+    let mut app = at_the_page(&host);
+    app.click("welcome-button install-claude");
+    see(&mut app, "\nwelcome-says Claude Code: The network could not be reached. Check the connection, then try again.\n");
+    assert!(line(&mut app, "welcome-button install-claude ").ends_with(" Try Again"), "{}", app.scene());
+    // What it printed is on the Agents page.
+    app.click("welcome-button output-claude");
+    see(&mut app, "\nagents page ");
+    until(|| line(&mut app, "agents-printed local.claude ").contains("curl: (6) Could not resolve host: claude.ai"));
+    std::fs::remove_file(host.0.join("install-fails")).unwrap();
+    app.click("button agents-update-again local.claude");
+    until(|| app.scene().lines().any(|line| line.starts_with("agents-going ") && line.contains(" updated | Claude Code is installed | ")));
+    see(&mut app, "\nagents-account local.claude ");
+    // The Welcome page stood behind it, unseen, and is there again after it.
+    assert!(!app.scene().contains("\nwelcome-page "), "{}", app.scene());
+    send_key(&mut app, 0x35, 0);
+    see(&mut app, "\nwelcome-page ");
+    see(&mut app, "\nwelcome-says ✓ Ready\n");
+    assert!(!app.scene().contains("\nagents page "), "{}", app.scene());
+}
+
+#[test]
+fn an_install_that_asks_is_answered_in_its_terminal_and_the_page_comes_back_with_it_ready() {
+    let host = Client::new();
+    std::fs::write(host.0.join("install-asks"), "").unwrap();
+    let mut app = at_the_page(&host);
+    app.click("welcome-button install-claude");
+    see(&mut app, "\nwelcome-says Claude Code: It asks “Install it here? [y/N]”\n");
+    app.click("welcome-button answer-claude");
+    until(|| !app.scene().contains("\nwelcome-page ") && app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Install Claude Code")));
+    see(&mut app, "Install it here? [y/N]");
+    app.ask("commit y");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
     until(|| host.0.join(".local/bin/claude").exists());
     // Once it ended, the page is back on its agents, with Claude Code ready.
     see(&mut app, "\nwelcome-says Claude Code: 2.1.352");

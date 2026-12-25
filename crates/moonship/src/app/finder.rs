@@ -65,6 +65,8 @@ pub enum Goal {
     Said(Connection, Conversation, Place),
     /// A setting, by the seam's word for its row in Settings.
     Setting(String),
+    /// Update the agents that are behind, as the Agents page's button does.
+    Updates,
 }
 
 impl Goal {
@@ -473,6 +475,27 @@ impl Listed {
                 words,
                 tab: false,
                 group: "Actions",
+            });
+        }
+        self
+    }
+
+    /// The agents that are behind, updated by one command that says what the
+    /// Agents page's button does, `name`, and which they are.
+    pub fn with_updates(mut self, updates: Option<(String, String)>) -> Self {
+        if let Some((name, which)) = updates {
+            let words = [fold(&name), fold("agents"), fold(&format!("{which} upgrade version newest latest güncelle sürüm ajan"))];
+            self.commands.push(Entry {
+                goal: Goal::Updates,
+                face: Face::Icon(Icon::Refresh),
+                name,
+                aside: which,
+                end: String::new(),
+                state: Default::default(),
+                inferred: false,
+                words,
+                tab: false,
+                group: "Agents",
             });
         }
         self

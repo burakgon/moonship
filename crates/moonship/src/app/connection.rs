@@ -600,6 +600,35 @@ impl Connection {
             }
         }
     }
+    /// The same of those of `profiles` alone whose versions were not read
+    /// for `age`, nor are being read: as they are kept there.
+    pub fn ask_versions_after(&self, profiles: &[String], age: Duration, waker: &Waker) {
+        let due: Vec<String> = {
+            let versions = self.0.versions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let due = |id: &&String| versions.get(*id).is_none_or(|version| !version.asking && version.ended.is_none_or(|began| began.elapsed() >= age));
+            profiles.iter().filter(due).cloned().collect()
+        };
+        self.ask_versions(&due, waker, false);
+    }
+    /// Keeps what was read over `before`, an earlier way to this computer
+    /// that leads nowhere now, until it is read anew.
+    pub fn go_on_from(&self, before: &Connection) {
+        fn kept<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+            of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+        let readings: Vec<_> = kept(&before.0.readings).iter().map(|(id, reading)| (id.clone(), reading.0.clone())).collect();
+        let versions: Vec<_> = kept(&before.0.versions).iter().map(|(id, version)| (id.clone(), version.told.clone())).collect();
+        for (id, told) in readings {
+            let mut mine = kept(&self.0.readings);
+            let reading = mine.entry(id).or_default();
+            reading.0 = reading.0.take().or(told);
+        }
+        for (id, told) in versions {
+            let mut mine = kept(&self.0.versions);
+            let version = mine.entry(id).or_default();
+            version.told = version.told.take().or(told);
+        }
+    }
     /// A profile's version, here as `versions::of` tells it, there on a
     /// stream of its own.
     fn versions_of(&self, profile: &str, fresh: bool) -> Option<String> {
@@ -654,6 +683,27 @@ impl Connection {
         let lost = |_| "This computer did not answer.".to_owned();
         stream.set_read_timeout(Some(most)).map_err(lost)?;
         wire::send(&mut stream, &Request::Profiles { words: words.to_vec() }.encode()).map_err(lost)?;
+        match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
+            Some(Reply::Text { text }) => Ok(text),
+            Some(Reply::Failed { reason }) => Err(reason),
+            _ => Err("This computer did not answer.".into()),
+        }
+    }
+    /// Tells this computer what is to be done about the updates of its
+    /// agents (`Request::Updates`): how all of them stand then, as JSON, or
+    /// why not. Blocks until it answers.
+    pub fn updates(&self, words: &[String]) -> Result<String, String> {
+        self.asked(&Request::Updates(words.to_vec()))
+    }
+    /// What Terminal `id` of this computer printed, as it is kept.
+    pub fn printed(&self, id: u32) -> Result<String, String> {
+        self.asked(&Request::Text { id })
+    }
+    fn asked(&self, request: &Request) -> Result<String, String> {
+        let mut stream = self.stream(false).map_err(|_| self.unreachable())?;
+        let lost = |_| "This computer did not answer.".to_owned();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).map_err(lost)?;
+        wire::send(&mut stream, &request.encode()).map_err(lost)?;
         match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
             Some(Reply::Text { text }) => Ok(text),
             Some(Reply::Failed { reason }) => Err(reason),
