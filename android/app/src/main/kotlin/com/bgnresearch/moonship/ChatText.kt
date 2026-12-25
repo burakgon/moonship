@@ -117,16 +117,17 @@ private const val CODE = "code"
 private const val FILE = "file"
 private val CODE_ROOM = SpanStyle(letterSpacing = androidx.compose.ui.unit.TextUnit(0.35f, androidx.compose.ui.unit.TextUnitType.Em))
 
-/** Where the text [from] a letter [to] another stands, line by line. */
+/** Where the text [from] a letter [to] another stands, line by line: by its letters, as a place at the end of a line is that of the next one's beginning
+ * where the line breaks within a word ("../" and under it "server/README.md"). */
 private fun TextLayoutResult.boxes(from: Int, to: Int): List<Rect> {
     if (to <= from || to > layoutInput.text.length) return emptyList()
     return (getLineForOffset(from)..getLineForOffset(to - 1)).mapNotNull { line ->
         val start = maxOf(from, getLineStart(line))
         val end = minOf(to, getLineEnd(line, visibleEnd = true))
         if (end <= start) return@mapNotNull null
-        val a = getHorizontalPosition(start, true)
-        val b = getHorizontalPosition(end, true)
-        Rect(minOf(a, b), getLineTop(line), maxOf(a, b), getLineBottom(line))
+        val first = getBoundingBox(start)
+        val last = getBoundingBox(end - 1)
+        Rect(minOf(first.left, last.left), getLineTop(line), maxOf(first.right, last.right), getLineBottom(line))
     }
 }
 

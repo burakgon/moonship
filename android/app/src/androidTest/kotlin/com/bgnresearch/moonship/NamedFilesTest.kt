@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
@@ -38,13 +41,14 @@ internal class NamedFilesTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     private val opened = mutableListOf<String>()
     private val scroll = ScrollState(0)
+    private var narrower by mutableStateOf(0.dp)
 
     private fun show(files: CodeFiles? = CodeFiles("/home/dev/web", listOf("/home/dev/web", "/home/dev/server"))) {
         val settings = Preferences(ui.activity)
         ui.setContent {
             MoonTheme(settings) {
                 CompositionLocalProvider(LocalCodeFiles provides files) {
-                    Column(Modifier.fillMaxSize().background(chatGround()).safeDrawingPadding().verticalScroll(scroll).padding(horizontal = 18.dp)) {
+                    Column(Modifier.fillMaxSize().background(chatGround()).safeDrawingPadding().verticalScroll(scroll).padding(start = 18.dp, end = 18.dp + narrower)) {
                         SelectionContainer { ChatMarkdownView(remember { ChatMarkdown.read(ANSWER) }, { opened += it }, Modifier.fillMaxWidth()) }
                         Spacer(Modifier.height(1_200.dp))
                     }
@@ -70,6 +74,30 @@ internal class NamedFilesTest {
         // What stands beside a name, and code that names no file.
         for (words in listOf("The rows come from", "npm test", "/api/v1/users", "../notes/a.md")) press(words)
         assertEquals(emptyList<String>(), opened)
+    }
+
+    /** A name that breaks after "../" is pressed on both its lines, and the words before it are no part of it. */
+    @Test fun aNameOnTwoLinesIsPressedOnBoth() {
+        show()
+        val name = NAMES[0]
+        val from = ui.linesOf(name).layoutInput.text.text.indexOf(name)
+        fun breaks() = ui.linesOf(name).run { getLineForOffset(from) < getLineForOffset(from + name.length - 1) && getLineStart(getLineForOffset(from)) < from }
+        while (!breaks()) {
+            narrower += 2.dp
+            assertTrue("$name breaks at no width.", narrower < 300.dp)
+            ui.waitForIdle()
+        }
+        val lines = ui.linesOf(name)
+        fun press(letter: Int) {
+            ui.textWith(name).performTouchInput { click(lines.getBoundingBox(letter).center) }
+            ui.waitForIdle()
+        }
+        press(from)
+        assertEquals(listOf(name), opened)
+        press(from + name.length - 1)
+        assertEquals(listOf(name, name), opened)
+        press(lines.getLineStart(lines.getLineForOffset(from)))
+        assertEquals(listOf(name, name), opened)
     }
 
     /** Where nothing says where a file would be, as in what a release brings, code is only read. */

@@ -343,11 +343,16 @@ internal fun SemanticsNodeInteractionsProvider.textWith(words: String, within: S
     return onAllNodes(if (within == null) text else text and hasAnyAncestor(hasTestTag(within)), useUnmergedTree = true)[0]
 }
 
-/** Where the letters in the middle of [words] stand in their text. */
-internal fun SemanticsNodeInteractionsProvider.placeOf(words: String, within: String? = null): Offset {
+/** The lines of the text that has [words] in it. */
+internal fun SemanticsNodeInteractionsProvider.linesOf(words: String, within: String? = null): TextLayoutResult {
     val laid = mutableListOf<TextLayoutResult>()
     assertTrue(textWith(words, within).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(laid))
-    val text = laid.single()
+    return laid.single()
+}
+
+/** Where the letters in the middle of [words] stand in their text. */
+internal fun SemanticsNodeInteractionsProvider.placeOf(words: String, within: String? = null): Offset {
+    val text = linesOf(words, within)
     return text.getBoundingBox(text.layoutInput.text.text.indexOf(words) + words.length / 2).center
 }
 
