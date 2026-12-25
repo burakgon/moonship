@@ -51,7 +51,17 @@ fn stand(app: &mut App, count: usize) -> Vec<String> {
         let windows = windows(app);
         windows.len() == count && !windows.iter().any(|line| line.contains(" awaits "))
     });
-    windows(app).iter().map(|line| line.splitn(3, ' ').nth(2).unwrap().replace(" keys ", " ").replace(" away ", " ")).collect()
+    let mut all: Vec<_> = windows(app).iter().map(|line| line.splitn(3, ' ').nth(2).unwrap().replace(" keys ", " ").replace(" away ", " ")).collect();
+    all.sort();
+    all
+}
+
+/// The number of the window that holds this. Those that come back together
+/// take theirs as they come.
+#[track_caller]
+fn holding(app: &mut App, what: &str) -> u32 {
+    let line = windows(app).into_iter().find(|line| line.contains(&format!(" {what} "))).unwrap();
+    line.split(' ').nth(1).unwrap().parse().unwrap()
 }
 
 /// What the disk has of the windows.
@@ -486,11 +496,11 @@ fn own_windows_come_back_after_a_quit_and_an_update() {
         app = starts(&host);
         assert_eq!(stand(&mut app, 3), before, "{way}");
         assert_eq!(in_front(&mut app), None, "{way}");
-        let [_, orbit, own] = numbers(&mut app)[..] else { panic!() };
+        let [orbit, own] = ["project", "workspace"].map(|what| holding(&mut app, what));
         until(|| [listed(&mut app, orbit), listed(&mut app, own)] == [false, true]);
         assert!(toasts(&mut app).is_empty(), "{:?}", toasts(&mut app));
     }
-    let [_, orbit, _] = numbers(&mut app)[..] else { panic!() };
+    let orbit = holding(&mut app, "project");
     within(&mut app, orbit, |app| app.ask(CLOSE));
     until(|| numbers(&mut app).len() == 2);
     until(|| kept(&host).lines().count() == 2);
@@ -1019,7 +1029,7 @@ fn a_window_goes_on_as_what_it_is_for_is_named_anew_grouped_and_archived() {
     ends(app, own, QUIT);
     let mut app = starts(&host);
     until(|| numbers(&mut app).len() == 3);
-    let own = windows(&mut app).iter().find_map(|line| line.contains(&format!(" workspace {search} ")).then(|| line.split(' ').nth(1).unwrap().parse().unwrap())).unwrap();
+    let own = holding(&mut app, &format!("workspace {search}"));
     named(&mut app, own, "Finder");
     shows(&mut app, own, &tab);
 }
