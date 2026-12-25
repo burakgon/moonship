@@ -674,7 +674,7 @@ final class ProgramScroll {
         if notches == 0 {
             // A coast runs into the end of the text by itself.
             let runs = motion.phase == .coasting && wheel.ended != 0
-            if lands, !runs, wheel.settled(at: now), !wheel.rests(at: now) {
+            if lands, !runs, wheel.settled(at: now), !wheel.rests(at: now, pace: pace) {
                 let one = abs(need) >= 1 ? wheel.tries(need, at: now) : 0
                 if one != 0 { return send(one, terminal) }
                 motion.land(on: CGFloat(text.place))

@@ -838,6 +838,8 @@ struct ReelMotion {
             if wanted > ends.older && ends.first || wanted < ends.newer && ends.last {
                 meant = goal
                 goal = wanted > ends.older ? ends.older : ends.newer
+                // A finger that turned round as it let go had taken it the other way.
+                if speed * (goal - place) < 0 { speed = 0 }
                 phase = .bouncing
             }
         } else if phase == .landing {
@@ -947,6 +949,9 @@ struct ReelWheel {
     /// How long the program takes from one frame to the next as it goes. It reads
     /// what came only between two of them.
     private var pause: TimeInterval = 0
+    /// How much longer than the way there the last few answers took: each is for the first
+    /// notches that still waited, or for more than those.
+    private var takes = [TimeInterval]()
     /// Since when notches wait for the first answer, and which way they went.
     private var began: (time: TimeInterval, way: Int)?
     /// What was sent and not answered yet, in turn.
@@ -1073,15 +1078,22 @@ struct ReelWheel {
     /// Claude Code is not waited for where it draws what it never showed: there it goes
     /// a few rows at a time, however long the way to it is, and what it leaps over
     /// because some came together is come back for. But no more is on its way than such
-    /// a way takes: a narrow line would only bring all of it later and later.
+    /// a way takes: a narrow line would only bring all of it later and later. And one that
+    /// works long at a frame reads with the next all that came by then: it gets them as far
+    /// apart as its frames are, or it would leap each time.
     func rests(at now: TimeInterval, pace: Pace = .even) -> Bool {
         if gain == .even { return now - last < 0.012 }
         return now - last < 0.045 || now - held < 0.045 - least
             || isSlow && Double(sent.count { !$0.isLate }) >= least / 0.045 + 3
+            || pace == .gentle && works > 0.04
+                && (now - last < works || sent.count { !$0.isLate } >= 2 + Int(least / works))
             || sent.contains { $0.isLate ? isDue($0, now) : isSlow && pace == .even }
     }
     /// It takes so long that what comes one after the other is read in one go.
     var isSlow: Bool { pause > 0.03 || latency - least > 0.06 }
+    /// How long the program itself works at a frame, and not the way to it is: an uneven
+    /// line brings some of its answers at once.
+    private var works: TimeInterval { takes.min() ?? 0 }
     /// How long after a frame that moved the text what the program lays over it can
     /// come: one that takes its time does so with its next frame.
     var moment: TimeInterval { max(0.25, isSlow ? patience : 0) }
@@ -1285,6 +1297,7 @@ struct ReelWheel {
         var told = before > 0 ? max(before, min(most, whole.lowerBound)) : 0
         let open = sent.filter { !$0.isLate || isDue($0, now) }
         let alone = open.count == 1 && open[0].apart && rest == 0 && answered(open[0]) ? open[0] : nil
+        if let first = open.first(where: answered) { takes = (takes + [now - first.time - least]).suffix(3) }
         // What is long past its time never had an answer, or had one that was not
         // understood: this one is for those after it.
         while sent.count > 1, sent[0].isLate, !isDue(sent[0], now), answered(sent[1]) { sent.removeFirst() }

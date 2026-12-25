@@ -2297,10 +2297,15 @@ struct EngineTests {
         wheel.move(4.5)
         #expect(view.display(wheel, at: 2))
         #expect(abs(wheel.place - place - 0.25) < 0.001)
-        // Only a touch: it comes to rest on a row.
+        // Only a touch: it comes to rest on a row, and the program is called back to it.
         wheel.hold(now: 2.1)
         wheel.letGo(now: 2.2)
-        _ = try #require((1...90).first { !view.display(wheel, at: 2.2 + Double($0) / 60) })
+        let sent = view.pipe.received.count
+        let called = try #require(
+            (1...60).first { view.display(wheel, at: 2.2 + Double($0) / 60) && view.pipe.received.count > sent })
+        view.screen.feed(Data("\u{1B}[H@\r\nA\r\nB\r\nC\r\nD\r\nE".utf8))
+        wheel.outputChanged(now: 2.21 + Double(called) / 60)
+        _ = try #require((1...60).first { !view.display(wheel, at: 2.2 + Double(called + $0) / 60) })
         #expect(abs(wheel.place - wheel.place.rounded()) < 0.006)
     }
 

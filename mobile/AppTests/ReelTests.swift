@@ -732,7 +732,8 @@ struct ReelTests {
         #expect(!text.marked)
         var next = text.again(grid(18, laid: true))
         #expect(next.band == 1..<9 && next.marked && next.over.last)
-        #expect(text.reach == 0...2 && next.reach == -1...3)
+        // The two that lie over it have nowhere else to go.
+        #expect(text.reach == 0...2 && next.reach == 0...2)
         #expect(next.take(grid(15, laid: true), direction: 1) == .moved(3))
         for row in -4..<10 { #expect(next[row]?.row.words == words([document[20 + row]])[0]) }
     }

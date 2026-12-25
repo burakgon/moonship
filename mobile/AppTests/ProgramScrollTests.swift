@@ -438,9 +438,11 @@ struct ProgramScrollTests {
             let pictures = session.pictures
             guard wheel.shows else { return }
             let text = wheel.text
-            let band = text.band ?? 0..<0
+            // What the program lays over the first and the last row stays as it was last
+            // seen until the text gets there.
+            let (grid, band) = text.face(at: wheel.place)
             let first = Int((CGFloat(band.lowerBound) - wheel.place).rounded(.down))
-            for row in text.grid + (first...(first + band.count)).compactMap({ text[$0] }) where pictures.has(row) {
+            for row in grid + (first...(first + band.count)).compactMap({ text[$0] }) where pictures.has(row) {
                 if let image = pictures.picture(row) { said[ObjectIdentifier(image)] = (image, Self.words(row)) }
             }
             func cells(_ layer: CALayer?) -> [(y: CGFloat, words: String)] {
@@ -460,7 +462,7 @@ struct ProgramScrollTests {
             func stand(_ layer: CALayer?, inside: Bool) -> Bool {
                 for (y, words) in cells(layer) {
                     let row = Int((y / Self.row).rounded())
-                    if y == CGFloat(row) * Self.row, band.contains(row) == inside, words == Self.words(text.grid[row]) {
+                    if y == CGFloat(row) * Self.row, band.contains(row) == inside, words == Self.words(grid[row]) {
                         continue
                     }
                     fault("“\(words)” of the program's own at \(y)")
@@ -661,8 +663,9 @@ struct ProgramScrollTests {
         let stage = try Stage(Claude(Self.conversation(500, seed: 7), view: 33))
         defer { stage.session.fleet.shutdown() }
         let first = try drag(Finger.all[2], stage, trip: 0.012)
-        // Until its first answer it cannot be known what moves.
-        #expect(first.astray < 3.1, "\(first.astray)")
+        // Until its first answer it cannot be known what moves, and what Claude Code never
+        // showed comes four rows at a time.
+        #expect(first.astray < 4, "\(first.astray)")
         let second = try drag(Finger.all[2], stage, trip: 0.012, memory: first.memory)
         #expect(second.astray < 0.25, "\(second.astray)")
         // No frame leaps: a finger of 60 rows a second has gone one in each.
@@ -814,18 +817,43 @@ struct ProgramScrollTests {
     @Test(arguments: [0.012, 0.15]) func noSlowProgramCallsTheTextBackToItsEnd(trip: Double) throws {
         let fingers: [(Finger, least: Int)] = [
             (.init(name: "flung up", speed: 60, seconds: 0.1, lets: true), 20),
-            (.init(name: "slowly up", speed: 10, seconds: 1.2), 3),
-            (.init(name: "quickly up", speed: 40, seconds: 0.8), 3),
+            // Of what it is asked for its first frame brings two rows, and the others come
+            // four at a time.
+            (.init(name: "slowly up", speed: 10, seconds: 1.2), 2),
+            (.init(name: "quickly up", speed: 40, seconds: 0.8), 2),
         ]
         for (seed, (finger, least)) in (1...4).flatMap({ seed in fingers.map { (UInt64(seed), $0) } }) {
             let claude = Claude(Self.conversation(600, seed: seed), view: 33, cost: 0.35, seed: seed)
             let stage = try Stage(claude)
             defer { stage.session.fleet.shutdown() }
-            let seen = try drag(finger, stage, trip: trip)
+            let seen = try drag(finger, stage, trip: trip, lifted: 12)
             #expect(seen.wrong == 0, "\(finger.name), \(seed): \(seen.first)")
             #expect(seen.back < 1.5, "\(finger.name), \(seed): \(seen.back) rows back")
             #expect(claude.top <= claude.count - claude.view - least, "\(finger.name), \(seed): \(claude.top)")
         }
+    }
+
+    /// Claude Code reads with its next frame all that came while it worked at the last one,
+    /// and leaps where that is more than four rows: a slow one is asked no more often than it
+    /// draws. A short drag is over before it is asked again, and its text stays all the same.
+    @Test(arguments: [0.012, 0.09]) func aSlowProgramIsAskedAsOftenAsItDraws(trip: Double) throws {
+        var leaps = 0
+        for seed in 1...8 as ClosedRange<UInt64> {
+            let claude = Claude(Self.conversation(900, seed: seed), view: 33, cost: 0.14, seed: seed)
+            let stage = try Stage(claude)
+            defer { stage.session.fleet.shutdown() }
+            var memory: ProgramScroll.Memory?
+            for (speed, seconds) in [(10, 1.2), (25, 0.6), (15, 1), (18, 0.1)] as [(Double, Double)] {
+                let finger = Finger(name: "", speed: speed, seconds: seconds)
+                let seen = try drag(finger, stage, trip: trip, memory: memory, lifted: 8)
+                #expect(seen.wrong == 0, "\(speed), \(seed): \(seen.first)")
+                #expect(seen.back < 1.1, "\(speed), \(seed): \(seen.back) rows back")
+                if seconds == 0.1 { #expect(seen.way >= 1, "\(seed): \(seen.way) of \(seen.pulled)") }
+                memory = seen.memory
+            }
+            leaps += claude.leaps
+        }
+        #expect(leaps < 5, "\(leaps)")
     }
 
     /// Up and down again over a program that goes a row for each notch, and up once
@@ -977,7 +1005,7 @@ struct ProgramScrollTests {
         let stage = try Stage(claude)
         defer { stage.session.fleet.shutdown() }
         let fling = Finger(name: "", speed: 60, seconds: 0.1, lets: true)
-        let seen = try drag(fling, stage, trip: 0.012, lifted: 9)
+        let seen = try drag(fling, stage, trip: 0.012, lifted: 15)
         #expect(seen.wrong == 0, "\(seen.first)")
         #expect(claude.top <= claude.count - claude.view - 12, "\(claude.top)")
     }
