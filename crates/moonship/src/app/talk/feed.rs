@@ -430,6 +430,8 @@ pub enum Lay {
     Note(f64),
     /// Who sent a message the person did not, against the right over it.
     By(f64),
+    /// What let a step run without asking.
+    Why(f64),
 }
 
 /// An item's words laid out as a row shows them, but the diagrams written
@@ -456,6 +458,11 @@ pub fn lay(item: &Item, how: Lay, texts: &HashSet<usize>) -> Laid {
             if !more.is_empty() {
                 height += text::paragraph(&text::plain(more), text::Look { ink: Ink::Secondary, ..look }, room, 0., height, &mut lines);
             }
+            Laid { lines, height, widest: room, ..Laid::default() }
+        }
+        Lay::Why(room) => {
+            let mut lines = vec![];
+            let height = text::paragraph(&text::plain(item.str("why")), text::THOUGHT, room, 0., 0., &mut lines);
             Laid { lines, height, widest: room, ..Laid::default() }
         }
         Lay::By(most) => against_right(item.str("text"), text::Look { style: Style::Entry, line: 20., ink: Ink::Label }, most),
@@ -683,7 +690,7 @@ impl Cache {
 }
 
 fn laid_for(how: Lay) -> (i64, Size) {
-    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w)) = how;
+    let (Lay::Said(w) | Lay::Markdown(w) | Lay::Thought(w) | Lay::Note(w) | Lay::By(w) | Lay::Why(w)) = how;
     ((w * 4.).round() as i64, Size::now())
 }
 
@@ -1562,7 +1569,7 @@ impl<'a> Builder<'a> {
         let (from, to) = step_room(width - indent, &verb_text, &right, stop);
         let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };
         let cut = verb == "run" && (what != whole || across() > to - from);
-        let opens = has("diff") || has("out") || cut || !kids.is_empty();
+        let opens = has("diff") || has("out") || has("why") || cut || !kids.is_empty();
         // A new workspace's setup shows what it says while it runs and
         // once it failed, as a Terminal would; a press closes it.
         let shown = is_setup(&item.id) && matches!(state, "doing" | "failed");
@@ -1627,6 +1634,13 @@ impl<'a> Builder<'a> {
                 self.y += 5.;
                 self.push(item, 1, Kind::Box, height, indent + 25., room, Body::Box { lines, more, framed: false, path: String::new() }, None);
                 self.y += 7.;
+            }
+            // What let it run without asking, in the quiet ink of a thought.
+            if has("why") {
+                let laid = self.laid(item, 9, Lay::Why(room));
+                self.y += 2.;
+                self.push(item, 9, Kind::Box, laid.height + 8., indent + 25., room, Body::Thought { laid }, None);
+                self.laid_by(Lay::Why(room));
             }
         }
         // What a sub-agent does lies under its line once that is opened.
@@ -2308,6 +2322,22 @@ mod tests {
         opened.toggle(&Act::Step("r".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built)[0], "step Ran cargo test");
+    }
+
+    /// A command that printed nothing opens all the same where something let
+    /// it run without asking, which its line does not say.
+    #[test]
+    fn a_step_that_ran_without_asking_says_what_let_it_once_it_is_opened() {
+        const WHY: &str = "Allowed without asking, by CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS.";
+        let step = |more: &str| format!(r#"{{"n":1,"set":[{{"id":"t","kind":"turn","at":1,"began":0}},{{"id":"r","kind":"step","turn":"t","at":2,"verb":"run","title":"Ran","what":"rm -rf x","state":"done","exit":0{more}}}]}}"#);
+        for (more, under) in [("", vec![]), (r#","why":"@""#, vec![WHY]), (r#","out":"gone","why":"@""#, vec!["gone", WHY])] {
+            let c = conversation(&[&step(more).replace('@', WHY)]);
+            let mut opened = Opened::default();
+            let said = |opened: &Opened| build(&c, &mut Cache::default(), opened, 900., 0.).rows.iter().map(words).collect::<Vec<_>>();
+            assert_eq!(said(&opened), ["Ran rm -rf x"]);
+            opened.toggle(&Act::Step("r".into()));
+            assert_eq!(said(&opened)[1..], under, "{more}");
+        }
     }
 
     /// The line of a command that goes into another repository says the way

@@ -19,6 +19,7 @@ for my $i (0 .. $#ARGV) {
     $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
     ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';
     $mode = $ARGV[$i + 1] if $ARGV[$i] eq '--permission-mode';
+    $mode = 'bypassPermissions' if $ARGV[$i] eq '--dangerously-skip-permissions';
 }
 my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
 # `own-folders` in its home: it keeps a conversation as Claude Code does, in a
@@ -1029,6 +1030,18 @@ sub finish {
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
     state('idle');
 }
+# What it says of its rules, hooks and settings, at any time: a rule denies while `denies` is in its home.
+sub of_itself {
+    my ($in) = @_;
+    my %says = (
+        list_permission_rules => { state => { rules => [-e "$ENV{HOME}/denies" ? { behavior => 'deny', source => 'userSettings', rule => 'Bash(curl *)' } : ()] } },
+        get_hooks_listing => { events => [], hooks => [], policy => { policyHookCount => 0 } },
+        get_settings => { effective => {}, applied => {} },
+    );
+    my $says = $says{ ($in->{type} // '') eq 'control_request' ? $in->{request}{subtype} // '' : '' } or return 0;
+    out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => $says } });
+    return 1;
+}
 # Asks the host, and waits for its answer, keeping what else comes.
 my $asked = 0;
 sub ask {
@@ -1042,6 +1055,7 @@ sub ask {
             state('running');
             return $in->{response}{response};
         }
+        next if of_itself($in);
         logged('meanwhile', $json->encode($in));
         push @later, $in unless ($in->{type} // '') eq 'control_request' && ($in->{request}{subtype} // '') =~ /^(set_permission_mode|set_model|apply_flag_settings)$/;
     }
@@ -1126,7 +1140,7 @@ sub turn {
     state('running');
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'queued', common() });
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });
-    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode);
+    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode, plugins => [map { { name => m{([^/]+)/*$} ? $1 : $_, path => $_ } } split /:/, $ENV{CLAUDE_CODE_PLUGIN_DIRS} // '']);
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
     my $msg = 'msg_' . $messages;
     # The files it writes, each `PATH WORDS`, a comma between two.
@@ -1212,6 +1226,17 @@ sub turn {
         }
         begin_message("${msg}b");
         stream_text("${msg}b", 0, 'text', 'Finished.');
+        return finish($uuid);
+    }
+    if ($word eq 'removes') {
+        # The one question it has with Full Access, as 2.1.358 asked it.
+        begin_message($msg);
+        my $input = { command => 'rm -rf "$DIR"/*', description => 'Remove the build' };
+        tool_use($msg, 'toolu_1', 'Bash', $input);
+        my $answer = ask(tool_name => 'Bash', display_name => 'Bash', input => $input, description => $input->{description}, permission_suggestions => [], tool_use_id => 'toolu_1',
+            decision_reason => 'Dangerous rm operation on possibly-empty variable path: "$DIR"/* (empty variable can remove everything)', decision_reason_type => 'safetyCheck', decision_reason_code => 'wide_removal',
+            classifier_approvable => JSON::PP::false, suppress_always_allow_rule => JSON::PP::true);
+        tool_result('toolu_1', '', { stdout => '', stderr => '', interrupted => JSON::PP::false });
         return finish($uuid);
     }
     if ($word eq 'look') {
@@ -1432,6 +1457,7 @@ sub turn {
 
 while (defined(my $in = take())) {
     my $type = $in->{type} // '';
+    next if of_itself($in);
     if ($type eq 'control_request') {
         my $sub = $in->{request}{subtype} // '';
         logged('control', $sub, $json->encode($in->{request}));

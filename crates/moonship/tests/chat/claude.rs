@@ -188,6 +188,44 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     assert!(turn.contains(r#""answer":{"by":"Ada's iPhone","choice":"always""#), "{turn}");
 }
 
+/// The owner's profiles, 25 December 2026: Full Access and the variable, and a
+/// command that stood for two hours for a yes nobody knew the reason of.
+#[test]
+fn a_removal_runs_with_no_card_where_the_profile_has_the_variable_and_else_the_card_says_why_it_is_asked() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    // Moonship's own mod is in every chat of a person who said yes to it.
+    ms.ok(&["skill", "setup", "--agent", "claude"]);
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    let removes = |environment: &str| {
+        std::fs::write(ms.dir.join("config/profiles"), format!("[claude]\narguments = --dangerously-skip-permissions\nenvironment = {environment}\n")).unwrap();
+        let _ = std::fs::remove_file(ms.dir.join("home/claude.log"));
+        let id = ms.open(&["chat:claude"]);
+        let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+        send(&mut client, "removes the build");
+        let mut said = client.until(|l| l.contains(r#""phase":"quiet""#) || l.contains(r#""kind":"ask""#));
+        let card = said.pop().filter(|l| l.contains(r#""kind":"ask""#));
+        if let Some(card) = &card {
+            client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, field(card, "id").unwrap()));
+        }
+        (card, said.join("\n"), logged(&ms, "answer "))
+    };
+    let (card, said, log) = removes("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1");
+    assert_eq!(card, None, "{said}");
+    assert!(log.contains(r#"answer {"behavior":"allow","toolUseID":"toolu_1","updatedInput":{"command":"rm -rf \"$DIR\"/*","description":"Remove the build"}}"#), "{log}");
+    // Quietly, with its step, and nowhere else.
+    let step = item(&said, "toolu_1").unwrap();
+    assert!(step.contains(r#""state":"done""#) && step.contains(r#""why":"Allowed without asking, by CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS.""#), "{step}");
+    // Without it the card, with what it is for and why it is asked.
+    const WHY: &str = r#""why":"Remove the build\nDangerous rm operation on possibly-empty variable path: \"$DIR\"/* (empty variable can remove everything)"#;
+    let (card, _, log) = removes("SOMETHING=1");
+    assert!(card.as_ref().is_some_and(|card| card.contains(&format!("{WHY}\""))) && log.contains(r#""behavior":"deny""#), "{card:?} {log}");
+    // With it, but where a rule has it do nothing, that as well.
+    std::fs::write(ms.dir.join("home/denies"), "").unwrap();
+    let (card, ..) = removes("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1");
+    assert!(card.as_ref().is_some_and(|card| card.contains(&format!("{WHY}\\nCLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS has no effect here: a rule denies Bash(curl *).\""))), "{card:?}");
+}
+
 #[test]
 fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_path() {
     let (ms, _, mut client) = claude_chat();

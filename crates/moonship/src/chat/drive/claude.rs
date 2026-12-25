@@ -4,6 +4,7 @@
 //! block is `<message>.<index>`, a step its tool call's id, a card its
 //! request's; so a frame heard twice changes the same item.
 
+mod asking;
 pub mod cut;
 mod parity;
 mod servers;
@@ -191,6 +192,8 @@ pub struct Claude {
     said_inside: HashMap<String, String>,
     /// What the conversation was last found to be named.
     called: String,
+    /// What it asks that needs no card.
+    asking: asking::Asking,
     /// What the chat's panels asked and what they show (0.29).
     parity: parity::Parity,
     /// What it was told of the person's MCP servers.
@@ -265,6 +268,7 @@ impl Claude {
             cost: None,
             said_inside: HashMap::new(),
             called: String::new(),
+            asking: Default::default(),
             parity: Default::default(),
             told: Default::default(),
             fork: None,
@@ -478,6 +482,7 @@ impl Claude {
             .env("CLAUDE_CODE_ENTRYPOINT", "moonship")
             .env_remove("CLAUDECODE")
             .env_remove("CLAUDE_CODE_SSE_PORT");
+        self.begins_asking(&command);
         let process = Process::start(command, &self.chat).map_err(|e| format!("Claude Code did not start ({e})."))?;
         self.process = Some(process);
         self.ready = false;
@@ -540,6 +545,7 @@ impl Claude {
             "control_request" => self.asked(&frame),
             "control_cancel_request" => {
                 let request = frame.str("request_id").unwrap_or_default().to_owned();
+                self.asks_no_more(&request);
                 if let Some(id) = self.asks.iter().find(|(_, a)| a.request == request).map(|(id, _)| id.clone()) {
                     let ask = self.asks.remove(&id).unwrap();
                     self.events.push(Event::Set(ask.item.with("state", "gone")));
@@ -559,7 +565,7 @@ impl Claude {
 
     fn answered(&mut self, frame: &J) {
         let response = frame.get("response").cloned().unwrap_or_default();
-        if self.heard_for_panel(&response) || self.heard_of_servers(&response) {
+        if self.heard_for_panel(&response) || self.heard_of_servers(&response) || self.heard_of_asking(&response) {
             return;
         }
         if response.str("request_id") != Some("initialize") {
@@ -575,11 +581,13 @@ impl Claude {
         if let Some(mode) = answer.str("current_permission_mode") {
             self.current_mode = told_mode(mode);
         }
+        self.told_mode(&answer);
         self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
         self.told_at_its_start();
         if self.ready {
             self.let_go();
         }
+        self.looks(None);
     }
 
     /// It reads what it is given: what was held for that goes to it.
@@ -644,6 +652,7 @@ impl Claude {
         match frame.str("subtype").unwrap_or_default() {
             "init" => {
                 self.heard_init(frame);
+                self.begins_a_turn(frame);
                 if let Some(session) = frame.str("session_id").filter(|s| *s != self.session) {
                     self.session = session.to_owned();
                     self.events.push(Event::Session(self.session.clone()));
@@ -656,16 +665,12 @@ impl Claude {
                     self.events.push(Event::State(J::obj().with("options", self.options())));
                 }
             }
-            "status" => match frame.str("status") {
-                Some("compacting") => {
-                    self.compacting = true;
-                    self.events.push(Event::State(J::obj().with("phase", "compacting")));
-                }
-                _ => {
-                    self.compacting = false;
-                    self.events.push(Event::State(J::obj().with("phase", J::Null).with("doing", J::Null)));
-                }
-            },
+            "status" => {
+                self.told_mode(frame);
+                self.compacting = frame.str("status") == Some("compacting");
+                let phase = if self.compacting { J::obj().with("phase", "compacting") } else { J::obj().with("phase", J::Null).with("doing", J::Null) };
+                self.events.push(Event::State(phase));
+            }
             "compact_boundary" => {
                 let meta = frame.get("compact_metadata").cloned().unwrap_or_default();
                 let (pre, post) = (meta.num("pre_tokens"), meta.num("post_tokens"));
@@ -1188,6 +1193,21 @@ impl Claude {
             self.say(J::obj().with("type", "control_response").with("response", J::obj().with("subtype", "error").with("request_id", request_id).with("error", error)));
             return;
         }
+        if !self.may_need_no_card(&request_id, &request) {
+            self.card(request_id, &request);
+        }
+    }
+
+    /// The answer to its request `id`, about the tool call `step`.
+    fn answers(&mut self, id: &str, mut answer: J, step: &J) {
+        if !matches!(step, J::Null) {
+            answer.set("toolUseID", step.clone());
+        }
+        self.say(J::obj().with("type", "control_response").with("response", J::obj().with("subtype", "success").with("request_id", id).with("response", answer)));
+    }
+
+    /// The person's to answer: a card with what it asks and why.
+    fn card(&mut self, request_id: String, request: &J) {
         let tool = request.str("tool_name").unwrap_or_default().to_owned();
         let input = request.get("input").cloned().unwrap_or_default();
         let suggestions = request.arr("permission_suggestions").to_vec();
@@ -1203,6 +1223,10 @@ impl Claude {
                 item.set("plan", plan);
             }
             item = allow_card(item, &tool, &input, request.str("display_name"), request.str("description"), &self.folder);
+            let why: Vec<String> = item.str("why").map(str::to_owned).into_iter().chain(self.reasons(request)).collect();
+            if !why.is_empty() {
+                item.set("why", why.join("\n"));
+            }
             let mut choices = vec![J::obj().with("id", "allow").with("name", if tool == "ExitPlanMode" { "Yes, Go Ahead" } else { "Allow" }).with("main", true)];
             if let Some((words, kept)) = standing(&tool, &suggestions, &self.folder) {
                 // The rules whole, as Claude has them.
@@ -1474,6 +1498,7 @@ impl Claude {
         }
         let Some(process) = self.process.take() else { return };
         self.panels_lost();
+        self.asking_lost();
         self.stop_behind();
         // Whether Claude got as far as reading what it was given.
         let was_ready = self.ready;
@@ -1574,7 +1599,7 @@ impl Driver for Claude {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
         let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
-        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).chain(self.servers_wake()).min()
+        closed.into_iter().chain(boot).chain(tail).chain(self.shell_wake()).chain(self.servers_wake()).chain(self.asking_wake()).min()
     }
 
     fn tick(&mut self, now: Instant) {
@@ -1591,6 +1616,7 @@ impl Driver for Claude {
             self.lost();
         }
         self.servers_tick(now);
+        self.asking_tick(now);
     }
 
     fn events(&mut self) -> Vec<Event> {
@@ -1702,10 +1728,7 @@ impl Driver for Claude {
                 response.set("updatedPermissions", J::Arr(kept));
             }
         }
-        if !matches!(info.tool_use, J::Null) {
-            response.set("toolUseID", info.tool_use.clone());
-        }
-        let request = info.request.clone();
+        let (request, step) = (info.request.clone(), info.tool_use.clone());
         if info.tool == "ExitPlanMode" && choice != "deny" {
             // Claude stays in plan mode after an approved plan until told
             // (orca.md, trap 4).
@@ -1718,7 +1741,7 @@ impl Driver for Claude {
             self.events.push(Event::State(J::obj().with("options", self.options())));
         }
         self.asks.remove(id);
-        self.say(J::obj().with("type", "control_response").with("response", J::obj().with("subtype", "success").with("request_id", request).with("response", response)));
+        self.answers(&request, response, &step);
         Ok(choice == "deny")
     }
 
@@ -2014,6 +2037,7 @@ impl Driver for Claude {
         self.begins_no_more();
         let Some(mut process) = self.process.take() else { return false };
         self.panels_lost();
+        self.asking_lost();
         process.rest();
         self.stop_behind();
         self.ready = false;
