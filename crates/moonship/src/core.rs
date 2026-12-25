@@ -14,6 +14,7 @@ mod list;
 mod held;
 mod sleep;
 mod sleeper;
+mod updates;
 pub use sleeper::home_beside;
 mod who;
 use crate::agents::Agent;
@@ -401,6 +402,9 @@ struct Core {
     files: files::Files,
     /// The rows a person put away, and the notifications.
     list: list::List,
+    /// The updates and installs of agents this computer keeps, each in a
+    /// Terminal nobody sees.
+    updates: updates::Updates,
     /// The agent each Terminal opened as `install:NAME` installs: a second
     /// install of one waits until its first ended.
     installs: BTreeMap<u32, String>,
@@ -482,7 +486,8 @@ impl Core {
             self.kept.get_or_insert_default();
         }
         self.layout = taken.or_else(|| Layout::decode(bytes)).unwrap_or_default();
-        let ids: Vec<u32> = self.terminals.keys().copied().collect();
+        // Those of updates are no one's to see, and stay so.
+        let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.updates.hides(id)).collect();
         self.layout.reconcile(&ids);
         // Upgrading from before Projects, the first known folder is the
         // best available launch location. Parents always precede Helpers.
@@ -524,7 +529,7 @@ impl Core {
         for (pid, argv) in self.layout.joinable() {
             self.layout.serves(pid, has_server(pid, &argv));
         }
-        for (&id, t) in &self.terminals {
+        for (&id, t) in self.terminals.iter().filter(|(id, _)| !self.updates.hides(**id)) {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
@@ -1244,6 +1249,7 @@ impl Core {
             keeping: crate::awake::Keeping::start(),
             files: files::Files::default(),
             list: list::List::default(),
+            updates: updates::Updates::default(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
             gates: BTreeMap::new(),
@@ -1253,6 +1259,7 @@ impl Core {
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
         core.list = list::List::load(core.owner);
+        core.updates = updates::Updates::load(core.owner);
         // A file of this Keeper's is this Core's to keep; one of another's
         // waits to be restored.
         core.kept = match core.restore_path.as_deref().and_then(restore::read) {
@@ -1295,6 +1302,7 @@ impl Core {
             self.stamp();
             self.tell_files();
             self.tend_list();
+            self.tend_updates();
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.
             self.keeping.works(self.layout.works());
@@ -1353,6 +1361,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
             (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
+            (sys::EVFILT_TIMER, _) if ev.ident == updates::TIMER => self.update_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
@@ -1617,7 +1626,7 @@ impl Core {
             // Heard by the bridge at this end, beside the Core: a recording
             // and a service are seconds of work the Core never waits on.
             Request::Voice { .. } => Reply::Failed { reason: "Talking is heard by another computer through its bridge.".into() },
-            Request::Layout => Reply::Sidebar(self.sidebar()),
+            Request::Layout => Reply::Sidebar(Box::new(self.sidebar())),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
                 self.change_layout(|layout| layout.join(id, target, side?))
@@ -1784,7 +1793,7 @@ impl Core {
             }
             Request::Activity | Request::Directory => {
                 let owner = self.who_asks(client).terminal();
-                let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {
+                let mut live: Vec<_> = self.terminals.iter().filter(|(id, _)| !self.updates.hides(**id)).filter_map(|(&id, t)| {
                     if let Some(sleeper) = t.asleep() {
                         return Some(crate::directory::Live { terminal: id, app: sleeper.agent.word().into(), status: "asleep".into(), inferred: false, accepting: false, parent: 0, kind: String::new(), questions: 0 });
                     }
@@ -1800,7 +1809,7 @@ impl Core {
                 if matches!(request, Request::Activity) { Reply::Activity(live) } else { Reply::Directory(live) }
             }
             Request::Status => {
-                let mut ids: Vec<u32> = self.terminals.keys().copied().collect();
+                let mut ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.updates.hides(id)).collect();
                 ids.sort_unstable();
                 let agents = ids
                     .into_iter()
@@ -1895,6 +1904,7 @@ impl Core {
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
             Request::List(words) => self.list_request(client, &words),
+            Request::Updates(words) => self.updates_request(client, &words),
             Request::Hear(_) | Request::HearSound(_) => Reply::Failed { reason: "hearing is served by the host".into() },
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
@@ -2097,8 +2107,10 @@ impl Core {
         // As it is told, and with its clock at rest: that the clock goes
         // on is no news.
         let sidebar = wanted.then(|| {
-            let sidebar = self.sidebar();
-            (Reply::Sidebar(layout::Sidebar { clock: 0, ..sidebar.clone() }).encode(), Reply::Sidebar(sidebar).encode())
+            let sidebar = Box::new(self.sidebar());
+            let mut rests = sidebar.clone();
+            rests.clock = 0;
+            (Reply::Sidebar(rests).encode(), Reply::Sidebar(sidebar).encode())
         });
         for fd in fds {
             let Some(follower) = self.followers.get_mut(&fd) else { continue };
@@ -2140,6 +2152,9 @@ impl Core {
         }
         let due: BTreeSet<u32> = self.followers.iter().filter(|(fd, _)| ready.contains(fd)).flat_map(|(_, follower)| &follower.due).chain(changed).copied().collect();
         let told = |core: &mut Core, id: u32| {
+            if core.updates.hides(id) {
+                return None;
+            }
             let stands = core.stands(id);
             let mut facts = facts(id, core.terminals.get(&id)?, &core.layout);
             match stands {
@@ -2565,7 +2580,8 @@ impl Core {
     /// Agent waits for the user, inferred. Only its output asks: what that
     /// changes is judged after it.
     fn attention(&mut self, id: u32, asked: Option<String>) {
-        let Some(t) = self.terminals.get_mut(&id) else { return };
+        let hidden = self.updates.hides(id);
+        let Some(t) = self.terminals.get_mut(&id).filter(|_| !hidden) else { return };
         let answers_a_key = asked.is_none() && t.written.is_some_and(|at| at.elapsed() < BELL_AFTER_WRITING);
         if t.exit_status.is_some() || answers_a_key {
             return;
@@ -2685,7 +2701,7 @@ impl Core {
         told.talks.extend(followed.filter(|(id, _)| !self.layout.talks().iter().any(|(there, _)| there == id)));
         told.talks.sort_unstable();
         told.asleep = self.sleepers().filter(|(_, sleeper)| sleeper.sleeps()).map(|(id, sleeper)| (id, sleeper.since)).collect();
-        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), helper_chats: self.helper_chats(), ..told.with_projects(self.projects.revision()) })
+        self.with_list(layout::Sidebar { clock: seconds(), awake: self.keeping.holds(), awake_as: self.keeping.told_as(), helper_chats: self.helper_chats(), updates: self.updates.told(), ..told.with_projects(self.projects.revision()) })
     }
 
     /// Notes since when the Agents that changed are as they are now.
@@ -2702,7 +2718,7 @@ impl Core {
             self.changed.extend(self.layout.consultations.all().iter().map(|turn| turn.question.parent).filter(|parent| *parent != 0));
         }
         for &id in &self.changed {
-            let Some(t) = self.terminals.get(&id) else { continue };
+            let Some(t) = self.terminals.get(&id).filter(|_| !self.updates.hides(id)) else { continue };
             if self.layout.stamp(id, phase(id, t, &self.layout), now) {
                 (self.layout_changed, self.memory_changed) = (true, true);
             }
@@ -2714,6 +2730,9 @@ impl Core {
     /// of the Terminal: one that comes to need the user waits in the
     /// Attention strip.
     fn judge(&mut self, id: u32) {
+        if self.updates.hides(id) {
+            return;
+        }
         self.changed.insert(id);
         let report = self.terminals.get(&id).and_then(|t| speaking(t.screen.records()));
         let (status, kind) = (report.map(|r| r.status), report.and_then(|r| r.kind));
@@ -2926,33 +2945,7 @@ impl Core {
             cols: COLS,
             rows: ROWS,
         });
-        self.terminals.insert(
-            id,
-            Terminal {
-                pid: 0,
-                cols: COLS,
-                rows: ROWS,
-                screen: vt::Screen::new(COLS, ROWS),
-                repaint: None,
-                received: 0,
-                checkpointed: 0,
-                exit_status: None,
-                watchers: Vec::new(),
-                viewers: Vec::new(),
-                stale: Vec::new(),
-                waiters: Vec::new(),
-                paused: false,
-                ended: false,
-                last_checkpoint: 0,
-                ticked: 0,
-                written: None,
-                keyed: None,
-                line_at: None,
-                typed: Typed::default(),
-                rest: sleep::Rest::default(),
-                opened: Some(Instant::now()),
-            },
-        );
+        self.terminals.insert(id, Terminal { opened: Some(Instant::now()), ..Terminal::opening() });
         self.next_id += 1;
         self.changed.insert(id);
         let program = argv.first().and_then(|name| Path::new(name).file_name());
@@ -3619,6 +3612,34 @@ pub const TRUST_QUESTION: &str = "Asks whether you trust this folder";
 pub const STOPPED_JOB: &str = "Stopped with Ctrl-Z · type fg";
 
 impl Terminal {
+    /// One the Keeper was just asked to open.
+    fn opening() -> Terminal {
+        Terminal {
+            pid: 0,
+            cols: COLS,
+            rows: ROWS,
+            screen: vt::Screen::new(COLS, ROWS),
+            repaint: None,
+            received: 0,
+            checkpointed: 0,
+            exit_status: None,
+            watchers: Vec::new(),
+            viewers: Vec::new(),
+            stale: Vec::new(),
+            waiters: Vec::new(),
+            paused: false,
+            ended: false,
+            last_checkpoint: 0,
+            ticked: 0,
+            written: None,
+            keyed: None,
+            line_at: None,
+            typed: Typed::default(),
+            rest: sleep::Rest::default(),
+            opened: None,
+        }
+    }
+
     /// Whether its program reports by itself, was written to, or has had
     /// the time to ask.
     fn began(&self) -> bool {

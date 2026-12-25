@@ -15,7 +15,7 @@ fn exchange(repo: &Repo, call: Call) -> Result<Answer> {
         let (core, mut host) = UnixStream::pair().unwrap();
         serve(core, right, *call);
         assert_eq!(Request::decode(&wire::receive(&mut host, 32).unwrap()), Some(Request::Sidebar));
-        let mut resp = Reply::Sidebar(Sidebar { rows: vec![Node::Terminal(2)], ..Sidebar::default() }).encode();
+        let mut resp = Reply::Sidebar(Box::new(Sidebar { rows: vec![Node::Terminal(2)], ..Sidebar::default() })).encode();
         resp.extend(Reply::Facts(Facts { id: 2, folder, ..Facts::default() }).encode());
         wire::send(&mut host, &resp).unwrap();
     });

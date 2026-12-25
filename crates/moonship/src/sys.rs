@@ -185,7 +185,6 @@ unsafe extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn statvfs(path: *const c_char, buf: *mut u64) -> c_int;
     fn setpriority(which: c_int, who: u32, priority: c_int) -> c_int;
-
 }
 
 /// What the kernel tells of a process: its name, its parent, the process
@@ -594,6 +593,14 @@ pub fn editing_line(fd: RawFd, shell: Pid) -> bool {
     let mut mode = Termios::default();
     // SAFETY: tcgetattr fills one termios. tcgetpgrp takes only the live fd.
     unsafe { tcgetattr(fd, &mut mode) == 0 && mode.edits_line() && tcgetpgrp(fd) == shell }
+}
+
+/// How the programs of terminal `fd` read it now: whether by whole lines,
+/// and whether what is typed shows.
+pub fn lines_and_echo(fd: RawFd) -> Option<(bool, bool)> {
+    let mut mode = Termios::default();
+    // SAFETY: tcgetattr fills one termios.
+    (unsafe { tcgetattr(fd, &mut mode) } == 0).then(|| mode.lines_and_echo())
 }
 
 /// A terminal in raw mode: every byte typed reaches the program at once,

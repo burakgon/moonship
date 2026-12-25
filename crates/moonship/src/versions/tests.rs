@@ -445,7 +445,7 @@ fn claude_codes_channel_is_the_one_word_its_settings_say() {
 
 #[test]
 fn a_reading_says_what_it_knows_and_leaves_out_what_it_does_not() {
-    let way = Way { method: Method::Own, words: vec!["/Users/x/.local/bin/codex".into(), "update".into()], env: vec![("CODEX_HOME".into(), "/Users/x/.codex".into())], runs: true, source: Source::Codex };
+    let way = Way { method: Method::Own, words: vec!["/Users/x/.local/bin/codex".into(), "update".into()], env: vec![("CODEX_HOME".into(), "/Users/x/.codex".into())], runs: true, beside: true, source: Source::Codex };
     let reading = Reading {
         profile: "codex".into(),
         program: "/Users/x/.local/bin/codex".into(),
@@ -459,11 +459,11 @@ fn a_reading_says_what_it_knows_and_leaves_out_what_it_does_not() {
     };
     assert_eq!(
         reading.json(),
-        r#"{"profile":"codex","program":"/Users/x/.local/bin/codex","installed":"0.178.0","newest":"0.179.0","state":"behind","method":"own","command":"/Users/x/.local/bin/codex update","runs":true,"busy":2,"read":1766040000}"#
+        r#"{"profile":"codex","program":"/Users/x/.local/bin/codex","installed":"0.178.0","newest":"0.179.0","state":"behind","method":"own","command":"/Users/x/.local/bin/codex update","runs":true,"beside":true,"busy":2,"read":1766040000}"#
     );
-    let shown = Reading { way: Some(Way { method: Method::Mise, words: vec!["mise".into(), "upgrade".into(), "codex".into()], runs: false, ..way.clone() }), busy: 0, ..reading.clone() };
+    let shown = Reading { way: Some(Way { method: Method::Mise, words: vec!["mise".into(), "upgrade".into(), "codex".into()], runs: false, beside: false, ..way.clone() }), busy: 0, ..reading.clone() };
     assert!(shown.json().contains(r#""method":"mise","command":"mise upgrade codex","runs":false,"busy":0"#), "{}", shown.json());
-    let unknown = Reading { installed: None, newest: None, state: State::Unknown, said: Some("codex --version did not answer within 10 seconds.".into()), way: Some(Way { method: Method::Other, words: vec![], runs: false, ..way }), ..reading.clone() };
+    let unknown = Reading { installed: None, newest: None, state: State::Unknown, said: Some("codex --version did not answer within 10 seconds.".into()), way: Some(Way { method: Method::Other, words: vec![], runs: false, beside: false, ..way }), ..reading.clone() };
     assert_eq!(
         unknown.json(),
         r#"{"profile":"codex","program":"/Users/x/.local/bin/codex","state":"unknown","method":"other","runs":false,"said":"codex --version did not answer within 10 seconds.","busy":2,"read":1766040000}"#

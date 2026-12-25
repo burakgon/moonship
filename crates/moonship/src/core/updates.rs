@@ -1,0 +1,298 @@
+//! The Core's side of the updates and installs of agents (ADR 0069): it
+//! keeps them, runs one after another, each once no agent it could hurt is
+//! at work, and tells every window how each stands. A Terminal of one is
+//! laid aside: held here and by the Keeper as every other, but in no list,
+//! no count and no question, until the person asks to see it.
+
+use super::*;
+use crate::updates::asks::{self, Mode};
+use crate::updates::{Book, Entry, GONE, Kind, State};
+
+/// The timer that looks once a second at the one that runs: whether it
+/// asks something.
+pub(super) const TIMER: usize = (1 << 39) + 1;
+const LOOKS_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub(super) struct Updates {
+    book: Book,
+    /// As its file has it, and the Keeper whose Terminals it names, with
+    /// when this computer began.
+    kept: Book,
+    owner: restore::Owner,
+    boot: u64,
+    /// Why the file could not be written, the last time.
+    failed: Option<String>,
+    /// How the program of the one that runs reads its terminal, and how
+    /// much it had printed when, that it printed nothing since.
+    mode: Mode,
+    still: Option<(u64, Instant)>,
+    /// The timer is set.
+    armed: bool,
+    /// One may begin that could not before.
+    due: bool,
+}
+
+impl Updates {
+    pub(super) fn load(owner: restore::Owner) -> Updates {
+        // The first process starts with the computer.
+        let boot = sys::process(1).map_or(0, |first| first.started);
+        let book = Book::load(Book::path().as_deref(), owner, boot);
+        Updates { kept: Book::default(), book, owner, boot, due: true, ..Updates::default() }
+    }
+
+    /// Whether Terminal `id` is one of theirs that nobody sees.
+    pub(super) fn hides(&self, id: u32) -> bool {
+        self.book.entries.iter().any(|entry| entry.terminal == Some(id) && !entry.shown)
+    }
+
+    /// As the windows are told of them.
+    pub(super) fn told(&self) -> String {
+        crate::updates::told(&self.book.entries)
+    }
+
+    /// Writes what changed, at once: a crash and a restart find it as it is.
+    fn keep(&mut self) {
+        if self.book == self.kept {
+            return;
+        }
+        let Some(path) = Book::path() else { return };
+        let failed = self.book.keep(&path, self.owner, self.boot).err().map(|reason| format!("{}: {reason}", path.display()));
+        if let Some(reason) = failed.as_ref().filter(|_| failed != self.failed) {
+            eprintln!("moonship: {reason}");
+        }
+        self.failed = failed;
+        self.kept = self.book.clone();
+    }
+
+    /// Notes what the one with number `id` came to, and why.
+    fn settle(&mut self, id: u32, state: State) {
+        if let Some(entry) = self.book.get_mut(id) {
+            entry.state = state;
+        }
+        (self.mode, self.still, self.due) = (Mode::default(), None, true);
+    }
+}
+
+impl Core {
+    /// Once a turn: begins what may begin, and notes what ended without a
+    /// word.
+    pub(super) fn tend_updates(&mut self) {
+        if self.updates.book.entries.is_empty() && self.updates.kept.entries.is_empty() {
+            return;
+        }
+        self.forget_update_terminals();
+        if let Some(entry) = self.updates.book.running() {
+            let gone = entry.terminal.and_then(|id| self.terminals.get(&id)).is_none_or(|t| t.ended || t.exit_status.is_some());
+            if gone {
+                let (id, what) = (entry.id, if entry.kind == Kind::Install { "install" } else { "update" });
+                self.updates.settle(id, State::Failed(format!("The {what} was stopped before it was done")));
+            }
+        }
+        if std::mem::take(&mut self.updates.due) || self.layout_changed || !self.changed.is_empty() {
+            while let Some(id) = self.next_update() {
+                self.begin_update(id);
+            }
+        }
+        if self.updates.book.running().is_some() && !self.updates.armed {
+            self.updates.armed = self.kq.after(TIMER, LOOKS_EVERY).is_ok();
+        }
+        self.layout_changed |= self.updates.book != self.updates.kept;
+        self.updates.keep();
+    }
+
+    /// The Terminals of theirs that are over and that nothing needs, closed;
+    /// those the person closed, forgotten.
+    fn forget_update_terminals(&mut self) {
+        let mut done = Vec::new();
+        for entry in &mut self.updates.book.entries {
+            let Some(id) = entry.terminal else { continue };
+            match self.terminals.get(&id) {
+                None => (entry.terminal, entry.shown) = (None, false),
+                Some(t) if entry.state == State::Done && !entry.shown && t.ended => done.push(id),
+                Some(_) => {}
+            }
+        }
+        for id in done {
+            self.close(id);
+            self.updates.book.entries.iter_mut().filter(|entry| entry.terminal == Some(id)).for_each(|entry| entry.terminal = None);
+        }
+    }
+
+    /// The one that begins now, the rest told what they wait for.
+    fn next_update(&mut self) -> Option<u32> {
+        let (terminals, layout) = (&self.terminals, &self.layout);
+        self.updates.book.next(|entry| terminals.iter().filter(|(id, t)| runs(entry, **id, t, layout).is_some_and(|status| matches!(status.as_str(), "working" | "blocked"))).count())
+    }
+
+    fn begin_update(&mut self, id: u32) {
+        let Some(entry) = self.updates.book.get(id) else { return };
+        let exe = self.exe.to_str().unwrap_or_default();
+        let argv = match entry.kind {
+            Kind::Update => crate::versions::aside(exe, id, &entry.profile),
+            Kind::Install => crate::app::welcome::catalogue::aside(exe, id, &entry.profile),
+        };
+        let opened = self.open_aside(argv);
+        self.updates.settle(id, if opened.is_ok() { State::Runs } else { State::Failed("Moonship could not start it".into()) });
+        if let (Some(entry), Ok(terminal)) = (self.updates.book.get_mut(id), opened) {
+            (entry.terminal, entry.shown) = (Some(terminal), false);
+        }
+    }
+
+    /// Opens a Terminal that nobody sees and that runs `argv`, this very
+    /// Moonship, in the home folder with what this computer's Terminals
+    /// start with.
+    fn open_aside(&mut self, argv: Vec<String>) -> io::Result<u32> {
+        let program = argv.first().cloned().filter(|program| program.starts_with('/')).ok_or(io::ErrorKind::NotFound)?;
+        let (_, _, theirs) = crate::cli::local_shell(&crate::settings::current());
+        let id = self.next_id;
+        let env = program_env(&self.runtime, &self.exe, id, &theirs, None);
+        self.send_keeper(&ToKeeper::Open { id, program, argv, env: env.iter().map(|(k, v)| format!("{k}={v}")).collect(), cwd: home(), cols: COLS, rows: ROWS });
+        self.terminals.insert(id, Terminal::opening());
+        self.next_id += 1;
+        Ok(id)
+    }
+
+    /// Makes the Terminal of one a tab like every other, in front: where it
+    /// asks something, the person answers it there.
+    fn show_update(&mut self, id: u32) -> Result<Reply, String> {
+        let entry = self.updates.book.get(id).ok_or(GONE)?;
+        let Some(terminal) = entry.terminal.filter(|id| self.terminals.contains_key(id)) else { return Err(GONE.into()) };
+        if !entry.shown {
+            let name = format!("{} {}", if entry.kind == Kind::Install { "Install" } else { "Update" }, entry.title);
+            if let Some(entry) = self.updates.book.get_mut(id) {
+                entry.shown = true;
+            }
+            let program = self.exe.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            self.layout.set_program(terminal, program);
+            self.layout.set_folder(terminal, home());
+            if let Some(workspace) = self.workspace_for(None, &home()) {
+                self.layout.workspaces.insert(terminal, workspace);
+                self.projects.changed();
+            }
+            self.layout.add(terminal);
+            let _ = self.layout.rename(terminal, &name);
+            self.changed.insert(terminal);
+        }
+        self.layout.focus(terminal)?;
+        self.keep_layout_now();
+        Ok(Reply::Opened { id: terminal })
+    }
+
+    /// The timer went off: how the one that runs stands.
+    pub(super) fn update_timer(&mut self) {
+        self.updates.armed = false;
+        let Some(entry) = self.updates.book.running() else { return };
+        let (id, was) = (entry.id, entry.state.clone());
+        let Some(t) = entry.terminal.and_then(|terminal| self.terminals.get(&terminal)) else { return };
+        let since = match self.updates.still {
+            Some((received, since)) if received == t.received => since,
+            _ => {
+                self.updates.still = Some((t.received, Instant::now()));
+                Instant::now()
+            }
+        };
+        let still = since.elapsed();
+        let (line, above) = under_the_cursor(&t.screen);
+        let now = match asks::asks(self.updates.mode, still, &line, &above) {
+            Some(says) => State::Asks(says),
+            None if still >= asks::QUIET => State::Quiet(still.as_secs() / 60),
+            None => State::Runs,
+        };
+        if now != was
+            && let Some(entry) = self.updates.book.get_mut(id)
+        {
+            entry.state = now;
+        }
+    }
+
+    /// What windows, commands and the programs that run them ask.
+    pub(super) fn updates_request(&mut self, client: RawFd, words: &[String]) -> Reply {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        match self.updates_asked(client, &words) {
+            Ok(reply) => reply,
+            Err(reason) => Reply::Failed { reason },
+        }
+    }
+
+    fn updates_asked(&mut self, client: RawFd, words: &[&str]) -> Result<Reply, String> {
+        let number = |word: &str| word.parse::<u32>().map_err(|_| format!("not a number: {word}"));
+        let left = match words {
+            ["list"] => Vec::new(),
+            ["start", asked @ ..] => {
+                let asked = asked.iter().map(|word| Entry::from_asked(word).ok_or("That names no agent to update.")).collect::<Result<Vec<_>, _>>()?;
+                self.updates.book.start(asked)
+            }
+            ["now", id] => {
+                self.updates.book.get_mut(number(id)?).filter(|entry| entry.state.to_begin()).ok_or(GONE)?.now = true;
+                Vec::new()
+            }
+            ["out", id] => {
+                self.updates.book.out(number(id)?)?;
+                Vec::new()
+            }
+            ["again", id] => self.updates.book.again(number(id)?)?.into_iter().collect(),
+            ["away"] => self.updates.book.away(None),
+            ["away", id] => self.updates.book.away(Some(number(id)?)),
+            ["show", id] => return self.show_update(number(id)?),
+            [word @ ("told" | "mode" | "ended"), id, rest @ ..] => return self.update_told(client, word, number(id)?, rest),
+            _ => return Err("moonship agents update --help says what there is".into()),
+        };
+        for terminal in left {
+            self.close(terminal);
+        }
+        self.updates.due = true;
+        // Told as it stands once what may begin began.
+        self.tend_updates();
+        Ok(Reply::Text { text: crate::updates::told(&self.updates.book.entries) })
+    }
+
+    /// What the program that runs one tells of it: heard from that program
+    /// alone, by the Terminal it runs in.
+    fn update_told(&mut self, client: RawFd, word: &str, id: u32, rest: &[&str]) -> Result<Reply, String> {
+        let asker = self.who_asks(client).terminal();
+        let entry = self.updates.book.get_mut(id).filter(|entry| entry.terminal.is_some() && entry.terminal == asker).ok_or(GONE)?;
+        let shown = entry.shown;
+        let told = rest.first().and_then(|word| crate::chat::js::J::parse(word)).unwrap_or_default();
+        let said = |key: &str| told.str(key).map(str::to_owned);
+        match word {
+            "mode" => self.updates.mode = Mode::of(rest.first().copied().unwrap_or_default()),
+            "told" => {
+                (entry.from, entry.to) = (said("from").unwrap_or_default(), said("to").unwrap_or_default());
+            }
+            _ if told.str("state") == Some("done") => {
+                entry.to = said("now").unwrap_or_default();
+                let (terminals, layout) = (&self.terminals, &self.layout);
+                entry.kept = if told.flag("same") { 0 } else { terminals.iter().filter(|(id, t)| t.asleep().is_none() && runs(entry, **id, t, layout).is_some()).count() };
+                self.updates.settle(id, State::Done);
+            }
+            _ => self.updates.settle(id, State::Failed(said("says").unwrap_or_default())),
+        }
+        self.tend_updates();
+        Ok(Reply::Text { text: if shown { "shown" } else { "aside" }.into() })
+    }
+}
+
+/// How the agent in Terminal `id` stands where it runs the program of
+/// `entry`: none where it runs another, or no agent.
+fn runs(entry: &Entry, id: u32, t: &Terminal, layout: &Layout) -> Option<String> {
+    if t.ended || t.exit_status.is_some() || entry.kind == Kind::Install || layout.gone(id) {
+        return None;
+    }
+    let facts = facts(id, t, layout);
+    let agent = Agent::offered(if facts.app.is_empty() { &facts.program } else { &facts.app })?;
+    let profile = Some(layout.profile(id)).filter(|profile| !profile.is_empty()).unwrap_or(agent.name());
+    entry.of(profile).then_some(facts.status)
+}
+
+/// The line a program's cursor stands in, up to it, and the last one above
+/// it that says anything.
+fn under_the_cursor(screen: &vt::Screen) -> (String, String) {
+    let (rows, cursor) = (screen.rows(), screen.cursor());
+    let above = rows.iter().take(cursor.row).rev().find(|row| !row.trim().is_empty()).cloned().unwrap_or_default();
+    (rows.into_iter().nth(cursor.row).unwrap_or_default(), above)
+}
+
+fn home() -> String {
+    std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned())
+}

@@ -526,7 +526,7 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         key: "setup",
-        description: "Check the guide, installed integrations, themes and settings",
+        description: "Check the guide, installed integrations, agent versions, themes and settings",
         commands: &[
             "agent --help",
             "agent NAME",
@@ -535,12 +535,14 @@ pub const TOPICS: &[Topic] = &[
             "skill status",
             "skill setup --dry-run",
             "questions",
+            "agents versions",
+            "agents update --all --everywhere",
             "settings",
             "theme list",
             "version",
             "help",
         ],
-        detail: "For interactive use, start a supported client in its own Terminal with agent NAME or use New Agent Tab. Other clients can use moonship mcp over stdio or read the guide. Browser, Git review and question adapters need user consent. Preview any persistent setup first.",
+        detail: "For interactive use, start a supported client in its own Terminal with agent NAME or use New Agent Tab. Other clients can use moonship mcp over stdio or read the guide. Browser, Git review and question adapters need user consent. Preview any persistent setup first. Update agents only when the user asks: agents update follows each to its end and waits for agents at work.",
     },
 ];
 

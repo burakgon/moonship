@@ -627,6 +627,11 @@ impl Termios {
         self.c_lflag & (ICANON | ECHO | ISIG) == ISIG
     }
 
+    /// Whether it gives whole lines, and whether it shows what is typed.
+    pub(super) fn lines_and_echo(&self) -> (bool, bool) {
+        (self.c_lflag & 0x100 != 0, self.c_lflag & 0x8 != 0) // ICANON, ECHO
+    }
+
     pub(super) fn keep_editor_flags(&mut self, saved: &Self) {
         self.c_oflag = saved.c_oflag;
     }

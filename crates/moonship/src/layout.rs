@@ -998,6 +998,7 @@ impl Layout {
             plans: Vec::new(),
             helper_chats: Vec::new(),
             asleep: Vec::new(),
+            updates: String::new(),
         }
     }
 
@@ -1740,6 +1741,11 @@ pub struct Sidebar {
     /// Each Terminal whose agent is asleep, since which second. After the
     /// Helpers and the flag, only where there is any, and the flag again.
     pub asleep: Vec<(u32, u64)>,
+    /// The updates and installs of agents the computer keeps, as
+    /// `updates::told` writes them: empty where there are none. After the
+    /// agents asleep and the flag, only where there is any, and the flag
+    /// again.
+    pub updates: String,
 }
 
 impl Sidebar {
@@ -1816,7 +1822,8 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        let asleep = !self.asleep.is_empty();
+        let updates = !self.updates.is_empty();
+        let asleep = !self.asleep.is_empty() || updates;
         let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty() || !self.helper_chats.is_empty() || asleep;
         let flag = self.awake_flag();
         if !self.profiles.is_empty() || flag != 0 || tail {
@@ -1867,6 +1874,10 @@ impl Sidebar {
                     w.u32(id).u64(since);
                 }
                 w.u32(flag);
+            }
+            // And the updates of agents.
+            if updates {
+                w.str(&self.updates).u32(flag);
             }
         }
     }
@@ -1953,12 +1964,14 @@ impl Sidebar {
             _ => Vec::new(),
         };
         let helper_chats = helper_chats.unwrap_or_default();
+        // Behind those and the flag, the updates of agents.
+        let updates = r.u32().and_then(|_| r.str()).unwrap_or_default();
         let (awake, awake_as) = (flag == 1, match flag {
             2 => 2,
             3 => 1,
             _ => 0,
         });
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, awake_as, workspaces, list, notices, plans, helper_chats, asleep, updates })
     }
 }
 
@@ -2144,7 +2157,7 @@ mod tests {
             let mut w = Writer::default();
             sidebar.write(w.tag(13));
             let bytes = w.finish();
-            assert_eq!(crate::wire::Reply::decode(&bytes[4..]), Some(crate::wire::Reply::Sidebar(sidebar.clone())));
+            assert_eq!(crate::wire::Reply::decode(&bytes[4..]), Some(crate::wire::Reply::Sidebar(Box::new(sidebar.clone()))));
             // A reader of 0.18 reads the chats, a count of none among them.
             assert_eq!(read_as_0_18(&bytes[5..]), Some(Sidebar { talks: Vec::new(), ..sidebar.clone() }));
             // Before 0.18 a reader stopped at the revisions.
@@ -2385,6 +2398,28 @@ mod tests {
         }
         let alone = Sidebar { rows: vec![Node::Terminal(4)], asleep: vec![(4, 9)], ..Sidebar::default() };
         assert!(alone.to_string().ends_with("asleep 4\n"), "{alone}");
+    }
+
+    #[test]
+    fn the_updates_of_agents_come_last_and_a_reader_of_before_stops_ahead_of_them() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3)], clock: 5060, awake: true, ..Sidebar::default() };
+        for before in [plain.clone(), Sidebar { asleep: vec![(3, 5010)], helper_chats: vec![(3, "ab".repeat(16))], ..plain }] {
+            let told = Sidebar { updates: r#"[{"id":1,"profile":"codex","state":"runs"}]"#.into(), ..before.clone() };
+            let with = bytes(&told);
+            assert_eq!(Sidebar::read(&mut Reader(&with[5..])).as_ref(), Some(&told));
+            assert_eq!(with[with.len() - 4..], 1u32.to_le_bytes());
+            // What a computer without any tells is what it told before.
+            assert_eq!(bytes(&Sidebar { updates: String::new(), ..told.clone() }), bytes(&before));
+            let theirs = with.len() - (4 + told.updates.len() + 4);
+            for end in theirs..with.len() - 4 {
+                assert_eq!(Sidebar::read(&mut Reader(&with[5..end])).as_ref(), Some(&before), "{end}");
+            }
+        }
     }
 
     #[test]

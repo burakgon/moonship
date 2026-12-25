@@ -1,0 +1,449 @@
+//! The updates and installs of agents on one computer, from the press of a
+//! button until the person put away what came of them: what waits and for
+//! what, what runs, what asks something, and what was brought or why not
+//! (ADR 0069). The Core of the computer they run on keeps them, so that they
+//! go on with no window open and every window tells the same, each in a
+//! Terminal of its own that is shown nowhere; a file beside Restore's keeps
+//! them over a restart.
+
+use crate::chat::js::J;
+use crate::restore::Owner;
+use std::path::{Path, PathBuf};
+
+pub mod asks;
+pub mod command;
+pub mod run;
+pub mod why;
+
+/// The flag by which a computer tells that it keeps its updates itself, so
+/// that a window need not open a Terminal for them.
+pub const FLAG: &str = "agentUpdates";
+
+/// What is said of a computer that does not, after its name.
+pub const EARLIER: &str = "has an older Moonship, which updates its agents in a Terminal";
+
+/// The words that end what a cut update or install says: the reason.
+const RESTARTED: &str = "the computer restarted";
+const STOPPED: &str = "Moonship ended";
+
+/// How long after a restart Moonship may tell its start as another's: the
+/// clock is put right then.
+const SAME_BOOT: u64 = 120 * 1_000_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Kind {
+    #[default]
+    Update,
+    Install,
+}
+
+/// How one stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum State {
+    /// Agents that run its program are at work, so many of them.
+    Waits(usize),
+    /// Another one runs on that computer: its turn comes.
+    #[default]
+    Queued,
+    Runs,
+    /// Its program asks something, with this line where it printed one.
+    Asks(String),
+    /// Its program printed nothing for so many minutes.
+    Quiet(u64),
+    Done,
+    /// It did not go through, and why: a sentence, without its point.
+    Failed(String),
+    /// What was cut off, and by what: "the computer restarted".
+    Cut(String),
+}
+
+impl State {
+    fn word(&self) -> &'static str {
+        match self {
+            State::Waits(_) => "waits",
+            State::Queued => "queued",
+            State::Runs => "runs",
+            State::Asks(_) => "asks",
+            State::Quiet(_) => "quiet",
+            State::Done => "done",
+            State::Failed(_) => "failed",
+            State::Cut(_) => "cut",
+        }
+    }
+
+    /// Whether nothing of it is still to come.
+    pub fn over(&self) -> bool {
+        matches!(self, State::Done | State::Failed(_) | State::Cut(_))
+    }
+
+    /// Whether it did not begin yet.
+    pub fn to_begin(&self) -> bool {
+        matches!(self, State::Waits(_) | State::Queued)
+    }
+
+    /// Whether its program runs.
+    pub fn runs(&self) -> bool {
+        !self.over() && !self.to_begin()
+    }
+}
+
+/// One program's update, or one agent's install.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Entry {
+    /// Its number on its computer, which no other gets while Moonship runs.
+    pub id: u32,
+    pub kind: Kind,
+    /// The profile it is updated as; of an install, the agent's name.
+    pub profile: String,
+    /// Every profile that runs the same program, the one above first.
+    pub profiles: Vec<String>,
+    pub title: String,
+    /// The version there was, and the one it brings: once done, the one
+    /// that is there. Empty where not known.
+    pub from: String,
+    pub to: String,
+    /// Its new version is laid beside the old one, which goes on under the
+    /// agents that run it: nothing is waited for.
+    pub beside: bool,
+    /// The person said not to wait for agents at work.
+    pub now: bool,
+    pub state: State,
+    /// The Terminal it runs or ran in; none before that, and once closed.
+    pub terminal: Option<u32>,
+    /// That Terminal is a tab the person sees.
+    pub shown: bool,
+    /// How many agents still ran the version before as it was done.
+    pub kept: usize,
+}
+
+impl Entry {
+    /// Whether it is of `profile`, or of one that runs the same program.
+    pub fn of(&self, profile: &str) -> bool {
+        self.profile == profile || self.profiles.iter().any(|other| other == profile)
+    }
+
+    /// How it stands, in the words every place says it with.
+    pub fn says(&self) -> String {
+        let install = self.kind == Kind::Install;
+        match &self.state {
+            State::Waits(1) => "Waits for 1 agent at work".into(),
+            State::Waits(n) => format!("Waits for {n} agents at work"),
+            State::Queued => "Waits for its turn".into(),
+            State::Runs if install => "Installing…".into(),
+            State::Runs if self.to.is_empty() => "Updating…".into(),
+            State::Runs => format!("Updating to {}…", self.to),
+            State::Asks(line) if line.is_empty() => "It asks something".into(),
+            State::Asks(line) => format!("It asks “{line}”"),
+            State::Quiet(minutes) => format!("Nothing from it for {}", for_minutes(*minutes)),
+            State::Done if install => "Installed".into(),
+            State::Done if self.from == self.to => "It was up to date".into(),
+            State::Done => "Updated".into(),
+            State::Failed(why) => sentence(why),
+            State::Cut(by) => format!("Not finished: {by}"),
+        }
+    }
+
+    /// The same in as few words as a narrow list has room for; what it asks
+    /// or why it failed is said where it is told at length.
+    pub fn short(&self) -> String {
+        match &self.state {
+            State::Asks(_) => "It asks something".into(),
+            State::Quiet(_) => Entry { state: State::Runs, ..self.clone() }.says(),
+            State::Failed(_) => if self.kind == Kind::Install { "Not installed" } else { "Not updated" }.into(),
+            State::Cut(_) => "Not finished".into(),
+            _ => self.says(),
+        }
+    }
+
+    /// `0.178.0 → 0.179.0`, or what is known of it.
+    pub fn versions(&self) -> String {
+        match (self.from.as_str(), self.to.as_str()) {
+            (from, to) if from.is_empty() || from == to => to.to_owned(),
+            (from, "") => from.to_owned(),
+            (from, to) => format!("{from} → {to}"),
+        }
+    }
+
+    /// Whether what it printed can be read: its Terminal is still there.
+    pub fn tells(&self) -> bool {
+        self.terminal.is_some()
+    }
+
+    fn json(&self) -> J {
+        let mut told = J::obj().with("id", u64::from(self.id)).with("kind", if self.kind == Kind::Install { "install" } else { "update" });
+        for (key, value) in [("profile", &self.profile), ("title", &self.title), ("from", &self.from), ("to", &self.to)] {
+            if !value.is_empty() {
+                told.set(key, value);
+            }
+        }
+        if self.profiles.len() > 1 {
+            told.set("profiles", self.profiles.iter().map(J::from).collect::<Vec<_>>());
+        }
+        told.set("state", self.state.word());
+        match &self.state {
+            State::Waits(n) => told.set("at_work", *n),
+            State::Quiet(minutes) => told.set("minutes", *minutes),
+            State::Asks(says) | State::Failed(says) | State::Cut(says) if !says.is_empty() => told.set("says", says),
+            _ => {}
+        }
+        for (key, holds) in [("beside", self.beside), ("anyway", self.now), ("shown", self.shown)] {
+            if holds {
+                told.set(key, true);
+            }
+        }
+        if let Some(id) = self.terminal {
+            told.set("terminal", u64::from(id));
+        }
+        if self.kept > 0 {
+            told.set("kept", self.kept);
+        }
+        told
+    }
+
+    fn read(told: &J) -> Option<Entry> {
+        let said = |key: &str| told.str(key).unwrap_or_default().to_owned();
+        let count = |key: &str| told.num(key).filter(|n| *n >= 0.).map_or(0, |n| n as usize);
+        let state = match told.str("state")? {
+            "waits" => State::Waits(count("at_work")),
+            "queued" => State::Queued,
+            "runs" => State::Runs,
+            "asks" => State::Asks(said("says")),
+            "quiet" => State::Quiet(count("minutes") as u64),
+            "done" => State::Done,
+            "failed" => State::Failed(said("says")),
+            "cut" => State::Cut(said("says")),
+            // One a later version tells goes on, for all this one knows.
+            _ => State::Runs,
+        };
+        let profile = said("profile");
+        let mut profiles: Vec<String> = told.arr("profiles").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+        if profiles.is_empty() {
+            profiles.push(profile.clone());
+        }
+        Some(Entry {
+            id: count("id") as u32,
+            kind: if told.str("kind") == Some("install") { Kind::Install } else { Kind::Update },
+            title: Some(said("title")).filter(|title| !title.is_empty()).unwrap_or_else(|| profile.clone()),
+            profile,
+            profiles,
+            from: said("from"),
+            to: said("to"),
+            beside: told.flag("beside"),
+            now: told.flag("anyway"),
+            state,
+            terminal: told.num("terminal").map(|id| id as u32),
+            shown: told.flag("shown"),
+            kept: count("kept"),
+        })
+    }
+
+    /// What asks a computer for it: a word of `Request::Updates`.
+    pub fn asked(&self) -> String {
+        let mut told = self.json();
+        for key in ["id", "state", "terminal", "shown", "kept"] {
+            told.remove(key);
+        }
+        told.text()
+    }
+
+    /// What asks for it, read.
+    pub fn from_asked(word: &str) -> Option<Entry> {
+        let told = J::parse(word)?.with("state", "queued");
+        let entry = Entry { id: 0, terminal: None, shown: false, kept: 0, ..Entry::read(&told)? };
+        (!entry.profile.is_empty()).then_some(entry)
+    }
+}
+
+/// All of them on one computer, as its Core keeps them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Book {
+    pub entries: Vec<Entry>,
+    /// The number given last.
+    last: u32,
+}
+
+/// As its Core tells them to windows and commands; nothing where there are
+/// none.
+pub fn told(entries: &[Entry]) -> String {
+    if entries.is_empty() { String::new() } else { J::Arr(entries.iter().map(Entry::json).collect()).text() }
+}
+
+/// What a computer told, read: nothing of what does not read.
+pub fn read(told: &str) -> Vec<Entry> {
+    J::parse(told).map(|told| told.as_arr().iter().filter_map(Entry::read).collect()).unwrap_or_default()
+}
+
+impl Book {
+    pub fn get(&self, id: u32) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut Entry> {
+        self.entries.iter_mut().find(|entry| entry.id == id)
+    }
+
+    /// The one that runs, if any: one at a time, as npm and Homebrew each
+    /// keep a second one out.
+    pub fn running(&self) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.state.runs())
+    }
+
+    /// Whether anything of them is still to come.
+    pub fn under_way(&self) -> bool {
+        self.entries.iter().any(|entry| !entry.state.over())
+    }
+
+    /// Takes in what is asked for, each program once: one that is under way
+    /// goes on as it is. What came of those before goes with the first of
+    /// the next. The Terminals nothing needs any more are given back.
+    pub fn start(&mut self, asked: Vec<Entry>) -> Vec<u32> {
+        let mut left = Vec::new();
+        if !self.under_way() && !asked.is_empty() {
+            left = self.away(None);
+        }
+        for entry in asked {
+            let same = |had: &Entry| had.kind == entry.kind && (had.of(&entry.profile) || entry.of(&had.profile));
+            if let Some(had) = self.entries.iter_mut().find(|had| same(had) && !had.state.over()) {
+                // Asked for at once, one that waits waits no longer.
+                had.now |= entry.now;
+                continue;
+            }
+            left.extend(self.entries.iter().filter(|had| same(had)).filter_map(Entry::hidden));
+            self.entries.retain(|had| !same(had));
+            self.last = self.last.wrapping_add(1).max(1);
+            self.entries.push(Entry { id: self.last, state: State::Queued, ..entry });
+        }
+        left
+    }
+
+    /// Puts away what came of `id`, or of all that are over. The Terminals
+    /// nothing needs any more are given back.
+    pub fn away(&mut self, id: Option<u32>) -> Vec<u32> {
+        let goes = |entry: &Entry| entry.state.over() && id.is_none_or(|id| entry.id == id);
+        let left = self.entries.iter().filter(|entry| goes(entry)).filter_map(Entry::hidden).collect();
+        self.entries.retain(|entry| !goes(entry));
+        left
+    }
+
+    /// Has one that did not go through take its turn again; its Terminal is
+    /// given back.
+    pub fn again(&mut self, id: u32) -> Result<Option<u32>, String> {
+        let entry = self.get_mut(id).filter(|entry| matches!(entry.state, State::Failed(_) | State::Cut(_))).ok_or(GONE)?;
+        let left = entry.hidden();
+        (entry.state, entry.terminal, entry.shown, entry.kept) = (State::Queued, None, false, 0);
+        Ok(left)
+    }
+
+    /// Takes out one that did not begin.
+    pub fn out(&mut self, id: u32) -> Result<(), String> {
+        let began = self.get(id).ok_or(GONE)?.state.runs();
+        if began {
+            return Err("It is being updated already.".into());
+        }
+        self.entries.retain(|entry| entry.id != id || entry.state.over());
+        Ok(())
+    }
+
+    /// Which one begins now, if any, with the rest told what they wait for:
+    /// `at_work` counts the agents at work that run its program. One that
+    /// waits for them holds up none of the others.
+    pub fn next(&mut self, at_work: impl Fn(&Entry) -> usize) -> Option<u32> {
+        for entry in self.entries.iter_mut().filter(|entry| entry.state.to_begin()) {
+            let waits = if entry.now || entry.beside || entry.kind == Kind::Install { 0 } else { at_work(entry) };
+            entry.state = if waits > 0 { State::Waits(waits) } else { State::Queued };
+        }
+        if self.running().is_some() {
+            return None;
+        }
+        self.entries.iter().find(|entry| entry.state == State::Queued).map(|entry| entry.id)
+    }
+
+    /// The file's text: whose Terminals it names, when that computer began,
+    /// and each of them.
+    fn text(&self, owner: Owner, boot: u64) -> String {
+        J::obj().with("keeper", u64::from(owner.0)).with("since", owner.1.to_string()).with("boot", boot.to_string()).with("last", u64::from(self.last)).with("updates", self.entries.iter().map(Entry::json).collect::<Vec<_>>()).text()
+    }
+
+    /// What the file tells the Core of `owner`: where another's Terminals
+    /// are named, none of them is there any more, and what was under way was
+    /// cut, by a restart of the computer or of Moonship.
+    fn of_text(text: &str, owner: Owner, boot: u64) -> Option<Book> {
+        let told = J::parse(text)?;
+        let number = |key: &str| told.str(key).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        let mut book = Book { entries: told.arr("updates").iter().filter_map(Entry::read).collect(), last: told.num("last").map_or(0, |n| n as u32) };
+        if (told.num("keeper").map_or(0, |n| n as u32), number("since")) == owner {
+            return Some(book);
+        }
+        let why = if boot.abs_diff(number("boot")) > SAME_BOOT { RESTARTED } else { STOPPED };
+        book.entries.retain(|entry| entry.state != State::Done);
+        for entry in &mut book.entries {
+            (entry.terminal, entry.shown) = (None, false);
+            if !entry.state.over() {
+                entry.state = State::Cut(why.into());
+            }
+        }
+        Some(book)
+    }
+
+    /// Where it is kept: beside Restore's file, as `updates`.
+    pub fn path() -> Option<PathBuf> {
+        crate::restore::path().map(|path| path.with_file_name("updates"))
+    }
+
+    pub fn load(path: Option<&Path>, owner: Owner, boot: u64) -> Book {
+        path.and_then(|path| crate::sys::small_text(path, 1 << 20)).and_then(|text| Book::of_text(&text, owner, boot)).unwrap_or_default()
+    }
+
+    /// Writes it, or takes the file away where there is nothing to keep.
+    pub fn keep(&self, path: &Path, owner: Owner, boot: u64) -> std::io::Result<()> {
+        if self.entries.is_empty() {
+            return match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        crate::restore::write(path, self.text(owner, boot).as_bytes())
+    }
+}
+
+/// "2 minutes", "1 hour".
+fn for_minutes(minutes: u64) -> String {
+    match minutes {
+        ..=1 => "a minute".into(),
+        2..60 => format!("{minutes} minutes"),
+        60..120 => "an hour".into(),
+        _ => format!("{} hours", minutes / 60),
+    }
+}
+
+/// What a reason ends with where only the person has the rights to do it.
+pub const BY_HAND: &str = "Run the command yourself with sudo";
+
+/// `words` with the stop a sentence ends with.
+pub fn sentence(words: &str) -> String {
+    if words.ends_with(['.', '…', '!', '?']) { words.to_owned() } else { format!("{words}.") }
+}
+
+/// What is said of one that is not there any more, as another window put it
+/// away.
+pub const GONE: &str = "It is over already.";
+
+impl Entry {
+    /// Its Terminal, where nobody sees it.
+    fn hidden(&self) -> Option<u32> {
+        self.terminal.filter(|_| !self.shown)
+    }
+}
+
+/// "2 running agents have it from their next start": what is said once of
+/// the agents that ran as their program was updated.
+pub fn kept_words(kept: usize) -> Option<String> {
+    match kept {
+        0 => None,
+        1 => Some("1 running agent has it from its next start".into()),
+        n => Some(format!("{n} running agents have it from their next start")),
+    }
+}
+
+#[cfg(test)]
+mod tests;

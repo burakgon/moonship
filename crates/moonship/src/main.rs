@@ -69,6 +69,7 @@ mod runtime;
 mod settings;
 mod sys;
 mod tasks;
+mod updates;
 mod uploads;
 mod usage;
 mod versions;
@@ -423,10 +424,12 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          and the command that brings it; --fresh
                                          reads them anew
        moonship agents update <profile>... [--anyway]
-       moonship agents update --all [--anyway]
+       moonship agents update --all [--anyway] [--everywhere]
                                          update those agents, or all that are
-                                         behind, in a Terminal you see, each
-                                         program once; --anyway while they work
+                                         behind, each program once, and say how
+                                         each goes; agents at work are waited
+                                         for, unless --anyway; --everywhere on
+                                         this and every connected computer
        moonship ask [options] <agent|@id> <question|->
                                          ask in a new Helper or continue in one;
                                          a profile's id asks its agent as that

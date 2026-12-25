@@ -396,7 +396,7 @@ if ($version eq "0.22") { @asks = qw(conversations resume); @tells = qw(conversa
 if ($version eq "0.24") { @asks = (); @tells = qw(profiles profileProblems agentVersions) }
 if ($version eq "0.25") { @asks = (); @tells = qw(agentVersions) }
 if ($version eq "0.26") { @asks = qw(remove); @tells = () }
-if ($version eq "0.37") { @asks = (); @tells = () }
+if ($version eq "0.37" || $version eq "0.42") { @asks = (); @tells = () }
 # Before 0.31 a request of the list with the kinds a client knows is
 # refused as any word it does not know: `kinds` is changed so.
 my $before31 = $version eq "0.30";
@@ -407,6 +407,8 @@ push @asks, qw(order groups); push @tells, "projectOrder";
 push @asks, qw(sleep wake);
 # None of them has a list of MCP servers.
 push @tells, "mcpServers";
+# Before 0.42.2 none keeps the updates of its agents.
+push @tells, "agentUpdates";
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each
@@ -455,6 +457,8 @@ while (1) {
     # Before 0.42 it looks at every Pane it opens beside another: four more
     # than a side's number are none.
     elsif ($data =~ /^.{4}\x1b.{4}[\x04-\x07]\0\0\0/s) { substr($data, 9, 1) = "\x09" }
+    # Nor does it know a word of its agents' updates.
+    elsif ($data =~ /^.{4}\x83/s) { substr($data, 4, 1) = "\xff" }
     # An earlier computer does not tell what goes with a project it removes.
     elsif ($data =~ /^.{4}\x38\x03\0\0\0\x06\0\0\0remove/s) { substr($data, 13, 1) = "-" }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
@@ -477,7 +481,7 @@ impl Pair {
         Self::through("", "")
     }
     /// A window here, and over there a computer that still runs 0.15, 0.16,
-    /// 0.18, 0.22, 0.24, 0.25, 0.26 or 0.37, as far as the Bridge tells.
+    /// 0.18, 0.22, 0.24, 0.25, 0.26, 0.37 or 0.42, as far as the Bridge tells.
     fn earlier(version: &str) -> Self {
         let [ask, tell] = Self::as_of(version);
         Self::through(&ask, &tell)
@@ -507,6 +511,7 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
+if [ -e '{local}/away' ]; then echo 'ssh: connect to host studio port 22: Connection refused' >&2; exit 255; fi
 # What this end judges, as the command it sends says it, or an earlier one.
 gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSHIP_BRIDGE_GATES=\([0-9]*\).*/\1/p')
 {ask}exec /usr/bin/env -i {sealed} MOONSHIP_BRIDGE_GATES="$gates" MOONSHIP_TEST_LOGIN="$(cat '{remote}/login' 2>/dev/null)" SSH_CONNECTION="$(cat '{remote}/ssh-connection' 2>/dev/null)" SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_TASKS_CLOCK="$(cat '{remote}/tasks-clock' 2>/dev/null)" MOONSHIP_TASKS_SETTLE="$(cat '{remote}/tasks-settle' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
@@ -671,7 +676,7 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
     let (line, read) = told.trim_end().rsplit_once(",\"read\":").unwrap();
     assert_eq!(
         line,
-        format!(r#"{{"profile":"codex","program":"{there}/.local/bin/codex","installed":"0.178.0","newest":"0.179.0","state":"behind","method":"own","command":"{there}/.local/bin/codex update","runs":true,"busy":0"#),
+        format!(r#"{{"profile":"codex","program":"{there}/.local/bin/codex","installed":"0.178.0","newest":"0.179.0","state":"behind","method":"own","command":"{there}/.local/bin/codex update","runs":true,"beside":true,"busy":0"#),
         "{told}"
     );
     assert!(read.trim_end_matches('}').parse::<u64>().is_ok(), "{told}");
@@ -681,15 +686,9 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
     assert!(!pair.here.0.join("r/versions").exists());
     assert_eq!(pair.run(&["--on", "studio", "agents", "versions"]), format!("Codex  0.178.0  0.179.0  {there}/.local/bin/codex update\n"));
 
-    // Updated from here, in a Terminal over there, where that computer's
-    // Terminals start, which its person sees.
-    let said = pair.run(&["--on", "studio", "agents", "update", "codex"]);
-    let id = said.strip_prefix("Updating Codex in terminal ").and_then(|rest| rest.strip_suffix(" on studio.\n")).unwrap_or_else(|| panic!("{said}")).to_owned();
-    until(|| pair.there.ok(&["read", &id]).lines().any(|row| row == "Press Return to close."));
-    let screen: String = pair.there.ok(&["read", &id]).lines().map(|row| row.replace(' ', "")).collect();
-    let wanted: String = ["Updating Codex from 0.178.0:".to_owned(), format!("CODEX_HOME={there}/.codex {there}/.local/bin/codex update"), "Updated Codex to 0.179.0.".into(), "Codex is now 0.179.0.".into(), "Press Return to close.".into()].iter().map(|row| row.replace(' ', "")).collect();
-    assert_eq!(screen, wanted);
-    pair.there.ok(&["write", &id, "\r"]);
+    // Updated from here, a line for each step, and nothing opens over there.
+    assert_eq!(pair.run(&["--on", "studio", "agents", "update", "codex"]), "Codex 0.178.0 → 0.179.0: updating…\nCodex is updated to 0.179.0\n");
+    assert_eq!(pair.there.ok(&["layout"]), "");
     assert_eq!(std::fs::read_to_string(pair.there.0.join("codex.log")).unwrap(), format!("--version \nupdate {there}/.codex\n--version \n"));
     assert!(pair.run(&["--on", "studio", "agents", "versions", "--json", "codex"]).contains(r#""installed":"0.179.0","newest":"0.179.0","state":"current""#));
     // Every address it read was the stand-in's: none asked the network,
@@ -700,6 +699,20 @@ fn the_versions_of_another_computers_agents_are_read_there_and_an_earlier_one_is
     }
     assert!(!pair.here.0.join("codex.log").exists());
     drop(pair);
+
+    // One that keeps no updates yet does it in a Terminal over there, where
+    // that computer's Terminals start, which its person sees.
+    let earlier = Pair::earlier("0.42");
+    install_codex(&earlier.there);
+    let there = earlier.there.0.display().to_string();
+    let said = earlier.run(&["--on", "studio", "agents", "update", "codex"]);
+    let id = said.strip_prefix("Updating Codex in terminal ").and_then(|rest| rest.strip_suffix(" on studio.\n")).unwrap_or_else(|| panic!("{said}")).to_owned();
+    until(|| earlier.there.ok(&["read", &id]).lines().any(|row| row == "Press Return to close."));
+    let screen: String = earlier.there.ok(&["read", &id]).lines().map(|row| row.replace(' ', "")).collect();
+    let wanted: String = ["Updating Codex from 0.178.0:".to_owned(), format!("CODEX_HOME={there}/.codex {there}/.local/bin/codex update"), "Updated Codex to 0.179.0.".into(), "Codex is now 0.179.0.".into(), "Press Return to close.".into()].iter().map(|row| row.replace(' ', "")).collect();
+    assert_eq!(screen, wanted);
+    earlier.there.ok(&["write", &id, "\r"]);
+    drop(earlier);
 
     // A computer of before is never sent what it does not know: it says
     // why, and the talk goes on.
@@ -832,7 +845,7 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     install(&pair.there, "claude");
     install(&pair.there, "claude-nightly");
     let file = pair.there.0.join("config/profiles");
-    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true,"profileCarry":true,"mcpServers":true}"#));
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true,"profileCarry":true,"agentUpdates":true,"mcpServers":true}"#));
     // Whole in one request: its program there, a sign-in of its own, and a
     // variable whose value stays there.
     let whole = ["add", "claude", "Work", "program", "~/.local/bin/claude-nightly", "sign-in", "own", "model", "opus", "variable", "API_KEY=secret"];

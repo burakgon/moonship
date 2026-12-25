@@ -66,6 +66,10 @@ pub struct Way {
     pub env: Vec<(String, String)>,
     /// Whether Moonship runs the command itself, when it is asked to.
     pub runs: bool,
+    /// Whether the newest is laid in a folder of its own beside the one
+    /// there is, which the agents at work go on with: an update need not
+    /// wait for them.
+    pub beside: bool,
     /// Where its newest version is told.
     pub source: Source,
 }
@@ -196,9 +200,10 @@ fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) 
         words: std::iter::once(as_run.clone()).chain(words.iter().map(|word| (*word).to_owned())).collect(),
         env: Vec::new(),
         runs,
+        beside: false,
         source: own_source(agent, installed, here),
     };
-    let shown = |method: Method, words: Vec<String>| Way { method, words, env: Vec::new(), runs: false, source: own_source(agent, installed, here) };
+    let shown = |method: Method, words: Vec<String>| Way { method, words, env: Vec::new(), runs: false, beside: false, source: own_source(agent, installed, here) };
 
     // 1. A store that is not changed in place.
     if lower.iter().any(|hop| hop.starts_with("/nix/store/")) {
@@ -206,12 +211,12 @@ fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) 
     }
     // 2-5. The agent's own install.
     match agent {
-        Agent::Claude if any("/.local/share/claude/") || any("/claude/versions/") => return own(&["update"], true),
+        Agent::Claude if any("/.local/share/claude/") || any("/claude/versions/") => return Way { beside: true, ..own(&["update"], true) },
         Agent::Codex => {
             // Its updater installs into the home its install is in.
             let home = lower.iter().zip(&texts).find_map(|(hop, text)| hop.find("/packages/standalone/").map(|at| text[..at].to_owned()));
             if let Some(home) = home.filter(|home| !home.is_empty()) {
-                return Way { env: vec![("CODEX_HOME".to_owned(), home)], ..own(&["update"], true) };
+                return Way { env: vec![("CODEX_HOME".to_owned(), home)], beside: true, ..own(&["update"], true) };
             }
             if real_lower.contains("/chatgpt.app/") || real_lower.contains("/codex.app/") {
                 return shown(Method::App, Vec::new());
@@ -246,7 +251,7 @@ fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) 
         let npm = if ours { npm.to_string_lossy().into_owned() } else { "npm".to_owned() };
         let words = [npm.as_str(), "install", "-g", "--prefix", prefix, &format!("--allow-scripts={package}"), &format!("{package}@latest")];
         let runs = ours && crate::sys::writable(&Path::new(prefix).join("lib/node_modules"));
-        return Way { method: Method::Npm, words: words.map(str::to_owned).to_vec(), env: Vec::new(), runs, source: Source::Npm(package) };
+        return Way { method: Method::Npm, words: words.map(str::to_owned).to_vec(), env: Vec::new(), runs, beside: false, source: Source::Npm(package) };
     }
     // 7. A Homebrew keg, by the brew of its prefix, where it is there: a
     // computer may have two.
@@ -256,7 +261,7 @@ fn found(agent: Agent, program: &Path, installed: Option<Version>, here: &Here) 
         let brew = if runs { brew.to_string_lossy().into_owned() } else { "brew".to_owned() };
         let words = if cask { vec![brew.as_str(), "upgrade", "--cask", name] } else { vec![brew.as_str(), "upgrade", name] };
         let source = if cask { Source::Cask(name.to_owned()) } else { Source::Formula(name.to_owned()) };
-        return Way { method: Method::Brew, words: words.into_iter().map(str::to_owned).collect(), env: Vec::new(), runs, source };
+        return Way { method: Method::Brew, words: words.into_iter().map(str::to_owned).collect(), env: Vec::new(), runs, beside: false, source };
     }
     // 8. mise, whose upgrade the person runs.
     if any("/mise/installs/") || any("/mise/shims/") {

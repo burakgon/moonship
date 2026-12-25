@@ -350,6 +350,14 @@ pub enum Request {
     /// which agents worked in a Terminal since then, and where, for a chat
     /// whose turn ends.
     List(Vec<String>),
+    /// The updates and installs of agents this computer keeps (ADR 0069), in
+    /// words: `list`; `start ENTRY…`, each as `updates::Entry::asked` writes
+    /// it; of one by its number `now`, `out`, `show`, `again` and `away`,
+    /// the last without a number of all that are over; and from the program
+    /// that runs one, `told`, `mode` and `ended`. Answered `Text`, JSON,
+    /// `Opened` where a Terminal is shown, or `Failed`, as by a Core that
+    /// does not read it.
+    Updates(Vec<String>),
     /// Speech heard with a Whisper model on the computer asked (0.30):
     /// `models`, `download ID`, `stop ID`, `delete ID`, `unload`, answered
     /// `Text` (JSON) or `Failed`; or `listen ID LANGUAGE TRANSLATE`, which
@@ -402,7 +410,7 @@ pub enum Reply {
     Numbered { first: u64 },
     /// What the Sidebar shows. Its fields only ever grow at its end, so
     /// that a reader on an older version reads what it knows.
-    Sidebar(Sidebar),
+    Sidebar(Box<Sidebar>),
     /// What the Sidebar shows of a Terminal, grown the same way.
     Facts(Facts),
     /// The program in a Terminal's foreground, by name (empty once the
@@ -598,6 +606,7 @@ impl Request {
     pub const VERSIONS_TAG: u8 = 65;
     pub const HELD_TAG: u8 = 66;
     pub const LIST_TAG: u8 = 130;
+    pub const UPDATES_TAG: u8 = 131;
     pub const WRITE_FOR_TAG: u8 = 67;
     pub const WHO_TAG: u8 = 68;
     pub const CORE_VERSION_TAG: u8 = 69;
@@ -665,6 +674,7 @@ impl Request {
             Request::Versions { profile, fresh } => w.tag(Self::VERSIONS_TAG).str(profile).u32(u32::from(*fresh)),
             Request::Held { id, pid, mark } => w.tag(Self::HELD_TAG).u32(*id).u32(*pid).u64(*mark),
             Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
+            Request::Updates(words) => w.tag(Self::UPDATES_TAG).strs(words),
             Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
             Request::Gate { id, pid, shut } => w.tag(Self::GATE_TAG).u32(*id).u32(*pid as u32).u32(u32::from(*shut)),
             Request::Shows { id, pid, session, folder } => w.tag(Self::SHOWS_TAG).u32(*id).u32(*pid as u32).str(session).str(folder),
@@ -829,6 +839,7 @@ impl Request {
             Self::VERSIONS_TAG => Request::Versions { profile: r.str()?, fresh: r.u32()? != 0 },
             Self::HELD_TAG => Request::Held { id: r.u32()?, pid: r.u32()?, mark: r.u64()? },
             Self::LIST_TAG => Request::List(r.strs()?),
+            Self::UPDATES_TAG => Request::Updates(r.strs()?),
             Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
             Self::GATE_TAG => Request::Gate { id: r.u32()?, pid: r.u32()? as i32, shut: r.u32()? != 0 },
             Self::SHOWS_TAG => Request::Shows { id: r.u32()?, pid: r.u32()? as i32, session: r.str()?, folder: r.str()? },
@@ -999,7 +1010,7 @@ impl Reply {
             11 => Reply::Scrollback { top: r.u64()?, start: r.u64()?, end: r.u64()?, bytes: r.bytes()?.to_vec() },
             12 => Reply::Numbered { first: r.u64()? },
             // What a newer Core adds at their end is left unread.
-            13 => return Sidebar::read(&mut r).map(Reply::Sidebar),
+            13 => return Sidebar::read(&mut r).map(Box::new).map(Reply::Sidebar),
             14 => return Facts::read(&mut r).map(Reply::Facts),
             15 => Reply::Foreground { name: r.str()?, busy: r.u32()? != 0 },
             16 => {

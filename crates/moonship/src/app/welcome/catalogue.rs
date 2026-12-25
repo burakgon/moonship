@@ -11,6 +11,7 @@
 //! names each address). An agent whose line could not be read there has no
 //! entry, and so no install: its makers' page is the way.
 use crate::agents::{Agent, OFFERED};
+use crate::updates::run::{Came, Runner};
 use std::path::Path;
 
 /// An agent as the Welcome page offers it.
@@ -134,66 +135,73 @@ fn installing(exe: &str, name: &str, stand_in: Option<&str>) -> Result<(Vec<Stri
     Ok((argv, format!("Install {}", entry.agent.title())))
 }
 
-/// `moonship agents install --here [--stand-in FOLDER] -- NAME`: in the
-/// Terminal opened for it, shows the line, runs it with the Terminal's
-/// input and output, so that what it asks is the person's to answer; tells
-/// where the agent is then, and waits for Return.
+/// What the Core runs in a Terminal nobody sees to install the agent
+/// called `name`, number `id` of what it keeps (`updates`).
+pub fn aside(exe: &str, id: u32, name: &str) -> Vec<String> {
+    let mut words: Vec<String> = [exe, "agents", "install", "--here", "--entry"].map(str::to_owned).to_vec();
+    words.push(id.to_string());
+    if let Some(folder) = std::env::var(STAND_IN).ok().filter(|folder| folder.starts_with('/')) {
+        words.extend(["--stand-in".to_owned(), folder]);
+    }
+    words.extend(["--".to_owned(), name.to_owned()]);
+    words
+}
+
+/// `moonship agents install --here [--entry N] [--stand-in FOLDER] -- NAME`:
+/// in the Terminal opened for it, shows the line, runs it with the
+/// Terminal's input and output, so that what it asks is the person's to
+/// answer; and tells where the agent is then, the Core that keeps it too.
 pub fn run(args: &[&str]) -> Result<(), String> {
-    let (stand_in, rest) = match args {
-        ["--here", "--stand-in", folder, rest @ ..] => (Some(*folder), rest),
-        ["--here", rest @ ..] => (None, rest),
-        _ => return Err("moonship agents install --here -- AGENT runs in the Terminal the Welcome page opens for it".into()),
+    let usage = "moonship agents install --here -- AGENT runs in the Terminal opened for it";
+    let (runner, rest) = Runner::of(args.strip_prefix(&["--here"]).ok_or(usage)?);
+    let (stand_in, rest) = match rest {
+        ["--stand-in", folder, rest @ ..] => (Some(*folder), rest),
+        rest => (None, rest),
     };
     let [name] = rest.strip_prefix(&["--"]).unwrap_or(rest) else { return Err("name one agent to install".into()) };
     let entry = OFFERED.into_iter().find(|agent| agent.name() == *name).and_then(entry).ok_or_else(|| format!("Moonship does not install {name:?}."))?;
-    if let Err(why) = install_here(entry, stand_in.filter(|folder| folder.starts_with('/'))) {
-        println!("{why}");
+    let came = install_here(&runner, entry, stand_in.filter(|folder| folder.starts_with('/')));
+    if let Err(why) = &came {
+        println!("{}.", why.trim_end_matches('.'));
     }
-    println!();
-    use std::io::Write;
-    print!("\x1b]2;{ENDED}\x07");
-    println!("Press Return to close.");
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stdin().read_line(&mut String::new());
+    runner.ended(came, ENDED);
     Ok(())
 }
 
-fn install_here(entry: &Entry, stand_in: Option<&str>) -> Result<(), String> {
-    use std::io::Write;
+fn install_here(runner: &Runner, entry: &Entry, stand_in: Option<&str>) -> Result<Came, String> {
     let title = entry.agent.title();
     let line = entry.line();
     println!("Installing {title} with its makers' own line:");
     println!("{line}");
     println!();
-    let _ = std::io::stdout().flush();
     let mut command = match stand_in {
         Some(folder) => std::process::Command::new(Path::new(folder).join(format!("install-{}", entry.agent.name()))),
         None => {
-            let mut shell = std::process::Command::new("/bin/sh");
+            // With what the person's own shell has: npm is often there alone.
+            let mut shell = crate::agents::command(Path::new("/bin/sh"));
             shell.arg("-c").arg(&line);
             shell
         }
     };
-    crate::sys::interrupt_in_child(&mut command);
-    // Ctrl-C is the install's to end; then what it did is told.
-    crate::sys::ignore_interrupt(true);
-    let status = command.status();
-    crate::sys::ignore_interrupt(false);
-    println!();
-    let status = status.map_err(|e| format!("The install could not be started: {e}."))?;
+    let status = runner.run(&mut command).map_err(|e| format!("The install could not be started: {e}"))?;
     if !status.success() {
-        return Err(match status.code() {
+        let line = match status.code() {
             Some(code) => format!("The install did not finish (exit {code})."),
             None => "The install did not finish.".to_owned(),
-        });
+        };
+        if !runner.kept() {
+            return Err(line);
+        }
+        println!("{line}");
+        return Err(runner.reason(status, &line));
     }
     match entry.agent.program() {
         Some(program) => {
             println!("{title} is installed: {}.", shown(&program));
             println!("Moonship's Welcome page shows it now, and signs it in with Sign In.");
-            Ok(())
+            Ok(Came::default())
         }
-        None => Err(format!("{title} was not found after its install. A new shell may find it once its folder is on the PATH.")),
+        None => Err(format!("{title} was not found after its install. A new shell may find it once its folder is on the PATH")),
     }
 }
 

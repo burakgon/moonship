@@ -263,7 +263,7 @@ fn review_over_a_bridge_resolves_the_terminal_and_quits_after_one_request() {
                 rows: vec![Node::Terminal(3), Node::Terminal(5)],
                 ..Sidebar::default()
             };
-            let mut reply = Reply::Sidebar(side).encode();
+            let mut reply = Reply::Sidebar(Box::new(side)).encode();
             reply.extend(
                 Reply::Facts(Facts {
                     id: 3,

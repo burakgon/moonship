@@ -296,6 +296,9 @@ pub const TABLE: &[Line] = &[
     line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
     line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),
     line(Request::LIST_TAG, &["notify"], 2, Need::Own("post a notification in another Terminal's name")),
+    // updates. One that asks something is answered in its Terminal, which
+    // comes in front of the person: theirs to ask for.
+    line(Request::UPDATES_TAG, &["show"], 2, Need::Person("bring an update's Terminal to the front")),
     // projects. A project's settings, variables, place, setup and files, asked of
     // this computer's Core by the command that does them, or of another
     // computer itself.
@@ -493,6 +496,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
     }
     Some(match request {
         Request::List(words) => (Request::LIST_TAG, strs(words)),
+        Request::Updates(words) => (Request::UPDATES_TAG, strs(words)),
         Request::Profiles { words } => (Request::PROFILES_TAG, strs(words)),
         Request::Projects(call) => {
             let mut words = strs(&call.0);

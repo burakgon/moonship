@@ -724,7 +724,7 @@ mod tests {
             let Ok((mut stream, _)) = listener.accept() else { return };
             let _ = crate::wire::receive(&mut stream, 1 << 20);
             let sidebar = crate::layout::Sidebar { rows: listed.into_iter().map(crate::layout::Node::Terminal).collect(), ..Default::default() };
-            let _ = crate::wire::send(&mut stream, &Reply::Sidebar(sidebar).encode());
+            let _ = crate::wire::send(&mut stream, &Reply::Sidebar(Box::new(sidebar)).encode());
             for facts in told {
                 let _ = crate::wire::send(&mut stream, &Reply::Facts(facts).encode());
             }

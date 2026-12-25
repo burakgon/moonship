@@ -323,10 +323,10 @@ fn bridge_round_trip_uses_live_terminal_and_one_stream_per_request() {
                 Request::decode(&wire::receive(&mut host, 16).unwrap()),
                 Some(Request::Sidebar)
             );
-            let mut resp = Reply::Sidebar(Sidebar {
+            let mut resp = Reply::Sidebar(Box::new(Sidebar {
                 rows: vec![Node::Terminal(2)],
                 ..Sidebar::default()
-            })
+            }))
             .encode();
             resp.extend(
                 Reply::Facts(Facts {
