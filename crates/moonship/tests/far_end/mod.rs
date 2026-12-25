@@ -140,7 +140,7 @@ fn a_far_end_that_no_login_at_the_screen_can_do_better_serves_by_itself() {
         let id = pair.run(&["--on", "studio", "open", "--", "sh", "-c", "echo served; read x"]);
         until(|| pair.there.ok(&["read", id.trim()]).contains("served"));
         let list = pair.there.ok(&["bridge", "list"]);
-        assert!(list.lines().count() == 1 && list.contains("SSH client"), "{list}");
+        assert!(list.lines().count() == 1 && list.contains("Another computer"), "{list}");
     }
 }
 

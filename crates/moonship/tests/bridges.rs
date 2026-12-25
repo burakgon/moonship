@@ -413,6 +413,8 @@ push @tells, "agentUpdates";
 push @tells, "profileSignIn";
 # None of them has one yes for setting up all of its agents.
 push @tells, "agentSetup";
+# None knows its phones, nor has one reach another computer through it.
+push @tells, "network";
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each
@@ -2782,6 +2784,8 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
 #[path = "agents/desktop.rs"]
 mod agent_environment;
 mod far_end;
+#[path = "network/flows.rs"]
+mod network;
 
 /// Review F2: a program in a Terminal of this computer never answers a card
 /// of a chat on a connected computer. The first hop, here, finds it inside a

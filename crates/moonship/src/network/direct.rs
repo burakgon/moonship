@@ -1,5 +1,6 @@
-//! The phones paired with this Mac through Moonship Direct, as Direct keeps
-//! them, and taking one's access back.
+//! The phones that may connect with this Mac through Moonship Direct, as
+//! Direct keeps them, and taking one's access back. Who each of them is
+//! stands beside it (`records`), by the hash of its certificate.
 //!
 //! Direct (the Swift listener in the desktop process, `mobile/Host`) keeps
 //! each paired phone as the SHA-256 of its certificate and the time its
@@ -25,20 +26,18 @@ pub struct Paired {
     pub expires: i64,
 }
 
+/// How long a phone's access lasts, in seconds (`HostStore.grant`).
+const LASTS: i64 = 90 * 86_400;
+
 impl Paired {
-    /// The first bytes of its key, as Direct's window and the phone show
-    /// them: "AB CD EF 01 23 45".
-    pub fn key(&self) -> String {
-        self.pin.iter().take(6).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
+    /// Its pin in hexadecimal digits, as `records::Record::pins` has it.
+    pub fn hex(&self) -> String {
+        super::me::hex(&self.pin)
     }
 
-    /// When its access ends, as a day: "18 March 2027".
-    pub fn until(&self) -> String {
-        const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-        let days = u64::try_from(self.expires.max(0)).unwrap_or(0) / 86_400;
-        let (year, month, day) = crate::crash::civil(days);
-        let month = MONTHS.get(usize::try_from(month).unwrap_or(1).saturating_sub(1)).copied().unwrap_or("");
-        format!("{day} {month} {year}")
+    /// When it was connected, in seconds since 1970.
+    pub fn since(&self) -> u64 {
+        u64::try_from(self.expires - LASTS).unwrap_or(0)
     }
 }
 
@@ -51,8 +50,14 @@ const O_NOFOLLOW: i32 = 0o400_000;
 /// The largest file Direct reads.
 const MOST: u64 = 64 << 10;
 
+/// For tests only: another folder than this account's.
+const FOLDER: &str = "MOONSHIP_TEST_DIRECT";
+
 /// Direct's folder: `~/Library/Application Support/Moonship/Direct`.
 pub fn folder() -> Option<PathBuf> {
+    if let Some(folder) = std::env::var_os(FOLDER) {
+        return Some(folder.into());
+    }
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute())?;
     Some(home.join("Library/Application Support/Moonship/Direct"))
 }

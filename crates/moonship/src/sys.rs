@@ -675,6 +675,8 @@ pub struct PollFd {
 
 pub const POLLIN: i16 = 0x1;
 pub const POLLOUT: i16 = 0x4;
+const POLLERR: i16 = 0x8;
+const POLLHUP: i16 = 0x10;
 
 /// Waits until one of `fds` can be read or written, or its other end is
 /// closed, for at most `timeout`; an interrupted wait finds none.
@@ -696,6 +698,14 @@ pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
         Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
         Err(e) => Err(e),
     }
+}
+
+/// Whether nobody reads any more what is written to `fd`: a pipe or a socket
+/// whose other end is closed.
+pub fn unread(fd: RawFd) -> bool {
+    // Asked for with whether it can be written, else macOS says nothing.
+    let mut fds = [PollFd { fd, events: POLLOUT, revents: 0 }];
+    poll(&mut fds, Duration::ZERO).is_ok_and(|ready| ready > 0) && fds[0].revents & (POLLERR | POLLHUP) != 0
 }
 
 pub fn set_nonblocking(fd: RawFd) -> io::Result<()> {

@@ -68,13 +68,18 @@ pub enum Stands {
     /// A phone that was last here then, in seconds since 1970.
     Seen(u64),
     /// A phone with an older app, which tells nothing of itself: it was
-    /// connected then, and that is all that is known.
+    /// connected then, and that is all that is known; 0 where not even
+    /// that is.
     Since(u64),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
     pub id: Id,
+    /// What a phone was known by before it said who it is, made of the
+    /// certificate that it came with last: whoever means it by that goes on
+    /// meaning this one.
+    pub former: Option<Id>,
     /// What it is called, told apart from every other one.
     pub name: String,
     pub kind: Kind,
@@ -96,9 +101,10 @@ pub struct Device {
 pub enum How {
     /// Something goes over it now.
     InUse,
-    /// The two are connected, and nothing goes over it now.
+    /// The two are connected, and nothing goes over it now: also where one of
+    /// them is away, perhaps for days.
     Idle,
-    /// It is wanted, and is not there yet.
+    /// The way is being made at this moment.
     Making,
     /// An agent asks for it: the number of its question (`Ask::id`).
     Asked(u64),
@@ -232,16 +238,17 @@ pub fn day(at: u64, now: u64, offset: i64) -> String {
 }
 
 impl Device {
-    /// The quiet line under its name: "This Mac", "Online", "Away", "Here
-    /// now", "Yesterday".
+    /// The quiet line under its name: "This Mac", "Online", "Away",
+    /// "Yesterday". A phone that is here has the word of a computer that is.
     pub fn quiet(&self, now: u64, offset: i64) -> String {
         match self.stands {
             Stands::Here => this_one().to_owned(),
-            Stands::Online => "Online".to_owned(),
+            Stands::Online | Stands::Present => "Online".to_owned(),
             Stands::Away => "Away".to_owned(),
             Stands::Off => "Not connected".to_owned(),
-            Stands::Present => "Here now".to_owned(),
             Stands::Seen(at) => day(at, now, offset),
+            // Its record cannot be read.
+            Stands::Since(0) => "Not known".to_owned(),
             Stands::Since(at) => {
                 let day = day(at, now, offset);
                 match day.as_str() {
@@ -327,7 +334,11 @@ impl Picture {
         let lacks = |phone: &&Device| !phone.older && self.has(phone) < computers;
         let lacking: Vec<&str> = self.phones().filter(lacks).map(|phone| phone.name.as_str()).collect();
         let off: Vec<&str> = self.computers().filter(|computer| computer.stands == Stands::Off).map(|computer| computer.name.as_str()).collect();
-        let away: Vec<&str> = self.computers().filter(|computer| computer.stands == Stands::Away).map(|computer| computer.name.as_str()).collect();
+        // One that is being connected for the first time has no reason yet.
+        let waits = |made: bool| -> Vec<&str> {
+            self.computers().filter(|computer| computer.stands == Stands::Away && computer.why.is_empty() == made).map(|computer| computer.name.as_str()).collect()
+        };
+        let (away, made) = (waits(false), waits(true));
         match (lacking.as_slice(), off.as_slice()) {
             ([_], _) => return self.phones().find(lacks).map(|phone| self.one(phone)).unwrap_or_default(),
             ([one, other], _) => return format!("{one} and {other} do not have all {computers} computers."),
@@ -345,9 +356,13 @@ impl Picture {
             (_, 0) => counted(computers, "computer"),
             _ => format!("{} and {}", counted(computers, "computer"), counted(phones, "phone")),
         };
-        match away.as_slice() {
-            [] => format!("{all}, all connected."),
-            [one] => format!("{all}. {one} does not answer now."),
+        match (away.as_slice(), made.as_slice()) {
+            ([], []) => format!("{all}, all connected."),
+            ([], _) => format!("{all}. {} connects with {}…", this_one(), some(&made)),
+            ([one], _) => {
+                let why = self.computers().find(|computer| computer.name == **one).map_or("", |computer| computer.why.as_str());
+                format!("{all}. {why}")
+            }
             _ => format!("{all}. {} do not answer now.", some(&away)),
         }
     }
@@ -385,6 +400,8 @@ impl Picture {
         match (&one.id, &other.id) {
             (Id::Phone(_), Id::Computer(_)) => format!("{} reaches {} through {}.", one.name, other.name, this()),
             _ if line.how == How::Making => format!("{} connects with {}…", one.head(), other.place()),
+            // It is one of this computer's, and not reached now.
+            _ if !other.why.is_empty() => other.why.clone(),
             _ => format!("{} is connected with {}.", one.head(), other.place()),
         }
     }
@@ -474,7 +491,7 @@ mod tests {
     use super::*;
 
     fn device(id: Id, name: &str, kind: Kind, stands: Stands) -> Device {
-        Device { id, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false }
+        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false }
     }
 
     fn computer(name: &str, stands: Stands) -> Device {
@@ -520,7 +537,12 @@ mod tests {
         assert_eq!(picture.says(Chosen::Nothing), "3 computers and 1 phone, all connected.");
         assert_eq!(picture.says(Chosen::Device(&phone)), "iPhone 17 Pro has all 3 computers.");
         picture.devices[1].stands = Stands::Away;
-        assert_eq!(picture.says(Chosen::Nothing), "3 computers and 1 phone. studio does not answer now.");
+        assert_eq!(picture.says(Chosen::Nothing), format!("3 computers and 1 phone. {} connects with studio…", this_one()));
+        // It belongs to this computer also while it is away.
+        (picture.devices[1].why, picture.lines[0].how) = ("studio does not let MacBook Pro in any more.".into(), How::Idle);
+        assert_eq!(picture.says(Chosen::Nothing), "3 computers and 1 phone. studio does not let MacBook Pro in any more.");
+        assert_eq!(picture.says(Chosen::Line(&Id::Here, &studio)), "studio does not let MacBook Pro in any more.");
+        assert_eq!(picture.says(Chosen::Device(&studio)), format!("studio is with {} and iPhone 17 Pro.", this()));
         picture.devices[1].stands = Stands::Off;
         assert_eq!(picture.says(Chosen::Nothing), "studio is not connected.");
         assert_eq!(picture.says(Chosen::Device(&studio)), "studio is not connected.");
@@ -605,7 +627,7 @@ mod tests {
         const NOW: u64 = 1_798_227_000;
         const DAY: u64 = 86_400;
         let quiet = |stands, offset| Device { stands, ..phone("a", "iPhone") }.quiet(NOW, offset);
-        assert_eq!(quiet(Stands::Present, 0), "Here now");
+        assert_eq!(quiet(Stands::Present, 0), "Online");
         assert_eq!(quiet(Stands::Seen(NOW - 60), 0), "Today");
         assert_eq!(quiet(Stands::Seen(NOW + 60), 0), "Today");
         assert_eq!(quiet(Stands::Seen(NOW - DAY), 0), "Yesterday");

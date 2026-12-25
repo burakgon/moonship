@@ -9,6 +9,7 @@ use std::net::Ipv6Addr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone)]
 pub struct Host {
@@ -227,6 +228,15 @@ pub fn all() -> Result<Vec<Saved>, String> {
         Err(e) => return Err(e.to_string()),
     };
     listed_profiles(entries)
+}
+
+/// When a computer was saved here. Its profile may have been written anew
+/// since, for another address: what was kept as it answered the first time
+/// is never.
+pub fn added(name: &str) -> Option<SystemTime> {
+    let dir = directory().ok()?;
+    let written = |file: &str| fs::symlink_metadata(dir.join(file)).ok()?.modified().ok();
+    [written(name), written(&format!(".{name}.peer"))].into_iter().flatten().min()
 }
 
 fn listed_profiles(

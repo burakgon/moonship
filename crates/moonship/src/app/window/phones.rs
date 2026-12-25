@@ -1,11 +1,15 @@
 //! The Phones block of Settings › Computers and Phones, as the window keeps
-//! it: read while it shows, and Revoke asked about before it is done.
+//! it: read while it shows, and Remove… asked about before it is done.
 use super::*;
 use crate::app::question::{Question, Tone, Words};
+use crate::network::{
+    self,
+    picture::{self, Id, Stands},
+};
 
 impl Viewer {
-    /// Before each frame: the paired phones read again while the list
-    /// shows, and a failure to take one's access back said.
+    /// Before each frame: the phones read again while the list shows, and a
+    /// failure to take one's access back said.
     pub(super) fn tend_phones(&mut self, view: View) {
         let Some(card) = &mut self.computers else { return };
         if let Some(why) = card.tend_phones(view) {
@@ -13,28 +17,36 @@ impl Viewer {
         }
     }
 
-    /// Revoke on a phone's row: asked first, as Direct's own window does.
-    pub(super) fn ask_to_revoke(&mut self, view: View, phone: crate::phones::Paired) {
-        let here = if cfg!(target_os = "linux") { "this computer" } else { "this Mac" };
-        let lines = vec![
-            (Tone::Plain, format!("The phone with the key {} can no longer open terminals or files on {here}.", phone.key())),
-            (Tone::Plain, "If it is connected now, it is disconnected. To use it again, pair it again.".to_owned()),
-        ];
-        let words = Words { card: "revoke-phone card", cancel: "cancel", accept: "revoke" };
-        let question = Question::new(words, "Revoke this phone's access?".to_owned(), lines, "Revoke");
-        self.ask(view, confirm::Matter::RevokePhone(phone), question);
+    /// Remove… on a phone's row: asked first, with what the phone reaches
+    /// now and would not any more.
+    pub(super) fn ask_to_remove_phone(&mut self, view: View, id: Id) {
+        let Some(known) = self.computers.as_ref().and_then(|card| card.known()) else { return };
+        let Some(phone) = known.device(&id) else { return };
+        let through: Vec<&str> = known.with(&id).into_iter().filter(|device| device.id != Id::Here).map(|device| device.name.as_str()).collect();
+        let here = picture::this();
+        let reaches = match through.as_slice() {
+            [] => format!("It can no longer work on {here}."),
+            [_, _, _, _, ..] => format!("It can no longer work on {here}, nor on the {} other computers it reaches through it.", through.len()),
+            few => format!("It can no longer work on {here}, nor reach {} through it.", picture::joined(few)),
+        };
+        let mut lines = vec![(Tone::Plain, reaches)];
+        if phone.stands == Stands::Present {
+            lines.push((Tone::Busy, "It is here now, and is disconnected.".to_owned()));
+        }
+        lines.push((Tone::Plain, "To use it here again, connect it again.".to_owned()));
+        let words = Words { card: "remove-phone card", cancel: "cancel", accept: "remove" };
+        let which = if phone.older { "this phone" } else { &phone.name };
+        let question = Question::new(words, format!("Remove {which}?"), lines, "Remove");
+        self.ask(view, confirm::Matter::RemovePhone(id), question);
     }
 
-    pub(super) fn phone_revoked(&mut self, view: View, phone: crate::phones::Paired) {
+    /// The person said so.
+    pub(super) fn remove_phone(&mut self, view: View, id: Id) {
         if let Some(card) = &mut self.computers {
-            card.revoke(view, phone);
+            card.remove_phone(view, id);
         } else {
             // Settings went while the question stood: done all the same.
-            let _ = std::thread::Builder::new().name("phones".into()).spawn(move || {
-                if let Some(folder) = crate::phones::folder() {
-                    let _ = crate::phones::revoke(&folder, &phone.pin);
-                }
-            });
+            let _ = std::thread::Builder::new().name("phones".into()).spawn(move || network::change(network::Change::Remove(id)));
         }
         view.request_frame();
     }

@@ -55,12 +55,11 @@ mod login;
 mod mcp;
 mod mcp_list;
 mod models;
-// The window, the command and the phones' messages use it as they come.
+// The window and the command use the rest of it as they come.
 #[allow(dead_code)]
 mod network;
 mod notifications;
 mod palette;
-mod phones;
 mod plan_stop;
 mod projects;
 mod profiles;
@@ -229,7 +228,10 @@ fn main() -> ExitCode {
             println!("Moonship {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
+        // What it says is for the phone that began it.
+        ["bridge", "through", args @ ..] => return bridge::through::run(args),
         ["bridge", args @ ..] => bridge::run(args),
+        ["network", args @ ..] => network::run(args),
         ["browser", args @ ..] => browser::run(args),
         ["hear", args @ ..] => hear::run(args),
         ["settings"] => match settings::run() {

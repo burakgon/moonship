@@ -3,13 +3,17 @@
 pub(crate) mod carry;
 mod flight;
 mod incoming;
+pub(crate) mod known;
+mod listens;
 mod measure;
 mod mux;
 mod pace;
 mod place;
 mod profile;
 pub(crate) mod preview;
+pub(crate) mod through;
 mod worker;
+use crate::network::connection::Connection;
 use crate::wire::{self, Reply, Request};
 use profile::Host;
 use crate::update::Version;
@@ -100,9 +104,20 @@ use std::time::Instant;
 pub use place::{ROOM, Step, absent};
 pub use worker::Destination;
 pub(crate) use worker::{Broken, Keeper};
-#[cfg(target_os = "macos")]
+/// This installation of Moonship, as every greeting tells it.
 pub(crate) fn installation() -> io::Result<[u8; 16]> {
     worker::device()
+}
+
+/// The connections that are here now, of phones and of other computers.
+pub(crate) fn incoming_connections() -> Vec<Connection> {
+    incoming::who().unwrap_or_default().into_iter().map(|(_, connection)| connection).collect()
+}
+
+/// Those that are somebody's, each by the name that `change("disconnect")`
+/// takes.
+pub(crate) fn connections_of(theirs: impl Fn(&Connection) -> bool) -> Vec<String> {
+    incoming::who().unwrap_or_default().into_iter().filter(|(_, connection)| theirs(connection)).map(|(name, _)| name).collect()
 }
 use pace::Why;
 use std::collections::HashMap;
@@ -427,6 +442,11 @@ fn a_link_whose_process_ends_right_away_is_begun_ever_more_slowly_and_at_once_af
 pub fn tended() -> Result<Vec<Computer>, String> {
     static NETWORK: LazyLock<Option<Mutex<crate::sys::Network>>> = LazyLock::new(|| crate::sys::Network::new().ok().map(Mutex::new));
     let mut computers = computers()?;
+    // A phone is one of the phones, also while it is here.
+    if computers.iter().any(|computer| computer.state == "incoming") {
+        let phones = crate::network::phones::connections();
+        computers.retain(|computer| !phones.contains(&computer.name));
+    }
     let moved = NETWORK.as_ref().is_some_and(|network| network.lock().unwrap_or_else(PoisonError::into_inner).changed());
     for computer in computers.iter_mut().filter(|computer| computer.state == "offline") {
         let Some((host, paths)) = Host::load(&computer.name).ok().and_then(|host| Some((host.clone(), Paths::for_host(&host).ok()?))) else { continue };
@@ -481,6 +501,14 @@ pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
     if name.starts_with('@') && op == "disconnect" {
         return incoming::disconnect(name).map_err(|e| e.to_string());
     }
+    let changed = make(op, name, route);
+    // Whatever came of it: one that is wanted now and does not answer yet is
+    // another thing to a phone, too.
+    crate::network::revision::rises();
+    changed
+}
+
+fn make(op: &str, name: &str, route: &str) -> Result<(), String> {
     if matches!(op, "add" | "set") {
         let fields: Vec<_> = route.split_ascii_whitespace().collect();
         let (address, options) = fields.split_first().ok_or("Enter the SSH address")?;
@@ -492,7 +520,9 @@ pub fn change(op: &str, name: &str, route: &str) -> Result<(), String> {
         // No window begins it meanwhile.
         let _ = host.want(false);
         paths.forget().map_err(|e| e.to_string())?;
-        return host.remove();
+        host.remove()?;
+        crate::network::forget(name);
+        return Ok(());
     }
     // What the person wants is kept first: whatever begins or ends the link
     // from here on goes by it.
@@ -542,7 +572,11 @@ fn goes_on(why: String, name: &str) -> String {
 
 pub fn run(args: &[&str]) -> Result<(), String> {
     match args {
-        [op @ ("add" | "set"), name, address, rest @ ..] => save(op, name, address, rest),
+        [op @ ("add" | "set"), name, address, rest @ ..] => {
+            let saved = save(op, name, address, rest);
+            crate::network::revision::rises();
+            saved
+        }
         ["list"] | [] | ["map"] => {
             let hosts = computers()?;
             if args == ["map"] {

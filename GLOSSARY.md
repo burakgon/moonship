@@ -16,6 +16,10 @@ A saved connection to Moonship on another computer. Each Bridge names a computer
 **Computers**
 The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, a computer's heading, or Computers and Phones in Settings.
 
+**Phone**
+A phone or tablet whose app is connected with this computer. Its app gives it an id once, by which the computer knows it from then on, and it goes by its name. It reaches the computers that a person gave it **through** this one: all that are saved here, also one added later, or some of them (ADR-0071).
+_Avoid_: device, client, paired key, SSH client
+
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own. A project can have several **Repositories**.
 

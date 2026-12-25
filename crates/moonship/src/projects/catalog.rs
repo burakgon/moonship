@@ -568,6 +568,12 @@ impl Snapshot {
                 if let Some(arranged) = &self.arranged {
                     whole += &format!(",{}", arranged.json());
                 }
+                // Another number after every change that concerns the phone
+                // this end serves: it asks then what changed (`network`).
+                // That there is one at all tells that it can ask.
+                if let Some(number) = bridge.then(crate::network::number).flatten() {
+                    whole += &format!(r#","network":{number}"#);
+                }
                 if self.tens.is_some() {
                     whole += r#","ports":true"#;
                 }

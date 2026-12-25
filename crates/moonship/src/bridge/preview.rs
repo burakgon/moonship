@@ -104,7 +104,7 @@ const TOOLS: &[(&str, &[&str])] = &[
     ("Rack", &["rackup"]),
     ("Elixir", &["mix", "elixir", "beam.smp"]),
 ];
-fn runtime(name: &str) -> Option<&'static str> {
+pub(super) fn runtime(name: &str) -> Option<&'static str> {
     let name = name.to_ascii_lowercase();
     let versionless = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
     let tool = match versionless {
@@ -234,6 +234,11 @@ fn parse_inventory(
             row
         })
         .collect()
+}
+
+/// Those of another computer as its lsof told them, by their ports alone.
+pub(super) fn told(data: &[u8]) -> Vec<Server> {
+    parse_inventory(data, |_| Some(0), |_| true, |_| {})
 }
 
 #[cfg(test)]

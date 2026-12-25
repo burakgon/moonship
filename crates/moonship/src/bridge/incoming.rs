@@ -1,8 +1,8 @@
 //! An incoming route is observable and disconnectable on the host. It
 //! carries no reverse credentials and can never be a command destination.
 use super::Computer;
-use crate::{runtime::Runtime, sys};
-use std::{fs, io, net::IpAddr, os::unix::net::UnixDatagram, path::PathBuf};
+use crate::{network::connection::Connection, runtime::Runtime, sys};
+use std::{fs, io, net::IpAddr, os::unix::net::UnixDatagram, path::{Path, PathBuf}};
 
 pub(super) struct Incoming {
     pub stop: UnixDatagram,
@@ -18,7 +18,10 @@ impl Incoming {
         let path = runtime.dir.join(format!("in-{:08x}", u32::from_le_bytes(nonce)));
         let stop = UnixDatagram::bind(&path)?;
         let incoming = Self { stop, path };
-        let addr = from().map(|ip| ip.to_string()).unwrap_or_else(|| "SSH client".into());
+        let addr = from().map(|ip| ip.to_string()).unwrap_or_else(|| "Another computer".into());
+        if let Some(connection) = Connection::mine() {
+            fs::write(incoming.path.with_extension("who"), connection.line())?;
+        }
         fs::write(incoming.path.with_extension("from"), addr)?;
         Ok(incoming)
     }
@@ -31,9 +34,15 @@ pub(super) fn from() -> Option<IpAddr> {
 }
 impl Drop for Incoming {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.path.with_extension("from"));
-        let _ = fs::remove_file(&self.path);
+        gone(&self.path);
+        crate::network::phone::left();
     }
+}
+/// Takes away what stands for one that is over.
+fn gone(socket: &Path) {
+    let _ = fs::remove_file(socket.with_extension("from"));
+    let _ = fs::remove_file(socket.with_extension("who"));
+    let _ = fs::remove_file(socket);
 }
 fn path(name: &str) -> io::Result<PathBuf> {
     let id = name
@@ -68,8 +77,7 @@ pub(super) fn list() -> io::Result<Vec<Computer>> {
         let Ok(socket) = path(&name) else { continue };
         if let Err(e) = UnixDatagram::unbound()?.connect(&socket) {
             if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) {
-                let _ = fs::remove_file(socket.with_extension("from"));
-                let _ = fs::remove_file(socket);
+                gone(&socket);
             }
             continue;
         }
@@ -88,4 +96,10 @@ pub(super) fn list() -> io::Result<Vec<Computer>> {
     }
     peers.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(peers)
+}
+
+/// Whose connection each of them is, as far as that was said.
+pub(super) fn who() -> io::Result<Vec<(String, Connection)>> {
+    let said = |name: String| Some((Connection::parse(&fs::read_to_string(path(&name).ok()?.with_extension("who")).ok()?)?, name));
+    Ok(list()?.into_iter().filter_map(|computer| said(computer.name)).map(|(connection, name)| (name, connection)).collect())
 }

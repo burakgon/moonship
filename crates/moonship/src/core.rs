@@ -1451,6 +1451,7 @@ impl Core {
                 Some(Request::Sidebar) => self.follow(fd),
                 Some(Request::FarEnd { told }) => self.far_end(fd, &told),
                 Some(Request::Setup(words)) => self.set_up_asked(fd, words),
+                Some(Request::Network(words)) => self.network(fd, &words),
                 Some(Request::ToolCall { terminal, turn, call }) => match self.tool_call(fd, terminal, &turn, call) {
                     Ok(reply) => reply,
                     Err(reason) => Some(Reply::Failed { reason }),
@@ -1930,7 +1931,7 @@ impl Core {
             Request::List(words) => self.list_request(client, &words),
             Request::Updates(words) => self.updates_request(client, &words),
             Request::Hear(_) | Request::HearSound(_) => Reply::Failed { reason: "hearing is served by the host".into() },
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::Setup(_) | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::Setup(_) | Request::Network(_) | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }
@@ -3528,15 +3529,17 @@ fn reported(id: u32, t: &Terminal, layout: &Layout) -> Option<wire::Agent> {
 /// Whether the variable `name` belongs to another terminal, which neither
 /// Moonship nor its programs carry.
 pub fn foreign(name: &str) -> bool {
-    const FOREIGN: [&str; 12] = [
+    const FOREIGN: [&str; 14] = [
         "TMUX", "TMUX_PANE", "STY", "SSH_TTY", "SSH_CONNECTION", "SSH_CLIENT", "WINDOWID", "TERM_SESSION_ID",
         // Another terminal's secret too: the protocol forbids passing it on.
         "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN",
         // Whose command opened it: what runs there is run for no one else,
         // and a server of Codex's that starts there would keep it for ever.
         codex::THREAD,
-        // Said of one process alone.
+        // Said of one process alone, as whose connection it serves.
         crate::apart::ITSELF,
+        crate::network::connection::PIN_VAR,
+        crate::network::connection::FROM_VAR,
     ];
     // HC_ is herdr-core's: by HC_SCOPE it ends whatever carries it, once
     // the programs it started are gone.

@@ -48,8 +48,8 @@ pub(super) enum Matter {
     Mcp(super::mcp_more::Asked),
     /// The key of a service that hears, by its id.
     ForgetKey(&'static str),
-    /// A paired phone whose access is to be taken back.
-    RevokePhone(crate::phones::Paired),
+    /// A phone whose access is to be taken back.
+    RemovePhone(crate::network::picture::Id),
     /// A project to leave Moonship.
     RemoveProject(removing::Removal),
     /// Every key the settings file sets goes.
@@ -331,7 +331,7 @@ impl Viewer {
             Matter::Browser(asked) => self.browser_go_on(view, asked),
             Matter::Mcp(asked) => self.mcp_answered(view, asked, true),
             Matter::ForgetKey(id) => self.voice_forgotten(view, id),
-            Matter::RevokePhone(phone) => self.phone_revoked(view, phone),
+            Matter::RemovePhone(id) => self.remove_phone(view, id),
             Matter::RemoveProject(removal) => self.remove_now(view, removal, question),
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
             Matter::Again(held) => self.again_answered(view, held),

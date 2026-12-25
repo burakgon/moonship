@@ -1025,7 +1025,7 @@ impl Viewer {
             computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
             computers::Outcome::All => self.update_computers(view),
-            computers::Outcome::Revoke(phone) => self.ask_to_revoke(view, phone),
+            computers::Outcome::Remove(id) => self.ask_to_remove_phone(view, id),
             computers::Outcome::Folded { under, add, phone } => self.computers_folded(view, under, add, phone),
         }
         true

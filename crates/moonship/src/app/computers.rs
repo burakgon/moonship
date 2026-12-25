@@ -22,6 +22,7 @@ use super::{
 };
 use crate::{
     bridge::{self, Step},
+    network::picture::{Device, Id, Picture, Stands},
     update::Version,
 };
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
@@ -29,6 +30,8 @@ use std::{fmt::Write as _, sync::mpsc};
 
 /// What the button says of a computer that does not answer.
 pub const TRY_AGAIN: &str = "Try Again";
+/// What the button says on a phone's row.
+const REMOVE: &str = "Remove…";
 
 /// A computer as the card shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,25 +190,62 @@ pub enum Outcome {
     Set { name: String, route: String, then: Next },
     /// Pair a phone: by Moonship Direct where there is Direct.
     Phone,
-    /// Take a paired phone's access back, once the person said so.
-    Revoke(crate::phones::Paired),
+    /// Take a phone's access back, once the person said so.
+    Remove(Id),
     /// The head's "…", under it: the buttons it had no room for.
     Folded { under: Rect, add: bool, phone: bool },
     /// Bring Moonship up to date on every connected one that is behind.
     All,
 }
 
-/// The phones paired with this computer, as the Phones block shows them.
+/// The phones of this computer, as the Phones block shows them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Phones {
     /// Not read yet.
     #[default]
     Reading,
-    Paired(Vec<crate::phones::Paired>),
-    /// Direct's list could not be read: what went wrong.
-    Unread(String),
-    /// A computer without Moonship Direct: a phone signs in with SSH.
-    Ssh,
+    Known(Picture),
+}
+
+impl Phones {
+    fn all(&self) -> Vec<&Device> {
+        match self {
+            Self::Known(picture) => picture.phones().collect(),
+            Self::Reading => Vec::new(),
+        }
+    }
+
+    /// What stands where there is none, or where some may be missing.
+    fn says(&self) -> Option<String> {
+        match self {
+            Self::Reading => Some("Reading the phones…".to_owned()),
+            Self::Known(picture) => match &picture.unread {
+                Some(why) => Some(why.clone()),
+                None if picture.phones().next().is_none() => Some("No phone is connected yet: Connect a Phone… connects one. One with an older app is listed once its app is up to date.".to_owned()),
+                None => None,
+            },
+        }
+    }
+}
+
+/// How a phone stands, under its name.
+fn stands(phone: &Device) -> String {
+    if !phone.why.is_empty() {
+        return phone.why.clone();
+    }
+    let now = crate::network::records::now();
+    let says = phone.quiet(now, crate::sys::utc_offset(now));
+    match (phone.stands, says.as_str()) {
+        (Stands::Seen(_), "Today" | "Yesterday") => format!("Last seen {}", says.to_lowercase()),
+        (Stands::Seen(_), _) => format!("Last seen {says}"),
+        _ => says,
+    }
+}
+
+/// A phone that never said what it is called has no number behind the word:
+/// nobody could tell by that which one it is, and the day under it does.
+fn called(phone: &Device) -> &str {
+    if phone.older { "Phone" } else { &phone.name }
 }
 
 /// What follows once a computer is saved.
@@ -232,8 +272,8 @@ enum Spot {
     Back,
     Main,
     Network,
-    /// Revoke on a paired phone's row, by its key.
-    Revoke(String),
+    /// Remove… on a phone's row.
+    Remove(Id),
     /// The page head's "…", where its buttons have no room.
     PageMore,
     /// The head's one press for all that have an older Moonship.
@@ -541,7 +581,7 @@ struct Layout {
     /// Of a phone: the caption over the way it reaches this computer, the
     /// way's name where there is no choice of it, and what it takes.
     way: Option<Way>,
-    /// The Phones block under the computers: its caption, a row a paired
+    /// The Phones block under the computers: its caption, a row a
     /// phone, or what is said where none is listed.
     phones: Option<PhonesLayout>,
     /// In Settings: the page's head, the groups' captions, and the boxes
@@ -574,7 +614,7 @@ fn way_caption() -> String {
 
 impl Layout {
     fn at(&self, x: f64, y: f64) -> Option<Spot> {
-        let rows = |spot: &Spot| !matches!(spot, Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Revoke(_)) || self.list.contains(x, y);
+        let rows = |spot: &Spot| !matches!(spot, Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Remove(_)) || self.list.contains(x, y);
         // Buttons lie on their rows: they come first.
         self.spots.iter().rev().find(|(spot, r)| r.contains(x, y) && rows(spot)).map(|(spot, _)| spot.clone())
     }
@@ -602,22 +642,9 @@ fn wrap(text: &str, style: Style, room: f64) -> Vec<String> {
     .collect()
 }
 
-/// What Direct's list holds now, read off the window's thread.
-fn read_phones() -> Phones {
-    if !cfg!(target_os = "macos") {
-        return Phones::Ssh;
-    }
-    match crate::phones::folder().map(|folder| crate::phones::paired(&folder)) {
-        Some(Ok(phones)) => Phones::Paired(phones),
-        Some(Err(why)) => Phones::Unread(why),
-        None => Phones::Unread("this account has no home folder".into()),
-    }
-}
-
 impl Computers {
-    /// Reads the paired phones while the list shows, again every few
-    /// seconds, as Direct's own window does; hears what was read. A
-    /// failure to say comes back once.
+    /// Reads the phones while the list shows, again every few seconds; hears
+    /// what was read. A failure to say comes back once.
     pub fn tend_phones(&mut self, view: View) -> Option<String> {
         let mut failed = None;
         if let Some(job) = &self.phones_job {
@@ -639,20 +666,25 @@ impl Computers {
         failed
     }
 
-    /// Takes back a phone's access, then reads the list again.
-    pub fn revoke(&mut self, view: View, phone: crate::phones::Paired) {
-        self.spawn_phones(view, Some(phone));
+    /// What was read of the phones last.
+    pub fn known(&self) -> Option<&Picture> {
+        match &self.phones {
+            Phones::Known(picture) => Some(picture),
+            Phones::Reading => None,
+        }
     }
 
-    fn spawn_phones(&mut self, view: View, revoke: Option<crate::phones::Paired>) {
+    /// Takes back a phone's access, then reads the list again.
+    pub fn remove_phone(&mut self, view: View, id: Id) {
+        self.spawn_phones(view, Some(id));
+    }
+
+    fn spawn_phones(&mut self, view: View, remove: Option<Id>) {
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let spawned = std::thread::Builder::new().name("phones".into()).spawn(move || {
-            let why = revoke.and_then(|phone| {
-                let done = crate::phones::folder().ok_or_else(|| "this account has no home folder".to_owned()).and_then(|folder| crate::phones::revoke(&folder, &phone.pin));
-                done.err().map(|why| format!("The phone's access was not taken back: {why}."))
-            });
-            if tx.send((read_phones(), why)).is_ok() {
+            let why = remove.and_then(|id| crate::network::change(crate::network::Change::Remove(id)).err()).map(|why| format!("The phone was not removed: {why}"));
+            if tx.send((Phones::Known(crate::network::picture()), why)).is_ok() {
                 waker.wake();
             }
         });
@@ -835,7 +867,7 @@ impl Computers {
             Link::Failed(trouble) => trouble.says.clone(),
             Link::Offline => format!("Not connected · {}", machine.address),
             Link::Busy(what) => (*what).into(),
-            Link::Incoming => format!("Working on {here} over SSH"),
+            Link::Incoming => format!("Working on {here}"),
         }
     }
 
@@ -979,14 +1011,7 @@ impl Computers {
         let mut block = PhonesLayout { caption: Rect { x: x + px(2.), y, width: column - px(4.), height: px(GROUP) }, ..PhonesLayout::default() };
         y += px(GROUP + 7.);
         let from = y;
-        let said = match &self.phones {
-            Phones::Paired(phones) if !phones.is_empty() => None,
-            Phones::Paired(_) => Some(format!("No phone is paired. {} pairs one.", "Connect a Phone…")),
-            Phones::Reading => Some("Reading the paired phones…".to_owned()),
-            Phones::Unread(why) => Some(format!("The paired phones could not be read: {why}.")),
-            Phones::Ssh => Some("A phone signs in here with SSH, as a computer does. To take its access back, remove its key from ~/.ssh/authorized_keys.".to_owned()),
-        };
-        if let Some(said) = said {
+        if let Some(said) = self.phones.says() {
             y += px(12.);
             for line in wrap(&said, Style::Message, f64::from(column - px(28.)) / scale) {
                 block.lines.push((line, Rect { x: x + px(14.), y, width: column - px(28.), height: px(17.) }));
@@ -994,14 +1019,12 @@ impl Computers {
             }
             y += px(12.);
         }
-        if let Phones::Paired(phones) = &self.phones {
-            for phone in phones {
-                let r = Rect { x, y, width: column, height: px(ROW) };
-                let width = super::look::button_wide("Revoke", false, scale);
-                spots.push((Spot::Revoke(phone.key()), Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) }));
-                block.rows.push(r);
-                y += px(ROW);
-            }
+        for phone in self.phones.all() {
+            let r = Rect { x, y, width: column, height: px(ROW) };
+            let width = super::look::button_wide(REMOVE, false, scale);
+            spots.push((Spot::Remove(phone.id.clone()), Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) }));
+            block.rows.push(r);
+            y += px(ROW);
         }
         boxes.push(Rect { x, y: from, width: column, height: y - from });
         y += px(18.);
@@ -1183,7 +1206,7 @@ impl Computers {
             Face::List => {
                 let named = |name: &str| [Spot::Row(name.into()), Spot::Button(name.into()), Spot::More(name.into())];
                 let mut spots: Vec<_> = rows.iter().flat_map(|m| named(&m.name)).filter(|spot| layout.rect(spot).is_some()).collect();
-                spots.extend(layout.spots.iter().filter(|(spot, _)| matches!(spot, Spot::Revoke(_))).map(|(spot, _)| spot.clone()));
+                spots.extend(layout.spots.iter().filter(|(spot, _)| matches!(spot, Spot::Remove(_))).map(|(spot, _)| spot.clone()));
                 // The head's buttons first, as they stand.
                 let head: Vec<Spot> = [Spot::Add, Spot::Phone, Spot::All, Spot::PageMore].into_iter().filter(|spot| layout.rect(spot).is_some()).collect();
                 head.into_iter().chain(spots).collect()
@@ -1374,7 +1397,7 @@ impl Computers {
     /// do.
     fn returns(&self) -> Spot {
         match &self.focus {
-            Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Revoke(_) | Spot::Add | Spot::Phone | Spot::All | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
+            Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Remove(_) | Spot::Add | Spot::Phone | Spot::All | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
             _ if matches!(self.face, Face::List) => Spot::Add,
             _ => Spot::Main,
         }
@@ -1393,7 +1416,7 @@ impl Computers {
         let r = match &self.focus {
             Some(Spot::Row(name) | Spot::Button(name) | Spot::More(name)) => layout.rect(&Spot::Row(name.clone())),
             // A phone's button is in the middle of its row.
-            Some(spot @ Spot::Revoke(_)) => layout.rect(spot).map(|r| {
+            Some(spot @ Spot::Remove(_)) => layout.rect(spot).map(|r| {
                 let high = (ROW * scale).round() as i32;
                 Rect { y: r.y + (r.height - high) / 2, height: high, ..r }
             }),
@@ -1472,10 +1495,7 @@ impl Computers {
                 }
                 Outcome::Stay
             }
-            Spot::Revoke(key) => match &self.phones {
-                Phones::Paired(phones) => phones.iter().find(|phone| &phone.key() == key).map_or(Outcome::Stay, |phone| Outcome::Revoke(phone.clone())),
-                _ => Outcome::Stay,
-            },
+            Spot::Remove(id) => Outcome::Remove(id.clone()),
         }
     }
 
@@ -1762,17 +1782,17 @@ impl Computers {
                 p.sized(m, Icon::More, 16., if lit { c.label } else { c.secondary });
             }
         }
-        if let (Some(block), Phones::Paired(phones)) = (&layout.phones, &self.phones) {
-            for (at, (phone, &r)) in phones.iter().zip(&block.rows).enumerate() {
+        if let Some(block) = &layout.phones {
+            for (at, (phone, &r)) in self.phones.all().into_iter().zip(&block.rows).enumerate() {
                 rule(p, r, at == 0);
                 let x = Self::tile(p, r, Icon::Phone, theme);
-                let spot = Spot::Revoke(phone.key());
+                let spot = Spot::Remove(phone.id.clone());
                 let end = layout.rect(&spot).map_or(r.x + r.width, |b| b.x) - p.px(12.);
-                p.text(Rect { x, y: r.y + p.px(10.), width: end - x, height: p.px(17.) }, &format!("Phone · key {}", phone.key()), Style::Name, Align::Start, c.label);
-                p.text(Rect { x, y: r.y + p.px(30.), width: end - x, height: p.px(15.) }, &format!("May open terminals and files here until {}", phone.until()), Style::Message, Align::Start, c.secondary);
+                p.text(Rect { x, y: r.y + p.px(10.), width: end - x, height: p.px(17.) }, called(phone), Style::Name, Align::Start, c.label);
+                p.text(Rect { x, y: r.y + p.px(30.), width: end - x, height: p.px(15.) }, &stands(phone), Style::Message, Align::Start, c.secondary);
                 if let Some(b) = layout.rect(&spot) {
                     let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
-                    super::look::button(p, b, "Revoke", None, super::look::Kind::Plain, state, theme);
+                    super::look::button(p, b, REMOVE, None, super::look::Kind::Plain, state, theme);
                 }
             }
         }
@@ -1909,11 +1929,11 @@ impl Computers {
                     for (said, r) in &block.lines {
                         let _ = writeln!(out, "projects-phones-says {r} {said}");
                     }
-                    if let Phones::Paired(phones) = &self.phones {
-                        for (phone, r) in phones.iter().zip(&block.rows) {
-                            let spot = Spot::Revoke(phone.key());
-                            let button = layout.rect(&spot).map(|b| format!(" revoke {b}{}", focus(&spot))).unwrap_or_default();
-                            let _ = writeln!(out, "projects-phone {r} | Phone · key {} | until {}{button}", phone.key(), phone.until());
+                    for (at, (phone, r)) in self.phones.all().into_iter().zip(&block.rows).enumerate() {
+                        let _ = writeln!(out, "projects-phone {} {r} {} | {}", at + 1, called(phone), stands(phone));
+                        let spot = Spot::Remove(phone.id.clone());
+                        if let Some(b) = layout.rect(&spot) {
+                            let _ = writeln!(out, "projects-phone-remove {} {b}{} {REMOVE}", at + 1, focus(&spot));
                         }
                     }
                 }
@@ -2033,6 +2053,11 @@ mod tests {
 
     fn machine(name: &str, link: Link) -> Machine {
         Machine { name: name.into(), address: format!("dev@{name}.local"), route: format!("dev@{name}.local"), link, older: None, refused: None }
+    }
+
+    fn phone(id: Id, name: &str) -> Device {
+        let kind = crate::network::picture::Kind::Phone;
+        Device { id, former: None, name: name.into(), kind, stands: Stands::Present, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false }
     }
 
     #[test]
@@ -2262,21 +2287,20 @@ mod tests {
     }
 
     #[test]
-    fn return_presses_revoke_where_it_has_the_keys_and_its_row_comes_into_sight() {
-        let paired = |first: u8| crate::phones::Paired { pin: vec![first; 32], expires: 2_000_000_000 };
+    fn return_presses_remove_where_it_has_the_keys_and_its_row_comes_into_sight() {
+        let id = |first: u8| Id::Phone(format!("{first:02x}").repeat(16));
         let mut card = Computers::open(None, None);
-        card.phones = Phones::Paired((1..=12).map(paired).collect());
+        card.phones = Phones::Known(Picture { devices: (1..=12).map(|first| phone(id(first), "iPhone")).collect(), ..Picture::default() });
         let machines = [machine("studio", Link::Online)];
         let (size, scale) = ((1280, 480), 1.);
-        let key = paired(12).key();
-        card.focus = Some(Spot::Revoke(key.clone()));
+        card.focus = Some(Spot::Remove(id(12)));
         let layout = card.lay_out(&machines, size, scale);
         card.reveal(&layout);
         let layout = card.lay_out(&machines, size, scale);
-        let button = layout.rect(&Spot::Revoke(key)).unwrap();
+        let button = layout.rect(&Spot::Remove(id(12))).unwrap();
         assert!(button.y >= layout.list.y && button.y + button.height <= layout.list.y + layout.list.height, "{button:?} {:?}", layout.list);
         let spot = card.returns();
-        assert!(matches!(card.press(&spot, &layout, &machines, &machines), Outcome::Revoke(phone) if phone == paired(12)));
+        assert!(matches!(card.press(&spot, &layout, &machines, &machines), Outcome::Remove(phone) if phone == id(12)));
         // With nothing that has the keys, Return adds a computer.
         card.focus = None;
         assert!(card.returns() == Spot::Add);

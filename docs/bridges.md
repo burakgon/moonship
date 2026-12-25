@@ -226,8 +226,32 @@ there is room, a third column with Changes, the pull request, the agent’s
 panels and files. The phones get no notification while their app is closed,
 and have no talking or pictures an agent made yet.
 
-Settings › Computers and Phones lists each phone that may open terminals and
-files here, until the date it shows; **Revoke** takes that back at once.
+Settings › Computers and Phones lists each phone by its name, with when it was
+seen here last. A phone is called what it calls itself, until you give it
+another name on the phone. One with an older app has no name yet: it is
+“Phone”, with the day it was connected.
+
+**Remove…** takes its access back at once, also while it is at work here. A
+phone that signs in over SSH can still sign in, as its key or password belongs
+to your account and not to Moonship; but Moonship shows it nothing, and says so
+on the phone, until you press **Connect Again** there.
+
+### Give a phone your other computers
+
+A phone that is connected with this computer can work on every computer that
+this one is connected with. Press **Add All** on the phone, or tick only those
+it should have. With all of them it also has the one that you add next year.
+You type nothing: no address, no password, no code.
+
+Terminals, agents, files and pages of web servers are there as if the phone had
+reached that computer by itself, whatever Moonship is on it. Only screens are
+not: a phone sees those of a Mac that it is connected with itself.
+
+What the phone does there goes through this computer, by the connection you
+saved here. So this computer has to be awake, and connected with the other one:
+where it sleeps, the phone says that the others are reached through it. Take a
+computer from a phone and it is off it within a second. Nothing is written on
+the other computer for any of this, and no phone gets into it by itself.
 
 ## One terminal, two windows
 
@@ -273,3 +297,4 @@ before you remove it and add it again.
 
 [How it works, and why over SSH](adr/0010-desktop-bridges.md).
 [How Moonship gets there](adr/0020-moonship-puts-itself-on-another-computer.md).
+[How a phone goes through a computer](adr/0071-a-phone-reaches-other-computers-through-the-one-it-is-connected-with.md).

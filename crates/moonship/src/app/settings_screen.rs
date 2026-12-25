@@ -553,7 +553,7 @@ const INSIDE: &[(Row, &str, &str, &str)] = &[
     (Row::Shortcuts, "Open Settings File", "the page's “…”", "settings file keybind text edit"),
     (Row::Shortcuts, "Reset All Keys", "the page's “…”, asked first", "reset all keys defaults restore"),
     (Row::Shortcuts, "Take Over", "a command whose new keys another has", "conflict taken take over duplicate keys"),
-    (Row::Computers, "Phones", "under the computers: each paired phone, with Revoke", "phone iphone ipad paired revoke access direct"),
+    (Row::Computers, "Phones", "under the computers: each phone that is connected here, with Remove…", "phone iphone ipad android paired remove revoke access direct"),
     (Row::Computers, "Connect a Phone…", "in the head of the page", "pair phone qr code direct"),
     (Row::Computers, "Add a Computer…", "in the head of the page", "ssh remote computer host server"),
 ];

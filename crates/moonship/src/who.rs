@@ -407,6 +407,9 @@ pub const TABLE: &[Line] = &[
     // keychain is open (ADR-0067): the Core begins one for nobody else, as
     // whatever the Core begins counts as a person's.
     line(Request::FAR_END_TAG, &[], 0, Need::Person("have a Bridge served in this login")),
+    // Which phone reaches which computer is a person's to say, and what only
+    // a phone does is theirs who holds it.
+    line(Request::NETWORK_TAG, &[], 0, Need::Person(crate::network::phone::CANNOT)),
     // Hearing is a person's: their microphone, and models that can fill a
     // disk. Every word of it, listing too.
     line(Request::HEAR_TAG, &[], 0, Need::Person(crate::hear::CANNOT)),
@@ -534,6 +537,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         Request::Gate { .. } => (Request::GATE_TAG, Vec::new()),
         Request::Shows { .. } => (Request::SHOWS_TAG, Vec::new()),
         Request::FarEnd { .. } => (Request::FAR_END_TAG, Vec::new()),
+        Request::Network(words) => (Request::NETWORK_TAG, strs(words)),
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
         Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
@@ -1037,6 +1041,7 @@ mod tests {
             Request::Shows { id: 7, pid: 4242, session: "0194".into(), folder: "/p".into() },
             Request::FarEnd { told: Vec::new() },
             Request::Setup(words(&["yes"])),
+            Request::Network(words(&["through", &"ab".repeat(16), "studio"])),
         ];
         for request in kinds {
             let tag = request.encode()[4];

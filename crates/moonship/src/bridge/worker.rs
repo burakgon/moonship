@@ -4,11 +4,13 @@
 //! A link that a person wants goes on for as long as they do: its process
 //! tries again whatever failed, and one that is gone is begun anew by any
 //! window (`super::tended`).
-use super::{mux, pace::{Pace, Why}, profile::Host};
-use crate::{cli, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
+use super::{known, mux, pace::{Pace, Why}, profile::Host};
+use crate::{cli, network::{me, revision}, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -17,11 +19,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-const MAGIC: &[u8; 8] = b"MOONBR01";
-const HELLO: usize = 8 + 16 + 4 + 8;
+pub(super) const MAGIC: &[u8; 8] = b"MOONBR01";
+pub(super) const HELLO: usize = 8 + 16 + 4 + 8;
 /// More than this is no greeting.
-const GREETING: usize = 64 << 10;
-const DIAL: Duration = Duration::from_secs(12);
+pub(super) const GREETING: usize = 64 << 10;
+pub(super) const DIAL: Duration = Duration::from_secs(12);
 
 /// How often a link in use looks whether the Moonship at its other end gave
 /// way to a newer one; and for tests, in milliseconds.
@@ -109,8 +111,8 @@ pub fn serve() -> io::Result<()> {
     }
     // Over SSH, in the background of a Mac: one in the person's login does
     // the work, and this one carries what is said.
-    if let Some((far, first)) = super::carry::begun() {
-        return super::carry::carry(far, first);
+    if let Some(far) = super::carry::begun() {
+        return super::carry::carry(far, super::carry::FIRST, super::carry::PATIENCE);
     }
     let keeper = Keeper::current().inspect_err(|_| {
         // Distinct from a greeting, even for older readers. No session
@@ -294,9 +296,14 @@ impl Paths {
         matches!(self.status(), Status::Offline(why) if why == LOGIN_ENDED)
     }
     fn publish(&self, s: &str) -> io::Result<()> {
-        let tmp = self.file("tmp");
+        let (tmp, before) = (self.file("tmp"), self.state());
         fs::write(&tmp, s)?;
-        fs::rename(tmp, self.file("status"))
+        fs::rename(tmp, self.file("status"))?;
+        if known::differs(&before, s) {
+            // Phones reach it by this link. As that ends, so may this process.
+            if s.starts_with("offline") { revision::rises() } else { revision::rises_beside() }
+        }
+        Ok(())
     }
     fn state(&self) -> String {
         fs::read_to_string(self.file("status")).unwrap_or_default()
@@ -325,6 +332,7 @@ impl Paths {
             self.pin.clone(),
             self.file("status"),
             self.file("version"),
+            self.file("agent"),
             self.file("log"),
             self.file("sock"),
             self.file("stop"),
@@ -390,6 +398,11 @@ impl Paths {
     /// When its state was last written down.
     fn told_at(&self) -> Option<std::time::SystemTime> {
         fs::metadata(self.file("status")).ok()?.modified().ok()
+    }
+    /// Where the keys are asked for by which this link signs in: the agent of
+    /// the login it was begun in. What a phone begins over SSH has none.
+    pub(super) fn agent(&self) -> Option<PathBuf> {
+        fs::read(self.file("agent")).ok().map(|told| PathBuf::from(OsString::from_vec(told))).filter(|agent| agent.exists())
     }
     /// Which Moonship answered there last, as it said itself on the way.
     pub(super) fn version(&self) -> Option<Version> {
@@ -731,51 +744,68 @@ impl Destination {
 /// key than the one known of it.
 const CHANGED: &str = "REMOTE HOST IDENTIFICATION HAS CHANGED";
 
+/// The version of the Moonship there, on a line of its own.
+fn version(line: &str) -> Option<Version> {
+    line.trim().strip_prefix("Moonship ").and_then(Version::parse)
+}
+
 // Consume stderr concurrently so that an SSH diagnostic cannot block the
 // transport. Keep the bounded tail in memory, including host key failures.
-// The Moonship there says its version here before it serves.
-fn diagnostic(mut pipe: impl Read, told: impl Fn(Version)) -> String {
+// The Moonship there says its version here before it serves, and the shell
+// that begins it what its computer is: each of the two is `told` once.
+fn diagnostic(mut pipe: impl Read, told: impl Fn(&str)) -> String {
     let mut buf = [0; 4096];
     let mut last = Vec::with_capacity(buf.len());
-    let version = |line: &str| line.trim().strip_prefix("Moonship ").and_then(Version::parse);
-    let mut asked = true;
+    let own = |line: &str| [version(line).is_some(), me::is(line)];
+    let mut heard = [false; 2];
     while let Ok(n @ 1..) = pipe.read(&mut buf) {
         let discard = (last.len() + n).saturating_sub(buf.len());
         last.drain(..discard);
         last.extend_from_slice(&buf[..n]);
-        if asked && let Some(end) = last.iter().rposition(|&byte| byte == b'\n')
-            && let Some(version) = String::from_utf8_lossy(&last[..end]).lines().find_map(version)
-        {
-            asked = false;
-            told(version);
+        if heard != [true; 2] && let Some(end) = last.iter().rposition(|&byte| byte == b'\n') {
+            for line in String::from_utf8_lossy(&last[..end]).lines() {
+                for (heard, own) in heard.iter_mut().zip(own(line)) {
+                    if own && !std::mem::replace(heard, true) {
+                        told(line);
+                    }
+                }
+            }
         }
     }
     let last = String::from_utf8_lossy(&last);
     // Its last line is the same for a key that changed as for one that is
     // not known yet, which a person takes for the harmless one.
     let changed = if last.contains(CHANGED) { format!("{CHANGED}. ") } else { String::new() };
-    let said = last.lines().rfind(|line| version(line).is_none()).unwrap_or_default();
+    let said = last.lines().rfind(|line| own(line) == [false; 2]).unwrap_or_default();
     changed.chars().chain(said.chars().filter(|c| !c.is_control()).take(220)).collect()
 }
 
 /// What the other side runs to serve a Bridge. The only user-controlled
 /// token can be an absolute path with a strictly validated character set.
-fn serving(host: &Host) -> String {
+/// `asks` has its shell say beside what that computer is.
+pub(super) fn serving(host: &Host, asks: bool) -> String {
+    // On its own, so that nothing waits for it, and nobody has to collect it.
+    let asks = if asks { format!("( ( {} ) >/dev/null & ); ", me::ASKS) } else { String::new() };
     // The far end is told which of a person's requests this end judges
     // (`super::GATES`); one before 0.30 knows no such word and ignores it.
     let gates = format!("{}={}", super::GATES_VAR, super::GATES);
     if let Some(bin) = &host.binary {
-        return format!("exec /bin/sh -c '{bin} --version >&2; exec env {gates} {bin} bridge serve'");
+        return format!("exec /bin/sh -c '{asks}{bin} --version >&2; exec env {gates} {bin} bridge serve'");
     }
     // An empty one, left by a computer that was cut off from its power, is
     // none: it says nothing, and all is well with it.
     format!(
-        r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p" && test -s "$p"; then "$p" --version >&2; exec env {gates} "$p" bridge serve; fi; done; if p=$(command -v moonship) && test -s "$p"; then exec env {gates} "$p" bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
+        r#"exec /bin/sh -c '{asks}for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p" && test -s "$p"; then "$p" --version >&2; exec env {gates} "$p" bridge serve; fi; done; if p=$(command -v moonship) && test -s "$p"; then exec env {gates} "$p" bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
     )
 }
 
 /// SSH as every connection of ours uses it, with `command` there.
 pub(super) fn ssh(host: &Host, command: &str) -> io::Result<Child> {
+    ssh_with(host, &[], Some(command))?.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+}
+
+/// The same with `options` of its own, and where it needs none no command.
+pub(super) fn ssh_with(host: &Host, options: &[&str], command: Option<&str>) -> io::Result<Command> {
     let mut ssh = Command::new("ssh");
     ssh.args([
         "-T",
@@ -815,16 +845,13 @@ pub(super) fn ssh(host: &Host, command: &str) -> io::Result<Child> {
     } else {
         &host.address
     };
-    ssh.args(["--", addr, command]);
-    ssh.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    ssh.args(options).args(["--", addr]).args(command);
+    Ok(ssh)
 }
 
 /// How many of these bytes come before the Bridge's own first ones, or
 /// what may become them.
-fn greeting(bytes: &[u8]) -> usize {
+pub(super) fn greeting(bytes: &[u8]) -> usize {
     (0..bytes.len()).find(|&at| bytes[at..].starts_with(MAGIC) || MAGIC.starts_with(&bytes[at..])).unwrap_or(bytes.len())
 }
 
@@ -840,20 +867,23 @@ impl Ssh {
     /// Which Moonship is there, is written into `file` as soon as it says so,
     /// also where it never answers.
     fn dial(host: &Host, file: Option<PathBuf>) -> io::Result<Self> {
-        let mut child = ssh(host, &serving(host))?;
+        let mut child = ssh(host, &serving(host, true))?;
         let stderr = child.stderr.take().unwrap();
         let (tx, said) = mpsc::channel();
-        let version = Arc::new(OnceLock::new());
-        let known = version.clone();
+        let serves = Arc::new(OnceLock::new());
+        let (heard, name) = (serves.clone(), host.name.clone());
         std::thread::spawn(move || {
-            let _ = tx.send(diagnostic(stderr, |told| {
-                let _ = known.set(told);
-                if let Some(file) = &file {
-                    let _ = fs::write(file, told.to_string());
+            let _ = tx.send(diagnostic(stderr, |line| match version(line) {
+                Some(there) => {
+                    let _ = heard.set(there);
+                    if let Some(file) = &file {
+                        let _ = fs::write(file, there.to_string());
+                    }
                 }
+                None => known::says(&name, line),
             }));
         });
-        Ok(Self { child, said, version })
+        Ok(Self { child, said, version: serves })
     }
 
     /// Which Moonship is there: none where it does not say so.
@@ -1129,6 +1159,7 @@ fn hold(paths: &Paths, lock: File, begun: Begun, mut answered: Option<Answered>)
     let stop_path = paths.file("stop");
     let _ = fs::remove_file(&stop_path);
     paths.publish("connecting")?;
+    let _ = fs::write(paths.file("agent"), std::env::var_os("SSH_AUTH_SOCK").unwrap_or_default().into_vec());
     let stop = UnixDatagram::bind(&stop_path)?;
     stop.set_nonblocking(true)?;
     // From here on whoever stops it finds it. One that was disconnected in the
@@ -1285,6 +1316,21 @@ mod tests {
         let line = "@".repeat(59);
         let changed = format!("{line}\r\n@    WARNING: {CHANGED}!     @\r\n{line}\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key verification failed.\r\n");
         assert_eq!(said(&changed), format!("{CHANGED}. Host key verification failed."));
+    }
+
+    /// Whatever the shell there says of its computer, and in whatever moment:
+    /// it was shown to a person as the reason why no Moonship answers.
+    #[test]
+    fn what_a_computer_says_of_itself_is_never_why_it_cannot_be_reached() {
+        let absent = "sh: 1: exec: /usr/bin/moonship: not found";
+        for own in ["For Moonship: Linux 10 battery", "For Moonship: Linux x86_64 1 ", "For Moonship: FreeBSD 0 ", "Moonship 0.42.3"] {
+            for said in [format!("{own}\n{absent}\n"), format!("{absent}\n{own}\n"), format!("{absent}\n{own}\n{own}\n")] {
+                let heard = std::cell::RefCell::new(Vec::new());
+                assert_eq!(diagnostic(said.as_bytes(), |line| heard.borrow_mut().push(line.to_owned())), absent, "{said}");
+                assert_eq!(*heard.borrow(), [own], "{said}");
+            }
+        }
+        assert_eq!(diagnostic(&b"For Moonship: Darwin 0 \n"[..], |_| {}), "");
     }
 
     #[test]

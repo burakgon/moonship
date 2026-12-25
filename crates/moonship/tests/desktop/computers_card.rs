@@ -8,7 +8,7 @@ use super::*;
 /// Moonship, `slow-…` never answers, `refused-…` refuses the key and
 /// `late-…` does so after a second, anything else does not answer at once.
 /// Each host asked for is noted in `dialed`.
-fn stand_in(here: &Client, there: &Client) {
+pub(super) fn stand_in(here: &Client, there: &Client) {
     use std::os::unix::fs::PermissionsExt;
     let script = format!(
         r#"#!/bin/sh
@@ -620,10 +620,59 @@ fn another_computers_moonship_working_here_can_be_disconnected_and_nothing_else(
     see(&mut app, "computers-row @");
     let scene = app.scene();
     let row = scene.lines().find(|line| line.starts_with("computers-row @")).unwrap();
-    assert!(row.contains(" incoming |") && row.contains("over SSH"), "{scene}");
+    assert!(row.contains(" incoming |") && row.contains("Working on this "), "{scene}");
     let name = row.split(' ').nth(1).unwrap();
     assert!(line(&mut app, &format!("computers-button {name}")).ends_with(" Disconnect"));
     assert!(!scene.contains(&format!("computers-more {name}")), "{scene}");
+}
+
+/// What the app of a phone says here over SSH on every new connection, with
+/// what it wants, and what it is told.
+pub(super) fn phone(here: &Client, id: &str, wants: &str) -> String {
+    use std::{io::Write as _, process::Stdio};
+    let told = format!(r#"{{"network":1,"phone":{{"id":"{id}","name":"iPhone 17 Pro","model":"iPhone 17 Pro","kind":"phone","system":"iOS 27.3","app":"0.43.0"}},"do":[{wants}]}}"#);
+    let mut child = here.command(&["network", "phone"]).env("SSH_CONNECTION", "192.0.2.9 50000 192.0.2.1 22").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(&[&(told.len() as u32).to_be_bytes()[..], told.as_bytes()].concat()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout[4..]).into_owned()
+}
+
+#[test]
+fn a_phone_stands_under_the_computers_by_its_name_and_is_removed_there() {
+    let (here, there) = (Client::new(), Client::new());
+    stand_in(&here, &there);
+    here.ok(&["bridge", "add", "studio", "dev@studio"]);
+    here.ok(&["open", "--", "cat"]);
+    let mut app = App::start(&here, &["app", "--control"]);
+    until(|| app.scene().contains("\npane "));
+    app.ask("computers");
+    says(&mut app, "projects-phones-says", "No phone is connected yet");
+    let (one, spare) = ("8f1c02d47ab95e3360cc1f2a9b7e54d1", "0c4f6d2e8a1b4c5d9e7f3a2b1c0d9e8f");
+    assert!(phone(&here, one, r#"{"use":["studio"]}"#).contains(r#""yours":true"#));
+    phone(&here, spare, r#"{"name":"Spare"}"#);
+    says(&mut app, "projects-phone", "iPhone 17 Pro | Last seen today");
+    says(&mut app, "projects-phone", "Spare | Last seen today");
+    // By its name alone: nothing of what only Moonship knows it by.
+    let scene = app.scene();
+    let rows: Vec<&str> = scene.lines().filter(|line| line.starts_with("projects-phone ")).collect();
+    assert_eq!(rows.len(), 2, "{scene}");
+    assert!(!["SSH", "key", "Revoke", one, spare].iter().any(|word| rows.concat().contains(word)), "{scene}");
+    // What goes with it is said before it goes, and Cancel keeps it.
+    let remove = format!("projects-phone-remove {}", 1 + rows.iter().position(|row| row.contains(" iPhone 17 Pro |")).unwrap());
+    app.click(&remove);
+    see(&mut app, "\nremove-phone card ");
+    assert!(app.scene().contains(", nor reach studio through it.\n"), "{}", app.scene());
+    app.click("remove-phone cancel");
+    assert!(phone(&here, one, "").contains(r#""you":"#));
+    app.click(&remove);
+    see(&mut app, "\nremove-phone card ");
+    app.click("remove-phone remove");
+    until(|| !app.scene().contains(" iPhone 17 Pro |"));
+    says(&mut app, "projects-phone", "Spare | Last seen today");
+    let told = phone(&here, one, "");
+    assert!(!told.contains(r#""you":"#) && !told.contains("studio"), "{told}");
+    assert!(phone(&here, spare, "").contains(r#""you":"#));
 }
 
 #[cfg(debug_assertions)]

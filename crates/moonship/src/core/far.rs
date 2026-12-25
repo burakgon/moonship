@@ -4,6 +4,8 @@
 //! Core begins is in the login at the screen, as it is itself. It begins one
 //! for a person alone (`who::TABLE`), and each is judged as whoever asked for
 //! it, by the process at the other end of its connection, as long as it runs.
+//! The way of a phone to another computer goes the same way (ADR 0071), as it
+//! signs in there with the same keys as a link.
 use super::*;
 use crate::handoff::FarEnd;
 use std::os::unix::process::CommandExt;
@@ -47,7 +49,7 @@ impl FarEnds {
     /// Begins one on `connection` for `asker`, on a thread of its own, where
     /// the Core waits for nothing. Where it cannot, the connection ends, and
     /// the one that asked serves it by itself.
-    fn begin(&self, connection: UnixStream, asker: (Pid, u64), told: Vec<(&'static str, String)>) {
+    fn begin(&self, connection: UnixStream, asker: (Pid, u64), words: Vec<String>, told: Vec<(&'static str, String)>) {
         let all = self.clone();
         let _ = std::thread::Builder::new().name("far-end".into()).spawn(move || {
             // A login that has ended has no keychain either.
@@ -55,7 +57,7 @@ impl FarEnds {
                 return;
             }
             let begins = all.none_begins();
-            let Ok(mut child) = start(connection, told) else { return };
+            let Ok(mut child) = start(connection, &words, told) else { return };
             let pid = child.id() as Pid;
             let Some(process) = sys::process(pid) else {
                 let _ = child.kill();
@@ -88,13 +90,14 @@ impl FarEnds {
 /// Starts one on `connection`, of which this process holds nothing any more
 /// when this returns: its end is the far end's alone. It begins in the
 /// person's home, as one of sshd's does.
-fn start(connection: UnixStream, told: Vec<(&'static str, String)>) -> io::Result<Child> {
+fn start(connection: UnixStream, words: &[String], told: Vec<(&'static str, String)>) -> io::Result<Child> {
+    use crate::network::connection;
     let mut command = Command::new(crate::beside::own()?);
-    command.args(["bridge", "serve"]).stdin(OwnedFd::from(connection.try_clone()?)).stdout(OwnedFd::from(connection)).process_group(0);
+    command.args(words).stdin(OwnedFd::from(connection.try_clone()?)).stdout(OwnedFd::from(connection)).process_group(0);
     if let Some(home) = std::env::var_os("HOME") {
         command.current_dir(home);
     }
-    for name in ["MOONSHIP_TERMINAL", "SSH_CONNECTION", crate::bridge::GATES_VAR, crate::bridge::carry::FROM_VAR] {
+    for name in ["MOONSHIP_TERMINAL", "SSH_CONNECTION", crate::bridge::GATES_VAR, crate::bridge::carry::FROM_VAR, connection::FROM_VAR, connection::PIN_VAR] {
         command.env_remove(name);
     }
     command.envs(told).spawn()
@@ -105,6 +108,22 @@ impl Core {
     /// process there, which is a person's by the table. No reply where it
     /// does: the far end speaks from then on.
     pub(super) fn far_end(&mut self, client: RawFd, told: &[String]) -> Option<Reply> {
+        self.begin_for(client, ["bridge", "serve"].map(str::to_owned).to_vec(), crate::bridge::carry::known(told))
+    }
+
+    /// Does what `words` say of the computers and phones of this one: begins
+    /// the way of a phone to another computer, as a far end.
+    pub(super) fn network(&mut self, client: RawFd, words: &[String]) -> Option<Reply> {
+        match words {
+            [through, way @ ..] if through == "through" => {
+                let words = ["bridge", "through", "--far"].map(str::to_owned).into_iter().chain(way.iter().cloned()).collect();
+                self.begin_for(client, words, Vec::new())
+            }
+            _ => Some(Reply::Failed { reason: "malformed request".into() }),
+        }
+    }
+
+    fn begin_for(&mut self, client: RawFd, words: Vec<String>, told: Vec<(&'static str, String)>) -> Option<Reply> {
         let refused = |reason: &str| Some(Reply::Failed { reason: reason.into() });
         // Itself in the background, it has nothing better to offer.
         if !crate::login::at_the_screen() {
@@ -125,7 +144,10 @@ impl Core {
             return refused("This far end is in the login already.");
         }
         self.drop_client(client);
-        self.far_ends.begin(connection, asker, crate::bridge::carry::known(told));
+        // The Core's loop waits for no connection. Whoever has this one alone
+        // from now on may.
+        let _ = connection.set_nonblocking(false);
+        self.far_ends.begin(connection, asker, words, told);
         None
     }
 }

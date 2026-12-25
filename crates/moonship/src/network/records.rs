@@ -131,6 +131,13 @@ impl Record {
         }
     }
 
+    /// Whether `id` stands for it: its own, or what it was known by before it
+    /// said who it is (`of_pin`). Who read of it before that has the other
+    /// one still, as a window whose person has just connected it.
+    pub fn goes_by(&self, id: &str) -> bool {
+        self.id == id || self.pins.iter().any(|pin| of_pin(pin) == id)
+    }
+
     /// Whether it ever told what it is.
     pub fn told(&self) -> bool {
         !self.app.is_empty() || !self.model.is_empty() || !self.name.is_empty()
@@ -169,6 +176,53 @@ impl Record {
             Which::These(kept) => kept.clone(),
         };
         self.computers = Which::These(had.into_iter().filter(|name| !names.contains(name)).collect());
+    }
+
+    /// A person removed it here, or this computer on it: it is none of the
+    /// phones from now on, and has nothing.
+    pub fn goes(&mut self, now: u64) {
+        self.removed.get_or_insert(now);
+    }
+
+    /// It is known again, connected at `now` as one that is new here: with
+    /// what a person called it, and with no computer.
+    pub fn comes_back(&mut self, now: u64) {
+        (self.removed, self.added, self.seen) = (None, now, now);
+        self.computers = Which::These(Vec::new());
+    }
+
+    /// Computers that are not `saved` here any more are gone from it: one
+    /// that is added later under such a name is another one.
+    pub fn keeps(&mut self, saved: &[String]) {
+        if let Which::These(kept) = &mut self.computers {
+            kept.retain(|name| saved.contains(name));
+        }
+    }
+
+    /// `other` was the same phone all along, as before it ever said who it
+    /// is: what a person did for either of them holds.
+    pub fn takes(&mut self, other: Self) {
+        for pin in other.pins.into_iter().rev() {
+            if !self.pins.contains(&pin) {
+                self.pins.insert(0, pin);
+            }
+        }
+        if other.removed.is_some() {
+            return;
+        }
+        if self.named.is_empty() {
+            self.named = other.named;
+        }
+        // Of one that was removed nothing holds but its name.
+        if self.removed.take().is_some() {
+            (self.computers, self.added, self.seen) = (other.computers, other.added, other.seen);
+            return;
+        }
+        match other.computers {
+            Which::All => self.computers = Which::All,
+            Which::These(names) => self.gets(&names),
+        }
+        (self.added, self.seen) = (self.added.min(other.added), self.seen.max(other.seen));
     }
 
     fn json(&self) -> String {
@@ -266,7 +320,7 @@ pub fn called(phones: &[Record]) -> Vec<String> {
 }
 
 /// What was read of the folder.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     /// In the order they were connected, those removed among them.
     pub phones: Vec<Record>,
@@ -573,6 +627,24 @@ mod tests {
         phone.computers = Which::All;
         phone.removed = Some(6);
         assert!(!phone.may("studio"));
+    }
+
+    #[test]
+    fn what_a_person_did_for_either_of_two_that_are_one_holds() {
+        let these = |names: &[&str]| Which::These(names.iter().map(|name| (*name).to_owned()).collect());
+        let nameless = Record { named: "Alex".into(), pins: vec!["a".into()], computers: these(&["studio"]), ..Record::new(B, 3) };
+        let mut phone = Record { pins: vec!["b".into()], computers: these(&["pc"]), ..Record::new(A, 5) };
+        phone.takes(nameless.clone());
+        assert_eq!(phone, Record { named: "Alex".into(), pins: vec!["a".into(), "b".into()], computers: these(&["pc", "studio"]), added: 3, ..Record::new(A, 5) });
+        // Removed over SSH, it was let in again, and given a computer before
+        // it said who it is: that holds, and nothing from before.
+        let mut phone = Record { computers: Which::All, removed: Some(6), ..Record::new(A, 5) };
+        phone.takes(Record { added: 7, seen: 7, ..nameless.clone() });
+        assert_eq!((phone.removed, &phone.computers, phone.added), (None, &these(&["studio"]), 7));
+        // And nothing of one that was removed itself.
+        let mut phone = Record::new(A, 5);
+        phone.takes(Record { computers: Which::All, removed: Some(6), ..nameless });
+        assert_eq!(phone, Record { pins: vec!["a".into()], ..Record::new(A, 5) });
     }
 
     #[test]

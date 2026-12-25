@@ -39,8 +39,8 @@ Can't I Connect?** says what was tried, what answered and what to look at.
 
 Direct is Moonship's own connection to a Mac, on UDP 47761 in private
 networks or Tailscale. Pairing lets the phone into your shell and files
-for up to 90 days; its key stays on the phone. **Revoke** a phone in
-Settings › Computers and Phones on the Mac. Screens need Direct.
+for up to 90 days; its key stays on the phone. **Remove…** in Settings ›
+Computers and Phones on the Mac takes that back. Screens need Direct.
 
 ## The list
 
