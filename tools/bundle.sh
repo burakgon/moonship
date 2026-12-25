@@ -93,11 +93,11 @@ cat > "$made/Moonship.app/Contents/Info.plist" <<PLIST
 	<key>NSBonjourServices</key>
 	<array><string>_moonship._udp</string></array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect paired devices to Moonship and open local development servers.</string>
+	<string>Connect your phones to Moonship and open local development servers.</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>Share the selected display or window with a paired device.</string>
+	<string>Show the display or window you choose on your phone.</string>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Allow input from a paired device while sharing a display or window.</string>
+	<string>Use the pointer and keyboard from your phone while it shows a display or window.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Moonship listens while you hold or press its talk key or microphone, to write what you say, and for websites you allow in its browser.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
