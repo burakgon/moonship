@@ -2,7 +2,7 @@
 //! Never let a slow viewer hold up another channel. The sender can put a
 //! fixed window of bytes into flight, and gets credit only after delivery.
 //! One ready channel contributes at most one chunk a round.
-use super::worker::Local;
+use super::{flight::Flight, worker::Local};
 use crate::{
     cli, settings, sys,
     wire::{Queue, Request},
@@ -20,14 +20,12 @@ const CLOSE: u8 = 3;
 const CREDIT: u8 = 4;
 const PING: u8 = 5;
 const PONG: u8 = 6;
-const CHUNK: usize = 32 << 10;
-const WINDOW: usize = 1 << 20;
+pub(super) const CHUNK: usize = 32 << 10;
+pub(super) const WINDOW: usize = 1 << 20;
 const QUEUED: usize = 256 << 10;
 const MARK: u8 = 7;
 const ACK: u8 = 8;
 const LEAVE: u8 = 9;
-const RESERVE: usize = 16 << 10;
-const MIN_FLIGHT: usize = 4096;
 const STREAMS: usize = 256;
 const MAX_REQUEST: usize = 16 << 20;
 const MAX_PENDING: usize = 32 << 20;
@@ -43,162 +41,8 @@ const EMPTY: sys::Kevent = sys::Kevent {
     udata: 0,
 };
 
-fn invalid() -> io::Error {
+pub(super) fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid bridge frame")
-}
-
-// The local write queue cannot see bytes already inside SSH. Keep a
-// bounded number of bytes and receipt markers in flight across all
-// channels, with a small reserve for interactive messages. An ACK means
-// the other end parsed the bytes. Per-viewer credit still requires delivery.
-struct Flight {
-    marks: std::collections::VecDeque<(u32, Instant, usize)>,
-    serial: u32,
-    bytes: usize,
-    outstanding: usize,
-    limit: usize,
-    fastest: Duration,
-    slow_rounds: u8,
-    floor: Duration,
-    mean: Duration,
-    growing: bool,
-    changed: Instant,
-}
-
-impl Flight {
-    fn new() -> Self {
-        Self {
-            marks: Default::default(),
-            serial: 0,
-            bytes: 0,
-            outstanding: 0,
-            limit: CHUNK,
-            fastest: Duration::MAX,
-            slow_rounds: 0,
-            floor: Duration::MAX,
-            mean: Duration::ZERO,
-            growing: true,
-            changed: Instant::now(),
-        }
-    }
-    fn full(&self) -> bool {
-        self.outstanding >= self.limit || self.marks.len() >= 32
-    }
-    fn blocked(&self, bulk: bool) -> bool {
-        self.full() && (bulk || self.bytes >= RESERVE)
-    }
-    fn quantum(&self) -> usize {
-        if self.full() {
-            1024
-        } else {
-            (self.limit / 16).clamp(1024, CHUNK)
-        }
-    }
-    fn sent(&mut self, n: usize) -> Option<u32> {
-        self.bytes += n;
-        // Sample the first message even when it's just the greeting.
-        let batch = (self.limit / 32).max(1024);
-        if self.full() || self.serial != 0 && self.bytes < batch {
-            return None;
-        }
-        self.serial = self.serial.wrapping_add(1);
-        self.outstanding += self.bytes;
-        self.marks
-            .push_back((self.serial, Instant::now(), std::mem::take(&mut self.bytes)));
-        Some(self.serial)
-    }
-    fn ack(&mut self, serial: u32) -> io::Result<()> {
-        let (first, sent, n) = self.marks.pop_front().ok_or_else(invalid)?;
-        if first != serial {
-            return Err(invalid());
-        }
-        // Only a receipt for bytes sent after the last adjustment can
-        // start a round. Sparse typing can still measure a shorter path.
-        let round = sent >= self.changed && self.outstanding >= self.limit * 3 / 4;
-        let now = Instant::now();
-        self.observe(now.duration_since(sent), round);
-        if round {
-            self.changed = now;
-        }
-        self.outstanding -= n;
-        Ok(())
-    }
-    // One raw observation per round trip, with very little queued on
-    // our side. Back-to-back ACKs from the same burst, the decaying
-    // average after a stall and occasional radio delays aren't evidence
-    // of a longer path. A faster route still takes effect immediately.
-    fn measure_floor(&mut self, delay: Duration) {
-        if self.limit > 2 * MIN_FLIGHT || delay - self.fastest <= Duration::from_millis(6) {
-            self.slow_rounds = 0;
-            return;
-        }
-        let slack = (delay.min(self.floor) / 4).max(Duration::from_millis(6));
-        if self.slow_rounds == 0 || self.floor.abs_diff(delay) > slack {
-            self.floor = delay;
-            self.slow_rounds = 1;
-            return;
-        }
-        self.floor = delay.min(self.floor);
-        self.slow_rounds += 1;
-        if self.slow_rounds == 5 {
-            self.fastest = self.floor;
-            self.mean = self.floor;
-            self.slow_rounds = 0;
-            self.growing = true;
-        }
-    }
-    fn observe(&mut self, delay: Duration, round: bool) {
-        if delay < self.fastest / 2 || self.mean.is_zero() {
-            // The old mean may still describe another path entirely.
-            self.mean = delay;
-            self.growing = true;
-        } else {
-            self.mean = (self.mean * 3 + delay) / 4;
-        }
-        self.fastest = self.fastest.min(delay);
-        if delay - self.fastest <= Duration::from_millis(6) {
-            self.slow_rounds = 0;
-        }
-        if !round {
-            return;
-        }
-        self.measure_floor(delay);
-        // During startup the tail of the previous burst can report
-        // queueing even if the first new packet sees an empty link.
-        let delay = if self.growing {
-            delay
-        } else {
-            self.mean.max(delay)
-        };
-        let queued = delay - self.fastest;
-        // Measure queueing above the path's own transit time. An 80 ms
-        // route with no backlog has as much reason to grow as a LAN.
-        let margin = (self.fastest / 20).clamp(Duration::from_millis(4), Duration::from_millis(6));
-        if queued > 2 * margin {
-            self.growing = false;
-            let ratio = (self.fastest + margin / 2).as_secs_f64() / delay.as_secs_f64();
-            self.limit = ((self.limit as f64 * ratio) as usize)
-                .max(self.limit / 2)
-                .max(MIN_FLIGHT);
-        } else if queued < margin {
-            // Bound each increase to three packets. Once the path
-            // fills, smaller steps keep keystrokes ahead of the flood.
-            let growth = if !self.growing {
-                self.limit / 12
-            } else if self.fastest > Duration::from_millis(60) && self.limit < WINDOW / 2 {
-                self.limit * 3 / 4
-            } else {
-                self.limit / 4
-            };
-            self.limit = (self.limit
-                + growth.clamp(if self.growing { 4096 } else { 1024 }, 3 * CHUNK))
-            .min(WINDOW);
-        } else {
-            // Even an empty queue needs time to put a packet on the
-            // wire. Probe slowly instead of stalling at a tiny window.
-            self.limit = (self.limit + (self.limit / 16).max(1024)).min(WINDOW);
-        }
-    }
 }
 
 /// Recognize a local Write across arbitrary Unix socket read boundaries.
@@ -588,7 +432,7 @@ pub(super) fn run(reader: File, writer: File, side: Side<'_>) -> io::Result<bool
         ids: HashMap::new(),
         next: 1,
         slow: false,
-        flight: Flight::new(),
+        flight: Flight::new(Instant::now()),
         pending: 0,
         local,
         heartbeat: Heartbeat::new(Instant::now()),
@@ -728,7 +572,7 @@ impl Link<'_> {
                         // to an older peer. Send only after the whole request.
                         self.packet(CREDIT, id, &0u32.to_le_bytes());
                     }
-                    if let Some(mark) = self.flight.sent(n) {
+                    if let Some(mark) = self.flight.sent(n, Instant::now()) {
                         self.packet(MARK, mark, &[]);
                     }
                 }
@@ -920,7 +764,7 @@ impl Link<'_> {
             // older peer. Send only after the whole request.
             self.packet(CREDIT, id, &0u32.to_le_bytes());
         }
-        if n > 0 && let Some(mark) = self.flight.sent(n) {
+        if n > 0 && let Some(mark) = self.flight.sent(n, Instant::now()) {
             self.packet(MARK, mark, &[]);
         }
         if closes {
@@ -998,7 +842,7 @@ impl Link<'_> {
             MARK if bytes.is_empty() => self.packet(ACK, id, &[]),
             ACK if bytes.is_empty() => {
                 let blocked = self.flight.full();
-                self.flight.ack(id)?;
+                self.flight.ack(id, Instant::now())?;
                 if blocked != self.flight.full() {
                     self.refresh()?;
                 }
@@ -1648,158 +1492,5 @@ mod tests {
         pulse.reply(t + ms(7510));
         assert!(pulse.last_write.is_none());
         assert_eq!(pulse.poll(t + ms(8600), true).unwrap(), (Some(4), ms(2000)));
-    }
-
-    #[test]
-    fn a_long_fast_path_can_fill_its_pipe_without_filling_a_slow_path_with_old_output() {
-        let mut link = Flight::new();
-        let long = Duration::from_millis(80);
-        for _ in 0..20 {
-            link.observe(long, true);
-        }
-        assert_eq!(link.limit, WINDOW);
-        for _ in 0..12 {
-            link.observe(long + Duration::from_millis(80), true);
-        }
-        assert!(link.limit <= CHUNK);
-        for _ in 0..10 {
-            link.observe(Duration::from_millis(2), true);
-        }
-        assert!(link.limit > CHUNK);
-    }
-
-    #[test]
-    fn sustained_longer_route_can_deliver_a_burst_again() {
-        let mut link = Flight::new();
-        let ms = Duration::from_millis;
-        for _ in 0..16 {
-            link.observe(ms(8), true);
-        }
-        // The socket remains open as the same terminal moves from Wi-Fi
-        // to a higher-latency path. A brief pause must not be enough.
-        for _ in 0..10 {
-            link.observe(ms(115), true);
-        }
-        assert_eq!(link.fastest, ms(8));
-        assert_eq!(link.limit, MIN_FLIGHT);
-        for _ in 0..22 {
-            link.observe(ms(115), true);
-        }
-        assert_eq!(link.fastest, ms(115));
-        assert!(link.limit >= WINDOW / 2);
-        link.observe(ms(8), true);
-        assert_eq!(link.fastest, ms(8));
-    }
-
-    #[test]
-    fn delay_spikes_at_the_smallest_window_dont_replace_a_clean_sample() {
-        let mut link = Flight::new();
-        let ms = Duration::from_millis;
-        link.observe(ms(8), true);
-        for _ in 0..12 {
-            for delay in [110, 120, 190, 8] {
-                link.observe(ms(delay), true);
-            }
-            assert_eq!(link.fastest, ms(8));
-            assert!(link.limit <= CHUNK);
-        }
-    }
-
-    #[test]
-    fn stale_or_sparse_receipts_do_not_count_as_separate_slow_rounds() {
-        let ms = Duration::from_millis;
-        let mut link = Flight::new();
-        link.observe(ms(8), false);
-        link.limit = MIN_FLIGHT;
-        for _ in 0..4 {
-            link.observe(ms(115), true);
-        }
-        for _ in 0..64 {
-            link.observe(ms(115), false);
-        }
-        assert_eq!(link.fastest, ms(8));
-        assert_eq!(link.limit, MIN_FLIGHT);
-        link.observe(ms(8), false);
-        for _ in 0..4 {
-            link.observe(ms(115), true);
-        }
-        assert_eq!(link.fastest, ms(8));
-        link.observe(ms(115), true);
-        assert_eq!(link.fastest, ms(115));
-        let before = link.limit;
-        link.observe(ms(8), false);
-        assert_eq!(link.mean, ms(8));
-        assert_eq!(link.limit, before);
-        link.observe(ms(8), true);
-        assert!(link.limit > before);
-    }
-
-    #[test]
-    fn varying_queue_delays_cannot_establish_a_new_path() {
-        let ms = Duration::from_millis;
-        let mut link = Flight::new();
-        link.observe(ms(8), false);
-        link.limit = MIN_FLIGHT;
-        for _ in 0..10 {
-            for delay in [20, 45, 70] {
-                link.observe(ms(delay), true);
-            }
-        }
-        assert_eq!(link.fastest, ms(8));
-        assert_eq!(link.limit, MIN_FLIGHT);
-    }
-
-    #[test]
-    fn a_small_serialization_cost_does_not_pin_a_long_path_to_the_minimum() {
-        let ms = Duration::from_millis;
-        let mut link = Flight::new();
-        link.observe(ms(40), false);
-        link.limit = MIN_FLIGHT;
-        for _ in 0..24 {
-            link.observe(ms(44), true);
-        }
-        assert_eq!(link.fastest, ms(40));
-        assert!(link.limit > 16 * 1024);
-    }
-
-    #[test]
-    fn the_smallest_window_still_allows_input_before_bulk_resumes() {
-        let mut link = Flight::new();
-        link.limit = MIN_FLIGHT;
-        let mut serials = vec![];
-        while !link.full() {
-            assert_eq!(link.quantum(), 1024);
-            if let Some(serial) = link.sent(link.quantum()) {
-                serials.push(serial);
-            }
-        }
-        assert!(serials.len() >= 2);
-        assert_eq!(link.outstanding, MIN_FLIGHT);
-        assert!(link.blocked(true));
-        assert!(!link.blocked(false));
-        assert!(link.sent(1).is_none());
-        for serial in serials {
-            link.ack(serial).unwrap();
-        }
-        assert_eq!(link.outstanding, 0);
-        assert_eq!(link.bytes, 1);
-        assert!(!link.blocked(true));
-    }
-
-    #[test]
-    fn a_slow_transport_has_bounded_batches_and_a_separate_interactive_reserve() {
-        let mut link = Flight::new();
-        let first = link.sent(link.limit / 2).unwrap();
-        let second = link.sent(link.limit / 2).unwrap();
-        assert!(link.blocked(true));
-        assert!(!link.blocked(false));
-        for _ in 0..RESERVE / 1024 {
-            assert_eq!(link.quantum(), 1024);
-            assert!(link.sent(1024).is_none());
-        }
-        assert!(link.blocked(false));
-        link.ack(first).unwrap();
-        assert!(!link.blocked(true));
-        assert!(link.ack(second + 1).is_err());
     }
 }
