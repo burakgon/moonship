@@ -139,8 +139,9 @@ internal class ChatPlaceTest {
         // More at once than a list looks through for the one it stands at.
         comes(150)
         stays("very many came at once")
-        // The turn ends, and folds: not under who reads in it.
-        ui.runOnUiThread { chat.tells(turn("done")) }
+        // The turn ends as the last of it comes, and folds: not under who reads in it.
+        ui.runOnUiThread { chat.tells(*(last + 1..last + 4).map(::line).toTypedArray(), turn("done")) }
+        last += 4
         ui.waitForIdle()
         stays("its turn ended")
         // Folded, the phone has the line still in sight.

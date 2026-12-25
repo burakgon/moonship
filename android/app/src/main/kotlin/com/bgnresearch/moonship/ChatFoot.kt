@@ -196,9 +196,12 @@ internal fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom) {
 }
 
 /** A conversation, the [feed], over its [foot]. While it is followed its end stands right over the foot, however high that becomes. Where
- * somebody scrolled up to read, the lines they read stay where they are: what comes into the foot covers what is under them. */
+ * somebody scrolled up to read, the lines they read stay where they are: what comes into the foot covers what is under them. [at] tells which in
+ * the list a row is by now that it showed, or -1. */
 @Composable
-internal fun OverFoot(list: LazyListState, follows: () -> Boolean, modifier: Modifier = Modifier, foot: @Composable () -> Unit, feed: @Composable () -> Unit) {
+internal fun OverFoot(
+    list: LazyListState, follows: () -> Boolean, modifier: Modifier = Modifier, foot: @Composable () -> Unit, at: (Any) -> Int = { -1 }, feed: @Composable () -> Unit,
+) {
     val was = remember { intArrayOf(-1) }
     Layout(listOf(feed, foot), modifier) { (feeds, feet), constraints ->
         val low = feet.first().measure(constraints.copy(minHeight = 0))
@@ -206,7 +209,10 @@ internal fun OverFoot(list: LazyListState, follows: () -> Boolean, modifier: Mod
         was[0] = low.height
         // The list is laid out from its end, so it would move with the foot.
         if (grown != 0 && !follows()) Snapshot.withoutReadObservation {
-            if (!list.isScrollInProgress) list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset + grown)
+            val (first, under) = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+            // Rows that come in the same moment, as the last ones of a turn, are not counted here yet; and the list looks no further for a row once it is given a number.
+            val row = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first && it.offset == -under }
+            if (!list.isScrollInProgress) list.requestScrollToItem(row?.let { at(it.key) }?.takeIf { it >= 0 } ?: first, under + grown)
         }
         val high = (constraints.maxHeight - low.height).coerceAtLeast(0)
         val over = feeds.first().measure(Constraints.fixed(constraints.maxWidth, high))

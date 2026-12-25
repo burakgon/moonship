@@ -191,7 +191,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         }
     }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
-        OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } }) {
+        OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } },
+            at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + ahead } }) {
             Box(Modifier.fillMaxSize().then(hand.touch)) {
                 LazyColumn(
                     Modifier.fillMaxSize().onPlaced { draws.hold?.place = it }.ends(chatGround(), ENDS).testTag("chat-list"), state = list, reverseLayout = true,
