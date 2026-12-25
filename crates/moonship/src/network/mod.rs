@@ -8,6 +8,7 @@
 //! - `records`: what is kept of each phone; `direct`: which phones Moonship
 //!   Direct lets in; `phones`: the two together.
 //! - `connection`: which phone a process here works for.
+//! - `joining`: connecting a new one with this Mac.
 //! - `me`: what this computer is.
 //! - `revision`: the number by which a phone sees that something changed.
 //!
@@ -16,6 +17,7 @@
 
 pub mod connection;
 pub mod direct;
+pub mod joining;
 pub mod me;
 pub mod message;
 pub mod phone;

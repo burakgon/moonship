@@ -33,10 +33,17 @@ final class HostConsole {
     var anotherWindow = false
     @ObservationIgnored private var runtime: HostRuntime?
     @ObservationIgnored private var generation = UUID()
+    /// The networks this Mac is on now.
+    @ObservationIgnored private var interfaces = { HostInterface.available }
 
     #if DEBUG
-        init(preview store: HostStore, interfaces: [HostInterface], bound: [String] = [], pairing: HostPairing? = nil) {
+        init(
+            preview store: HostStore, interfaces: [HostInterface], bound: [String] = [], pairing: HostPairing? = nil,
+            installation: Data = Data()
+        ) {
             self.store = store
+            self.installation = installation
+            self.interfaces = { interfaces }
             local = interfaces
             available = true
             self.bound = bound
@@ -82,6 +89,56 @@ final class HostConsole {
         .init(
             addresses: addresses.sorted(), port: UInt16(clamping: port), advertise: advertise && localSelected,
             screens: screens, input: screens && input, directory: directory, web: web, links: links, enabled: true)
+    }
+
+    /// As they are kept, whatever is being edited.
+    var saved: HostStore.Settings { (try? store.settings()) ?? applied ?? settings }
+
+    /// Changes what is kept, at once: Direct goes by it from the next second
+    /// on, and a code that stands goes on standing.
+    func change(_ edit: (inout HostStore.Settings) throws -> Void) throws {
+        guard !anotherWindow else { throw HostRefusal.elsewhere }
+        let current = try store.settings()
+        var updated = current
+        try edit(&updated)
+        guard updated != current else { return }
+        guard (1...12).contains(updated.addresses.count) else { throw HostRefusal.networks }
+        guard updated.port >= 1024 else { throw HostRefusal.port }
+        try store.configure(updated, replacing: current)
+        apply(updated)
+        endStaleCode()
+    }
+
+    /// Off, or on again with what was chosen before.
+    func turn(on: Bool) throws {
+        guard on != running else { return }
+        guard !anotherWindow else { throw HostRefusal.elsewhere }
+        try store.setEnabled(on)
+        if on { try open() } else { shutdown() }
+    }
+
+    /// Private addresses are chosen together or one by one, never both.
+    func choose(_ address: String, _ yes: Bool, in addresses: inout [String]) {
+        addresses.removeAll { $0 == address }
+        guard yes else { return }
+        let lan = local.filter(\.privateLAN).map(\.address)
+        if address == "local" { addresses.removeAll(where: lan.contains) }
+        if lan.contains(address) { addresses.removeAll { $0 == "local" } }
+        addresses.append(address)
+    }
+
+    /// A code has a socket of its own. It holds as long as this Mac has the
+    /// network it is for and phones may come by that, also while Direct
+    /// begins anew, as for another port. Once a phone has read it there is
+    /// nothing left that could be stale: it is there, or breaks off.
+    func endStaleCode() {
+        guard let pairing, let host = preferredNetwork else { return }
+        switch pairing.phase {
+        case .idle, .preparing, .scan: break
+        case .confirm, .authorizing, .paired, .expired, .failed: return
+        }
+        let tail = local.first { TailComputer.isTailAddress($0.address) }?.address
+        if !saved.endpoints(on: local, tailscale: tail).contains(host) { endPairing() }
     }
 
     var hasEdits: Bool {
@@ -141,7 +198,7 @@ final class HostConsole {
             apply(saved)
             if saved.enabled == false { shutdown() }
         }
-        let current = HostInterface.available
+        let current = interfaces()
         if local != current { local = current }
         available = (try? TerminalRelay.installed()) != nil
         if anotherWindow && !running { launch() }
@@ -149,17 +206,30 @@ final class HostConsole {
         if members.map(\.pin) != grants.map(\.pin) { members = grants }
         if screens { permitted = CGPreflightScreenCaptureAccess() }
         if input { accessible = AXIsProcessTrusted() }
+        endStaleCode()
     }
 
-    func askForScreen() {
-        _ = CGRequestScreenCaptureAccess()
+    func askForScreen() { ask(for: .screens) }
+    func askForControl() { ask(for: .input) }
+
+    /// Has macOS ask the person. It says nothing of whether it did, nor
+    /// whether it would once more: that Moonship had it ask is all that is
+    /// known from then on.
+    func ask(for access: HostAccess) {
+        try? store.asks(for: access)
+        switch access {
+        case .screens: _ = CGRequestScreenCaptureAccess()
+        case .input:
+            // kAXTrustedCheckOptionPrompt is imported as a mutable C global.
+            let key = "AXTrustedCheckOptionPrompt"
+            _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        }
         refresh()
     }
-    func askForControl() {
-        // kAXTrustedCheckOptionPrompt is imported as a mutable C global.
-        let key = "AXTrustedCheckOptionPrompt"
-        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-        refresh()
+
+    func allowed(_ access: HostAccess) -> SettingsReply.Allowed {
+        let yes = access == .screens ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted()
+        return yes ? .yes : store.asked().contains(access) ? .asked : .unasked
     }
 
     func launch() {
@@ -196,7 +266,7 @@ final class HostConsole {
                 guard let self, token == self.generation else { return }
                 if self.bound != hosts {
                     self.bound = hosts
-                    if self.pairing != nil && !hosts.contains(self.preferredNetwork ?? "") { self.endPairing() }
+                    self.endStaleCode()
                 }
             }
         }
@@ -233,6 +303,11 @@ final class HostConsole {
             let bLocal = local.contains { $0.privateLAN && $0.address == b }
             return aLocal == bLocal ? a < b : aLocal
         }
+    }
+
+    func kind(of host: String) -> NetworkReply.Kind {
+        if local.contains(where: { $0.privateLAN && $0.address == host }) { return .local }
+        return TailComputer.isTailAddress(host) ? .tailscale : .other
     }
 
     func networkName(_ host: String) -> String {

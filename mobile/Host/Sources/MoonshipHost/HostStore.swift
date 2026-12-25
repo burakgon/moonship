@@ -124,6 +124,13 @@ struct HostStore: Sendable {
         return try settings()
     }
 
+    /// For what Moonship had macOS ask the person so far.
+    func asked() -> Set<HostAccess> { (try? load(Set<HostAccess>.self, "asked.json")) ?? [] }
+
+    func asks(for access: HostAccess) throws {
+        try locked { try save(asked().union([access]), "asked.json") }
+    }
+
     func setEnabled(_ enabled: Bool) throws {
         try locked {
             var current = try settings()

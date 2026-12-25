@@ -21,12 +21,14 @@ final class DirectPanel: NSWindow {
 @MainActor
 final class IntegratedDirect: NSObject, NSWindowDelegate {
     private let console: HostConsole
+    private let interface: DirectInterface
     private var window: NSWindow?
     private static var shared: IntegratedDirect?
     private var waitingForNetwork: Task<Void, Never>?
 
     init(store: HostStore, installation: Data) {
         console = HostConsole(store: store, installation: installation)
+        interface = DirectInterface(console)
         super.init()
         console.launch()
     }
@@ -47,6 +49,10 @@ final class IntegratedDirect: NSObject, NSWindowDelegate {
         }
         return 1
     }
+
+    /// What Moonship's window asks (`DirectInterface`): none where Direct was
+    /// never begun.
+    static func ask(_ said: Data) -> Data? { shared?.interface.answer(said) }
 
     private func open(pairing: Bool) {
         if window == nil {

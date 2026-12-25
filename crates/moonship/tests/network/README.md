@@ -24,4 +24,29 @@ bits hold.
 | `through-terminal.json`, `through-files.json`, `through-web.json`, `through-servers.json` | What opens channel 13. Over SSH the same is said as `moonship bridge through NAME [files \| web PORT \| servers] --phone ID`. |
 | `through-refused.json` | What follows the `0` on channel 13. Over SSH the sentence is on stderr, and the exit status is 1. |
 | `servers.json` | What `servers` answers after the `1`, as channel 9 does. |
+| `who.json` | How a phone says what it is while it is being connected over Direct, and what may be shown of a name. See below. |
 | `list.json` | A list of projects as a phone reads it: `network` in it is the `revision`, missing with an older Moonship. |
+
+## While a phone is being connected over Direct
+
+The Mac shows a code, the phone reads it, and both show six digits. For the
+person who compares them the phone says what it is, where both ends know how:
+
+1. The phone offers two protocols in its handshake, `moonship-pair-2` and
+   `moonship-pair-1`, in this order. An older end of either kind knows only
+   the second, and then everything is as it was.
+2. The phone sends the invitation's nonce and its public key (32 + 65 bytes),
+   reads the challenge (32), and sends its signature (64). The text that is
+   signed begins with `moonship-pair-1` in both protocols, so the digits are
+   made the same way.
+3. Only where `moonship-pair-2` was agreed on, one message follows right
+   behind the signature, behind its length as every other: `says` of
+   `who.json`, 1 KiB at most, `kind` being `phone`, `fold` or `tablet`. The
+   Mac waits for it, and shows the digits then.
+
+The name is a claim until the digits are confirmed. `names` of `who.json` says
+what may be shown of one: letters that show nothing or turn the text around
+them are gone, spaces, tabs, line ends and control characters between words are
+one space, there is none at either end, and it is 60 characters at most. The
+phone does this before it says its name, and the Mac again with what it hears.
+Where nothing is left the Mac says "your phone".

@@ -144,8 +144,11 @@ public enum LinkSecurity {
     // A new phone has no certificate yet. The QR pins the Mac. Only the
     // signed device key confirmed on that Mac can obtain a certificate.
     static let pairingALPN = "moonship-pair-1"
+    // The same, and the phone says behind its signature what it is. An older
+    // end of either kind goes on without that.
+    static let namedPairingALPN = "moonship-pair-2"
     private static func pairing() -> NWProtocolQUIC.Options {
-        let options = NWProtocolQUIC.Options(alpn: [pairingALPN])
+        let options = NWProtocolQUIC.Options(alpn: [namedPairingALPN, pairingALPN])
         options.idleTimeout = 125_000
         options.initialMaxStreamsBidirectional = 1
         options.initialMaxData = 32 << 10

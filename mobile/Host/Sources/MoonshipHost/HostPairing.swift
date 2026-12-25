@@ -1,7 +1,44 @@
+import CryptoKit
 import Foundation
 import MoonshipLink
 import Network
 import Observation
+
+extension LinkInvitation {
+    /// What the code holds that Moonship's window draws, in bytes.
+    static let room = 331
+
+    /// One that can be drawn. Of a long name the code holds the beginning, as
+    /// the phone has the whole of it with the first answer; and where even
+    /// that is too much, one way to this Mac and not two.
+    static func drawable(
+        name: String, user: String, host: String, port: UInt16, server: Data, alternate: String?
+    ) -> Self {
+        func made(_ most: Int, _ alternate: String?) -> Self {
+            Self(
+                name: name.beginning(of: most), user: user, host: host, port: port, server: server,
+                alternate: alternate)
+        }
+        func fits(_ invitation: Self) -> Bool { (try? invitation.encoded.count).map { $0 <= room } ?? false }
+        let ways: [String?] = alternate == nil ? [nil] : [alternate, nil]
+        for way in ways {
+            for most in [40, 30, 20] {
+                let invitation = made(most, way)
+                if fits(invitation) { return invitation }
+            }
+        }
+        return made(20, nil)
+    }
+}
+
+extension String {
+    /// Its first letters, whole ones, in at most so many bytes.
+    func beginning(of most: Int) -> String {
+        var end = startIndex
+        while end < endIndex, self[...end].utf8.count <= most { formIndex(after: &end) }
+        return self[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
 
 /// Short-lived pairing socket. Never shares the terminal listener, even
 /// during start-up. Only a local confirmation of a specific pending key
@@ -16,6 +53,10 @@ final class HostPairing {
     }
 
     private(set) var phase = Phase.idle
+    /// What the phone says it is that asks, where its app says so; and the
+    /// hash of the certificate by which it gets in, once it is connected.
+    private(set) var who: LinkInvitation.Who?
+    private(set) var phone: Data?
     private let store: HostStore
     private let installation: Data
     @ObservationIgnored private var invitation: LinkInvitation?
@@ -48,6 +89,7 @@ final class HostPairing {
         provisional = nil
         for stream in attempts.values { stream.close() }
         attempts.removeAll()
+        if next != .paired { (who, phone) = (nil, nil) }
         phase = next
     }
 
@@ -70,7 +112,7 @@ final class HostPairing {
                     switch state {
                     case .ready:
                         guard self.phase == .preparing, let port = listener?.port?.rawValue else { return }
-                        let invitation = LinkInvitation(
+                        let invitation = LinkInvitation.drawable(
                             name: name, user: user, host: host, port: port, server: identity.pin, alternate: alternate)
                         do { try invitation.validate() } catch {
                             self.finish(.failed)
@@ -121,6 +163,7 @@ final class HostPairing {
                 throw LinkFailure.rejected
             }
             pending = (stream, request)
+            who = request.who
             for (other, attempt) in attempts where other != id { attempt.close() }
             phase = .confirm(request.code)
             // Continue to observe a cancellation on the phone while the
@@ -134,6 +177,7 @@ final class HostPairing {
             do {
                 try invitation.validate()
                 try store.accept(provisional)
+                phone = Data(SHA256.hash(data: provisional.certificate))
                 await complete(token, stream)
             } catch { finish(.failed) }
         } catch {

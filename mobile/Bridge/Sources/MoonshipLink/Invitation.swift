@@ -70,9 +70,57 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
         return String(format: "%06u", number % 1_000_000)
     }
 
+    /// What a phone says it is, for the person who compares the digits: they
+    /// alone tell that it is theirs, and until then it could be anybody's.
+    public struct Who: Codable, Equatable, Sendable {
+        /// Empty where it has none that can be shown.
+        public let name: String
+        /// phone, fold or tablet.
+        public let kind: String
+
+        public init(name: String, kind: String) {
+            self.name = Self.shown(name)
+            self.kind = kind
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let told = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(
+                name: told.decodeIfPresent(String.self, forKey: .name) ?? "",
+                kind: told.decodeIfPresent(String.self, forKey: .kind) ?? "phone")
+        }
+
+        /// On one line, with one space between words, at most 60 letters, and
+        /// none that show nothing or turn the text around them. The phone does
+        /// this before it says its name, and the Mac again with what it hears
+        /// (`network::message::said`, `tests/network/who.json`).
+        static func shown(_ name: String) -> String {
+            var letters = String.UnicodeScalarView()
+            var apart = false
+            for letter in name.unicodeScalars {
+                switch letter.value {
+                case 0xAD, 0x61C, 0x200B, 0x200E, 0x200F, 0x202A...0x202E, 0x2060...0x206F, 0xFEFF: continue
+                default: break
+                }
+                if letter.properties.isWhitespace || letter.properties.generalCategory == .control {
+                    apart = !letters.isEmpty
+                    continue
+                }
+                if apart { letters.append(" ") }
+                apart = false
+                letters.append(letter)
+            }
+            var kept = String(letters.prefix(60))
+            if kept.last == " " { kept.removeLast() }
+            return kept
+        }
+    }
+
     public struct Request: Sendable {
         public let publicKey: Data
         public let code: String
+        /// None where the phone is older.
+        public let who: Who?
     }
 
     public func receive(on stream: DirectStream) async throws -> Request {
@@ -87,9 +135,10 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
             let proof = try transcript(challenge, key.x963Representation)
             let signature = try P256.Signing.ECDSASignature(rawRepresentation: await stream.read(count: 64))
             guard key.isValidSignature(signature, for: proof) else { throw LinkFailure.rejected }
+            let who = stream.saysWho ? try await stream.message(Who.self, maximum: 1 << 10) : nil
             try validate()
             stream.stayActive()
-            return Request(publicKey: key.x963Representation, code: code(proof))
+            return Request(publicKey: key.x963Representation, code: code(proof), who: who)
         }
     }
 
@@ -102,9 +151,11 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
         }
     }
 
-    /// `key`: the one the phone has for all its computers.
+    /// `key`: the one the phone has for all its computers. `who`: what it
+    /// tells the person at the Mac that it is.
     public func pair(
-        with key: P256.Signing.PrivateKey = .init(), show: @escaping @Sendable (String) async -> Void
+        with key: P256.Signing.PrivateKey = .init(), as who: Who = Who(name: "", kind: "phone"),
+        show: @escaping @Sendable (String) async -> Void
     ) async throws -> (LinkTicket, Data) {
         try validate()
         guard let port = NWEndpoint.Port(rawValue: port) else { throw LinkFailure.invalid }
@@ -120,6 +171,8 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
             let challenge = try await stream.read(count: 32)
             let proof = try transcript(challenge, publicKey)
             try await stream.send(key.signature(for: proof).rawRepresentation)
+            // An older Mac is told nothing of it.
+            if stream.saysWho { try await stream.send(LinkMessage.encode(who)) }
             stream.stayActive()
             return self.code(proof)
         }

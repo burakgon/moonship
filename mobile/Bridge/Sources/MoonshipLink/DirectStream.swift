@@ -15,6 +15,7 @@ public final class DirectStream: Sendable {
         var receiving = false
         var terminalBlocks = false
         var workspace = false
+        var saysWho = false
         var waiter: CheckedContinuation<Void, any Error>?
     }
     private let state = Mutex(State())
@@ -22,6 +23,9 @@ public final class DirectStream: Sendable {
 
     var usesTerminalBlocks: Bool { state.withLock { $0.terminalBlocks } }
     public var offersFileAccess: Bool { state.withLock { $0.workspace } }
+    /// While a phone is being connected: both ends know that it says what it
+    /// is.
+    var saysWho: Bool { state.withLock { $0.saysWho } }
 
     public var peerPin: Data? {
         guard let meta = wire.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata else {
@@ -135,9 +139,11 @@ public final class DirectStream: Sendable {
                         let negotiated = meta?.negotiatedALPN
                         let workspace = negotiated == LinkSecurity.workspaceALPN
                         let blocks = workspace || negotiated == LinkSecurity.terminalALPN
+                        let named = negotiated == LinkSecurity.namedPairingALPN
                         guard
                             pairing
-                                ? negotiated == LinkSecurity.pairingALPN : (blocks || negotiated == LinkSecurity.alpn)
+                                ? named || negotiated == LinkSecurity.pairingALPN
+                                : (blocks || negotiated == LinkSecurity.alpn)
                         else {
                             close(.untrusted)
                             return
@@ -145,6 +151,7 @@ public final class DirectStream: Sendable {
                         let waiting = state.withLock {
                             $0.terminalBlocks = blocks
                             $0.workspace = workspace
+                            $0.saysWho = named
                             let current = $0.waiter
                             $0.waiter = nil
                             return current
