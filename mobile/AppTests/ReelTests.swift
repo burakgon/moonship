@@ -497,14 +497,15 @@ struct ReelTests {
     }
 
     /// Whether a program goes as far for each of many notches is learned, too, and
-    /// that it goes less far only once that is seen twice: its text may have ended.
+    /// that it goes less far only once it went on, and again no further: its text may
+    /// have ended.
     @Test func theWheelLearnsWhetherManyNotchesGoFurther() {
         /// Four packets after each other, and so many rows for each of their notches.
         func scroll(_ wheel: inout ReelWheel, from start: Double, _ rows: Int) -> Double {
             var time = start
             for _ in 0..<4 {
                 let sent = wheel.notches(for: 12, view: 30, at: time, exactly: false)
-                _ = wheel.went(rows * sent, at: time + 0.02, known: false)
+                if rows > 0 { _ = wheel.went(rows * sent, at: time + 0.02, known: false) }
                 time += 0.05
             }
             wheel.expire(at: time + 1, after: nil)
@@ -523,6 +524,17 @@ struct ReelTests {
         #expect(far.stride == 3)
         _ = scroll(&far, from: time, 1)
         #expect(far.stride == 1)
+        // It ran into the end of its text, stood there, and after a turn did so again.
+        var ending = ReelWheel(grows: false)
+        time = scroll(&ending, from: 1, 3)
+        time = scroll(&ending, from: time, 1)
+        time = scroll(&ending, from: time, 0)
+        time = scroll(&ending, from: time, 1)
+        #expect(ending.stride == 3)
+        #expect(ending.notches(for: -3, view: 30, at: time, exactly: true) == -1)
+        #expect(ending.went(-3, at: time + 0.02, known: false) == true)
+        _ = scroll(&ending, from: time + 0.05, 1)
+        #expect(ending.stride == 3)
         // Closer notches that go further and further, as Claude Code's do.
         var other = ReelWheel(grows: false)
         #expect(other.notches(for: 1, view: 30, at: 1, exactly: false) == 1)

@@ -1198,7 +1198,7 @@ struct ReelWheel {
 
     private mutating func send(_ notches: Int, rows: CGFloat, gaits: CGFloat, at now: TimeInterval) {
         let sign = notches < 0 ? -1 : 1
-        if sign != turned { (unanswered, tally) = (0, (0, 0, 0)) }
+        if sign != turned { (unanswered, tally, less.stride) = (0, (0, 0, 0), 0) }
         // Those that leave while the program stands tell how long it takes.
         if !waits, began.map({ $0.way != sign || now - $0.time >= 2 }) ?? true {
             began = now - heeded > patience ? (now, sign) : nil
@@ -1417,18 +1417,21 @@ struct ReelWheel {
         }
         // An answer that can still come is for these notches, and none for the next.
         if !waits, now - last > patience, tally.notches != 0 || !tells, !sent.contains(where: { isDue($0, now) }) {
-            if tells, ended == 0 { learn() }
+            if tells, ended == 0 { learn() } else if tells { less.stride = 0 }
             (tally, tells) = ((0, 0, 0), true)
         }
     }
 
     /// The program stands still again: how far it went tells how it goes. Where it
     /// went less far than it does otherwise, the text may have ended there: that
-    /// counts once it is seen twice.
+    /// counts once it went on the same way, and again no further.
     private mutating func learn() {
         let (notches, gaits) = (abs(CGFloat(tally.notches)), abs(tally.gaits))
         let rows = abs(CGFloat(tally.rows))
-        guard rows > 0 else { return }
+        guard rows > 0 else {
+            less.stride = 0
+            return
+        }
         beyond = 0
         if !grows, notches >= 4, rows > notches * stride * 1.25 {
             gain = .grows
