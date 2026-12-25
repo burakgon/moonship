@@ -79,7 +79,7 @@ internal class CardGalleryTest(private val look: Look) {
         "trust" to Shown { asks(approval("a", 1).put("title", "Do you trust this folder?").put("what", "/Users/ada/Developer/orbit").put("trust", true)
             .put("why", "Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.").also { it.remove("code") }) },
         "trust-several" to Shown { asks(approval("a", 1).put("title", "Do you trust these folders?").put("what", FOLDERS.joinToString()).put("folders", JSONArray(FOLDERS)).put("trust", true)
-            .put("why", "Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking.").also { it.remove("code") }) },
+            .put("why", "Claude Code can read, change and run files in these folders, and settings kept in them can run commands without asking.").also { it.remove("code") }) },
         "plan" to Shown {
             tells(turn("t1"), words("planned-9", "t1", "1. Count the frames of each pane\n2. Mark a pane that is not shown\n3. Leave it out\n4. Measure again"))
             asks(plan("a", "Yes, and use auto mode", standing("mine", "Yes, manually approve edits")).put("step", "9"))

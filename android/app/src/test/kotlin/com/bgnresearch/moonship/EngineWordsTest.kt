@@ -212,6 +212,13 @@ class EngineWordsTest {
         assertEquals("Claude Code başlatılmadı. web, server ve docs klasörlerine güvenilmiyor.",
             words.sentences("Claude Code was not started. The folders web, server and docs are not trusted."))
         assertEquals("Codex başlatılmadı. server klasörüne güvenilmiyor.", words.sentences("Codex was not started. The folder server is not trusted."))
+        for ((english, turkish) in listOf(
+            "Claude Code can read, change and run files in these folders, and settings kept in them can run commands without asking." to
+                "Claude Code bu klasörlerdeki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; içlerindeki ayarlar sormadan komut çalıştırabilir.",
+            "Claude Code has not started here: its folder is not trusted yet." to "Claude Code burada başlamadı: klasörüne henüz güvenilmiyor.",
+            "Codex has not started here: the folder server is not trusted yet." to "Codex burada başlamadı: server klasörüne henüz güvenilmiyor.",
+            "Codex has not started here: the folders web, server and docs are not trusted yet." to "Codex burada başlamadı: web, server ve docs klasörlerine henüz güvenilmiyor.",
+        )) assertEquals(turkish, words.sentences(english))
         assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))
         assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
     }

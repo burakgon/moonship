@@ -672,6 +672,24 @@ import Testing
         #expect(
             words.sentences("Codex was not started. The folder server is not trusted.")
                 == "Codex başlatılmadı. server klasörüne güvenilmiyor.")
+        for (english, turkish) in [
+            (
+                "Claude Code can read, change and run files in these folders, and settings kept in them can run commands without asking.",
+                "Claude Code bu klasörlerdeki dosyaları okuyabilir, değiştirebilir ve çalıştırabilir; içlerindeki ayarlar sormadan komut çalıştırabilir."
+            ),
+            (
+                "Claude Code has not started here: its folder is not trusted yet.",
+                "Claude Code burada başlamadı: klasörüne henüz güvenilmiyor."
+            ),
+            (
+                "Codex has not started here: the folder server is not trusted yet.",
+                "Codex burada başlamadı: server klasörüne henüz güvenilmiyor."
+            ),
+            (
+                "Codex has not started here: the folders web, server and docs are not trusted yet.",
+                "Codex burada başlamadı: web, server ve docs klasörlerine henüz güvenilmiyor."
+            ),
+        ] { #expect(words.sentences(english) == turkish, "\(english)") }
         // The phone carries the same list, in Turkish.
         let bundled = try #require(
             Bundle(for: ChatListLayout.self).path(
