@@ -8267,6 +8267,12 @@ final class Flows: XCTestCase {
                 let named = element("suggest-../server/README.md")
                 XCTAssertTrue(named.waitForExistence(timeout: 10), app.debugDescription)
                 picture("work-names")
+                named.tap()
+                picture("work-named")
+                // What is written stays with the project: the next page of it begins empty.
+                let words = "Turn the pages @../server/README.md "
+                element("new-workspace-task").typeText(
+                    String(repeating: XCUIKeyboardKey.delete.rawValue, count: words.count))
             }
             backToList()
         }
