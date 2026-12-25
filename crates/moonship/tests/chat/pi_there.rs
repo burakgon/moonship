@@ -652,9 +652,14 @@ fn a_picture_goes_whole_into_pi_with_the_extension_and_by_its_path_without_it() 
 }
 
 /// How many seconds the stand-in's extension holds a message that begins a
-/// turn until the files are kept, as in a folder with a great many.
+/// turn until the files are kept, as in a folder with a great many: or
+/// `stays`, until it `lets_go`.
 fn holds(ms: &Moonship, seconds: &str) {
     std::fs::write(ms.dir.join("home/pi-holds"), seconds).unwrap();
+}
+
+fn lets_go(ms: &Moonship) {
+    std::fs::remove_file(ms.dir.join("home/pi-holds")).unwrap();
 }
 
 /// A message that begins a turn is held until the files are kept. What is
@@ -667,8 +672,12 @@ fn what_follows_a_message_pi_still_holds_goes_into_the_turn_that_one_begins() {
     let id = pi(&ms, &["one", "two"]);
     let (mut client, _) = chat(&ms, &id);
     let mut keys = Keys::of(&ms, &id);
-    holds(&ms, "0.5");
+    let goes_on = ms.dir.join("home/pi-goes-on");
     for (n, (summed_up, picture)) in [(true, true), (false, true), (true, false)].into_iter().enumerate() {
+        // Its turn goes on until all three are there: the chat sends the
+        // second once the first is in.
+        std::fs::write(&goes_on, "").unwrap();
+        holds(&ms, "stays");
         let given = if picture { format!(r#","files":["{}"]"#, shot(&mut client)) } else { String::new() };
         if summed_up {
             let answer = client.ask(r#"{"do":"compact","words":"slowly"}"#);
@@ -676,9 +685,14 @@ fn what_follows_a_message_pi_still_holds_goes_into_the_turn_that_one_begins() {
         }
         client.say(&format!(r#"{{"key":"k-first-{n}","do":"send","text":"first {n}"{given},"when":"now"}}"#));
         client.say(&format!(r#"{{"key":"k-sent-{n}","do":"send","text":"sent {n}","when":"now"}}"#));
-        until(|| noted(&ms, "pi-runs").contains(&format!("holds first {n}\n")));
-        keys.types(&format!("typed {n}"));
         let wanted = ["first", "sent", "typed"].map(|words| format!("{words} {n}"));
+        let came = |words: &str| ["pi-typed", "pi-asked"].iter().any(|name| noted(&ms, name).lines().any(|line| line.ends_with(words)));
+        until(|| noted(&ms, "pi-runs").contains(&format!("holds {}\n", wanted[0])));
+        keys.types(&wanted[2]);
+        until(|| came(&wanted[2]));
+        lets_go(&ms);
+        until(|| came(&wanted[1]));
+        std::fs::remove_file(&goes_on).unwrap();
         until(|| {
             let heard = heard(&ms, FIRST);
             wanted.iter().all(|words| heard.iter().any(|said| said.starts_with(words.as_str())))
@@ -735,7 +749,6 @@ fn nothing_is_asked_of_pi_while_it_still_holds_a_message() {
     let id = pi(&ms, &["one", "two"]);
     let (mut client, first) = chat(&ms, &id);
     let two = message(&first, "two");
-    holds(&ms, "0.8");
     let works = "It works now: stop it first.";
     let back = format!(r#"{{"do":"rewind","id":"{two}"}}"#);
     let asks = [
@@ -746,23 +759,28 @@ fn nothing_is_asked_of_pi_while_it_still_holds_a_message() {
         (r#"{"do":"option","id":"model","value":"stand/argon"}"#, works),
     ];
     for (n, (ask, why)) in asks.into_iter().enumerate() {
+        holds(&ms, "stays");
         let sent = send(&mut client, &format!("held {n}"));
         client.until(|l| item(l, &sent).is_some_and(|item| item.contains(r#""state":"sent""#)));
         let refused = client.ask(ask);
+        lets_go(&ms);
         assert!(refused.contains(&format!(r#""error":"{why}""#)), "{ask}: {refused}");
         client.until(|l| l.contains(&format!("You said: held {n}\"")));
         until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
     }
     // And one with a picture, before the chat calls it sent.
     let given = shot(&mut client);
+    holds(&ms, "stays");
     client.say(&format!(r#"{{"key":"k-shot","do":"send","text":"held 5","files":["{given}"],"when":"now"}}"#));
     until(|| noted(&ms, "pi-runs").contains("holds held 5\n"));
     let refused = client.ask(r#"{"do":"clear"}"#);
+    lets_go(&ms);
     assert!(refused.contains(works), "{refused}");
     client.until(|l| l.contains("You said: held 5"));
     until(|| page_state(&ms, &id).contains(r#""phase":"quiet""#));
     assert_eq!((sessions(&ms), heard(&ms, FIRST).len()), (vec![FIRST.to_owned()], 8));
     // Pi's own /new, typed by hand, leaves it in the one it was written in.
+    holds(&ms, "stays");
     send(&mut client, "held 6");
     until(|| noted(&ms, "pi-runs").contains("holds held 6\n"));
     Keys::of(&ms, &id).types("/new");

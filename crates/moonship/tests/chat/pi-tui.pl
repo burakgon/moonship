@@ -11,7 +11,7 @@
 # that one does (extensions/pi-v2.js). `pi-will` in the home says what it does of what is asked
 # over that line: `cancel`, `deaf` (nothing, and no answer), `gone` (the line ends), `slow`.
 # `pi-holds` says for how many seconds that extension holds a message that begins a turn, until the files
-# are kept, and that Pi works meanwhile: with `pi-older` the first one, which told nobody; `pi-runs` tells what it held, and into which turn each message went.
+# are kept, or `stays` for as long as that file is there; and that Pi works meanwhile (an answer goes on while `pi-goes-on` is there): with `pi-older` the first one, which told nobody; `pi-runs` tells what it held, and into which turn each message went.
 use strict;
 use warnings;
 use Cwd qw(getcwd);
@@ -209,6 +209,8 @@ sub message {
     my ($content, $then, $typed) = @_;
     my $for = 0;
     if ($loaded && open my $in, '<', "$home/pi-holds") { $for = <$in> }
+    my $stays = $for eq 'stays';
+    $for = 9**9 if $stays;
     if (!$does && ($for > 0 || @held)) {
         noted('pi-runs', 'holds ' . words($content));
         if (!-e "$home/pi-older") { $works ||= time; status('working') }
@@ -216,7 +218,7 @@ sub message {
             open STDIN, '<', '/dev/null'; open STDOUT, '>', '/dev/null'; open STDERR, '>&', \*STDOUT;
             exec '/bin/sh', '-c', "sleep $for; :", 'moonship', 'chat', 'keep', 'pi', $id;
         }
-        return push @held, { content => $content, then => $then, typed => $typed, until => time + $for };
+        return push @held, { content => $content, then => $then, typed => $typed, until => time + $for, stays => $stays };
     }
     $does ? push @steered, $content : begins($content);
     $then->() if $then;
@@ -475,15 +477,17 @@ draw();
 load('startup');
 my ($pasting, $in) = (0, '');
 while (1) {
-    my $wait = $does ? $until - time : 1;
+    my $on = $does eq 'answers' && -e "$home/pi-goes-on";
+    my $wait = $on ? 0.05 : $does ? $until - time : 1;
     $wait = $held[0]{until} - time if @held && $held[0]{until} - time < $wait;
+    $wait = 0.05 if @held && $held[0]{stays} && $wait > 0.05;
     $wait = 0 if $wait < 0;
     my $most = $loaded && !$line ? 0.05 : 1;
     $wait = $most if $wait > $most;
     my @ready = IO::Select->new(\*STDIN, $line // ())->can_read($wait);
     comes();
-    ends() if $does && time >= $until;
-    lets_go() if @held && time >= $held[0]{until};
+    ends() if $does && !$on && time >= $until;
+    lets_go() if @held && ($held[0]{stays} ? !-e "$home/pi-holds" : time >= $held[0]{until});
     if ($busy && !$does && !@held) { $busy = 0; enters(shift @typed) if @typed }
     for my $from (@ready) {
         if ($line && $from == $line) { hears(); next }
