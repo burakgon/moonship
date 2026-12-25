@@ -361,15 +361,21 @@ struct ListHold {
     private mutating func hover(_ mate: ListPage.Block, middle: Bool, _ mates: [ListPage.Block], _ at: Int) {
         let mine = mate.thing.word == group
         if middle, !mine {
-            over = mate.thing
+            on(mate)
         } else if let within = within(mate) {
             if within.isEmpty { settle(.home) } else { settle(within, 0) }
         } else if case .project = mate.thing, mate.rows.count > 1 {
             // Its own rows follow: after it there is no place but under them.
-            over = mate.thing
+            on(mate)
         } else {
             settle(mates, at + 1)
         }
+    }
+
+    /// It is on a heading; at home again on the one that stands by now where
+    /// it was taken from.
+    private mutating func on(_ mate: ListPage.Block) {
+        if mate.rows.lowerBound == home.index(of: thing) { settle(.home) } else { over = mate.thing }
     }
 
     /// The projects of a group that is open; none for anything else.
