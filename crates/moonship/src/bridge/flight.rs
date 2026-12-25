@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 
 const RESERVE: usize = 16 << 10;
 const MIN_FLIGHT: usize = 4096;
+/// The least that a marker goes for. A window is so many whole ones: one that
+/// is less by a part of one has as much on its way as before, and asks nothing.
+const BATCH: usize = 1024;
 /// As much as a key and its echo: what has no more before it waits for nothing
 /// of ours.
 const ALONE: usize = 2048;
@@ -92,7 +95,10 @@ pub(super) struct Flight {
 
 /// `bytes` by as much as `to` is of `from`.
 fn scaled(bytes: usize, to: Duration, from: Duration) -> usize {
-    (bytes as f64 * to.as_secs_f64() / from.as_secs_f64().max(1e-9)) as usize
+    whole((bytes as f64 * to.as_secs_f64() / from.as_secs_f64().max(1e-9)) as usize)
+}
+fn whole(bytes: usize) -> usize {
+    bytes.next_multiple_of(BATCH)
 }
 
 impl Flight {
@@ -121,15 +127,15 @@ impl Flight {
     }
     pub fn quantum(&self) -> usize {
         if self.full() {
-            1024
+            BATCH
         } else {
-            (self.limit / 16).clamp(1024, CHUNK)
+            (self.limit / 16).clamp(BATCH, CHUNK)
         }
     }
     pub fn sent(&mut self, n: usize, now: Instant) -> Option<u32> {
         self.bytes += n;
         // Sample the first message even when it's just the greeting.
-        let batch = (self.limit / 32).max(1024);
+        let batch = (self.limit / 32).max(BATCH);
         if self.full() || self.serial != 0 && self.bytes < batch {
             return None;
         }
@@ -272,7 +278,8 @@ impl Flight {
     fn ask(&mut self, late: Duration, limit: usize, now: Instant) {
         let before = self.limit;
         // The smallest window asks too: a longer line must not hold it there.
-        self.change(limit.max(if before > MIN_FLIGHT { MIN_FLIGHT } else { MIN_FLIGHT / 2 }));
+        let least = if before > MIN_FLIGHT { MIN_FLIGHT } else { MIN_FLIGHT / 2 };
+        self.change(limit.min(before - BATCH).max(least));
         if self.limit <= before * 3 / 4 {
             self.ask_at = now + ASK;
         }
@@ -287,11 +294,11 @@ impl Flight {
             _ => self.limit / 12,
         };
         self.steps += 1;
-        let least = if self.growing { 4096 } else { 1024 };
+        let least = if self.growing { 4096 } else { BATCH };
         self.change((self.limit + growth.clamp(least, 3 * CHUNK)).clamp(MIN_FLIGHT, WINDOW));
     }
     fn change(&mut self, limit: usize) {
-        self.limit = limit;
+        self.limit = whole(limit);
         self.before = self.marks.len();
         self.round = Round::NEW;
     }
@@ -578,7 +585,7 @@ mod tests {
 
     #[test]
     fn on_a_narrow_line_a_key_waits_for_little_of_a_flood() {
-        for (rate, waits) in [(30., [250.; 3]), (100., [80., 100., 180.]), (300., [80., 100., 180.])] {
+        for (rate, waits) in [(30., [250.; 3]), (100., [80., 110., 180.]), (300., [80., 110., 180.])] {
             for (around, spread, waits) in [(20., 0., waits[0]), (60., 0., waits[0]), (120., 0., waits[0]), (60., 20., waits[0]), (120., 60., waits[1]), (250., 80., waits[2])] {
                 for uneven in if spread == 0. { &KINDS[..1] } else { &KINDS } {
                     let line = Line(around, spread, rate, *uneven);
@@ -655,14 +662,34 @@ mod tests {
     }
 
     /// Everything that may go goes, and all of it is answered after so long.
-    fn round(link: &mut Flight, now: &mut Instant, ms: u64) {
+    /// How much that was.
+    fn round(link: &mut Flight, now: &mut Instant, ms: u64) -> usize {
         let mut serials = vec![];
         while !link.full() {
             serials.extend(link.sent(link.quantum(), *now));
         }
+        let gone = link.outstanding;
         *now += Duration::from_millis(ms);
         for serial in serials {
             link.ack(serial, *now).unwrap();
+        }
+        gone
+    }
+
+    #[test]
+    fn a_cut_takes_a_whole_marker_away_or_it_asks_nothing() {
+        // Else the answers are as late as before, that is taken for the line's
+        // own, and on a narrow line a queue grows with each cut.
+        for limit in 3..40 {
+            let mut now = Instant::now();
+            let mut link = Flight::new(now);
+            round(&mut link, &mut now, 60);
+            link.limit = limit * BATCH;
+            let before = round(&mut link, &mut now, 60);
+            link.limit = limit * BATCH;
+            link.cut(Duration::from_millis(70), now);
+            let after = round(&mut link, &mut now, 60);
+            assert!(after < before, "{before}, then {after}");
         }
     }
 
@@ -676,7 +703,7 @@ mod tests {
         // Ten times as late: one answer is enough, and the others of the same
         // burst are not ten more.
         round(&mut link, &mut now, 200);
-        assert!(link.limit < before / 8 && link.limit >= MIN_FLIGHT);
+        assert!(link.limit <= before / 8 && link.limit >= MIN_FLIGHT);
         // As late with a tenth on its way: the line is so by itself, and has at
         // once what it had, and more.
         round(&mut link, &mut now, 200);
