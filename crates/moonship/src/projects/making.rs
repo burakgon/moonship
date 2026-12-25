@@ -541,6 +541,10 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
         let mut repair = vec!["worktree", "repair", "--"];
         repair.extend(folders.iter().map(String::as_str));
         repaired &= git_said(of, &repair, Duration::from_secs(30)).ok;
+        let was = Path::new(root).join(of.strip_prefix(to_path).unwrap_or(Path::new("")));
+        for folder in folders {
+            repaired &= says_where(Path::new(folder), &was, of);
+        }
     }
     let added = super::exchange(core, false, &["add", to])?;
     let workspace = workspace_of(&added, to).unwrap_or_default();
@@ -565,11 +569,53 @@ pub(super) fn relocate(core: &mut std::os::unix::net::UnixStream, root: &str, to
     Ok(format!(r#"{{"version":1,"root":{},"workspace":{},"joined":{},"note":{}}}"#, quoted(to), quoted(&workspace), linked.values().map(Vec::len).sum::<usize>(), quoted(&note)))
 }
 
+/// Has the workspace in `folder` say that its repository, which was at `was`,
+/// is at `is`. Git 2.54, which Macs have, repairs nothing where a link in the
+/// old place leads to the new one: the workspace went on through the link, and
+/// was in no repository any more once that was deleted.
+fn says_where(folder: &Path, was: &Path, is: &Path) -> bool {
+    let link = folder.join(".git");
+    let at = |of: &Path| format!("gitdir: {}/", of.join(".git/worktrees").display());
+    let Ok(said) = fs::read_to_string(&link) else { return false };
+    said.strip_prefix(&at(was)).is_none_or(|name| fs::write(&link, at(is) + name).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::settings::Identity;
     use super::*;
     use std::os::unix::fs::MetadataExt;
+
+    /// Through the link that its repository left, as a Git that repairs
+    /// nothing there leaves it, it stands; and without that link as well.
+    #[test]
+    fn a_workspace_needs_no_link_that_its_repository_left() {
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("moonship-says-where-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let git = |at: &Path, args: &[&str]| {
+            let mut git = std::process::Command::new("/usr/bin/git");
+            git.current_dir(at).args(["-c", "user.name=a", "-c", "user.email=a@example.com"]).args(args);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap().status.success()
+        };
+        // One that is the project itself, and one in its folder.
+        for way in ["", "server"] {
+            let [was, is] = ["was", "is"].map(|name| dir.join(name).join(way));
+            let workspace = dir.join(format!("work-{way}"));
+            fs::create_dir_all(&was).unwrap();
+            assert!(git(&was, &["init", "-q"]) && git(&was, &["commit", "-q", "--allow-empty", "-m", "Start"]) && git(&was, &["worktree", "add", "-q", workspace.to_str().unwrap()]));
+            fs::rename(dir.join("was"), dir.join("is")).unwrap();
+            std::os::unix::fs::symlink(dir.join("is"), dir.join("was")).unwrap();
+            assert!(git(&workspace, &["status"]));
+            assert!(says_where(&workspace, &was, &is));
+            fs::remove_file(dir.join("was")).unwrap();
+            assert!(git(&workspace, &["status"]), "{way:?}: {:?}", fs::read_to_string(workspace.join(".git")));
+            // One that says so already, or is of another repository, stays as it is.
+            let said = fs::read_to_string(workspace.join(".git")).unwrap();
+            assert!(says_where(&workspace, &was, &dir) && fs::read_to_string(workspace.join(".git")).unwrap() == said);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+        assert!(!says_where(&dir, &dir, &dir), "there is no workspace");
+    }
 
     #[test]
     fn a_copy_is_told_from_the_repository_that_moved_by_gits_own_folder() {
