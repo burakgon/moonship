@@ -7814,17 +7814,18 @@ final class Flows: XCTestCase {
         menuButton("Copy Path and Lines").tap()
         XCTAssertTrue(app.staticTexts["Copied db.py:2"].waitForExistence(timeout: 4), app.debugDescription)
         capture("The file of the second one", fold: false)
+        // Asked about it, the agent is told the way there from where it works.
+        actions.tap()
+        menuButton("Ask Agent").tap()
+        let asked = said("Source · ../server/src/db.py:2")
+        XCTAssertTrue(asked.waitForExistence(timeout: 10), app.debugDescription)
+        button("Discard").tap()
+        XCTAssertTrue(asked.waitForNonExistence(timeout: 5), app.debugDescription)
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).firstMatch.tap()
         answered("../server/src/gone.py")
         let refused = app.staticTexts["This file is not in the project."]
         XCTAssertTrue(refused.waitForExistence(timeout: 10), app.debugDescription)
         button("OK").tap()
-        // Asked about it, the agent is told the way there from where it works.
-        button("workspace-file-server/src/db.py").tap()
-        actions.tap()
-        menuButton("Ask Agent").tap()
-        XCTAssertTrue(said("Source · ../server/src/db.py:2").waitForExistence(timeout: 10), app.debugDescription)
-        button("Discard").tap()
     }
 
     /// New work in a project with several repositories: each that is ticked
