@@ -86,7 +86,9 @@ public final class DirectStream: Sendable {
             try await start()
             let data = try await read(count: LinkChannel.length)
             let channel = try LinkChannel.parse(data)
-            guard !usesTerminalBlocks || channel == .terminal || channel == .resume else { throw LinkFailure.invalid }
+            guard !usesTerminalBlocks || [.terminal, .resume, .through].contains(channel) else {
+                throw LinkFailure.invalid
+            }
             return channel
         }
     }
@@ -248,6 +250,20 @@ public final class DirectStream: Sendable {
     public func reply(_ data: Data) async throws {
         try await send(data)
         _ = try? await limited(to: .seconds(2)) { try await self.receive(maximum: 1) }
+    }
+
+    /// Says that nothing more comes: behind all that was sent, which the
+    /// other side reads first. It closes the stream once it has that end; to
+    /// close it here before would drop what is still on its way.
+    public func finish() async throws {
+        guard !state.withLock({ $0.closed }) else { throw LinkFailure.disconnected }
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, any Error>) in
+            wire.send(
+                content: nil, contentContext: .finalMessage, isComplete: true,
+                completion: .contentProcessed { error in
+                    if let error { completion.resume(throwing: error) } else { completion.resume() }
+                })
+        }
     }
 
     public func write(_ data: Data) {

@@ -5,7 +5,9 @@ extension HostStore.Settings {
     func allows(_ channel: LinkChannel) -> Bool {
         guard enabled != false else { return false }
         switch channel {
-        case .terminal, .resume, .latency, .files: return true
+        // Which computers a phone reaches through this Mac is not for all
+        // phones alike: it stands in what Moonship keeps of each.
+        case .terminal, .resume, .latency, .files, .network, .through: return true
         case .servers, .browser: return web == true
         case .openLink: return links == true
         case .directory: return directory
@@ -130,9 +132,13 @@ actor HostRuntime {
     ) async throws {
         switch channel {
         case .terminal, .resume:
-            try await TerminalRelay.installed().serve(stream, resume: channel == .resume)
+            try await TerminalRelay.installed().serving(pin).serve(stream, resume: channel == .resume)
         case .files:
             try await TerminalRelay.installed().files(stream)
+        case .network:
+            try await TerminalRelay.installed().serving(pin).network(stream)
+        case .through:
+            try await TerminalRelay.installed().serving(pin).through(stream)
         case .latency:
             try await stream.confirm()
             while !Task.isCancelled {
