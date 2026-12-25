@@ -1181,8 +1181,13 @@ struct ProgramScrollTests {
         }
         wheel.release(speed: 0, now: time)
         let lifted = time
-        var still = Double.infinity
-        while goesOn(), time < lifted + 4 { if wheel.isStill { still = min(still, time - lifted) } }
+        var (stands, still) = (Double.infinity, Double.infinity)
+        while goesOn(), time < lifted + 4 {
+            if wheel.stands { stands = min(stands, time - lifted) }
+            if wheel.isStill { still = min(still, time - lifted) }
+        }
+        // It stands before that: a finger that comes down then stops nothing.
+        #expect(stands < 0.7 && stands < still, "\(stands) s")
         #expect(still < 1.2, "\(still) s")
         #expect((2.0...3.0).contains(time - lifted), "\(time - lifted) s")
     }

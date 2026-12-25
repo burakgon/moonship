@@ -123,6 +123,9 @@ final class ProgramScroll {
     /// The text is at rest and nothing more is seen to come: a tap is the program's. An
     /// answer can be waited for all the same, where the line is silent.
     private(set) var isStill = false
+    /// Nothing is seen to move, and no finger holds it. The program can be on its way there
+    /// yet.
+    var stands: Bool { motion.rests(within: 0.005) }
 
     /// How many rows the text is shown down from where it was at first.
     var place: CGFloat { motion.place }

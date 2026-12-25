@@ -394,6 +394,16 @@ final class GridView: UIView {
     private var panTicket: UInt64?
     private var lastFrame: CFTimeInterval = 0
     private var stoppedByTouch = false
+    /// What a finger did on text to which its program is on its way yet: on its own screen
+    /// another row stands there. It tapped it, or stays on it to mark some of it.
+    private struct Waiting {
+        let place: CGFloat
+        let tap: CGPoint?
+        let time = CACurrentMediaTime()
+    }
+    private var waiting: Waiting?
+    /// So long a tap waits. After that nobody expects anything of it.
+    private static let patience = 3.0
     private let planes = GridPlanes()
     /// Which way the history goes: less than 0 while older rows come.
     private var way = -1
@@ -754,8 +764,9 @@ final class GridView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        // Text that is at rest is not stopped, though the program is waited for yet.
-        stoppedByTouch = clock != nil && !dragging && program?.isStill != true
+        // Text that stands is not stopped, though the program is on its way there yet.
+        stoppedByTouch = clock != nil && !dragging && program?.stands != true
+        waiting = nil
         if stoppedByTouch {
             if let program {
                 program.hold()
@@ -809,13 +820,31 @@ final class GridView: UIView {
         }
     }
 
+    /// The program has come to the text that is shown: what a finger did there meanwhile is
+    /// its own now.
+    private func give(_ waiting: Waiting) {
+        if let tap = waiting.tap {
+            if CACurrentMediaTime() - waiting.time <= Self.patience { touched(at: tap) }
+        } else if hold.state == .began || hold.state == .changed {
+            mark()
+        }
+    }
+
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
         if !stoppedByTouch { handOver() }
+        if !stoppedByTouch, let program {
+            waiting = Waiting(place: program.place, tap: tap.location(in: self))
+            return
+        }
         if stoppedByTouch || clock != nil || terminal?.pages.active == true {
             stoppedByTouch = false
             if let program { program.letGo() } else { cancelGlide(settle: true) }
             return
         }
+        touched(at: tap.location(in: self))
+    }
+
+    private func touched(at point: CGPoint) {
         guard let terminal else { return }
         if terminal.selection != nil {
             terminal.selection = nil
@@ -823,7 +852,6 @@ final class GridView: UIView {
         }
         // Whoever touches it has it, whatever else the tap is for.
         if active { terminal.reclaimSize() }
-        let point = tap.location(in: self)
         if let screen = terminal.visible, let hit = hit(at: point) {
             let link = terminal.pages.link(
                 hit.cell, in: screen, live: terminal.live, visualRow: (point.y - planes.front.top) / rowHeight)
@@ -864,17 +892,23 @@ final class GridView: UIView {
     }
 
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
-        guard let terminal, let p = hit(at: hold.location(in: self))?.cell else { return }
         if hold.state == .began {
             handOver()
-            cancelGlide(settle: true)
-            if terminal.pages.parked { terminal.stopMomentum() }
-            if !active { activate?() }
-            if Preferences.shared.haptics { UISelectionFeedbackGenerator(view: self).selectionChanged() }
-            terminal.selection = (p, p)
-        } else if hold.state == .changed, let (a, _) = terminal.selection {
+            if let program { waiting = Waiting(place: program.place, tap: nil) } else { mark() }
+        } else if hold.state == .changed, waiting == nil, let terminal, let (a, _) = terminal.selection,
+            let p = hit(at: hold.location(in: self))?.cell
+        {
             terminal.selection = (a, p)
         }
+    }
+
+    private func mark() {
+        guard let terminal, let p = hit(at: hold.location(in: self))?.cell else { return }
+        cancelGlide(settle: true)
+        if terminal.pages.parked { terminal.stopMomentum() }
+        if !active { activate?() }
+        if Preferences.shared.haptics { UISelectionFeedbackGenerator(view: self).selectionChanged() }
+        terminal.selection = (p, p)
     }
 
     private var initialSize = 13.0
@@ -908,6 +942,7 @@ final class GridView: UIView {
     private func cancelGlide(settle: Bool) {
         clock?.invalidate()
         clock = nil
+        waiting = nil
         pictures.rest()
         if dragging { interrupted = true }
         if program != nil {
@@ -942,8 +977,11 @@ final class GridView: UIView {
                     on: self, surface: surface, pictures: pictures, scale: scale, caret: active,
                     until: CACurrentMediaTime() + Self.ahead)
             } else {
+                // Where another row came there meanwhile nothing is given to anybody.
+                let waited = waiting.flatMap { program.isStill && abs(program.place - $0.place) < 0.01 ? $0 : nil }
                 memory = program.memory
                 cancelGlide(settle: false)
+                if let waited { give(waited) }
             }
             return
         }
