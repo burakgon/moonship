@@ -865,7 +865,7 @@ struct WorkspaceList: View {
     private func listed(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let first = row.id == page.rows.first?.id && fleet.computers.count < 2
         let place = ListPlace(host: host.id, row: row.id)
-        let grip = RowGrip(place: place, carrier: carrier) { lift(row, of: page, on: host, $0) }
+        let grip = RowGrip(place: place, carrier: carrier) { lift(row, of: page, on: host) }
         let room: CGFloat =
             switch row.kind {
             // Its plane sets it apart from the rows above it by itself.
@@ -903,13 +903,16 @@ struct WorkspaceList: View {
     }
 
     /// What a person takes hold of with a row: what it is of, with all that is
-    /// its own, where that has another place to go to.
-    private func lift(_ row: ListRow, of page: ListPage, on host: Computer, _ face: RowGrip.Face) -> ListLift? {
-        guard let thing = page.thing(of: row), let hold = ListHold(thing, on: page) else { return nil }
-        let folds = [.group, .project].contains(row.kind) && !page.folded.contains(thing.word)
+    /// its own. Of a list that leaves something out nothing is taken.
+    private func lift(_ row: ListRow, of page: ListPage, on host: Computer) -> ListLift? {
+        switch row.kind {
+        case .helper, .away: return nil
+        case .group, .project, .task, .agent: guard page.whole else { return nil }
+        }
+        let hold = page.thing(of: row).flatMap { ListHold($0, on: page) }
         return ListLift(
-            hold: hold, refused: arranger(host).refusal(of: thing), picture: picture(row, of: page, on: host, face),
-            folded: folds ? picture(row, of: hold.home, on: host, face) : nil, above: fleet.computers.count > 1,
+            hold: hold, refused: hold.flatMap { arranger(host).refusal(of: $0.thing) },
+            picture: { picture(row, of: hold?.home ?? page, on: host, $0) }, above: fleet.computers.count > 1,
             below: fleet.computers.last !== host)
     }
 
@@ -946,7 +949,7 @@ struct WorkspaceList: View {
             case .agent(let n): entry.agents[n].id
             case .helper(let n): entry.helpers[n].under
             default: nil
-        }
+            }
         if let agent, page.steps(of: .agent(agent)) != (nil, nil) { return .agent(agent) }
         guard row.kind != .group, row.kind != .project else { return page.thing(of: row) }
         return entry.own ? .project(entry.root) : entry.row.workspace.map { .workspace($0.id.word) }

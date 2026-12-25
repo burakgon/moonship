@@ -15,6 +15,8 @@ import XCTest
 ///   `tap:ID`, `middle:ID` (its middle, where a bar covers a part of it),
 ///   `label:TEXT` (a button or text by its label), `press:ID` (held),
 ///   `swipeleft:ID`, `swiperight:ID`, `drag:X,Y,TOX,TOY` (points of the screen),
+///   `carry:X,Y,TOX,TOY,REST,HELD` (held for so many seconds, then moved, and
+///   let go of after a rest there),
 ///   `type:TEXT`, `back`, `wait:SECONDS`,
 ///   `scroll` (one swipe up of what is in front), `down` (one swipe down).
 ///   `turn:left`, `turn:right`, `turn:up` (the device, which stays so).
@@ -90,6 +92,13 @@ final class Pictures: XCTestCase {
             let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
             origin.withOffset(.init(dx: at[0], dy: at[1])).press(
                 forDuration: 0.02, thenDragTo: origin.withOffset(.init(dx: at[2], dy: at[3])))
+        case "carry":
+            let at = value.split(separator: ",").compactMap { Double($0) }
+            guard at.count == 6 else { throw XCTSkip("No carry \(value)") }
+            let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(.init(dx: at[0], dy: at[1])).press(
+                forDuration: at[5], thenDragTo: origin.withOffset(.init(dx: at[2], dy: at[3])), withVelocity: 600,
+                thenHoldForDuration: at[4])
         case "type": app.typeText(value)
         case "turn":
             let ways: [String: UIDeviceOrientation] = [

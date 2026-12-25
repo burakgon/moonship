@@ -4865,7 +4865,7 @@ final class Flows: XCTestCase {
     private func carry(_ row: String, over other: String, at part: CGFloat, rest: TimeInterval = 0.3) {
         let place = button(other).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: part))
         button(row).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-            .press(forDuration: 0.8, thenDragTo: place, withVelocity: 260, thenHoldForDuration: rest)
+            .press(forDuration: 1.2, thenDragTo: place, withVelocity: 260, thenHoldForDuration: rest)
     }
 
     /// Rows of the list are held and moved (MS_TEST_SCENE=list): an agent
@@ -8696,7 +8696,7 @@ final class Flows: XCTestCase {
         func carry(_ words: String, to other: String, at part: CGFloat) {
             let place = app.staticTexts[other].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: part))
             app.staticTexts[words].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.8, thenDragTo: place, withVelocity: 260, thenHoldForDuration: 0.3)
+                .press(forDuration: 1.2, thenDragTo: place, withVelocity: 260, thenHoldForDuration: 0.3)
         }
         waits(first, second, third)
         carry(third, to: first, at: 0.2)
