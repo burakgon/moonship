@@ -490,10 +490,17 @@ impl Files {
             let before = self.watch.stamp.take().filter(|(p, _)| Some(p) == path.as_ref()).map(|(_, stamp)| stamp);
             match answer {
                 Ok(Answer::Info(info)) => {
+                    // The first look has none before it: only its size tells
+                    // that a file changed since it was read, as while the
+                    // window was out of sight.
+                    let other = match before {
+                        Some(before) => before != info.stamp,
+                        None => self.editor.as_ref().is_some_and(|e| !e.doc.may_be(info.size)),
+                    };
                     if let Some(path) = path {
                         self.watch.stamp = Some((path, info.stamp));
                     }
-                    if before.is_some_and(|b| b != info.stamp) && self.pending.is_none() && self.outside.is_none()
+                    if other && self.pending.is_none() && self.outside.is_none()
                         && let Some(view) = view
                     {
                         self.quiet_check = true;

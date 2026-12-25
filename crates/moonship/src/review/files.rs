@@ -173,6 +173,15 @@ pub struct Document {
     /// clock: 0 where that is not told.
     pub created: u64,
 }
+impl Document {
+    /// Whether a file of `size` bytes may still be as it was read here. The
+    /// mark of three bytes that some begin with is in no text.
+    pub fn may_be(&self, size: u64) -> bool {
+        let lines = if self.crlf { self.text.matches('\n').count() } else { 0 };
+        let read = (self.text.len() + lines) as u64;
+        size == read || size == read + 3
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     List(Catalog),

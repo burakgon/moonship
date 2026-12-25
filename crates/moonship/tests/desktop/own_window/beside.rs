@@ -31,3 +31,21 @@ fn a_window_in_sight_keeps_up_with_what_it_shows_while_the_keys_are_in_another()
     see(&mut app, "\nexplorer-file new.txt ");
     until(|| text(&mut app) == "Written there");
 }
+
+/// Nor of one that changed after it was read and before the window looked at
+/// it for the first time, which it does once it has the keys.
+#[test]
+fn a_file_that_changed_before_the_first_look_at_it_is_read_again() {
+    let host = Client::new();
+    let beside = terminal_in(&host, "Atlas", "Notes");
+    let file = host.0.join("Atlas/notes.txt");
+    std::fs::write(&file, "Original\n").unwrap();
+    let mut app = main_window(&host, &beside);
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfiles-lines ");
+    assert_eq!(text(&mut app), "Original");
+    std::fs::write(&file, "Written there\n").unwrap();
+    app.ask("focus in");
+    until(|| text(&mut app) == "Written there");
+}

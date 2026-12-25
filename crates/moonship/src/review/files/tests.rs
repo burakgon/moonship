@@ -93,6 +93,8 @@ fn atomic_save_preserves_mode_bom_newlines_and_does_not_leave_a_temporary_file()
     let (call, doc) = open(&repo, p);
     assert!(doc.crlf && doc.editable);
     assert_eq!(doc.text, "one\ntwo\n");
+    let size = fs::metadata(repo.0.join(p)).unwrap().len();
+    assert!(doc.may_be(size) && !doc.may_be(size - 1) && !doc.may_be(size + 1));
     let save = call.clone().save(doc.revision, "one\nüç\n".into());
     let saved = save.perform(&repo.0).unwrap();
     assert_eq!(saved, call.perform(&repo.0).unwrap());
