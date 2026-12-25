@@ -13,6 +13,7 @@ mod fields;
 mod tests;
 mod way_out;
 
+use super::agents::Copied;
 use super::{
     connection::Connection,
     glyphs::Style,
@@ -573,7 +574,7 @@ pub struct McpPage {
     /// The row whose × asks first.
     asks: Option<usize>,
     /// What Paste .env… found, to be added or not.
-    env: Option<Vec<(String, String)>>,
+    env: Option<Copied>,
     /// What to show once its computer told its list.
     wants: Option<Show>,
     /// Questions that came with an answer, till one can be asked.
@@ -1745,7 +1746,7 @@ impl McpPage {
             col.put(Part::Button(Spot::PasteEnv, PASTE_ENV.into(), Kind::Plain, false), r);
         }
         col.y += px(CONTROL + 8.);
-        if let Some(found) = &self.env {
+        if let Some((found, _)) = self.env.as_ref().and_then(Copied::found) {
             let says = match found.len() {
                 0 => "The clipboard holds no NAME=value lines. Copy the lines of a .env file, then press Paste .env… again.".to_owned(),
                 n => {
@@ -2120,6 +2121,16 @@ impl McpPage {
                 }
             }
         }
+    }
+
+    /// What the clipboard holds, where Paste .env… asked for it and what it
+    /// was pressed in still shows. Whether it was asked here.
+    pub fn pasteboard_told(&mut self, asked: usize, text: &str) -> bool {
+        if self.env != Some(Copied::Asked(asked)) {
+            return false;
+        }
+        self.env = Some(Copied::Found(last_of_each(super::agents::pasted_variables(text).unwrap_or_default(), false), 0));
+        true
     }
 
     /// Esc: a field of a server is as it was, the form is put away as it is,
@@ -2534,9 +2545,9 @@ impl McpPage {
                 self.focus = self.focus.take().map(|_| Spot::Cross(at));
             }
             Spot::AddValue => self.add_value(),
-            Spot::PasteEnv => self.env = Some(last_of_each(super::agents::pasted_variables(&view.pasteboard_text().unwrap_or_default()).unwrap_or_default(), false)),
+            Spot::PasteEnv => self.env = Some(Copied::Asked(view.ask_pasteboard(false))),
             Spot::PasteAdd => {
-                if let Some(pairs) = self.env.take() {
+                if let Some(Copied::Found(pairs, _)) = self.env.take() {
                     self.add_rows(pairs, waker);
                 }
                 self.focus = None;

@@ -76,6 +76,24 @@ impl Row {
     }
 }
 
+/// What Paste .env… found on the clipboard, shown before it goes in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Copied {
+    /// The clipboard is asked, by this number: it may answer later.
+    Asked(usize),
+    /// Each name and its value, and how many lines are left out.
+    Found(Vec<(String, String)>, usize),
+}
+
+impl Copied {
+    pub fn found(&self) -> Option<(&[(String, String)], usize)> {
+        match self {
+            Copied::Asked(_) => None,
+            Copied::Found(pairs, left) => Some((pairs, *left)),
+        }
+    }
+}
+
 /// An answer of the profile's computer on its way.
 type Answer = mpsc::Receiver<Result<String, String>>;
 
@@ -843,6 +861,25 @@ impl Agents {
         }
         self.refill_env();
         self.focus = Some(Spot::Field(Control::EnvName(field_at(self.empty_row()))));
+        true
+    }
+
+    /// What Paste .env… found, once the clipboard told it.
+    pub(super) fn env_found(&self) -> Option<(&[(String, String)], usize)> {
+        self.env_paste.as_ref()?.found()
+    }
+
+    /// What the clipboard holds, where Paste .env… asked for it and the
+    /// account it was pressed for still shows. Whether it was asked here.
+    pub fn pasteboard_told(&mut self, asked: usize, text: &str) -> bool {
+        if self.env_paste != Some(Copied::Asked(asked)) {
+            return false;
+        }
+        let mut found = pasted(text).unwrap_or_default();
+        found.retain(|(name, _)| !name.is_empty());
+        let left = found.len().saturating_sub(MOST_PASTED);
+        found.truncate(MOST_PASTED);
+        self.env_paste = Some(Copied::Found(found, left));
         true
     }
 

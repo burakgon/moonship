@@ -645,10 +645,7 @@ fn the_menu_of_the_cards_terminal_pastes_into_it() {
     let pair = two();
     let mut app = on_both(&pair);
     asked_for_the_code(&mut app);
-    if cfg!(target_os = "linux") {
-        // As the system's clipboard, which answers once it is asked.
-        assert_eq!(app.ask("pasteboard waits").trim(), "ok");
-    }
+    super::dropping::clipboard_waits(&mut app);
     // The keys are not the Terminal's: what is pasted from its menu is.
     send_key(&mut app, 0x35, 0);
     until(|| !line(&mut app, "button agents-elsewhere-terminal ").contains(" focused "));
@@ -658,6 +655,7 @@ fn the_menu_of_the_cards_terminal_pastes_into_it() {
     }
     super::links::press_row(&mut app, "", "Paste");
     send_key(&mut app, 0x24, 0);
+    super::dropping::clipboard_answers(&mut app);
     see(&mut app, " | 1 Account Is Ready on studio\n");
 }
 

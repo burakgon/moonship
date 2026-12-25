@@ -551,15 +551,7 @@ impl Viewer {
                         }
                     }
                     What::Copy => self.handle(view, Event::Copy),
-                    What::Paste => {
-                        // The clipboard tells at once on a Mac alone.
-                        #[cfg(target_os = "macos")]
-                        if let Some(text) = view.pasteboard_text() {
-                            self.handle(view, Event::Paste(text));
-                        }
-                        #[cfg(not(target_os = "macos"))]
-                        view.read_paste();
-                    }
+                    What::Paste => view.read_paste(),
                 }
                 true
             }

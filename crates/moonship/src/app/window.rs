@@ -2103,7 +2103,7 @@ impl Viewer {
             if let Some(id) = select { self.look_at(view, id); }
             self.chat_wants(view);
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-                reply_text(&view.pasteboard_text().unwrap_or_default());
+                reply_text(&view.private_pasteboard_text().unwrap_or_default());
             }
             return true;
         }
@@ -2189,6 +2189,18 @@ impl Viewer {
         self.missed
     }
 
+    /// What the clipboard holds goes to what asked for it, whatever is in
+    /// front by now; to nothing where that is gone.
+    fn pasteboard_told(&mut self, view: View, asked: usize, text: &str) {
+        let told = self.talks.pasteboard_told(view, asked, text)
+            || self.agents_card.as_mut().is_some_and(|page| page.pasteboard_told(asked, text))
+            || self.mcp_page.pasteboard_told(asked, text)
+            || self.projects_page.as_mut().is_some_and(|page| page.pasteboard_told(asked, text));
+        if told {
+            view.request_frame();
+        }
+    }
+
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
         if let Event::Command(number) = event && self.command_led_away(view, number) {
@@ -2207,6 +2219,9 @@ impl Viewer {
             self.half_made = !text.is_empty();
         }
         self.clear_middle();
+        if let Event::Pasteboard { asked, text } = event {
+            return self.pasteboard_told(view, asked, &text.unwrap_or_default());
+        }
         // What was closed last comes back whatever is in front by now, and
         // with its computer out of reach.
         if matches!(event, Event::Command(number) if number == Command::ReopenTab as isize) && self.undo_close(view) {
@@ -2357,7 +2372,7 @@ impl Viewer {
             }
             Event::Open(path) => self.open_folder(view, &path),
             // Taken before anything that is in front here: see `event`.
-            Event::Folder(_) | Event::Reopen => {}
+            Event::Folder(_) | Event::Pasteboard { .. } | Event::Reopen => {}
             Event::Files(paths) => {
                 if let Some(bar) = &self.bar {
                     self.talks.attach(&self.connection, bar, &paths);
@@ -2939,13 +2954,13 @@ impl Viewer {
                     eprintln!("moonship: cannot copy: {reason}");
                 }
                 if std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
             }
             Event::Copy if let Some(pane) = self.panes.get_mut(self.focused).filter(|pane| pane.copying()) => {
                 pane.copy_command(view);
                 if !pane.copy_pending() && std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
             }
             // The whole Terminal's text is the Core's, and that of rows out
@@ -2961,7 +2976,7 @@ impl Viewer {
                     eprintln!("moonship: cannot copy: {reason}");
                 }
                 if std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
             }
         }
@@ -3130,7 +3145,7 @@ impl Viewer {
                 eprintln!("moonship: cannot copy: {reason}");
             }
             if std::mem::take(&mut self.copy_wanted) {
-                reply_text(&view.pasteboard_text().unwrap_or_default());
+                reply_text(&view.private_pasteboard_text().unwrap_or_default());
             }
         }
         for (count, answers) in std::mem::take(&mut self.foregrounds) {
@@ -3163,7 +3178,7 @@ impl Viewer {
             let copying = pane.copy_pending();
             let (changed, done) = pane.woken(view);
             if copying && !pane.copy_pending() && std::mem::take(&mut self.copy_wanted) {
-                reply_text(&view.pasteboard_text().unwrap_or_default());
+                reply_text(&view.private_pasteboard_text().unwrap_or_default());
             }
             if changed {
                 view.request_frame();
@@ -4936,11 +4951,17 @@ impl Viewer {
             ["tabbing"] => reply_text(&view.tabbing_mode().to_string()),
             ["collection-behavior"] => reply_text(&format!("{:x}", view.collection_behavior())),
             ["draggable"] => reply_text(&view.press_moves_window().to_string()),
-            ["pasteboard"] => reply_text(&view.pasteboard_text().unwrap_or_default()),
-            // From now on it tells what it holds as the system's does.
+            ["pasteboard"] => reply_text(&view.private_pasteboard_text().unwrap_or_default()),
+            // From now on it answers as the system's does, later: at
+            // `pasteboard answers`.
             #[cfg(target_os = "linux")]
             ["pasteboard", "waits"] => {
                 view.private_pasteboard_waits();
+                reply(Ok(()));
+            }
+            #[cfg(target_os = "linux")]
+            ["pasteboard", "answers"] => {
+                view.private_pasteboard_answers();
                 reply(Ok(()));
             }
             // Answered with what was copied, once Copy is handled: after this.

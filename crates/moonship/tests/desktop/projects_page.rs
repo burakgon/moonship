@@ -619,3 +619,24 @@ fn add_project_names_the_folder_a_new_project_gets() {
     app.click("button projects-make");
     until(|| app.scene().lines().any(|line| line.contains(" done | Made ~/") && line.contains("/My Lantern.")));
 }
+
+/// An address that was copied is offered in Add Project, on Linux as soon as
+/// the clipboard told it, while none is typed.
+#[test]
+fn add_project_offers_the_address_that_was_copied() {
+    const ADDRESS: &str = "https://github.com/orbit/lantern.git";
+    let host = Client::new();
+    project(&host, "Orbit");
+    let mut app = page(&host, &["local.Orbit"]);
+    app.ask(&format!("paste {ADDRESS}"));
+    super::dropping::clipboard_waits(&mut app);
+    app.ask("command 340");
+    see(&mut app, "\nprojects-choice mode-address ");
+    app.click("projects-choice mode-address");
+    see(&mut app, "\nprojects-field address ");
+    super::dropping::clipboard_answers(&mut app);
+    until(|| app.scene().lines().any(|line| line.starts_with("button projects-paste ") && line.ends_with(&format!(" | Paste {ADDRESS}"))));
+    app.click("button projects-paste");
+    until(|| field(&mut app, "address").as_deref() == Some(ADDRESS));
+    until(|| !app.scene().contains("\nbutton projects-paste "));
+}

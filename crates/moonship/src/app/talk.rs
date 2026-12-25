@@ -1057,6 +1057,18 @@ impl Talks {
         }
     }
 
+    /// What the clipboard holds, for the chat that asked for it: its words
+    /// go in as they are. Whether one of these did.
+    pub fn pasteboard_told(&mut self, view: View, asked: usize, text: &str) -> bool {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|talk| talk.composer.asked == Some(asked)) else { return false };
+        talk.composer.asked = None;
+        if !text.is_empty() {
+            talk.insert(text);
+        }
+        Self::hand_over(view, talk, &mut self.wants);
+        true
+    }
+
     /// The source of the last thing the agent said in the chat of `id`.
     pub fn last_answer(&self, route: &Connection, id: u32) -> Option<String> {
         let talks = self.talks.borrow();

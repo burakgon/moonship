@@ -634,7 +634,7 @@ impl Viewer {
             Event::Copy => {
                 self.copy_chosen(view, true);
                 if std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
                 true
             }
@@ -812,7 +812,7 @@ impl Viewer {
                     let _ = view.set_pasteboard_text(s);
                 }
                 if std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
             }
             Event::Command(n) => match Command::numbered(*n) {

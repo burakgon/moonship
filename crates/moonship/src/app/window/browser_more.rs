@@ -537,7 +537,7 @@ impl Viewer {
                     let _ = view.set_pasteboard_text(&words);
                 }
                 if std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
                 return true;
             }
@@ -1125,7 +1125,7 @@ impl Viewer {
                     let _ = view.set_pasteboard_text(&words);
                 }
                 if std::mem::take(&mut self.copy_wanted) {
-                    reply_text(&view.pasteboard_text().unwrap_or_default());
+                    reply_text(&view.private_pasteboard_text().unwrap_or_default());
                 }
                 return true;
             }

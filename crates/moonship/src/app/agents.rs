@@ -27,7 +27,7 @@ pub mod usage;
 
 pub use page::{LeftOut, Outcome, Spot, Why, goes, offered, page_on};
 /// How a paste of `NAME=value` lines is read, for a project's variables too.
-pub(super) use environment::pasted as pasted_variables;
+pub(super) use environment::{Copied, pasted as pasted_variables};
 
 /// A computer's part of the page: its tab.
 pub struct Section {
@@ -811,9 +811,7 @@ pub struct Agents {
     env_removing: Option<usize>,
     /// How many lines the last paste into a row left out.
     env_left_out: usize,
-    /// What Paste .env… found on the clipboard, shown before it is added:
-    /// each name and its value, and how many lines it left out.
-    pub(crate) env_paste: Option<(Vec<(String, String)>, usize)>,
+    pub(crate) env_paste: Option<Copied>,
     form_shown: Vec<String>,
     /// What was kept last, for Saved beside it, and when.
     saved: Option<(environment::Kept, Instant)>,

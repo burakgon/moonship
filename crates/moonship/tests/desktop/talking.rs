@@ -2038,6 +2038,32 @@ fn a_pasted_text_the_message_has_no_room_for_stays_a_file() {
     assert!(app.scene().contains("| files Pasted text"));
 }
 
+/// ⌘⇧V, on Linux Ctrl+Alt+V, pastes a long text as the words it is. The
+/// clipboard may answer late: what is typed by then comes after them.
+#[test]
+fn a_long_paste_as_words_comes_before_what_is_typed_next() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let long = vec!["A frame at rest."; 80].join("\\n");
+    app.ask(&format!("paste-lines {long}"));
+    see(&mut app, "| files Pasted text");
+    until(|| !app.scene().contains("(on its way)"));
+    app.click("talk-dock unfile-0");
+    until(|| !app.scene().contains("| files Pasted text"));
+    super::dropping::clipboard_waits(&mut app);
+    press(&mut app, 0x9, if cfg!(target_os = "linux") { CONTROL | OPTION } else { COMMAND | SHIFT }, ["v"; 3]);
+    app.ask("commit  And this.");
+    if cfg!(target_os = "linux") {
+        assert_eq!(composer(&mut app), "");
+    }
+    super::dropping::clipboard_answers(&mut app);
+    until(|| written(&app.scene()).is_some_and(|words| words.starts_with("A frame at rest.") && words.ends_with("A frame at rest. And this.")));
+    assert!(!app.scene().contains("| files Pasted text"), "{}", app.scene());
+}
+
 /// A picture past what an agent is given whole goes by its path also
 /// after its draft was put aside and taken up again, and the conversation
 /// says so (0.29: one picture rule for every agent).

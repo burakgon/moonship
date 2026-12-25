@@ -558,7 +558,7 @@ impl Viewer {
     /// Tells the control channel what a Copy left on the pasteboard.
     pub(super) fn copy_told(&mut self, view: View, event: &Event) {
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-            reply_text(&view.pasteboard_text().unwrap_or_default());
+            reply_text(&view.private_pasteboard_text().unwrap_or_default());
         }
     }
 

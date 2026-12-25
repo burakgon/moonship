@@ -141,7 +141,7 @@ fn what_is_asked_of_a_variable_stands_right_too() {
         let mut page = every_state();
         show(&mut page, server("search"));
         page.asks = asks;
-        page.env = env.map(|n| (0..n).map(|at| (format!("A_LONG_VARIABLE_{at}"), String::from("1"))).collect());
+        page.env = env.map(|n| Copied::Found((0..n).map(|at| (format!("A_LONG_VARIABLE_{at}"), String::from("1"))).collect(), 0));
         sizes(|size, scale, place, at| {
             page.inside = Some(place);
             let laid = page.lay_out(size, scale);

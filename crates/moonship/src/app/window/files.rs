@@ -179,7 +179,7 @@ impl Viewer {
         }
         let Some(f) = &mut self.files else { return handled };
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
-            reply_text(&view.pasteboard_text().unwrap_or_default())
+            reply_text(&view.private_pasteboard_text().unwrap_or_default())
         }
         match result {
             Outcome::Stay => {

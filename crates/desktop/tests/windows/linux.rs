@@ -33,6 +33,7 @@ pub const SHOWN: &[(&str, fn())] = &[
     ("a_window_goes_on_while_a_menu_of_another_is_open", a_window_goes_on_while_a_menu_of_another_is_open),
     ("a_folder_is_for_the_window_that_asked", a_folder_is_for_the_window_that_asked),
     ("a_paste_is_for_the_window_that_asked", a_paste_is_for_the_window_that_asked),
+    ("a_question_to_the_clipboard_is_answered_by_its_number", a_question_to_the_clipboard_is_answered_by_its_number),
     ("a_picture_is_for_the_window_that_asked", a_picture_is_for_the_window_that_asked),
     ("the_keyboard_and_the_pointer_are_of_the_window_they_are_in", the_keyboard_and_the_pointer_are_of_the_window_they_are_in),
     ("a_window_closes_in_the_middle_of_what_a_person_does_in_it", a_window_closes_in_the_middle_of_what_a_person_does_in_it),
@@ -501,9 +502,10 @@ fn a_window_that_went_answers_with_nothing() {
     view.release_private_pasteboard();
     view.cancel_paste();
     view.read_paste();
+    view.ask_pasteboard(true);
     assert!(view.next_drawable().is_none());
     assert_eq!((view.size(), view.text_cursor(), view.option()), ((0, 0, 1.), [0; 4], OptionKey::default()));
-    assert_eq!((view.window_title(), view.menu_title(7), view.held_tip(), view.pasteboard_text(), view.pending_paste()), Default::default());
+    assert_eq!((view.window_title(), view.menu_title(7), view.held_tip(), view.private_pasteboard_text(), view.pending_paste()), Default::default());
     assert!(!(view.put_tip_away() || view.on_screen() || view.maximized() || view.checked(7) || view.claim_opening_paste()));
     assert!(!(view.move_window() || view.title_bar_press(1)));
     turn(Duration::from_millis(50));
@@ -877,6 +879,31 @@ fn a_paste_is_for_the_window_that_asked() {
     assert_eq!(heard.once("other", pasted), ["wake", pasted]);
     turn(Duration::from_millis(50));
     assert_eq!((heard.of("one"), heard.of("other")), (vec!["wake".to_owned()], vec![]));
+}
+
+fn a_question_to_the_clipboard_is_answered_by_its_number() {
+    let heard = Heard::default();
+    let (one, other) = (open("one", &heard), open("other", &heard));
+    other.view().set_pasteboard_text("words").unwrap();
+    let told = |asked: usize| format!("pasteboard {{ asked: {asked}, text: some(\"words\") }}");
+    // What is typed meanwhile comes after it where that is asked for.
+    let asked = one.view().ask_pasteboard(true);
+    one.view().key(&letter("a")).unwrap();
+    assert_eq!(heard.once("one", "key a"), [told(asked), "key a".into()]);
+    let asked = other.view().ask_pasteboard(false);
+    other.view().key(&letter("b")).unwrap();
+    assert_eq!(heard.once("other", &told(asked)), ["key b".into(), told(asked)]);
+    // One given up is not answered, one asked beside it is.
+    let beside = one.view().ask_pasteboard(false);
+    one.view().ask_pasteboard(true);
+    one.view().cancel_paste();
+    one.view().key(&letter("a")).unwrap();
+    assert_eq!(heard.once("one", &told(beside)), ["key a".into(), told(beside)]);
+    // The answer to one that closed meanwhile is nobody's.
+    one.view().ask_pasteboard(true);
+    drop(one);
+    turn(Duration::from_millis(50));
+    assert_eq!((heard.of("one"), heard.of("other")), (vec![], vec![]));
 }
 
 fn a_picture_is_for_the_window_that_asked() {

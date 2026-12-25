@@ -28,13 +28,13 @@ impl Viewer {
             self.settings_section(view, "projects");
         }
         let waker = view.waker();
-        let paste = matches!(pick, Pick::Add).then(|| pasted_address(view)).flatten();
+        let asked = matches!(pick, Pick::Add).then(|| view.ask_pasteboard(false));
         if let Some(page) = &mut self.projects_page {
             if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
                 page.go_to_tab(at, &waker);
             }
-            if paste.is_some() {
-                page.adding.paste = paste;
+            if asked.is_some() {
+                page.adding.asked = asked;
             }
             page.choose(pick, &waker);
             return;
@@ -58,7 +58,7 @@ impl Viewer {
         if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
             page.tab = at;
         }
-        page.adding.paste = paste;
+        page.adding.asked = asked;
         page.choose(pick, &waker);
         self.projects_page = Some(page);
         self.pressed = None;
@@ -470,16 +470,4 @@ fn starts(bar: &Bar) -> Option<Vec<(String, String)>> {
     bar.projects.last_start.as_ref().filter(|last| last.carries)?;
     let profiles = bar.projects.profiles.as_ref()?;
     Some(profiles.iter().filter(|profile| !profile.hidden).map(|profile| (profile.id.clone(), profile.title.clone())).collect())
-}
-
-/// An address of a repository on the pasteboard, to offer in Add Project.
-fn pasted_address(view: View) -> Option<String> {
-    let text = view.pasteboard_text()?;
-    let text = text.trim();
-    if text.is_empty() || text.len() > 512 || text.contains(char::is_whitespace) {
-        return None;
-    }
-    let address = crate::projects::address::read(text, crate::projects::address::Protocol::Https).ok()?;
-    // A folder of this computer is no address to clone from.
-    (!address.local).then(|| text.to_owned())
 }

@@ -1308,9 +1308,7 @@ impl Talk {
             // and has the key first.
             let as_they_are = if cfg!(target_os = "linux") { option && !shift } else { shift && !option };
             if primary && as_they_are && key.base.eq_ignore_ascii_case("v") {
-                if let Some(text) = view.pasteboard_text() {
-                    self.insert(&text);
-                }
+                self.composer.asked = Some(view.ask_pasteboard(true));
                 return true;
             }
         }

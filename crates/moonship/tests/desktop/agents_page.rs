@@ -1292,6 +1292,37 @@ fn what_paste_env_found_for_one_profile_is_not_offered_to_the_next() {
     assert!(!app.scene().contains("\nbutton agents-paste-add "), "{}", app.scene());
 }
 
+/// The clipboard of Linux may answer late. What it holds is for the profile
+/// that Paste .env… was pressed for, while that one shows.
+#[cfg(target_os = "linux")]
+#[test]
+fn paste_env_waits_for_the_clipboard_and_takes_it_for_its_own_profile_alone() {
+    let host = Client::new();
+    let now = clock();
+    lab(&host.0, now);
+    let mut app = window(&host, now, (1360, 850));
+    open_page(&mut app);
+    app.ask("paste-lines HTTPS_PROXY=http://proxy:3128\\nLANG=C");
+    super::dropping::clipboard_waits(&mut app);
+    see(&mut app, "\nagents-account local.claude@work ");
+    app.click("agents-account local.claude@work");
+    see(&mut app, "\nagents-detail local.claude@work ");
+    settled(&mut app);
+    to_variables(&mut app);
+    app.click("button agents-paste-env local.claude@work");
+    assert!(!app.scene().contains("on the clipboard") && !app.scene().contains("The clipboard holds"), "{}", app.scene());
+    super::dropping::clipboard_answers(&mut app);
+    see(&mut app, " | Add 2 Variables");
+    assert!(app.scene().contains(" | Found 2 variables on the clipboard, "), "{}", app.scene());
+    // Asked again, and answered once another one shows.
+    app.click("button agents-paste-env local.claude@work");
+    app.click("agents-account local.claude");
+    see(&mut app, "\nagents-detail local.claude ");
+    super::dropping::clipboard_answers(&mut app);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!app.scene().contains("on the clipboard"), "{}", app.scene());
+}
+
 /// An answer about one profile that comes while another one's field is typed
 /// in leaves that field as it is, with the keys: what had been typed there
 /// went, as its computer answered late.

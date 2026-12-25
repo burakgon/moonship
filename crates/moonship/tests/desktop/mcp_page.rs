@@ -584,7 +584,9 @@ fn lines_of_an_env_file_are_one_change_and_one_try() {
     page(&mut app, &answers);
     copy(&mut app, "# time\\nREGION=eu\\nexport TIME_KEY='a b'\\nREGION=us");
     press(&mut app, "row-new");
+    super::dropping::clipboard_waits(&mut app);
     press(&mut app, "paste-env");
+    super::dropping::clipboard_answers(&mut app);
     says(&mut app, "Found 2 variables on the clipboard: TIME_KEY, REGION.");
     assert!(!answers.asked().contains(" set "), "{}", answers.asked());
     press(&mut app, "paste-add");

@@ -113,6 +113,8 @@ pub struct Composer {
     /// How far back ↑ went through what was said, and what was written
     /// before it did.
     pub recall: Option<(usize, String)>,
+    /// The question to the clipboard for words to paste as they are.
+    pub asked: Option<usize>,
     pub menu: Option<Menu>,
     /// The agent's commands, once asked: name, what it does, what follows.
     pub commands: Option<Vec<(String, String, String)>>,
@@ -318,6 +320,7 @@ impl Composer {
             quotes: vec![],
             editing: None,
             recall: None,
+            asked: None,
             menu: None,
             commands: None,
             asked_commands: false,

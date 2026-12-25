@@ -154,6 +154,12 @@ pub enum Event {
     Visible(bool),
     /// Paste was chosen: the text on the pasteboard.
     Paste(String),
+    /// What [`View::ask_pasteboard`] asked for, by the number it gave: the
+    /// text on the pasteboard, none if there is no text.
+    Pasteboard {
+        asked: usize,
+        text: Option<String>,
+    },
     /// Paste was chosen with a picture on the pasteboard and no text: the
     /// PNG file it was written to, in a folder of the application's own.
     Picture(String),

@@ -17,7 +17,7 @@ use super::super::{
     look::{self as the, State as Face_},
     theme::{Rgb, Theme, scale as the_scale},
 };
-use super::environment::{self, DOTS, Half, Kept};
+use super::environment::{self, Copied, DOTS, Half, Kept};
 use super::{Act, Agents, Given, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
 use crate::agents::Agent;
 use crate::updates;
@@ -716,7 +716,7 @@ impl Agents {
     /// form or the pasted variables, whose own main button is, stand open,
     /// or an updater asks something, whose Answer… is.
     fn update_look(&self) -> Look {
-        if self.adding.is_some() || self.env_paste.is_some() || self.one_asks() { Look::Plain } else { Look::Primary }
+        if self.adding.is_some() || self.env_found().is_some() || self.one_asks() { Look::Plain } else { Look::Primary }
     }
 
     /// The reading of an account of the chosen computer.
@@ -1036,14 +1036,14 @@ impl Agents {
             *y += px(CONTROL) + gap;
         }
         // What Paste .env… found, to add or not.
-        if let Some((found, left)) = self.env_paste.as_ref().filter(|_| editable) {
+        if let Some((found, left)) = self.env_found().filter(|_| editable) {
             let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
             let said = match found.len() {
                 0 => "The clipboard holds no NAME=value lines. Copy the lines of a .env file, then press Paste .env… again.".to_owned(),
                 n => {
                     let shown = names.iter().take(8).copied().collect::<Vec<_>>().join(", ");
                     let more = if n > 8 { format!(" and {} more", n - 8) } else { String::new() };
-                    let out = if *left > 0 { format!(" The other {left} lines are left out: {} at most at once.", environment::MOST_PASTED) } else { String::new() };
+                    let out = if left > 0 { format!(" The other {left} lines are left out: {} at most at once.", environment::MOST_PASTED) } else { String::new() };
                     format!("Found {n} {} on the clipboard, to be added in plain text: {shown}{more}.{out}", if n == 1 { "variable" } else { "variables" })
                 }
             };
@@ -2240,20 +2240,9 @@ impl Agents {
             Spot::KeyRemove(_) => {}
             Spot::KeyKeep(_) => self.keep_key(),
             Spot::AddVariable => self.add_variable(),
-            Spot::PasteEnv => {
-                let text = view.pasteboard_text().unwrap_or_default();
-                self.env_paste = Some(match environment::pasted(&text) {
-                    Some(mut found) => {
-                        found.retain(|(name, _)| !name.is_empty());
-                        let left = found.len().saturating_sub(environment::MOST_PASTED);
-                        found.truncate(environment::MOST_PASTED);
-                        (found, left)
-                    }
-                    None => (Vec::new(), 0),
-                });
-            }
+            Spot::PasteEnv => self.env_paste = Some(Copied::Asked(view.ask_pasteboard(false))),
             Spot::PasteAdd => {
-                if let Some((found, left)) = self.env_paste.take() {
+                if let Some(Copied::Found(found, left)) = self.env_paste.take() {
                     self.add_pasted(found, left, waker);
                 }
             }

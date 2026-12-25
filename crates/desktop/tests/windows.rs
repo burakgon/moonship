@@ -43,6 +43,7 @@ const CASES: &[(&str, fn())] = &[
     ("a_window_closes_in_the_middle_of_its_own_event", a_window_closes_in_the_middle_of_its_own_event),
     ("a_window_opened_after_one_closed_starts_clean", a_window_opened_after_one_closed_starts_clean),
     ("each_window_shows_its_own_tip", each_window_shows_its_own_tip),
+    ("what_is_pasted_asked_and_typed_is_heard_in_that_order", what_is_pasted_asked_and_typed_is_heard_in_that_order),
     #[cfg(target_os = "linux")]
     ("each_window_keeps_its_size_under_its_name", each_window_keeps_its_size_under_its_name),
 ];
@@ -141,6 +142,7 @@ fn letter(of: &str) -> Key {
     let code = match of {
         "a" => 0,
         "b" => 11,
+        "c" => 8,
         "t" => 17,
         _ => panic!("where is {of} on the keyboard?"),
     };
@@ -504,6 +506,28 @@ fn a_window_opened_after_one_closed_starts_clean() {
     view.key(&letter("a")).unwrap();
     view.key(&new_tab()).unwrap();
     assert_eq!(heard.of("next"), ["key a", "command(7)"]);
+}
+
+/// On a pasteboard of the window's own, so that it is nobody's at work.
+fn what_is_pasted_asked_and_typed_is_heard_in_that_order() {
+    let heard = Heard::default();
+    let one = open("one", &heard);
+    let view = one.view();
+    assert_eq!(view.private_pasteboard_text(), None);
+    view.use_private_pasteboard(&format!("com.bgnresearch.moonship.test.windows.{}", std::process::id())).unwrap();
+    view.set_pasteboard_text("words").unwrap();
+    assert_eq!(view.private_pasteboard_text().as_deref(), Some("words"));
+    view.read_paste();
+    view.key(&letter("a")).unwrap();
+    let asked = view.ask_pasteboard(true);
+    view.key(&letter("b")).unwrap();
+    view.read_paste();
+    let beside = view.ask_pasteboard(false);
+    view.key(&letter("c")).unwrap();
+    assert_ne!(asked, beside);
+    let (pasted, told) = ("paste(\"words\")".to_owned(), |asked: usize| format!("pasteboard {{ asked: {asked}, text: some(\"words\") }}"));
+    assert_eq!(heard.once("one", "key c"), [pasted.clone(), "key a".into(), told(asked), "key b".into(), pasted, told(beside), "key c".into()]);
+    view.release_private_pasteboard();
 }
 
 fn each_window_shows_its_own_tip() {

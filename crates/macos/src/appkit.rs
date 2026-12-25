@@ -1648,8 +1648,9 @@ impl View {
         state.pasteboard.borrow().as_ref().map(Retained::id).ok_or_else(|| "no pasteboard".into())
     }
 
-    /// The text on the pasteboard Paste uses.
-    pub fn pasteboard_text(self) -> Option<String> {
+    /// The text on the pasteboard Paste uses. Only a Mac tells it at once:
+    /// `ask_pasteboard` is the way to it on every system.
+    fn pasteboard_text(self) -> Option<String> {
         let kind = cf::string(PLAIN_TEXT).ok()?;
         let Ok(pasteboard) = self.pasteboard() else {
             return state_of(self.0).pasteboard_stand_in.borrow().clone();
@@ -1662,6 +1663,28 @@ impl View {
                 (!text.is_null()).then(|| cf::text(text))
             }
         })
+    }
+
+    /// What the view's own pasteboard holds: for tests.
+    pub fn private_pasteboard_text(self) -> Option<String> {
+        state_of(self.0).pasteboard_name.borrow().is_some().then(|| self.pasteboard_text())?
+    }
+
+    /// Asks what text the pasteboard holds, for all else than Paste:
+    /// `Event::Pasteboard` tells it by the number given here, after the
+    /// event at hand. On Linux the program that copied it answers when it
+    /// likes, and `first` has what is typed meanwhile come after it.
+    pub fn ask_pasteboard(self, _first: bool) -> usize {
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let asked = NEXT.fetch_add(1, Ordering::Relaxed);
+        deliver(self.0, Event::Pasteboard { asked, text: self.pasteboard_text() });
+        asked
+    }
+
+    /// Chooses Paste, as the menu bar does.
+    pub fn read_paste(self) {
+        // SAFETY: a live view, which implements the method.
+        unsafe { paste_message(self.0, std::ptr::null_mut()) }
     }
 
     /// The files on the pasteboard Paste uses, as copied in the Finder, by

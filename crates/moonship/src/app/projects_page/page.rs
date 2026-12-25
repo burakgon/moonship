@@ -1700,8 +1700,21 @@ impl ProjectsPage {
             self.env.push(Var::default());
         }
         if control == Control::Address {
-            self.adding.paste = None;
+            (self.adding.paste, self.adding.asked) = (None, None);
         }
+    }
+
+    /// What the clipboard holds, where Add Project asked for it: an address
+    /// of a repository is offered. Whether it was asked here.
+    pub fn pasteboard_told(&mut self, asked: usize, text: &str) -> bool {
+        if self.adding.asked != Some(asked) {
+            return false;
+        }
+        self.adding.asked = None;
+        if let Some(address) = pasted_address(text) {
+            self.adding.paste = Some(address);
+        }
+        true
     }
 
     fn press(&mut self, spot: Spot, layout: &Layout, waker: &Waker) -> Outcome {
@@ -1754,7 +1767,7 @@ impl ProjectsPage {
             }
             Spot::Repo(name) => {
                 self.fields.insert(Control::Address, TextField::new(name, false));
-                self.adding.paste = None;
+                (self.adding.paste, self.adding.asked) = (None, None);
                 self.refused = None;
                 self.focus = Some(Spot::Act(Act::Clone));
             }
@@ -2873,6 +2886,17 @@ fn page_head<'a>(buttons: &'a [page::Button<'a>]) -> page::Head<'a> {
 /// What the line of the archived projects says.
 fn archived_words(count: usize, shown: bool) -> String {
     if shown { format!("{count} archived · Hide") } else { format!("{count} archived · Show") }
+}
+
+/// An address of a repository that was copied, to offer in Add Project.
+fn pasted_address(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 512 || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let address = crate::projects::address::read(text, crate::projects::address::Protocol::Https).ok()?;
+    // A folder of this computer is no address to clone from.
+    (!address.local).then(|| text.to_owned())
 }
 
 #[cfg(test)]

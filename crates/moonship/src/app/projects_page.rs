@@ -567,15 +567,17 @@ pub struct Adding {
     pub ignore: &'static str,
     pub github: bool,
     pub private: bool,
-    /// An address on the pasteboard, offered while nothing is typed.
+    /// An address on the pasteboard, offered while nothing is typed; and
+    /// the question to the clipboard for one.
     pub paste: Option<String>,
+    pub asked: Option<usize>,
     /// What the computer made last, and what it said of it.
     pub made: Option<(String, String)>,
 }
 
 impl Default for Adding {
     fn default() -> Self {
-        Adding { folder: true, address: false, by_owner: None, ignore: "general", github: false, private: true, paste: None, made: None }
+        Adding { folder: true, address: false, by_owner: None, ignore: "general", github: false, private: true, paste: None, asked: None, made: None }
     }
 }
 

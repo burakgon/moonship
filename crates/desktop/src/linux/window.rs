@@ -201,6 +201,8 @@ struct State {
     minimized: Cell<bool>,
     clipboard: RefCell<Option<String>>,
     clipboard_waits: Cell<bool>,
+    /// The questions the clipboard has not answered yet.
+    asked: RefCell<Vec<usize>>,
     // Zero means idle. A late reply can only finish its own paste.
     pasting: Cell<usize>,
     opening_paste: Cell<bool>,
@@ -637,6 +639,7 @@ impl Window {
                 minimized: Cell::new(false),
                 clipboard: RefCell::default(),
                 clipboard_waits: Cell::default(),
+                asked: RefCell::default(),
                 pasting: Cell::default(),
                 opening_paste: Cell::default(),
                 after_paste: RefCell::default(),
@@ -1092,7 +1095,7 @@ impl View {
     }
     /// Whether the window has a clipboard of its own, as a test's has.
     fn own_clipboard(self) -> Result<(), String> {
-        if self.pasteboard_text().is_none() {
+        if self.private_pasteboard_text().is_none() {
             return Err("no pasteboard of its own".into());
         }
         Ok(())
@@ -1191,15 +1194,34 @@ impl View {
     pub fn release_private_pasteboard(self) {
         self.at(|s| s.clipboard.take());
     }
-    /// Has the window's own pasteboard answer `read_paste` alone, as the
-    /// system's does here: for tests.
+    /// What the window's own pasteboard holds: for tests. The system's tells
+    /// nothing at once: `read_paste` and `ask_pasteboard` ask it, and an
+    /// event brings what it answers.
+    pub fn private_pasteboard_text(self) -> Option<String> {
+        self.at(|s| s.clipboard.borrow().clone())?
+    }
+    /// Has the window's own pasteboard answer late, as the system's does:
+    /// once `private_pasteboard_answers` says so. For tests.
     pub fn private_pasteboard_waits(self) {
         self.at(|s| s.clipboard_waits.set(true));
     }
-    /// What the window's own pasteboard holds. The system's cannot tell at
-    /// once here: `read_paste` asks for it.
-    pub fn pasteboard_text(self) -> Option<String> {
-        self.at(|s| s.clipboard.borrow().clone().filter(|_| !s.clipboard_waits.get()))?
+    pub fn private_pasteboard_answers(self) {
+        extern "C" fn answers(window: Ptr) -> i32 {
+            let Some(_here) = Here::of(window) else { return 0 };
+            let s = state();
+            let text = s.clipboard.borrow().clone();
+            let asked = s.asked.borrow().clone();
+            for one in asked {
+                told(one, text.clone());
+            }
+            if current().is_some() && s.pasting.get() != 0 {
+                pasted(text);
+            }
+            0
+        }
+        // SAFETY: the main thread's loop, whose turn is no other event's, as
+        // it is when the system's answers.
+        self.at(|_| unsafe { g_idle_add_full(0, answers, Here::data(), ptr::null_mut()) });
     }
     pub fn set_pasteboard_text(self, s: &str) -> Result<(), String> {
         self.at(|active| {
@@ -1217,7 +1239,8 @@ impl View {
     /// keystrokes behind it, to a different terminal or computer.
     pub fn cancel_paste(self) {
         self.at(|s| {
-            s.pasting.set(0);
+            let waited = s.pasting.replace(0);
+            s.asked.borrow_mut().retain(|one| *one != waited);
             s.after_paste.borrow_mut().clear();
         });
     }
@@ -1231,61 +1254,105 @@ impl View {
     pub fn read_paste(self) {
         let Some((_here, s)) = self.enter() else { return };
         let own = s.clipboard.borrow().clone();
-        if let Some(content) = own {
+        let private = own.is_some();
+        if let Some(content) = own.filter(|_| !s.clipboard_waits.get()) {
             emit(Event::Paste(content));
             return;
         }
-        if s.pasting.get() == 0 {
-            static NEXT: AtomicUsize = AtomicUsize::new(1);
-            let ticket = NEXT.fetch_add(1, Ordering::Relaxed).max(1);
-            s.pasting.set(ticket);
+        if s.pasting.get() != 0 {
+            return;
+        }
+        let ticket = ticket();
+        s.pasting.set(ticket);
+        s.opening_paste.set(false);
+        // Let a pending launch take ownership before the provider
+        // responds, even when the request produces no more GTK input.
+        emit(Event::Wake);
+        // A test says when its own pasteboard answers.
+        if s.pasting.get() == ticket && !private {
+            unsafe { gdk_clipboard_read_text_async(gtk_widget_get_clipboard(s.area), ptr::null_mut(), answered, ticket as Ptr) };
+        }
+    }
+    /// Asks what text the clipboard holds, for all else than Paste. The
+    /// program that copied it answers when it likes: `Event::Pasteboard`
+    /// tells it, by the number given here. `first` has what is typed
+    /// meanwhile come after it, as after Paste.
+    pub fn ask_pasteboard(self, first: bool) -> usize {
+        let asked = ticket();
+        let Some((_here, s)) = self.enter() else { return asked };
+        s.asked.borrow_mut().push(asked);
+        if first && s.pasting.get() == 0 {
+            s.pasting.set(asked);
             s.opening_paste.set(false);
-            // Let a pending launch take ownership before the provider
-            // responds, even when the request produces no more GTK input.
-            emit(Event::Wake);
-            if s.pasting.get() != ticket {
-                return;
-            }
-            unsafe {
-                gdk_clipboard_read_text_async(
-                    gtk_widget_get_clipboard(s.area),
-                    ptr::null_mut(),
-                    pasted,
-                    ticket as Ptr,
-                );
-            }
+        }
+        let own = s.clipboard.borrow().clone();
+        if own.is_none() {
+            unsafe { gdk_clipboard_read_text_async(gtk_widget_get_clipboard(s.area), ptr::null_mut(), answered, asked as Ptr) };
+        } else if !s.clipboard_waits.get() {
+            told(asked, own);
+        }
+        asked
+    }
+}
+
+/// A number for what is asked of the clipboard: one window's, once.
+fn ticket() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed).max(1)
+}
+
+extern "C" fn answered(clipboard: Ptr, result: Ptr, ticket: Ptr) {
+    let value = unsafe { gdk_clipboard_read_text_finish(clipboard, result, ptr::null_mut()) };
+    let content = (!value.is_null()).then(|| unsafe { text(value) });
+    unsafe { g_free(value.cast()) };
+    let ticket = ticket as usize;
+    // Each ticket is one window's: the window that asked is found by it.
+    if let Some(_here) = Here::find(|_, s| s.asked.borrow().contains(&ticket)) {
+        told(ticket, content);
+    } else if let Some(_here) = Here::find(|_, s| s.pasting.get() == ticket) {
+        if content.is_none() && !state().opening_paste.get() {
+            // No text: a picture, if there is one.
+            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, Here::data()) };
+        }
+        pasted(content);
+    }
+}
+
+/// Tells the window at hand what it asked the clipboard for.
+fn told(asked: usize, text: Option<String>) {
+    let Some(s) = current() else { return };
+    s.asked.borrow_mut().retain(|one| *one != asked);
+    let first = s.pasting.get() == asked;
+    if first {
+        s.pasting.set(0);
+    }
+    emit(Event::Pasteboard { asked, text });
+    if first {
+        for event in s.after_paste.take() {
+            emit(event);
         }
     }
 }
 
-extern "C" fn pasted(clipboard: Ptr, result: Ptr, ticket: Ptr) {
-    let value = unsafe { gdk_clipboard_read_text_finish(clipboard, result, ptr::null_mut()) };
-    // Each ticket is one window's: the window that asked is found by it.
-    if let Some(_here) = Here::find(|_, s| s.pasting.get() == ticket as usize) {
-        let s = state();
-        s.pasting.set(0);
-        let opening = s.opening_paste.get();
-        let content = (!value.is_null()).then(|| unsafe { text(value) });
-        if opening && content.as_ref().is_none_or(String::is_empty) {
-            // A queued Return must not run by itself if this read failed.
-            s.after_paste.borrow_mut().clear();
-        } else if let Some(text) = content {
-            emit(Event::Paste(text));
-        } else if !opening {
-            // No text: a picture, if there is one.
-            unsafe { gdk_clipboard_read_texture_async(clipboard, ptr::null_mut(), pasted_picture, Here::data()) };
-        }
-        for event in s.after_paste.take() {
-            emit(event);
-        }
-        // Settle an opening even if the provider returned no text. A
-        // queued shortcut may have replaced the launch in the meantime.
-        if opening {
-            emit(Event::Wake);
-        }
+/// Pastes in the window at hand, which waited for it: none if there is no
+/// text.
+fn pasted(content: Option<String>) {
+    let Some(s) = current() else { return };
+    s.pasting.set(0);
+    let opening = s.opening_paste.get();
+    if opening && content.as_ref().is_none_or(String::is_empty) {
+        // A queued Return must not run by itself if this read failed.
+        s.after_paste.borrow_mut().clear();
+    } else if let Some(text) = content {
+        emit(Event::Paste(text));
     }
-    unsafe {
-        g_free(value.cast());
+    for event in s.after_paste.take() {
+        emit(event);
+    }
+    // Settle an opening even if the provider returned no text. A
+    // queued shortcut may have replaced the launch in the meantime.
+    if opening {
+        emit(Event::Wake);
     }
 }
 

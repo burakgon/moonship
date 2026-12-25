@@ -117,8 +117,22 @@ fn a_picture_and_a_copied_file_are_pasted_into_a_terminal_here_by_their_paths() 
     }
 }
 
-/// The clipboard of Linux answers only once it is asked: Paste in a menu
-/// there found nothing on it.
+/// Has the clipboard answer as the system's does: on Linux later than it is
+/// asked, at `clipboard_answers`.
+pub(super) fn clipboard_waits(app: &mut App) {
+    if cfg!(target_os = "linux") {
+        assert_eq!(app.ask("pasteboard waits").trim(), "ok");
+    }
+}
+
+pub(super) fn clipboard_answers(app: &mut App) {
+    if cfg!(target_os = "linux") {
+        assert_eq!(app.ask("pasteboard answers").trim(), "ok");
+    }
+}
+
+/// The clipboard of Linux answers later than it is asked: Paste in a menu
+/// there found nothing on it. A Mac's found no picture.
 #[test]
 fn the_menu_of_a_terminal_pastes_what_is_on_the_clipboard() {
     let host = Client::new();
@@ -128,12 +142,24 @@ fn the_menu_of_a_terminal_pastes_what_is_on_the_clipboard() {
     see(&mut app, "\npane 1 ");
     app.ask("paste once,");
     until_written(&host, "1", "once,");
-    if cfg!(target_os = "linux") {
-        assert_eq!(app.ask("pasteboard waits").trim(), "ok");
-    }
+    clipboard_waits(&mut app);
     assert_eq!(app.menu_of("pane 1")[0], "Paste");
     super::links::press_row(&mut app, "", "Paste");
+    clipboard_answers(&mut app);
     until_written(&host, "1", "once,once,");
+    #[cfg(target_os = "macos")]
+    {
+        let (notes, picture) = (host.0.join("notes.txt"), host.0.join("shot.png"));
+        std::fs::write(&notes, "the steps\n").unwrap();
+        std::fs::write(&picture, super::talking::png(40, 30)).unwrap();
+        for (put, times) in [(format!("paste-file {}", notes.display()), dropped(&notes)), (format!("paste-picture {}", picture.display()), "Pasted\\ Picture\\ ".to_owned())] {
+            app.ask(&put);
+            until_written(&host, "1", &times);
+            app.menu_of("pane 1");
+            super::links::press_row(&mut app, "", "Paste");
+            until(|| rows_of(&host, "1").matches(&times.replace(' ', "")).count() == 2);
+        }
+    }
 }
 
 #[test]
