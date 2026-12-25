@@ -110,6 +110,14 @@ fn main() -> ExitCode {
             sys::prepare_desktop();
         }
     }
+    // An agent's command may well begin the window, and with it the Core. A
+    // person's Claude Code that found itself inside that agent's would ask
+    // for more there, and say nothing of it: its variable
+    // CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS has no effect then.
+    // What the agent itself opens keeps them: that one does run inside it.
+    if matches!(args.as_slice(), [] | ["app" | "core" | "keeper", ..] | ["--on", _, "app", ..]) {
+        sys::without(&claude::SESSION);
+    }
     // Said also where another computer is named, which is not reached first.
     if matches!(args.as_slice(), ["issues", ..] | ["--on", _, "issues", ..]) {
         eprintln!("moonship: moonship issues left Moonship in 0.37. Use gh issue list, gh issue view or gh issue create.");

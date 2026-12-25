@@ -59,6 +59,33 @@ fn tell(deadline: Instant) -> Option<()> {
     Some(())
 }
 
+/// What a Claude Code session exports for the programs it runs (2.1.358): one
+/// started with them would act as a part of that session (its id, its
+/// messaging socket and token, its effort), as an agent asked by `moonship
+/// usage` run in Claude Code would.
+pub const SESSION: [&str; 20] = [
+    "AI_AGENT",
+    "CLAUDECODE",
+    "CLAUDE_CODE_SSE_PORT",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_KIND",
+    "CLAUDE_CODE_HOST_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_CHILD_NOTES_DIR",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_HOST_SHORT_TEMP_DIRS",
+    "CLAUDE_CODE_PERSONS_COREDUMP_FILTER",
+    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+    "CLAUDE_EFFORT",
+    "CLAUDE_PID",
+    "CLAUDE_JOB_DIR",
+    "CLAUDE_PLUGIN_DATA",
+];
+
 /// The event Claude Code gives a hook on its input: one JSON object, taken
 /// as soon as it is whole.
 pub(crate) fn event(deadline: Instant) -> Option<json::Value> {

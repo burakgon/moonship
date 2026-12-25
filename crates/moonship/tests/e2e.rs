@@ -1547,6 +1547,33 @@ fn a_program_starts_with_the_environment_of_the_command_that_opened_it() {
     ms.wait_for_screen(&id, |rows| rows.contains(&"[from the client] [xterm-256color] [] []"));
 }
 
+/// A person's Claude Code that finds itself inside another asks more than
+/// they told it to, and an agent's command may well start Moonship.
+#[test]
+fn what_a_person_opens_runs_inside_no_agent_though_an_agents_command_started_moonship() {
+    let ms = Moonship::new();
+    let marks = [("CLAUDECODE", "1"), ("CLAUDE_CODE_CHILD_SESSION", "1"), ("CLAUDE_CODE_SESSION_ID", "6d9b5079"), ("OF_THE_PERSON", "kept")];
+    let script = "echo \"[$CLAUDECODE$CLAUDE_CODE_CHILD_SESSION$CLAUDE_CODE_SESSION_ID] [$OF_THE_PERSON]\"";
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).envs(marks));
+    assert_eq!(app.ask("new-terminal"), "ok");
+    let id = newly_focused(&ms, 1);
+    ms.ok(&["write", &id, &format!("{script}\r")]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"[] [kept]"));
+    // Nor from the Core it started, for one that says nothing of its own.
+    let text = |of: &str| [&(of.len() as u32).to_le_bytes()[..], of.as_bytes()].concat();
+    let words = ["sh", "-c", &format!("{script}; read x")].map(text).concat();
+    let open = [&[1u8][..], &3u32.to_le_bytes(), &words, &text("/"), &0u32.to_le_bytes()].concat();
+    let mut core = std::os::unix::net::UnixStream::connect(ms.dir.join("run/core.sock")).unwrap();
+    core.write_all(&[&(open.len() as u32).to_le_bytes()[..], &open].concat()).unwrap();
+    let (_, opened) = read_frame(&mut core);
+    let id = u32::from_le_bytes(opened[..4].try_into().unwrap()).to_string();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"[] [kept]"));
+    // What an agent opens itself says so.
+    let out = ms.command(&["open", "--", "sh", "-c", &format!("{script}; read x")]).envs(marks).output().unwrap();
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    ms.wait_for_screen(&id, |rows| rows.contains(&"[116d9b5079] [kept]"));
+}
+
 /// Reads one frame of the Core's protocol: its tag and the rest.
 fn read_frame(stream: &mut std::os::unix::net::UnixStream) -> (u8, Vec<u8>) {
     let mut len = [0; 4];

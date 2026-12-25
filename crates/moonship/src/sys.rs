@@ -43,6 +43,15 @@ pub fn written_later<const N: usize>(room: &'static [u8; N]) -> [u8; N] {
     unsafe { std::ptr::read_volatile(room) }
 }
 
+/// Takes `names` out of this process's environment, and so out of what is
+/// started from it.
+pub fn without(names: &[&str]) {
+    for name in names {
+        // SAFETY: called only by main, before any thread or Bridge.
+        unsafe { std::env::remove_var(name) };
+    }
+}
+
 /// The first that `is` holds of among process `front`, those it started and
 /// those they did: itself, or one it waits for.
 pub fn nearest(front: Pid, is: impl Fn(Pid) -> bool) -> Option<Pid> {

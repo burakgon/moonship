@@ -615,36 +615,12 @@ fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> 
     (told.map(Usage::bounded), who)
 }
 
-/// What a Claude Code session exports for the programs it runs: one started
-/// with them would act as a part of that session (its id, its messaging
-/// socket and token, its effort), as an agent asked by `moonship usage` run
-/// in Claude Code would.
-const SESSION: [&str; 17] = [
-    "CLAUDECODE",
-    "CLAUDE_CODE_SSE_PORT",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_CODE_HOST_SESSION_ID",
-    "CLAUDE_CODE_CHILD_SESSION",
-    "CLAUDE_CODE_CHILD_NOTES_DIR",
-    "CLAUDE_CODE_SESSION_ATTENDED",
-    "CLAUDE_CODE_MESSAGING_SOCKET",
-    "CLAUDE_CODE_MESSAGING_TOKEN",
-    "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_HOST_SHORT_TEMP_DIRS",
-    "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
-    "CLAUDE_EFFORT",
-    "CLAUDE_PID",
-    "CLAUDE_JOB_DIR",
-    "CLAUDE_PLUGIN_DATA",
-];
-
 /// The agent's program in its login environment, with `env` added, run for
 /// no Terminal and no conversation: what a Terminal or an agent's session
 /// gave Moonship's own environment is not passed on.
 pub(crate) fn command(program: &Path, env: &[(String, String)]) -> Command {
     let mut command = crate::agents::command(program);
-    for name in SESSION.into_iter().chain(["MOONSHIP_TERMINAL", "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN", crate::codex::THREAD]) {
+    for name in crate::claude::SESSION.into_iter().chain(["MOONSHIP_TERMINAL", "OSC7577_TOKEN", "PROGRAM_RESUME_TOKEN", crate::codex::THREAD]) {
         command.env_remove(name);
     }
     command.envs(env.iter().map(|(name, value)| (name, value)));
