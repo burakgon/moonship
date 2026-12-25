@@ -137,6 +137,20 @@ pub(super) struct Watch {
     pub missed: u32,
     /// The file's path and how it was on disk at the last look.
     stamp: Option<(String, Key)>,
+    /// When the window is woken for the next look, and which one.
+    alarm: Option<(View, Instant)>,
+}
+
+impl Watch {
+    /// Has the window woken once for a look at `at`, however often it asks
+    /// for that. Each time it was woken before set another such moment, and
+    /// every one of those set the next: they never ended while the file
+    /// stayed in front, and there were more with each round.
+    fn wake_at(&mut self, view: View, at: Instant) {
+        if self.alarm.replace((view, at)) != Some((view, at)) {
+            view.waker().wake_after(at.saturating_duration_since(Instant::now()) + Duration::from_millis(20));
+        }
+    }
 }
 
 fn hash(revision: &Key, text: &str) -> u64 {
@@ -507,11 +521,12 @@ impl Files {
         }
         // Longer each time it could not look, up to a minute.
         let wait = WATCH.saturating_mul(1 << self.watch.missed.min(5)).min(LONGEST);
-        if let Some(left) = self.watch.at.and_then(|at| wait.checked_sub(at.elapsed())) {
-            view.waker().wake_after(left + Duration::from_millis(20));
+        let now = Instant::now();
+        if let Some(next) = self.watch.at.map(|at| at + wait).filter(|next| *next > now) {
+            self.watch.wake_at(view, next);
             return;
         }
-        self.watch.at = Some(Instant::now());
+        self.watch.at = Some(now);
         let (tx, rx) = mpsc::channel();
         let (conn, call) = (self.connection.clone(), self.call.clone().act(c.project, Act::Look { path }));
         let waker = view.waker();
@@ -528,7 +543,7 @@ impl Files {
         if looking.is_ok() {
             self.watch.reply = Some(rx);
         }
-        view.waker().wake_after(WATCH + Duration::from_millis(20));
+        self.watch.wake_at(view, now + WATCH);
         view.waker().wake_after(GIVE_UP + Duration::from_millis(20));
     }
 }

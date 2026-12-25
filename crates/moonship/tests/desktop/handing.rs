@@ -576,6 +576,34 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }
 
+/// The window comes back by itself for the next look at the file in front:
+/// once for each, however often something else woke it meanwhile. Every wake
+/// set a moment of its own for that, and each of those one more, round after
+/// round, for as long as the file was in front.
+#[test]
+fn a_window_is_woken_once_for_each_look_at_the_file_in_front() {
+    use super::own_window::woken;
+    let host = Client::new();
+    project(&host);
+    let mut app = window(&host, "quiet");
+    app.ask("focus in");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    // Something else has a word for it a hundred times a second.
+    let busy = host.0.join("busy");
+    std::fs::write(&busy, "").unwrap();
+    app.ask(&format!("job {}", busy.display()));
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    std::fs::remove_file(&busy).unwrap();
+    // What was set up to then has gone off after one look more.
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let before = woken(&mut app, 1);
+    std::thread::sleep(std::time::Duration::from_millis(4500));
+    let wakes = woken(&mut app, 1) - before - 1;
+    assert!(wakes < 40, "woken {wakes} times in 4.5 seconds, for two looks");
+}
+
 /// Either workspace can have a window of its own. The one with the agent comes
 /// forward with the notes in its prompt, and what is said of them, with Undo;
 /// the one they were written in hears of both.
