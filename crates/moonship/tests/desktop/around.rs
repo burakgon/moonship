@@ -52,12 +52,20 @@ fn unfolded(app: &mut App, name: &str) {
     if !app.scene().contains("\nexplorer-folder ") {
         app.click("button files");
     }
-    see(app, &format!("\nexplorer-folder {name} "));
+    let (row, file) = (format!("explorer-folder {name}"), format!("{name}/README.md"));
+    see(app, &format!("\n{row} "));
     app.still();
-    if !tree(app).iter().any(|row| row == &format!("{name}/README.md")) {
-        app.click(&format!("explorer-folder {name}"));
+    if !tree(app).contains(&file) && !app.scene().contains(&format!("\nexplorer-root {name} ")) {
+        app.click(&row);
     }
-    until(|| tree(app).iter().any(|row| row == &format!("{name}/README.md")));
+    // The first of the repositories opens by itself and has its files a moment
+    // later: a click before they are there would fold it.
+    until(|| {
+        if app.scene().contains(&format!("\nexplorer-root {name} folded")) {
+            app.click(&row);
+        }
+        tree(app).contains(&file)
+    });
 }
 
 /// The file in front has these words, the only one that does.
