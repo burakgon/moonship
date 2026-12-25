@@ -1,5 +1,29 @@
 # Moonship release notes
 
+## 0.41.1 · 2026-12-25
+
+- New Temp Project (⇧⌘N, Ctrl+Alt+N on Linux) always opens in your home folder. It took the folder of whatever was in front, so the same key opened a shell in another place each time. For another folder there is New Temp Project Here in Files.
+- A Terminal you go to stays in front also where the agent you leave finishes in the same moment. That agent came back to the front, and what you typed next went to it.
+- A phone or another computer connected to a Mac shows your Claude plans and your pull requests again. It said that you are signed out, or asked for “gh auth login”, though you were signed in to both: macOS keeps your keychain shut for what a connection starts. Moonship reads them in your own login now.
+- News of a pull request comes once and says what it is about. That one conflicts with its base came again with every push to that, by the name of the project alone. Its number, its title and its project stand over it now, in the bell and in notifications.
+- Only the pull request of a workspace’s own branch is taken for its own. One that you had only opened by its number, as somebody else’s proposal, counted as the project’s from then on: its news came to you and its badge stood at the row.
+- A long chat has all its steps. In a turn that had run for hours, opening the chat showed its last steps right under what you had written at the start, and what lay between never came, also as you scrolled up. It comes now, in the window and on Android.
+- Where GitHub can’t be read, the page says why: you are not signed in, GitHub refuses the sign-in, the Mac’s keychain is locked, or there is no connection. It said to log in for all of them.
+- Esc closes the menu of files after @ for good. In a large project it opened again by itself once the files were read, and the next Esc closed that and did not reach the agent’s question.
+- A press on Refresh in the usage card refreshes. The card grew as the readings came in, and the press opened the account that had taken its place.
+- Open File in Changes gives that file the keys, also after you wrote the words of a commit. What you typed next went on into them.
+- The page of a pull request that is not the workspace’s own has no choice of what the agent is told. It changed what the agent hears of the workspace’s own.
+- What you press while a file is being saved is done at once: another tab, another file, the list. On a computer that answers late the press was lost until the file was saved. A file you close meanwhile goes once it is saved, and one that could not be saved says so wherever you are.
+- The button beside one comment from outside the repository says Read It. It said Read Them.
+- A reply you had begun on a pull request of another computer is there again once that computer is connected again. It was gone if you looked at this one meanwhile.
+- Close a tab with its Helpers, and one that got a tab of its own at that moment stays in the window. It went on without being shown there.
+- What you scroll just as a program ends is no longer typed into your shell. On a phone, Pi’s end could leave a line of signs like “64;20;30M” at the prompt.
+- A link to a server on another computer that does not open says why: “lsof” is missing there, or the computer took too long. It said that nothing listened.
+- Linux: Stop Recording in the browser answers also where the video could not be finished, and says so. It never did, and that page could not be recorded again.
+- Stash, and a switch of branches that keeps your changes, leave your own files where they are if your home folder is a Git repository. They took every new file there along, also those in Documents. Changes lists only what Git follows there, and says so.
+- Changes no longer offers to make your home folder or the whole disk a Git repository. The button was there and was always refused.
+- On a phone, the text of a terminal comes over a mobile or an uneven connection up to ten times as fast, and where the line is too narrow for all of it you see what stands there now. What you scrolled or watched fell seconds behind, and then jumped.
+
 ## 0.41.0 · 2026-12-25
 
 - A project or a workspace can have a window of its own, for a second screen: Open in New Window in its menu. What you have open there goes along as it is, and comes back as you close it.

@@ -10,16 +10,16 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 
 | What happens | Programs and their screens | Chats | Words not sent | A message that waits | Version | Day |
 |---|---|---|---|---|---|---|
-| You quit Moonship | Go on, their screens as they were | Go on | In the field again | Goes once the agent is free | 0.41.0 | 2026-12-24 |
-| Its window is killed | Go on, their screens as they were | Go on; what was sent just then is there once | In the field again | Goes once the agent is free | 0.41.0 | 2026-12-24 |
-| Moonship updates itself | Go on as the same processes; no output is lost or repeated | Go on, and take the new version once they are quiet | In the field again | Goes once the agent is free | 0.41.0 | 2026-12-24 |
-| Its engine is killed | Go on; screens and history are rebuilt | Go on; nothing is sent twice | Stay in the field | Goes once the agent is free | 0.41.0 | 2026-12-24 |
-| Its background program is killed | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.41.0 | 2026-12-24 |
-| The computer restarts | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.41.0 | 2026-12-24 |
-| The power goes out | End. Tabs, splits and folders come back as they were two seconds before; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.41.0 | 2026-12-24 |
-| The disk is full | Go on. The last tabs kept stay kept, and the present ones are once there is room | Go on; a message that cannot be kept is not sent, and says so | Stay in the field, which says so | – | 0.41.0 | 2026-12-24 |
-| You log out of your Mac and in again | Go on in the login that ended. One press ends them there and brings the tabs back, as after a restart | Come back at that press | In the field again | Held, and goes at Resume | 0.41.0 | 2026-12-24 |
-| The connection to another computer breaks | Go on there; a line on its way arrives once | Go on there; nothing said is lost or sent twice | In the field again, and said to be not sent | Waits there | 0.41.0 | 2026-12-24 |
+| You quit Moonship | Go on, their screens as they were | Go on | In the field again | Goes once the agent is free | 0.41.1 | 2026-12-25 |
+| Its window is killed | Go on, their screens as they were | Go on; what was sent just then is there once | In the field again | Goes once the agent is free | 0.41.1 | 2026-12-25 |
+| Moonship updates itself | Go on as the same processes; no output is lost or repeated | Go on, and take the new version once they are quiet | In the field again | Goes once the agent is free | 0.41.1 | 2026-12-25 |
+| Its engine is killed | Go on; screens and history are rebuilt | Go on; nothing is sent twice | Stay in the field | Goes once the agent is free | 0.41.1 | 2026-12-25 |
+| Its background program is killed | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.41.1 | 2026-12-25 |
+| The computer restarts | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.41.1 | 2026-12-25 |
+| The power goes out | End. Tabs, splits and folders come back as they were two seconds before; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.41.1 | 2026-12-25 |
+| The disk is full | Go on. The last tabs kept stay kept, and the present ones are once there is room | Go on; a message that cannot be kept is not sent, and says so | Stay in the field, which says so | – | 0.41.1 | 2026-12-25 |
+| You log out of your Mac and in again | Go on in the login that ended. One press ends them there and brings the tabs back, as after a restart | Come back at that press | In the field again | Held, and goes at Resume | 0.41.1 | 2026-12-25 |
+| The connection to another computer breaks | Go on there; a line on its way arrives once | Go on there; nothing said is lost or sent twice | In the field again, and said to be not sent | Waits there | 0.41.1 | 2026-12-25 |
 
 *Words not sent* are those in the field of a chat. What you typed at an agent's own prompt in a Terminal belongs to that agent: it stays as long as the agent runs, and is gone where the programs end.
 
