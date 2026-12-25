@@ -207,15 +207,18 @@ class InboxTest {
             notice(3, "checks", "Merged", """"body":"web: Merged into main.","workspace":"${item.id}","link":"$twelve"""", at = 1400))
         val place = InboxComputer.Place("web", "Fix", repositories = item.repositories.associate { it.name to it.id })
         fun rows(vararg checks: Pair<String, String>, of: InboxComputer.Place? = place) = computer(told, workspaces = if (of == null) emptyMap() else mapOf(item.id to of),
-            pulls = checks.associate { (id, checks) -> id to PullNote(if (id == web) 12 else 8, "open", checks, false, of = id) })
+            pulls = checks.associate { (id, checks) -> id to PullNote(if (id == web) 12 else 8, "open", checks, false, title = if (id == web) "The form" else "", of = id) })
         val rows = rows()
         assertEquals(listOf("server #8 Fix", "web #12 Fix") to listOf("web", "web"), rows.map { it.title } to rows.map { it.place })
         assertEquals(listOf("lint failed.", "Merged into main."), rows.map { it.line.text })
+        // Nothing is noted of either yet.
         assertEquals(listOf(Signal.Failed, Signal.Done) to listOf(false, false), rows.map { it.sign } to rows.map { it.waits })
         assertEquals(listOf(Goes.Pull(item.id, 8, eight, server), Goes.Pull(item.id, 12, twelve, web)), rows.map { it.goes })
         // What the other one's checks do says nothing of this one.
         assertTrue(rows(web to "failing", server to "passing")[0].let { !it.waits && it.past })
         assertTrue(rows(web to "passing", server to "failing")[0].waits)
+        // Its own title follows the repository's name, where that is known.
+        assertEquals(listOf("server #8 Fix", "web #12 The form"), rows(web to "passing", server to "failing").map { it.title })
         // Its workspace is gone, or that repository is no more of it: what is left is its page of the web, and the words as they came.
         assertEquals(listOf("#8", "server: lint failed.", Goes.Page(eight)), rows(of = null)[0].let { listOf(it.title, it.line.text, it.goes) })
         assertEquals(listOf("#8 Fix", "server: lint failed.", Goes.Page(eight)),
@@ -277,6 +280,17 @@ class InboxTest {
         val told = news(notice(4, "checks", "Checks failed", """"body":"customer-notifications-service: lint failed.","workspace":"${server.id}","link":"$eight"""", at = 1500))
         val row = computer(told, workspaces = mapOf(item.id to InboxComputer.Place("web", "Fix", repositories = long.repositories.associate { it.name to it.id }))).single()
         assertEquals(listOf("customer-not…rvice #8 Fix", "lint failed.", Goes.Pull(item.id, 8, eight, server.id)), listOf(row.title, row.line.text, row.goes))
+    }
+
+    /** One whose page could not be read is called by its repository too where the workspace has several, with its own title as far as that is known. */
+    @Test fun whereThePageOfARequestIsNotThereItIsCalledByItsRepository() {
+        val item = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
+        val server = item.repositories.first { it.name == "server" }.id
+        fun note(title: String, of: String) = PullNote(8, "open", "failing", false, title = title, of = of)
+        assertEquals("server #8 Sign in once", item.called(note("Sign in once", server)))
+        assertEquals("server #8", item.called(note("", server)))
+        val one = Examples.list(Examples.repositories("lists", "one")).workspaces.first()
+        assertEquals("#8 Sign in once", one.called(note("Sign in once", one.id)))
     }
 
     /** The project is no title of a request of one of its repositories: it stands beside "server #8" where the news is of its own folder. A work goes by its own

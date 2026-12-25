@@ -490,8 +490,8 @@ struct PullWaiting: View {
 
     var body: some View {
         if let failure = book.failure {
-            if let known = book.known {
-                PullUnread(known: known, why: ChatWords.sentences(failure)) { book.refresh() }
+            if let known = book.known, let heading = book.heading {
+                PullUnread(known: known, heading: heading, why: ChatWords.sentences(failure)) { book.refresh() }
             } else {
                 RetryNotice(error: failure) { book.refresh() }
             }
@@ -517,6 +517,7 @@ struct PullWaiting: View {
 /// why its page is not there, and the two ways on.
 private struct PullUnread: View {
     let known: PullBook.Known
+    let heading: String
     let why: String
     let retry: () -> Void
     @Environment(\.openURL) private var openURL
@@ -525,8 +526,7 @@ private struct PullUnread: View {
         let state = known.state ?? "open"
         ContentUnavailableView {
             Label {
-                let title = ReviewSource.visible(known.title)
-                Text(verbatim: ["#\(known.number)", title].filter { !$0.isEmpty }.joined(separator: " "))
+                Text(verbatim: heading)
             } icon: {
                 Image(systemName: PullLook.symbol(state)).foregroundStyle(PullLook.ink(state))
             }

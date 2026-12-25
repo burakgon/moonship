@@ -134,7 +134,7 @@ private fun PullUnread(page: PullPage, why: String) {
     val known = page.known
     if (known == null) return PlaceState(PlaceState.Failed, "", tag = "pull-unread", retry = page::load, failed = saidSentences(why), empty = PlaceWords(""))
     val state = known.state.ifEmpty { null }
-    PlaceState(PlaceState.Empty, "", tag = "pull-unread", failed = "", empty = PlaceWords(listOf("#${known.number}", visibleText(known.title)).filter { it.isNotEmpty() }.joinToString(" "),
+    PlaceState(PlaceState.Empty, "", tag = "pull-unread", failed = "", empty = PlaceWords(page.ws.called(known),
         state?.let { t(pullState(it)) }, t(R.string.kit_try_again), if (state == "merged") G.GitMerge else G.GitPullRequest, tint = state?.let { pullTone(it) },
         second = if (known.link.isEmpty()) null else t(R.string.pull_github), onSecond = { context.openOut(known.link) }, more = listOf(saidSentences(why)), run = page::load))
 }

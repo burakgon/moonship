@@ -1114,7 +1114,7 @@ struct DiffLandingTests {
         ])
         defer { there.stop() }
         let book = there.host.projects.pull(of: there.terminal, on: there.host)
-        #expect(book.known == nil)
+        #expect(book.known == nil && book.heading == nil)
         // A notification of it names it before any note is read.
         let told =
             #"{"number":3,"kind":"checks","title":"Merged","at":1,"read":false,"workspace":"\#(id)","link":"https://github.com/a/b/pull/7"}"#
@@ -1123,11 +1123,12 @@ struct DiffLandingTests {
                 ListNotices.self, from: Data(#"{"version":1,"unread":1,"revision":1,"notifications":[\#(told)]}"#.utf8)),
             asked: there.host.inbox.ask())
         let page = URL(string: "https://github.com/a/b/pull/7")
-        #expect(book.known == .init(number: 7, page: page))
+        #expect(book.known == .init(number: 7, page: page) && book.heading == "#7")
         book.refresh()
         await book.settled()
         #expect(book.page == nil && book.failure == why)
         #expect(book.known == .init(number: 7, title: "Draw less", state: "draft", page: page))
+        #expect(book.heading == "#7 Draw less")
         // It is asked for once: the page that is there needs no notes.
         there.answers["pull-page"] = { _ in pull(#""head":"abc""#) }
         there.answers["pull-more"] = { _ in #"{"version":1}"# }

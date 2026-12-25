@@ -290,6 +290,15 @@ final class PullBook {
         return Known(number: number, page: page)
     }
 
+    /// What stands over the words why its page is not there: what it is
+    /// called, with its repository's name where the row has several, and its
+    /// own title as far as that is known.
+    var heading: String? {
+        guard let host, let known else { return nil }
+        return [host.projects.called(known.number, of: key), ReviewSource.visible(known.title)]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     // MARK: Reading
 
     /// Asks GitHub anew; one question at a time.

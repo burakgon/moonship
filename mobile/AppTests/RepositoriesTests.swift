@@ -217,6 +217,24 @@ import Testing
         #expect(book.amended.text == "Keep the login for a month")
     }
 
+    /// One whose page could not be read is called by its repository too, with
+    /// its own title as far as that is known.
+    @Test func whereThePageOfARequestIsNotThereItIsCalledByItsRepository() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let server = try #require(there.repositories.first { $0.name == "server" })
+        let why = "This computer cannot reach GitHub. Check its connection, then refresh."
+        there.computer.answers["pull-page"] = { _ in why }
+        there.computer.answers["pulls"] = { _ in
+            #"{"version":1,"pulls":[{"workspace":"\#(server.id)","number":8,"title":"Keep the login","state":"open"}]}"#
+        }
+        let book = there.host.projects.pull(of: there.terminal, on: there.host, in: there.key("server"))
+        #expect(book.heading == nil)
+        book.refresh()
+        await book.settled()
+        #expect(book.page == nil && book.failure == why && book.heading == "server #8 Keep the login")
+    }
+
     /// The look at all of them asks no server. A pull request that was opened
     /// just now stays at its repository's name as another is chosen, though the
     /// computer has not noted it yet. What it notes later is taken, and nothing

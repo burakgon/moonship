@@ -392,6 +392,11 @@ extension Refusal {
         #expect(!mac.rows()[0].waits && mac.rows()[0].past)
         mac.pulls = try notes("passing", "failing")
         #expect(mac.rows()[0].waits)
+        // Its own title follows the repository's name, where that is known.
+        mac.pulls = PullNote.list(
+            try told(
+                #"{"pulls":[{"workspace":"\#(web.word)","number":12,"title":"The form","state":"open"}]}"#))
+        #expect(mac.rows().map(\.title) == ["server #8 Fix", "web #12 The form"])
         // The list has one mark for the row: of the one that needs a look.
         let (marking, computer) = (ListMarking(), UUID())
         marking.pulls[computer] = try notes("passing", "failing")
