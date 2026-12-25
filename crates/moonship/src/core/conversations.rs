@@ -143,7 +143,11 @@ impl Core {
     fn consult_as(&mut self, fd: RawFd, call: Call, pid: Pid, owner: Option<u32>) -> Result<Option<Reply>, String> {
         let helper = || {
             let id = owner.ok_or("no live Terminal owns that process")?;
-            if self.terminals[&id].pid != pid {
+            // On a busy computer it asks before the Keeper's word of its
+            // number has come: until then it is known as that one's child.
+            let its = self.terminals[&id].pid;
+            let begun = its == 0 && sys::parent(pid) == Some(std::os::unix::process::parent_id() as Pid);
+            if its != pid && !begun {
                 return Err("only the Helper can report its own answer");
             }
             let book = &self.layout.consultations;

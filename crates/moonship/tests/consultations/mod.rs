@@ -3,6 +3,8 @@ use super::*;
 
 mod capabilities;
 mod coordination;
+#[cfg(target_os = "linux")]
+mod early;
 mod mcp;
 mod launch;
 mod signals;
