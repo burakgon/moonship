@@ -1322,6 +1322,14 @@ final class Flows: XCTestCase {
     private func finger(
         _ way: [(point: CGPoint, at: TimeInterval)], on display: Int64, lift: TimeInterval
     ) throws {
+        try hand([(way, lift)], on: display)
+    }
+
+    /// Fingers one after the other, all told to the display in one go: each comes down and leaves to the time of its
+    /// own, however soon after the one before.
+    private func hand(
+        _ fingers: [(way: [(point: CGPoint, at: TimeInterval)], lift: TimeInterval)], on display: Int64
+    ) throws {
         typealias Begin = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
         typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
         typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
@@ -1338,19 +1346,21 @@ final class Flows: XCTestCase {
             guard let kind: AnyClass = NSClassFromString(name) else { throw XCTSkip("This XCTest has no \(name).") }
             return (kind as AnyObject).perform(NSSelectorFromString("alloc")).takeUnretainedValue()
         }
-        let first = try XCTUnwrap(way.first)
-        let touch = try bare("XCPointerEventPath")
-        let begin = try method("initForTouchAtPoint:offset:", of: touch, as: Begin.self)
-        let path = begin.0(touch, begin.1, first.point, 0).takeUnretainedValue()
-        let move = try method("moveToPoint:atOffset:", of: path, as: Move.self)
-        for step in way.dropFirst() { move.0(path, move.1, step.point, step.at) }
-        let up = try method("liftUpAtOffset:", of: path, as: Lift.self)
-        up.0(path, up.1, lift)
         let event = try bare("XCSynthesizedEventRecord")
         let name = try method("initWithName:displayID:interfaceOrientation:", of: event, as: Name.self)
         let record = name.0(event, name.1, "A finger", display, 1).takeUnretainedValue()
-        let add = try method("addPointerEventPath:", of: record, as: Add.self)
-        add.0(record, add.1, path)
+        for (way, lift) in fingers {
+            let first = try XCTUnwrap(way.first)
+            let touch = try bare("XCPointerEventPath")
+            let begin = try method("initForTouchAtPoint:offset:", of: touch, as: Begin.self)
+            let path = begin.0(touch, begin.1, first.point, first.at).takeUnretainedValue()
+            let move = try method("moveToPoint:atOffset:", of: path, as: Move.self)
+            for step in way.dropFirst() { move.0(path, move.1, step.point, step.at) }
+            let up = try method("liftUpAtOffset:", of: path, as: Lift.self)
+            up.0(path, up.1, lift)
+            let add = try method("addPointerEventPath:", of: record, as: Add.self)
+            add.0(record, add.1, path)
+        }
         let sender = try XCTUnwrap(
             XCUIDevice.shared.perform(NSSelectorFromString("eventSynthesizer"))?.takeUnretainedValue())
         let lifted = expectation(description: "The finger was lifted")
@@ -1359,7 +1369,80 @@ final class Flows: XCTestCase {
             if let error { print("Finger failed \(error)") }
             lifted.fulfill()
         }
-        wait(for: [lifted], timeout: lift + 20)
+        wait(for: [lifted], timeout: (fingers.map(\.lift).max() ?? 0) + 20)
+    }
+
+    /// With MS_TEST_HANDS, a file on this computer, fingers go over the text of the first Terminal as a person's do,
+    /// and a film of the display shows what the text did. `hand NAME` begins a row of them, told to the display in
+    /// one go, so that a finger catches the text while it glides: `touch AT Y [Y SECONDS]… rest SECONDS`, in seconds
+    /// from the hand's beginning and in points below the grid's top. `wait SECONDS` stands behind a hand. MS_TEST_SHOWS
+    /// is what the Terminal shows once its program is there. The times go into the log, with the text after each hand.
+    func testHandsGoOverAText() throws {
+        guard let path = ProcessInfo.processInfo.environment["MS_TEST_HANDS"] else {
+            throw XCTSkip("Name a file with hands in MS_TEST_HANDS.")
+        }
+        try start()
+        let grid = app.descendants(matching: .any)["terminal-canvas-1"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 30))
+        if let shows = ProcessInfo.processInfo.environment["MS_TEST_SHOWS"] {
+            let ready = expectation(for: NSPredicate(format: "value CONTAINS %@", shows), evaluatedWith: grid)
+            wait(for: [ready], timeout: 60)
+        }
+        sleep(2)
+        let shown = try grid.snapshot() as AnyObject
+        let ask = NSSelectorFromString("displayID")
+        guard shown.responds(to: ask), let on = shown.value(forKey: "displayID") as? NSNumber else {
+            throw XCTSkip("This XCTest does not say which display it is.")
+        }
+        let frame = grid.frame
+        print("Finger frame \(frame.minX) \(frame.minY) \(frame.width) \(frame.height) of \(app.frame.width)")
+        func point(_ below: Double) -> CGPoint {
+            grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                .withOffset(CGVector(dx: 0, dy: min(max(below, 4), frame.height - 4))).screenPoint
+        }
+        var (name, fingers) = ("", [(way: [(point: CGPoint, at: TimeInterval)], lift: TimeInterval)]())
+        func go() throws {
+            guard !fingers.isEmpty else { return }
+            print("Finger begin \(name) \(Date().timeIntervalSince1970)")
+            try hand(fingers, on: on.int64Value)
+            print("Finger lift \(name) \(Date().timeIntervalSince1970)")
+            fingers = []
+        }
+        func ended() {
+            guard !name.isEmpty else { return }
+            print("Finger end \(name) \(Date().timeIntervalSince1970)")
+            let rows = (grid.value as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false)
+            for row in rows { print("Text \(name) \(row)") }
+        }
+        for line in try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n") {
+            let words = line.split(separator: " ")
+            let numbers = words.dropFirst().compactMap { Double($0) }
+            switch words.first {
+            case "hand":
+                try go()
+                ended()
+                name = String(words[1])
+            case "touch":
+                var (at, y) = (numbers[0], numbers[1])
+                var way = [(point: point(y), at: at)]
+                for leg in stride(from: 2, to: numbers.count - 2, by: 2) {
+                    let (to, seconds) = (numbers[leg], numbers[leg + 1])
+                    let steps = max(1, Int(seconds * 120))
+                    for step in 1...steps {
+                        let part = Double(step) / Double(steps)
+                        way.append((point(y + (to - y) * part), at + seconds * part))
+                    }
+                    (y, at) = (to, at + seconds)
+                }
+                fingers.append((way, at + (numbers.last ?? 0)))
+            case "wait":
+                try go()
+                usleep(UInt32((numbers.first ?? 0) * 1_000_000))
+            default: XCTFail("No such line: \(line)")
+            }
+        }
+        try go()
+        ended()
     }
 
     /// With MS_TEST_LOAD=transcript a program scrolls its text as a coding agent on the whole screen does, with
