@@ -13,6 +13,7 @@ use super::look::{self as the, Float, Kind as Look, State};
 use super::connection::Connection;
 use super::glyphs::Style;
 use super::icons::Icon;
+use super::projects::Workspace;
 use super::pull_marks;
 use super::renderer::{Align, Mark};
 use super::sidebar::Rect;
@@ -598,12 +599,18 @@ pub struct Said {
 pub struct Of<'a> {
     /// The pull request there, as its computer last saw it.
     pub mark: Option<&'a pull_marks::Mark>,
-    /// What the list calls the workspace, and the project it is in.
+    /// The workspace by its name, and the project it is in.
     pub workspace: &'a str,
     pub project: &'a str,
 }
 
 impl<'a> Of<'a> {
+    /// Of one in the list. The project's own folder goes by the project's
+    /// name: the list calls it by its branch, and "#8 main" says nothing.
+    pub fn listed(mark: Option<&'a pull_marks::Mark>, ws: &'a Workspace) -> Self {
+        Of { mark, workspace: if ws.main() { &ws.project } else { &ws.name }, project: &ws.project }
+    }
+
     /// Of one the list does not have: what its computer said it is about.
     pub fn unknown(n: &'a Read) -> Self {
         Of { mark: None, workspace: &n.about, project: &n.about }
@@ -1030,18 +1037,41 @@ mod tests {
             at: 1,
             read: false,
         };
-        let of = |workspace, project, n: &Read| {
-            let Said { title, place, line } = said(n, &Of { mark: pulls.get(&n.workspace), workspace, project });
+        // A row of the list, as the computer tells it: a work's own name, and
+        // for the project's own folder the branch it is on.
+        let listed = |name: &str, folder: &str| Workspace {
+            id: "w".into(),
+            added: 0,
+            root: "/code/orbit".into(),
+            project: "orbit".into(),
+            shared_prefix: 0,
+            folder: folder.into(),
+            name: name.into(),
+            branch: name.into(),
+            git: true,
+            own: true,
+            deletable: false,
+            terminals: vec![],
+            setup: None,
+            temp: false,
+            keep_in: None,
+            checkout: None,
+            named: false,
+        };
+        let (work, own) = (listed("Draw faster", "/work/orbit/draw-faster"), listed("main", "/code/orbit"));
+        let of = |ws, n: &Read| {
+            let Said { title, place, line } = said(n, &Of::listed(pulls.get(&n.workspace), ws));
             (title, place, line)
         };
-        let says = |n: &Read| of("Draw faster", "orbit", n);
+        let says = |n: &Read| of(&work, n);
         let three = |title: &str, place: &str, line: &str| (title.to_owned(), place.to_owned(), line.to_owned());
         let conflict = "It conflicts with main and cannot be merged.";
         assert_eq!(says(&read("It conflicts with its base", conflict, "w1", 12, "orbit")), three("#12 Draw less", "orbit", conflict));
         // One the list does not hold, or no more: its workspace says which.
         let merged = |workspace: &str, number: u64| read("Merged", "Merged into main.", workspace, number, "Measuring");
         assert_eq!(says(&merged("w1", 11)), three("#11 Draw faster", "orbit", "Merged into main."));
-        assert_eq!(of("orbit", "orbit", &merged("w2", 12)), three("#12 orbit", "", "Merged into main."));
+        assert_eq!(of(&own, &merged("w2", 12)), three("#12 orbit", "", "Merged into main."));
+        assert_eq!(of(&own, &merged("w1", 12)), three("#12 Draw less", "orbit", "Merged into main."));
         // A workspace that the list does not have: what its computer said.
         let gone = |about: &str| {
             let n = Read { about: about.into(), ..merged("w3", 12) };

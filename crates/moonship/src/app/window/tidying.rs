@@ -16,7 +16,7 @@ use crate::rows::{Put, Row};
 fn known<'a>(bar: Option<&'a Bar>, n: &'a Read) -> tidy::Of<'a> {
     let mark = bar.and_then(|bar| bar.pulls.get(&n.workspace));
     match bar.and_then(|bar| bar.projects.find(&n.workspace)) {
-        Some(ws) => tidy::Of { mark, workspace: &ws.name, project: &ws.project },
+        Some(ws) => tidy::Of::listed(mark, ws),
         None => tidy::Of { mark, ..tidy::Of::unknown(n) },
     }
 }
