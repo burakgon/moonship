@@ -73,6 +73,8 @@ struct Inner {
     /// Who is signed in where each profile's reading was made, as its agent's
     /// own program told it with that reading: kept in memory, beside it.
     accounts: Mutex<HashMap<String, String>>,
+    /// When the login of each ends, where its computer told it.
+    ends: Mutex<HashMap<String, u64>>,
     /// The profiles whose last ask could not be read where a reading stood
     /// before, which stays, dimmed, with when that ask was: by id (0.31).
     failed: Mutex<HashMap<String, u64>>,
@@ -467,6 +469,7 @@ impl Connection {
                     let parsed = answer.as_deref().and_then(crate::chat::js::J::parse);
                     let read = parsed.as_ref().and_then(|answer| answer.num("read")).filter(|read| read.is_finite() && *read > 0.0);
                     let who = parsed.as_ref().and_then(|answer| answer.str("account")).unwrap_or_default().to_owned();
+                    let ends = parsed.as_ref().and_then(|answer| answer.num("until")).filter(|until| until.is_finite() && *until > 0.0);
                     let mut readings = route.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     let reading = readings.entry(asked_of.clone()).or_default();
                     // A reading that failed where one stood leaves it,
@@ -487,6 +490,12 @@ impl Connection {
                             false => drop(accounts.insert(asked_of.clone(), who)),
                         }
                         drop(accounts);
+                        let mut until = route.0.ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        match ends {
+                            Some(at) => drop(until.insert(asked_of.clone(), at as u64)),
+                            None => drop(until.remove(&asked_of)),
+                        }
+                        drop(until);
                         let mut kept = route.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         match read {
                             Some(read) => drop(kept.insert(asked_of.clone(), read as u64)),
@@ -534,12 +543,15 @@ impl Connection {
     pub fn reading(&self, profile: &str) -> Option<Told> {
         self.0.readings.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).and_then(|reading| reading.0.clone())
     }
-    /// When what the profile's plan has left was read, as its computer
-    /// told it, in seconds since 1970: none where it did not say.
     /// Who is signed in where the profile's last reading was made, where its
     /// agent's program told it: for the profile's detail alone.
     pub fn account(&self, profile: &str) -> Option<String> {
         self.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).cloned()
+    }
+    /// When the login ends that the profile's last reading was made with,
+    /// where its agent's program told it, in seconds since 1970.
+    pub fn login_ends(&self, profile: &str) -> Option<u64> {
+        self.0.ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).copied()
     }
     /// Keeps who is signed in for a profile as a reading would tell it: for
     /// the page's tests.
@@ -547,6 +559,13 @@ impl Connection {
     pub fn keep_account(&self, profile: &str, who: &str) {
         self.0.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), who.to_owned());
     }
+    /// The same of when its login ends.
+    #[cfg(test)]
+    pub fn keep_login_ends(&self, profile: &str, at: u64) {
+        self.0.ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(profile.to_owned(), at);
+    }
+    /// When what the profile's plan has left was read, as its computer
+    /// told it, in seconds since 1970: none where it did not say.
     pub fn read_at(&self, profile: &str) -> Option<u64> {
         self.0.read.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(profile).copied()
     }
@@ -627,6 +646,12 @@ impl Connection {
             let mut mine = kept(&self.0.versions);
             let version = mine.entry(id).or_default();
             version.told = version.told.take().or(told);
+        }
+        for (id, who) in kept(&before.0.accounts).clone() {
+            kept(&self.0.accounts).entry(id).or_insert(who);
+        }
+        for (id, at) in kept(&before.0.ends).clone() {
+            kept(&self.0.ends).entry(id).or_insert(at);
         }
     }
     /// A profile's version, here as `versions::of` tells it, there on a
@@ -808,6 +833,22 @@ mod tests {
         assert!(!route.stale());
         first.follow(false);
         assert!(!route.stale());
+    }
+
+    /// Who is signed in there, and until when, is known while a new way has
+    /// not told it yet.
+    #[test]
+    fn a_new_way_to_a_computer_knows_whose_its_accounts_are_until_it_reads_them() {
+        let (before, now) = (Connection::new(None, false), Connection::new(None, false));
+        for id in ["claude", "claude@work"] {
+            before.keep_account(id, "alex@example.com");
+            before.keep_login_ends(id, 7);
+        }
+        now.keep_account("claude", "kim@example.com");
+        now.keep_login_ends("claude", 9);
+        now.go_on_from(&before);
+        assert_eq!((now.account("claude").as_deref(), now.login_ends("claude")), (Some("kim@example.com"), Some(9)));
+        assert_eq!((now.account("claude@work").as_deref(), now.login_ends("claude@work")), (Some("alex@example.com"), Some(7)));
     }
 
     /// What still runs for a line that ended, as its thread on the way to

@@ -8,6 +8,7 @@ pub mod alerts;
 mod antigravity;
 mod claude;
 pub mod codex;
+pub mod ends;
 
 use crate::agents::Agent;
 use crate::chat::js::J;
@@ -360,13 +361,17 @@ fn young(now: u64, read: u64, told: bool) -> bool {
 /// What was told, with the time it was read, as one JSON object: a `Usage`'s
 /// with `read` first and, where it has windows, `show`, which of them to
 /// show beside a start with `model`, and `account`, who is signed in, where
-/// the agent's program told it; or a `Problem`'s with `read` first.
-fn answer(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str) -> String {
+/// the agent's program told it, with `until`, when that login ends, where it
+/// told that; or a `Problem`'s with `read` first.
+fn answer_until(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str, until: Option<u64>) -> String {
     let told = match told {
         Ok(usage) => {
             let mut told = usage.shown(model).map_or_else(|| usage.to_j(), |show| usage.to_j().with("show", show as u64));
             if !who.is_empty() {
                 told.set("account", who);
+                if let Some(until) = until {
+                    told.set("until", until);
+                }
             }
             told.text()
         }
@@ -375,11 +380,17 @@ fn answer(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str) -> S
     format!("{{\"read\":{read},{}", &told[1..])
 }
 
+/// The same with nothing of when a login ends.
+fn answer(read: u64, told: &Result<Usage, Problem>, model: &str, who: &str) -> String {
+    answer_until(read, told, model, who, None)
+}
+
 /// An answer without who is signed in: for what prints it.
 fn without_who(answer: &str) -> String {
     match J::parse(answer) {
         Some(mut told) if told.get("account").is_some() => {
             told.remove("account");
+            told.remove("until");
             told.text()
         }
         _ => answer.to_owned(),
@@ -490,13 +501,15 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
     let folder = runtime.dir.join("plans");
     if runtime.ensure_private().and_then(|()| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder)).is_err() {
         // Nowhere to keep it: asked each time.
-        let (told, who) = ask();
+        let (told, who, _) = ask();
         return Ok(answer(now(), &locked(runs.agent, &told).map_or(told, Err), &runs.model, &who));
     }
     // A variable may be a key: the file is named by a number of them.
     let login = login(runs.agent, &runs.env, std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute()).as_deref());
     let key = kept_as(runs.agent, &runs.env, &login);
     let (file, asking) = (folder.join(format!("{key:016x}")), folder.join(format!("{key:016x}.asking")));
+    let ends = folder.join(format!("{key:016x}.ends"));
+    let answer = |read: u64, told: &Result<Usage, Problem>, model: &str, who: &str| answer_until(read, told, model, who, ends::kept(&ends));
     // Read, with the program that was asked: what went wrong with that one,
     // or what it could not tell, is not the sign-in's, and is told only of
     // a profile that runs it. Who is signed in is kept with it, here alone.
@@ -540,9 +553,12 @@ pub fn of(profile: &str, fresh: bool) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    let (told, who) = ask();
+    let (told, who, tells) = ask();
     // Its time is when it was told: who waited for it began before.
     let read = now();
+    if tells {
+        ends::ask(&runs, &runtime.dir, &ends, fresh);
+    }
     // Never written over what was read where the sign-in can be: that is told
     // again, however old, with its time.
     if let Some(problem) = locked(runs.agent, &told) {
@@ -578,17 +594,18 @@ fn locked(agent: Agent, told: &Result<Usage, Problem>) -> Option<Problem> {
 
 /// Asks `agent`, run as `program` with `env` added to the login environment,
 /// what its plan has left, and who is signed in, as the agent's own program
-/// tells it in that answer: an address, or nothing. Blocks for seconds:
-/// call it off the threads that draw or serve.
-fn read_whole(agent: Agent, program: &Path, env: &[(String, String)]) -> (Result<Usage, Problem>, String) {
+/// tells it in that answer: an address, or nothing; and whether that program
+/// tells when a login ends (`ends`). Blocks for seconds: call it off the
+/// threads that draw or serve.
+fn read_whole(agent: Agent, program: &Path, env: &[(String, String)]) -> (Result<Usage, Problem>, String, bool) {
     if matches!(agent, Agent::OpenCode | Agent::Pi) {
-        return (Err(Problem::Unsupported), String::new());
+        return (Err(Problem::Unsupported), String::new(), false);
     }
     let runtime = crate::runtime::Runtime::locate();
     if let Err(e) = runtime.ensure_private() {
-        return (Err(Problem::Failed(format!("Moonship has no folder of its own to run it in ({e})."))), String::new());
+        return (Err(Problem::Failed(format!("Moonship has no folder of its own to run it in ({e})."))), String::new(), false);
     }
-    ask_whole(agent, command(program, env), &runtime.dir, LIMIT)
+    ask_all(agent, command(program, env), &runtime.dir, LIMIT)
 }
 
 /// What it has left, with the agent's program as `command` runs it, in a
@@ -599,10 +616,17 @@ fn ask(agent: Agent, command: Command, parent: &Path, limit: Duration) -> Result
 }
 
 /// The same, with who is signed in, as `read_whole` tells it.
+#[cfg(test)]
 fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> (Result<Usage, Problem>, String) {
-    let mut who = String::new();
+    let (told, who, _) = ask_all(agent, command, parent, limit);
+    (told, who)
+}
+
+/// The same, and whether its program tells when a login ends.
+fn ask_all(agent: Agent, command: Command, parent: &Path, limit: Duration) -> (Result<Usage, Problem>, String, bool) {
+    let (mut who, mut version) = (String::new(), String::new());
     let told = match agent {
-        Agent::Claude => claude::read(command, parent, limit, &mut who),
+        Agent::Claude => claude::read(command, parent, limit, &mut who, &mut version),
         Agent::Codex => codex::read(command, parent, limit, &mut who),
         Agent::Antigravity => antigravity::read(command, parent, limit),
         Agent::OpenCode | Agent::Pi | Agent::Acp(_) => Err(Problem::Unsupported),
@@ -612,7 +636,8 @@ fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> 
         who.clear();
     }
     let who = clipped(&who, NAME_MOST * 4);
-    (told.map(Usage::bounded), who)
+    let tells = !who.is_empty() && ends::tells(&version);
+    (told.map(Usage::bounded), who, tells)
 }
 
 /// The agent's program in its login environment, with `env` added, run for

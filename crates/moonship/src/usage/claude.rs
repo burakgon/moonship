@@ -42,7 +42,7 @@ fn address(answer: &J) -> String {
     answer.get("response").and_then(|response| response.get("account")).and_then(|account| account.str("email")).filter(|email| email.contains('@')).unwrap_or_default().to_owned()
 }
 
-pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String) -> Result<Usage, Problem> {
+pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &mut String, version: &mut String) -> Result<Usage, Problem> {
     command.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]);
     let mut run = Run::start(command, parent, true)?.most(super::ANSWER_MOST);
     let until = Instant::now() + limit;
@@ -66,6 +66,7 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &m
             Some("init") => {
                 account = Account::of(&answer);
                 *who = address(&answer);
+                *version = answer.get("response").and_then(|response| response.str("claude_code_version")).unwrap_or_default().to_owned();
             }
             Some("usage") => return answered(&answer, &account),
             _ => {}

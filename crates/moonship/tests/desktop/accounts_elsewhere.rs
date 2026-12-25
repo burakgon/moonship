@@ -810,6 +810,44 @@ fn day(days: i64) -> (u64, String) {
     (at as u64, format!("{} {}", whole("+%d").trim_start_matches('0'), ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][whole("+%m").parse::<usize>().unwrap() - 1]))
 }
 
+/// What the agent's program tells of its login's end is on the account's
+/// page, and on its row in the last days of it; the usage card says that
+/// what an account has left there is the plan's it has here.
+#[test]
+fn an_account_says_until_when_it_is_signed_in_and_that_its_plan_is_the_one_of_here() {
+    let pair = two();
+    let ends = |host: &Client, home: &str, at: u64| std::fs::write(host.0.join(home).join("ends"), at.to_string()).unwrap();
+    let ((later, later_day), (soon, soon_day)) = (day(20), day(2));
+    ends(&pair.here, ".claude", later);
+    ends(&pair.here, ".claude-work", soon);
+    let mut app = on_both(&pair);
+    open_page(&mut app);
+    app.click("agents-tab local");
+    app.click("agents-account local.claude");
+    see(&mut app, &format!("Signed in until {later_day}"));
+    app.click("agents-account local.claude@work");
+    see(&mut app, &format!("This sign-in ends on {soon_day}. Sign in again before then."));
+    assert!(line(&mut app, "agents-account local.claude@work ").contains(&format!("Sign-in ends {soon_day}")), "{}", app.scene());
+    assert!(!line(&mut app, "agents-account local.claude ").contains("Sign-in ends"), "{}", app.scene());
+    // One that tells none says nothing of it.
+    app.click("agents-account local.claude@agency");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(!app.scene().contains("Signed in until"), "{}", app.scene());
+    // Asked once for each, though the page asks what is left again.
+    app.click("agents-tab studio");
+    app.click("agents-tab local");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let asked = std::fs::read_to_string(pair.here.0.join("statuses")).unwrap();
+    assert_eq!(asked.lines().filter(|home| *home == ".claude-work").count(), 1, "{asked}");
+    // The usage card, of the other computer.
+    app.back_to("studio.Orbit");
+    see(&mut app, "\nfoot-account ");
+    let account = line(&mut app, "foot-account ").split(' ').nth(1).unwrap().to_owned();
+    app.click(&format!("foot-account {account}"));
+    see(&mut app, "\nusage popover ");
+    see(&mut app, &format!(" | Claude Code · Personal | Max · Same plan as on {}\n", this()));
+}
+
 /// Pictures of the card, each with what the seam says of it beside it:
 /// made by hand on Linux, to be looked at.
 #[test]

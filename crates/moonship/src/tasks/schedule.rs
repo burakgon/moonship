@@ -28,7 +28,7 @@ pub const SHORTEST: u32 = 5;
 /// Sunday first, as cron counts them.
 pub const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const SHORT_DAYS: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// Monday to Friday, as a set of `DAYS`.
 pub const WEEKDAYS: u8 = 0b011_1110;
 pub const EVERY_DAY: u8 = 0b111_1111;

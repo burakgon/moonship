@@ -635,8 +635,23 @@ impl Popover {
                 let again = (at + foot::EVERY.as_secs()).saturating_sub(now).max(60);
                 (format!("Last reading · retrying in {}", foot::until(now + again, now)), true)
             }
+            None if let Some(same) = self.same_plan(id) => (if usage.plan.is_empty() { same } else { format!("{} · {same}", usage.plan) }, false),
             None => (usage.plan.clone(), false),
         }
+    }
+
+    /// What is said of an account of another computer that is signed in on
+    /// this one too: what it has left is one plan's, told on both.
+    fn same_plan(&self, id: &str) -> Option<String> {
+        if self.computer() == "local" {
+            return None;
+        }
+        let who = self.connection().account(id).filter(|who| !who.is_empty())?.to_lowercase();
+        let agent = self.profiles().iter().find(|profile| profile.id == id)?.agent;
+        let local = self.places.iter().find(|place| place.computer == "local")?;
+        let same = |profile: &&Profile| profile.agent == agent && local.connection.account(&profile.id).is_some_and(|other| other.to_lowercase() == who);
+        local.profiles.iter().flatten().find(same)?;
+        Some(format!("Same plan as on {}", super::this_place()))
     }
 
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {

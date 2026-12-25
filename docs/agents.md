@@ -123,7 +123,7 @@ Accounts you have here can be used on every connected computer. The page of a co
 
 What stays on this computer is named in the card. A variable that may be a key stays unless you tick it. A path, a program of your own and an address such as `localhost` stay, as they mean something else there. An account that is there already is left as it is; where its settings differ, you can have it take this computer's.
 
-The login itself never leaves the computer it was made on: Claude Code and Codex renew theirs with a token that works once, so a copied login signs one of the two computers out.
+The login itself never leaves the computer it was made on: Claude Code and Codex renew theirs with a token that works once, so a copied login signs one of the two computers out. Both computers then use one plan, and the usage card says “Same plan as on this Mac”. A login of a Claude plan lasts a month at most. A profile's page says “Signed in until 24 January”, and its row says it in the last three days.
 
 A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** in the page’s **…** shows them, and `moonship profiles` reads and changes them. Only a person changes a profile, reads the values of its variables or sets what a project starts with, from the App or a shell outside Moonship: anything in a Terminal, an agent or a command typed at its prompt, reads the rest, as the [command line of projects](projects.md#from-the-command-line) tells.
 

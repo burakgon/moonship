@@ -251,6 +251,21 @@ pub fn full_when(at: u64) -> String {
     format!("{} {date} {} {:02}:{:02}", DAYS[day.rem_euclid(7) as usize], MONTHS[(month as usize).clamp(1, 12) - 1], minutes / 60, minutes % 60)
 }
 
+/// The day `at` is on, as a sentence says it: "24 January", by this
+/// computer's clock.
+pub fn day_of(at: u64) -> String {
+    let local = at as i64 + crate::sys::utc_offset(at);
+    let (_, month, date) = crate::crash::civil(local.div_euclid(86_400).max(0) as u64);
+    format!("{date} {}", crate::tasks::schedule::MONTHS[(month as usize).clamp(1, 12) - 1])
+}
+
+/// The same where there is little room: "24 Jan".
+pub fn short_day_of(at: u64) -> String {
+    let day = day_of(at);
+    let end = day.find(' ').map_or(day.len(), |space| (space + 4).min(day.len()));
+    day[..end].to_owned()
+}
+
 impl Plan {
     /// The windows of its plan, in its plan's order; none where it told
     /// none.

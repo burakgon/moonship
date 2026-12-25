@@ -497,6 +497,11 @@ fn servers_in(names: &[String], fits: impl Fn(&str) -> bool) -> String {
     std::iter::once(some).chain(first).find(|words| fits(words)).unwrap_or(many)
 }
 
+/// When the login of a profile ends, where that is in its last days.
+fn ends_soon(section: &Section, id: &str) -> Option<u64> {
+    section.connection.login_ends(id).filter(|at| *at < crate::app::new_tab::now() + crate::usage::ends::LAST)
+}
+
 /// `words` in lines of `room`, at most `most`: broken after a sentence
 /// where one ends, else between words; the last of them cut where the rest
 /// does not fit.
@@ -725,6 +730,7 @@ impl Agents {
         let Some(profile) = profile else { return String::new() };
         let how = match section.connection.reading(&profile.id) {
             Some(Told::Left(usage, _)) if usage.windows.is_empty() => "Its own key".to_owned(),
+            Some(Told::Left(..)) if let Some(at) = ends_soon(section, &profile.id) => format!("Sign-in ends {}", crate::app::foot::day_of(at)),
             Some(Told::Left(usage, _)) => usage.plan.clone(),
             Some(Told::Problem(Problem::SignedOut)) => "Not signed in".to_owned(),
             Some(Told::Problem(Problem::Unsupported)) => "Its own key".to_owned(),
@@ -748,6 +754,11 @@ impl Agents {
                 let Some(profile) = section.profile(id) else { return lines };
                 let end = section.end(profile);
                 let version = end.words();
+                // A sign-in that ends soon is said before the version.
+                if let Some(at) = ends_soon(section, id).filter(|_| lines[0].starts_with("Sign-in ends ")) {
+                    lines.extend([format!("Sign-in ends {}", crate::app::foot::day_of(at)), format!("Sign-in ends {}", crate::app::foot::short_day_of(at))]);
+                    return lines;
+                }
                 // One left out of pickers keeps saying so before its plan.
                 if profile.hidden {
                     if !version.is_empty() {
@@ -1710,6 +1721,20 @@ impl Agents {
                     y += px(22.);
                 }
             }
+        }
+        // When it ends, where its program told it: a login of a plan is made
+        // anew about once a month, on each computer.
+        if let Some(at) = section.connection.login_ends(&profile.id).filter(|_| matches!(section.connection.reading(&profile.id), Some(Told::Left(..)))) {
+            let day = crate::app::foot::day_of(at);
+            let (words, ink) = match ends_soon(section, &profile.id) {
+                Some(_) => (format!("This sign-in ends on {day}. Sign in again before then."), Ink::Label),
+                None => (format!("Signed in until {day}"), Ink::Tertiary),
+            };
+            for words in lines_of(&words, Style::Message, value_w, 2, scale) {
+                parts.push((Part::Words(words, ink, Style::Message), Rect { x: value_x, y, width: value_w, height: px(18.) }));
+                y += px(18.);
+            }
+            y += px(4.);
         }
         if let Some(why) = self.refusal(Control::Home) {
             line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
@@ -3882,6 +3907,15 @@ mod tests {
         let lines = |pick: Pick| page.second_lines(section, &pick);
         assert_eq!(lines(Pick::Profile("codex".into())), ["Plus · 0.178.0 → 0.179.0", "0.178.0 → 0.179.0", "0.178.0"]);
         assert_eq!(lines(Pick::Missing(Agent::OpenCode))[1], "Not installed");
+        // A sign-in that ends within days keeps saying so in little room,
+        // and one that lasts says nothing of it.
+        section.connection.keep_login_ends("claude", new_tab::now() + 86_400);
+        section.connection.keep_login_ends("claude@work", new_tab::now() + 20 * 86_400);
+        let lines = |pick: &str| page.second_lines(section, &Pick::Profile(pick.into()));
+        let ending = lines("claude");
+        assert!(ending.len() == 3 && ending[0].starts_with(&format!("{} · ", ending[1])) && ending[1].starts_with(ending[2].as_str()), "{ending:?}");
+        assert!(ending[2].starts_with("Sign-in ends ") && ending[2].len() < 21, "{ending:?}");
+        assert_eq!(lines("claude@work")[0], "Max · 2.1.352");
     }
 
     #[test]
