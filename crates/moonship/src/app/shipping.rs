@@ -1648,7 +1648,9 @@ impl Shipping {
             && let Some(branches) = work.branches.take()
         {
             let base = work.state.as_ref().map(|state| state.base.clone()).unwrap_or_default();
-            self.switcher = Some(Switcher::new(work.connection.clone(), work.id.clone(), branches, work.clock.working(), base));
+            let of = front.as_ref().and_then(|front| front.repositories.iter().find(|one| one.id == work.id));
+            let home = of.map(|one| one.folder.clone()).unwrap_or_default();
+            self.switcher = Some(Switcher::new(work.connection.clone(), work.id.clone(), branches, work.clock.working(), base, home));
             changed = true;
         }
         // What is written for a commit there is there again with the next way

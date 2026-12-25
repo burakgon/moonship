@@ -39,6 +39,9 @@ pub struct Switcher {
     working: bool,
     /// The branch the workspace started from, marked in the list.
     base: String,
+    /// The folder these branches are of, where the project has several
+    /// repositories.
+    home: String,
     /// What a press on a row that cannot be taken said.
     said: Option<String>,
 }
@@ -64,9 +67,20 @@ fn valid(name: &str) -> bool {
         && name.chars().all(|c| !c.is_control() && !c.is_whitespace() && !"~^:?*[\\".contains(c))
 }
 
+/// The folder another branch is checked out in, by its name. A piece of work
+/// in several repositories has a worktree of each, under the name that each has
+/// in the project (`home`): that alone says nothing of which work it is, so the
+/// folder before it is named too, as in "fix-login/server".
+fn place(folder: &str, home: &str) -> String {
+    let parts = |path: &str| path.split('/').filter(|part| !part.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let (of, own) = (parts(folder), parts(home));
+    let alike = of.iter().rev().zip(own.iter().rev()).take_while(|(part, own)| part == own).count();
+    if of.is_empty() { folder.to_owned() } else { of[of.len().saturating_sub(alike + 1)..].join("/") }
+}
+
 impl Switcher {
-    pub(super) fn new(connection: Connection, id: String, branches: Branches, working: bool, base: String) -> Self {
-        let mut this = Self { connection, id, branches, list: Picker::default(), rows: Vec::new(), working, base, said: None };
+    pub(super) fn new(connection: Connection, id: String, branches: Branches, working: bool, base: String, home: String) -> Self {
+        let mut this = Self { connection, id, branches, list: Picker::default(), rows: Vec::new(), working, base, home, said: None };
         this.find();
         this
     }
@@ -123,8 +137,7 @@ impl Switcher {
             }
             Some(Row::Held(at)) => {
                 let (name, folder) = b.held.get(*at).map_or(("", ""), |(name, folder)| (name.as_str(), folder.as_str()));
-                let folder = folder.rsplit('/').find(|part| !part.is_empty()).unwrap_or(folder);
-                (Face::Icon(Icon::Branch), Cow::Borrowed(name), Cow::Owned(format!("in {}", visible(folder))))
+                (Face::Icon(Icon::Branch), Cow::Borrowed(name), Cow::Owned(format!("in {}", visible(&place(folder, &self.home)))))
             }
             Some(Row::Remote(at)) => (Face::Icon(Icon::Branch), Cow::Borrowed(b.remote.get(*at).map_or("", String::as_str)), Cow::Borrowed("gets a branch here")),
             None => (Face::None, Cow::Borrowed(""), Cow::Borrowed("")),
@@ -204,5 +217,28 @@ impl Switcher {
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
         format!("git switch {}\ngit switch-note {}\n{}", layout.card, self.note(), self.list.describe(&layout, |at| self.item(at)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_branch_held_elsewhere_names_the_work_that_has_it() {
+        let held = |folders: &[&str], home: &str| {
+            let held = folders.iter().enumerate().map(|(at, folder)| (format!("ms/{at}"), (*folder).to_owned())).collect();
+            let branches = Branches { current: "main".into(), changed: 0, local: vec![], remote: vec![], held, key: String::new() };
+            let list = Switcher::new(Connection::default(), "id".into(), branches, false, String::new(), home.into());
+            (0..list.rows.len()).map(|at| list.item(at).aside.into_owned()).filter(|aside| !aside.is_empty()).collect::<Vec<_>>()
+        };
+        // One repository: a workspace is its worktree.
+        assert_eq!(held(&["/w/orbit/fix-login", "/w/orbit/faster-list/"], ""), ["in fix-login", "in faster-list"]);
+        // Several: each has one there, under the name it has in the project.
+        assert_eq!(held(&["/w/acme/fix-login/server", "/w/acme/faster-list/server"], "/dev/acme/server"), ["in fix-login/server", "in faster-list/server"]);
+        // It stands there as deep as in the project.
+        assert_eq!(held(&["/w/acme/fix-login/apps/server"], "/dev/acme/apps/server"), ["in fix-login/apps/server"]);
+        // One that joined later stands beside its workspace, whose name it has.
+        assert_eq!(held(&["/w/web/fix-login-server"], "/dev/server"), ["in fix-login-server"]);
     }
 }
