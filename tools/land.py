@@ -23,10 +23,11 @@ from road import Road, Step, Stop
 HERE = "target/parity/release/here.json"
 PHONES = tuple(f"mobile/{part}" for part in ("App", "Bridge", "Host", "Pictures", "Scripts", "Screens", "Shared", "UITests", "Info", "project", "README", "KULLANIM"))
 RELEASING = ("tools/land.py", "tools/release.py", "tools/road.py", "tools/test-road.py", "tools/version.py", "docs/releasing.md", ".github/")
+TOLD = ("README.md", "CONTRIBUTING.md", "docs/")
 CODE = ("crates/", "Cargo", "mobile/Engine/")
 # What a result is made from, by the paths of the files: one that changes asks for a new one.
 PARTS = {
-    "linux": lambda path: not path.startswith((*PHONES, *RELEASING, "android/", "tools/phone-words")),
+    "linux": lambda path: path.startswith("docs/cases/") or not path.startswith((*PHONES, *RELEASING, *TOLD, "android/", "tools/phone-words")),
     "clippy-mac": lambda path: path.startswith(CODE),
     "android": lambda path: path.startswith((*CODE, "android/", "docs/cases/", "tools/phone-words")),
     "iphone": lambda path: path.startswith((*PHONES, "docs/cases/")),
