@@ -121,7 +121,7 @@ class Land:
                 said = f"{why}\n"
             log = re.findall(r"log: (\S+)", said)
             whole = pathlib.Path(log[-1]).read_text(errors="replace") if log and pathlib.Path(log[-1]).exists() else said
-            passed, left, stand = self.keep(part, self.head, whole, log[-1] if log else str(hand.log.name), lambda name: self.again(hand, name))
+            passed, left, stand = self.keep(part, self.head, whole, log[-1] if log else str(hand.log.name), lambda name: self.again(hand, part, name))
             if left:
                 raise Stop(f"{passed} passed, fell: " + ", ".join(f"{name} ({how})" for name, how in left.items()))
             return f"{passed} passed" + (f", {len(stand)} stand by a word" if stand else "")
@@ -133,15 +133,15 @@ class Land:
         if broken or not (passed or fell or re.search(r"^ *Finished |exit 0, 0 errors", said, re.M)):
             raise Stop("; ".join(broken[:4]) or f"no result in what it said: {said[-300:]}")
         stand = {name: self.stands[name].strip() for name in fell if name in self.stands}
-        left = {name: again(name) if part == "linux" else "" for name in fell if name not in stand}
+        left = {name: again(name) for name in fell if name not in stand}
         self.passed.mkdir(parents=True, exist_ok=True)
         (self.passed / f"{content(self.tree, commit, part)}-{part}.json").write_text(json.dumps(
             {"part": part, "commit": commit, "passed": passed, "fell": left, "stand": stand, "log": log, "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1))
         return passed, left, stand
 
-    def again(self, hand, name):
+    def again(self, hand, part, name):
         """A fallen test five times by its name: whether it is the test, the load or the code is easier to say then."""
-        words = [word.format(tree=self.tree, name=self.tree.name, test=name) for word in self.conf.get("again", [])]
+        words = [word.format(tree=self.tree, name=self.tree.name, test=name) for word in self.conf.get("again" if part == "linux" else f"again-{part}", [])]
         if not words:
             return "not run again"
         try:
