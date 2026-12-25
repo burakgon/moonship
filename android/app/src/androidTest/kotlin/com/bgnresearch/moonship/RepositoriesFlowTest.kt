@@ -247,6 +247,47 @@ internal class RepositoriesFlowTest : Tour() {
         see("change-server:src/db.py")
     }
 
+    /** What is asked of one of them stands until it is answered. That the hook of another refused its commit meanwhile is told after it, with that one's name. */
+    @Test fun aQuestionStandsUntilItIsAnswered() {
+        begin(workspaces = 5)
+        val several = changesOf("store")
+        holds("touch ../stock/.git/slow", "slow by now")
+        see("changes-repository-stock")
+        tap("changes-repository-stock")
+        waitFor("the second one") { several.name(several.chosen) == "stock" }
+        val stock = ui.runOnUiThread { several.book(several.chosen) }
+        several.next(context.resources.getQuantityString(R.plurals.changes_commit, 1, 1).within("stock"))
+        wait("commit-field")
+        node("commit-field").performTextReplacement("Count the shelf")
+        waitFor("the button's moment is over") { several.takesPress }
+        tap("commit-send")
+        // Its hook takes its time, and its person goes on in the other one.
+        see("changes-repository-store")
+        tap("changes-repository-store")
+        waitFor("the first one") { several.name(several.chosen) == "store" }
+        waitFor("a step there, and the moment is over") { several.takesPress && several.book(several.chosen).let { it.ship != null && it.step == null } }
+        tap("changes-more")
+        wait("step-discard")
+        tap("step-discard")
+        wait("git-confirm")
+        assertFalse(ui.runOnUiThread { stock.refused })
+        waitFor("the refusal", 30_000) { stock.refused }
+        settle(16)
+        assertTrue(exists("git-confirm") && !exists("changes-refused"))
+        shot("repos-asks")
+        tap("git-cancel")
+        wait("changes-refused")
+        assertFalse(exists("git-confirm"))
+        shot("repos-refused-after", 500)
+        tap("changes-refused-ok")
+        gone("changes-refused")
+        // Nothing was discarded or committed, and what was written for the commit is there still.
+        assertEquals(listOf("store", 1, 1), listOf(several.chosen(), several.look("store").files, several.look("stock").files))
+        see("changes-repository-stock")
+        tap("changes-repository-stock")
+        waitFor("its message") { exists("commit-field") && words("commit-field") == "Count the shelf" }
+    }
+
     /** What was told of the request of the second one names it, and a press leads to its page. */
     @Test fun whatIsToldOfARequestLeadsToItsRepository() {
         begin(workspaces = 5)

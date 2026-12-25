@@ -10,7 +10,8 @@ their pictures show.
          Beside them lie a note, and a recording too large to go along with new work.
   sketch a folder without Git that holds one alone, pages, with a change in it, and a drawing beside it.
   app    with engine inside it, old-site, whose folder is gone, and ideas, where nothing is committed yet.
-  store  with stock beside it, whose hook refuses every commit.
+  store  with stock beside it, whose hook refuses every commit, and takes
+         its time where stock/.git/slow is there.
 
 With `chats` two works of web more, a chat with the stand-in of Claude Code in each: "Ask for the password" and "Trust
 both"; and new work in store runs a setup in each of its two, of which the second fails.
@@ -301,7 +302,8 @@ projects("repositories", store, "add", stock)
 write(store, {"src/cart.ts": lines("cart", 9)})
 write(stock, {
     "src/count.py": "def count(shelf):\n  return len(shelf)\n",
-    ".git/hooks/pre-commit": '#!/bin/sh\necho "error: src/count.py is not formatted. Run ruff format and commit again."\n'
+    ".git/hooks/pre-commit": "#!/bin/sh\n[ ! -e .git/slow ] || sleep 12\n"
+                             'echo "error: src/count.py is not formatted. Run ruff format and commit again."\n'
                              "exit 1\n"})
 (stock / ".git/hooks/pre-commit").chmod(0o755)
 item = row(store)

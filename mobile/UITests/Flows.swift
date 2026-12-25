@@ -7732,6 +7732,46 @@ final class Flows: XCTestCase {
         leavePages()
     }
 
+    /// What is asked of one of them stands until it is answered. That the
+    /// hook of another refused its commit meanwhile is told after it, with
+    /// that one's name.
+    func testAQuestionStandsUntilItIsAnswered() throws {
+        try rowOfSeveral("store").tap()
+        run("touch ../stock/.git/slow")
+        XCTAssertTrue(openChanges(), app.debugDescription)
+        let (store, stock) = (element("changes-repository-store"), element("changes-repository-stock"))
+        XCTAssertTrue(stock.waitForExistence(timeout: 20), app.debugDescription)
+        stock.tap()
+        next("Commit 1 File in stock…")
+        button("next-step").tap()
+        let message = element("commit-message")
+        XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
+        message.typeText("Count the shelf")
+        button("commit-confirm").tap()
+        // Its hook takes its time, and its person goes on in the other one.
+        store.tap()
+        next("Commit 1 File in store…")
+        pageMenu().tap()
+        menuButton("Discard All Changes…").tap()
+        let (asked, told) = (app.alerts["Discard 1 file in store?"], app.alerts["A hook refused the commit in stock"])
+        XCTAssertTrue(asked.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(told.waitForExistence(timeout: 14), app.debugDescription)
+        XCTAssertTrue(asked.exists, app.debugDescription)
+        capture("A question while another hook refused", fold: false)
+        asked.buttons["Cancel"].tap()
+        XCTAssertTrue(told.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(asked.exists, app.debugDescription)
+        capture("The hook after it", fold: false)
+        told.buttons["OK"].tap()
+        XCTAssertTrue(told.waitForNonExistence(timeout: 5), app.debugDescription)
+        // Nothing went, and what was written for the commit is there still.
+        next("Commit 1 File in store…")
+        stock.tap()
+        XCTAssertTrue(holds(message, "Count the shelf"), app.debugDescription)
+        button("commit-cancel").tap()
+        leavePages()
+    }
+
     /// New work in a project with several repositories: each that is ticked
     /// gets the branch, one of them from another starting point, and the
     /// rest is left alone.
