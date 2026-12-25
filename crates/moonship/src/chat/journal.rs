@@ -194,18 +194,32 @@ pub struct Seen {
 pub struct Journal {
     file: File,
     end: u64,
+    /// Nobody finds it once this program has ended.
+    nowhere: bool,
 }
 
 impl Journal {
     /// A new journal whose first line is `head`.
     pub fn create(path: &Path, head: &J) -> io::Result<Journal> {
+        Self::made(path, head, false)
+    }
+
+    /// One that goes with this program, whatever ends it: the file has no name
+    /// once it is made, and no line of it waits for the disk.
+    pub fn fleeting(path: &Path, head: &J) -> io::Result<Journal> {
+        let journal = Self::made(path, head, true)?;
+        let _ = std::fs::remove_file(path);
+        Ok(journal)
+    }
+
+    fn made(path: &Path, head: &J, nowhere: bool) -> io::Result<Journal> {
         if let Some(parent) = path.parent() {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
         }
         let file = OpenOptions::new().create_new(true).read(true).append(true).mode(0o600).open(path)?;
         lock(&file)?;
-        let mut journal = Journal { file, end: 0 };
+        let mut journal = Journal { file, end: 0, nowhere };
         journal.append(&head.text(), true)?;
         Ok(journal)
     }
@@ -256,7 +270,7 @@ impl Journal {
             }
         }
         let head = head.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a chat's journal begins with its head"))?;
-        Ok((Journal { file, end: whole as u64 }, head, seen))
+        Ok((Journal { file, end: whole as u64, nowhere: false }, head, seen))
     }
 
     /// Adds a line, and with `sync` makes sure it is on the disk before
@@ -265,7 +279,7 @@ impl Journal {
         let mut bytes = Vec::with_capacity(line.len() + 1);
         bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
-        let written = self.file.write_all(&bytes).and_then(|()| if sync { self.file.sync_data() } else { Ok(()) });
+        let written = self.file.write_all(&bytes).and_then(|()| if sync && !self.nowhere { self.file.sync_data() } else { Ok(()) });
         if let Err(e) = written {
             // A line cut short (a full disk) is taken back whole, so that
             // every later place stays right and no later line is swallowed.

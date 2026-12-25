@@ -358,8 +358,7 @@ impl Talk {
     /// A conversation kept nowhere: its journal, at `path`, is unlinked as
     /// soon as it is made, so that nothing of it stays, after a crash too.
     pub fn fleeting(chat: &str, head: J, path: &std::path::Path) -> Result<Talk, String> {
-        let journal = Journal::create(path, &head).map_err(io)?;
-        let _ = std::fs::remove_file(path);
+        let journal = Journal::fleeting(path, &head).map_err(io)?;
         let mut talk = Self::with(chat, head, journal, Vec::new());
         talk.own = format!("i{}-", talk.epoch.get(..6).unwrap_or_default());
         talk.files = Some(path.with_extension("files"));
