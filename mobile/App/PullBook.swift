@@ -174,6 +174,9 @@ final class PullBook {
     private(set) var older = false
     /// Why files, commits and reviews could not be read last.
     private(set) var moreFailure: String?
+    /// What the computer noted of the request, which it tells without GitHub:
+    /// read where the page could not be.
+    private var noted: PullNote?
     @ObservationIgnored private var reading: Task<Void, Never>?
     /// The comments from outside the repository it was told a person has read.
     @ObservationIgnored private var told = Set<String>()
@@ -263,6 +266,25 @@ final class PullBook {
         return written
     }
 
+    /// What is known of a request whose page could not be read.
+    struct Known: Equatable {
+        let number: Int
+        var title = ""
+        var state: String?
+        let page: URL?
+    }
+
+    /// As the computer noted it last, else as its notification names it.
+    var known: Known? {
+        guard let host, let word = item?.id.word else { return nil }
+        if let note = noted ?? host.inbox.pulls[word] {
+            return Known(number: note.number, title: note.title, state: note.state, page: note.page)
+        }
+        let told = host.inbox.news?.items.first { $0.newest.kind == .checks && $0.newest.workspace == word }
+        guard let page = told?.newest.page, let number = Int(page.lastPathComponent) else { return nil }
+        return Known(number: number, page: page)
+    }
+
     // MARK: Reading
 
     /// Asks GitHub anew; one question at a time.
@@ -317,7 +339,11 @@ final class PullBook {
         if let number = host.projects.ships[key]?.pr?.number { words.append(String(number)) }
         switch await host.projectAnswer(words) {
         case .success(let answer): show(PullPage(answer: answer))
-        case .failure(let refusal): failure = refusal.words
+        case .failure(let refusal):
+            if page == nil, case .success(let answer) = await host.projectAnswer(["pulls"]) {
+                noted = PullNote.list(answer)[item.id.word]
+            }
+            failure = refusal.words
         }
     }
 

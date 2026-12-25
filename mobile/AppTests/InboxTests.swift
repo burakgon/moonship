@@ -232,30 +232,75 @@ extension Refusal {
         #expect(bell == ["Agent 1": false, "Read the log": false, "Fix the header": true])
     }
 
-    /// A pull request waits while its checks fail, as the computer last saw
-    /// it; before that was read, its notification's word holds until seen.
-    @Test func aPullRequestWaitsUntilWhatItAsksIsDone() throws {
-        let failed = notice(
-            7, "checks", "Checks failed", #""workspace":"w1","link":"https://github.com/a/b/pull/7""#, at: 1500)
-        var mac = try computer(failed)
-        #expect(mac.rows()[0].waits && !mac.rows()[0].past)
-        func note(_ checks: String, _ state: String = "open", number: Int = 7) throws -> [String: PullNote] {
-            PullNote.list(
+    /// The row of pull request 7, whose notification said that it conflicts,
+    /// by what the computer's note of its workspace says.
+    struct PullCase: CustomTestStringConvertible {
+        let testDescription: String
+        var workspace = "Fix the header"
+        var said = "Conflicts"
+        /// The note, its number and its title apart; none for no note.
+        var note: String? = #""state":"open","conflict":true"#
+        var number = 7
+        var title = "Keep the header on one line"
+        let row: String
+        var place = "orbit"
+        var waits = true
+    }
+
+    @Test(arguments: [
+        PullCase(testDescription: "its title is held", row: "#7 Keep the header on one line"),
+        PullCase(testDescription: "its title is not held", title: "", row: "#7 Fix the header"),
+        PullCase(testDescription: "nothing is noted", note: nil, row: "#7 Fix the header", waits: false),
+        PullCase(testDescription: "another one is noted", number: 9, row: "#7 Fix the header", waits: false),
+        PullCase(
+            testDescription: "the workspace is named as the project", workspace: "orbit", title: "", row: "#7 orbit",
+            place: ""),
+        PullCase(
+            testDescription: "the workspace is named as the project, its title is held", workspace: "orbit",
+            row: "#7 Keep the header on one line"),
+        PullCase(
+            testDescription: "its checks fail", note: #""state":"open","checks":"failing""#,
+            row: "#7 Keep the header on one line"),
+        PullCase(
+            testDescription: "changes are asked for", note: #""state":"open","review":"changes""#,
+            row: "#7 Keep the header on one line"),
+        PullCase(
+            testDescription: "a draft conflicts", note: #""state":"draft","conflict":true"#,
+            row: "#7 Keep the header on one line"),
+        PullCase(
+            testDescription: "it was mended since", note: #""state":"open","checks":"passing","review":"approved""#,
+            row: "#7 Keep the header on one line", waits: false),
+        PullCase(
+            testDescription: "it was merged since", note: #""state":"merged","conflict":true"#,
+            row: "#7 Keep the header on one line", waits: false),
+        PullCase(
+            testDescription: "it was closed since", note: #""state":"closed","checks":"failing""#,
+            row: "#7 Keep the header on one line", waits: false),
+        PullCase(
+            testDescription: "it says that it was merged", said: "Merged", row: "#7 Keep the header on one line",
+            waits: false),
+    ]) func aPullRequestIsCalledByItsTitleAndWaitsWhileItsNoteSaysSo(_ one: PullCase) throws {
+        var mac = try computer(
+            notice(
+                7, "checks", one.said,
+                #""workspace":"w1","body":"It conflicts with main and cannot be merged.","link":"https://github.com/a/b/pull/7""#
+            ))
+        mac.workspaces = ["w1": ("orbit", one.workspace)]
+        if let note = one.note {
+            mac.pulls = PullNote.list(
                 try told(
-                    #"{"pulls":[{"workspace":"w1","number":\#(number),"state":"\#(state)","checks":"\#(checks)"}]}"#))
+                    #"{"pulls":[{"workspace":"w1","number":\#(one.number),"title":"\#(one.title)",\#(note)}]}"#))
         }
-        // Read before the notification came: it says nothing of it yet.
-        mac.pulls = (try note("passing"), 1400)
-        #expect(mac.rows()[0].waits)
-        mac.pulls = (try note("passing"), 1600)
-        #expect(!mac.rows()[0].waits && mac.rows()[0].past)
-        mac.pulls = (try note("failing"), 1600)
-        #expect(mac.rows()[0].waits)
-        mac.pulls = (try note("failing", "merged"), 1600)
-        #expect(!mac.rows()[0].waits)
-        // The workspace has another pull request by now.
-        mac.pulls = (try note("failing", number: 9), 1600)
-        #expect(!mac.rows()[0].waits)
+        let row = try #require(mac.rows().first)
+        #expect(row.title == one.row && row.place == one.place && row.waits == one.waits)
+        #expect(
+            row.line == "It conflicts with main and cannot be merged."
+                && row.goes == .pull(workspace: "w1", page: URL(string: "https://github.com/a/b/pull/7")))
+        // What no longer holds has a sign without its colour.
+        #expect(row.past == (!one.waits && one.said != "Merged"))
+        // Read or not, it stands where its note says.
+        let (waiting, happened) = InboxRow.arranged([row])
+        #expect(waiting.count == (one.waits ? 1 : 0) && happened.count == (one.waits ? 0 : 1))
     }
 
     /// A task an agent made waits for the person's switch, and one that

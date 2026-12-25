@@ -119,9 +119,8 @@ final class InboxBook {
     private(set) var failed = false
     /// The change of the computer's list it was read at.
     private(set) var revision: UInt64?
-    /// What the computer's notes said of its workspaces' pull requests, and
-    /// when, by its clock.
-    private(set) var pulls: (notes: [String: PullNote], at: UInt64)?
+    /// What the computer's notes said of its workspaces' pull requests.
+    private(set) var pulls = [String: PullNote]()
 
     private struct Mark {
         /// Which press made it: the answer to an earlier one leaves it be.
@@ -159,7 +158,7 @@ final class InboxBook {
         make()
     }
 
-    func take(pulls notes: [String: PullNote], at second: UInt64) { pulls = (notes, second) }
+    func take(pulls notes: [String: PullNote]) { pulls = notes }
 
     /// Marked here, before the computer has it: what `settle` is told once
     /// the computer took it or refused it.
@@ -274,9 +273,8 @@ extension Fleet {
     func readInboxFacts(_ host: Computer) async {
         guard host.canInteract, let news = host.inbox.news else { return }
         if host.readsPulls, news.items.contains(where: { if case .pull = $0.subject { true } else { false } }) {
-            let second = host.clockNow
             if case .success(let answer) = await host.projectAnswer(["pulls"]) {
-                host.inbox.take(pulls: PullNote.list(answer), at: second)
+                host.inbox.take(pulls: PullNote.list(answer))
             }
         }
         if news.items.contains(where: { if case .task = $0.subject { true } else { false } }) {
@@ -286,6 +284,14 @@ extension Fleet {
 }
 
 // MARK: - The rows
+
+extension PullNote {
+    /// It is open and somebody has to see to it: its checks fail, it conflicts
+    /// or changes are asked for.
+    var waits: Bool {
+        (state == "open" || state == "draft") && (checks == "failing" || conflict || review == "changes")
+    }
+}
 
 /// One row of Notifications: whose it is, what it says, how it stands, and where
 /// a touch on it leads.
@@ -378,8 +384,8 @@ struct InboxComputer {
     var apart = Set<String>()
     /// Each project's name, by its folder.
     var projects: [String: String] = [:]
-    /// How each workspace's pull request stood, and when that was read.
-    var pulls: (notes: [String: PullNote], at: UInt64)?
+    /// How each workspace's pull request stood.
+    var pulls: [String: PullNote] = [:]
     /// Its scheduled tasks, and when they were read.
     var tasks: (list: [ScheduledTask], at: Double)?
     var mutes: (ListNotice) -> Bool = { _ in false }
@@ -484,32 +490,27 @@ struct InboxComputer {
             open ? .tab(terminal) : workspace != nil ? .workspace(notice.workspace) : .gone)
     }
 
-    /// It waits while its checks fail, it conflicts or changes are asked
-    /// for, as the computer last saw it. Where that was not read since the
-    /// notification came, the notification's word holds until it is seen.
+    /// It goes by its own title where the computer's note of it is known, else
+    /// by its workspace, and it waits only while that note says it does.
     private func pull(_ link: String, _ item: InboxNews.Item) -> InboxRow {
         let notice = item.newest
         let number = URL(string: link).flatMap { Int($0.lastPathComponent) }
+        let note = pulls[notice.workspace].flatMap { $0.number == number ? $0 : nil }
         let merged = notice.title == "Merged"
-        let waits: Bool
-        if let pulls, Double(pulls.at) >= notice.second {
-            let note = pulls.notes[notice.workspace].flatMap { $0.number == number ? $0 : nil }
-            waits =
-                note.map {
-                    ($0.state == "open" || $0.state == "draft")
-                        && ($0.checks == "failing" || $0.conflict || $0.review == "changes")
-                } ?? false
-        } else {
-            waits = !merged && !item.unread.isEmpty
-        }
+        let waits = !merged && note?.waits == true
         let asks = notice.title == "A review came" || notice.title.hasPrefix("Comments came")
         // Why its agent was not told stands under that it was not.
         let untold = notice.title.hasSuffix("the agent was not told") && !notice.body.isEmpty
         let workspace = workspaces[notice.workspace]
-        let name = [number.map { "#\($0)" } ?? "", workspace?.name ?? notice.about].filter { !$0.isEmpty }
+        let title = ReviewSource.visible(note?.title ?? "")
+        let called = title.isEmpty ? workspace?.name ?? notice.about : title
+        let name = [number.map { "#\($0)" } ?? "", called].filter { !$0.isEmpty }
+        let project = workspace?.project ?? ""
         return row(
             item, "\(id)-pull-\(link)", .symbol("arrow.triangle.pull"),
-            name.isEmpty ? words.local(notice.title) : name.joined(separator: " "), place: workspace?.project ?? "",
+            name.isEmpty ? words.local(notice.title) : name.joined(separator: " "),
+            // The project's own folder is called as the project is: that once.
+            place: project == called ? "" : project,
             line: untold ? "\(words.local(notice.title)) · \(said(notice))" : said(notice),
             merged ? .done : asks ? .question : .failed, past: !merged && !waits, waits: waits,
             workspace == nil

@@ -470,7 +470,11 @@ struct PullWaiting: View {
 
     var body: some View {
         if let failure = book.failure {
-            RetryNotice(error: ChatWords.sentences(failure)) { book.refresh() }
+            if let known = book.known {
+                PullUnread(known: known, why: ChatWords.sentences(failure)) { book.refresh() }
+            } else {
+                RetryNotice(error: ChatWords.sentences(failure)) { book.refresh() }
+            }
         } else if book.none {
             ContentUnavailableView("This workspace has no open pull request", systemImage: "arrow.triangle.pull")
         } else {
@@ -484,6 +488,39 @@ struct PullWaiting: View {
             .task {
                 try? await Task.sleep(for: .seconds(4))
                 if !Task.isCancelled { slow = true }
+            }
+        }
+    }
+}
+
+/// A request whose page could not be read: what is known of it all the same,
+/// why its page is not there, and the two ways on.
+private struct PullUnread: View {
+    let known: PullBook.Known
+    let why: String
+    let retry: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        let state = known.state ?? "open"
+        ContentUnavailableView {
+            Label {
+                let title = ReviewSource.visible(known.title)
+                Text(verbatim: ["#\(known.number)", title].filter { !$0.isEmpty }.joined(separator: " "))
+            } icon: {
+                Image(systemName: PullLook.symbol(state)).foregroundStyle(PullLook.ink(state))
+            }
+        } description: {
+            VStack(spacing: 8) {
+                if let state = known.state {
+                    Text(verbatim: PullWords.state(state)).fontWeight(.medium).foregroundStyle(PullLook.ink(state))
+                }
+                Text(verbatim: why).textSelection(.enabled).foregroundStyle(Ink.secondary)
+            }
+        } actions: {
+            Button("Try Again", action: retry).quietWay()
+            if let page = known.page {
+                Button("Open on GitHub", systemImage: "safari") { openURL(page) }.quietWay()
             }
         }
     }

@@ -1096,6 +1096,40 @@ struct DiffLandingTests {
         #expect(there.asked("pull-do").count == sent && book.issue != nil && book.lines["a.rs"]?.text == "Gone?")
     }
 
+    /// Where GitHub cannot be asked, what its computer noted of the request is
+    /// known all the same, and why the page is not there.
+    @Test func whatIsKnownOfARequestIsThereWhereItsPageIsNot() async throws {
+        let why = "This computer cannot reach GitHub. Check its connection, then refresh."
+        let there = try await ScriptedComputer([
+            "pull-page": { _ in why },
+            "pulls": { [id] _ in
+                #"{"version":1,"pulls":[{"workspace":"\#(id)","number":7,"title":"Draw less","state":"draft","url":"https://github.com/a/b/pull/7"}]}"#
+            },
+        ])
+        defer { there.stop() }
+        let book = there.host.projects.pull(of: there.terminal, on: there.host)
+        #expect(book.known == nil)
+        // A notification of it names it before any note is read.
+        let told =
+            #"{"number":3,"kind":"checks","title":"Merged","at":1,"read":false,"workspace":"\#(id)","link":"https://github.com/a/b/pull/7"}"#
+        there.host.inbox.take(
+            try JSONDecoder().decode(
+                ListNotices.self, from: Data(#"{"version":1,"unread":1,"revision":1,"notifications":[\#(told)]}"#.utf8)),
+            asked: there.host.inbox.ask())
+        let page = URL(string: "https://github.com/a/b/pull/7")
+        #expect(book.known == .init(number: 7, page: page))
+        book.refresh()
+        await book.settled()
+        #expect(book.page == nil && book.failure == why)
+        #expect(book.known == .init(number: 7, title: "Draw less", state: "draft", page: page))
+        // It is asked for once: the page that is there needs no notes.
+        there.answers["pull-page"] = { _ in pull(#""head":"abc""#) }
+        there.answers["pull-more"] = { _ in #"{"version":1}"# }
+        book.refresh()
+        await book.settled()
+        #expect(book.page?.title == "Draw less" && book.failure == nil && there.asked("pulls").count == 1)
+    }
+
     @Test func newsStaysOnThePageUntilAnAgentHasIt() async throws {
         var untold = "One check failed."
         let there = try await ScriptedComputer([
