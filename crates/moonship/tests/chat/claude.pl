@@ -1156,7 +1156,7 @@ sub turn {
     if ($word eq 'spawn') {
         # Leaves a process of its own behind, in a session of its own.
         my $child = fork();
-        if ($child == 0) { require POSIX; POSIX::setsid(); exec 'sleep', '300'; exit 0 }
+        if ($child == 0) { delete $ENV{MOONSHIP_CHAT} if $text =~ /without the mark/; require POSIX; POSIX::setsid(); exec 'sleep', '300'; exit 0 }
         logged('spawned', $child);
         $word = 'wait';
     }

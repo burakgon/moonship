@@ -617,8 +617,9 @@ impl Driver for Setup {
 
     fn end(&mut self) {
         if let Phase::Running { child, guard, .. } = &mut self.phase {
-            let _ = crate::sys::signal_group(child.id() as i32, 9);
+            // A last look is while it is still there.
             guard.done(b"end");
+            let _ = crate::sys::signal_group(child.id() as i32, 9);
         }
         self.inner.end();
     }

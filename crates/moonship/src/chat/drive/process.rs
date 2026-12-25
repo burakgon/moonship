@@ -9,8 +9,12 @@
 //! the Keeper's own end of a closed Terminal), the guard hears it: the
 //! agent's group gets TERM, two seconds, KILL, and then whatever still
 //! carries the chat's mark is killed. Nothing of a closed tab goes on.
+//! Until the guard has begun, the program looks in its place at what
+//! descends from the agent, and tells it: it may begin only once both are
+//! gone.
 
 use crate::sys;
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -29,10 +33,20 @@ const LINE_MAX: usize = 64 << 20;
 const ERR_KEPT: usize = 4096;
 /// How long an agent has to leave once told to, before it is killed.
 pub const GRACE: Duration = Duration::from_secs(2);
+/// How often what descends from the agent is looked at while it works.
+const LOOK: Duration = Duration::from_millis(500);
+/// How long the program looks in the place of a guard that never says that it
+/// has begun: one of a version before 0.42.4, as an update taken back brings
+/// it.
+const BEGINS: Duration = Duration::from_secs(60);
 /// How much of an agent's output is read at one wake (a quarter of a
 /// megabyte, a few milliseconds of work): then the clients and
 /// the timers have their turn, and a full pipe holds the agent back.
 const READ_MAX: usize = 256 << 10;
+
+/// Processes by their numbers, with when each started, which tells it from
+/// a later one given its number.
+type Seen = HashMap<sys::Pid, u64>;
 
 /// An agent told to go: TERM went at once, KILL goes at `until`. Kept here,
 /// so that the program's loop never waits for one to leave.
@@ -47,6 +61,49 @@ thread_local! {
     static LEAVING: std::cell::RefCell<Vec<Leaving>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Guards told what to leave, collected once they are done.
     static GUARDS: std::cell::RefCell<Vec<Child>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Guards that have not begun yet.
+    static LATE: std::cell::RefCell<Vec<Late>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A guard that has not begun yet. After an update that takes a second and
+/// more, as the system looks through its program file before that first runs,
+/// and the agent can be gone by then: nothing leads to what it left any more.
+/// So this program looks for the guard, and tells it what it sees.
+struct Late {
+    group: sys::Pid,
+    /// When the agent started.
+    leader: Option<u64>,
+    /// The guard's output, which it reads from: a guard of a version before
+    /// 0.42.4 knows of nothing there, and hears its word as ever.
+    saw: UnixStream,
+    seen: Seen,
+    next: Instant,
+    until: Instant,
+}
+
+impl Late {
+    /// Looks once, and tells what it had not seen before: as much as goes
+    /// without waiting, some hundred processes.
+    fn look(&mut self) {
+        let before = self.seen.clone();
+        note(self.group, self.leader, &mut self.seen);
+        let new = self.seen.iter().filter(|&(pid, at)| before.get(pid) != Some(at));
+        let lines: String = new.map(|(pid, at)| format!("{pid} {at}\n")).collect();
+        let _ = self.saw.write_all(lines.as_bytes());
+    }
+
+    /// Looks if it is time to: false once the guard has begun, which it says
+    /// by saying nothing more there, or is gone.
+    fn goes_on(&mut self, now: Instant) -> bool {
+        if !matches!(self.saw.read(&mut [0]), Err(e) if e.kind() == io::ErrorKind::WouldBlock) {
+            return false;
+        }
+        if now >= self.next {
+            self.look();
+            self.next = now + LOOK;
+        }
+        now < self.until
+    }
 }
 
 /// Whether an agent of this program is still on its way out: no other
@@ -55,7 +112,8 @@ pub fn leaving() -> bool {
     LEAVING.with(|l| !l.borrow().is_empty())
 }
 
-/// Collects what left, and kills what is past its grace.
+/// Collects what left, kills what is past its grace, and looks for the
+/// guards that have not begun.
 pub fn reap(now: Instant) {
     LEAVING.with(|l| {
         l.borrow_mut().retain_mut(|leaving| {
@@ -70,6 +128,7 @@ pub fn reap(now: Instant) {
         });
     });
     GUARDS.with(|g| g.borrow_mut().retain_mut(|guard| !matches!(guard.try_wait(), Ok(Some(_)))));
+    LATE.with(|l| l.borrow_mut().retain_mut(|late| late.goes_on(now)));
 }
 
 /// When `reap` should look again: soon while something leaves.
@@ -77,7 +136,8 @@ pub fn wake() -> Option<Instant> {
     let now = Instant::now();
     let leaving = LEAVING.with(|l| l.borrow().iter().map(|l| if l.killed { now + Duration::from_millis(10) } else { l.until.min(now + Duration::from_millis(20)) }).min());
     let guards = GUARDS.with(|g| (!g.borrow().is_empty()).then(|| now + Duration::from_millis(200)));
-    [leaving, guards].into_iter().flatten().min()
+    let late = LATE.with(|l| l.borrow().iter().map(|late| late.next).min());
+    [leaving, guards, late].into_iter().flatten().min()
 }
 
 #[derive(Debug)]
@@ -100,8 +160,7 @@ pub struct Process {
     /// a file: for trying a real agent.
     record: Option<std::fs::File>,
     began: Instant,
-    /// The program's end of the guard's socket, and the guard.
-    guard: Option<(UnixStream, Child)>,
+    guard: Option<Guard>,
 }
 
 impl Process {
@@ -268,8 +327,8 @@ impl Process {
     /// Tells the guard whether a turn runs: it notes what descends from the
     /// agent only then, and costs nothing while the chat is quiet.
     pub fn turn(&mut self, on: bool) {
-        if let Some((socket, _)) = self.guard.as_mut() {
-            let _ = socket.write_all(if on { b"W" } else { b"Q" });
+        if let Some(guard) = self.guard.as_mut() {
+            let _ = guard.socket.write_all(if on { b"W" } else { b"Q" });
         }
     }
 
@@ -284,8 +343,9 @@ impl Process {
     /// program's loop (`reap`), which never waits for it; `leaving` says
     /// when it is proven gone. The guard is told to end what it left.
     pub fn end(&mut self) {
-        self.close_input();
+        // A last look is while it is still there.
         self.tell_guard(b"end");
+        self.close_input();
         let Some(mut child) = self.child.take() else { return };
         if let Ok(Some(status)) = child.try_wait() {
             use std::os::unix::process::ExitStatusExt;
@@ -301,10 +361,8 @@ impl Process {
     /// what this run of the agent left, "rest" leaves it. Its own TERM and
     /// KILL take the guard a while: it is collected later, not waited for.
     fn tell_guard(&mut self, word: &[u8]) {
-        if let Some((mut socket, guard)) = self.guard.take() {
-            let _ = socket.write_all(word);
-            drop(socket);
-            GUARDS.with(|g| g.borrow_mut().push(guard));
+        if let Some(guard) = self.guard.take() {
+            guard.done(word);
         }
     }
 
@@ -321,7 +379,7 @@ impl Process {
 /// The guard of a program of the chat that is not its agent, in a group of
 /// its own (a new workspace's setup): it ends that group if this program
 /// goes before the guard is let go, as it ends an agent's.
-pub struct Guarded(Option<(UnixStream, Child)>);
+pub struct Guarded(Option<Guard>);
 
 impl Guarded {
     /// Guards the group `group` of a program of `chat` started with
@@ -330,24 +388,73 @@ impl Guarded {
         Guarded(guard(group, chat, mark).ok())
     }
 
-    /// The program ended: the guard is let go, and ends what it left
-    /// (`end`) or leaves it (`rest`).
+    /// The program ended, or is about to be ended: the guard is let go, and
+    /// ends what it left (`end`) or leaves it (`rest`).
     pub fn done(&mut self, word: &[u8]) {
-        if let Some((mut socket, guard)) = self.0.take() {
-            let _ = socket.write_all(word);
-            drop(socket);
-            GUARDS.with(|g| g.borrow_mut().push(guard));
+        if let Some(guard) = self.0.take() {
+            guard.done(word);
         }
     }
 }
 
+/// The guard of the group `group`, and the program's end of its input: that
+/// this ends without a word tells it that the program is gone.
+#[derive(Debug)]
+struct Guard {
+    group: sys::Pid,
+    socket: UnixStream,
+    child: Child,
+}
+
+impl Guard {
+    /// Lets it go with a word: "end" has it end what the agent left, "rest"
+    /// leave that. For one that has not begun, this is the last look.
+    fn done(mut self, word: &[u8]) {
+        LATE.with(|l| {
+            l.borrow_mut().retain_mut(|late| {
+                if late.group == self.group && word == b"end" {
+                    late.look();
+                }
+                late.group != self.group
+            });
+        });
+        let _ = self.socket.write_all(word);
+        GUARDS.with(|g| g.borrow_mut().push(self.child));
+    }
+}
+
 /// Starts the guard of the agent whose group is `group`.
-fn guard(group: sys::Pid, chat: &str, run: &str) -> io::Result<(UnixStream, Child)> {
-    let (ours, theirs) = UnixStream::pair()?;
+fn guard(group: sys::Pid, chat: &str, run: &str) -> io::Result<Guard> {
+    let leader = sys::process(group).map(|p| p.started);
+    let (socket, input) = UnixStream::pair()?;
+    let (saw, output) = UnixStream::pair()?;
+    saw.set_nonblocking(true)?;
     let mut command = Command::new(crate::beside::own()?);
-    command.args(["chat", "--guard", &group.to_string(), &format!("{chat}/{run}")]).stdin(Stdio::from(OwnedFd::from(theirs))).stdout(Stdio::null()).stderr(Stdio::null());
+    command.args(["chat", "--guard", &group.to_string(), &format!("{chat}/{run}")]);
+    command.stdin(Stdio::from(OwnedFd::from(input))).stdout(Stdio::from(OwnedFd::from(output))).stderr(Stdio::null());
     let child = sys::detached(&mut command)?;
-    Ok((ours, child))
+    let now = Instant::now();
+    LATE.with(|l| l.borrow_mut().push(Late { group, leader, saw, seen: Seen::new(), next: now + LOOK, until: now + BEGINS }));
+    Ok(Guard { group, socket, child })
+}
+
+/// Where the guard hears what the program saw in its place: its own output,
+/// if that is a socket, as `guard` gives it one.
+fn saw() -> Option<UnixStream> {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::FileTypeExt;
+    let output = std::fs::File::from(io::stdout().as_fd().try_clone_to_owned().ok()?);
+    output.metadata().is_ok_and(|output| output.file_type().is_socket()).then(|| UnixStream::from(OwnedFd::from(output)))
+}
+
+/// All that was told there.
+fn told(mut saw: UnixStream) -> Seen {
+    let mut lines = Vec::new();
+    // The program's end of it is closed by now; if not, it is not waited for.
+    let _ = saw.set_read_timeout(Some(LOOK));
+    let _ = saw.read_to_end(&mut lines);
+    let one = |line: &str| line.split_once(' ').and_then(|(pid, at)| Some((pid.parse().ok()?, at.parse().ok()?)));
+    String::from_utf8_lossy(&lines).lines().filter_map(one).collect()
 }
 
 /// `moonship chat --guard GROUP CHAT/RUN`: waits for the program to go or
@@ -365,11 +472,16 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
     let (chat, _) = run.split_once('/').ok_or("not a run of a chat")?;
     let mut program = UnixStream::from(io::stdin().as_fd().try_clone_to_owned().map_err(|e| e.to_string())?);
     let mut said = Vec::new();
-    let mut seen: std::collections::HashMap<sys::Pid, u64> = std::collections::HashMap::new();
+    let mut seen = Seen::new();
     let mut buffer = [0u8; 64];
     // The agent as it is now: a later process given its number is not it.
     let leader = sys::process(group).map(|p| p.started);
     note(group, leader, &mut seen);
+    // From here on it looks itself, and says so.
+    let saw = saw();
+    if let Some(saw) = &saw {
+        let _ = saw.shutdown(std::net::Shutdown::Write);
+    }
     loop {
         match program.read(&mut buffer) {
             Ok(0) => {
@@ -382,7 +494,7 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
                 for &byte in &buffer[..n] {
                     match byte {
                         b'W' => {
-                            let _ = program.set_read_timeout(Some(Duration::from_millis(500)));
+                            let _ = program.set_read_timeout(Some(LOOK));
                         }
                         b'Q' => {
                             note(group, leader, &mut seen);
@@ -396,6 +508,7 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
             Err(_) => break,
         }
     }
+    seen.extend(saw.map(told).unwrap_or_default());
     // When the program was gone, as process starts are told.
     let ended = sys::now();
     let started = |pid| sys::process(pid).map(|p| p.started);
@@ -410,7 +523,7 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
     // A group is the agent's only while a process in it carries the mark
     // or was seen in it: its number may name another by now.
     let marked_group = marked(run).iter().any(|&(_, g)| g == group);
-    let ours = |seen: &std::collections::HashMap<sys::Pid, u64>| (marked_group && sys::process(group).is_some()) || still_ours(seen, started).contains(&group);
+    let ours = |seen: &Seen| (marked_group && sys::process(group).is_some()) || still_ours(seen, started).contains(&group);
     if ours(&seen) {
         let _ = sys::signal_group(group, sys::SIGTERM);
         let until = Instant::now() + GRACE;
@@ -442,7 +555,7 @@ pub fn watch(group: &str, run: &str) -> Result<(), String> {
 /// Notes the agent and every process descending from it or from one noted,
 /// with when it started, which tells it from a later one given its number:
 /// the kernel is asked for the children of each, never for every process.
-fn note(group: sys::Pid, leader: Option<u64>, seen: &mut std::collections::HashMap<sys::Pid, u64>) {
+fn note(group: sys::Pid, leader: Option<u64>, seen: &mut Seen) {
     note_with((group, leader), seen, |pid| sys::process(pid).map(|p| p.started), sys::children);
 }
 
@@ -453,7 +566,7 @@ fn note(group: sys::Pid, leader: Option<u64>, seen: &mut std::collections::HashM
 /// the guard saw when it began (`leader`), and by nothing else.
 fn note_with(
     (group, leader): (sys::Pid, Option<u64>),
-    seen: &mut std::collections::HashMap<sys::Pid, u64>,
+    seen: &mut Seen,
     started: impl Fn(sys::Pid) -> Option<u64>,
     children: impl Fn(sys::Pid) -> Vec<sys::Pid>,
 ) {
@@ -482,7 +595,7 @@ fn note_with(
 /// Of the processes noted, those that are still the very ones noted: the
 /// same number and the same start. A number given to a later process is
 /// never killed.
-fn still_ours(seen: &std::collections::HashMap<sys::Pid, u64>, started: impl Fn(sys::Pid) -> Option<u64>) -> Vec<sys::Pid> {
+fn still_ours(seen: &Seen, started: impl Fn(sys::Pid) -> Option<u64>) -> Vec<sys::Pid> {
     let mut ours: Vec<sys::Pid> = seen.iter().filter(|&(&pid, &at)| started(pid) == Some(at)).map(|(&pid, _)| pid).collect();
     ours.sort_unstable();
     ours
@@ -554,10 +667,9 @@ mod tests {
 
     #[test]
     fn a_number_given_to_another_process_is_never_walked_on_from() {
-        use std::collections::HashMap;
         // The agent 10 had a tool 20; 20 ended, and its number now names a
         // shell of another Terminal, started later, whose child is 30.
-        let mut seen: HashMap<sys::Pid, u64> = [(10, 1), (20, 2)].into();
+        let mut seen: Seen = [(10, 1), (20, 2)].into();
         let started = |pid| match pid {
             10 => Some(1),
             20 => Some(9),
@@ -569,7 +681,7 @@ mod tests {
         assert_eq!(seen, [(10, 1)].into());
         // The agent itself ended, and its number names a stranger with a
         // child of its own: nothing is noted, not even after nothing was.
-        let mut seen: HashMap<sys::Pid, u64> = [(10, 1)].into();
+        let mut seen: Seen = [(10, 1)].into();
         let stranger = |pid| match pid {
             10 => Some(9),
             30 => Some(10),
@@ -581,14 +693,14 @@ mod tests {
         note_with((10, Some(1)), &mut seen, stranger, theirs);
         assert!(seen.is_empty(), "{seen:?}");
         // A first look notes the agent and what it started.
-        let mut first = HashMap::new();
+        let mut first = Seen::new();
         note_with((40, Some(3)), &mut first, |pid| (pid == 40 || pid == 41).then_some(3), |pid| if pid == 40 { vec![41] } else { Vec::new() });
         assert_eq!(first, [(40, 3), (41, 3)].into());
     }
 
     #[test]
     fn a_number_given_to_another_process_since_it_was_noted_is_never_killed() {
-        let seen: std::collections::HashMap<sys::Pid, u64> = [(100, 5), (200, 7), (300, 9)].into();
+        let seen: Seen = [(100, 5), (200, 7), (300, 9)].into();
         // 100 is the same process; 200 now names a later one; 300 is gone.
         let now = |pid| match pid {
             100 => Some(5),
