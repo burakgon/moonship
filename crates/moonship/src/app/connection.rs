@@ -107,6 +107,31 @@ pub struct Line {
     number: u64,
 }
 
+/// Something that is only read from a computer. Where a lost line cut it off
+/// it is asked for again by itself, once on each line there is after that one.
+/// What changes something there never is.
+#[derive(Default)]
+pub struct Retry {
+    asked: Option<(Connection, u64)>,
+    cut: bool,
+}
+
+impl Retry {
+    /// It is asked for now.
+    pub fn asks(&mut self, of: &Connection) {
+        (self.asked, self.cut) = (of.on_line(), false);
+    }
+    /// It did not come, as what a line that is lost was to bring.
+    pub fn cut(&mut self) {
+        self.cut = true;
+    }
+    /// Whether it is to be asked for again: the computer is there, on
+    /// another line.
+    pub fn due(&self, of: &Connection) -> bool {
+        self.cut && of.on_line().is_some_and(|line| self.asked.as_ref() != Some(&line))
+    }
+}
+
 /// A profile's version as read last, and how it is being asked.
 #[derive(Default)]
 struct Versioned {
@@ -345,6 +370,14 @@ impl Connection {
     }
     pub fn disconnected(&self) -> bool {
         self.stale() && self.0.synced.load(Ordering::Acquire)
+    }
+    /// The line it is reached on now, another one after each break: none
+    /// while it is away.
+    fn on_line(&self) -> Option<(Connection, u64)> {
+        // In this order: a break between the two leaves none, or the line
+        // that broke, and never the next one.
+        let line = (self.clone(), self.interruptions());
+        (!self.stale() && !self.retired()).then_some(line)
     }
     pub fn shell(&self, settings: &Settings) -> (Vec<String>, String, Vec<String>) {
         if self.remote() { Default::default() } else { cli::local_shell(settings) }
@@ -833,6 +866,44 @@ mod tests {
         assert!(!route.stale());
         first.follow(false);
         assert!(!route.stale());
+    }
+
+    /// What a lost line cut off is asked for once on each line there is
+    /// after it, also where the computer is reached by another way then.
+    #[test]
+    fn what_a_lost_line_cut_off_is_asked_for_once_on_the_next_one() {
+        let route = Connection::new(None, false);
+        route.follow(true);
+        let mut retry = Retry::default();
+        retry.asks(&route);
+        // It is on its way, or came.
+        route.follow(false);
+        route.follow(true);
+        assert!(!retry.due(&route));
+        // The answer ended before the line was known to be lost.
+        retry.asks(&route);
+        retry.cut();
+        assert!(!retry.due(&route), "it is asked for over and over on one line");
+        route.follow(false);
+        assert!(!retry.due(&route), "it is asked for while the computer is away");
+        route.follow(true);
+        assert!(retry.due(&route));
+        // Asked while there was none, and cut off again on the next.
+        route.follow(false);
+        retry.asks(&route);
+        retry.cut();
+        assert!(!retry.due(&route));
+        route.follow(true);
+        assert!(retry.due(&route));
+        retry.asks(&route);
+        assert!(!retry.due(&route));
+        retry.cut();
+        assert!(!retry.due(&route));
+        let another = Connection::new(None, false);
+        another.follow(true);
+        assert!(retry.due(&another));
+        another.retire();
+        assert!(!retry.due(&another));
     }
 
     /// Who is signed in there, and until when, is known while a new way has

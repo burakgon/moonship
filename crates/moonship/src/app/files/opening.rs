@@ -1,7 +1,7 @@
 //! A named file can take two round trips to arrive. Own input from the
 //! moment the link is followed, including while waiting for the catalog.
 use super::{
-    Action, Files, Job, Outcome,
+    Action, Files, Job, Outcome, Retry,
     editor::Editor,
     layout::{Bounds, px},
 };
@@ -130,6 +130,7 @@ impl Files {
             self.pending = None;
             self.seeing = None;
             self.issue = None;
+            self.retry = Retry::default();
             self.notice = None;
             self.pressed = None;
             self.hover = None;

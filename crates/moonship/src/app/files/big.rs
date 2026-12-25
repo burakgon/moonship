@@ -18,7 +18,7 @@ use super::{
 use crate::app::{
     attached::bytes,
     card::tint,
-    connection::Connection,
+    connection::{Connection, Retry},
     glyphs::Style,
     icons::Icon,
     menus::Command,
@@ -150,6 +150,8 @@ pub(super) struct Big {
     pub going: Option<TextField>,
     pub focus: Focus,
     pub issue: Option<Issue>,
+    /// What a lost line cut off is asked for again on the next one.
+    retry: Retry,
     /// A word for the line at the top, taken by the file view.
     pub said: Option<&'static str>,
     copying: bool,
@@ -347,6 +349,7 @@ impl Big {
             going: None,
             focus: Focus::Text,
             issue: None,
+            retry: Retry::default(),
             said: None,
             copying: false,
             generation: 0,
@@ -374,6 +377,11 @@ impl Big {
 
     fn ask(&mut self, what: Asked, act: Act) {
         let stop = Stop::default();
+        // While something is wrong, the line that counts is that of the
+        // first that did not come.
+        if self.issue.is_none() {
+            self.retry.asks(&self.conn);
+        }
         let (tx, conn, call, project, waker, generation, stopped) = (self.tx.clone(), self.conn.clone(), self.call.clone(), self.project, self.waker.clone(), self.generation, stop.clone());
         let spawned = std::thread::Builder::new().name("file-large".into()).spawn(move || {
             // A scan of this computer's file stops once a newer is wanted;
@@ -759,6 +767,14 @@ impl Big {
     /// What came of what was asked. Whether anything did.
     pub(super) fn poll(&mut self, view: View) -> bool {
         let mut any = false;
+        // What a lost line cut off is asked for again on the next one.
+        if self.issue.is_some_and(Issue::cut_off) && self.retry.due(&self.conn) {
+            self.issue = None;
+            if let Some(f) = self.find.as_mut().filter(|f| f.asked.is_none()) {
+                f.typed = Some(due());
+            }
+            any = true;
+        }
         while let Ok(came) = self.rx.try_recv() {
             any = true;
             match came {
@@ -894,18 +910,25 @@ impl Big {
                     }
                 }
             }
-            (Asked::Look, Err(e)) => {
-                self.waker.wake_after(LOOK_EVERY);
+            (_, Err(e)) => {
                 self.issue = Some(e);
-            }
-            (Asked::Find(_), Err(e)) => {
-                if let Some(f) = &mut self.find {
-                    f.looking = false;
-                    f.done = true;
+                if e.cut_off() {
+                    self.retry.cut();
                 }
-                self.issue = Some(e);
+                match what {
+                    Asked::Look => self.waker.wake_after(LOOK_EVERY),
+                    Asked::Find(_) => {
+                        if let Some(f) = &mut self.find {
+                            f.looking = false;
+                            f.done = true;
+                            // On the next line it is looked for from its start.
+                            f.asked = f.asked.take().filter(|_| !e.cut_off());
+                        }
+                    }
+                    Asked::Lines(from) if e.cut_off() => self.count_from = self.count_from.or(Some(from)),
+                    Asked::Lines(_) | Asked::Piece(_) => {}
+                }
             }
-            (_, Err(e)) => self.issue = Some(e),
             (_, Ok(_)) => self.issue = Some(Issue::Update),
         }
     }

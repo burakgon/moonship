@@ -9,6 +9,8 @@ const NAMES: [&str; 10] = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "w
 /// The most pixels decoded, and the longest side given to the screen.
 const MOST_PIXELS: usize = 40_000_000;
 const SIDE: usize = 2048;
+/// What is said for a side whose computer did not know what it was asked for.
+const OLDER: &str = "Update Moonship on that computer to see pictures here";
 
 pub(super) fn picture_name(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, end)| NAMES.iter().any(|name| name.eq_ignore_ascii_case(end)))
@@ -47,6 +49,14 @@ pub(super) struct Pair {
     pub after: Side,
 }
 
+impl Pair {
+    /// Whether a side of it did not come, as what a line that is lost was to
+    /// bring.
+    pub fn cut_off(&self) -> bool {
+        [&self.before, &self.after].iter().any(|side| matches!(side, Side::Not(OLDER | super::LOST)))
+    }
+}
+
 /// Both sides, each asked with `fetch(after)`.
 pub(super) fn read(file: &File, fetch: impl Fn(bool) -> Result<Answer, &'static str>) -> Pair {
     let side = |after: bool| {
@@ -57,7 +67,7 @@ pub(super) fn read(file: &File, fetch: impl Fn(bool) -> Result<Answer, &'static 
             Ok(Answer::Picture(bytes)) if bytes.is_empty() => Side::None,
             Ok(Answer::Picture(bytes)) => decode(&bytes).map_or(Side::Not("A picture that can’t be shown here"), Side::Shown),
             Ok(_) => Side::Not("The computer did not send it"),
-            Err(reason) if review::older(reason) => Side::Not("Update Moonship on that computer to see pictures here"),
+            Err(reason) if review::older(reason) => Side::Not(OLDER),
             Err(reason) => Side::Not(review::in_words(reason)),
         }
     };

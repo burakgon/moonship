@@ -20,7 +20,7 @@ mod svg_safe;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
-    connection::Connection,
+    connection::{Connection, Retry},
     menus::Command,
     question::{Question, Tone, Words},
     sidebar::{Rect, Stand},
@@ -243,6 +243,11 @@ pub struct Files {
     /// since: the answer is of it there.
     moved_from: Option<String>,
     issue: Option<Issue>,
+    /// What is only being read. Where its line was lost it goes on by itself
+    /// on the next one; a save never does.
+    retry: Retry,
+    /// The picture beside the one in front that was asked for and cut off so.
+    beside: Option<String>,
     check_before_save: bool,
     /// The next look at the disk says nothing when it finds the same.
     quiet_check: bool,
@@ -367,6 +372,8 @@ impl Files {
             moved: false,
             moved_from: None,
             issue: None,
+            retry: Retry::default(),
+            beside: None,
             check_before_save: false,
             quiet_check: false,
             seeks_conflict: false,
@@ -766,11 +773,52 @@ impl Files {
     /// Shows the picture beside it in its folder, in its place.
     fn flip(&mut self, view: View, after: bool) {
         let Some(next) = self.seen.as_ref().and_then(|s| s.beside(after)).map(str::to_owned) else { return };
-        let Some(c) = &self.catalog else { return };
         if self.seeing.as_ref().is_some_and(|(l, _)| l.path == next) {
             return;
         }
-        self.seeing = seen::Loading::start(view, &self.connection, &self.call, c.project, &next).map(|l| (l, true));
+        self.see(view, &next);
+    }
+
+    /// Asks for the picture at `next`, to show it in the place of the one in
+    /// front.
+    fn see(&mut self, view: View, next: &str) {
+        let Some(c) = &self.catalog else { return };
+        self.retry.asks(&self.connection);
+        self.beside = None;
+        self.issue = None;
+        self.seeing = seen::Loading::start(view, &self.connection, &self.call, c.project, next).map(|l| (l, true));
+    }
+
+    /// Goes on with what was only being read when its line was lost: the file
+    /// on its way, the picture beside the one in front, or how the file in
+    /// front is on the disk now.
+    fn read_on(&mut self, view: View) {
+        let beside = self.beside.take();
+        if self.opening.is_some() || self.relisted {
+            self.request(view, Job::Catalog);
+            // The arc of a file on its way turns again.
+            view.waker().wake();
+        } else if let Some(next) = beside {
+            self.see(view, &next);
+        } else {
+            self.look(view);
+        }
+    }
+
+    /// Whether nothing that was asked of the person, or shown beside the
+    /// file, waits for them: what was cut off can go on.
+    fn can_read_on(&self) -> bool {
+        self.attached && self.stopped() && (self.opening.is_some() || self.outside.is_none() && self.question.is_none())
+    }
+
+    /// It cannot be read where it stands. Where that is for its computer,
+    /// which is away, what was only being read goes on once it is back.
+    fn stands_no_more(&mut self) {
+        let away = self.connection.stale();
+        if away {
+            self.retry.cut();
+        }
+        self.issue = Some(if away { Issue::Offline } else { Issue::Changed });
     }
 
     /// Its file was renamed or moved, or a folder it is in: it goes on at
@@ -841,8 +889,14 @@ impl Files {
             self.request(view, Job::Check);
             return;
         }
+        self.retry.asks(&self.connection);
+        self.beside = None;
         if !self.attached || self.folder.is_empty() {
-            self.issue = Some(Issue::Changed);
+            if matches!(job, Job::Save(_)) {
+                self.issue = Some(Issue::Changed);
+            } else {
+                self.stands_no_more();
+            }
             return;
         }
         let mut call = self.call.clone();
@@ -1044,7 +1098,11 @@ impl Files {
                 let came = self.opening.as_ref().is_some_and(|o| o.path == next.doc.path) && self.attached;
                 let kept = if came { self.bring_back_edits(&mut next) } else { None };
                 if let Some(o) = &mut self.opening {
-                    if !self.attached || o.path != next.doc.path || o.line != line {
+                    if !self.attached {
+                        self.stands_no_more();
+                        return Outcome::Stay;
+                    }
+                    if o.path != next.doc.path || o.line != line {
                         self.issue = Some(Issue::Changed);
                         return Outcome::Stay;
                     }
@@ -1183,6 +1241,10 @@ impl Files {
             }
             Err(issue) => {
                 self.issue = Some(issue);
+                if issue.cut_off() {
+                    self.retry.cut();
+                    self.beside = flip.then_some(loading.path);
+                }
                 None
             }
         }
@@ -1284,11 +1346,16 @@ impl Files {
                             if err == Issue::Conflict {
                                 self.request(view, Job::Check);
                             }
+                        } else if err.cut_off() {
+                            self.retry.cut();
                         }
                     }
                     _ => self.issue = Some(Issue::Update),
                 }
             }
+        }
+        if self.can_read_on() && self.retry.due(&self.connection) {
+            self.read_on(view);
         }
         // What was just done is said for a while, then no more.
         if self.notice.is_some_and(|(_, when)| when.elapsed() >= NOTICE) {

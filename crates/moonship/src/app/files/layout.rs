@@ -756,7 +756,7 @@ impl Files {
         if self.busy() {
             out.push_str("files-busy\n")
         }
-        if let Some(issue) = self.issue {
+        if let Some(issue) = self.issue.or_else(|| self.big().and_then(|big| big.issue)) {
             let _ = writeln!(out, "files-error {issue:?}");
         }
         if let Some(notice) = self.notice() {

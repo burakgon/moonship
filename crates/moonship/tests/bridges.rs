@@ -1296,8 +1296,9 @@ impl Drop for PausedBridge {
 }
 
 fn pause_bridge(pair: &Pair) -> PausedBridge {
-    let pid = std::fs::read_to_string(pair.here.0.join("connections"))
-        .unwrap().trim().parse::<u32>().unwrap().to_string();
+    let connections = std::fs::read_to_string(pair.here.0.join("connections")).unwrap();
+    // The last: each one there was before has ended.
+    let pid = connections.lines().last().unwrap().trim().parse::<u32>().unwrap().to_string();
     assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
     PausedBridge(Some(pid))
 }

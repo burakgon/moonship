@@ -18,7 +18,7 @@ mod scene;
 mod sources;
 #[cfg(test)]
 mod tests;
-use super::{connection::Connection, projects::Workspace, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
+use super::{connection::{Connection, Retry}, projects::Workspace, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
 use crate::review::{self, Call, File, List};
 pub use sources::{Group as SourceGroup, SourceItem};
 use desktop::window::View;
@@ -373,6 +373,12 @@ const NOTICE: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
 const LOST: &str = "The computer cannot be reached.";
 
+/// Whether a line that is lost gives a reason, also in the middle of an
+/// answer.
+fn cut_off(reason: &str) -> bool {
+    reason == LOST || review::cut_off(reason)
+}
+
 /// The lines in sight as their file is read again: its diff as it is shown,
 /// and how far down the page each of them is, in points.
 struct Stands {
@@ -410,6 +416,8 @@ pub struct Changes {
     /// Why the page has no files, in words.
     trouble: String,
     reading: Option<page::Loader>,
+    /// Where a lost line cut that off, it is read again on the next one.
+    retry: Retry,
     /// How many times the list moved while its files were read.
     stale: usize,
     /// Something happened while it was reading, or while another tab was in
@@ -510,6 +518,7 @@ impl Changes {
             diff: None,
             trouble: String::new(),
             reading: None,
+            retry: Retry::default(),
             stale: 0,
             again: false,
             shelved: false,
@@ -812,6 +821,10 @@ impl Changes {
         if self.given.is_some() {
             return;
         }
+        // One whose answer was cut off was taken for one before 0.29.
+        if self.retry.due(&self.connection) {
+            self.plain = false;
+        }
         self.read(view, true);
     }
 
@@ -850,6 +863,7 @@ impl Changes {
         }
         let known = self.list.clone().filter(|_| !fresh);
         self.again = false;
+        self.retry.asks(&self.connection);
         match page::start(view, self.connection.clone(), self.call(), known, fresh, self.unfolded.clone()) {
             Some(loader) => {
                 // The file gone to comes first.
@@ -901,7 +915,7 @@ impl Changes {
         if ended && !stopped {
             self.reading = None;
         }
-        if self.reading.is_none() && std::mem::take(&mut self.again) {
+        if self.reading.is_none() && std::mem::take(&mut self.again) || self.retry.due(&self.connection) {
             self.renew(view);
         }
         self.release();
@@ -920,6 +934,9 @@ impl Changes {
     fn take(&mut self, view: View, came: Came, renews: bool) -> bool {
         match came {
             Came::List(Err(reason)) => {
+                if cut_off(reason) {
+                    self.retry.cut();
+                }
                 // A computer before 0.29 is asked as before.
                 if self.shape() != 0 && review::older(reason) && !self.plain {
                     (self.plain, self.side) = (true, None);
@@ -957,6 +974,9 @@ impl Changes {
                 true
             }
             Came::Pictures(at, pair) => {
+                if pair.cut_off() {
+                    self.retry.cut();
+                }
                 if let Some(section) = self.sections.get_mut(at) {
                     section.load = Load::Pictures(pair);
                     self.dirty = true;
@@ -986,6 +1006,9 @@ impl Changes {
     fn arrived(&mut self, at: usize, result: Result<Diff, &'static str>, renews: bool) {
         let Some(section) = self.sections.get(at) else { return };
         let had = section.diff().is_some();
+        if result.as_ref().is_err_and(|reason| cut_off(reason)) {
+            self.retry.cut();
+        }
         match result {
             Ok(diff) => {
                 let same = section.diff().is_some_and(|before| before.patch.digest == diff.patch.digest && before.patch.file == diff.patch.file);

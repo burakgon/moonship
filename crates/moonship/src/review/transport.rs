@@ -54,6 +54,11 @@ pub fn older(reason: &str) -> bool {
     reason == UPDATE
 }
 
+/// Whether a line that is lost gives it, also in the middle of an answer.
+pub fn cut_off(reason: &str) -> bool {
+    reason == OFFLINE || reason == UPDATE
+}
+
 /// Whether a file was refused for having no lines to show (0.31): a
 /// picture is then shown in their place.
 pub fn binary(reason: &str) -> bool {

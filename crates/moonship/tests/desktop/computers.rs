@@ -222,10 +222,9 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
     works_in(&mut app, &pair, "studio.Atlas", "2", "-again");
 }
 
-/// Breaks the way to studio, which nobody disconnected, and holds the next
-/// one up until the file told here is there. Returns once the window knows.
-#[track_caller]
-pub(super) fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
+/// Holds every way to studio that is begun from now on, until the file told
+/// here is there.
+fn hold_the_next(pair: &Pair) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let (ssh, next, gate) = (pair.here.0.join("ssh"), pair.here.0.join("ssh.next"), pair.here.0.join("proceed"));
     let waits = format!("until test -f '{}'; do sleep 0.02; done\nexec /usr/bin", gate.display());
@@ -233,9 +232,99 @@ pub(super) fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
     std::fs::set_permissions(&next, std::fs::Permissions::from_mode(0o700)).unwrap();
     crate::stand_ins::ready_to_run(&next);
     std::fs::rename(next, ssh).unwrap();
+    gate
+}
+
+/// Breaks the way to studio, which nobody disconnected, and holds the next
+/// one up until the file told here is there. Returns once the window knows.
+#[track_caller]
+pub(super) fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
+    let gate = hold_the_next(pair);
     pause_bridge(pair).disconnect();
     until(|| heading(app).contains(" retrying "));
     gate
+}
+
+/// What was only being read there as the line was lost is read by itself once
+/// the computer is back, where it was asked for and without another press. A
+/// save is never sent again.
+#[test]
+fn what_a_lost_line_cut_off_is_read_by_itself_once_its_computer_is_back() {
+    let pair = Pair::new();
+    let orbit = pair.there.0.join("Orbit");
+    let readme = orbit.join("README.md");
+    std::fs::create_dir_all(&orbit).unwrap();
+    std::fs::write(&readme, "# Orbit\n").unwrap();
+    std::fs::write(orbit.join("notes.txt"), "notes\n").unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"], &["commit", "-q", "-m", "Begun"]] {
+        super::list::git(&pair.there, "Orbit", args);
+    }
+    std::fs::create_dir(orbit.join("art")).unwrap();
+    std::fs::write(orbit.join("art/one.png"), super::talking::png(8, 8)).unwrap();
+    std::fs::write(orbit.join("art/two.png"), super::talking::png(9, 9)).unwrap();
+    // Not all of it is UTF-8: it is read a part at a time.
+    std::fs::write(orbit.join("old.txt"), [&b"a line of an old file\n".repeat(20)[..], b"\xff\n"].concat()).unwrap();
+    let mut app = both(&pair);
+    app.back_to("studio.Orbit");
+    see(&mut app, "active-computer studio ");
+    app.show_files("file README.md");
+
+    // A file on its way. Until its computer is there it can be asked for with
+    // a press, as before.
+    let back = hold_the_next(&pair);
+    let line = pause_bridge(&pair);
+    app.click("explorer-file README.md");
+    see(&mut app, "\nfile-opening README.md ");
+    app.ask("commit Early ");
+    line.disconnect();
+    see(&mut app, "\nfile refresh ");
+    std::fs::write(&back, "").unwrap();
+    see(&mut app, "\nfile-tab README.md ");
+    app.ask("select-all");
+    assert!(app.ask("copy").contains("Early # Orbit"), "{}", app.scene());
+
+    // A save. The next file is read on the next line, which would have
+    // brought it.
+    let line = pause_bridge(&pair);
+    app.ask("key down 1 100000 73 73 53");
+    see(&mut app, "\nfiles-busy\n");
+    line.disconnect();
+    see(&mut app, "\nfiles-error Unknown\n");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "\nfile-tab notes.txt ");
+    assert_eq!(std::fs::read_to_string(&readme).unwrap(), "# Orbit\n");
+    assert!(app.scene().lines().any(|line| line.starts_with("file-tab README.md ") && line.ends_with(" false true")), "{}", app.scene());
+
+    // The picture beside the one in front.
+    let seen = |app: &mut App, at: &str| until(|| app.scene().lines().any(|line| line.starts_with("files seen picture ") && line.contains(at)));
+    app.click("explorer-folder art");
+    app.click("explorer-file art/one.png");
+    seen(&mut app, " 1/2 ");
+    let line = pause_bridge(&pair);
+    app.click("file following");
+    line.disconnect();
+    seen(&mut app, " 2/2 ");
+
+    // A long text, which is looked at every few seconds: what is said of it
+    // while its computer is away goes when that is back.
+    app.click("explorer-file old.txt");
+    see(&mut app, "\nfiles seen big ");
+    std::fs::remove_file(&back).unwrap();
+    pause_bridge(&pair).disconnect();
+    see(&mut app, "\nfiles-error Offline\n");
+    std::fs::write(&back, "").unwrap();
+    until(|| {
+        let scene = app.scene();
+        scene.contains("\nfiles seen big ") && !scene.contains("\nfiles-error ")
+    });
+
+    // The page of a commit, which nothing that happens there reads again.
+    app.click("button changes");
+    see(&mut app, "\nship-commit 0 ");
+    let line = pause_bridge(&pair);
+    app.click("ship-commit 0");
+    line.disconnect();
+    until(|| app.scene().lines().any(|line| line.starts_with("change head ") && line.contains(" notes.txt ")));
 }
 
 /// What the heading of studio tells, after its place.

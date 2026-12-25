@@ -53,6 +53,10 @@ pub enum Issue {
     Slow,
 }
 impl Issue {
+    /// Whether a line that is lost gives it, also in the middle of an answer.
+    pub fn cut_off(self) -> bool {
+        matches!(self, Self::Offline | Self::Update)
+    }
     /// Every one, in the order of their numbers.
     pub const ALL: [Issue; 18] = [
         Self::Changed,
