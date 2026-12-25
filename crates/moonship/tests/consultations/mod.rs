@@ -1117,10 +1117,14 @@ esac
     let helper = layout.lines().find_map(|s| s.strip_prefix("helper ")).unwrap().split_whitespace().next().unwrap();
     let queued = ms.ok(&["ask", "--async", "--parent", &parent, &format!("@{helper}"), "later"]);
     ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Reply ›")));
-    ms.ok(&["write", helper, "wrong\x15\t"]);
-    ms.wait_for_screen(helper, |rows| rows.iter().all(|s| !s.contains("wrong")));
-    let screen = ms.ok(&["read", helper]);
-    assert!(screen.contains("Reply") && screen.contains("Continue Task") && screen.contains("Edits allowed"), "{screen}");
+    ms.ok(&["write", helper, "wrong"]);
+    ms.wait_for_screen(helper, |rows| rows.iter().any(|s| s.contains("Reply › wrong")));
+    // It draws row by row, the one that is typed in last.
+    ms.ok(&["write", helper, "\x15\t"]);
+    ms.wait_for_screen(helper, |rows| {
+        let there = |words: &str| rows.iter().any(|s| s.contains(words));
+        there("Reply ›") && there("Continue Task · Edits allowed") && !there("wrong")
+    });
     assert!(ms.ok(&["status"]).contains("1 paused"));
     let inbox = ms.ok(&["inbox", "--parent", &parent, "--json"]);
     assert!(inbox.contains(first) && inbox.contains("Which file?"), "{inbox}");
