@@ -1851,8 +1851,14 @@ private struct RowMenu<Items: View>: ViewModifier {
             .background(alignment: .bottom) { if held { door } }
     }
 
+    /// On glass of its own, which nobody sees: the system has a menu grow out
+    /// of the glass its button lies on, and takes that from sight while the menu
+    /// is open. Beside the work the whole list lies on one.
     private var door: some View {
-        Menu(content: items) { Color.clear.frame(height: 1) }.allowsHitTesting(false).accessibilityHidden(true)
+        GlassEffectContainer {
+            Menu(content: items) { Color.clear.frame(height: 1) }.glassEffect(.clear, in: .rect)
+        }
+        .opacity(0.02).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

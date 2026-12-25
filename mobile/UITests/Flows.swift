@@ -5137,6 +5137,42 @@ final class Flows: XCTestCase {
         button("fold-orbit").tap()
     }
 
+    /// The menu of a row takes none of the others from sight, also where the
+    /// list stands beside the work on a wide screen (MS_TEST_SCENE=list).
+    func testTheRowsStayInSightUnderTheMenuOfOne() throws {
+        let orbit = try startScene()
+        XCTAssertTrue(agentRows.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(1)
+        let places = [orbit.frame] + agentRows.allElementsBoundByIndex.filter(\.isHittable).map(\.frame)
+        let before = try sight("The list")
+        orbit.press(forDuration: 1.2)
+        XCTAssertTrue(menuButton("New Tab").exists, app.debugDescription)
+        sleep(1)
+        let opened = app.collectionViews.containing(NSPredicate(format: "label == %@", "New Tab")).firstMatch
+        let menu = opened.frame
+        let under = try sight("The list under the menu of a row")
+        let (was, stays) = (before.drawn(in: places, but: menu), under.drawn(in: places, but: menu))
+        XCTAssertGreaterThan(was, 100, "\(places) beside \(menu)")
+        XCTAssertGreaterThan(stays, was / 2, "Of \(was) points beside the menu \(stays) are left")
+        // Closed again by a tap beside it, everything is there. A place of the
+        // whole app is another one on an open Duo: a button takes the tap.
+        button("list-filter").tap()
+        XCTAssertTrue(opened.waitForNonExistence(timeout: 4), app.debugDescription)
+        sleep(1)
+        XCTAssertGreaterThan(try sight("The menu closed").drawn(in: places, but: menu), was / 2)
+    }
+
+    /// The screen as it is now. The picture is kept with the others.
+    private func sight(_ name: String) throws -> Sight {
+        let told = exercisePostures(name, fold: false).image.flatMap(UIImage.init(data:))
+        let picture = told ?? app.screenshot().image
+        let kept = XCTAttachment(image: picture)
+        kept.name = name
+        kept.lifetime = .keepAlways
+        add(kept)
+        return try Sight(picture, app.windows.firstMatch.frame.size)
+    }
+
     func testWorkspacesListOpensAWorkspaceAndTheEdgeSwipeComesBack() throws {
         try start(list: true)
         let rows = app.descendants(matching: .any).matching(
@@ -11146,5 +11182,55 @@ final class Flows: XCTestCase {
             sleep(2)
             capture("New work, the projects", fold: false)
         }
+    }
+}
+
+/// A picture of the screen that is read point by point.
+private struct Sight {
+    private let wide, high: Int
+    private var bytes: [UInt8]
+
+    init(_ picture: UIImage, _ size: CGSize) throws {
+        (wide, high) = (Int(size.width), Int(size.height))
+        bytes = [UInt8](repeating: 0, count: wide * high * 4)
+        let whole = CGRect(x: 0, y: 0, width: wide, height: high)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // Upright, however the screen was held.
+        let upright = UIGraphicsImageRenderer(size: whole.size, format: format).image { _ in picture.draw(in: whole) }
+        let image = try XCTUnwrap(upright.cgImage)
+        try bytes.withUnsafeMutableBytes { memory in
+            let bitmap = try XCTUnwrap(
+                CGContext(
+                    data: memory.baseAddress, width: wide, height: high, bitsPerComponent: 8, bytesPerRow: wide * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            bitmap.draw(image, in: whole)
+        }
+    }
+
+    /// How many points of these places are not of the colour that most of a
+    /// place has, as its words and signs are; but for what covers it.
+    func drawn(in places: [CGRect], but cover: CGRect) -> Int {
+        let all = CGRect(x: 0, y: 0, width: wide, height: high)
+        return places.map { place in
+            let place = place.intersection(all).integral.intersection(all)
+            guard !place.isEmpty else { return 0 }
+            var points = [(Int, Int, Int)]()
+            var counts = [Int: Int]()
+            for y in Int(place.minY)..<Int(place.maxY) {
+                for x in Int(place.minX)..<Int(place.maxX) where !cover.contains(CGPoint(x: x, y: y)) {
+                    let at = (y * wide + x) * 4
+                    let point = (Int(bytes[at]), Int(bytes[at + 1]), Int(bytes[at + 2]))
+                    points.append(point)
+                    counts[point.0 << 16 | point.1 << 8 | point.2, default: 0] += 1
+                }
+            }
+            guard let most = counts.max(by: { $0.value < $1.value })?.key else { return 0 }
+            let ground = (most >> 16, most >> 8 & 255, most & 255)
+            return points.count {
+                max(abs($0.0 - ground.0), abs($0.1 - ground.1), abs($0.2 - ground.2)) > 40
+            }
+        }
+        .reduce(0, +)
     }
 }
