@@ -230,6 +230,26 @@ internal class SizeReturnTest : ShellTour() {
         has("come back to")
     }
 
+    /** The way back is enough by itself, for who reads back too: a window has the keys only some time after it is seen, and until then it would be in the
+     * others' letters. Here it has them all the while, and says nothing of the way back. */
+    @Test fun whoComesBackHasItBeforeTheWindowHasTheKeys() {
+        begun("for i in $(seq 1 300); do echo row \$i; done")
+        waitFor("the last row") { owner.screen?.text?.contains("row 300") == true }
+        fun comes(what: String) {
+            main { fleet.foreground(false) }
+            taken()
+            main { fleet.foreground(true) }
+            has(what)
+        }
+        comes("back to what goes on")
+        hide()
+        main { checkNotNull(owner.view).scrollRows(-120) }
+        waitFor("reading") { owner.history != null }
+        Thread.sleep(500)
+        comes("back to what is read")
+        assertTrue("it is read on", ui.runOnUiThread { owner.view?.readingHistory == true })
+    }
+
     @Test fun whoReadsBackKeepsTheirRows() {
         begun("for i in $(seq 1 300); do echo row \$i; done")
         waitFor("the last row") { owner.screen?.text?.contains("row 300") == true }
