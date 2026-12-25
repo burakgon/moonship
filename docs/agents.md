@@ -315,7 +315,11 @@ Pi loads **Moonship’s extension** as well, one file in Pi’s own `extensions`
 
 An agent that keeps skills in memory may need a new conversation after an update of Moonship.
 
-**Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way.
+**Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way. In an agent on another computer Ctrl+V pastes from the clipboard in front of you as well.
+
+**See the pictures of a conversation in the terminal**, on every computer you connect and on your phone. Claude Code shows them among its lines in its full-screen form, which `/tui fullscreen` turns on, and a press on one makes it larger. Pi shows them too. Codex draws none in any terminal; its chat does.
+
+**Open a file that is named in a terminal**: hold ⌘, or Ctrl on Linux, and press its path. A file of the workspace opens in **Files**, a picture as a picture and a text at the line that is said with it, also on another computer. Of this computer other files open too: a picture as your system shows pictures, a text in your text editor, a folder in its own. A right-click has **Copy Path** as well. In a program that takes the mouse, as Claude Code in full screen, a right-click needs Shift.
 
 ## MCP servers for every agent
 

@@ -23,7 +23,7 @@ mod looking;
 mod marking;
 pub mod markdown;
 mod model;
-mod named;
+pub(crate) mod named;
 mod notices;
 mod drafts;
 pub(crate) mod panel;
@@ -43,7 +43,7 @@ pub(crate) mod slash;
 pub(crate) mod takeback;
 pub(super) mod text;
 mod there;
-mod view;
+pub(crate) mod view;
 mod writing;
 pub(crate) mod panels;
 

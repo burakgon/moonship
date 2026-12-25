@@ -904,6 +904,7 @@ impl Viewer {
         match self.target(x, y) {
             Some(Pressed::Tab { id, whole, .. }) => menu = self.tab_menu(id, whole),
             Some(Pressed::Pane(i)) => {
+                let link = self.link_in(i, x, y).map(|(_, uri)| uri).filter(|uri| !uri.starts_with("moonship-helper:"));
                 let Some(pane) = self.panes.get(i) else { return false };
                 let modes = lock(&pane.live).screen.modes();
                 let asleep = pane.asleep;
@@ -911,7 +912,6 @@ impl Viewer {
                     return false;
                 }
                 let (id, (selected, pastes)) = (pane.id, find_card::copies_and_pastes(pane));
-                let link = pane.link_at(x, y).map(|(_, uri)| uri).filter(|uri| !uri.starts_with("moonship-helper:"));
                 let quotable = selected && !pane.copying() && !pane.selects_all();
                 if i != self.focused {
                     self.look_at(view, id);

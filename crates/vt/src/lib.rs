@@ -174,8 +174,8 @@ pub struct FindCount {
     pub total: u32,
 }
 
-/// A web address written in a screen's text, with its first and last
-/// cells, as (row, column).
+/// A web address or a name written in a screen's text, with its first and
+/// last cells, as (row, column).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Url {
     pub text: String,
@@ -775,14 +775,7 @@ impl Screen {
     /// ends a sentence after it, or a bracket around it.
     pub fn url_at(&self, row: usize, col: usize) -> Option<Url> {
         let g = &self.grid;
-        let goes_on = |row: usize| g.cells[row].last().is_some_and(Cell::wrapped);
-        let (mut first, mut last) = (row, row);
-        while first > 0 && goes_on(first - 1) {
-            first -= 1;
-        }
-        while last + 1 < g.cells.len() && goes_on(last) {
-            last += 1;
-        }
+        let (first, last) = self.rows_of_line(row);
         // The line's text, a byte a cell: ASCII, else none, which no URL
         // holds, as a wide character's second half; with where each came
         // from.
@@ -823,6 +816,134 @@ impl Screen {
             start = end.max(start + 1);
         }
         None
+    }
+
+    /// The first and last rows of the line a visible cell is on, as autowrap
+    /// continued it from one to the next.
+    fn rows_of_line(&self, row: usize) -> (usize, usize) {
+        let g = &self.grid;
+        let goes_on = |row: usize| g.cells[row].last().is_some_and(Cell::wrapped);
+        let (mut first, mut last) = (row, row);
+        while first > 0 && goes_on(first - 1) {
+            first -= 1;
+        }
+        while last + 1 < g.cells.len() && goes_on(last) {
+            last += 1;
+        }
+        (first, last)
+    }
+
+    /// What may name a file at a visible cell, in the order to look for it:
+    /// what stands around the cell in quotes or in brackets; the run between
+    /// two blanks, as it is, without the brackets and the full stop around
+    /// it, and only as far as the number of a line in it; that between
+    /// brackets and separators alone; and from where a whole path begins as
+    /// far as the text goes on, since a name can have blanks. What a
+    /// backslash stands before is of the name, and the backslash is not.
+    /// Only what has a slash or an ending is one. Whether there is such a
+    /// file, the screen does not know.
+    pub fn names_at(&self, row: usize, col: usize) -> Vec<Url> {
+        const QUOTES: [(&str, &str); 5] = [("\"", "\""), ("'", "'"), ("`", "`"), ("\u{201c}", "\u{201d}"), ("\u{2018}", "\u{2019}")];
+        const BRACKETS: [(&str, &str); 4] = [("(", ")"), ("[", "]"), ("{", "}"), ("<", ">")];
+        const BREAKS: &str = "'\"`\u{201c}\u{201d}\u{2018}\u{2019}|\u{2502}:;,=()[]{}<>";
+        /// The most cells a name is looked for over.
+        const MOST: usize = 2048;
+        let g = &self.grid;
+        let (first, last) = self.rows_of_line(row);
+        let mut cells: Vec<(&str, (usize, usize), usize)> = Vec::new();
+        for (r, line) in g.cells.iter().enumerate().take(last + 1).skip(first) {
+            cells.extend(line.iter().enumerate().filter(|(_, cell)| cell.width() > 0).map(|(c, cell)| (g.said(cell), (r, c), cell.width())));
+        }
+        let Some(here) = cells.iter().rposition(|&(_, at, _)| at <= (row, col)).filter(|_| cells.len() <= MOST) else { return Vec::new() };
+        let text = |i: usize| cells[i].0;
+        let escaped = |i: usize| i > 0 && text(i - 1) == "\\" && !(i > 1 && text(i - 2) == "\\");
+        let is = |i: usize, what: &str| text(i) == what && !escaped(i);
+        let blank = |i: usize| text(i).trim().is_empty() && !escaped(i);
+        let breaks = |i: usize| blank(i) || BREAKS.contains(text(i)) && !escaped(i);
+        // Without what stands around a name: brackets and quotes that open
+        // before it, what ends a sentence, and what closes and was not opened.
+        let bare = |(mut from, mut to): (usize, usize)| {
+            while from < to && !escaped(from) && (QUOTES.iter().any(|(open, _)| text(from) == *open) || BRACKETS.iter().any(|(open, _)| text(from) == *open)) {
+                from += 1;
+            }
+            while to > from && !escaped(to - 1) {
+                let end = text(to - 1);
+                let many = |what: &str| (from..to).filter(|&i| is(i, what)).count();
+                let closes = BRACKETS.iter().any(|&(open, close)| end == close && many(close) > many(open));
+                if !closes && !blank(to - 1) && !".,;:!?\u{2026}".contains(end) && !QUOTES.iter().any(|(_, close)| end == *close) {
+                    break;
+                }
+                to -= 1;
+            }
+            (from, to)
+        };
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for (open, close) in QUOTES {
+            let from = (0..here).rev().find(|&i| is(i, open));
+            let to = (here + 1..cells.len()).find(|&i| is(i, close));
+            if let (Some(from), Some(to)) = (from, to) {
+                found.push((from + 1, to));
+            }
+        }
+        // The nearest `what` along the way that is no other `pair`'s.
+        let nearest = |way: &mut dyn Iterator<Item = usize>, what: &str, pair: &str| {
+            let mut inner = 0;
+            for i in way {
+                match (is(i, what), is(i, pair)) {
+                    (true, _) if inner == 0 => return Some(i),
+                    (true, _) => inner -= 1,
+                    (_, true) => inner += 1,
+                    _ => {}
+                }
+            }
+            None
+        };
+        for (open, close) in BRACKETS {
+            // From the innermost two around the cell outwards.
+            let (mut from, mut to) = (here, here + 1);
+            for _ in 0..3 {
+                let Some(opens) = nearest(&mut (0..from).rev(), open, close) else { break };
+                let Some(closes) = nearest(&mut (to..cells.len()), close, open) else { break };
+                found.push((opens + 1, closes));
+                (from, to) = (opens, closes + 1);
+            }
+        }
+        if !blank(here) {
+            let from = (0..here).rev().find(|&i| blank(i)).map_or(0, |i| i + 1);
+            let to = (here..cells.len()).find(|&i| blank(i)).unwrap_or(cells.len());
+            let run = bare((from, to));
+            found.extend([(from, to), run]);
+            let digit = |i: usize| i < run.1 && text(i).bytes().all(|b| b.is_ascii_digit());
+            if let Some(colon) = (run.0..run.1).find(|&i| is(i, ":") && digit(i + 1)) {
+                found.push((run.0, (colon + 1..=run.1).find(|&i| !digit(i)).unwrap_or(run.1)));
+            }
+            if !breaks(here) {
+                let from = (0..here).rev().find(|&i| breaks(i)).map_or(0, |i| i + 1);
+                let to = (here..cells.len()).find(|&i| breaks(i)).unwrap_or(cells.len());
+                found.push(bare((from, to)));
+            }
+        }
+        // Two blanks, or a border, part it from what stands beside it.
+        let whole = |i: usize| i + 1 < cells.len() && (text(i) == "/" && !breaks(i + 1) && text(i + 1) != "/" || text(i) == "~" && text(i + 1) == "/");
+        if let Some(from) = (0..=here).rev().find(|&i| whole(i) && (i == 0 || breaks(i - 1))) {
+            let apart = |i: usize| text(i) == "\u{2502}" || blank(i) && i + 1 < cells.len() && blank(i + 1);
+            found.push(bare((from, (from..cells.len()).find(|&i| apart(i)).unwrap_or(cells.len()))));
+        }
+        let mut names: Vec<Url> = Vec::new();
+        for (from, to) in found {
+            if !(from..to).contains(&here) {
+                continue;
+            }
+            let said: String = (from..to).filter(|&i| !(text(i) == "\\" && !escaped(i) && i + 1 < to)).map(text).collect();
+            let name = said.rsplit('/').next().unwrap_or_default().split(':').next().unwrap_or_default();
+            let ends = name.rsplit_once('.').is_some_and(|(_, kind)| (1..=8).contains(&kind.len()) && kind.starts_with(|c: char| c.is_ascii_alphabetic()) && kind.bytes().all(|b| b.is_ascii_alphanumeric()));
+            let (at, (end, width)) = (cells[from].1, (cells[to - 1].1, cells[to - 1].2));
+            let one = Url { text: said, first: at, last: (end.0, end.1 + width - 1) };
+            if (one.text.contains('/') || ends) && !one.text.contains("://") && !one.text.starts_with("//") && one.text.contains(char::is_alphanumeric) && !names.contains(&one) {
+                names.push(one);
+            }
+        }
+        names
     }
 
     /// Where `text` is written in the history and the rows shown, the

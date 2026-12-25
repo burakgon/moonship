@@ -83,11 +83,7 @@ impl Viewer {
             self.links_opened.push(path.to_owned());
             return;
         }
-        let encoded: String = path
-            .bytes()
-            .map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") })
-            .collect();
-        if let Err(reason) = native::open_url(&format!("file://{encoded}")) {
+        if let Err(reason) = native::open_url(&super::links::address_of(path)) {
             eprintln!("moonship: {reason}");
         }
     }

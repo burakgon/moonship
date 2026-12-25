@@ -2924,7 +2924,7 @@ impl Bar {
 
 /// Where the home folder of `path` most likely is, on a computer that does
 /// not tell it.
-fn home_of(path: &str) -> &str {
+pub(super) fn home_of(path: &str) -> &str {
     let deep = match path.split('/').nth(1) {
         Some("root") => 2,
         Some("Users" | "home") if path.split('/').nth(2).is_some_and(|name| !name.is_empty() && name != "Shared") => 3,

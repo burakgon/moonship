@@ -1647,6 +1647,23 @@ impl Pane {
         }
     }
 
+    /// What may name a file at a point, as shown, in the order to look for
+    /// it. Scrolled back, one that reaches the last cell shown may go on in a
+    /// row not shown, as a URL may.
+    pub fn names_at(&self, x: f64, y: f64) -> Vec<vt::Url> {
+        let live = lock(&self.live);
+        let shown = self.shown(&live);
+        let (col, row) = self.grid(shown).position(x, y);
+        let (cols, rows) = shown.size();
+        if !(0.0..f32::from(cols)).contains(&col) || !(0.0..f32::from(rows)).contains(&row) {
+            return Vec::new();
+        }
+        let corner = (usize::from(rows) - 1, usize::from(cols) - 1);
+        let mut names = shown.names_at(row as usize, col as usize);
+        names.retain(|name| self.back.is_none() || name.last != corner);
+        names
+    }
+
     /// Gives the mouse to the program, if it tracks it and Shift is not
     /// held; else it selects.
     pub fn mouse(&mut self, view: View, mouse: window::Mouse) {

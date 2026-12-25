@@ -2345,6 +2345,36 @@ fn a_url_in_the_text_is_found_where_the_pointer_is() {
 }
 
 #[test]
+fn what_may_name_a_file_is_found_around_the_pointer() {
+    let names = |line: &str, word: &str| {
+        let s = screen(90, 3, line.as_bytes());
+        let col = line[..line.find(word).unwrap()].chars().count();
+        s.names_at(0, col).into_iter().map(|name| name.text).collect::<Vec<_>>()
+    };
+    let has = |line: &str, word: &str, name: &str| assert!(names(line, word).iter().any(|one| one == name), "{line:?} at {word:?}: {:?}", names(line, word));
+    // As agents, compilers and shells write them.
+    has("\u{23fa} Read(src/shot.png)", "shot", "src/shot.png");
+    has("Update(app/(auth)/page.tsx)", "page", "app/(auth)/page.tsx");
+    has("see `docs/a guide.md`, please.", "guide", "docs/a guide.md");
+    has("It is in src/main.rs.", "main", "src/main.rs");
+    has("  --> src/main.rs:42:7", "main", "src/main.rs:42:7");
+    has("src/main.rs:42:let x = 1;", "main", "src/main.rs:42");
+    has("src/main.rs:fn main() {", "main", "src/main.rs");
+    has("  \u{2514} ~/Desktop/Screenshot 2026-12-26 at 01.20.33.png", "at 01", "~/Desktop/Screenshot 2026-12-26 at 01.20.33.png");
+    has("\u{2502} /tmp/a b.png   12 KB \u{2502}", "a b", "/tmp/a b.png");
+    has("open /tmp/login\\ \\(1\\).png now", "login", "/tmp/login (1).png");
+    has("wrote çizim.png", "izim", "çizim.png");
+    // Nothing where no name is: a word, a number, an address, a blank.
+    for (line, word) in [("the tests pass", "tests"), ("version 0.43.0 is", "0.43"), ("https://example.com/a.png", "a.png"), ("a / b", "/"), ("one two", " two")] {
+        assert_eq!(names(line, word), [""; 0], "{line:?}");
+    }
+    // Its cells are its own, over the end of a row too.
+    let s = screen(10, 3, b"in src/window/links.rs, line 2");
+    let found = s.names_at(1, 0).pop().unwrap();
+    assert_eq!((found.text.as_str(), found.first, found.last), ("src/window/links.rs", (0, 3), (2, 1)));
+}
+
+#[test]
 fn a_wrapped_line_copies_and_scrolls_back_as_one_line() {
     // A line of 23 columns on a screen of 10: "see a url" ends the first
     // row with a space, the URL goes on in the next.

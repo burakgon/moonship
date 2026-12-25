@@ -309,6 +309,56 @@ fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_termina
     opened(&mut app, &[], &[NOTES, &here]);
 }
 
+/// Codex draws no pictures and says their paths: one is a link where the
+/// file is there, and opens as from a chat.
+#[test]
+fn a_file_named_in_a_terminal_opens_in_files_and_a_picture_from_elsewhere_as_one() {
+    let host = Client::new();
+    let (orbit, away) = (host.0.join("Orbit"), host.0.join("Screen Shots"));
+    std::fs::create_dir_all(orbit.join("docs")).unwrap();
+    std::fs::create_dir_all(&away).unwrap();
+    let (notes, shot) = (orbit.join("docs/notes.md"), away.join("login 1.png"));
+    std::fs::write(&notes, "one\ntwo\nthree\n").unwrap();
+    std::fs::write(&shot, super::talking::png(40, 30)).unwrap();
+    let (notes, shot) = (notes.canonicalize().unwrap(), shot.canonicalize().unwrap());
+    let script = r#"printf 'Read(docs/notes.md:3)\r\n%s\r\n' "$1"; exec sleep 600"#;
+    let out = host.command(&["open", "--", "sh", "-c", script, "sh", shot.to_str().unwrap()]).current_dir(&orbit).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1600 900");
+    see(&mut app, "\npane 1 ");
+    // Where a line has this link behind its first columns.
+    let find = |app: &mut App, link: &str| {
+        let [x, y, ..] = rect_of(&app.scene(), "pane 1 ");
+        (4..100).step_by(6).map(|down| format!("{} {}", x + 120, y + down)).find(|at| {
+            app.ask(&format!("mouse move 0 {at} 1 command"));
+            app.ask("link").trim() == format!("ok {link}")
+        })
+    };
+    let (note, picture) = (format!("file://{}#L3", notes.display()), format!("file://{}", shot.display()).replace(' ', "%20"));
+    until(|| find(&mut app, &note).is_some());
+    let at = find(&mut app, &picture).unwrap();
+    // The menu has it by its path.
+    app.ask(&format!("mouse down 1 {at}"));
+    app.ask(&format!("mouse up 1 {at}"));
+    see(&mut app, "\nmenu shown ");
+    assert_eq!(app.menu()[..2], ["Open", "Copy Path"]);
+    app.ask("key down 35 0 1b 1b 1b");
+    until(|| !app.scene().contains("\nmenu shown "));
+    // The picture opens as a copy, whatever the name of its file would do.
+    app.ask(&format!("click {at} 0 command"));
+    let said = app.ask("links");
+    assert!(said.contains("/pictures/login-1-") && said.trim().ends_with(".png"), "{said}");
+    // What is not there is no link.
+    std::fs::remove_file(&shot).unwrap();
+    app.ask("mouse move 0 2 2 1 command");
+    assert_eq!(find(&mut app, &picture), None);
+    let at = find(&mut app, &note).unwrap();
+    app.ask(&format!("click {at} 0 command"));
+    see(&mut app, "\nfile-tab docs/notes.md ");
+    assert!(app.scene().contains("\nfiles-lines 3 "), "{}", app.scene());
+}
+
 /// A file beside the Terminal makes way for the page too: it waits in its
 /// tab, and shows beside both once that is chosen.
 #[test]

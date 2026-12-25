@@ -568,6 +568,7 @@ fn open(
         away: false,
         pointer: Pointer::Arrow,
         link: None,
+        named: None,
         pointed: None,
         links_opened: Vec::new(),
         shifted: false,
@@ -1254,6 +1255,8 @@ pub(super) struct Viewer {
     /// The link the pointer is over with ⌘ held: its Pane, its number in
     /// the screen the Pane shows, and where it leads.
     link: Option<(usize, Marked, String)>,
+    /// What the text there names, as it was looked up last.
+    named: Option<links::Named>,
     /// Where the pointer was last, while it is over the view.
     pointed: Option<(f64, f64)>,
     /// The links a ⌘-click would have opened, in control mode, which opens
@@ -2741,7 +2744,7 @@ impl Viewer {
                     && mouse.button == 0
                     && mouse.modifiers & LINK_MODIFIERS != 0
                     && let Some(Pressed::Pane(i)) = self.target(mouse.x, mouse.y)
-                    && let Some((_, uri)) = self.panes.get(i).and_then(|pane| pane.link_at(mouse.x, mouse.y))
+                    && let Some((_, uri)) = self.link_in(i, mouse.x, mouse.y)
                 {
                     let terminal = self.panes[i].id;
                     self.open_link(view, Some(terminal), &uri);
@@ -3506,8 +3509,11 @@ impl Viewer {
     fn hover(&mut self, view: View, x: f64, y: f64, held: usize) {
         self.pointed = Some((x, y));
         let found = match (held & LINK_MODIFIERS != 0, self.target(x, y)) {
-            (true, Some(Pressed::Pane(i))) => self.panes.get(i).and_then(|pane| pane.link_at(x, y)).map(|(link, uri)| (i, link, uri)),
-            _ => None,
+            (true, Some(Pressed::Pane(i))) => self.link_in(i, x, y).map(|(link, uri)| (i, link, uri)),
+            _ => {
+                self.named = None;
+                None
+            }
         };
         let at = |link: &Option<(usize, Marked, String)>| link.as_ref().map(|&(i, link, _)| (i, link));
         if at(&self.link) != at(&found) {

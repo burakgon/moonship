@@ -1857,7 +1857,7 @@ impl Talk {
 }
 
 /// A path and the line after it: `render.rs:42`, also `render.rs:42:7`.
-fn numbered(text: &str) -> (&str, Option<usize>) {
+pub(crate) fn numbered(text: &str) -> (&str, Option<usize>) {
     let number = |text: &str| Some(text).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok());
     let one = |text| str::rsplit_once(text, ':').and_then(|(path, line)| Some((path, number(line)?)));
     match one(text) {
@@ -1868,7 +1868,7 @@ fn numbered(text: &str) -> (&str, Option<usize>) {
 
 /// The file a link leads to, and the line: by its path or its address,
 /// `file:///w/render.rs#L42`. None for what is no file, as a page.
-fn linked(target: &str) -> Option<(String, usize)> {
+pub(crate) fn linked(target: &str) -> Option<(String, usize)> {
     let (place, lines) = target.rsplit_once("#L").map_or((target, None), |(place, lines)| (place, lines.split(|c: char| !c.is_ascii_digit()).next()));
     let line = lines.and_then(|line| line.parse().ok());
     // In the home of the chat's computer (0.31).

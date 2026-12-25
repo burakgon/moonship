@@ -14,7 +14,7 @@ use std::{path::Path, time::Duration};
 const LOOK_MOST: Duration = Duration::from_millis(300);
 
 /// What a file pressed is, as far as it was looked at in time.
-enum Found {
+pub(crate) enum Found {
     Gone,
     Late,
     Folder,
@@ -23,7 +23,7 @@ enum Found {
 }
 
 /// What `look` finds, on a thread of its own, if it does within a moment.
-fn in_time<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(crate) fn in_time<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tell, heard) = std::sync::mpsc::channel();
     let looks = std::thread::Builder::new().name("chat-file-pressed".into()).spawn(move || {
         let _ = tell.send(look());
@@ -33,7 +33,7 @@ fn in_time<T: Send + 'static>(look: impl FnOnce() -> T + Send + 'static) -> Opti
 }
 
 /// Looks at the file at `path`, for a moment.
-fn look_at(path: &str) -> Found {
+pub(crate) fn look_at(path: &str) -> Found {
     let path = path.to_owned();
     let found = in_time(move || match std::fs::metadata(&path) {
         Err(_) => Found::Gone,
