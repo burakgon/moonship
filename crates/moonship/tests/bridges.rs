@@ -466,6 +466,8 @@ while (1) {
     # Before 0.42 it looks at every Pane it opens beside another: four more
     # than a side's number are none.
     elsif ($data =~ /^.{4}\x1b.{4}[\x04-\x07]\0\0\0/s) { substr($data, 9, 1) = "\x09" }
+    # Nor does its Core know which window shows which page.
+    elsif ($data =~ /^.{4}\x4c.\0\0\0\x06\0\0\0window/s) { substr($data, 4, 1) = "\xff" }
     # Nor does it know a word of its agents' updates, or of setting them up.
     elsif ($data =~ /^.{4}[\x83\x84]/s) { substr($data, 4, 1) = "\xff" }
     # An earlier computer does not tell what goes with a project it removes.
@@ -513,8 +515,16 @@ impl Pair {
         Self::through_to(Client::new(), ask, tell)
     }
     fn through_to(there: Client, ask: &str, tell: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let here = Client::new();
+        Self::reaches(&here, &there, ask, tell);
+        here.ok(&["bridge", "add", "studio", "dev@studio"]);
+        let pair = Self { here, there };
+        pair.run(&["bridge", "connect", "studio"]);
+        pair
+    }
+    /// Puts a stand-in for ssh `here` that leads to `there`.
+    fn reaches(here: &Client, there: &Client, ask: &str, tell: &str) {
+        use std::os::unix::fs::PermissionsExt;
         let ssh = here.0.join("ssh");
         let bin = env!("CARGO_BIN_EXE_moonship");
         std::fs::write(&ssh,format!(r#"#!/bin/sh
@@ -527,10 +537,6 @@ gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSH
 "#,local=here.0.display(),remote=there.0.display(),sealed=sealed::words(&there.lab(), &there.0))).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
-        here.ok(&["bridge", "add", "studio", "dev@studio"]);
-        let pair = Self { here, there };
-        pair.run(&["bridge", "connect", "studio"]);
-        pair
     }
     /// A computer over there of this version, connected. What comes beside
     /// updates it: the connection there is ends at the one before still, and
@@ -540,12 +546,17 @@ gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSH
     }
     /// The same, looked at once in so many milliseconds.
     fn before_an_update_seen_in(version: &str, looks: u32) -> (Self, impl Fn() + use<>) {
+        Self::updated_from(version, Self::as_of(version), looks)
+    }
+    /// The same, with what makes one of that version of it on the way there and
+    /// back: nothing, where it knows all that this one does.
+    fn updated_from(version: &str, [ask, tell]: [String; 2], looks: u32) -> (Self, impl Fn() + use<>) {
         let pair = Self::new();
         pair.run(&["bridge", "disconnect", "studio"]);
         let (ssh, before) = (pair.here.0.join("ssh"), pair.here.0.join("before-the-update"));
         let script = std::fs::read_to_string(&ssh).unwrap();
         let (head, serve) = script.split_at(script.find("exec /usr/bin/env -i ").unwrap());
-        let ([ask, tell], serve) = (Self::as_of(version), serve.trim_end());
+        let serve = serve.trim_end();
         std::fs::write(&ssh, format!("{head}export BEFORE='{}'\nif [ -e \"$BEFORE\" ]; then\necho 'Moonship {version}.0' >&2\n{ask}{serve}{tell}\nelse\necho 'Moonship {}' >&2\n{serve}\nfi\n", before.display(), env!("CARGO_PKG_VERSION"))).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::write(&before, "").unwrap();
