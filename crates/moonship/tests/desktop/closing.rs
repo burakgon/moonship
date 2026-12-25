@@ -265,7 +265,7 @@ fn a_temp_project_comes_back_with_its_last_tab() {
     app.click("temp-close");
     until(|| !temp(&mut app));
     let said = toasts(&mut app);
-    assert!(said.len() == 1 && said[0].starts_with("Closed “Orbit") && said[0].ends_with(" | Undo"), "{said:?}");
+    assert!(said.len() == 1 && said[0].starts_with("Closed “Home") && said[0].ends_with(" | Undo"), "{said:?}");
     app.ask("command 60");
     until(|| temp(&mut app) && tabs(&mut app).0 == ["3", "4"]);
     app.click("temp-close");

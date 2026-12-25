@@ -418,12 +418,11 @@ impl Listed {
         bars.flat_map(|(computer, bar)| found_on(computer, bar, true, false)).collect()
     }
 
-    /// New Temp Project says where it would open: the folder in front, on
-    /// a computer that opens them.
-    pub fn with_temp_in(mut self, folder: Option<String>) -> Self {
-        if let (Some(folder), Some(entry)) = (folder, self.commands.iter_mut().find(|entry| matches!(entry.goal, Goal::Command(Command::NewTempProject)))) {
+    /// New Temp Project says where it opens, on a computer that opens them.
+    pub fn with_temps(mut self, opens: bool) -> Self {
+        if let Some(entry) = self.commands.iter_mut().find(|entry| opens && matches!(entry.goal, Goal::Command(Command::NewTempProject))) {
             entry.face = Face::Icon(Icon::Prompt);
-            entry.aside = format!("Terminal in {folder}");
+            entry.aside = "Terminal in ~".into();
         }
         self
     }
@@ -1840,7 +1839,7 @@ fn aliases(command: Command) -> &'static str {
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
         Command::OpenInNewWindow | Command::OpenInMainWindow | Command::CloseWindow | Command::MainWindow => "detach pop out second screen monitor ayrı pencere ikinci ekran taşı",
-        Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell here folder not saved geçici hızlı terminal",
+        Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell home folder not saved geçici hızlı terminal",
         Command::Sleep | Command::SleepQuiet => "asleep idle memory free ram pause suspend agent uyku uyut uykuya al bellek boşalt",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
@@ -2258,9 +2257,9 @@ mod tests {
         go_to(&mut finder, "Split Down");
         assert!(finder.list_again(listed().with_actions(runs()), as_it_was));
         assert_eq!(gone_to(&finder), "Split Down");
-        // The folder New Temp Project opens in is another: it says so.
-        assert!(finder.list_again(listed().with_actions(runs()).with_temp_in(Some("~/Orbit".into())), as_it_was));
-        assert!(finder.commands.iter().any(|entry| entry.aside == "Terminal in ~/Orbit"));
+        // The computer opens temp projects: New Temp Project says where.
+        assert!(finder.list_again(listed().with_actions(runs()).with_temps(true), as_it_was));
+        assert!(finder.commands.iter().any(|entry| entry.name == "New Temp Project" && entry.aside == "Terminal in ~"));
         // An action that goes with its project, the last there is: the row
         // before it, never the name over them.
         go_to(&mut finder, "Run Test in Orbit");

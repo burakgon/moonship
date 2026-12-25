@@ -16,9 +16,8 @@ pub(super) const TEXTS: [(Style, &str); 2] = [(Style::Tab, SIGN), (Style::Age, M
 /// What the list keeps of temp projects from one frame to the next.
 #[derive(Default)]
 pub(super) struct Temps {
-    /// The folder one would open in on the computer in front, while the
-    /// "+" shows what the modifier does: none while it shows itself.
-    sign: Option<String>,
+    /// The "+" of each computer shows what the modifier makes of it.
+    sign: bool,
     /// When this window first saw each temp project, by its id; 0 for one
     /// that was there when the window began to look. Its Core does not
     /// tell when it was made.
@@ -73,19 +72,14 @@ impl Bar {
     }
 
     /// Shows at the "+" of each computer that opens temp projects what the
-    /// modifier makes of it, with the folder one would open in here; or
-    /// with none, the "+" as it is. Whether that is a change.
-    pub fn show_temp_sign(&mut self, folder: Option<String>) -> bool {
-        if self.list.temps.sign == folder {
-            return false;
-        }
-        self.list.temps.sign = folder;
-        true
+    /// modifier makes of it, or the "+" as it is. Whether that is a change.
+    pub fn show_temp_sign(&mut self, shown: bool) -> bool {
+        std::mem::replace(&mut self.list.temps.sign, shown) != shown
     }
 
     /// Whether the "+" of a computer shows the sign now.
     pub(super) fn temp_sign(&self, group: usize) -> bool {
-        self.list.temps.sign.is_some() && self.list.groups.get(group).is_some_and(|group| group.temps && group.connected())
+        self.list.temps.sign && self.list.groups.get(group).is_some_and(|group| group.temps && group.connected())
     }
 
     /// The room the sign's words take of a computer's heading.
@@ -101,13 +95,13 @@ impl Bar {
         }
     }
 
-    /// The tip of a "+" while it shows the sign: where one would open. On
-    /// a computer that is not in front, in its home.
+    /// The tip of a "+" while it shows the sign: where one would open, in
+    /// the home of its computer, which is named where it is not in front.
     pub(super) fn sign_tip(&self, group: usize) -> String {
-        let Some(group) = self.list.groups.get(group) else { return String::new() };
-        match &self.list.temps.sign {
-            Some(folder) if group.name == self.list.active => format!("New temp project in {}", self.abbreviate(folder)),
-            _ => format!("New temp project in ~ on {}", group.place()),
+        match self.list.groups.get(group) {
+            None => String::new(),
+            Some(group) if group.name == self.list.active => "New temp project in ~".into(),
+            Some(group) => format!("New temp project in ~ on {}", group.place()),
         }
     }
 

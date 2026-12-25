@@ -28,10 +28,10 @@ For a shell in a folder you do not want in the list for good, choose
 **File → New Temp Project** (⇧⌘N on Mac, Ctrl+Alt+N on Linux), or hold ⌘
 (Ctrl on Linux) and click the **+** beside the computer in the Sidebar: while
 the key is held, the **+** says what the click will do. Nothing is asked. The
-shell opens in the folder of the Terminal in front, where its shell is now;
-with a chat, a file or the browser in front, in the folder of the workspace;
-with nothing open, in the folder new Terminals start in. In Files,
-**New Temp Project Here** in a folder’s menu opens one there.
+shell always opens in your home folder, whatever is in front and wherever new
+Terminals start; with another computer in front, in the home folder there. For
+one in another folder, choose **New Temp Project Here** in the folder’s menu
+in Files.
 
 A temp project is a project of its own at the end of the list, named after
 its folder and marked **Temp**; a second one in the same folder is “api 2”.

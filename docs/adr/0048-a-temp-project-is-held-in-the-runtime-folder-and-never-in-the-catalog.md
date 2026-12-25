@@ -29,3 +29,10 @@ Moonship therefore has **temp projects** from this version:
 - At most 64 temp projects are open on one computer.
 - The phones show none of this yet: a temp project's Terminals are reached there as Terminals, without a row of their project.
 - ⇧⌘N, which opened a private browser page on a Mac, opens a temp project. The private page is at ⌃⌘N.
+
+## Addendum, 2026-12-25 (0.41.1): the command opens it in the home folder
+
+Until now New Temp Project took the folder of what was in front: of the Terminal's shell, of the workspace behind a chat or a page, and else the folder new Terminals start in. So one key opened a shell in another place each time, and a person had to look at what was in front, and at the shell in it, to know where.
+
+- **⇧⌘N, the row in Search and the "+" of a computer always open one in the home folder** of the computer they are for, and say so before. One key does the same wherever one is. There is no setting for it.
+- **A folder is chosen where folders are**: New Temp Project Here in Files, and `moonship projects temp`, which takes the folder its shell is in or the one it is given.

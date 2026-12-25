@@ -200,7 +200,7 @@ fn the_page_of_a_temp_project_has_its_folder_alone() {
     let temp = |app: &mut App| app.scene().lines().find(|line| line.starts_with("temp local.")).map(str::to_owned);
     until(|| temp(&mut app).is_some_and(|row| row.contains(" front 2 | ")));
     // Its name in the list opens its page, as a project's does.
-    app.click("temp local.Orbit");
+    app.click("temp local.Home");
     until(|| place(&mut app) == "Project Folder | Works in this temp project itself. Keep it to start branches.");
     assert_eq!(halves(&mut app).len(), 1);
     assert!(temp(&mut app).unwrap().contains(" front "), "{}", app.scene());

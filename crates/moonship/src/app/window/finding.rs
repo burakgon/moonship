@@ -103,8 +103,7 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let temp_in = bar.projects.temps.then(|| bar.abbreviate(&self.temp_folder()));
-        Some(Listed::new(self.searched(), &self.beyond.places, self.connection.remote(), &self.windows_unfit()).with_agents(&agents).with_actions(self.action_runs()).with_temp_in(temp_in))
+        Some(Listed::new(self.searched(), &self.beyond.places, self.connection.remote(), &self.windows_unfit()).with_agents(&agents).with_actions(self.action_runs()).with_temps(bar.projects.temps))
     }
 
     /// Which edition that is: another number as soon as [`Self::search_lists`]
@@ -115,7 +114,6 @@ impl Viewer {
             (name, bar.edition()).hash(&mut hash);
         }
         self.beyond.edition.hash(&mut hash);
-        self.temp_folder().hash(&mut hash);
         self.windows_unfit().iter().for_each(|command| (*command as isize).hash(&mut hash));
         // Which agents another computer has it may tell on its own.
         if self.connection.remote() {

@@ -1,6 +1,6 @@
-//! Temp projects in the window: the command and the folder it opens in,
-//! the "+" of a computer that shows what the modifier makes of it, and a
-//! temp project's menu, its keeping and its end.
+//! Temp projects in the window: the command, the "+" of a computer that
+//! shows what the modifier makes of it, and a temp project's menu, its
+//! keeping and its end.
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::projects::{self, Workspace};
@@ -34,28 +34,10 @@ fn opened(answer: Result<String, String>, older: impl FnOnce() -> String) -> Res
 }
 
 impl Viewer {
-    /// The folder a temp project opens in on the computer in front: where
-    /// the Terminal in front works now, a subfolder too; with a chat, a
-    /// file, Changes or a page in front, the folder of their workspace;
-    /// with nothing in front, where new Terminals start.
-    pub(super) fn temp_folder(&self) -> String {
-        let start = || {
-            let (_, start, _) = self.connection.shell(&self.settings);
-            if start.is_empty() { "~".to_owned() } else { start }
-        };
-        let Some(bar) = &self.bar else { return start() };
-        let covered = self.changes.is_some() || self.files.as_deref().is_some_and(|file| !file.terminal_focus) || bar.selection() != bar.focus();
-        let terminal = bar.focus().filter(|&id| !covered && self.talks.shows(&self.connection, bar, id) != Some(true));
-        let here = terminal.and_then(|id| bar.works_in(id)).map(str::to_owned);
-        let of_workspace = || bar.selection().and_then(|id| bar.workspace_of(id)).map(|ws| ws.folder.clone()).filter(|folder| !folder.is_empty());
-        here.or_else(of_workspace).unwrap_or_else(start)
-    }
-
-    /// New Temp Project: a shell in the folder in front, as a project that
-    /// is never saved.
+    /// New Temp Project: a shell in the home of the computer in front,
+    /// whatever is in front of it, as a project that is never saved.
     pub(super) fn new_temp_project(&mut self, view: View) {
-        let folder = self.temp_folder();
-        self.open_temp(view, folder);
+        self.open_temp(view, "~".into());
     }
 
     /// Asks the computer in front for a temp project in a folder there. Its
@@ -79,8 +61,7 @@ impl Viewer {
         }
     }
 
-    /// A temp project on a computer, from its "+": in the folder in front
-    /// here, and in the home of a computer that is not in front.
+    /// A temp project on a computer, from its "+": in the home there.
     pub(super) fn temp_on(&mut self, view: View, computer: String) {
         if computer == self.connection.name() && !self.connection.stale() {
             return self.new_temp_project(view);
@@ -171,9 +152,8 @@ impl Viewer {
         } else if self.temp.alone.is_some_and(|since| since.elapsed() >= HELD) {
             self.temp = Temp { alone: None, shown: true };
         }
-        let folder = self.temp.shown.then(|| self.temp_folder());
         let Some(bar) = &mut self.bar else { return };
-        if bar.show_temp_sign(folder) {
+        if bar.show_temp_sign(self.temp.shown) {
             // The "+" under the pointer says the other thing now.
             if let Some(tip) = bar.start_tip() {
                 view.tool_tip(Some(&tip));

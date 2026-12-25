@@ -3808,10 +3808,12 @@ mod tests {
         assert!(scene.lines().any(|line| line.starts_with("computer-new local ") && line.ends_with(" temp")), "{scene}");
         assert_eq!(bar.temp_press(x, y, false), None);
         assert_eq!(bar.temp_press(x, y, true), Some(Action::Temp("local".into())));
-        assert!(bar.show_temp_sign(Some("/code/orbit/crates/api".into())));
+        assert!(bar.show_temp_sign(true));
+        assert!(!bar.show_temp_sign(true));
         let scene = see(&mut bar);
         assert!(scene.lines().any(|line| line.starts_with("computer-new local ") && line.ends_with(" temp-sign")), "{scene}");
-        assert_eq!(bar.list_tip(x, y).as_deref(), Some("New temp project in /code/orbit/crates/api"));
+        // In the home, whatever folder is in front.
+        assert_eq!(bar.list_tip(x, y).as_deref(), Some("New temp project in ~"));
         // The last tab of one closed: its row leaves with it.
         bar.projects.workspaces.retain(|ws| ws.id != "t2");
         bar.projects.index();
