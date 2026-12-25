@@ -46,6 +46,20 @@ pub(super) fn chat(ms: &Moonship, args: &[&str]) -> (String, Client, Vec<String>
     chat_in(ms, &folder(ms), args)
 }
 
+/// A chat that is begun with `words`, once it said what `wanted` takes: it may
+/// have before it was greeted, and nothing says it again then. Its id, and all
+/// that it said.
+fn begun(ms: &Moonship, words: &str, wanted: impl Fn(&str) -> bool) -> (String, Client, Vec<String>) {
+    let (id, mut client, mut said) = chat(ms, &["--first", words]);
+    said.extend(client.told(&said, wanted));
+    (id, client, said)
+}
+
+/// Whether a line says that a turn is done.
+fn is_done(line: &str) -> bool {
+    line.contains(r#""kind":"turn""#) && line.contains(r#""end":"done""#)
+}
+
 /// The conversation of Codex's that a chat's messages went to.
 fn thread(ms: &Moonship) -> String {
     logs(ms, "turn/start ");
@@ -367,8 +381,7 @@ fn card_in(lines: &[String]) -> (String, String) {
 fn a_server_that_went_is_started_again_and_the_conversation_goes_on_where_it_was() {
     let ms = agents();
     stand_in(&ms);
-    let (_, mut client, _) = chat(&ms, &["--first", "slow words"]);
-    client.until(|l| l.contains("word3"));
+    let (_, mut client, _) = begun(&ms, "slow words", |l| l.contains("word3"));
     let first = server(&ms);
     Command::new("kill").args(["-9", &first]).status().unwrap();
     // The turn it ran is over, and nobody stopped it: it says so. The
@@ -591,8 +604,7 @@ fn closing_a_chat_stops_codex_there_and_the_sub_agents_that_still_work_for_it() 
     let stops = || log(&ms).lines().filter(|line| line.starts_with("turn/interrupt ")).count();
     // At work, as a chat and with Codex's own program in its Terminal.
     for form in ["chat", "terminal"] {
-        let (id, mut client, _) = chat(&ms, &["--first", "slow words"]);
-        client.until(|l| l.contains("word3"));
+        let (id, mut client, _) = begun(&ms, "slow words", |l| l.contains("word3"));
         let thread = thread(&ms);
         if form == "terminal" {
             assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
@@ -603,8 +615,7 @@ fn closing_a_chat_stops_codex_there_and_the_sub_agents_that_still_work_for_it() 
     }
     assert_eq!(stops(), 2);
     // Its own turn is over, and a sub-agent's is not.
-    let (id, mut client, _) = chat(&ms, &["--first", "spawn slow words"]);
-    turn(&mut client, "done");
+    let (id, _client, _) = begun(&ms, "spawn slow words", is_done);
     ms.ok(&["close", &id]);
     let deadline = patience();
     while stops() < 3 {
@@ -613,17 +624,14 @@ fn closing_a_chat_stops_codex_there_and_the_sub_agents_that_still_work_for_it() 
     }
     assert!(!log(&ms).contains(&format!("turn/interrupt {} ", thread(&ms))), "its own is over: {}", log(&ms));
     // So does what a command left running.
-    let (id, mut client, _) = chat(&ms, &["--first", "behind pnpm dev"]);
-    turn(&mut client, "done");
+    let (id, _client, _) = begun(&ms, "behind pnpm dev", is_done);
     ms.ok(&["close", &id]);
     logs(&ms, &format!("thread/backgroundTerminals/clean {} open=behind-1", thread(&ms)));
     // One with nothing to stop stops nothing; nor does one that is killed,
     // which goes on where it was once it is opened again.
-    let (id, mut client, _) = chat(&ms, &["--first", "hello"]);
-    turn(&mut client, "done");
+    let (id, _client, _) = begun(&ms, "hello", is_done);
     ms.ok(&["close", &id]);
-    let (_, mut client, _) = chat(&ms, &["--first", "slow end"]);
-    client.until(|l| l.contains("word3"));
+    let (_, _client, _) = begun(&ms, "slow end", |l| l.contains("word3"));
     let pid = process(&program(&ms, &["--first", "slow end"]).join(" ")).expect("the chat's program");
     Command::new("kill").args(["-9", &pid]).status().unwrap();
     std::thread::sleep(Duration::from_millis(700));
@@ -634,8 +642,8 @@ fn closing_a_chat_stops_codex_there_and_the_sub_agents_that_still_work_for_it() 
 fn what_a_sub_agent_asks_is_answered_in_a_chat_of_its_own() {
     let ms = agents();
     stand_in(&ms);
-    let (_, mut client, _) = chat(&ms, &["--first", "spawn approve cargo bench"]);
-    let (ask, shown) = card(&mut client);
+    let (_, mut client, said) = begun(&ms, "spawn approve cargo bench", |l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#));
+    let (ask, shown) = card_in(&said);
     assert!(shown.contains(r#""why":"For a sub-agent: Turing\nTo measure it""#) && shown.contains(r#"{"id":"allow","name":"Allow","main":true}"#), "{shown}");
     assert!(!shown.contains(r#""action":{"id":"terminal""#), "{shown}");
     assert!(answer(&mut client, &ask, r#""choice":"allow""#).contains(r#""ok":true"#));
@@ -727,8 +735,7 @@ fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_starte
     let ms = agents();
     stand_in(&ms);
     // The server is started for the first, and has its number for ever.
-    let (first, mut one, _) = chat(&ms, &["--first", "hello"]);
-    turn(&mut one, "done");
+    let (first, mut one, _) = begun(&ms, "hello", is_done);
     let (second, mut other, _) = chat(&ms, &[]);
     // A Codex has its model's answer to wait for before it runs anything: by
     // then the chat has said which conversation it has.
@@ -939,14 +946,14 @@ fn a_chat_joins_a_server_begun_anew_in_its_own_login_and_one_at_work_as_it_is() 
         server(&ms)
     };
     let before = begin();
-    let (_, mut client, _) = chat(&ms, &["--first", "hello codex"]);
-    assert!(turn(&mut client, "done").contains("You said: hello codex"));
+    let (_, client, said) = begun(&ms, "hello codex", is_done);
+    assert!(said.concat().contains("You said: hello codex"), "{said:?}");
     assert_ne!(server(&ms), before);
     assert_eq!(log(&ms).matches("argv app-server daemon restart").count(), 1, "{}", log(&ms));
     // The next finds it in its login.
     let now = server(&ms);
-    let (_, mut second, _) = chat(&ms, &["--first", "and hello"]);
-    assert!(turn(&mut second, "done").contains("You said: and hello"));
+    let (_, second, said) = begun(&ms, "and hello", is_done);
+    assert!(said.concat().contains("You said: and hello"), "{said:?}");
     assert_eq!((server(&ms), log(&ms).matches("argv app-server daemon restart").count()), (now.clone(), 1));
     // One where a turn runs is joined as it is: nothing is cut for a chat.
     drop((client, second));
@@ -962,8 +969,8 @@ fn a_chat_joins_a_server_begun_anew_in_its_own_login_and_one_at_work_as_it_is() 
         assert!(Instant::now() < deadline, "no turn began");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let (_, mut client, _) = chat(&ms, &["--first", "hello again"]);
-    assert!(turn(&mut client, "done").contains("You said: hello again"));
+    let (_, _client, said) = begun(&ms, "hello again", is_done);
+    assert!(said.concat().contains("You said: hello again"), "{said:?}");
     assert_eq!((server(&ms), log(&ms).matches("argv app-server daemon restart").count()), (before, 1));
 }
 
