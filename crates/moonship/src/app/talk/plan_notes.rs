@@ -893,8 +893,8 @@ impl Talk {
     /// store could be had.
     fn settle_notes(&mut self, fates: Fates) -> bool {
         let Some((_, place)) = self.plans.store.clone() else { return true };
-        let now = line_notes::with(&place, |book| {
-            if !book.held || book.newer || book.unreadable {
+        let now = line_notes::at_once(&place, |book| {
+            if book.newer || book.unreadable {
                 return None;
             }
             let kept = |of: &[Which], typed: bool| of.iter().filter(|which| which.1 == typed).map(|which| which.0).collect::<Vec<_>>();
@@ -919,7 +919,7 @@ impl Talk {
             book.touch();
             Some(taken(book))
         });
-        now.map(|now| self.take_notes(now)).is_some()
+        now.flatten().map(|now| self.take_notes(now)).is_some()
     }
 
     /// The words of `notes` are in the field from now on, and it says so:
@@ -1239,6 +1239,7 @@ pub(super) mod tests {
 
     impl Drop for Folder {
         fn drop(&mut self) {
+            crate::app::kept::settle();
             crate::app::kept::TESTS.with(|t| *t.borrow_mut() = None);
             let _ = std::fs::remove_dir_all(&self.0);
         }

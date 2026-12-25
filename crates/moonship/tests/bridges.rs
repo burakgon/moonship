@@ -1393,8 +1393,8 @@ impl Drop for App {
         // computer held, so that a fall that comes once in many runs needs
         // no second one to be understood. Nothing here can fall again, and
         // nothing waits long for a window or a computer that is stuck.
+        use std::io::Write;
         if std::thread::panicking() {
-            use std::io::Write;
             while self.answers.try_recv().is_ok() {}
             let line = self.line("describe");
             let asked = self.child.stdin.as_mut().is_some_and(|input| write!(input, "{line}").is_ok());
@@ -1402,6 +1402,10 @@ impl Drop for App {
             eprintln!("--- the window when the test fell ---\n{}", scene.map_or("(no answer)".into(), |scene| scene.replace("\\n", "\n")));
             let layout = told_within(std::mem::replace(&mut self.host, Command::new("true")), 3);
             eprintln!("--- its computer's layout ---\n{}", layout.unwrap_or_else(|| "(no answer)".into()));
+        } else if self.child.stdin.as_mut().is_some_and(|input| input.write_all(b"kept\n").is_ok()) {
+            // Ended by force it may lose what was typed in the last second,
+            // and no more (`app/kept.rs`): that second is over first.
+            let _ = self.answers.recv_timeout(PATIENCE);
         }
         let _ = self.child.kill();
         let _ = self.child.wait();

@@ -300,17 +300,20 @@ impl Files {
     /// Takes away the edits this view kept of `path`.
     fn let_go(&self, path: &str) {
         let Some(file) = self.kept_file(path) else { return };
-        let _ = kept::put(&file, &[]);
-        if let Some(place) = file.parent() {
-            let _ = fs::remove_dir(place);
-        }
+        kept::later(&file, Vec::new(), None);
         hold(&file, &self.holder, false);
     }
 
-    /// Writes down what is typed and not saved, at most each second, or at
-    /// once when `now`; takes away what was kept once it is saved or let go.
+    /// Has what is typed and not saved written down, at most each second, or
+    /// at once when `now`; and what was kept taken away once it is saved or
+    /// let go.
     pub(super) fn keep_edits(&mut self, view: Option<View>, now: bool) {
         let Some(e) = self.editor.as_ref().filter(|e| e.doc.editable) else { return };
+        // Said once; it is tried again by itself.
+        if !self.unkept && self.unsaved.is_some() && self.kept_file(&e.doc.path).is_some_and(|file| kept::failed(&file)) {
+            self.unkept = true;
+            self.notice = Some((UNKEPT, Instant::now()));
+        }
         // While the file is changed on disk and nothing is chosen, the
         // edits stay over what they were typed on: after a restart the
         // choice is asked again. Keep Mine takes them over the new one.
@@ -338,24 +341,14 @@ impl Files {
             }
             return;
         };
-        // What a gone view kept and this one could not take yet goes once
-        // this one has kept, or no longer has, what was typed.
-        let from = |unsaved: &mut Option<Kept>| unsaved.take().and_then(|k| k.from).filter(|from| *from != file);
         if hash == 0 {
             let path = e.doc.path.clone();
             self.let_go(&path);
-            if let Some(from) = from(&mut self.unsaved) {
-                let _ = fs::remove_file(from);
-            }
-        } else if kept::put(&file, &self.encode_edits(owner, created, &revision, &e.doc.path, &e.field.value)).is_ok() {
+            self.unsaved = None;
+        } else {
+            kept::later(&file, self.encode_edits(owner, created, &revision, &e.doc.path, &e.field.value), None);
             hold(&file, &self.holder, true);
-            if let Some(from) = from(&mut self.unsaved) {
-                let _ = fs::remove_file(from);
-            }
             self.unsaved = Some(Kept { hash, at: Instant::now(), revision, created, from: None });
-        } else if !std::mem::replace(&mut self.unkept, true) {
-            // Said once; tried again as more is typed.
-            self.notice = Some((UNKEPT, Instant::now()));
         }
     }
 
@@ -382,12 +375,7 @@ impl Files {
         let mut found = Vec::new();
         let (mut elsewhere, mut newer) = (false, false);
         let places = self.kept_places(&e.doc.path);
-        for entry in places.iter().filter_map(|place| fs::read_dir(place).ok()).flatten().flatten() {
-            // One being written, or left half written: not what was kept.
-            if kept::partial(&entry.file_name()) {
-                continue;
-            }
-            let file = entry.path();
+        for (file, when) in places.iter().flat_map(|place| kept::inside(place)) {
             let edits = match kept::read(&file) {
                 Ok(Some(bytes)) => match decode(&bytes) {
                     Read::Edits(edits) => edits,
@@ -404,9 +392,8 @@ impl Files {
                 elsewhere = true;
             } else if edits.text == e.field.value {
                 // As the file is: nothing to bring back.
-                let _ = fs::remove_file(&file);
+                kept::later(&file, Vec::new(), None);
             } else {
-                let when = entry.metadata().and_then(|m| m.modified()).ok();
                 found.push((when, file, edits));
             }
         }
@@ -442,19 +429,13 @@ impl Files {
     pub(super) fn take_edits(&mut self, kept: Kept) {
         let Some(e) = &self.editor else { return };
         let (Some(file), Some(owner)) = (self.kept_file(&e.doc.path), self.owner()) else { return };
-        let taken = kept::put(&file, &self.encode_edits(owner, kept.created, &kept.revision, &e.doc.path, &e.field.value)).is_ok();
-        if taken {
-            hold(&file, &self.holder, true);
-            if let Some(from) = kept.from.as_ref().filter(|from| **from != file) {
-                let _ = fs::remove_file(from);
-            }
+        kept::later(&file, self.encode_edits(owner, kept.created, &kept.revision, &e.doc.path, &e.field.value), None);
+        hold(&file, &self.holder, true);
+        // Where a gone view kept them they stay until they are here.
+        if let Some(from) = kept.from.as_ref().filter(|from| **from != file) {
+            kept::later(from, Vec::new(), Some(&file));
         }
-        // Not taken, as on a full disk: the gone view's file is this view's
-        // to take later, and another window does not bring it back again.
-        if !taken && let Some(from) = &kept.from {
-            hold(from, &self.holder, true);
-        }
-        self.unsaved = Some(Kept { from: if taken { None } else { kept.from.clone() }, ..kept });
+        self.unsaved = Some(Kept { from: None, ..kept });
     }
 
     /// Looks at the file in front on its computer, every two seconds while
@@ -577,6 +558,61 @@ mod tests {
         assert_eq!(decode(&other), Read::Newer);
     }
 
+    /// What is typed is kept each second, by the window, which stands still
+    /// for as long as that takes. Another view has it as if it were there.
+    #[test]
+    fn a_file_is_typed_in_while_the_disk_takes_nothing() {
+        use crate::{app::{connection::Connection, files::editor::Editor}, review::files::Document};
+        let folder = std::env::temp_dir().join(format!("ms-still-{}", std::process::id()));
+        kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        let doc = || Document { path: "notes.md".into(), text: "saved\n".into(), revision: [3; 32], crlf: false, editable: true, created: 0 };
+        let view = |tab: u64, text: &str| {
+            let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
+            file.tab = tab;
+            let mut editor = Editor::new(doc(), 1);
+            editor.field.value = text.into();
+            file.editor = Some(editor);
+            file
+        };
+        let disk = kept::stands::still(&folder);
+        let mut file = view(1, "saved, and typed\n");
+        file.keep_edits(None, true);
+        file.editor.as_mut().unwrap().field.value = "saved, and typed since\n".into();
+        file.keep_edits(None, true);
+        assert_eq!(file.kept_edits("notes.md").unwrap().1, "saved, and typed since\n");
+        let place = file.kept_place("notes.md").unwrap();
+        // Its view goes, and the file opens in the next: they are its now.
+        drop(file);
+        let mut next = view(2, "saved\n");
+        let mut editor = next.editor.take().unwrap();
+        let (kept, _) = next.bring_back_edits(&mut editor).expect("the edits come back");
+        assert_eq!(editor.field.value, "saved, and typed since\n");
+        next.editor = Some(editor);
+        next.take_edits(kept);
+        assert!(!place.exists() && kept::inside(&place).len() == 2);
+        drop(disk);
+        kept::settle();
+        let there: Vec<PathBuf> = kept::inside(&place).into_iter().map(|(file, _)| file).collect();
+        assert_eq!(there, [next.kept_file("notes.md").unwrap()]);
+        // Saved, nothing is left of them.
+        next.forget_edits("notes.md");
+        kept::settle();
+        assert_eq!(kept::inside(&place).len(), 0);
+        // Where the disk does not take them it is said, and tried again.
+        fs::remove_dir(&place).unwrap();
+        fs::write(&place, "").unwrap();
+        for said in [false, true] {
+            next.keep_edits(None, true);
+            assert_eq!(next.notice.is_some_and(|(words, _)| words == UNKEPT), said);
+            kept::settle();
+        }
+        fs::remove_file(&place).unwrap();
+        kept::settle();
+        let there = kept::inside(&place).len();
+        let _ = fs::remove_dir_all(&folder);
+        assert_eq!(there, 1);
+    }
+
     #[test]
     fn what_is_typed_is_kept_while_a_look_at_the_disk_has_not_answered() {
         use crate::{app::{connection::Connection, files::editor::Editor}, review::files::Document};
@@ -594,6 +630,7 @@ mod tests {
         // Still under way, not given up.
         assert!(file.watch.reply.is_some());
         assert_eq!(file.kept_edits("notes.md"), Some(([3; 32], "saved, and typed since\n".to_owned())));
+        kept::settle();
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -680,6 +717,7 @@ mod tests {
         };
         let long_ago = std::time::SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
         let age = |all: &[PathBuf]| all.iter().for_each(|path| File::options().write(true).open(path).unwrap().set_modified(long_ago).unwrap());
+        crate::app::kept::settle();
         let written = kept();
         assert_eq!(written.len(), 2, "{written:?}");
         age(&written);

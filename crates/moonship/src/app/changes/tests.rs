@@ -64,6 +64,12 @@ fn own_store(name: &str) -> std::path::PathBuf {
     folder
 }
 
+/// It goes, once nobody writes there any more.
+fn gone(folder: std::path::PathBuf) {
+    crate::app::kept::settle();
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 #[test]
 fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     let folder = own_store("lines");
@@ -83,7 +89,7 @@ fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     // And back again, as after an undo.
     ui.arrived(1, Ok(diff("src/İş.rs", 4, FIRST)), true);
     assert!(!ui.review.notes[0].lost && ui.review.notes[0].start == 2);
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 #[test]
@@ -170,7 +176,7 @@ fn a_closed_review_leaves_its_notes_and_what_was_typed_in_the_store_and_one_reso
     ui.keep_notes();
     assert!(ui.review.notes.len() == 1 && ui.review.notes[0].resolved);
     assert_eq!(crate::app::line_notes::with(&place, |book| book.notes.len()), 1);
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 /// Every press lands in the page, at any size, on any file: a row number
@@ -232,7 +238,7 @@ fn every_control_is_in_the_page_at_every_size() {
         }
     }
     WRAP.store(false, Relaxed);
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 /// While Find is open an agent writes a file that stands before the others:
@@ -251,7 +257,7 @@ fn a_file_that_comes_before_the_others_while_find_is_open_is_drawn() {
     let files = ["AGENTS.md", "README.md", "src/İş.rs", "src/pane.rs"].map(file).into();
     ui.listed(Arc::new(List { root: "/orbit".into(), branch: "work".into(), files }));
     assert!(words(&mut ui).contains("\nchange head 3 "));
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 /// Of a few small files the one gone to is read first, while the page is
@@ -328,7 +334,7 @@ fn the_head_names_the_source_and_find_is_a_row_under_it() {
     ui.find.close();
     let said = words(&mut ui);
     assert!(place_of(&said, "change search").is_none() && place_of(&said, "change head 0").unwrap().y < line.y, "{said}");
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 #[test]
@@ -435,7 +441,7 @@ fn two_views_of_one_store_never_take_away_a_note_the_other_added() {
     let mut seen: Vec<String> = b.review.notes.iter().map(|note| note.body.clone()).collect();
     seen.sort();
     assert_eq!(seen, ["Four", "Three", "Two, from the other view"]);
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 #[test]
@@ -453,7 +459,7 @@ fn a_note_on_a_pull_requests_diff_comes_back_with_it() {
     let mut again = page();
     again.keep_notes();
     assert_eq!(again.review.notes.iter().map(|note| note.body.as_str()).collect::<Vec<_>>(), ["Kept with the pull request"]);
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }
 
 /// Of a workspace with several repositories the page says whose changes it
@@ -491,5 +497,5 @@ fn the_page_says_whose_changes_it_shows_and_leads_on_to_the_next() {
     // What stands beside another page's source is not this one's.
     none.set_beside(vec![Beside { shown: Some(Shown::Branch([1; 32])), ..one("web", Some(1)) }, one("server", Some(2))]);
     assert!(none.beside().is_empty() && none.onward().is_none());
-    let _ = std::fs::remove_dir_all(folder);
+    gone(folder);
 }

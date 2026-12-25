@@ -17,7 +17,8 @@
 use super::kept;
 use crate::wire::{Reader, Writer};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 pub mod card;
 pub mod head;
@@ -313,15 +314,17 @@ pub struct Book {
     /// The file as it was read or written last, by its length and time:
     /// another process that wrote it since is read again first.
     stamp: Option<(u64, std::time::SystemTime)>,
-    /// This process's changes that wait for the store's lock, by the id
+    /// This process's changes that its file does not have yet, by the id
     /// of the note or draft (none: taken away), and since when they wait:
-    /// made again on what the store holds once the lock is had (0.31).
+    /// made again on what the store holds once its lock is had (0.31).
     pending: Vec<Change>,
-    recovered: Vec<PathBuf>,
+    /// Those that are on their way to the disk now, with the journals they
+    /// stand in.
+    going: Option<(Vec<Change>, Vec<PathBuf>)>,
+    /// The journals that hold what waits: each goes once its file has that.
+    journals: Vec<PathBuf>,
     checked: bool,
-    pending_since: Option<std::time::Instant>,
-    /// Whether the lock is held for this change.
-    pub held: bool,
+    pending_since: Option<Instant>,
 }
 
 impl Book {
@@ -498,11 +501,11 @@ fn stamp_of(place: &Path) -> Option<(u64, std::time::SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
-/// The store's lock while one change is read, made and written, so that
-/// two processes' changes never cross: tried a few times over some tens of
-/// milliseconds, never waited for, as the window calls it. Not had (another
-/// process holds it, a disk that does not answer), the change waits with
-/// this process and goes at a later turn.
+/// The store's lock while what is new goes to the disk, so that two
+/// processes' changes never cross: tried `TRIES` times over some tens of
+/// milliseconds, never waited for. Not had (another process holds it, a disk
+/// that does not answer), the change waits with this process and goes at a
+/// later turn.
 pub enum Held {
     Had(#[allow(dead_code, reason = "held to the change's end: its drop lets the lock go")] std::fs::File),
     /// There is no lock to take (a folder that cannot be made, as a
@@ -511,7 +514,7 @@ pub enum Held {
     Busy,
 }
 
-fn hold(place: &Path) -> Held {
+fn hold(place: &Path, tries: usize) -> Held {
     // One for all the stores, beside their folder: no file of its own
     // stays among the notes.
     let Some(folder) = place.parent() else { return Held::Unlocked };
@@ -520,10 +523,10 @@ fn hold(place: &Path) -> Held {
         let _ = std::fs::create_dir_all(parent);
     }
     let Ok(file) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path) else { return Held::Unlocked };
-    for turn in 0..TRIES {
+    for turn in 0..tries {
         match file.try_lock() {
             Ok(()) => return Held::Had(file),
-            Err(std::fs::TryLockError::WouldBlock) if turn + 1 < TRIES => std::thread::sleep(std::time::Duration::from_millis(8)),
+            Err(std::fs::TryLockError::WouldBlock) if turn + 1 < tries => std::thread::sleep(std::time::Duration::from_millis(8)),
             Err(std::fs::TryLockError::WouldBlock) => return Held::Busy,
             Err(std::fs::TryLockError::Error(_)) => return Held::Unlocked,
         }
@@ -537,77 +540,102 @@ const TRIES: usize = 5;
 const SAID_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 pub const SAVING: &str = "Notes are being saved…";
 
-/// Writes the book down, where it may be: whether it is on the disk.
-fn save(place: &Path, book: &mut Book) -> bool {
-    if book.newer || book.unreadable {
-        return false;
-    }
-    book.trim();
-    let written = kept::put(place, &encode(book, &place_of(place))).is_ok();
-    if written {
-        book.changed = false;
-        book.stamp = stamp_of(place);
-    }
-    written
+fn books() -> MutexGuard<'static, Vec<(PathBuf, Book)>> {
+    BOOKS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Does `f` to the notes kept at `place`, which are read first if they
-/// were not, and written down after if it changed them.
-/// Each call is one change: the file read again first where another
-/// process wrote it since, the change made to what is there now, and
-/// written, all under the store's lock.
-pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
-    let mut books = BOOKS.lock().unwrap_or_else(PoisonError::into_inner);
-    let held = hold(place);
-    let at = match books.iter().position(|(p, _)| p == place) {
-        Some(at) => at,
-        None => {
-            books.push((place.to_owned(), load(place)));
-            books.len() - 1
-        }
-    };
+/// The book of the notes at `place`: read if it was not, and again where
+/// another process wrote it since. The first time what a process that ended
+/// left beside it comes in, under the store's lock: `locked` where that is
+/// had already, else once it is free, as this may be the window's thread.
+fn open<'a>(books: &'a mut Vec<(PathBuf, Book)>, place: &Path, locked: bool) -> &'a mut Book {
+    let at = books.iter().position(|(p, _)| p == place).unwrap_or_else(|| {
+        books.push((place.to_owned(), load(place)));
+        books.len() - 1
+    });
     let book = &mut books[at].1;
-    book.held = !matches!(held, Held::Busy);
-    // What another process wrote since, with this one's waiting changes
-    // made again on it.
-    if book.unreadable || book.stamp != stamp_of(place) {
-        let now = load(place);
-        (book.notes, book.drafts, book.newer, book.unreadable, book.stamp) = (now.notes, now.drafts, now.newer, now.unreadable, now.stamp);
-        if !book.newer && !book.unreadable {
-            book.replay();
+    book.read_again(place);
+    if !book.checked && !book.newer && !book.unreadable {
+        let lock = (!locked).then(|| hold(place, 1));
+        if locked || matches!(lock, Some(Held::Had(_))) {
+            book.checked = true;
+            book.recover(place);
         }
-        book.edition += 1;
     }
-    if !book.checked && matches!(held, Held::Had(_)) && !book.newer && !book.unreadable {
-        book.checked = true;
-        book.recover(place);
-    }
-    let (notes, drafts) = (book.notes.clone(), book.drafts.clone());
-    let out = f(book);
-    book.note_changes(&notes, &drafts);
-    if !book.pending.is_empty() || book.changed {
-        if book.newer || book.unreadable {
-            // Keep the edits apart until a compatible file can be read.
-            book.pending_since = None;
-        } else if book.held {
-            if save(place, book) {
-                (book.pending, book.pending_since) = (Vec::new(), None);
-                for file in book.recovered.drain(..) {
-                    let _ = std::fs::remove_file(file);
-                }
-            }
-        } else {
-            book.pending_since.get_or_insert_with(std::time::Instant::now);
-        }
+    book
+}
+
+/// Does `f` to the notes kept at `place`. Each call is one change, made to
+/// what is there now, and written down after by a thread of its own: what
+/// calls this as somebody types waits for no disk.
+pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
+    let mut books = books();
+    let book = open(&mut books, place, false);
+    let out = book.change(f);
+    let waits = book.waits();
+    drop(books);
+    if waits {
+        kept::later_of(place, write_down);
     }
     out
+}
+
+/// The same under the store's lock, and on the disk as it comes back: for
+/// what takes notes from here to another place, which of two processes one
+/// may do. None where the lock is not had.
+pub fn at_once<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> Option<T> {
+    kept::settle();
+    let lock = hold(place, TRIES);
+    if matches!(lock, Held::Busy) {
+        return None;
+    }
+    let mut books = books();
+    let book = open(&mut books, place, matches!(lock, Held::Had(_)));
+    let out = book.change(f);
+    if let Some(bytes) = book.goes(place) {
+        let written = kept::put(place, &bytes);
+        book.went(place, written.is_ok());
+    }
+    let waits = book.waits();
+    drop(books);
+    if waits {
+        kept::later_of(place, write_down);
+    }
+    Some(out)
+}
+
+/// Writes down what is new at `place`, on the thread that does this: under
+/// the store's lock, on what its file holds by then. While the disk is at it
+/// the book is anybody's, and what changes meanwhile goes after.
+fn write_down(place: &Path) -> std::io::Result<()> {
+    let waits = |books: &[(PathBuf, Book)]| books.iter().any(|(p, book)| p == place && book.waits());
+    if !waits(&books()) {
+        return Ok(());
+    }
+    let later = || Err(std::io::ErrorKind::WouldBlock.into());
+    let lock = hold(place, TRIES);
+    if matches!(lock, Held::Busy) {
+        return later();
+    }
+    let mut all = books();
+    let Some((_, book)) = all.iter_mut().find(|(p, _)| p == place) else { return Ok(()) };
+    book.read_again(place);
+    // Kept apart until a file is there that can be read.
+    let Some(bytes) = book.goes(place) else { return later() };
+    drop(all);
+    let written = kept::put(place, &bytes);
+    let mut all = books();
+    if let Some((_, book)) = all.iter_mut().find(|(p, _)| p == place) {
+        book.went(place, written.is_ok());
+    }
+    written
 }
 
 /// What `f` finds in the notes kept at `place`, to be read alone: without the
 /// store's lock, as its file is put in its place whole.
 pub fn look<T>(place: &Path, f: impl FnOnce(&Book) -> T) -> T {
-    let books = BOOKS.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = books.iter().find(|(p, book)| p == place && book.checked && !book.unreadable && book.stamp == stamp_of(place));
+    let books = books();
+    let known = books.iter().find(|(p, book)| p == place && book.checked && !book.is_behind(place));
     if let Some((_, book)) = known {
         return f(book);
     }
@@ -615,34 +643,26 @@ pub fn look<T>(place: &Path, f: impl FnOnce(&Book) -> T) -> T {
     with(place, |book| f(book))
 }
 
-/// Whether changes to the notes at `place` wait for the store's lock for
-/// long enough to say so.
+/// Whether changes to the notes at `place` wait for the disk, or for the
+/// store's lock, for long enough to say so.
 pub fn saving(place: &Path) -> bool {
-    let books = BOOKS.lock().unwrap_or_else(PoisonError::into_inner);
-    books.iter().any(|(p, book)| p == place && book.pending_since.is_some_and(|since| since.elapsed() >= SAID_AFTER))
+    books().iter().any(|(p, book)| p == place && book.pending_since.is_some_and(|since| since.elapsed() >= SAID_AFTER))
 }
 
-/// Whether any changes wait for a lock: the window comes back for them.
+/// Whether any changes are not on the disk yet.
 pub fn waiting_to_save() -> bool {
-    BOOKS.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(_, book)| !book.pending.is_empty())
+    books().iter().any(|(_, book)| book.waits() || book.going.is_some())
 }
 
-/// Takes the changes that wait for a lock to the stores, where it is had.
-pub fn save_waiting() {
-    let places: Vec<PathBuf> = BOOKS.lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|(_, book)| !book.pending.is_empty()).map(|(p, _)| p.clone()).collect();
-    for place in places {
-        with(&place, |_| ());
-    }
-}
-
-/// Give a short-lived writer time to leave. If the store is still
+/// Before the program ends: comes back once the changes that wait are on the
+/// disk. Give a short-lived writer time to leave. If the store is still
 /// unavailable, keep a private journal for its next successful open.
 pub fn flush_waiting() {
     for _ in 0..4 {
+        kept::settle();
         if !waiting_to_save() { return; }
-        save_waiting();
     }
-    for (place, book) in BOOKS.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+    for (place, book) in books().iter_mut() {
         if !book.pending.is_empty() && let Err(error) = book.journal(place) {
             eprintln!("Moonship could not keep pending notes: {error}");
         }
@@ -660,7 +680,83 @@ fn revision(note: &Note) -> [u8; 32] {
 }
 
 impl Book {
-    fn journal(&self, place: &Path) -> std::io::Result<()> {
+    /// Whether its file does not have all of it yet.
+    fn waits(&self) -> bool {
+        self.changed || !self.pending.is_empty()
+    }
+
+    /// Whether another process wrote its file since. None does while this
+    /// one is at it.
+    fn is_behind(&self, place: &Path) -> bool {
+        self.going.is_none() && (self.unreadable || self.stamp != stamp_of(place))
+    }
+
+    /// Takes in what another process wrote, with this one's waiting changes
+    /// made again on it.
+    fn read_again(&mut self, place: &Path) {
+        if !self.is_behind(place) {
+            return;
+        }
+        let now = load(place);
+        (self.notes, self.drafts, self.newer, self.unreadable, self.stamp) = (now.notes, now.drafts, now.newer, now.unreadable, now.stamp);
+        if !self.newer && !self.unreadable {
+            self.replay();
+        }
+        self.edition += 1;
+    }
+
+    /// Does `f` to it, and remembers what that changed until its file has it.
+    fn change<T>(&mut self, f: impl FnOnce(&mut Book) -> T) -> T {
+        let (notes, drafts) = (self.notes.clone(), self.drafts.clone());
+        let out = f(self);
+        self.note_changes(&notes, &drafts);
+        if self.newer || self.unreadable {
+            // Keep the edits apart until a compatible file can be read.
+            self.pending_since = None;
+        } else if self.waits() {
+            self.pending_since.get_or_insert_with(Instant::now);
+        }
+        out
+    }
+
+    /// What its file is to hold now, for the disk to take: none where
+    /// nothing is new, where the disk is at it already, or where nothing may
+    /// be written over what it holds.
+    fn goes(&mut self, place: &Path) -> Option<Vec<u8>> {
+        if self.newer || self.unreadable || self.going.is_some() || !self.waits() {
+            return None;
+        }
+        self.trim();
+        self.changed = false;
+        self.going = Some((std::mem::take(&mut self.pending), std::mem::take(&mut self.journals)));
+        Some(encode(self, &place_of(place)))
+    }
+
+    /// Its file has that now; or the disk did not take it, and it waits
+    /// again, under what changed since.
+    fn went(&mut self, place: &Path, written: bool) {
+        let (going, journals) = self.going.take().unwrap_or_default();
+        if written {
+            self.stamp = stamp_of(place);
+            self.pending_since = self.waits().then(Instant::now);
+            for file in journals {
+                let _ = std::fs::remove_file(file);
+            }
+            return;
+        }
+        self.changed = true;
+        self.journals.extend(journals);
+        for change in going.into_iter().rev() {
+            match self.pending.iter_mut().find(|c| c.draft == change.draft && c.id == change.id) {
+                Some(newer) => (newer.base, newer.typed) = (change.base, newer.typed || change.typed),
+                None => self.pending.insert(0, change),
+            }
+        }
+    }
+
+    /// Leaves what waits beside its file for the next opening. Where the
+    /// program goes on after all, the next write takes it away again.
+    fn journal(&mut self, place: &Path) -> std::io::Result<()> {
         let mut w = Writer::default();
         w.tag(JOURNAL);
         for change in &self.pending {
@@ -669,7 +765,10 @@ impl Book {
             w.u32(change.typed.into()).u32(change.note.is_some().into());
             if let Some(note) = &change.note { note.write(&mut w); }
         }
-        kept::put(&place.with_extension("pending").join(format!("{:016x}", fresh())), &w.finish())
+        let file = place.with_extension("pending").join(format!("{:016x}", fresh()));
+        kept::put(&file, &w.finish())?;
+        self.journals.push(file);
+        Ok(())
     }
 
     fn recover(&mut self, place: &Path) {
@@ -696,7 +795,7 @@ impl Book {
         for file in files {
             if let Ok(Some(bytes)) = kept::read(&file.path()) && let Some(changes) = changes(&bytes) {
                 self.pending.extend(changes);
-                self.recovered.push(file.path());
+                self.journals.push(file.path());
             }
         }
         self.pending.extend(local);
@@ -802,7 +901,7 @@ pub fn bring_in(place: &Path, old: &Path, which: Old) {
 /// Puts notes and drafts in the store at `place`, those it has already left
 /// out: whether they are on the disk there.
 fn takes(place: &Path, notes: Vec<Note>, drafts: Vec<Note>) -> bool {
-    let written = with(place, |book| {
+    let taken = at_once(place, |book| {
         if book.newer || book.unreadable {
             return false;
         }
@@ -817,9 +916,9 @@ fn takes(place: &Path, notes: Vec<Note>, drafts: Vec<Note>) -> bool {
             }
         }
         book.touch();
-        book.held
+        true
     });
-    written && with(place, |book| book.pending.is_empty() && !book.changed)
+    taken == Some(true) && look(place, |book| !book.waits())
 }
 
 /// The notes on files of a repository that are kept at `around`, with those of
@@ -1154,10 +1253,17 @@ mod tests {
         }
     }
 
-    /// Lets go of the books under `at`, also after another test fell with
-    /// them in its hands.
+    /// Lets go of the books under `at`, once what is new in them was written.
     fn forget(at: &Path) {
-        BOOKS.lock().unwrap_or_else(PoisonError::into_inner).retain(|(p, _)| !p.starts_with(at));
+        kept::settle();
+        books().retain(|(p, _)| !p.starts_with(at));
+    }
+
+    /// The notes and drafts the disk has at `place`, once it has all.
+    fn on_disk(place: &Path) -> (Vec<Note>, Vec<Note>) {
+        kept::settle();
+        let Kept::Notes { notes, drafts } = decode(&std::fs::read(place).unwrap()) else { panic!("not written") };
+        (notes, drafts)
     }
 
     /// For the tests that leave a change waiting: what is done at quit goes
@@ -1265,7 +1371,7 @@ mod tests {
             book.drafts = vec![plan_note(&["- One"], 2, "Half")];
             book.touch();
         });
-        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!("not read") };
+        let (notes, drafts) = on_disk(&place);
         assert_eq!((notes[0].id, &notes[0], drafts.len()), (note.id, &note, 1));
         forget(&folder);
     }
@@ -1327,6 +1433,7 @@ mod tests {
                 book.notes.push(file_note(7, "Over it?"));
                 book.touch();
             });
+            kept::settle();
             assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
         }
         forget(&folder);
@@ -1375,6 +1482,7 @@ mod tests {
             book.notes[0].id
         });
         // Another process adds one, on the disk, under the lock.
+        kept::settle();
         let theirs = Book { notes: vec![Note { id: first, ..file_note(0, "Mine") }, file_note(4, "Theirs")], ..Book::default() };
         std::thread::sleep(std::time::Duration::from_millis(20));
         kept::put(&place, &encode(&theirs, &["local".into(), "/tmp/orbit".into()])).unwrap();
@@ -1382,7 +1490,7 @@ mod tests {
             book.notes.push(file_note(8, "Mine too"));
             book.touch();
         });
-        let Kept::Notes { notes, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
+        let (notes, _) = on_disk(&place);
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Mine", "Theirs", "Mine too"]);
         // Each process knows a note by the same id.
         assert_eq!(notes[0].id, first);
@@ -1411,8 +1519,7 @@ mod tests {
             book.notes.push(file_note(0, "Typed while it was held"));
             book.touch();
         });
-        // Every store is behind one lock of this process: another test that
-        // saves just then, to a busy disk, holds a go up, and not each.
+        // A busy computer holds a go up, and not each.
         assert!(crate::patience::at_once(std::time::Duration::from_millis(500), || with(&place, |_| ())), "it waits for the lock");
         // Kept with this process, not on the disk yet, and not lost.
         assert!(!place.exists());
@@ -1429,6 +1536,94 @@ mod tests {
         let Kept::Notes { notes, .. } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["Typed while it was held"]);
         forget(&folder);
+    }
+
+    /// The window calls this with every letter of a note, and stands still
+    /// for as long as that takes.
+    #[test]
+    fn a_note_is_typed_on_while_the_disk_takes_nothing_and_its_newest_words_are_written() {
+        let folder = own("still");
+        let place = folder.join("store");
+        let says = |notes: &[Note]| notes.iter().map(|n| (n.id, n.body.clone())).collect::<Vec<_>>();
+        let id = with(&place, |book| {
+            book.drafts.push(file_note(0, "W"));
+            book.touch();
+            book.drafts[0].id
+        });
+        let kept = |words: &str| vec![(id, words.to_owned())];
+        assert_eq!(says(&on_disk(&place).1), kept("W"));
+        let types = |words: &str| {
+            with(&place, |book| {
+                book.drafts[0].body = words.into();
+                book.touch();
+            });
+        };
+        let disk = kept::stands::still(&folder);
+        types("Wh");
+        let until = crate::patience::patience();
+        while !books().iter().any(|(p, book)| *p == place && book.going.is_some()) {
+            assert!(Instant::now() < until, "nobody writes it");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        // More is typed while that is on its way.
+        types("Why");
+        types("Why?");
+        assert_eq!(look(&place, |book| says(&book.drafts)), kept("Why?"));
+        assert!(waiting_to_save());
+        drop(disk);
+        assert_eq!(says(&on_disk(&place).1), kept("Why?"));
+        // The file is this process's own, and nothing in it another's.
+        assert_eq!(with(&place, |book| (says(&book.drafts), book.waits())), (kept("Why?"), false));
+        forget(&folder);
+    }
+
+    /// A program that goes on after a quit was begun: what was left beside
+    /// the file then is no older word that comes back.
+    #[test]
+    fn what_was_left_beside_the_file_goes_once_the_file_has_it() {
+        let _alone = alone();
+        let folder = own("left-beside");
+        let place = folder.join("store");
+        let left = || std::fs::read_dir(place.with_extension("pending")).map_or(0, |all| all.count());
+        with(&place, |_| ());
+        let id = {
+            let lock = hold(&place, 1);
+            assert!(matches!(lock, Held::Had(_)));
+            let id = with(&place, |book| {
+                book.notes.push(file_note(1, "Taken out again"));
+                book.touch();
+                book.notes[0].id
+            });
+            flush_waiting();
+            id
+        };
+        assert_eq!(left(), 1);
+        with(&place, |book| {
+            book.notes.retain(|note| note.id != id);
+            book.touch();
+        });
+        forget(&folder);
+        assert_eq!((left(), look(&place, |book| book.notes.len())), (0, 0));
+        forget(&folder);
+    }
+
+    #[test]
+    fn what_the_disk_did_not_take_is_one_change_with_what_came_since() {
+        let folder = own("not-taken");
+        let place = folder.join("store");
+        let original = file_note(1, "before");
+        let mut book = Book { notes: vec![original.clone()], ..Book::default() };
+        let types = |book: &mut Book, words: &str| book.change(|book| book.notes[0].body = words.into());
+        types(&mut book, "first");
+        assert!(book.goes(&place).is_some() && !book.waits());
+        types(&mut book, "second");
+        book.went(&place, false);
+        assert!(book.waits() && book.going.is_none());
+        // Made again on what the store has still, it is the same note.
+        book.notes = vec![original];
+        book.replay();
+        assert_eq!(book.notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["second"]);
+        assert!(book.drafts.is_empty());
     }
 
     #[test]
@@ -1453,9 +1648,10 @@ mod tests {
             book.touch();
             book.notes[0].id
         });
+        kept::settle();
         // The lock covers every project. A second process marks the original
         // sent and quits while the lock is busy, leaving a journal.
-        let lock = hold(&folder.join("unrelated-project"));
+        let lock = hold(&folder.join("unrelated-project"), 1);
         assert!(matches!(lock, Held::Had(_)));
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "app::line_notes::tests::journalled_sent_status_must_not_replace_a_later_edit"])
@@ -1466,18 +1662,19 @@ mod tests {
         // After the second process is gone, the first edits and saves the note.
         // Same fields as Files::save_note. Verify the durable bytes before restart.
         with(&place, |book| {
-            assert!(book.held);
             let n = book.notes.iter_mut().find(|n| n.id == id).unwrap();
             n.body = "later edit still unsent".into();
             n.sent = 0;
             book.touch();
         });
+        kept::settle();
         let before = load(&place);
         assert_eq!((before.notes[0].body.as_str(), before.notes[0].sent), ("later edit still unsent", 0));
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 1);
         forget(&place);
         // Reopen for reading. No new edit was requested.
         with(&place, |_| ());
+        kept::settle();
         let after = load(&place);
         assert!(after.drafts.is_empty());
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
@@ -1530,7 +1727,7 @@ mod tests {
             book.journal(&place).unwrap();
         }
         with(&place, |_| ());
-        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
+        let (notes, drafts) = on_disk(&place);
         assert!(notes.is_empty());
         for text in ["first edit", "second edit"] { assert!(drafts.iter().any(|d| d.body == text)); }
         assert_ne!(drafts[0].id, drafts[1].id);
@@ -1550,7 +1747,7 @@ mod tests {
         book.notes[0].body = "last edit".into();
         book.notes.push(file_note(3, "new note"));
         book.note_changes(&before, &[]);
-        BOOKS.lock().unwrap_or_else(PoisonError::into_inner).push((place.clone(), book));
+        books().push((place.clone(), book));
         for bytes in [vec![0], vec![1, 0, 0, 0, VERSION + 1]] {
             kept::put(&place, &bytes).unwrap();
             with(&place, |b| {
@@ -1563,7 +1760,7 @@ mod tests {
         forget(&place);
         kept::put(&place, &[]).unwrap();
         with(&place, |_| ());
-        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!() };
+        let (notes, drafts) = on_disk(&place);
         assert_eq!(notes.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["new note"]);
         assert_eq!(drafts.iter().map(|n| n.body.as_str()).collect::<Vec<_>>(), ["last edit"]);
         assert_eq!(std::fs::read_dir(place.with_extension("pending")).unwrap().count(), 0);
@@ -1599,9 +1796,10 @@ mod tests {
         assert_eq!((bring_back(&server), shown(&[&web, &server])), (1, (2, 2, 1)));
 
         // Another process wrote in one of them: it is read again.
-        let now = kept::read(&web).unwrap().unwrap();
         forget(&at);
+        let now = kept::read(&web).unwrap().unwrap();
         write(&web, Vec::new());
+        kept::settle();
         assert_eq!(shown(&[&web, &server]), (1, 1, 1));
         std::thread::sleep(std::time::Duration::from_millis(20));
         kept::put(&web, &now).unwrap();

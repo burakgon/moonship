@@ -103,7 +103,6 @@ impl Viewer {
             self.close_actions_page(view);
         }
         let unpasted = self.withdraw_question(view, route, &goes);
-        crate::app::line_notes::flush_waiting();
         self.keep_shipping_words();
         let typed = if front { self.leave_panes(view, &goes) } else { Vec::new() };
         let bar = self.bar_of(route).map(|bar| bar.part(&goes)).unwrap_or_default();

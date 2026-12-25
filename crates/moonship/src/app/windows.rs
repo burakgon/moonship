@@ -822,10 +822,8 @@ pub fn keep_now() {
         register.kept.text.clone_from(&text);
         Some((place, text))
     });
-    if let Some((place, text)) = kept
-        && let Err(e) = super::kept::put(&place, text.as_bytes())
-    {
-        eprintln!("moonship: cannot keep which windows are open: {e}");
+    if let Some((place, text)) = kept {
+        super::kept::later(&place, text.into_bytes(), None);
     }
 }
 

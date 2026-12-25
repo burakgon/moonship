@@ -72,7 +72,7 @@ impl Draft {
 struct Shelf {
     /// Each by its number, the last written last: that comes first.
     drafts: Vec<(u64, Draft)>,
-    /// Their words as the file has them.
+    /// Their words as the file has them, or is to.
     file: String,
     /// Why the file could not be read, where it could not: it is never
     /// written over, and the page says so.
@@ -104,9 +104,6 @@ pub struct Drafts {
     /// Words that went from one project to another: the first one's file
     /// has them until the second one's does.
     moved: Vec<(Of, Of)>,
-    /// Projects whose file could not be written: it is tried again with
-    /// what happens next on the page.
-    unwritten: Vec<Of>,
     /// The words of work that is not made yet, or could not be: their
     /// project's file has them until it is.
     going: Vec<(Of, String)>,
@@ -124,7 +121,6 @@ pub struct Drafts {
 pub struct Drawer {
     shelves: Vec<(Of, Shelf)>,
     page: Option<Page>,
-    unwritten: Vec<Of>,
     going: Vec<(Of, String)>,
     before: Option<Of>,
 }
@@ -190,7 +186,6 @@ impl Drafts {
         Drawer {
             shelves: self.shelves.extract_if(|of, _| goes(of)).collect(),
             page: self.page.take_if(|page| goes(&page.of)),
-            unwritten: self.unwritten.extract_if(.., |of| goes(of)).collect(),
             going: self.going.extract_if(.., |(of, _)| goes(of)).collect(),
             before: self.before.take_if(|of| goes(of)),
         }
@@ -199,7 +194,7 @@ impl Drafts {
     /// Puts it in. The draft on the page is on the one here, or, `left` as
     /// it was, waits for the next page of its project.
     pub fn join(&mut self, drawer: Drawer, left: Option<Draft>) {
-        let Drawer { shelves, page, unwritten, going, before } = drawer;
+        let Drawer { shelves, page, going, before } = drawer;
         let mut twice = Vec::new();
         for (of, mut shelf) in shelves {
             // Read here too meanwhile: what only this window has is under
@@ -216,7 +211,6 @@ impl Drafts {
             }
             self.shelves.insert(of, shelf);
         }
-        self.unwritten.extend(unwritten);
         self.going.extend(going);
         self.before = before.or(self.before.take());
         match (page, left) {
@@ -267,15 +261,10 @@ impl Drafts {
 
     /// Keeps the words as the page has them, as typing does.
     pub fn keep(&mut self, words: &str) {
-        let Some(page) = &mut self.page else { return };
-        let mut unwritten = std::mem::take(&mut self.unwritten);
-        if page.words != words {
-            page.words = words.to_owned();
-            unwritten.push(page.of.clone());
-        }
-        for of in unwritten {
-            self.write(&of);
-        }
+        let Some(page) = self.page.as_mut().filter(|page| page.words != words) else { return };
+        page.words = words.to_owned();
+        let of = page.of.clone();
+        self.write(&of);
     }
 
     /// The page is put away: what is on it is there the next time its
@@ -403,32 +392,33 @@ impl Drafts {
         }
     }
 
-    /// Writes a project's file where it says something else, and then the
-    /// files of those whose words went on to it.
+    /// Has a project's file written where it says something else, and once
+    /// that is on the disk the files of those whose words went on to it.
     fn write(&mut self, of: &Of) {
+        self.write_after(of, None);
+    }
+
+    fn write_after(&mut self, of: &Of, first: Option<&Path>) {
         let page = self.page.iter().filter(|page| page.of == *of).map(|page| page.words.as_str());
         let there = self.shelves.get(of).into_iter().flat_map(|shelf| shelf.drafts.iter().rev()).map(|(_, draft)| draft.words.as_str());
         let going = self.going.iter().filter(|(to, _)| to == of).map(|(_, words)| words.as_str());
         let words: Vec<String> = page.chain(there).chain(going).filter(|words| !words.trim().is_empty()).map(|words| words.replace(PART, " ")).collect();
         let words = words.join(&PART.to_string());
         let Some(shelf) = self.shelves.get_mut(of).filter(|shelf| shelf.unread.is_none()) else { return };
+        let Some(path) = file_of(of) else { return };
         if words != shelf.file {
-            let Some(path) = file_of(of) else { return };
-            if kept::put(&path, words.as_bytes()).is_err() {
-                self.unwritten.push(of.clone());
-                return;
-            }
+            kept::later(&path, words.clone().into_bytes(), first);
             shelf.file = words;
         }
         if self.before.take_if(|before| *before == *of).is_some()
             && let Some(before) = file_before()
         {
-            let _ = kept::put(&before, &[]);
+            kept::later(&before, Vec::new(), Some(&path));
         }
         let (here, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.moved).into_iter().partition(|(_, to)| to == of);
         self.moved = rest;
         for (from, _) in here {
-            self.write(&from);
+            self.write_after(&from, Some(&path));
         }
     }
 }
@@ -451,6 +441,7 @@ mod tests {
 
     impl Drop for Home {
         fn drop(&mut self) {
+            kept::settle();
             kept::TESTS.with(|t| *t.borrow_mut() = None);
             let _ = std::fs::remove_dir_all(&self.0);
         }
@@ -463,6 +454,10 @@ mod tests {
     /// The words of a project's next page in a window opened now.
     fn next(root: &str) -> String {
         Drafts::default().open("local", root).words
+    }
+
+    fn kept_words(root: &str) -> PathBuf {
+        file_of(&("local".into(), root.into())).unwrap()
     }
 
     fn earlier(drafts: &Drafts) -> bool {
@@ -593,6 +588,30 @@ mod tests {
         assert_eq!(drafts.open("local", "/work/orbit").words, "Written for any project");
         assert_eq!(kept::read(&before), Ok(None), "its file goes once the project's own has the words");
         assert_eq!((next("/work/orbit"), next("/work/atlas")), ("Written for any project".into(), String::new()));
+    }
+
+    /// The window keeps the words with every letter, and stands still for as
+    /// long as that takes.
+    #[test]
+    fn the_page_is_written_on_while_the_disk_takes_nothing() {
+        let home = Home::new("still");
+        let on_disk = |root: &str| kept_words(root).is_file();
+        let mut drafts = Drafts::default();
+        drafts.open("local", "/work/orbit");
+        drafts.keep("Fix");
+        kept::settle();
+        assert!(on_disk("/work/orbit"));
+        let disk = kept::stands::still(&home.0);
+        for typed in ["Fix the", "Fix the scroll"] {
+            drafts.keep(typed);
+        }
+        assert_eq!(next("/work/orbit"), "Fix the scroll");
+        assert_eq!(drafts.follow("local", "/work/atlas", || words("Fix the scroll")), None);
+        assert_eq!((next("/work/orbit"), next("/work/atlas")), (String::new(), "Fix the scroll".into()));
+        assert_eq!((on_disk("/work/orbit"), on_disk("/work/atlas")), (true, false));
+        drop(disk);
+        kept::settle();
+        assert_eq!((on_disk("/work/orbit"), on_disk("/work/atlas")), (false, true));
     }
 
     #[test]

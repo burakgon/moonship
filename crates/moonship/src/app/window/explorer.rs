@@ -1296,10 +1296,9 @@ impl Viewer {
         self.tend_tree(view);
         self.tell_files_notes();
         self.tell_changes_notes();
-        // Changes to notes that wait for a lock go at a later turn: the
-        // window comes back for them while nothing else wakes it.
+        // Changes to notes that are not on the disk for long are said to
+        // be: the window comes back for that while nothing else wakes it.
         if crate::app::line_notes::waiting_to_save() {
-            crate::app::line_notes::save_waiting();
             view.waker().wake_after(std::time::Duration::from_millis(300));
         }
         let keys = self.panel_has_keys();

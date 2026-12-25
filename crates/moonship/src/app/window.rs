@@ -430,6 +430,8 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     desktop::direct::shutdown();
     windows::end();
     drop(window);
+    // What was kept since the quit waited for the disk.
+    super::kept::settle();
     Ok(())
 }
 
@@ -4808,6 +4810,12 @@ impl Viewer {
                 reply(Ok(()));
             }
             ["quit"] => self.quit(view),
+            // Answers once what was kept is on the disk, as a quit has it: a
+            // test ends its window by force, which may cost what came last.
+            ["kept"] => {
+                super::line_notes::flush_waiting();
+                reply(Ok(()));
+            }
             #[cfg(target_os = "macos")]
             ["native-close" | "native-quit"] => {
                 self.app.request_close(view, words[0] == "native-close");
