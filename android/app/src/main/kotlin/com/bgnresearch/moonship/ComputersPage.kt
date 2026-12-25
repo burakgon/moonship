@@ -46,7 +46,6 @@ import com.bgnresearch.moonship.kit.MainAction
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameAlert
 import com.bgnresearch.moonship.kit.NameText
-import com.bgnresearch.moonship.kit.TurningRing
 import com.bgnresearch.moonship.kit.Type
 import com.bgnresearch.moonship.kit.WordsAndEnd
 import com.bgnresearch.moonship.kit.grown
@@ -65,7 +64,7 @@ internal enum class Reach {
     Offered,
 }
 
-/** The computers: each with how it stands and what it needs, those that they have for this phone, and this phone by the name that they show. */
+/** The computers: the map of what is connected with this phone and what could be, and each of them with how it stands and what it needs. */
 @Composable
 internal fun Computers(fleet: Fleet) {
     Versions(fleet)
@@ -76,58 +75,50 @@ internal fun Computers(fleet: Fleet) {
     val back = waysBack(fleet)
     val phone = fleet.app.phone
     var naming by rememberSaveable { mutableStateOf(false) }
-    val offers = fleet.network.offers
+    val offers = fleet.network.offers.filter { it.ready }
+    val rows = offers.flatMap { it.rows }
+    val more = if (rows.isEmpty()) null else MoreToAdd(rows.map { visibleText(it.title) }, offers.any { it.comes }) { for (offer in offers) fleet.network.use(offer) }
     val unreached = fleet.saved.filter { it.unreached }
-    ComputersView(visibleText(phone.name), phone.kind, { naming = true }, offers.flatMap { offer ->
-        offer.rows.map { row -> OfferedComputer(row.installation ?: row.name, row.name, visibleText(row.title), row.kind, visibleText(offer.host.profile.name), offer.comes(row),
-            if (offer.ready) ({ fleet.network.use(offer, row) }) else null) }
-    }, { for (offer in offers) if (offer.ready) fleet.network.use(offer) }, fleet::back, { fleet.open(Panel.Add) },
-        unreached.map { visibleText(it.profile.name) }, { fleet.open(Panel.Why(unreached[it])) }, if (fleet.saved.isEmpty()) null else ({
-        fleet.saved.forEachIndexed { at, host ->
-            key(host.id) {
-                if (at > 0) Between()
-                ComputerRow(fleet, host, back)
+    ComputersView(MapDevice(listOf("phone"), visibleText(phone.name), phone.kind, Reach.Connected, t(here(R.string.net_this_phone, R.string.net_this_tablet)), "map-phone") { naming = true },
+        devices(fleet), more, fleet::back, { fleet.open(Panel.Add) }, unreached.map { visibleText(it.profile.name) }, { fleet.open(Panel.Why(unreached[it])) },
+        if (fleet.saved.isEmpty()) null else ({
+            fleet.saved.forEachIndexed { at, host ->
+                key(host.id) {
+                    if (at > 0) Between()
+                    ComputerRow(fleet, host, back)
+                }
             }
-        }
-    }))
+        }))
     if (naming) NameAlert(t(here(R.string.net_name_phone, R.string.net_name_tablet)), phone.name, phone.own, fleet.network::rename, { naming = false }, "phone-name",
         t(R.string.net_name_about))
 }
 
-/** A computer that is not on this phone, though the one called [by] is connected with it, by the name [id]. While that one is away nothing can [add] it. */
-internal class OfferedComputer(val key: String, val id: String, val name: String, val kind: DeviceKind, val by: String, val comes: Boolean, val add: (() -> Unit)?)
+/** What one press puts on this phone: the computers of these [names]. */
+internal class MoreToAdd(val names: List<String>, val comes: Boolean, val run: () -> Unit)
 
-/** The page as it is seen: the computers on this phone in [rows], and [why] for those that are not reached, by their names; what one press each, or one for [all], would put
- * on it too; and this phone by its [name]. */
+/** The page as it is seen: the map with what can be added under it, the computers in [rows], and [why] for those that are not reached, by their names. */
 @Composable
-internal fun ComputersView(name: String, kind: DeviceKind, rename: () -> Unit, offered: List<OfferedComputer>, all: () -> Unit, back: () -> Unit, add: () -> Unit,
-    unreached: List<String>, why: (Int) -> Unit, rows: (@Composable () -> Unit)?) {
+internal fun ComputersView(phone: MapDevice, devices: List<MapDevice>, more: MoreToAdd?, back: () -> Unit, add: () -> Unit, unreached: List<String>, why: (Int) -> Unit,
+    rows: (@Composable () -> Unit)?) {
     Column(Modifier.fillMaxSize().testTag("computers-page"), horizontalAlignment = Alignment.CenterHorizontally) {
         Top(t(R.string.computers), leading = { Tool(G.ArrowLeft, t(R.string.back), onClick = back) }) {
             Tool(G.Plus, t(R.string.add_computer), Modifier.testTag("more-add-computer"), onClick = add)
         }
+        // Its sides are narrow: so three names stand beside each other on a small phone.
         Column(Modifier.weight(1f).toEnd().fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
             Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
             if (rows == null) CopyText(t(R.string.start_pair), Modifier.widthIn(max = Measure.page).padding(12.dp))
-            else Group(Modifier.widthIn(max = Measure.page)) { rows() }
-            if (unreached.isNotEmpty()) Group(Modifier.widthIn(max = Measure.page)) { WhyRow(unreached, why) }
-            if (offered.isNotEmpty()) Group(Modifier.widthIn(max = Measure.page)) {
-                offered.forEachIndexed { at, one ->
-                    key(one.key) {
-                        if (at > 0) Between()
-                        ComputerFace(one.name, one.kind, Reach.Offered, t(R.string.net_has_it, one.by), ink.muted, "offered-" + one.id,
-                            needs = t(R.string.net_add).takeIf { one.add != null }, spoken = t(R.string.net_add_one, one.name), busy = one.comes, act = { one.add?.invoke() })
+            else {
+                Group(Modifier.widthIn(max = Measure.page)) {
+                    Column(Modifier.padding(horizontal = 8.dp).padding(top = 18.dp, bottom = 16.dp), Arrangement.spacedBy(18.dp), Alignment.CenterHorizontally) {
+                        NetworkMap(phone, devices)
+                        if (more != null) MainAction(more.names.singleOrNull()?.let { t(R.string.net_add_one, it) } ?: t(R.string.net_add_count, more.names.size),
+                            Modifier.padding(horizontal = Measure.gap), "map-add-all", busy = more.comes, onClick = more.run)
                     }
                 }
-                val ready = offered.filter { it.add != null }
-                if (ready.size > 1) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 16.dp), Alignment.Center) {
-                    MainAction(t(R.string.net_add_count, ready.size), tag = "computers-add-all", busy = ready.all { it.comes }, enabled = ready.none { it.comes }, onClick = all)
-                }
+                Group(Modifier.widthIn(max = Measure.page)) { rows() }
             }
-            if (rows != null) Column(Modifier.widthIn(max = Measure.page), Arrangement.spacedBy(8.dp)) {
-                Group { Fact(t(here(R.string.net_this_phone, R.string.net_this_tablet)), name, Modifier.testTag("more-computer-phone"), kind.sign, rename) }
-                CopyText(t(R.string.net_name_about), Modifier.padding(horizontal = 17.dp))
-            }
+            if (unreached.isNotEmpty()) Group(Modifier.widthIn(max = Measure.page)) { WhyRow(unreached, why) }
             Spacer(Modifier.height(12.dp + LocalEnd.current))
         }
     }
@@ -144,6 +135,31 @@ private fun Versions(fleet: Fleet) {
                 catch (_: Exception) { null }
         }
     }
+}
+
+/** The devices of the map: the computers of this phone as the list has them, and then what those have and the phone has not. */
+@Composable
+private fun devices(fleet: Fleet): List<MapDevice> {
+    val met = HashSet<String>()
+    val connected = t(R.string.connected)
+    val comes = t(R.string.connecting)
+    val away = t(R.string.not_connected)
+    val add = t(R.string.net_add)
+    val own = fleet.saved.map { host ->
+        val reach = host.reach
+        // One that is saved twice stands here twice, as it does in the list.
+        MapDevice(listOfNotNull(host.profile.installation?.takeIf(met::add), host.id), visibleText(host.profile.name), host.profile.device, reach,
+            when (reach) { Reach.Connected -> connected; Reach.Coming -> comes; else -> away }, "map-" + host.id) { fleet.open(Panel.Manage(host)) }
+    }
+    val more = fleet.network.offers.flatMap { offer ->
+        offer.rows.mapNotNull { row ->
+            val installation = row.installation?.takeIf(met::add) ?: return@mapNotNull null
+            val coming = offer.comes(row)
+            MapDevice(listOf(installation), visibleText(row.title), row.kind, if (coming) Reach.Coming else Reach.Offered, if (coming) comes else if (offer.ready) add else away,
+                "map-add-" + row.name, press = if (offer.ready && !coming) ({ fleet.network.use(offer, row) }) else null)
+        }
+    }
+    return remember { MapPlaces() }.order(own + more)
 }
 
 /** How it stands to this phone. While nothing can reach for it, for want of a network or of the computer in between, it is away, and so is one that does not answer. */
@@ -226,34 +242,31 @@ private fun ComputerRow(fleet: Fleet, host: Computer, back: (Computer) -> Unit) 
     if (removing) RemoveComputer(fleet, host) { removing = false }
 }
 
-/** The row as it is seen: [reach] is said by a dot; [needs] is the word for the one thing it needs, called [spoken] for whoever does not see the row, or a ring while that
- * is [busy]. It stands beside the words, and under them where they have no room; [end] is always at the end of the row. */
+/** The row as it is seen: [reach] is said by a dot; [needs] is the word for the one thing it needs, which stands beside the words, and under them where they have no room;
+ * [end] is always at the end of the row. */
 @Composable
 internal fun ComputerFace(name: String, kind: DeviceKind, reach: Reach, line: String, colour: Color, id: String, modifier: Modifier = Modifier, account: String? = null,
-    needs: String? = null, spoken: String? = needs, busy: Boolean = false, act: () -> Unit = {}, open: (() -> Unit)? = null, end: (@Composable () -> Unit)? = null) {
+    needs: String? = null, act: () -> Unit = {}, open: () -> Unit = {}, end: @Composable () -> Unit) {
     // What the dot says stands in words for whoever does not see it.
     val connected = t(R.string.connected).takeIf { reach == Reach.Connected && !line.startsWith(it) }
-    Row(modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(role = Role.Button, onClick = open)).semantics(mergeDescendants = true) {}
-        .testTag("more-computer-$id").padding(start = 17.dp, end = if (busy || needs != null || end != null) 0.dp else 17.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().clickable(role = Role.Button, onClick = open).semantics(mergeDescendants = true) {}.testTag("more-computer-$id").padding(start = 17.dp),
+        verticalAlignment = Alignment.CenterVertically) {
         Glyph(kind.sign, tint = if (reach == Reach.Connected) ink.text else ink.muted, size = 22.dp.grown())
-        WordsAndEnd(Type.body, Modifier.weight(1f).padding(start = 15.dp), gap = 4.dp, around = ROOM, below = -ROOM, hang = Measure.margin, most = 3, end = if (!busy && needs == null) null else ({
-            if (busy) t(R.string.connecting).let { words -> Box(Modifier.size(Measure.target).semantics { contentDescription = words }, Alignment.Center) { TurningRing(size = 18.dp) } }
-            else if (needs != null) Word(needs, "computer-act-$id", spoken ?: needs, act)
-        })) {
+        WordsAndEnd(Type.body, Modifier.weight(1f).padding(start = 15.dp), gap = 4.dp, around = ROOM, below = -ROOM, hang = Measure.margin, most = 3,
+            end = needs?.let { word -> { Word(word, "computer-act-$id", run = act) } }) {
             Column(Modifier.heightIn(min = 60.dp).padding(vertical = ROOM), Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
                 NameText(name, style = Type.body.copy(fontWeight = FontWeight.Medium, lineHeight = Type.row.lineHeight))
                 if (account != null) NameText(account, color = ink.muted, style = Type.second)
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     // Beside the first line, however many there are.
-                    val dot = reach.dot()
-                    if (dot != null) Box(Modifier.height(with(LocalDensity.current) { Type.second.lineHeight.toDp() }), Alignment.Center) {
-                        Box(Modifier.size(7.dp).background(dot, CircleShape).semantics { if (connected != null) contentDescription = connected })
+                    Box(Modifier.height(with(LocalDensity.current) { Type.second.lineHeight.toDp() }), Alignment.Center) {
+                        Box(Modifier.size(7.dp).background(reach.colour(ink), CircleShape).semantics { if (connected != null) contentDescription = connected })
                     }
                     NameText(line, Modifier.testTag("computer-line-$id"), color = colour, style = Type.second)
                 }
             }
         }
-        if (end != null) Box { end() }
+        Box { end() }
     }
 }
 
@@ -263,15 +276,6 @@ private val ROOM = 10.dp
 /** What divides two computers begins where their words do. */
 @Composable
 internal fun Between() = Rule(32.dp + 22.dp.grown())
-
-/** The dot of a computer beside words. One that is not on this phone has none. */
-@Composable
-internal fun Reach.dot(): Color? = when (this) {
-    Reach.Connected -> ink.good
-    Reach.Coming -> ink.warning
-    Reach.Away -> ink.quiet
-    Reach.Offered -> null
-}
 
 /** Asks what a computer is called on this phone. Left empty it is what it calls itself. */
 @Composable

@@ -13,7 +13,7 @@
     <string name="release_behind">Yüklü %1$s sürümü, GitHub’daki sürümden daha yeni.</string>
     <string name="release_computer">Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar ve geri dönme için 0.38 yeter.</string>
     <string name="release_computers">Bütün bilgisayarlarınız telefonunuzda</string>
-    <string name="release_computers_hint">Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada.</string>
+    <string name="release_computers_hint">Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada. Harita hepsini gösterir.</string>
     <string name="release_repositories">Bir projede birkaç depo</string>
     <string name="release_repositories_hint">Bilgisayarda bir web sitesiyle sunucusunu tek projede toplayın: ikisi için tek ajan, tek yeni dal ve tek Değişiklikler sayfası.</string>
     <string name="release_sleep">Ajanlar uyuyabilir</string>

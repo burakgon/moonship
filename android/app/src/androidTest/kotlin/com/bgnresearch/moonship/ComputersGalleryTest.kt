@@ -78,9 +78,18 @@ internal class ComputersGalleryTest(private val look: Look) {
 
     private fun page(all: List<One>, comes: Boolean = false) = Shown {
         val here = all.filter { it.reach != Reach.Offered }
+        val more = all - here.toSet()
         // The one that has the others is away: none of them can come.
-        val add = {}.takeIf { all.firstOrNull()?.reach != Reach.Away }
-        ComputersView("Pixel 10 Pro", DeviceKind.Phone, {}, (all - here.toSet()).map { OfferedComputer(it.id, it.id, it.name, it.kind, MAC.name, comes, add) }, {}, {}, {},
+        val ready = all.firstOrNull()?.reach != Reach.Away
+        ComputersView(MapDevice(listOf("phone"), "Pixel 10 Pro", DeviceKind.Phone, Reach.Connected, t(R.string.net_this_phone), "map-phone") {}, all.map { one ->
+            val reach = if (comes && one.reach == Reach.Offered) Reach.Coming else one.reach
+            MapDevice(listOf(one.id), one.name, one.kind, reach, when (reach) {
+                Reach.Connected -> t(R.string.connected)
+                Reach.Coming -> t(R.string.connecting)
+                Reach.Away -> t(R.string.not_connected)
+                Reach.Offered -> t(if (ready) R.string.net_add else R.string.not_connected)
+            }, "map-" + one.id, press = {}.takeIf { reach != Reach.Offered || ready })
+        }, if (more.isEmpty() || !ready) null else MoreToAdd(more.map { it.name }, comes) {}, {}, {},
             here.filter { it.reach == Reach.Away && it.helps == WayBack.Connect }.map { it.name }, {}, if (here.isEmpty()) null else ({
             here.forEachIndexed { at, one ->
                 if (at > 0) Between()
@@ -185,7 +194,7 @@ internal class ComputersGalleryTest(private val look: Look) {
         for ((tag, place) in all) if (place.height < 47.5f * scale || place.width < 47.5f * scale) wrong += "$at: $tag is too small for a finger, ${place.size / scale}"
         // A row can be pressed as a whole, and so can what stands at its end: two rows and two of these never lie on each other.
         val menus = all.filter { it.first.startsWith("more-computer-menu-") }.associate { it.first.removePrefix("more-computer-menu-") to it.second }
-        for (kind in listOf("more-computer-", "computer-act-")) all.filter { it.first.startsWith(kind) && "menu" !in it.first }.let { alike ->
+        for (kind in listOf("more-computer-", "computer-act-", "map-")) all.filter { it.first.startsWith(kind) && "menu" !in it.first }.let { alike ->
             for ((a, one) in alike.withIndex()) for (two in alike.drop(a + 1))
                 if (one.second.deflate(1f).overlaps(two.second.deflate(1f))) wrong += "$at: ${one.first} lies on ${two.first}"
         }
