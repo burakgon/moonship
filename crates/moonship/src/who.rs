@@ -299,6 +299,10 @@ pub const TABLE: &[Line] = &[
     // updates. One that asks something is answered in its Terminal, which
     // comes in front of the person: theirs to ask for.
     line(Request::UPDATES_TAG, &["show"], 2, Need::Person("bring an update's Terminal to the front")),
+    // agents set up. What Moonship puts among an agent's own files is the
+    // person's to allow, for every computer: a program asks how it stands,
+    // and has it looked at.
+    Line { tag: Request::SETUP_TAG, words: &["*"], least: 1, only: Some(set_up_by_a_person), need: Need::Person(SET_UP) },
     // projects. A project's settings, variables, place, setup and files, asked of
     // this computer's Core by the command that does them, or of another
     // computer itself.
@@ -431,6 +435,13 @@ pub fn gated(tag: u8) -> bool {
     tag == LEGACY_CONSULT || TABLE.iter().any(|line| line.tag == tag)
 }
 
+/// As a refusal names it.
+pub const SET_UP: &str = "say whether agents are set up for Moonship";
+
+fn set_up_by_a_person(words: &[&str]) -> bool {
+    !matches!(words, ["status" | "look"])
+}
+
 fn actions_by_a_person(words: &[&str]) -> bool {
     crate::projects::actions::needs_person(&words[2..])
 }
@@ -499,6 +510,7 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
     Some(match request {
         Request::List(words) => (Request::LIST_TAG, strs(words)),
         Request::Updates(words) => (Request::UPDATES_TAG, strs(words)),
+        Request::Setup(words) => (Request::SETUP_TAG, strs(words)),
         Request::Profiles { words } => (Request::PROFILES_TAG, strs(words)),
         Request::Projects(call) => {
             let mut words = strs(&call.0);
@@ -1024,6 +1036,7 @@ mod tests {
             Request::Gate { id: 7, pid: 4242, shut: true },
             Request::Shows { id: 7, pid: 4242, session: "0194".into(), folder: "/p".into() },
             Request::FarEnd { told: Vec::new() },
+            Request::Setup(words(&["yes"])),
         ];
         for request in kinds {
             let tag = request.encode()[4];
@@ -1052,6 +1065,23 @@ mod tests {
                 assert!(for_program(&asks(words), who).is_err_and(|why| why.contains("change your MCP servers")), "{words:?}");
             }
         }
+    }
+
+    // An agent asks how agents are set up here, and says yes for nobody.
+    #[test]
+    fn a_program_says_no_yes_to_setting_up_agents() {
+        let asks = |words: &[&str]| Request::Setup(words.iter().map(|word| (*word).to_owned()).collect());
+        for words in [&["status"][..], &["look"]] {
+            assert_eq!(for_program(&asks(words), Who::Program(Some(3))), Ok(None), "{words:?}");
+        }
+        for words in [&["yes"][..], &["yes", "later"], &["no"], &["joins"], &["away"], &["put", "claude@work"], &["keep", "/home/ada/.claude/skills/moonship/SKILL.md"], &["use", "/home/ada/x"], &["others", "all"], &["others", "yes", "studio"], &["status", "now"], &["later"], &[]] {
+            for who in [Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen] {
+                let judged = for_program(&asks(words), who);
+                // Words that ask for nothing are the Core's to refuse.
+                assert!(words.is_empty() && judged == Ok(None) || judged == Err(who.refusal(SET_UP)), "{words:?} {who:?}: {judged:?}");
+            }
+        }
+        assert!(gated(Request::SETUP_TAG));
     }
 
     // A program in a Terminal hears with no model and downloads none, over

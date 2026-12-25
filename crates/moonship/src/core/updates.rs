@@ -264,6 +264,10 @@ impl Core {
                 entry.to = said("now").unwrap_or_default();
                 let (terminals, layout) = (&self.terminals, &self.layout);
                 entry.kept = if told.flag("same") { 0 } else { terminals.iter().filter(|(id, t)| t.asleep().is_none() && runs(entry, **id, t, layout).is_some()).count() };
+                // An agent that was not here is set up by the person's yes.
+                if entry.kind == Kind::Install {
+                    self.set_up.look();
+                }
                 self.updates.settle(id, State::Done);
             }
             _ => self.updates.settle(id, State::Failed(said("says").unwrap_or_default())),

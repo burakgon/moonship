@@ -1,5 +1,5 @@
 //! The Welcome page leads a computer without an agent to one: from the
-//! agent picker's "Set Up an Agent…" to its agents, whose install the row
+//! agent picker's "Add an Agent…" to its agents, whose install the row
 //! tells to its end. Stand-ins take the makers' lines' places
 //! (`MOONSHIP_AGENT_INSTALLS`, as every test's commands set it): nothing
 //! here installs anything or reaches the network.

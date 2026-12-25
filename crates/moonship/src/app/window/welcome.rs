@@ -32,8 +32,6 @@ pub(super) struct WelcomeCard {
     pending: Option<(Agent, Instant, Vec<u32>)>,
     /// The profiles whose plans and versions were asked for.
     asked: Vec<String>,
-    /// The skill's question was asked from it.
-    hooked: bool,
     /// What a test's window shows of the system's alerts, which it never
     /// asks: a copy of Moonship run from elsewhere than its bundle has none.
     alerts: Option<Alerts>,
@@ -55,7 +53,7 @@ pub(super) fn at_first_start() -> Option<WelcomeCard> {
 impl WelcomeCard {
     pub(super) fn new(step: Step) -> WelcomeCard {
         let saved = state::path().map(|path| state::read(&path)).unwrap_or_default();
-        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), begun: None, aside: false, pending: None, asked: Vec::new(), hooked: false, alerts: None, fonts: None }
+        WelcomeCard { page: Welcome::new(step, saved.clone()), saved, started: false, conversations: None, adding: None, installing: Vec::new(), begun: None, aside: false, pending: None, asked: Vec::new(), alerts: None, fonts: None }
     }
 }
 
@@ -145,7 +143,7 @@ impl Viewer {
 
     /// A card it opened, or one opened over it, comes first.
     fn welcome_covered(&self) -> bool {
-        self.computers.is_some() || self.hooking.is_some() || self.screen.is_some() || self.finding.is_some() || self.starting.choosing() || self.notes.is_some() || self.confirmation.is_some()
+        self.computers.is_some() || self.setting_up.is_some() || self.screen.is_some() || self.finding.is_some() || self.starting.choosing() || self.notes.is_some() || self.confirmation.is_some()
     }
 
     /// Whether the computer in front runs installs itself, and is this one:
@@ -274,6 +272,7 @@ impl Viewer {
             keeps: self.keeps_installs(),
             turned: self.turned_step(),
             place,
+            set_up: crate::app::setting_up::summed(&self.set_up_machines()),
         }
     }
 
@@ -347,10 +346,6 @@ impl Viewer {
             }
         }
         card.installing = open;
-        if card.hooked && self.hooking.is_none() {
-            card.hooked = false;
-            card.page.read_command_again(&view.waker());
-        }
         self.keep_welcome(&mut card);
         self.welcome = Some(card);
         self.ask_welcome_profiles(view);
@@ -488,12 +483,7 @@ impl Viewer {
                 card.page.command_said = Some(welcome::command::add_line(&rc, &command.line).map(|()| rc.display().to_string()));
                 card.page.read_command_again(&view.waker());
             }
-            Outcome::Skill => {
-                if let Some(card) = &mut self.welcome {
-                    card.hooked = true;
-                }
-                self.ask_about_agents(view);
-            }
+            Outcome::Skill => self.ask_about_agents(view),
             Outcome::OpenFolder => self.want_folder(view),
             Outcome::AddFolders(folders) => {
                 let (tx, rx) = mpsc::channel();
@@ -619,10 +609,8 @@ impl Viewer {
         let Some(card) = self.welcome.as_ref().filter(|_| self.welcome_in_front()) else { return };
         let now = self.welcome_now();
         card.page.draw(&now, self.size, self.glyphs.scale, &self.theme, over);
-        // The skill's question, asked from it, stands over it.
-        if let Some(hook) = &self.hooking {
-            hook.question.draw(self.size, self.glyphs.scale, &self.theme, over);
-        }
+        // What it asks about the agents stands over it.
+        self.draw_set_up(over);
     }
 
     pub(super) fn describe_welcome(&self) -> String {

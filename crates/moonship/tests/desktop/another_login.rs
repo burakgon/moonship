@@ -340,11 +340,6 @@ fn a_chat_comes_back_with_the_words_in_its_field_and_the_message_that_waits() {
     let home = Home::new();
     let host = &home.client;
     install_in(host, ".local/bin/claude", include_str!("../chat/claude.pl"));
-    // Asked about its hook and its mod before: no card takes a press.
-    std::fs::create_dir_all(host.0.join("state")).unwrap();
-    for card in ["claude-hook", "claude-mod-asked"] {
-        std::fs::write(host.0.join("state").join(card), "declined\n").unwrap();
-    }
     std::fs::create_dir(host.0.join("Orbit")).unwrap();
     let orbit = host.0.join("Orbit").canonicalize().unwrap();
     std::fs::write(host.0.join(".claude.json"), format!(r#"{{"projects":{{"{}":{{"hasTrustDialogAccepted":true}}}}}}"#, orbit.display())).unwrap();

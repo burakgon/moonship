@@ -159,7 +159,7 @@ impl Viewer {
             || self.agents_card.is_some()
             || self.projects_page.is_some()
             || self.renaming.is_some()
-            || self.hooking.is_some()
+            || self.setting_up.is_some()
             || self.notes.is_some()
             || self.tidying.sheet()
             || self.confirmation.is_some()

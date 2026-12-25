@@ -42,11 +42,6 @@ impl Again {
         Again { keeper: again::elsewhere(), failed, ..Again::default() }
     }
 
-    /// Whether there is something to ask.
-    pub(super) fn waits(&self) -> bool {
-        self.keeper.is_some()
-    }
-
     fn look(&mut self, view: View, then: Then) {
         let Some(keeper) = self.keeper else { return };
         (self.looked, self.then) = (true, then);

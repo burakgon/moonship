@@ -67,7 +67,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
             &["Resume a Conversation…", "Fork from the Last Answer", "Ask on the Side", "Continue with Another Agent…"],
             &["About This Conversation", "Previous Message", "Next Message"],
             &["Status", "Context", "MCP Servers", "Instructions", "Allowed Commands", "Sub-agents", "To-dos", "Review…"],
-            &["Install Moonship’s Skill and Hook…"],
+            &["Set Up Your Agents…"],
         ],
     ),
     (
@@ -1141,7 +1141,7 @@ pub(super) mod sample {
                 Do("Settings…", 1, ",", COMMAND),
                 Do("Keyboard Shortcuts…", 230, ",", COMMAND | OPTION),
                 Do("Agents…", 343, "a", COMMAND | SHIFT),
-                Do("Install Moonship’s Skill and Hook…", 52, "", 0),
+                Do("Set Up Your Agents…", 52, "", 0),
                 Separator,
                 Separator,
                 Services,

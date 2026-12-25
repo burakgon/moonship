@@ -12,6 +12,7 @@ mod line_editor;
 mod projects;
 mod list;
 mod held;
+mod setup;
 mod sleep;
 mod sleeper;
 mod signing;
@@ -304,6 +305,8 @@ enum Source {
     Awake,
     /// The branch of a checkout in the list was read.
     Branches,
+    /// The agents of this computer were looked at, or set up.
+    SetUp,
 }
 
 struct Core {
@@ -407,6 +410,7 @@ struct Core {
     /// Terminal nobody sees.
     updates: updates::Updates,
     signing: signing::Signing,
+    set_up: setup::SetUp,
     /// The agent each Terminal opened as `install:NAME` installs: a second
     /// install of one waits until its first ended.
     installs: BTreeMap<u32, String>,
@@ -871,6 +875,7 @@ impl Core {
         if front > 0 && t.typed.agent.is_none() && t.typed.looks < 10 {
             t.typed.looks += 1;
             t.typed.agent = Agent::in_front(front);
+            t.typed.agent.into_iter().for_each(|agent| self.set_up.seen(agent));
         }
         t.typed.stopped = job.is_some() && t.typed.agent.is_some();
         if t.typed.agent != was || t.typed.stopped != stopped || gone {
@@ -1261,6 +1266,7 @@ impl Core {
             list: list::List::default(),
             updates: updates::Updates::default(),
             signing: signing::Signing::default(),
+            set_up: setup::SetUp::default(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
             gates: BTreeMap::new(),
@@ -1307,6 +1313,7 @@ impl Core {
         crate::projects::repositories::start();
         self.files = files::Files::new(&self.exe);
         self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
+        self.begin_set_up();
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
                 self.follow_folder(id);
@@ -1315,6 +1322,7 @@ impl Core {
             self.tell_files();
             self.tend_list();
             self.tend_updates();
+            self.tend_set_up();
             // Any agent at work keeps the computer awake, as the list shows
             // it: one that waits for the person or rests does not.
             self.keeping.works(self.layout.works());
@@ -1358,6 +1366,7 @@ impl Core {
             // The windows that follow are told.
             (sys::EVFILT_READ, Some(Source::Awake)) => self.layout_changed |= self.keeping.heard(),
             (sys::EVFILT_READ, Some(Source::Branches)) => self.projects.branches_read(&self.kq),
+            (sys::EVFILT_READ, Some(Source::SetUp)) => self.set_up_done(),
             (sys::EVFILT_VNODE, _) => self.projects.head_event(fd),
             // A program that told how to resume it ended; once the grace
             // is over, it is forgotten. Nobody joins it any more.
@@ -1417,9 +1426,10 @@ impl Core {
     /// over whatever requests follow it, unanswered.
     fn serve_inbox(&mut self, fd: RawFd) {
         loop {
-            // A client waiting on a Handoff or an in-progress Find is
-            // answered before anything it asked after it.
-            if self.handoff == Some(Some(fd)) || self.finds.iter().any(|find| find.client == fd) {
+            // A client waiting on a Handoff, on agents that are set up or on
+            // an in-progress Find is answered before anything it asked after
+            // it.
+            if self.handoff == Some(Some(fd)) || self.set_up.awaited_by(fd) || self.finds.iter().any(|find| find.client == fd) {
                 return;
             }
             let Some(client) = self.clients.get_mut(&fd) else { return };
@@ -1440,6 +1450,7 @@ impl Core {
                 Some(Request::Attach { id }) => self.attach(fd, id),
                 Some(Request::Sidebar) => self.follow(fd),
                 Some(Request::FarEnd { told }) => self.far_end(fd, &told),
+                Some(Request::Setup(words)) => self.set_up_asked(fd, words),
                 Some(Request::ToolCall { terminal, turn, call }) => match self.tool_call(fd, terminal, &turn, call) {
                     Ok(reply) => reply,
                     Err(reason) => Some(Reply::Failed { reason }),
@@ -1919,7 +1930,7 @@ impl Core {
             Request::List(words) => self.list_request(client, &words),
             Request::Updates(words) => self.updates_request(client, &words),
             Request::Hear(_) | Request::HearSound(_) => Reply::Failed { reason: "hearing is served by the host".into() },
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::Setup(_) | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }
@@ -2064,6 +2075,7 @@ impl Core {
         self.listening.retain(|_, client| *client != fd);
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
+        self.set_up.client_gone(fd);
         self.gate_left(fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
@@ -2098,6 +2110,7 @@ impl Core {
         let stamp = crate::profiles::stamp();
         if stamp != self.profiles.0 {
             self.projects.changed();
+            self.set_up.look();
         }
         self.profiles = (stamp, Instant::now());
     }
@@ -2863,21 +2876,6 @@ impl Core {
         // Moonship's stands beside them.
         let mods = env.iter().position(|(name, _)| name == claude::mods::NAMED).map(|at| env.remove(at).1);
         env.extend(claude::mods::named(&mods.unwrap_or_default()).map(|mods| (claude::mods::NAMED.to_owned(), mods)));
-        // A home of its own is there from its first start: Codex takes no
-        // folder that is not, and what is kept there is its owner's alone.
-        if let Some(home) = profile.and_then(|start| start.home.as_deref()).filter(|home| !home.exists()) {
-            use std::os::unix::fs::DirBuilderExt;
-            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(home);
-        }
-        // Moonship is set up where the agent keeps its own as it is in its
-        // usual folder: an agent of another account tells how to resume it
-        // too, and is told where it runs.
-        if let Some(start) = profile
-            && let Some(folder) = &start.keeps
-            && let Some((agent, _)) = crate::profiles::named(&start.id)
-        {
-            crate::agents::follow(agent, folder);
-        }
         env
     }
 
@@ -2895,7 +2893,8 @@ impl Core {
         let profile = crate::profiles::read().start(argv, through, opener).map_err(io::Error::other)?;
         let argv = profile.as_ref().map_or(argv, |start| &start.argv[..]);
         // `chat:claude`, from any client and over a Bridge: a chat with it.
-        let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
+        let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?.to_owned();
+        let exe = exe.as_str();
         let chat = crate::chat::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = chat.as_deref().unwrap_or(argv);
         // `update:codex,pi`: their agents updated in a Terminal the person
@@ -2915,8 +2914,9 @@ impl Core {
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
         // Another repository of its workspace has the variables of its project.
-        let of = workspace.or_else(|| parent.and_then(|parent| self.layout.workspaces.get(&parent)).map(String::as_str));
-        let mut env = self.environment(id, cwd, of, env, token.as_deref(), profile.as_ref());
+        let of = workspace.or_else(|| parent.and_then(|parent| self.layout.workspaces.get(&parent)).map(String::as_str)).map(str::to_owned);
+        self.make_ready(profile.as_ref(), argv);
+        let mut env = self.environment(id, cwd, of.as_deref(), env, token.as_deref(), profile.as_ref());
         let mut start = self.launch_argv(argv, profile.is_some())?;
         // Codex's own program goes through the launcher by its word too, as
         // that shell has it: it is not to run its commands with the
@@ -3097,6 +3097,7 @@ impl Core {
     fn follow_keeper(&mut self) {
         let Some(requester) = self.handoff.take() else { return };
         self.leave_gates();
+        self.leave_set_up();
         self.finish_finds();
         self.list.settle();
         for (fd, _) in std::mem::take(&mut self.inboxes) {

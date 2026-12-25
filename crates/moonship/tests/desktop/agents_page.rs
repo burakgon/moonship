@@ -801,6 +801,7 @@ fn the_keys_go_through_the_list_and_the_detail_and_return_presses() {
     let mut app = window(&host, now, (1360, 850));
     open_page(&mut app);
     holds(&mut app, "agents-account local.claude ", " chosen");
+    see(&mut app, "\nbutton agents-set-up-all ");
     // Down and up through the list, the missing ones too.
     send_key(&mut app, DOWN, 0);
     holds(&mut app, "agents-account local.claude@work ", " chosen");
@@ -822,8 +823,11 @@ fn the_keys_go_through_the_list_and_the_detail_and_return_presses() {
     app.ask("commit Ofis");
     send_key(&mut app, RETURN, 0);
     until(|| profiles_file(&host.0).contains("\nname = Ofis\n"));
-    // Shift-Tab from the first goes round to the last.
+    // Shift-Tab from the first goes round to the last: what the foot of the
+    // list offers, and before it Remove.
     settled(&mut app);
+    send_key(&mut app, TAB, SHIFT);
+    holds(&mut app, "button agents-set-up-all ", " focused");
     send_key(&mut app, TAB, SHIFT);
     holds(&mut app, "button agents-remove local.claude@work ", " focused");
     // Return presses what has the focus: Remove asks first, Cancel first.
@@ -2622,6 +2626,8 @@ fn far_work(environment: &str) -> (Pair, App) {
     see(&mut app, "active-computer studio ");
     open_page(&mut app);
     holds(&mut app, "agents-account studio.claude@work ", " | Claude Code · Work | ");
+    // How its agents are set up is told late too, and is a row of each.
+    see(&mut app, "\nagents-not-set-up ");
     (pair, app)
 }
 
@@ -2631,6 +2637,7 @@ fn a_name_and_value_pasted_over_a_variable_of_a_far_computer_is_that_one_called_
     app.click("agents-account studio.claude@work");
     holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | x");
     see(&mut app, "\nbutton agents-eye studio.claude@work ANTHROPIC_API_KEY ");
+    to_variables(&mut app);
     app.click("agents-field env-name HTTPS_PROXY");
     app.ask("paste ALL_PROXY=http://other:8080");
     send_key(&mut app, RETURN, 0);
@@ -2651,6 +2658,7 @@ fn a_value_entered_before_its_far_computer_told_it_and_left_untouched_changes_no
     app.click("agents-field arguments");
     holds(&mut app, "agents-field env-value HTTPS_PROXY ", " | x");
     // A key's eye pressed, and its value entered while it is asked.
+    to_variables(&mut app);
     app.click("button agents-eye studio.claude@work ANTHROPIC_API_KEY");
     app.click("agents-field env-value ANTHROPIC_API_KEY");
     holds(&mut app, "button agents-eye studio.claude@work ANTHROPIC_API_KEY ", " open");

@@ -1,6 +1,8 @@
 //! What is said of Moonship on the other computers where it is brought up
 //! to date on all of them with one press: at the head of their list, in the
 //! Sidebar, on the Agents page and in Search, everywhere in the same words.
+//! And what the Sidebar says of the computers whose agents do not know
+//! Moonship yet.
 use super::{Link, Machine, visible};
 
 impl Machine {
@@ -35,6 +37,19 @@ pub enum Others {
     Updated(Vec<String>),
     /// These have not: their rows say why.
     Refused(Vec<String>),
+    /// Agents of these, "local" being this one, have nothing of Moonship's:
+    /// a press asks whether to set them up.
+    Lack(Vec<String>),
+}
+
+/// What setting these up says: "Set Up Your Agents", "Set Up Agents on
+/// studio", "Set Up Agents on 3 Computers".
+fn set_up_words(names: &[String]) -> String {
+    match names {
+        [one] if one == "local" => "Set Up Your Agents".into(),
+        [one] => format!("Set Up Agents on {}", visible(one)),
+        _ => format!("Set Up Agents on {} Computers", names.len()),
+    }
 }
 
 impl Others {
@@ -49,6 +64,8 @@ impl Others {
             Others::Updated(names) => [format!("{} computers are updated", names.len()), format!("{} are updated", names.len())],
             Others::Refused(names) if names.len() == 1 => ["was not updated", "not updated"].map(|says| format!("{} {says}", visible(&names[0]))),
             Others::Refused(names) => [format!("{} computers were not updated", names.len()), format!("{} were not updated", names.len())],
+            Others::Lack(names) if names.len() == 1 => twice(set_up_words(names)),
+            Others::Lack(names) => [set_up_words(names), "Set Up Agents".into()],
         }
     }
 
@@ -68,18 +85,20 @@ impl Others {
     }
 
     fn names(&self) -> &[String] {
-        let (Others::Behind(names) | Others::Going(_, names) | Others::Updated(names) | Others::Refused(names)) = self;
+        let (Others::Behind(names) | Others::Going(_, names) | Others::Updated(names) | Others::Refused(names) | Others::Lack(names)) = self;
         names
     }
 
     /// What it says under the pointer: which they are.
     pub fn tip(&self) -> String {
-        let names = self.names().iter().map(|name| visible(name)).collect::<Vec<_>>().join(", ");
+        let this = |name: &String| if name == "local" { crate::app::agents::this_place().to_owned() } else { visible(name) };
+        let names = self.names().iter().map(this).collect::<Vec<_>>().join(", ");
         match self {
             Others::Behind(_) => format!("Moonship {} for {names}. What runs there goes on.", env!("CARGO_PKG_VERSION")),
             Others::Going(..) => format!("Moonship on {names}. See how each goes."),
             Others::Updated(_) => format!("Moonship on {names}"),
             Others::Refused(_) => format!("Moonship on {names}. See why, and try again."),
+            Others::Lack(_) => format!("Agents on {names} are not set up for Moonship yet."),
         }
     }
 }
@@ -101,7 +120,10 @@ mod tests {
             (Others::Updated(one.clone()), "studio is updated".into(), "studio is updated"),
             (Others::Updated(three.clone()), "3 computers are updated".into(), "3 are updated"),
             (Others::Refused(one), "studio was not updated".into(), "studio not updated"),
-            (Others::Refused(three), "3 computers were not updated".into(), "3 were not updated"),
+            (Others::Refused(three.clone()), "3 computers were not updated".into(), "3 were not updated"),
+            (Others::Lack(names(&["local"])), "Set Up Your Agents".into(), "Set Up Your Agents"),
+            (Others::Lack(names(&["studio"])), "Set Up Agents on studio".into(), "Set Up Agents on studio"),
+            (Others::Lack(three), "Set Up Agents on 3 Computers".into(), "Set Up Agents"),
         ] {
             assert_eq!(others.words(), [whole, short.to_owned()]);
         }
@@ -116,6 +138,7 @@ mod tests {
             (Others::Going(0, long.clone()), "Updating the-workshop-over-…"),
             (Others::Updated(long.clone()), "the-workshop-over… is updated"),
             (Others::Refused(long.clone()), "the-workshop-over… not updated"),
+            (Others::Lack(long.clone()), "Set Up Agents on the-wo…"),
         ] {
             assert_eq!(others.fitting(within(cut.chars().count())), cut);
             assert_eq!(others.fitting(within(80)), others.words()[0]);

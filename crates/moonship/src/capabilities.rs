@@ -178,8 +178,8 @@ struct Program {
 
 impl Program {
     fn new(name: String, availability: &'static str, remote: bool) -> Self {
-        let agent = Agent::named(&name);
-        let adapter = if agent.is_some() || name == directory::ANTIGRAVITY {
+        let agent = crate::agents::SETS_UP.into_iter().find(|agent| agent.name() == name);
+        let adapter = if agent.is_some() {
             "built-in"
         } else {
             "custom"

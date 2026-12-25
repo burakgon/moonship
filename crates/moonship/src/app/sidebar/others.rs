@@ -1,6 +1,7 @@
 //! The line about Moonship on the other computers, over the one that tells
 //! of this computer's own: how many have an older one, which a press on it
-//! updates, then how that goes. Its × puts it away.
+//! updates, then how that goes. And where that has nothing to tell, the
+//! computers whose agents do not know Moonship yet. Its × puts it away.
 use super::super::{
     card::{Paint, tint},
     computers::Others,
@@ -52,9 +53,9 @@ impl Bar {
         let under = if self.notice().is_some() { self.px(STEP) } else { 0 };
         let line = Rect { x: self.px(10.), y: self.fixed_top() - under - self.px(STEP), width: self.side() - self.px(20.), height: self.px(HIGH) };
         let side = self.px(26.);
-        let away = Rect { x: line.x + line.width - self.px(4.) - side, y: line.y + (line.height - side) / 2, width: side, height: side };
+        let away = Rect { x: line.x + line.width - self.px(2.) - side, y: line.y + (line.height - side) / 2, width: side, height: side };
         let mut fixed = vec![(line, Action::Others)];
-        if matches!(others, Others::Behind(_) | Others::Refused(_)) {
+        if matches!(others, Others::Behind(_) | Others::Refused(_) | Others::Lack(_)) {
             fixed.push((away, Action::OthersAway));
         }
         fixed
@@ -63,9 +64,24 @@ impl Bar {
     pub(super) fn others_tip(&self, action: &Action) -> Option<String> {
         match action {
             Action::Others => self.others().map(Others::tip),
+            Action::OthersAway if matches!(self.others(), Some(Others::Lack(_))) => Some("Do not ask again. Settings › Agents still offers it.".to_owned()),
             Action::OthersAway => Some("Put this away until the next version".to_owned()),
             _ => None,
         }
+    }
+
+    /// Its words as they are drawn, their style and their place in the line
+    /// at `r`. Half a point smaller they still say how many computers it is
+    /// about, before that goes.
+    fn others_words(&self, others: &Others, r: Rect) -> (String, Style, Rect) {
+        // Up to the × itself, whose button is larger than it is.
+        let end = self.others_fixed().iter().find(|(_, action)| *action == Action::OthersAway).map_or(r.x + r.width - self.px(10.), |(away, _)| away.x + self.px(2.));
+        let x = r.x + self.px(36.);
+        let room = Rect { x, width: (end - x).max(0), ..r };
+        let fits = |words: &str, style: Style| (style.wide(words) * self.scale).ceil() as i32 <= room.width;
+        let whole = &others.words()[0];
+        let style = if !fits(whole, Style::Title) && fits(whole, Style::Tab) { Style::Tab } else { Style::Title };
+        (others.fitting(|words| fits(words, style)), style, room)
     }
 
     /// Draws a part of it: whether it was one.
@@ -88,14 +104,12 @@ impl Bar {
             Others::Going(..) => (Icon::Spinner(self.spin), theme.accent()),
             Others::Updated(_) => (Icon::Check, theme.accent()),
             Others::Refused(_) => (Icon::Problem, c.status[4]),
+            Others::Lack(_) => (Icon::Agent, theme.accent()),
         };
         p.fill(r, 9., tint(ink, if over { 0x38 } else { 0x22 }));
         p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, icon, ink);
-        let end = self.others_fixed().iter().find(|(_, action)| *action == Action::OthersAway).map_or(r.x + r.width - p.px(10.), |(away, _)| away.x - p.px(4.));
-        let x = r.x + p.px(36.);
-        let room = Rect { x, width: (end - x).max(0), ..r };
-        let words = others.fitting(|words| (Style::Title.wide(words) * p.scale).ceil() as i32 <= room.width);
-        p.text(room, &words, Style::Title, Align::Start, c.label);
+        let (words, style, room) = self.others_words(others, r);
+        p.text(room, &words, style, Align::Start, c.label);
         true
     }
 
@@ -145,6 +159,27 @@ mod tests {
         // A window of its own, and one too low for its list, have none.
         bar.lay_out((1280, 300), 1.);
         assert_eq!((at(&bar, &Action::Others), bar.others_room()), (None, 0));
+    }
+
+    #[test]
+    fn how_many_computers_lack_it_is_said_in_a_list_as_wide_as_it_is_at_first() {
+        let mut bar = Bar::new(Default::default());
+        bar.lay_out((1280, 800), 1.);
+        assert!(bar.tell_others(Some(Others::Lack(names(&["local", "studio", "box"])))));
+        let words = |bar: &Bar| bar.others_words(bar.others().unwrap(), at(bar, &Action::Others).unwrap());
+        // What the letters of another system are wide is not known here.
+        if cfg!(target_os = "macos") {
+            assert_eq!(words(&bar).0, "Set Up Agents on 3 Computers");
+        }
+        for width in [size::WIDTH, size::LEAST_WIDTH] {
+            bar.set_width(width);
+            let (says, style, room) = words(&bar);
+            assert!(style.wide(&says).ceil() as i32 <= room.width, "{says} in {room:?}");
+            // Never under the ×, which is 12 points wide in its button.
+            let away = at(&bar, &Action::OthersAway).unwrap();
+            assert!(room.x + room.width <= away.x + (away.width - 12) / 2);
+        }
+        assert_eq!(words(&bar).0, "Set Up Agents");
     }
 
     #[test]

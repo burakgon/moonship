@@ -292,13 +292,28 @@ On Linux everything but Apple Speech is there, recorded with `pw-record`, `parec
 
 ## Set your agents up
 
-**Install Moonship’s Skill and Hook…** in the Moonship menu, **Set Up…** beside **Moonship's skill and hook** in Settings › General, which says for which agents it is set up, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
+Claude Code, Codex, OpenCode, Pi and Antigravity can know Moonship: a skill teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts.
 
-Claude Code loads **Moonship’s mod** as well, in Moonship’s terminals alone and once you said yes. With it the chat of a Claude Code in a terminal goes back, begins a new conversation and compacts without a key typed there, and **Context** shows how full the conversation is and what fills it. The mod stands in a folder of Moonship’s own, nothing of it is written into Claude Code’s settings, and Claude Code lists it under `/plugin`. A terminal that was open before has it once it is opened anew. Without the mod the chat does the same with Claude Code’s own keys, and Context opens only once Claude Code has compacted the conversation by itself, with how full it is and not what fills it.
+**You say yes once, for all your computers.** Where agents do not have it yet, the foot of the Sidebar says so: **Set Up Agents on 3 Computers**. Press it, and a card names every computer you connected with its agents and accounts. Take the tick from one you do not want it on, and press **Set Up**. **Details** shows each file. From then on Moonship looks after it by itself: accounts, agents and computers you add later have it too, and it is renewed with each update of Moonship. A computer with an older Moonship is updated first, by the same press. One that is not connected is set up when it comes back.
 
-Pi loads **Moonship’s extension** as well, one file in Pi’s own `extensions` folder, once you said yes. With it the chat of a Pi in a terminal goes back and undoes that, stays with Pi as a new conversation begins there, sends pictures as pictures, and shows how full the conversation is and what it cost. Outside Moonship’s terminals it does nothing. A Pi that ran before takes it once you type `/reload` in it; **Set Up…** in its chat does both. Without it the chat types what Pi has a command for, and going back is Pi’s own `/tree`.
+The × on that line means no, for the computers it names. **Set Up Your Agents…** in the Moonship menu, **Agent setup** in Settings › General and **Set Up…** in Settings › Agents open the card whenever you want it. From a shell:
 
-Moonship refreshes its skill and its extension when the app is updated. It leaves one alone that you changed or took away. The mod is a folder of Moonship’s own and is always the one that came with the app. An agent that keeps skills in memory may need a new conversation.
+```sh
+moonship skill setup                    # the agents of this computer
+moonship skill setup --everywhere       # and those of every other one
+moonship skill status --everywhere      # what is where
+moonship skill remove                   # takes it all away
+```
+
+**What you changed stays yours.** Settings › Agents says of each account whether it is set up. Where you changed a file of Moonship’s, the row says so, and you choose **Keep Mine** or **Use Moonship’s**. What you took away stays away until you press **Put It Back**. **Take Moonship Out of These Agents…** in the page’s “…” menu takes all of it out, on one computer or on all.
+
+**Codex asks you once whether it may run Moonship’s hook.** Moonship never answers that for you. Until you did, the account’s row says so, and **Approve in Codex…** opens Codex, which asks.
+
+Claude Code loads **Moonship’s mod** as well, in Moonship’s terminals alone. With it the chat of a Claude Code in a terminal goes back, begins a new conversation and compacts without a key typed there, and **Context** shows how full the conversation is and what fills it. The mod stands in a folder of Moonship’s own, nothing of it is written into Claude Code’s settings, and Claude Code lists it under `/plugin`. A terminal that was open before has it once it is opened anew. Without the mod the chat does the same with Claude Code’s own keys, and Context opens only once Claude Code has compacted the conversation by itself, with how full it is and not what fills it.
+
+Pi loads **Moonship’s extension** as well, one file in Pi’s own `extensions` folder. With it the chat of a Pi in a terminal goes back and undoes that, stays with Pi as a new conversation begins there, sends pictures as pictures, and shows how full the conversation is and what it cost. Outside Moonship’s terminals it does nothing. A Pi that ran before takes it once you type `/reload` in it; **Set Up…** in its chat does both. Without it the chat types what Pi has a command for, and going back is Pi’s own `/tree`.
+
+An agent that keeps skills in memory may need a new conversation after an update of Moonship.
 
 **Give an agent in a terminal a picture** by pasting it: a screenshot on the clipboard goes in with ⌘V, or Ctrl+Shift+V on Linux. Moonship writes its path, which Claude Code, Codex and Antigravity take as the picture. Files you copied in the Finder or drop on the terminal go in the same way.
 

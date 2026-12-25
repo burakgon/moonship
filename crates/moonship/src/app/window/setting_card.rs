@@ -131,7 +131,7 @@ impl Viewer {
         self.over_settings = None;
         let mut card = SettingsScreen::new();
         card.problems(&self.problems);
-        card.read_skill(view.waker());
+        card.set_up = crate::app::setting_up::summed(&self.set_up_machines());
         if let Some(bar) = &self.bar {
             card.used = bar.named.used;
         }
@@ -208,7 +208,7 @@ impl Viewer {
             && key.kind == Some(KeyKind::Down)
             && key.text == "/"
             && text_keys::types(key)
-            && self.hooking.is_none()
+            && self.setting_up.is_none()
             && !self.typing()
             && let Some(card) = self.screen.as_mut().filter(|card| card.keys.is_none())
         {
@@ -218,11 +218,11 @@ impl Viewer {
         }
         // A page of Settings takes what is pressed in its place and the
         // keys; the list at the left and the crumb are Settings'.
-        if self.hooking.is_none() && self.page_input(view, event) {
+        if self.setting_up.is_none() && self.page_input(view, event) {
             return true;
         }
         // A question asked over it comes first.
-        let Some(card) = self.screen.as_mut().filter(|_| self.hooking.is_none()) else { return false };
+        let Some(card) = self.screen.as_mut().filter(|_| self.setting_up.is_none()) else { return false };
         match event {
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
             Event::Drop { .. } => return true,

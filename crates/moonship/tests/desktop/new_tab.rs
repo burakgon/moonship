@@ -592,7 +592,7 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     assert!(!profiles_file(&host).contains("[claude@office]"), "{}", profiles_file(&host));
 
     // The file, in the editor the system has for text.
-    assert_eq!(app.menu_from("button agents-more local"), ["Open Profiles File", "Install Moonship’s Skill and Hook…"]);
+    assert_eq!(app.menu_from("button agents-more local"), ["Open Profiles File", "Set Up Your Agents…"]);
     app.choose("Open Profiles File");
     assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("config/profiles").display()));
 
@@ -632,8 +632,9 @@ fn the_agents_page_has_a_tab_for_another_computer_whose_changes_go_there() {
     assert_eq!(tabs, ["studio", "local"], "{}", app.scene());
     until(|| line(&mut app, "agents-account studio.claude ").contains(" | Claude Code | Max"));
     // No file of another computer is opened here: its account can be used on
-    // this one too, and that is all there is under "…".
-    assert_eq!(app.menu_from("button agents-more studio"), ["Use Claude Code on Another Computer…"]);
+    // this one too, its agents are set up with the rest, and that is all
+    // there is under "…".
+    assert_eq!(app.menu_from("button agents-more studio"), ["Use Claude Code on Another Computer…", "Set Up Your Agents…"]);
     super::sleeping::put_away(&mut app);
     app.click("button agents-add studio");
     see(&mut app, "\nagents-form add studio ");

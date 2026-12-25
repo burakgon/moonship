@@ -553,11 +553,15 @@ An Agent coming back, at a Restore, in the conversation it left, because it told
 _Avoid_: relaunch, reattach, session restore
 
 **Hook**:
-A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it. Where Moonship's Skill is set up, that Hook, and one in Codex's settings, also tell each conversation the Terminal it runs in. A **Profile** with a home of its own has the same Hooks in that home from its first start.
+A command an agent runs at moments of its own, as its settings say. Moonship adds one to Claude Code's settings, with the user's consent, so that Claude Code tells Moonship how to Resume it. Where Moonship's Skill is set up, that Hook, and one in Codex's settings, also tell each conversation the Terminal it runs in. A **Profile** with a home of its own has the same Hooks in that home.
 _Avoid_: plugin, integration
 
+**Agent setup**:
+What Moonship puts into the Agents of a computer so that they know it: its **Skill**, its **Hooks**, the **Mod** of Claude Code and the **Extension** of Pi, in the folder of every **Profile**. The person says yes once, for all their computers; the Core of each puts it there and keeps it up to date, and leaves what the person changed or took away.
+_Avoid_: integration, install the hooks
+
 **Skill**:
-A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Install Moonship’s Skill and Hook… in the App's menu or Set Up… in the settings, where the row says for which agents it is set up, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
+A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal. It comes with **Agent setup**.
 _Avoid_: plugin, extension, prompt
 
 **Mod**:

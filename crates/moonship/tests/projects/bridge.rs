@@ -20,6 +20,8 @@ fn shared_folder_older_bridge_clients_receive_one_folder_and_all_of_its_terminal
     assert_eq!(raw[0], 18);
     let json = std::str::from_utf8(&raw[5..]).unwrap();
     let (legacy, nested) = json.split_once(r#","workspaceCatalog":"#).expect("missing separate catalog");
+    // How its agents are set up goes with it, which a command does not print.
+    let nested = nested.replace(r#""agentSetup":{"later":false,"profiles":[]},"#, "");
     assert_eq!(nested.strip_suffix('}'), Some(detailed.as_str()));
     assert_eq!(legacy.matches(r#""folder":"#).count(), 1);
     assert!(legacy.contains(r#""terminals":[1,2]"#));

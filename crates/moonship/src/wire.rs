@@ -358,6 +358,15 @@ pub enum Request {
     /// `Opened` where a Terminal is shown, or `Failed`, as by a Core that
     /// does not read it.
     Updates(Vec<String>),
+    /// How Moonship is set up in the agents of this computer, and what a
+    /// person says of it (ADR 0072), in words: `status`; `yes`, `yes later`
+    /// and `no`; `joins`, a yes that was said for whichever computer comes;
+    /// `put ID`; `keep PATH` and `use PATH` of a file that was changed;
+    /// `away`; `others …`, what this computer's windows are to say to the
+    /// others; and `look`, which only has it looked at anew. Answered
+    /// `Text`, JSON, once it is done, or `Failed`. One of before does not
+    /// read it and ends the talk.
+    Setup(Vec<String>),
     /// Speech heard with a Whisper model on the computer asked (0.30):
     /// `models`, `download ID`, `stop ID`, `delete ID`, `unload`, answered
     /// `Text` (JSON) or `Failed`; or `listen ID LANGUAGE TRANSLATE`, which
@@ -607,6 +616,7 @@ impl Request {
     pub const HELD_TAG: u8 = 66;
     pub const LIST_TAG: u8 = 130;
     pub const UPDATES_TAG: u8 = 131;
+    pub const SETUP_TAG: u8 = 132;
     pub const WRITE_FOR_TAG: u8 = 67;
     pub const WHO_TAG: u8 = 68;
     pub const CORE_VERSION_TAG: u8 = 69;
@@ -675,6 +685,7 @@ impl Request {
             Request::Held { id, pid, mark } => w.tag(Self::HELD_TAG).u32(*id).u32(*pid).u64(*mark),
             Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
             Request::Updates(words) => w.tag(Self::UPDATES_TAG).strs(words),
+            Request::Setup(words) => w.tag(Self::SETUP_TAG).strs(words),
             Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
             Request::Gate { id, pid, shut } => w.tag(Self::GATE_TAG).u32(*id).u32(*pid as u32).u32(u32::from(*shut)),
             Request::Shows { id, pid, session, folder } => w.tag(Self::SHOWS_TAG).u32(*id).u32(*pid as u32).str(session).str(folder),
@@ -840,6 +851,7 @@ impl Request {
             Self::HELD_TAG => Request::Held { id: r.u32()?, pid: r.u32()?, mark: r.u64()? },
             Self::LIST_TAG => Request::List(r.strs()?),
             Self::UPDATES_TAG => Request::Updates(r.strs()?),
+            Self::SETUP_TAG => Request::Setup(r.strs()?),
             Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
             Self::GATE_TAG => Request::Gate { id: r.u32()?, pid: r.u32()? as i32, shut: r.u32()? != 0 },
             Self::SHOWS_TAG => Request::Shows { id: r.u32()?, pid: r.u32()? as i32, session: r.str()?, folder: r.str()? },

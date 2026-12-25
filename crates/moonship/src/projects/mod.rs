@@ -353,7 +353,7 @@ fn typed(args: &[&str]) -> Result<(), String> {
             if let Some(path) = owned.get_mut(3).filter(|path| !valid_id(path) && !path.contains(":/") && !path.starts_with('~')) {
                 *path = from_here(path)?;
             }
-            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| println!("{text}"));
+            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| print(&text));
         }
         // A folder named from here, as `add` takes it.
         // A workspace's publish names its id, not a folder (0.31).
@@ -365,20 +365,20 @@ fn typed(args: &[&str]) -> Result<(), String> {
             let absolute = absolute.trim_end_matches("/.");
             let mut owned: Vec<&str> = vec![word, absolute];
             owned.extend_from_slice(rest);
-            return run(stream, false, &owned).map(|text| println!("{text}"));
+            return run(stream, false, &owned).map(|text| print(&text));
         }
         // A temp project in the folder this was typed in, or in one named
         // from here; on another computer, with no folder, in its home.
         ["temp"] if !remote => {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            return run(stream, false, &["temp", &absolute]).map(|text| println!("{text}"));
+            return run(stream, false, &["temp", &absolute]).map(|text| print(&text));
         }
-        ["temp"] => return run(stream, true, &["temp", "~"]).map(|text| println!("{text}")),
+        ["temp"] => return run(stream, true, &["temp", "~"]).map(|text| print(&text)),
         ["temp", folder] if !remote && !folder.starts_with(['/', '~']) => {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            return run(stream, false, &["temp", absolute.trim_end_matches("/.")]).map(|text| println!("{text}"));
+            return run(stream, false, &["temp", absolute.trim_end_matches("/.")]).map(|text| print(&text));
         }
         // Where a clone or a new project goes, named from here.
         [word @ ("clone" | "new"), first, folder, rest @ ..] if !remote && !folder.starts_with(['/', '~']) => {
@@ -386,7 +386,7 @@ fn typed(args: &[&str]) -> Result<(), String> {
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
             let mut owned: Vec<&str> = vec![word, first, absolute.as_str()];
             owned.extend_from_slice(rest);
-            return run(stream, false, &owned).map(|text| println!("{text}"));
+            return run(stream, false, &owned).map(|text| print(&text));
         }
         // The projects of an order or of a group, named from here.
         args if !remote && order::named(args).is_some_and(|named| named.iter().any(|&at| order::from_here(args[at]))) => {
@@ -397,7 +397,7 @@ fn typed(args: &[&str]) -> Result<(), String> {
                     owned[at] = cwd.join(args[at]).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
                 }
             }
-            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| println!("{text}"));
+            return run(stream, false, &owned.iter().map(String::as_str).collect::<Vec<_>>()).map(|text| print(&text));
         }
         args => args,
     };
@@ -412,8 +412,24 @@ fn typed(args: &[&str]) -> Result<(), String> {
     } else {
         run(stream, remote, args)?
     };
-    println!("{text}");
+    print(&text);
     Ok(())
+}
+
+/// Prints an answer. How Moonship is set up in the agents goes with the
+/// list to windows and phones: whoever types a command has `moonship skill
+/// status` for it.
+fn print(text: &str) {
+    println!("{}", without_set_up(text).as_deref().unwrap_or(text));
+}
+
+fn without_set_up(text: &str) -> Option<String> {
+    let listed = crate::agents::setup::LISTED;
+    let list = text.contains(&format!(r#""{listed}":"#)).then(|| crate::json::parse(text))??;
+    let crate::json::Kind::Object(members) = &list.kind else { return None };
+    let at = members.iter().position(|member| member.name == listed)?;
+    let before = &members[at.checked_sub(1)?].value;
+    Some(format!("{}{}", &text[..before.end], &text[members[at].value.end..]))
 }
 
 pub fn run(stream: UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {
@@ -946,6 +962,17 @@ impl std::fmt::Debug for Call {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window and a phone draw it; who reads the list in a script has
+    /// `moonship skill status --json`.
+    #[test]
+    fn what_a_command_prints_of_the_list_says_nothing_of_how_the_agents_are_set_up() {
+        let whole = r#"{"version":1,"workspaces":[],"profiles":[],"agentSetup":{"later":true,"profiles":[{"id":"claude","state":"set"}]},"actions":true}"#;
+        assert_eq!(without_set_up(whole).as_deref(), Some(r#"{"version":1,"workspaces":[],"profiles":[],"actions":true}"#));
+        for other in [r#"{"version":1,"workspaces":[]}"#, r#"It has "agentSetup":{} and is no list."#, "1"] {
+            assert_eq!(without_set_up(other), None, "{other}");
+        }
+    }
 
     /// Another computer keeps a conversation before it puts its agent to
     /// sleep, of many one after the other: who asks waits as long as that may

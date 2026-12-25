@@ -59,6 +59,8 @@ pub(super) enum Matter {
     Again(crate::again::Held),
     /// An agent of a computer that would lose these if it were put to sleep.
     Sleep { route: Connection, id: u32, lost: Vec<crate::asleep::Lost> },
+    /// Moonship is to go out of the agents of a computer.
+    TakeOut(String),
     /// Nothing: something happened, and is told.
     Told,
 }
@@ -334,6 +336,7 @@ impl Viewer {
             Matter::ResetKeys => self.change_keys(view, crate::app::shortcuts::Change::ResetAll),
             Matter::Again(held) => self.again_answered(view, held),
             Matter::Sleep { route, id, lost } => self.put_to_sleep_knowing(view, route, id, lost),
+            Matter::TakeOut(computer) => self.take_moonship_out(view, computer, matches!(question.check, Some((_, true)))),
             Matter::Told => {}
         }
     }

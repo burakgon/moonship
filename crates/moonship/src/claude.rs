@@ -291,7 +291,9 @@ pub fn change(install: bool) -> Result<(), String> {
 pub fn hooks(install: Option<bool>) -> Result<(), String> {
     let (_, path) = state().ok_or("there is no home folder")?;
     if let Some(install) = install {
+        crate::agents::setup::as_it_is()?;
         change(install).map_err(|why| format!("cannot change {}: {why}", path.display()))?;
+        crate::agents::setup::changed();
     }
     let (state, path) = state().ok_or("there is no home folder")?;
     let state = match state {
@@ -302,30 +304,6 @@ pub fn hooks(install: Option<bool>) -> Result<(), String> {
     };
     println!("claude\t{state}\t{}", path.display());
     Ok(())
-}
-
-/// Where the App keeps that it asked whether to add the hook, and what the
-/// user answered: beside the restore file, in the user's state folder.
-fn asked_file() -> Option<PathBuf> {
-    Some(crate::restore::path()?.with_file_name("claude-hook"))
-}
-
-/// Whether the App has asked already.
-pub fn asked() -> bool {
-    asked_file().is_some_and(|file| file.exists())
-}
-
-/// Keeps that the App asked, and what the user answered.
-pub fn answered(answer: &str) {
-    keep(asked_file(), answer);
-}
-
-fn keep(file: Option<PathBuf>, answer: &str) {
-    let Some(file) = file else { return };
-    let written = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, format!("{answer}\n")));
-    if let Err(e) = written {
-        eprintln!("moonship: cannot write {}: {e}", file.display());
-    }
 }
 
 #[cfg(test)]

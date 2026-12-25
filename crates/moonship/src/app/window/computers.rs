@@ -12,6 +12,7 @@ use crate::notifications::Read;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+mod setting_up;
 mod updates;
 
 /// How long the window waits for a computer it is to go to.
@@ -34,6 +35,8 @@ pub(super) struct Fleet {
     refused: HashMap<String, String>,
     /// Those that are brought up to date, and what is told of it.
     updates: updates::Updates,
+    /// Those whose agents are set up, and what is told of that.
+    set_ups: setting_up::SetUps,
     /// Those the user stopped while they connected: how that ends is no
     /// failure.
     stopped: HashSet<String>,
@@ -1092,6 +1095,9 @@ impl Viewer {
     /// hears, and a computer just added is shown.
     fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), Trouble>) {
         let asked = if doing == Doing::Connect { self.fleet.asked.remove(&name) } else { None };
+        if let (Doing::Remove, Ok(())) = (&doing, &result) {
+            self.not_owed(view, &name);
+        }
         match (doing, result) {
             (Doing::Add(..), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
                 self.leave_computers(view);
@@ -1193,6 +1199,7 @@ impl Viewer {
         for (route, alert) in due {
             self.deliver_alert(&route, alert);
         }
+        self.tend_set_ups(view);
         self.tell_others(view);
         if self.machine_blocked() && self.fleet.after.as_ref().is_some_and(|visit| visit.from.is_none()) {
             self.fleet.after = None;
@@ -1680,7 +1687,7 @@ impl Viewer {
     pub(super) fn machine_blocked(&self) -> bool {
         self.bar.is_none()
             || self.screen.is_some()
-            || self.hooking.is_some()
+            || self.setting_up.is_some()
             || self.confirmation.is_some()
             || self.finding.is_some()
             || self.agent_picker.is_some()

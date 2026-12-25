@@ -253,12 +253,13 @@ impl Viewer {
                 for (words, word) in card.elsewhere_head() {
                     menu.add(words, Offer::AgentsHead(word));
                 }
+                menu.rule();
                 if card.has_file() {
-                    menu.rule();
                     menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
-                    // What the menu's Install Moonship's Skill and Hook…
-                    // does: a part of setting up agents, so here too.
-                    menu.add("Install Moonship’s Skill and Hook…", Offer::Command(Command::SetUpAgents));
+                }
+                menu.add("Set Up Your Agents…", Offer::Command(Command::SetUpAgents));
+                if card.has_set_up() {
+                    menu.add("Take Moonship Out of These Agents…", Offer::AgentsHead("take-away"));
                 }
                 self.offer_at(view, menu, Some(under));
                 self.menu_to_end(under);
@@ -273,6 +274,11 @@ impl Viewer {
             }
             Outcome::Page(page) => self.open(&page),
             Outcome::Moonship(names) => self.update_moonship(view, names),
+            Outcome::SetUp(set) => {
+                if let Some(computer) = card.section().map(|section| section.computer.clone()) {
+                    self.press_set_up(view, &computer, set);
+                }
+            }
             Outcome::Where(under) => {
                 let mut menu = Menu::new();
                 for (computer, words) in card.update_places() {
@@ -391,6 +397,10 @@ impl Viewer {
             }
             let Some(bar) = bar else { continue };
             section.keeps = bar.projects.ready && bar.projects.updates;
+            if section.set_up != bar.projects.set_up {
+                section.set_up = bar.projects.set_up.clone();
+                view.request_frame();
+            }
             let mut now = updates_in(bar);
             // And those this window opened that it follows to their end.
             let followed = self.updates.get(&section.computer).map(crate::app::foot::Updates::followed).unwrap_or_default();
@@ -644,6 +654,11 @@ impl Viewer {
         match card.head_chosen(word, &view.waker()) {
             Outcome::Refresh => card.ask(&view.waker(), true),
             Outcome::Moonship(names) => self.update_moonship(view, names),
+            Outcome::SetUp(set) => {
+                if let Some(computer) = card.section().map(|section| section.computer.clone()) {
+                    self.press_set_up(view, &computer, set);
+                }
+            }
             _ => {}
         }
         view.request_frame();
@@ -682,7 +697,7 @@ impl Viewer {
     }
 
     /// Starts the profile in a Terminal on `computer`. Whether it did.
-    fn sign_in_there(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) -> bool {
+    pub(super) fn sign_in_there(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) -> bool {
         if computer != self.connection.name() && !self.go_to(view, computer) {
             return false;
         }
@@ -740,6 +755,7 @@ pub(super) fn section(connection: &Connection, bar: &Bar) -> Section {
     section.profiles = profiles;
     section.versions = bar.projects.ready && bar.projects.versions;
     section.keeps = bar.projects.ready && bar.projects.updates;
+    section.set_up = bar.projects.set_up.clone();
     section.take_updates(bar.updates());
     section.unread = !bar.projects.ready;
     section.updating = updates_in(bar);

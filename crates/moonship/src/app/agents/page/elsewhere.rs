@@ -351,20 +351,21 @@ impl Laid {
     }
 }
 
-/// The quiet line at the list's foot on the page of a computer that lacks
-/// accounts of this one.
+/// A quiet line at the list's foot on the page of a computer: that it lacks
+/// accounts of this one, or that Moonship is not set up in agents there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Lacking {
     rule: Rect,
     words: Vec<(String, Rect)>,
     button: (String, Rect),
+    spot: Spot,
     /// Moonship there is updated now, which the page tells over its list.
     waits: bool,
 }
 
 impl Lacking {
     pub(super) fn spot(&self) -> Option<(Spot, Rect)> {
-        (!self.waits).then_some((Spot::Elsewhere(At::Lacking), self.button.1))
+        (!self.waits).then(|| (self.spot.clone(), self.button.1))
     }
 
     pub(super) fn top(&self) -> i32 {
@@ -852,19 +853,25 @@ impl Agents {
         })
     }
 
-    /// Where that line stands in the list's column, from its foot up.
-    pub(super) fn lay_lacking(&self, list: Rect, scale: f64) -> Option<Lacking> {
-        let (words, button, signs) = self.lacking()?;
-        let waits = !signs && self.section().is_some_and(|section| self.moonship_goes(&section.computer));
+    /// Where the quiet lines stand in the list's column, from its foot up.
+    pub(super) fn lay_lacking(&self, list: Rect, scale: f64) -> Vec<Lacking> {
+        let accounts = self.lacking().map(|(words, button, signs)| {
+            let waits = !signs && self.section().is_some_and(|section| self.moonship_goes(&section.computer));
+            (words, button, Spot::Elsewhere(At::Lacking), waits)
+        });
+        let agents = self.not_set_up().map(|words| (words, "Set Up…".to_owned(), Spot::Set(Set::All), false));
         let px = |n: f64| (n * scale).round() as i32;
-        let room = list.width - px(36.);
-        let lines = lines_of(&words, Style::Message, room, 4, scale);
-        let high = px(12.) + px(WORDS) * lines.len() as i32 + px(8.) + px(BUTTON) + px(14.);
-        let y = list.y + list.height - high;
-        let x = list.x + px(18.);
-        let words = lines.into_iter().enumerate().map(|(at, line)| (line, Rect { x, y: y + px(12.) + px(WORDS) * at as i32, width: room, height: px(WORDS) })).collect();
-        let w = wide(Style::Entry, &button, scale) + px(22.);
-        Some(Lacking { rule: Rect { x: list.x, y, width: list.width, height: px(1.).max(1) }, words, button: (button, Rect { x, y: list.y + list.height - px(14.) - px(BUTTON), width: w.min(room), height: px(BUTTON) }), waits })
+        let (room, x) = (list.width - px(36.), list.x + px(18.));
+        let mut foot = list.y + list.height;
+        accounts.into_iter().chain(agents).map(|(words, button, spot, waits)| {
+            let lines = lines_of(&words, Style::Message, room, 4, scale);
+            let y = foot - (px(12.) + px(WORDS) * lines.len() as i32 + px(8.) + px(BUTTON) + px(14.));
+            let words = lines.into_iter().enumerate().map(|(at, line)| (line, Rect { x, y: y + px(12.) + px(WORDS) * at as i32, width: room, height: px(WORDS) })).collect();
+            let w = wide(Style::Entry, &button, scale) + px(22.);
+            let button = (button, Rect { x, y: foot - px(14.) - px(BUTTON), width: w.min(room), height: px(BUTTON) });
+            foot = y;
+            Lacking { rule: Rect { x: list.x, y, width: list.width, height: px(1.).max(1) }, words, button, spot, waits }
+        }).collect()
     }
 
     /// The Terminal the card shows: its computer, and its number there.
@@ -1771,8 +1778,8 @@ impl Agents {
         for (words, r) in &lacking.words {
             p.text(*r, words, Style::Message, Align::Start, theme.chrome.secondary);
         }
-        let (spot, off) = (Some(Spot::Elsewhere(At::Lacking)), lacking.waits);
-        the::button(p, lacking.button.1, &lacking.button.0, None, the::Kind::Plain, Face_::hover(self.hover == spot && !off).focused(self.focus == spot).off(off), theme);
+        let (spot, off) = (Some(&lacking.spot), lacking.waits);
+        the::button(p, lacking.button.1, &lacking.button.0, None, the::Kind::Plain, Face_::hover(self.hover.as_ref() == spot && !off).focused(self.focus.as_ref() == spot).off(off), theme);
     }
 
     /// The part of the card the Terminal is seen in: its view.
@@ -1838,8 +1845,9 @@ impl Agents {
     pub(super) fn describe_lacking(&self, lacking: &Lacking) -> String {
         let words: Vec<&str> = lacking.words.iter().map(|(words, _)| words.as_str()).collect();
         let dim = if lacking.waits { " dim" } else { "" };
-        let focused = if self.focus == Some(Spot::Elsewhere(At::Lacking)) { " focused" } else { "" };
-        format!("agents-lacking | {}\nbutton agents-{} {}{dim}{focused} | {}\n", words.join(" "), At::Lacking.word(), lacking.button.1, lacking.button.0)
+        let focused = if self.focus.as_ref() == Some(&lacking.spot) { " focused" } else { "" };
+        let what = if matches!(lacking.spot, Spot::Set(_)) { "not-set-up" } else { "lacking" };
+        format!("agents-{what} | {}\nbutton agents-{} {}{dim}{focused} | {}\n", words.join(" "), lacking.spot.word(), lacking.button.1, lacking.button.0)
     }
 }
 

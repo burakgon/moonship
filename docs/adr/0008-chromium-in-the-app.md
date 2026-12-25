@@ -241,7 +241,8 @@ compression can use the same files.
 
 The installed Moonship skill has an independent revision. To change its
 description or stub, append a new file under `crates/moonship/skills` and
-add it to `REVISIONS` in `agents.rs`. Preserve each published file exactly.
-The installer runs the new executable's `skill refresh`, and app launch
-also covers manual upgrades. Only byte-exact earlier stubs are migrated.
+add it to `REVISIONS` in `agents/setup.rs`. Preserve each published file
+exactly. The installer runs the new executable's `skill refresh`, and the
+Core that begins covers every other way an update comes (ADR-0072). Only
+byte-exact earlier stubs are migrated.
 The longer guide comes from `skill show` in the installed executable.

@@ -1,5 +1,5 @@
 //! The cards and menus that say what each field and choice does before it
-//! is used: the settings' lines and the state of Moonship's skill, the
+//! is used: the settings' lines and the state of the agents' setup, the
 //! captions of the form of a computer and of a phone's network, the place
 //! of new work, and the picker's list that goes on below.
 use super::*;
@@ -103,39 +103,29 @@ fn in_a_short_window_the_settings_scroll_and_the_row_with_the_keyboard_comes_int
 }
 
 #[test]
-fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
+fn the_row_of_agent_setup_says_for_which_agents_it_is_not_set_up() {
     let host = Client::new();
     // Claude Code and Codex are on this computer: their folders are.
     for folder in [".claude", ".codex"] {
         std::fs::create_dir_all(host.0.join(folder)).unwrap();
     }
     let mut app = App::start(&host, &["app", "--control"]);
-    let open = |app: &mut App| {
-        app.ask("settings general");
-        see(app, "\nsetting-skill state ");
-        app.scene()
-    };
-    let close = |app: &mut App| {
-        app.ask("command 1");
-        until(|| !app.scene().contains("\nsetting card "));
-    };
-    let scene = open(&mut app);
-    assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("Not set up"));
+    app.ask("settings general");
+    let state = "setting-agent-setup state ";
+    see(&mut app, " Not set up\n");
+    let scene = app.scene();
+    assert_eq!(says(&scene, state).as_deref(), Some("Not set up"));
     assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up…")), "{scene}");
-    assert_eq!(says(&scene, "setting-line moonships-skill-and-hook ").as_deref(), Some("Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the mod for Claude Code, the extension for Pi."));
+    assert_eq!(says(&scene, "setting-line agent-setup ").as_deref(), Some("They can ask each other, use the browser and run servers in tabs."));
     // The state stands left of the button, in the row's middle.
-    let (state, button) = (rect_of(&scene, "setting-skill state "), rect_of(&scene, "setting agents "));
-    assert!(state[0] + state[2] <= button[0] && (state[1] + state[3] / 2 - (button[1] + button[3] / 2)).abs() <= 1, "{scene}");
-    close(&mut app);
+    let (at, button) = (rect_of(&scene, state), rect_of(&scene, "setting agents "));
+    assert!(at[0] + at[2] <= button[0] && (at[1] + at[3] / 2 - (button[1] + button[3] / 2)).abs() <= 1, "{scene}");
+    // It follows what a command does, while it is open.
     host.ok(&["skill", "setup", "--agent", "claude"]);
-    let scene = open(&mut app);
-    assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("Set up for Claude Code"));
-    assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up…")), "{scene}");
-    close(&mut app);
+    until(|| says(&app.scene(), state).as_deref() == Some("Not set up for Codex"));
     host.ok(&["skill", "setup"]);
-    let scene = open(&mut app);
-    assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("✓ Set up"));
-    assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up Again…")), "{scene}");
+    until(|| says(&app.scene(), state).as_deref() == Some("✓ Set up"));
+    assert!(app.scene().lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Show")), "{}", app.scene());
     // The Agents page is Settings' Agents section (0.30).
     app.ask("settings agents");
     see(&mut app, "\nagents page ");

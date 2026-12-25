@@ -2567,11 +2567,6 @@ pub(super) fn as_designed(host: &Client) {
     signed_in(host);
     std::fs::write(host.0.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = ~/.claude-work\nprogram = {}\narguments = --chrome\n", host.0.join("usage-claude").display())).unwrap();
     std::fs::create_dir_all(host.0.join(".claude-work")).unwrap();
-    // Asked about Claude Code's hook and mod before, and answered.
-    std::fs::create_dir_all(host.0.join("state")).unwrap();
-    for asked in ["state/claude-hook", "state/claude-mod-asked"] {
-        std::fs::write(host.0.join(asked), "no\n").unwrap();
-    }
     github_fixture(host);
     git(host, &["commit", "-qm", "First", "--allow-empty"]);
     let orbit = host.0.join("Orbit").canonicalize().unwrap().to_str().unwrap().to_owned();

@@ -109,7 +109,10 @@ impl Viewer {
             card.others = others.clone();
             view.request_frame();
         }
-        if self.bar.as_mut().is_some_and(|bar| bar.tell_others(others)) {
+        // One line at a time: a newer Moonship comes first, of this
+        // computer's too.
+        let lack = self.lack_set_up(Instant::now()).filter(|_| !waits);
+        if self.bar.as_mut().is_some_and(|bar| bar.tell_others(others.or(lack))) {
             view.request_frame();
         }
     }
@@ -149,6 +152,7 @@ impl Viewer {
             Some(Others::Behind(_)) => self.update_computers(view),
             Some(Others::Going(..) | Others::Updated(_)) => self.open_computers(view, None),
             Some(Others::Refused(names)) => self.open_computers(view, names.first().map(String::as_str)),
+            Some(Others::Lack(_)) => self.ask_about_agents(view),
             None => {}
         }
     }
@@ -156,12 +160,17 @@ impl Viewer {
     /// The × of that line: nothing more is offered for this version. What is
     /// updated all the same is told still.
     pub(super) fn put_others_away(&mut self, view: View) {
-        self.fleet.updates.round.clear();
-        self.fleet.updates.away = Some(true);
-        if let Some(path) = put_away()
-            && let Err(e) = crate::restore::write(&path, env!("CARGO_PKG_VERSION").as_bytes())
-        {
-            eprintln!("moonship: {}: {e}", path.display());
+        match self.bar.as_ref().and_then(Bar::others).cloned() {
+            Some(Others::Lack(names)) => self.put_lack_away(view, &names),
+            _ => {
+                self.fleet.updates.round.clear();
+                self.fleet.updates.away = Some(true);
+                if let Some(path) = put_away()
+                    && let Err(e) = crate::restore::write(&path, env!("CARGO_PKG_VERSION").as_bytes())
+                {
+                    eprintln!("moonship: {}: {e}", path.display());
+                }
+            }
         }
         // The pointer is on it: nobody is about to press a row.
         if let Some(bar) = &mut self.bar {

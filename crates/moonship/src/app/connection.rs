@@ -753,6 +753,12 @@ impl Connection {
     pub fn updates(&self, words: &[String]) -> Result<String, String> {
         self.asked(&Request::Updates(words.to_vec()))
     }
+    /// Asks how Moonship is set up in the agents of this computer, or says
+    /// what the person wants of it (`Request::Setup`): how all of it stands
+    /// then, as JSON, or why not. Blocks until it is done there.
+    pub fn set_up(&self, words: &[&str]) -> Result<String, String> {
+        self.asked(&Request::Setup(words.iter().map(|word| (*word).to_owned()).collect()))
+    }
     /// What Terminal `id` of this computer printed, as it is kept.
     pub fn printed(&self, id: u32) -> Result<String, String> {
         self.asked(&Request::Text { id })

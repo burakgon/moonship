@@ -317,7 +317,7 @@ pub enum Outcome {
     /// was the last step, which closes it.
     Talk(String, String, bool),
     /// The Welcome page on its agents, where the computer has none:
-    /// "Set Up an Agent…".
+    /// "Add an Agent…".
     SetUp,
 }
 
@@ -520,7 +520,7 @@ const AGENTS: &str = "Agents…";
 /// The button of the wide card under "+", which Return presses.
 const OPEN: &str = "Open";
 /// The way out where the computer has no agent: the Welcome page on them.
-const SET_UP: &str = "Set Up an Agent…";
+const ADD_ONE: &str = "Add an Agent…";
 
 /// That line, laid out: its label; the profile's arguments, and whether
 /// they are cut there; what follows them quietly, the variables or
@@ -589,7 +589,7 @@ struct Layout {
     rows: Vec<(Row, Rect)>,
     rules: Vec<Rect>,
     missing: Option<Rect>,
-    /// "Set Up an Agent…" under it.
+    /// "Add an Agent…" under it.
     set_up: Option<Rect>,
     add: Option<Rect>,
     models: Vec<(Choice, Rect)>,
@@ -2533,7 +2533,7 @@ impl AgentPicker {
             if lit {
                 p.fill(r, 8., c.hover);
             }
-            p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, SET_UP, Style::Quiet, Align::Start, theme.accent());
+            p.text(Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }, ADD_ONE, Style::Quiet, Align::Start, theme.accent());
         }
         for (r, part, door, icon, words) in [(layout.add, Part::Add, Door::New, Icon::Plus, NEW), (layout.agents, Part::Agents, Door::Agents, Icon::Settings, AGENTS)] {
             if let Some(r) = r {
@@ -2968,7 +2968,7 @@ impl AgentPicker {
                 out += &format!("picker-note {r} {missing}\n");
             }
             if let Some(r) = layout.set_up.filter(|r| layout.seen(*r)) {
-                out += &format!("button picker-set-up {r} {SET_UP}\n");
+                out += &format!("button picker-set-up {r} {ADD_ONE}\n");
             }
             if let Some(r) = layout.add.filter(|r| layout.seen(*r)) {
                 out += &format!("button picker-add {r} {NEW}\n");

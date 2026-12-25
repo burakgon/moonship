@@ -166,7 +166,7 @@ An agent with nothing to do still holds its memory, often hundreds of megabytes.
 
 ## Agents that work together
 
-Every terminal has `moonship` on its path. With the skill from **Install Moonship’s Skill and Hook…**, an agent can ask another one for a review, hand it a test to write, run your server in a tab beside its own and look at the page in the browser. You see each of them at work and can answer in its tab.
+Every terminal has `moonship` on its path. Once you pressed **Set Up Your Agents…**, on all your computers at once, an agent can ask another one for a review, hand it a test to write, run your server in a tab beside its own and look at the page in the browser. You see each of them at work and can answer in its tab.
 
 ```sh
 moonship ask codex "Which edge case did I miss?"

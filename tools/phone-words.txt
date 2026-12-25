@@ -27,6 +27,7 @@ file consult/console.rs
 file conversations/opencode.rs
 file cookies/
 file core/far.rs
+file core/setup.rs
 file core/signing.rs
 file core/updates.rs
 file crash.rs

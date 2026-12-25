@@ -104,7 +104,7 @@ impl Viewer {
     /// written stays.
     pub(super) fn terminals_ended(&mut self, view: View, route: &Connection) {
         if self.connection.same(route) {
-            (self.finding, self.agent_picker, self.renaming, self.hooking) = (None, None, None, None);
+            (self.finding, self.agent_picker, self.renaming, self.setting_up) = (None, None, None, None);
             self.leave_front(view);
         }
         self.keep_reviews(route);

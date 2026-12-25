@@ -108,7 +108,7 @@ const SAID: Style = Style::Quiet;
 /// Words of `style` in lines, each with every word that fits in `room`
 /// points: a path is never cut. A word wider than the room has a line of
 /// its own.
-fn filled(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
+pub fn filled(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
     let (mut rows, mut start, mut end, mut at) = (Vec::new(), 0, 0, 0);
     for word in text.split(' ') {
         let after = at + word.len();
@@ -124,7 +124,7 @@ fn filled(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
 
 /// A paragraph in lines no wider than `room` points, as even as that many
 /// lines can be, so that none ends in a word alone.
-fn even(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
+pub fn even(text: &str, style: Style, room: f64) -> Vec<Range<usize>> {
     let rows = filled(text, style, room);
     if rows.len() < 2 {
         return rows;
@@ -309,11 +309,6 @@ impl Question {
         cancel.into_iter().chain(other).chain([(Part::Accept, layout.accept)]).chain(check).find(|(_, r)| r.contains(x, y)).map(|(part, _)| part)
     }
 
-    /// Whether a pixel of the window is the card's.
-    pub fn inside(&self, x: f64, y: f64, size: (usize, usize), scale: f64) -> bool {
-        self.lay_out(size, scale).card.contains(x, y)
-    }
-
     fn press(&mut self, part: Part) -> Option<Part> {
         match part {
             Part::Accept if self.waits => None,
@@ -496,7 +491,8 @@ impl Question {
     /// Every line it shows, from its title to its answers: what each says
     /// first after `says`, `failed` or `note`, and after a plus where it goes
     /// on from the line before; its block's lines after `file`.
-    pub fn read(&self, size: (usize, usize), scale: f64) -> String {
+    #[cfg(test)]
+    fn read(&self, size: (usize, usize), scale: f64) -> String {
         let layout = self.lay_out(size, scale);
         let mut out = format!("title {}", self.title);
         let line = |(tone, text, _, more): &Line, quiet: &str| {

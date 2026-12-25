@@ -1,0 +1,980 @@
+//! What Moonship sets up in the agents of this computer, and keeps so once
+//! the person said yes (ADR 0072): its skill, its hooks, Claude Code's mod
+//! and Pi's extension, in each agent's usual folder and in every one a
+//! profile has its agent keep its own in.
+//!
+//! The Core looks after it beside its loop (`core/setup.rs`): as it begins,
+//! as an agent or a profile comes, and before one starts in a folder of its
+//! own. What the yes holds for is put there; what an earlier Moonship put is
+//! brought up to date whatever was said, but only where it is as Moonship
+//! wrote it. A file the person changed stays theirs until they say
+//! otherwise, and what they took away stays away.
+
+use super::{Agent, CODEX_COMMAND, Paths, SETS_UP, same};
+use crate::chat::js::J;
+use crate::claude::{self, mods};
+use crate::hooks;
+use crate::profiles::Profiles;
+use note::{Note, Put};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+mod command;
+mod note;
+#[cfg(test)]
+mod tests;
+
+pub use command::{changed, run, status};
+
+/// The line that marks a skill file as Moonship's.
+const MARK: &str = r#"<!-- Installed by "moonship skill setup". Remove it with "moonship skill remove". -->"#;
+
+// Keep one copy of each published stub. A byte-for-byte match on an
+// earlier edition lets us update automatically without overwriting edits
+// or downgrading a newer installation. v1 and v2 predate version markers.
+// Append a revision only when the installed skill changes. The guide itself
+// always comes from the current binary.
+const REVISIONS: &[&str] = &[
+    include_str!("../../skills/moonship-v1.md"),
+    include_str!("../../skills/moonship-v2.md"),
+    include_str!("../../skills/moonship-v3.md"),
+    include_str!("../../skills/moonship-v4.md"),
+    include_str!("../../skills/moonship-v5.md"),
+    include_str!("../../skills/moonship-v6.md"),
+    include_str!("../../skills/moonship-v7.md"),
+    include_str!("../../skills/moonship-v8.md"),
+    include_str!("../../skills/moonship-v9.md"),
+    include_str!("../../skills/moonship-v10.md"),
+    include_str!("../../skills/moonship-v11.md"),
+];
+pub const SKILL_VERSION: usize = REVISIONS.len();
+
+/// The same of the extension for Pi, whose mark is its first line.
+const EXTENSION_MARK: &str = r#"// Installed by "moonship skill setup". Remove it with "moonship skill remove"."#;
+const EXTENSIONS: &[&str] = &[include_str!("../../extensions/pi-v1.js"), include_str!("../../extensions/pi-v2.js")];
+
+/// The most a file of Moonship's is read to.
+const LARGEST: u64 = 1 << 20;
+
+/// How long whoever asks for something waits for another program that sets
+/// up the agents; and a start, which goes on without it.
+const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE_OF_A_START: Duration = Duration::from_millis(500);
+
+/// What a Core answers to words of another version.
+pub const UNKNOWN: &str = "This Moonship does not know that of setting up agents.";
+
+/// The member of a list of projects that tells how the agents of its
+/// computer are set up ([`Told::list`]).
+pub const LISTED: &str = "agentSetup";
+
+/// What Moonship adds to an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Skill,
+    Hook,
+    Mod,
+    Extension,
+}
+
+const PARTS: [Part; 4] = [Part::Skill, Part::Hook, Part::Mod, Part::Extension];
+
+impl Part {
+    /// As `moonship skill setup` and its card name it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Part::Skill => "skill",
+            Part::Hook => "hook",
+            Part::Mod => "mod",
+            Part::Extension => "extension",
+        }
+    }
+
+    pub fn named(word: &str) -> Option<Part> {
+        PARTS.into_iter().find(|part| part.word() == word)
+    }
+
+    /// Every edition of the file it is, the newest last; none of a hook,
+    /// which is a part of a file of the agent's, nor of the mod, a folder.
+    fn editions(self) -> &'static [&'static str] {
+        match self {
+            Part::Skill => REVISIONS,
+            Part::Extension => EXTENSIONS,
+            Part::Hook | Part::Mod => &[],
+        }
+    }
+
+    fn mark(self) -> &'static str {
+        if self == Part::Extension { EXTENSION_MARK } else { MARK }
+    }
+}
+
+/// What is where an agent reads Moonship's skill, or loads its extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skill {
+    /// This version's.
+    Current,
+    /// Moonship's, as another version wrote it, or as edited since.
+    Outdated,
+    Missing,
+    /// One of the same name that Moonship did not write.
+    Foreign,
+    /// One that cannot be read.
+    Unreadable,
+}
+
+pub fn skill_state(path: &Path) -> Skill {
+    state_of(path, Part::Skill)
+}
+
+/// The same of the extension at `path`.
+pub fn extension_state(path: &Path) -> Skill {
+    state_of(path, Part::Extension)
+}
+
+fn state_of(path: &Path, part: Part) -> Skill {
+    match found_at(part, path, None) {
+        Found::Current => Skill::Current,
+        Found::Earlier | Found::Later | Found::Edited => Skill::Outdated,
+        Found::Nothing => Skill::Missing,
+        Found::Anothers => Skill::Foreign,
+        Found::Unread(_) => Skill::Unreadable,
+    }
+}
+
+/// Where this computer has what Moonship sets up: the usual folder of each
+/// agent, the one where agents share skills, and Moonship's own state.
+#[derive(Debug, Clone)]
+struct Here {
+    homes: Vec<(Agent, PathBuf)>,
+    skills: PathBuf,
+    state: PathBuf,
+}
+
+impl Here {
+    fn now() -> Result<Here, String> {
+        let skills = SETS_UP.into_iter().filter(|agent| *agent != Agent::Claude).find_map(|agent| Some(agent.skill()?.parent()?.parent()?.to_owned()));
+        let state = crate::restore::path().and_then(|path| Some(path.parent()?.to_owned()));
+        let homes = SETS_UP.into_iter().filter_map(|agent| Some((agent, agent.home()?))).collect();
+        skills.zip(state).map(|(skills, state)| Here { homes, skills, state }).ok_or_else(|| "there is no home folder".to_owned())
+    }
+
+    fn home(&self, agent: Agent) -> Option<&Path> {
+        self.homes.iter().find(|(of, _)| *of == agent).map(|(_, home)| home.as_path())
+    }
+
+    /// The agents that are here: by their folder, or by their program.
+    fn agents(&self) -> Vec<Agent> {
+        let paths = Paths::default();
+        self.homes.iter().filter(|(agent, home)| home.is_dir() || paths.find(agent.name()).is_some()).map(|(agent, _)| *agent).collect()
+    }
+
+    /// Where `part` goes for `agent`, whose own is in `home`; none where it
+    /// has no such part.
+    fn path(&self, part: Part, agent: Agent, home: &Path) -> Option<PathBuf> {
+        match part {
+            Part::Skill => Some(agent.skill_in(home).unwrap_or_else(|| self.skills.join("moonship").join("SKILL.md"))),
+            Part::Hook => agent.hook_in(home).map(|(path, _)| path),
+            Part::Mod => (agent == Agent::Claude).then(|| self.state.join(mods::FOLDER)),
+            Part::Extension => agent.extension_in(home),
+        }
+    }
+}
+
+/// Where an agent keeps its own: its usual folder, or one that a profile has
+/// it keep its own in.
+#[derive(Debug, Clone, PartialEq)]
+struct Place {
+    agent: Agent,
+    home: PathBuf,
+    /// The first profile whose own folder it is, where it is not the
+    /// agent's usual one.
+    own: Option<String>,
+    /// All that keep theirs there, by their ids.
+    profiles: Vec<String>,
+}
+
+/// The places of `agents`: of each its usual one, then those its profiles
+/// have it keep its own in, each once.
+fn places(here: &Here, agents: &[Agent], profiles: &Profiles) -> Vec<Place> {
+    let mut places: Vec<Place> = Vec::new();
+    for &agent in agents {
+        let Some(usual) = here.home(agent) else { continue };
+        let first = places.len();
+        places.push(Place { agent, home: usual.to_owned(), own: None, profiles: Vec::new() });
+        for profile in profiles.offered(&[agent]) {
+            let at = match profile.keeps() {
+                None => first,
+                Some(home) => places[first..].iter().position(|place| same(&place.home, &home)).map_or(places.len(), |at| first + at),
+            };
+            if at == places.len() {
+                places.push(Place { agent, home: profile.keeps().unwrap_or_default(), own: Some(profile.id()), profiles: Vec::new() });
+            }
+            places[at].profiles.push(profile.id());
+        }
+    }
+    places
+}
+
+/// One thing of Moonship's in the one place it goes to.
+#[derive(Debug, Clone, PartialEq)]
+struct Piece {
+    part: Part,
+    path: PathBuf,
+    /// The agents it is for: more than one where they share a skill, and
+    /// none where the one it was for is gone.
+    agents: Vec<Agent>,
+    /// The folder its agent keeps its own in, and the profile whose own
+    /// that is where it is not the agent's usual one.
+    home: PathBuf,
+    own: Option<String>,
+    /// The profiles that have it.
+    profiles: Vec<String>,
+    found: Found,
+}
+
+/// What is in the place of a piece.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Found {
+    Nothing,
+    /// As this Moonship has it.
+    Current,
+    /// As an earlier one, or a later one, put it.
+    Earlier,
+    Later,
+    /// Moonship's by its mark, and as no Moonship wrote it.
+    Edited,
+    Anothers,
+    /// It cannot be read: why.
+    Unread(String),
+}
+
+/// How a piece stands, by what is there and by what is noted of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stand {
+    There,
+    Earlier,
+    /// Not there, and Moonship never put it there.
+    Never,
+    /// Not there, though Moonship put it: somebody took it away.
+    Gone,
+    Changed,
+    Anothers,
+    /// One of the two, which the person keeps.
+    Kept,
+    Cannot(String),
+}
+
+impl Stand {
+    fn word(&self) -> &'static str {
+        match self {
+            Stand::There => "there",
+            Stand::Earlier => "earlier",
+            Stand::Never => "never",
+            Stand::Gone => "gone",
+            Stand::Changed => "changed",
+            Stand::Anothers => "anothers",
+            Stand::Kept => "kept",
+            Stand::Cannot(_) => "cannot",
+        }
+    }
+}
+
+impl Piece {
+    fn hook(&self) -> &'static str {
+        if self.agents.first() == Some(&Agent::Codex) { CODEX_COMMAND } else { claude::COMMAND }
+    }
+
+    /// Whether more than one kind of agent reads it, whichever of them are
+    /// here: that it is there does not tell for whom it was put.
+    fn shared(&self) -> bool {
+        self.part == Part::Skill && !self.agents.contains(&Agent::Claude)
+    }
+
+    fn look(&mut self, note: &Note) {
+        self.found = match self.part {
+            Part::Hook => match hooks::state(&self.path, self.hook()) {
+                hooks::State::Installed => Found::Current,
+                hooks::State::NotFound | hooks::State::NotInstalled => Found::Nothing,
+                hooks::State::Unreadable => Found::Unread("it is not valid JSON".into()),
+            },
+            Part::Mod => match mods::state(&self.path) {
+                Skill::Missing => Found::Nothing,
+                Skill::Current => Found::Current,
+                _ => Found::Earlier,
+            },
+            part => found_at(part, &self.path, note.of(&self.path)),
+        };
+    }
+
+    fn stand(&self, note: &Note) -> Stand {
+        let noted = note.of(&self.path);
+        match &self.found {
+            Found::Current | Found::Later => Stand::There,
+            Found::Earlier => Stand::Earlier,
+            Found::Nothing if noted.is_some() => Stand::Gone,
+            Found::Nothing => Stand::Never,
+            Found::Edited | Found::Anothers if noted.is_some_and(|put| put.kept) => Stand::Kept,
+            Found::Edited => Stand::Changed,
+            Found::Anothers => Stand::Anothers,
+            Found::Unread(why) => Stand::Cannot(why.clone()),
+        }
+    }
+
+    /// Whether the folder of its agent is there, or the agent makes nothing
+    /// of one that is there before it: that of a profile it makes itself, as
+    /// it first starts.
+    fn has_a_place(&self) -> bool {
+        self.own.is_none() || self.part == Part::Mod || self.home.is_dir()
+    }
+
+    /// Puts it there.
+    fn put(&self) -> Result<(), String> {
+        let folder = self.path.parent().ok_or("it has no folder")?;
+        match self.part {
+            Part::Mod => mods::put(&self.path),
+            Part::Hook => {
+                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+                hooks::change(&self.path, self.hook(), true)
+            }
+            Part::Skill | Part::Extension => {
+                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+                // Where a link leads, if it is kept elsewhere: the link stays.
+                let newest = self.part.editions().last().copied().unwrap_or_default();
+                hooks::write(&hooks::kept(&self.path)?, Some(newest.to_owned()), false)
+            }
+        }
+    }
+
+    /// Takes it away. Of a file kept elsewhere the link alone goes, where
+    /// the agent reads it.
+    fn take(&self) -> Result<(), String> {
+        match self.part {
+            Part::Mod => mods::remove(&self.path),
+            Part::Hook => hooks::change(&self.path, self.hook(), false),
+            Part::Skill | Part::Extension => {
+                hooks::write(&self.path, None, false)?;
+                // Its folder goes with it, if nothing else of the user's is there.
+                if let Some(folder) = self.path.parent() {
+                    let _ = std::fs::remove_dir(folder);
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// What is at `path`, where the file that `part` is goes, by what Moonship
+/// noted as it put it there.
+fn found_at(part: Part, path: &Path, noted: Option<&Put>) -> Found {
+    let unread = || Found::Unread("it cannot be read".into());
+    match std::fs::metadata(path) {
+        // A link that leads nowhere is one of the person's.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return if hooks::is_link(path) { unread() } else { Found::Nothing },
+        Ok(meta) if meta.is_file() && meta.len() <= LARGEST => {}
+        Ok(meta) if meta.is_file() => return Found::Anothers,
+        _ => return unread(),
+    }
+    std::fs::read(path).map_or_else(|_| unread(), |bytes| told_apart(part, &bytes, noted))
+}
+
+fn told_apart(part: Part, bytes: &[u8], noted: Option<&Put>) -> Found {
+    let editions = part.editions();
+    if let Some(at) = editions.iter().rposition(|edition| bytes == edition.as_bytes()) {
+        return if at + 1 == editions.len() { Found::Current } else { Found::Earlier };
+    }
+    let theirs = |edition: usize| if edition > editions.len() { Some(Found::Later) } else { None };
+    if let Some(put) = noted.filter(|put| !put.sum.is_empty() && put.sum == sum(bytes)) {
+        return theirs(put.edition).unwrap_or(Found::Earlier);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) if text.lines().any(|line| line == part.mark()) => theirs(edition_said(text)).unwrap_or(Found::Edited),
+        _ => Found::Anothers,
+    }
+}
+
+/// The edition a skill says it is; 0 where it says none.
+fn edition_said(text: &str) -> usize {
+    text.lines().find_map(|line| line.strip_prefix("<!-- Moonship skill version ")?.strip_suffix(" -->")?.parse().ok()).unwrap_or(0)
+}
+
+fn sum(bytes: &[u8]) -> String {
+    crate::sys::sha256(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Every piece in `places`: the skills, the hooks, the mod and the
+/// extensions of the usual ones, then all in each folder of a profile's.
+fn pieces(here: &Here, places: &[Place]) -> Vec<Piece> {
+    let add = |pieces: &mut Vec<Piece>, part: Part, place: &Place| {
+        let Some(path) = here.path(part, place.agent, &place.home) else { return };
+        match pieces.iter_mut().find(|piece| piece.part == part && same(&piece.path, &path)) {
+            Some(piece) => {
+                if !piece.agents.contains(&place.agent) {
+                    piece.agents.push(place.agent);
+                }
+                piece.profiles.extend(place.profiles.iter().cloned());
+            }
+            None => pieces.push(Piece { part, path, agents: vec![place.agent], home: place.home.clone(), own: place.own.clone(), profiles: place.profiles.clone(), found: Found::Nothing }),
+        }
+    };
+    let mut pieces = Vec::new();
+    for part in PARTS {
+        places.iter().filter(|place| place.own.is_none()).for_each(|place| add(&mut pieces, part, place));
+    }
+    for place in places.iter().filter(|place| place.own.is_some()) {
+        PARTS.into_iter().for_each(|part| add(&mut pieces, part, place));
+    }
+    pieces
+}
+
+/// What is to be done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Wish<'a> {
+    /// What an earlier Moonship put brought up to date, and no more.
+    Renewed,
+    /// That, and what the yes holds for: as the Core does by itself.
+    Covered,
+    /// All of it, what was taken away too: the person asks for it.
+    All,
+    /// The same of one profile.
+    Of(&'a str),
+    /// Moonship's in place of what is at this path.
+    Over(&'a Path),
+    /// Moonship's away: `all` of it, or what the agents have that it is
+    /// about, and nothing of the others'.
+    Away { all: bool },
+}
+
+/// What was done to a piece, or would be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Create,
+    Update,
+    Replace,
+    Add,
+    Remove,
+    /// Nothing to do: as it was asked to be already.
+    Unchanged,
+    /// Nothing to do: there is nothing of Moonship's there.
+    Absent,
+    /// The person's own, or another's: not Moonship's to change.
+    LeftAlone,
+}
+
+impl Action {
+    fn word(self, dry: bool) -> &'static str {
+        match (self, dry) {
+            (Action::Create, false) => "created",
+            (Action::Create, true) => "to create",
+            (Action::Update, false) => "updated",
+            (Action::Update, true) => "to update",
+            (Action::Replace, false) => "replaced",
+            (Action::Replace, true) => "to replace",
+            (Action::Add, false) => "added",
+            (Action::Add, true) => "to add",
+            (Action::Remove, false) => "removed",
+            (Action::Remove, true) => "to remove",
+            (Action::Unchanged, _) => "unchanged",
+            (Action::Absent, _) => "not there",
+            (Action::LeftAlone, _) => "left alone",
+        }
+    }
+
+    fn changes(self) -> bool {
+        matches!(self, Action::Create | Action::Update | Action::Replace | Action::Add | Action::Remove)
+    }
+}
+
+/// What came of a piece.
+struct Step {
+    at: usize,
+    action: Action,
+    /// Why it could not be done, if it could not.
+    problem: Option<String>,
+    /// How many of Codex's hooks move when Moonship's goes: Codex knows
+    /// the hooks it was told to trust by their places.
+    moved: usize,
+}
+
+/// All that Moonship sets up on this computer, as it stands.
+struct Setup {
+    here: Here,
+    note: Note,
+    /// As its file has it: none where there is none.
+    kept: Option<Note>,
+    agents: Vec<Agent>,
+    places: Vec<Place>,
+    pieces: Vec<Piece>,
+    /// Those of every agent, also of one that is not here or not asked
+    /// about: what is noted of them stays.
+    every: Vec<Piece>,
+    /// What could not be done of the last wish, by the path it was about.
+    failed: Vec<(PathBuf, String)>,
+}
+
+impl Setup {
+    /// Reads how it stands for `agents`. Where Moonship kept nothing of it,
+    /// as one of before did not, what is on the disk says what the person
+    /// said.
+    fn look(here: Here, agents: Vec<Agent>, profiles: &Profiles) -> Setup {
+        let kept = Note::read(&here.state);
+        let every = pieces(&here, &places(&here, &SETS_UP, profiles));
+        let places = places(&here, &agents, profiles);
+        let mut setup = Setup { note: kept.clone().unwrap_or_default(), kept, agents, pieces: pieces(&here, &places), every, places, here, failed: Vec::new() };
+        setup.others_there();
+        setup.look_again();
+        if setup.kept.is_none() {
+            setup.as_it_was();
+        }
+        setup.remember();
+        setup
+    }
+
+    /// Files of Moonship's that no agent found here reads: one an agent
+    /// left behind, which an agent Moonship does not know may read. They
+    /// are kept up to date and nothing else.
+    fn others_there(&mut self) {
+        let here = &self.here;
+        let usual = here.homes.iter().flat_map(|(agent, home)| PARTS.into_iter().filter_map(|part| Some((part, here.path(part, *agent, home)?))));
+        let noted = self.note.put.iter().map(|put| (put.part, put.path.clone()));
+        for (part, path) in usual.chain(noted).filter(|(part, _)| *part != Part::Hook).collect::<Vec<_>>() {
+            if !path.exists() || self.pieces.iter().any(|piece| same(&piece.path, &path)) {
+                continue;
+            }
+            self.pieces.push(Piece { part, home: path.parent().unwrap_or(&path).to_owned(), path, agents: Vec::new(), own: None, profiles: Vec::new(), found: Found::Nothing });
+        }
+    }
+
+    fn look_again(&mut self) {
+        for piece in &mut self.pieces {
+            piece.look(&self.note);
+        }
+    }
+
+    /// What an earlier Moonship left: an agent that has something of its own
+    /// from it has it by the person's yes, with all its accounts. A skill
+    /// that agents share tells that only of one which has nothing else. What
+    /// it asked by itself and was refused stays refused.
+    fn as_it_was(&mut self) {
+        for piece in &mut self.every {
+            piece.look(&self.note);
+        }
+        let there = |piece: &Piece| !matches!(piece.found, Found::Nothing | Found::Anothers | Found::Unread(_));
+        for agent in SETS_UP {
+            let theirs = || self.every.iter().filter(|piece| piece.agents.contains(&agent));
+            let own = theirs().any(|piece| !piece.shared());
+            if theirs().filter(|piece| !own || !piece.shared()).any(there) {
+                self.note.cover(format!("{}@*", agent.name()));
+            }
+        }
+        let (hook, mods) = earlier_answers(&self.here.state);
+        let taken: Vec<Piece> = self.every.iter().filter(|piece| {
+            piece.agents.contains(&Agent::Claude) && piece.own.is_none() && piece.found == Found::Nothing && (piece.part == Part::Hook && hook.is_some() || piece.part == Part::Mod && mods.as_deref() == Some("no"))
+        }).cloned().collect();
+        if hook.is_some() && self.note.covers.is_empty() && !taken.is_empty() {
+            self.note.said = Some(false);
+        }
+        for piece in taken {
+            self.note.put.push(Put { part: piece.part, path: piece.path, edition: 0, sum: String::new(), kept: false });
+        }
+    }
+
+    /// Notes what is there of Moonship's, whoever put it, and forgets what
+    /// went with the folder it was in.
+    fn remember(&mut self) {
+        for piece in &self.pieces {
+            let edition = match piece.found {
+                Found::Current | Found::Earlier | Found::Later | Found::Edited => std::fs::read(&piece.path).ok().filter(|_| !piece.part.editions().is_empty()),
+                _ => continue,
+            };
+            let (edition, sum) = match &edition {
+                Some(bytes) if piece.found != Found::Edited => {
+                    let known = piece.part.editions().iter().rposition(|edition| bytes == edition.as_bytes());
+                    (known.map_or_else(|| self.note.of(&piece.path).map_or(0, |put| put.edition).max(edition_said(&String::from_utf8_lossy(bytes))), |at| at + 1), sum(bytes))
+                }
+                _ => (0, String::new()),
+            };
+            match self.note.put.iter_mut().find(|put| put.path == piece.path) {
+                // What it was before the person changed it stays noted.
+                Some(put) if piece.found != Found::Edited => (put.edition, put.sum, put.kept) = (edition, sum, false),
+                Some(_) => {}
+                None => self.note.put.push(Put { part: piece.part, path: piece.path.clone(), edition, sum, kept: false }),
+            }
+        }
+        let every = &self.every;
+        self.note.put.retain(|put| {
+            let piece = every.iter().find(|piece| piece.path == put.path);
+            put.path.exists() && (put.part != Part::Hook || piece.is_some()) || piece.is_some_and(|piece| piece.part == Part::Mod || piece.shared() || piece.home.is_dir())
+        });
+    }
+
+    fn covered(&self, piece: &Piece) -> bool {
+        match piece.profiles.as_slice() {
+            [] => piece.agents.iter().any(|agent| self.note.covers(&format!("{}@", agent.name()))),
+            profiles => profiles.iter().any(|id| self.note.covers(id)),
+        }
+    }
+
+    /// What `wish` does to each piece, or would; `force` puts Moonship's in
+    /// place of a changed one and of another's too.
+    fn steps(&self, wish: Wish<'_>, force: bool) -> Vec<Step> {
+        self.pieces.iter().enumerate().filter(|(_, piece)| piece.has_a_place()).map(|(at, piece)| {
+            let stand = piece.stand(&self.note);
+            let asked = match wish {
+                Wish::All => !piece.agents.is_empty(),
+                Wish::Of(id) => piece.profiles.iter().any(|profile| profile == id),
+                Wish::Over(path) => piece.path == path,
+                Wish::Renewed | Wish::Covered | Wish::Away { .. } => false,
+            };
+            let put = if piece.part == Part::Hook { Action::Add } else { Action::Create };
+            let over = asked && (force || matches!(wish, Wish::Over(_)));
+            let action = match (&stand, wish) {
+                (_, Wish::Away { all: false }) if piece.agents.is_empty() => Action::LeftAlone,
+                (Stand::Cannot(_), _) => Action::Unchanged,
+                (Stand::Never | Stand::Gone, Wish::Away { .. }) => Action::Absent,
+                (Stand::Anothers, Wish::Away { .. }) => Action::LeftAlone,
+                (Stand::Kept, Wish::Away { .. }) if piece.found == Found::Anothers => Action::LeftAlone,
+                (_, Wish::Away { .. }) => Action::Remove,
+                (Stand::There, _) => Action::Unchanged,
+                (Stand::Earlier, _) => Action::Update,
+                (Stand::Never, Wish::Covered) if !piece.agents.is_empty() && self.covered(piece) => put,
+                (Stand::Never | Stand::Gone, _) if asked => put,
+                (Stand::Never | Stand::Gone, _) => Action::Absent,
+                (Stand::Changed | Stand::Anothers | Stand::Kept, _) if over => Action::Replace,
+                (Stand::Changed | Stand::Anothers | Stand::Kept, _) => Action::LeftAlone,
+            };
+            let moved = if piece.part == Part::Hook && action == Action::Remove && piece.agents.contains(&Agent::Codex) { hooks::moved_by_removing(&piece.path, piece.hook()) } else { 0 };
+            Step { at, action, problem: if let Stand::Cannot(why) = stand { Some(why) } else { None }, moved }
+        }).collect()
+    }
+
+    /// Does it, and notes what it did.
+    fn act(&mut self, wish: Wish<'_>, force: bool) -> Vec<Step> {
+        let mut steps = self.steps(wish, force);
+        self.failed.clear();
+        for step in steps.iter_mut().filter(|step| step.action.changes()) {
+            let piece = &self.pieces[step.at];
+            step.problem = if step.action == Action::Remove { piece.take() } else { piece.put() }.err();
+            if let Some(why) = &step.problem {
+                self.failed.push((piece.path.clone(), why.clone()));
+            } else if let Some(put) = self.note.put.iter_mut().find(|put| put.path == piece.path) {
+                put.kept = false;
+            }
+        }
+        self.look_again();
+        self.remember();
+        steps
+    }
+
+    /// The person said yes of this computer: of all that is here, and where
+    /// `later` of what comes.
+    fn agreed(&mut self, later: bool) {
+        (self.note.said, self.note.later) = (Some(true), later);
+        // Without the later ones, the accounts that are here now.
+        let ids: Vec<String> = self.places.iter().flat_map(|place| place.profiles.clone()).collect();
+        ids.into_iter().for_each(|id| self.note.cover(id));
+    }
+
+    /// What a window or a command asks or says: `status`; `yes [later]` and
+    /// `no` of this computer; `joins`, where it came to those of a person who
+    /// said yes for all; `put PROFILE`; `keep PATH` and `use PATH` of a file
+    /// that was changed; `others …` of what is to be said to other computers
+    /// (`Others::change`).
+    fn say(&mut self, words: &[&str]) -> Result<Vec<Step>, String> {
+        Ok(match words {
+            ["status"] => Vec::new(),
+            ["yes"] | ["yes", "later"] => {
+                // One that was said before is for what came since: what was
+                // taken away meanwhile is asked for by itself.
+                let wish = if self.note.said == Some(true) { Wish::Covered } else { Wish::All };
+                self.agreed(words.len() > 1);
+                self.act(wish, false)
+            }
+            ["joins"] => {
+                self.agreed(true);
+                self.act(Wish::Covered, false)
+            }
+            ["no"] => {
+                (self.note.said, self.note.later) = (Some(false), false);
+                Vec::new()
+            }
+            ["put", id] => {
+                self.note.cover((*id).to_owned());
+                self.act(Wish::Of(id), false)
+            }
+            ["keep", path] => {
+                let kept = Path::new(path);
+                let part = self.pieces.iter().find(|piece| piece.path == kept).ok_or("It is not there any more.")?.part;
+                if self.note.of(kept).is_none() {
+                    self.note.put.push(Put { part, path: kept.to_owned(), edition: 0, sum: String::new(), kept: true });
+                }
+                self.note.put.iter_mut().filter(|put| put.path == kept).for_each(|put| put.kept = true);
+                Vec::new()
+            }
+            ["use", path] => self.act(Wish::Over(Path::new(path)), false),
+            ["others", rest @ ..] => {
+                self.note.others.change(rest)?;
+                Vec::new()
+            }
+            _ => return Err(UNKNOWN.into()),
+        })
+    }
+
+    fn keep(&mut self) -> Result<(), String> {
+        if self.note == self.kept.clone().unwrap_or_default() { Ok(()) } else { self.write() }
+    }
+
+    fn write(&mut self) -> Result<(), String> {
+        self.note.keep(&self.here.state)?;
+        self.kept = Some(self.note.clone());
+        // They are in this note from now on.
+        EARLIER_ANSWERS.iter().for_each(|name| drop(std::fs::remove_file(self.here.state.join(name))));
+        Ok(())
+    }
+
+    /// How profile `id` of `place` stands: the word for it, and the piece it
+    /// is about where it is about one.
+    fn stands(&self, place: &Place, id: &str) -> (&'static str, Option<(&Piece, Option<String>)>) {
+        if place.own.is_some() && !place.home.is_dir() {
+            // It is set up as it first starts there.
+            return (if self.note.covers(id) { "set" } else { "never" }, None);
+        }
+        let mut told = ("set", None);
+        let mut rank = 0;
+        for piece in self.pieces.iter().filter(|piece| piece.profiles.iter().any(|profile| profile == id)) {
+            let failed = self.failed.iter().find(|(path, _)| *path == piece.path).map(|(_, why)| why.clone());
+            let (of, word, why) = match (piece.stand(&self.note), failed) {
+                (Stand::Cannot(why), _) | (_, Some(why)) => (5, "cannot", Some(why)),
+                (Stand::Never, _) => (4, "never", None),
+                (Stand::Gone, _) => (3, "gone", None),
+                (Stand::Changed | Stand::Anothers, _) => (2, "changed", None),
+                (Stand::There, _) if piece.part == Part::Hook && place.agent == Agent::Codex && codex_asks(&place.home, &piece.path) => (1, "asks", None),
+                _ => continue,
+            };
+            if of > rank {
+                (rank, told) = (of, (word, (word != "never").then_some((piece, why))));
+            }
+        }
+        told
+    }
+
+    /// What every window, and a phone, is told with the list of projects:
+    /// what was said, and how each profile stands.
+    fn list(&self) -> J {
+        let mut rows = Vec::new();
+        for agent in &self.agents {
+            for place in self.places.iter().filter(|place| place.agent == *agent) {
+                for (at, id) in place.profiles.iter().enumerate() {
+                    let (state, about) = self.stands(place, id);
+                    let mut row = J::obj().with("id", id).with("state", state);
+                    if at > 0 {
+                        // The same folder as the one before it: no other
+                        // account.
+                        row = row.with("shares", true);
+                    }
+                    if let Some((piece, why)) = about {
+                        row = row.with("part", piece.part.word()).with("path", piece.path.to_string_lossy().into_owned()).with("shown", shown(&piece.path));
+                        if piece.found == Found::Anothers {
+                            row = row.with("anothers", true);
+                        }
+                        if let Some(why) = why {
+                            row = row.with("why", why);
+                        }
+                    }
+                    rows.push(row);
+                }
+            }
+        }
+        let list = J::obj().with("later", self.note.later).with("profiles", rows);
+        if let Some(said) = self.note.said { list.with("said", if said { "yes" } else { "no" }) } else { list }
+    }
+
+    /// The answer to whoever asks or says something of it: the same, with
+    /// each file and what was done to it.
+    fn answer(&self, steps: &[Step]) -> J {
+        let files = self.pieces.iter().enumerate().filter(|(_, piece)| !piece.agents.is_empty()).map(|(at, piece)| {
+            let step = steps.iter().find(|step| step.at == at);
+            let names = piece.agents.iter().map(|agent| J::from(agent.name())).collect::<Vec<_>>();
+            let mut file = J::obj().with("part", piece.part.word()).with("path", piece.path.to_string_lossy().into_owned()).with("shown", shown(&piece.path)).with("agents", names);
+            file = file.with("profiles", piece.profiles.iter().map(J::from).collect::<Vec<_>>()).with("stands", piece.stand(&self.note).word());
+            if let Some(own) = &piece.own {
+                file = file.with("own", own);
+            }
+            if let Some(step) = step {
+                file = file.with("done", if step.problem.is_some() { "failed" } else { step.action.word(false) });
+            }
+            if let Some(why) = step.and_then(|step| step.problem.as_ref()) { file.with("why", why) } else { file }
+        }).collect::<Vec<_>>();
+        J::obj().with(LISTED, self.list()).with("files", files).with("others", self.note.others.json())
+    }
+
+    fn told(&self, steps: &[Step]) -> Told {
+        Told { list: self.list().text(), answer: self.answer(steps).text(), agents: self.agents.clone() }
+    }
+}
+
+/// How the agents of this computer are set up.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Told {
+    /// What goes with the list of projects ([`LISTED`]), and the answer to
+    /// whoever asked, both as JSON.
+    pub list: String,
+    pub answer: String,
+    /// The agents that were found.
+    pub agents: Vec<Agent>,
+}
+
+/// How it stands on this computer now, held against every other program that
+/// sets up the agents.
+fn open() -> Result<(std::fs::File, Setup), String> {
+    let here = Here::now()?;
+    let lock = note::lock(&here.state, PATIENCE)?;
+    let agents = here.agents();
+    Ok((lock, Setup::look(here, agents, &crate::profiles::read())))
+}
+
+/// Looks at all of it, and does what the person's yes holds for.
+pub fn tend() -> Result<Told, String> {
+    done(Wish::Covered)
+}
+
+/// `moonship skill refresh`, which an installer asks of the Moonship it
+/// brought: what one before it put is brought up to date.
+pub fn renew() -> Result<(), String> {
+    done(Wish::Renewed).map(drop)
+}
+
+fn done(wish: Wish<'_>) -> Result<Told, String> {
+    let (_lock, mut setup) = open()?;
+    let steps = setup.act(wish, false);
+    setup.keep()?;
+    Ok(setup.told(&steps))
+}
+
+/// What a window or a command asks or says of it ([`Setup::say`]). The rest
+/// the Core answers itself.
+pub fn asked(words: &[String]) -> Result<Told, String> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (_lock, mut setup) = open()?;
+    let steps = setup.say(&words)?;
+    setup.keep()?;
+    Ok(setup.told(&steps))
+}
+
+/// Sets Moonship up in the folder where `agent` is about to start through
+/// profile `id`, where the person's yes holds for it: the one `keeps` names,
+/// or else its usual one. Nothing where another program is at it: the start
+/// does not wait for it.
+pub fn before_start(agent: Agent, id: &str, keeps: Option<&Path>) -> bool {
+    let Some(here) = Here::now().ok().filter(|_| SETS_UP.contains(&agent)) else { return false };
+    let Some(note) = Note::read(&here.state).filter(|note| note.covers(id)) else { return false };
+    let Some(home) = keeps.or_else(|| here.home(agent)).map(Path::to_owned) else { return false };
+    let place = Place { agent, home, own: keeps.map(|_| id.to_owned()), profiles: vec![id.to_owned()] };
+    let mut pieces = pieces(&here, &[place]);
+    pieces.retain_mut(|piece| {
+        piece.look(&note);
+        piece.has_a_place() && matches!(piece.stand(&note), Stand::Never | Stand::Earlier)
+    });
+    if pieces.is_empty() {
+        return false;
+    }
+    let Ok(_lock) = note::lock(&here.state, PATIENCE_OF_A_START) else { return false };
+    // What was put is noted as the Core looks next.
+    pieces.iter().for_each(|piece| drop(piece.put()));
+    true
+}
+
+/// Puts Moonship's extension at `path`, for a Pi that asks for it in its
+/// chat: never over one of another's.
+pub fn put_extension(path: &Path) -> Result<(), String> {
+    let state = Here::now()?.state;
+    let _lock = note::lock(&state, PATIENCE)?;
+    let home = path.parent().and_then(Path::parent).unwrap_or(path).to_owned();
+    let mut piece = Piece { part: Part::Extension, path: path.to_owned(), agents: vec![Agent::Pi], home, own: None, profiles: Vec::new(), found: Found::Nothing };
+    piece.look(&Note::read(&state).unwrap_or_default());
+    let done = match &piece.found {
+        Found::Current | Found::Later => Ok(()),
+        Found::Nothing | Found::Earlier => piece.put(),
+        Found::Edited => Err(format!("it was changed since Moonship put it there: {}", FORCE)),
+        Found::Anothers => Err(format!("it is an extension of another's named moonship: {FORCE}")),
+        Found::Unread(why) => Err(why.clone()),
+    };
+    done.map_err(|why| format!("cannot change {}: {why}", path.display()))
+}
+
+const FORCE: &str = "`moonship skill setup --force` replaces it";
+
+/// Takes Moonship out of `home`, a folder a profile had `agent` keep its own
+/// in: its hook, its skill and its extension, where they are Moonship's.
+/// Never out of the agent's usual folder, under whatever name.
+pub fn leave(agent: Agent, home: &Path) {
+    if let Ok(here) = Here::now().map_err(drop) {
+        leave_in(&here, agent, home);
+    }
+}
+
+fn leave_in(here: &Here, agent: Agent, home: &Path) {
+    if here.home(agent).is_some_and(|usual| same(usual, home)) {
+        return;
+    }
+    let place = Place { agent, home: home.to_owned(), own: Some(agent.name().to_owned()), profiles: Vec::new() };
+    let note = Note::read(&here.state).unwrap_or_default();
+    for mut piece in pieces(here, &[place]).into_iter().filter(|piece| piece.path.starts_with(home)) {
+        piece.look(&note);
+        // One the person changed is theirs.
+        if matches!(piece.found, Found::Current | Found::Earlier | Found::Later) {
+            let _ = piece.take();
+        }
+    }
+}
+
+/// Notes how it stands, before a command changes one piece alone as the
+/// person says: what they put there or take away so is noted as Moonship
+/// looks next, and nothing else follows from it.
+pub fn as_it_is() -> Result<(), String> {
+    let (_lock, mut setup) = open()?;
+    if setup.kept.is_none() { setup.write() } else { setup.keep() }
+}
+
+/// Whether Codex is still to ask the person if it may run Moonship's hook
+/// in the file at `hooks`: it keeps what was said of each in its settings, by
+/// the place of the hook in the file. Of settings that are not read, nothing
+/// is said.
+fn codex_asks(home: &Path, hooks: &Path) -> bool {
+    let config = home.join("config.toml");
+    if !config.exists() {
+        return true;
+    }
+    let Some(said) = crate::sys::small_text(&config, LARGEST).and_then(|text| crate::mcp_list::read::toml(&text)) else { return false };
+    let Some(place) = crate::sys::small_text(hooks, LARGEST).and_then(|text| {
+        let root = crate::json::parse(&text)?;
+        let [_, _, (_, group), (_, at)] = crate::hooks::ours(&root, "SessionStart", CODEX_COMMAND)?;
+        Some(format!("session_start:{group}:{at}"))
+    }) else { return false };
+    let known = said.get("hooks").and_then(|hooks| hooks.get("state")).map(J::members).unwrap_or_default();
+    let names = [Some(hooks.to_owned()), hooks.parent().and_then(|folder| folder.canonicalize().ok()).zip(hooks.file_name()).map(|(folder, name)| folder.join(name))];
+    !names.into_iter().flatten().any(|path| {
+        let key = format!("{}:{place}", path.display());
+        known.iter().any(|(name, of)| *name == key && (of.get("trusted_hash").is_some() || of.get("enabled").is_some()))
+    })
+}
+
+/// Where an earlier Moonship kept what it was told as it asked by itself
+/// about Claude Code's hook and its mod.
+const EARLIER_ANSWERS: [&str; 2] = ["claude-hook", "claude-mod-asked"];
+
+fn earlier_answers(state: &Path) -> (Option<String>, Option<String>) {
+    let said = |name: &str| crate::sys::small_text(&state.join(name), 1 << 10).map(|said| said.trim().to_owned());
+    let [hook, mods] = EARLIER_ANSWERS.map(said);
+    (hook, mods)
+}
+
+/// A path as the user would write it: from `~` in their home folder.
+pub fn shown(path: &Path) -> String {
+    let home = std::env::var_os("HOME").map(PathBuf::from).filter(|home| home.is_absolute() && home.parent().is_some());
+    match home.as_deref().and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
+}

@@ -25,7 +25,7 @@ pub mod limits;
 mod page;
 pub mod usage;
 
-pub use page::{LeftOut, Outcome, Spot, Why, goes, offered, page_on};
+pub use page::{LeftOut, Outcome, Set, Spot, Why, goes, offered, page_on};
 /// How a paste of `NAME=value` lines is read, for a project's variables too.
 pub(super) use environment::{Copied, pasted as pasted_variables};
 
@@ -71,6 +71,9 @@ pub struct Section {
     /// on a card (ADR 0070): none before it told of it does. None until it
     /// told its profiles.
     pub signs: Option<bool>,
+    /// How Moonship is set up in its agents: none from one that does not
+    /// tell.
+    pub set_up: Option<super::setting_up::Told>,
     /// Its Moonship was older than this one when it was last looked at.
     pub older: bool,
     /// What each of its agents is given of its list of MCP servers, by the
@@ -98,7 +101,7 @@ pub fn this_place() -> &'static str {
 
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, signs: None, older: false, servers: vec![], servers_due: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, signs: None, set_up: None, older: false, servers: vec![], servers_due: false, unread: false, asking: None }
     }
 
     /// Whether a profile is made there in one request, and the folder of a

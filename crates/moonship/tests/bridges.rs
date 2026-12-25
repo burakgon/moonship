@@ -411,6 +411,8 @@ push @tells, "mcpServers";
 push @tells, "agentUpdates";
 # Nor signs one in for a window that shows it.
 push @tells, "profileSignIn";
+# None of them has one yes for setting up all of its agents.
+push @tells, "agentSetup";
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each
@@ -460,8 +462,8 @@ while (1) {
     # Before 0.42 it looks at every Pane it opens beside another: four more
     # than a side's number are none.
     elsif ($data =~ /^.{4}\x1b.{4}[\x04-\x07]\0\0\0/s) { substr($data, 9, 1) = "\x09" }
-    # Nor does it know a word of its agents' updates.
-    elsif ($data =~ /^.{4}\x83/s) { substr($data, 4, 1) = "\xff" }
+    # Nor does it know a word of its agents' updates, or of setting them up.
+    elsif ($data =~ /^.{4}[\x83\x84]/s) { substr($data, 4, 1) = "\xff" }
     # An earlier computer does not tell what goes with a project it removes.
     elsif ($data =~ /^.{4}\x38\x03\0\0\0\x06\0\0\0remove/s) { substr($data, 13, 1) = "-" }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }
@@ -2707,12 +2709,12 @@ fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
     app.ask("settings general");
     see(&mut app, "\nsetting agents ");
     app.click("setting agents");
-    see(&mut app, "agents card ");
+    see(&mut app, "\nsetup card ");
     assert!(app.scene().contains("setting card "));
     // Nothing typed goes past either card.
     app.ask("commit typed");
     send_key(&mut app, 0x35, 0);
-    until(|| !app.scene().contains("agents card "));
+    until(|| !app.scene().contains("\nsetup card "));
     assert!(app.scene().contains("setting card "));
     send_key(&mut app, 0x35, 0);
     until(|| !app.scene().contains("setting card "));

@@ -141,6 +141,7 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     updates: bool,
+    set_up: Option<super::setting_up::Told>,
     last_start: Option<super::new_tab::LastStart>,
     actions: Option<HashMap<String, super::actions::Actions>>,
     pulls: bool,
@@ -391,6 +392,7 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.42.2: it keeps its agents' updates itself.
         updates: says(crate::updates::FLAG),
+        set_up: root.get(crate::agents::setup::LISTED).and_then(|told| super::setting_up::Told::read(&body[told.start..told.end])),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
         // Since 0.29: each project's actions, on the row of its own folder.
@@ -509,6 +511,9 @@ pub struct Projects {
     /// The computer updates its agents itself, in no Terminal of a window's:
     /// since 0.42.2.
     pub updates: bool,
+    /// How Moonship is set up in its agents: none from a computer that does
+    /// not look after that itself, or has not looked yet.
+    pub set_up: Option<super::setting_up::Told>,
     /// What new work starts with there, in each project and in all: since
     /// 0.27.
     pub last_start: Option<super::new_tab::LastStart>,
@@ -901,6 +906,7 @@ impl Projects {
         self.profiles = rows.profiles;
         self.versions = rows.versions;
         self.updates = rows.updates;
+        self.set_up = rows.set_up;
         self.pulls = rows.pulls;
         self.ports = rows.ports;
         self.temps = rows.temps;

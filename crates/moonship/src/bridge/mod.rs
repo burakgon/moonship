@@ -25,16 +25,28 @@ use std::io;
 /// could pass a program's request. A later release that makes another tag
 /// a person's alone adds it to `PERSONS` with the next number, and raises
 /// `GATES` to it.
-pub const GATES: u32 = 2;
+pub const GATES: u32 = 3;
 /// The words about MCP servers, but for their list, are a person's in a tag
 /// that is anyone's: from this number on a sender judges them.
 pub const GATE_MCP: u32 = 2;
 pub const GATES_VAR: &str = "MOONSHIP_BRIDGE_GATES";
-pub const PERSONS: [(u8, u32); 3] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1)];
+pub const PERSONS: [(u8, u32); 4] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1), (Request::SETUP_TAG, 3)];
 
 /// What a program is told it cannot do, by the tag it sent.
 fn cannot(tag: u8) -> &'static str {
-    if tag == Request::VOICE_TAG { crate::hearing::CANNOT } else { crate::hear::CANNOT }
+    match tag {
+        Request::VOICE_TAG => crate::hearing::CANNOT,
+        Request::SETUP_TAG => crate::who::SET_UP,
+        _ => crate::hear::CANNOT,
+    }
+}
+
+/// And what a sender is told that does not judge it.
+fn older(tag: u8) -> &'static str {
+    match tag {
+        Request::SETUP_TAG => "The computer you connect from has an older Moonship: update Moonship there to set up agents here.",
+        _ => "The computer you connect from has a Moonship older than 0.30: update Moonship there to hear speech or manage its keys and models here.",
+    }
 }
 
 /// Whether the far end serves a request with `tag`: to a far end this
@@ -43,7 +55,7 @@ fn cannot(tag: u8) -> &'static str {
 /// of the gates it judges. Why not, where not.
 pub fn served(tag: u8, told: Option<&str>, who: crate::who::Who) -> Result<(), String> {
     let Some((_, needs)) = PERSONS.iter().find(|(of, _)| *of == tag) else { return Ok(()) };
-    judged(*needs, cannot(tag), "The computer you connect from has a Moonship older than 0.30: update Moonship there to hear speech or manage its keys and models here.", told, who)
+    judged(*needs, cannot(tag), older(tag), told, who)
 }
 
 /// Whether the far end serves what only a person asks, as `cannot` names it,
@@ -61,12 +73,14 @@ mod gates {
 
     #[test]
     fn a_sender_that_does_not_judge_a_persons_request_is_never_served_one() {
-        for tag in [Request::VOICE_TAG, Request::HEAR_TAG, Request::HEAR_SOUND_TAG] {
+        for (tag, needs) in PERSONS {
             // Silent, as before 0.30, or garbled: refused.
-            for told in [None, Some(""), Some("0"), Some("0.29.0"), Some("yes")] {
+            let before = (needs - 1).to_string();
+            for told in [None, Some(""), Some("0"), Some("0.29.0"), Some("yes"), Some(before.as_str())] {
                 assert!(served(tag, told, Who::Person).unwrap_err().contains("update Moonship there"), "{tag} {told:?}");
             }
-            // A sender of 0.30 judges them.
+            // One that judges it is served.
+            assert_eq!(served(tag, Some(&needs.to_string()), Who::Person), Ok(()));
             assert_eq!(served(tag, Some(&GATES.to_string()), Who::Person), Ok(()));
             // A far end started inside a Terminal is a program's, whatever
             // it says of its sender; one the Core cannot place is too.
@@ -146,6 +160,7 @@ pub fn select(name: &str, cmd: &str) -> Result<(), String> {
             | "wait"
             | "resize"
             | "status"
+            | "skill"
             | "layout"
             | "sidebar"
             | "profiles"

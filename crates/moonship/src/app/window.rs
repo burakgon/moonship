@@ -54,7 +54,6 @@ mod quit;
 mod notes;
 mod typing;
 mod setting_card;
-mod hooking;
 mod pages;
 mod floating;
 mod reading;
@@ -115,7 +114,7 @@ use super::changes::{Changes, Home, Notebooks, Outcome};
 use super::trail::Trail;
 use navigation::{Spot, Standing};
 use super::connection::Connection;
-use super::hook_card::HookCard;
+use super::setting_up::SettingUp;
 use super::icons;
 use super::mcp_page::Show;
 use super::settings_screen::SettingsScreen;
@@ -131,7 +130,7 @@ use super::windows::{self, Role};
 use super::SCALE;
 use crate::layout::Side;
 use crate::settings::{self, FONT_SIZES, Settings};
-use crate::{agents, claude, cli};
+use crate::{agents, cli};
 use crate::wire::{self, Reply, Request};
 
 /// Control lines not yet obeyed.
@@ -330,12 +329,6 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     // Finder installs and manual replacements do not run the updater.
     let connection = Connection::new(crate::bridge::selected().cloned(), false);
     let remote = connection.remote();
-    if !control
-        && !remote
-        && let Err(reason) = agents::refresh()
-    {
-        eprintln!("moonship: cannot refresh agent skills: {reason}");
-    }
     if !control && !remote {
         // Codex is asked for that, and a login shell: nothing waits for it.
         std::thread::spawn(crate::mcp_list::written::freshen);
@@ -635,7 +628,7 @@ fn open(
         split_titled: false,
         windows_unfit: None,
         secured: false,
-        hooking: None,
+        setting_up: None,
         computers: None,
         computer_draft: None,
         left_pages: Vec::new(),
@@ -1378,9 +1371,9 @@ pub(super) struct Viewer {
     /// Whether the keys are held for the App now, as Secure Keyboard Entry
     /// asks: only while this window has them.
     secured: bool,
-    /// The card that asks, once, whether to add Moonship's hook to Claude
-    /// Code's settings, while it shows.
-    hooking: Option<HookCard>,
+    /// The card that asks whether to set up the agents of every computer,
+    /// and tells how that goes, while it shows.
+    setting_up: Option<SettingUp>,
     /// The card of the computers, while it shows, and what was written in
     /// it for a new one and not saved.
     computers: Option<super::computers::Computers>,
@@ -2252,7 +2245,7 @@ impl Viewer {
         if self.held_there(view, &event) {
             return;
         }
-        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.misses(&event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.set_up_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.failure_input(view, &event) || self.agents_input(view, &event) || self.over_middle_input(view, &event) || self.tasks_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.mcp_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.over_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.finding_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2401,7 +2394,7 @@ impl Viewer {
                 // One card at a time: the settings screen opens in place
                 // of the switcher or the card that names a Terminal.
                 Some(Command::Settings) => {
-                    self.put_away_hook(view);
+                    self.put_away_set_up(view);
                     self.keep_name(view);
                     self.toggle_settings(view);
                 }
@@ -2414,7 +2407,7 @@ impl Viewer {
                     view.request_frame();
                 }
                 Some(Command::SelectAll)
-                    if self.hooking.is_none()
+                    if self.setting_up.is_none()
                         && let Some(text) = self.panes.get_mut(self.focused).and_then(Pane::sought) =>
                 {
                     text.select_all();
@@ -3011,11 +3004,11 @@ impl Viewer {
     /// about a hook. A name being written is kept, as after a click beside
     /// it. Search answers its own keys (`finding_input`).
     fn put_away_cards(&mut self, view: View) -> bool {
-        let in_front = self.hooking.is_some() || self.renaming.is_some() || self.screen.is_some();
+        let in_front = self.setting_up.is_some() || self.renaming.is_some() || self.screen.is_some();
         if !matches!(self.confirmation, Some(confirm::Asked { matter: confirm::Matter::Quit, .. })) {
             self.confirmation = None;
         }
-        self.put_away_hook(view);
+        self.put_away_set_up(view);
         self.keep_name(view);
         self.close_settings(view, true);
         if in_front {
@@ -3228,10 +3221,6 @@ impl Viewer {
             // page a window with nothing in it shows.
             if self.bar.as_ref().is_some_and(|bar| bar.ids().is_empty()) {
                 self.project_actions.startup = Some(self.connection.clone());
-            }
-            // One question at a time: that of a Core of another login first.
-            if !self.connection.remote() && !self.again.waits() {
-                self.ask_about_hook();
             }
         }
         self.show_update(view, update);
@@ -3452,7 +3441,7 @@ impl Viewer {
         let at = match self.pressed {
             _ if self.held.is_some() => return,
             Some(_) => None,
-            None => (self.confirmation.is_none() && self.hooking.is_none() && self.screen.is_none()).then_some((x, y)),
+            None => (self.confirmation.is_none() && self.setting_up.is_none() && self.screen.is_none()).then_some((x, y)),
         };
         if let Some(bar) = &mut self.bar
             && bar.point_at(at)
@@ -4066,7 +4055,7 @@ impl Viewer {
             .map(|(id, thumb)| format!("scroller {id} {} {} {} {}\n", thumb.x, thumb.y, thumb.width, thumb.height))
             .collect();
         let screen = self.describe_settings();
-        let hooking = self.hooking.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default();
+        let setting_up = self.setting_up.as_ref().map(|card| card.describe(self.size, self.glyphs.scale)).unwrap_or_default();
         let finding = self.describe_card();
         let renaming = match (self.name_field(), &self.renaming) {
             (Some(field), Some(renaming)) => field.describe(renaming),
@@ -4106,7 +4095,7 @@ impl Viewer {
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
-        rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context + &self.describe_failure_bar() + &self.describe_sleeping()
+        rows + &panes + &scrollers + &screen + &setting_up + &finding + &renaming + &context + &self.describe_failure_bar() + &self.describe_sleeping()
     }
 
     /// Writes a new name over that of Terminal `id`, all of it selected: in
@@ -4437,9 +4426,7 @@ impl Viewer {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width as usize, caret.height as usize);
         }
         self.draw_settings(view, &mut over);
-        if let Some(card) = &self.hooking {
-            card.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
-        }
+        self.draw_set_up(&mut over);
         // Settings and the pages of the middle take the place of what is
         // there: a diff page, a file or New Work waits under them, as it
         // is, and is drawn again once they have gone (0.31, one surface at a
@@ -4632,7 +4619,7 @@ impl Viewer {
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
         let chats = self.talks.turns();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.welcome_turns() || self.sleeping_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || chats || self.shipping_turns() || self.pull_page_turns() || !self.commit_writing.is_empty() || self.mcp_page.turns() || self.agents_card.as_ref().is_some_and(|page| page.turns()) || self.setting_up.as_ref().is_some_and(SettingUp::turns) || self.welcome_turns() || self.sleeping_turns()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -5104,14 +5091,9 @@ impl Viewer {
                 Ok(menus) => reply_text(&menus),
                 Err(reason) => reply(Err(reason)),
             },
-            // What the card that asks about Claude Code's hook tells, or
-            // the one about setting up the agents.
-            ["hook"] => match self.hooking.as_ref().filter(|card| !card.of_agents()) {
-                Some(card) => reply_text(&card.told(self.size, self.glyphs.scale)),
-                None => reply(Err("no card asks about Claude Code's hook".into())),
-            },
-            ["agents"] => match self.hooking.as_ref().filter(|card| card.of_agents()) {
-                Some(card) => reply_text(&card.told(self.size, self.glyphs.scale)),
+            // Every line of the card that sets up the agents.
+            ["agents"] => match &self.setting_up {
+                Some(card) => reply_text(&card.read(self.size, self.glyphs.scale)),
                 None => reply(Err("no card asks about the agents".into())),
             },
             // What the Find, Clear Scrollback and View menu items do, for

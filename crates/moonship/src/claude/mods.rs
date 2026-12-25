@@ -25,9 +25,12 @@ const FILES: [(&str, &str); 3] = [
     ("hooks/register.js", include_str!("../../extensions/claude/hooks/register.js")),
 ];
 
-/// Where it is put: beside the restore file, in the user's state folder.
+/// Its folder's name, in the user's state folder: beside the restore file.
+pub const FOLDER: &str = "claude-mod";
+
+/// Where it is put.
 pub fn folder() -> Option<PathBuf> {
-    Some(crate::restore::path()?.with_file_name("claude-mod"))
+    Some(crate::restore::path()?.with_file_name(FOLDER))
 }
 
 /// Whether the mod is in `folder`, and as this version has it.
@@ -73,23 +76,6 @@ fn beside(theirs: &str, ours: &Path, there: bool) -> Option<String> {
     let there = there && !ours.contains(':');
     let all: Vec<&str> = theirs.split(':').filter(|folder| !folder.is_empty() && *folder != ours).chain(there.then_some(ours)).collect();
     (!all.is_empty()).then(|| all.join(":"))
-}
-
-/// Where the App keeps that it asked whether to add it, and what the user
-/// answered.
-fn asked_file() -> Option<PathBuf> {
-    Some(crate::restore::path()?.with_file_name("claude-mod-asked"))
-}
-
-/// Whether nothing was said about it yet: it was never asked for, put there
-/// or taken away.
-pub fn unasked() -> bool {
-    asked_file().is_some_and(|file| !file.exists()) && folder().is_some_and(|folder| state(&folder) == Skill::Missing)
-}
-
-/// Keeps what the user answered, or did without being asked.
-pub fn answered(answer: &str) {
-    super::keep(asked_file(), answer);
 }
 
 #[cfg(test)]

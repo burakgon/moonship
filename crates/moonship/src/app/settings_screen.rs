@@ -31,10 +31,9 @@ use super::{
 use crate::agents;
 use crate::letters::folded;
 use crate::settings::{self, Problem, Settings};
-use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, Waker, modifiers};
+use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, modifiers};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::mpsc;
 use std::time::Instant;
 
 /// How the App looks: as macOS does, or always light, or always dark.
@@ -159,7 +158,7 @@ pub enum Part {
     Profiles,
     /// Show: the MCP servers of a computer's agents.
     Mcp,
-    /// The card that sets up Moonship's skill and hook in the agents.
+    /// The card that sets up the agents of every computer.
     Agents,
     File,
     /// The search field at the top of the sections.
@@ -260,8 +259,8 @@ enum Row {
     PullTell,
     Profiles,
     Mcp,
-    /// Moonship's skill and hook in the agents.
-    Skill,
+    /// How Moonship is set up in the agents of every computer.
+    Setup,
     Shortcuts,
     Ghostty,
     /// The ways a kind of notification rings, by its place in `RINGS`.
@@ -434,7 +433,7 @@ impl Section {
     /// Its groups, each a title and its rows: General's first has none.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
+            Section::General => &[("", &[Row::Updates]), ("Sidebar Rows", &[Row::Sidebar(0), Row::Sidebar(1)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Setup])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::SendWith, Row::Return]), ("Reading", &[Row::ChatWidth, Row::ChatSize]), ("When a Plan Stops", &[Row::GoOn])],
@@ -635,7 +634,7 @@ impl Row {
             Row::PullTell => "Tell the Agent",
             Row::Profiles => "Agents",
             Row::Mcp => "MCP servers",
-            Row::Skill => "Moonship's skill and hook",
+            Row::Setup => "Agent setup",
             Row::Shortcuts => "Keyboard shortcuts",
             Row::Ghostty => "Ghostty's keys",
             Row::Ring(at) => RINGS.get(usize::from(at)).map_or("", |(_, name)| name),
@@ -723,7 +722,7 @@ impl Row {
             Row::PullTell => "pull requests tell agent failures everything checks passed approved merge queue closed merged comments conflicts",
             Row::Profiles => "profiles agents accounts models arguments quota login",
             Row::Mcp => "mcp servers add server tools token header sign in context protocol npx",
-            Row::Skill => "skill hook claude codex set up mcp",
+            Row::Setup => "moonship skill and hook mod extension claude codex pi set up install mcp computers",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
             Row::Version => "version moonship about update check release",
             Row::File => "settings file config configuration edit text",
@@ -790,7 +789,7 @@ impl Row {
             Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Mcp => "One list of MCP servers for all your agents.".into(),
-            Row::Skill => "Tells your agents how to use Moonship. The hook is for Claude Code and Codex, the mod for Claude Code, the extension for Pi.".into(),
+            Row::Setup => "They can ask each other, use the browser and run servers in tabs.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
             Row::File => match settings::path() {
                 Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),
@@ -802,7 +801,8 @@ impl Row {
 
     /// The line said under it in its section: how things stand, where the
     /// row has a state of its own (each who may hear and what it needs,
-    /// when a row under the list comes). Of who hears, the microphone and
+    /// when a row under the list comes), and what the agents' setup is good
+    /// for, which its name does not say. Of who hears, the microphone and
     /// the language only what is in the way or under way: nobody chosen, a
     /// test, a keyboard whose language is not heard. Every other line is
     /// said in its menu, under its choices, or once under its group, or is
@@ -811,7 +811,7 @@ impl Row {
         let known = crate::app::voice::known();
         let voice = &settings.voice;
         match self {
-            Row::Hears(_) | Row::Sidebar(_) => self.line(settings),
+            Row::Hears(_) | Row::Sidebar(_) | Row::Setup => self.line(settings),
             Row::HeardBy => heard_by::state(&known, voice).0,
             Row::Microphone if known.testing || known.tested.is_some() => self.line(settings),
             Row::Language if voice.hears == crate::app::voice::APPLE && voice.language == crate::app::voice::KEYBOARD && known.languages.is_some() && known.keyboard.is_none() => self.line(settings),
@@ -822,7 +822,7 @@ impl Row {
     /// Whether its line is the one its group says under it, as its rows'
     /// names cannot say it.
     fn foots(self) -> bool {
-        matches!(self, Row::Skill | Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Merged | Row::Voice | Row::Words)
+        matches!(self, Row::Theme | Row::Bar | Row::Folder | Row::SendWith | Row::GoOn | Row::Merged | Row::Voice | Row::Words)
     }
 
     /// The field inside this row's page that `query` names, and where on
@@ -943,7 +943,7 @@ impl Row {
             Part::PullTell => Row::PullTell,
             Part::Profiles => Row::Profiles,
             Part::Mcp => Row::Mcp,
-            Part::Agents => Row::Skill,
+            Part::Agents => Row::Setup,
             Part::Shortcuts => Row::Shortcuts,
             Part::Ghostty => Row::Ghostty,
             Part::Way(at, _) => Row::Ring(at),
@@ -1331,27 +1331,6 @@ fn return_line(waits: bool, held: bool) -> String {
     }
 }
 
-/// What the row of the skill says at its right, and its button: nothing
-/// but the button until the state is read.
-fn skill_says(state: Option<&agents::SetUp>) -> (Option<(String, bool)>, &'static str) {
-    let Some(state) = state else { return (None, "Set Up…") };
-    match (state.done.is_empty(), state.left.is_empty()) {
-        (false, true) => (Some(("✓ Set up".into(), true)), "Set Up Again…"),
-        (true, _) => (Some(("Not set up".into(), false)), "Set Up…"),
-        (false, false) => {
-            let names: Vec<&str> = state.done.iter().map(|agent| agent.title()).collect();
-            let named = match names.as_slice() {
-                [one] => (*one).to_owned(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-                [] => String::new(),
-            };
-            // Not all of it: in the second ink, as "Not set up"; the
-            // green and the tick are for all of it.
-            (Some((format!("Set up for {named}"), false)), "Set Up…")
-        }
-    }
-}
-
 fn updates_label(mode: Mode) -> &'static str {
     match mode {
         Mode::Download => "Install by Themselves",
@@ -1460,6 +1439,9 @@ const FOOT: f64 = 16.;
 const AIR: f64 = 9.;
 const TITLE: f64 = 18.;
 const QUIET: f64 = 16.;
+/// The least a row's words take beside what stands before its button: with
+/// less they stand under both.
+const BESIDE: f64 = 220.;
 const LINE: f64 = 16.;
 const CONTROL: f64 = 28.;
 /// The least width of a select, and of the short field of branch names.
@@ -1499,10 +1481,9 @@ pub struct SettingsScreen {
     read: Vec<Problem>,
     /// How far the rows are scrolled, in points.
     top: f64,
-    /// How far Moonship's skill and hook are set up, once read beside the
-    /// window; and the reading.
-    skill: Option<agents::SetUp>,
-    reading: Option<mpsc::Receiver<agents::SetUp>>,
+    /// On which computers the agents are set up, as the window was told
+    /// (`setting_up::summed`).
+    pub set_up: Option<(String, bool)>,
     /// The field kept last, for Saved beside it, and when.
     saved: Option<(Part, Instant)>,
     /// Whose page was used before, of those with a row under the list, as
@@ -1618,8 +1599,7 @@ impl SettingsScreen {
             problems: Vec::new(),
             read: Vec::new(),
             top: 0.,
-            skill: None,
-            reading: None,
+            set_up: None,
             saved: None,
             used: [false; 2],
             section: Section::numbered(LAST.load(Ordering::Relaxed)),
@@ -1632,35 +1612,13 @@ impl SettingsScreen {
         }
     }
 
-    /// Reads how far Moonship is set up in the agents, beside the window:
-    /// the row shows its button alone until that is known.
-    pub fn read_skill(&mut self, waker: Waker) {
-        let (tx, rx) = mpsc::channel();
-        let reading = std::thread::Builder::new().name("skill-state".into()).spawn(move || {
-            if let Ok(state) = agents::set_up()
-                && tx.send(state).is_ok()
-            {
-                waker.wake();
-            }
-        });
-        self.reading = reading.is_ok().then_some(rx);
-    }
-
-    /// Takes what was read, and lets Saved go once its moment is over:
-    /// whether the card changed.
+    /// Lets Saved go once its moment is over: whether the card changed.
     pub fn wake(&mut self) -> bool {
-        let mut changed = false;
-        if let Some(reading) = &self.reading {
-            match reading.try_recv() {
-                Ok(state) => (self.skill, self.reading, changed) = (Some(state), None, true),
-                Err(mpsc::TryRecvError::Disconnected) => self.reading = None,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
+        let over = self.saved.is_some_and(|(_, at)| at.elapsed() >= card::SAVED_FOR);
+        if over {
+            self.saved = None;
         }
-        if self.saved.is_some_and(|(_, at)| at.elapsed() >= card::SAVED_FOR) {
-            (self.saved, changed) = (None, true);
-        }
-        changed
+        over
     }
 
     /// A field's value was written: Saved stands beside it a moment.
@@ -2058,7 +2016,8 @@ impl SettingsScreen {
             Part::Writer => writer_label(&settings.writer),
             Part::NewAgent => work().agent_words(settings),
             Part::NewPlace => work().place_words(settings),
-            Part::Agents => "Set Up…".into(),
+            // By how they stand (`button`).
+            Part::Agents => String::new(),
             Part::Profiles | Part::Mcp => "Show".into(),
             Part::Computers => "Show".into(),
             Part::CheckUpdates => "Check for Updates".into(),
@@ -2109,22 +2068,22 @@ impl SettingsScreen {
         }
     }
 
-    /// What a control says: the skill's button by what is set up.
+    /// What a button says: the one of the agents' setup by how they stand.
     fn button(&self, part: Part, now: &Now) -> String {
         match part {
-            Part::Agents => skill_says(self.skill.as_ref()).1.to_owned(),
+            Part::Agents => super::setting_up::opens(self.set_up.as_ref()).into(),
             _ => Self::shows(part, now),
         }
     }
 
     /// What stands in a row before its button, and whether in the ink of
-    /// what is done: what is set up of the skill, once that is read, and
-    /// this version of Moonship; and what is under Advanced while that is
-    /// closed.
+    /// what is done: on which computers the agents are set up, once that is
+    /// told, and this version of Moonship; and what is under Advanced while
+    /// that is closed.
     fn stands(&self, row: Row) -> Option<(String, bool)> {
         match row {
             Row::Advanced => (!self.advanced).then(|| ("Models and keys, silence, tidying, your words".into(), false)),
-            Row::Skill => skill_says(self.skill.as_ref()).0,
+            Row::Setup => self.set_up.clone(),
             Row::Version => Some((env!("CARGO_PKG_VERSION").to_owned(), false)),
             _ => None,
         }
@@ -2377,7 +2336,7 @@ impl SettingsScreen {
                     Row::Tidy => controls.push(pop(Part::Tidy)),
                     Row::Profiles => controls.push(button(Part::Profiles)),
                     Row::Mcp => controls.push(button(Part::Mcp)),
-                    Row::Skill => controls.push(button(Part::Agents)),
+                    Row::Setup => controls.push(button(Part::Agents)),
                     Row::Computers => controls.push(button(Part::Computers)),
                     Row::Version => controls.push(button(Part::CheckUpdates)),
                     Row::File => controls.push(button(Part::File)),
@@ -2426,12 +2385,20 @@ impl SettingsScreen {
                     Some(query) => row.inside(query).map(|(field, place)| format!("{field}: {place}")).or_else(|| row.line(now.settings)),
                     None => row.state_line(now.settings),
                 };
-                let words = said.map(|said| wrap(vec![said], end - x - px(16.))).unwrap_or_default();
+                // Where what stands before a button leaves them little, the
+                // words take the whole row under both.
+                let beside = end - x - px(16.);
+                let under = !stack && state.is_some() && beside < px(BESIDE);
+                let room = if under { inner } else { beside };
+                let words = said.map(|said| wrap(vec![said], room)).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
+                let under = under && !words.is_empty();
                 let (tall, mid, dx) = if stack {
                     // The words, then the controls from the row's start.
                     let above = px(AIR + TITLE + 8.) + lines_high;
                     (above + px(CONTROL + AIR), y + above + px(CONTROL) / 2, x - first)
+                } else if under {
+                    (px(ROW + AIR) + lines_high, y + px(ROW) / 2, 0)
                 } else {
                     let tall = if words.is_empty() { px(ROW) } else { (px(AIR + TITLE + AIR) + lines_high).max(px(ROW)) };
                     (tall, y + tall / 2, 0)
@@ -2444,8 +2411,13 @@ impl SettingsScreen {
                 track = track.map(shift);
                 let state = state.map(shift);
                 let label_w = end - x - px(12.);
-                let label = if words.is_empty() && !stack { Rect { x, y, width: label_w, height: tall } } else { Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) } };
-                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: end - x - px(16.), height: px(QUIET) })).collect();
+                let label = match words.is_empty() && !stack {
+                    true => Rect { x, y, width: label_w, height: tall },
+                    false if under => Rect { x, y, width: label_w, height: px(ROW) },
+                    false => Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) },
+                };
+                let top_of_words = y + if under { px(ROW - 2.) } else { px(AIR + TITLE) };
+                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: top_of_words + px(QUIET) * i as i32, width: room, height: px(QUIET) })).collect();
                 let says: Vec<_> = wrap(self.says(Some(row)), inner).into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + tall - px(6.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
                 let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(4.) };
                 let rule = (i > 0).then_some(Rect { x: cx, y, width: column, height: line });
@@ -2582,7 +2554,7 @@ impl SettingsScreen {
                     Row::PullWatch => vec![Part::PullWatch],
                     Row::Profiles => vec![Part::Profiles],
                     Row::Mcp => vec![Part::Mcp],
-                    Row::Skill => vec![Part::Agents],
+                    Row::Setup => vec![Part::Agents],
                     Row::Computers => vec![Part::Computers],
                     Row::Version => vec![Part::CheckUpdates],
                     Row::File => vec![Part::File],
@@ -3588,8 +3560,7 @@ impl SettingsScreen {
                 && r.y >= form.view.y
                 && r.y + r.height <= form.view.y + form.view.height
             {
-                let of = if laid.row == Row::Skill { "skill".to_owned() } else { laid.row.word() };
-                let _ = writeln!(out, "setting-{of} state {r} {words}");
+                let _ = writeln!(out, "setting-{} state {r} {words}", laid.row.word());
             }
         }
         // What a group says under it, by the row it is of, where it is in
@@ -4077,20 +4048,20 @@ mod tests {
         card.query = TextField::new("left option".into(), false);
         assert!(card.results(&settings).contains(&Row::Option));
         // On the page a row says only what it holds now; what its name
-        // cannot say is one grey line under its group. General keeps one
-        // sentence, the skill's, and has no Updates title.
+        // cannot say is one grey line under its group, or under the name of
+        // the agents' setup. General has no Updates title.
         let settings = Settings::default();
         for (section, _) in SECTIONS.into_iter().filter(|(section, _)| !section.page()) {
             let form = on(section).form(&now(&settings), (1360, 3000), 1.);
             for laid in &form.rows {
-                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::HeardBy | Row::Microphone | Row::Language | Row::Sidebar(_)), "{:?}", laid.row);
+                assert!(laid.lines.is_empty() || matches!(laid.row, Row::Hears(_) | Row::HeardBy | Row::Microphone | Row::Language | Row::Sidebar(_) | Row::Setup), "{:?}", laid.row);
             }
             for (_, row, lines) in &form.feet {
                 assert!(row.foots() && lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ") == row.line(&settings).unwrap(), "{row:?}");
             }
         }
         let general = on(Section::General).form(&now(&settings), (1360, 3000), 1.);
-        assert!(general.feet.iter().map(|(_, row, _)| *row).eq([Row::Skill]), "{:?}", general.feet);
+        assert!(general.feet.is_empty(), "{:?}", general.feet);
         assert!(!general.heads.iter().any(|(name, _)| *name == "Updates"));
         let git = on(Section::Git).form(&now(&settings), (1360, 3000), 1.);
         assert!(git.feet.is_empty());
@@ -4406,28 +4377,43 @@ mod tests {
     }
 
     #[test]
-    fn the_row_of_the_skill_says_what_is_set_up_once_that_is_read() {
-        use crate::agents::{Agent, SetUp};
-        assert_eq!(skill_says(None), (None, "Set Up…"));
-        let state = |done: &[Agent], left: &[Agent]| SetUp { done: done.to_vec(), left: left.to_vec() };
-        assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[]))), (Some(("✓ Set up".into(), true)), "Set Up Again…"));
-        assert_eq!(skill_says(Some(&state(&[], &[Agent::Claude]))), (Some(("Not set up".into(), false)), "Set Up…"));
-        assert_eq!(skill_says(Some(&state(&[Agent::Claude], &[Agent::Codex]))), (Some(("Set up for Claude Code".into(), false)), "Set Up…"));
-        assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
-        // Read, it stands left of the button, which says what it does then.
+    fn the_row_of_agent_setup_says_on_which_computers_it_is_once_that_is_told() {
         let settings = Settings::default();
-        // In General › Agents.
+        // In General › Agents, and Search finds it under its words of before.
         let mut card = on(Section::General);
         let form = card.form(&now(&settings), (1280, 800), 1.);
-        assert!(form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap().state.is_none());
-        card.skill = Some(state(&[Agent::Claude], &[]));
+        assert!(form.rows.iter().find(|laid| laid.row == Row::Setup).unwrap().state.is_none());
+        // Its button sets up what is missing, and shows how they stand where
+        // nothing is.
+        let button = |card: &SettingsScreen| card.describe(&now(&settings), (1280, 1400), 1.).lines().find(|line| line.starts_with("setting agents ")).map(str::to_owned).unwrap();
+        assert!(button(&card).ends_with(" Set Up…"), "{}", button(&card));
+        card.set_up = Some(("Missing on studio".into(), false));
+        assert!(button(&card).ends_with(" Set Up…"), "{}", button(&card));
+        card.set_up = Some(("✓ On all 4 computers".into(), true));
+        assert!(button(&card).ends_with(" Show"), "{}", button(&card));
         let form = card.form(&now(&settings), (1280, 800), 1.);
-        let row = form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap();
+        let row = form.rows.iter().find(|laid| laid.row == Row::Setup).unwrap();
         let (state, button) = (row.state.unwrap(), row.controls[0].1);
         assert!(state.x + state.width <= button.x && state.y + state.height / 2 == button.y + button.height / 2, "{state:?} {button:?}");
         assert!(row.lines.iter().all(|(_, r)| r.x + r.width <= state.x));
         let said = card.describe(&now(&settings), (1280, 1400), 1.);
-        assert!(said.contains(" Set Up Again…\n") && said.contains("\nsetting-skill ") && said.contains(" ✓ Set up\n"), "{said}");
+        assert!(said.contains("\nsetting-agent-setup ") && said.contains(" ✓ On all 4 computers\n"), "{said}");
+        // What it is good for stands under its name: beside how it stands
+        // where that leaves it the room, else under both.
+        for size in [(480, 760), (760, 760), (1280, 1400)] {
+            let form = card.form(&now(&settings), size, 1.);
+            let row = form.rows.iter().find(|laid| laid.row == Row::Setup).unwrap();
+            assert_eq!(row.lines.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" "), "They can ask each other, use the browser and run servers in tabs.");
+            let (state, button) = (row.state.unwrap(), row.controls[0].1);
+            for (text, r) in &row.lines {
+                assert!(r.x + r.width <= state.x || r.y >= button.y + button.height, "{text} in {size:?}: {r:?} {state:?}");
+                assert!(r.width >= 220 && r.y + r.height <= row.whole.y + row.whole.height, "{text} in {size:?}: {r:?}");
+            }
+        }
+        for words in ["agent setup", "skill", "hook", "moonship skill and hook"] {
+            card.query = TextField::new(words.into(), false);
+            assert!(card.results(&settings).contains(&Row::Setup), "{words}");
+        }
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub mod command;
 pub mod given;
 pub mod own;
 pub mod paste;
-mod read;
+pub mod read;
 pub mod run;
 pub mod shown;
 pub mod signing;

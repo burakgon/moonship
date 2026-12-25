@@ -213,7 +213,7 @@ fn with_hook(text: &str, command: &str) -> Result<Option<String>, &'static str> 
 }
 
 pub(crate) fn with_event(text: &str, event: &str, command: &str, matcher: Option<&str>) -> Result<Option<String>, &'static str> {
-    let root = json::parse(text).ok_or("it is not JSON as RFC 8259 has it")?;
+    let root = json::parse(text).ok_or("it is not valid JSON")?;
     let unit = unit(text);
     if !matches!(root.kind, json::Kind::Object(_)) {
         return Err("it does not hold an object");
@@ -244,7 +244,7 @@ pub(crate) fn without_event(text: &str, event: &str, command: &str) -> Result<Op
     let mut text = text.to_owned();
     let mut changed = false;
     loop {
-        let root = json::parse(&text).ok_or("it is not JSON as RFC 8259 has it")?;
+        let root = json::parse(&text).ok_or("it is not valid JSON")?;
         let Some(levels) = ours(&root, event, command) else { return Ok(changed.then_some(text)) };
         // The highest of the hook's containers it alone fills, which goes.
         let mut level = levels.len() - 1;

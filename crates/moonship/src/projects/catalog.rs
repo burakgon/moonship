@@ -49,6 +49,8 @@ const REPOSITORIES: u8 = 4;
 const UPDATES: u8 = 5;
 /// The same, that it signs a profile in for a window elsewhere.
 const SIGN_INS: u8 = 6;
+/// How Moonship is set up in the agents of its computer: JSON, as text.
+const SET_UP: u8 = 8;
 
 #[derive(Clone, PartialEq)]
 struct Workspace {
@@ -177,6 +179,9 @@ pub(crate) struct Snapshot {
     /// What the Core can. The list is written by whoever asks, which may be
     /// of a later version than the Core.
     can: Can,
+    /// How Moonship is set up in the agents there, as its Core told it last;
+    /// none from one that does not look, or has not yet.
+    set_up: Option<String>,
 }
 
 /// The order the rows of a list are in is the person's own; this is what
@@ -261,7 +266,7 @@ impl Snapshot {
     /// reads the saved list alone.
     pub(crate) fn without_temps(mut self) -> Self {
         self.rows.retain(|(w, _)| !w.temp);
-        (self.temps, self.arranged, self.tens, self.repositories) = (false, None, None, None);
+        (self.temps, self.arranged, self.tens, self.repositories, self.set_up) = (false, None, None, None, None);
         self
     }
 
@@ -313,6 +318,9 @@ impl Snapshot {
                         w.u32(tag.into()).bytes(&[]);
                     }
                 }
+                if let Some(told) = &self.set_up {
+                    w.u32(SET_UP.into()).bytes(told.as_bytes());
+                }
             }
         }
     }
@@ -346,7 +354,7 @@ impl Snapshot {
         // arranged, the ports of its folders, the repositories of its
         // projects, what the Core can, and whatever a later version adds,
         // which is skipped.
-        let (mut temps, mut arranged, mut tens, mut repositories, mut can) = (false, None, None, None, Can::default());
+        let (mut temps, mut arranged, mut tens, mut repositories, mut can, mut set_up) = (false, None, None, None, Can::default(), None);
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
@@ -368,6 +376,10 @@ impl Snapshot {
             }
             if tag == u32::from(SIGN_INS) {
                 can.signs = true;
+                continue;
+            }
+            if tag == u32::from(SET_UP) {
+                set_up = std::str::from_utf8(section).ok().and_then(crate::chat::js::J::parse).map(|told| told.text());
                 continue;
             }
             if tag != u32::from(TEMPS) || temps {
@@ -398,7 +410,7 @@ impl Snapshot {
         if let Some(kept) = &mut repositories {
             Kept::stand(kept, rows.iter().map(|(w, _)| (w.id.as_str(), w.folder.as_str())));
         }
-        Some(Self { rows, titles, temps, arranged, tens, repositories, can })
+        Some(Self { rows, titles, temps, arranged, tens, repositories, can, set_up })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -420,7 +432,7 @@ impl Snapshot {
             rows[at].1.extend(ids);
             rows[at].1.sort_unstable();
         }
-        Self { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None, can: Can::default() }
+        Self { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None, can: Can::default(), set_up: None }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -534,6 +546,10 @@ impl Snapshot {
                 let read = crate::profiles::read();
                 let profiles = read.json(&installed, self.can);
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
+                // How Moonship is set up in them, from a Core that looks.
+                if let Some(told) = &self.set_up {
+                    whole += &format!(r#","{}":{told}"#, crate::agents::setup::LISTED);
+                }
                 // Since 0.27 what was last started there, by the profile:
                 // that it says it at all tells that it notes starts. And
                 // where new work goes, and what it starts with, in a project
@@ -620,7 +636,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None, can: Can::default() }
+        Snapshot { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None, can: Can::default(), set_up: None }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -857,6 +873,8 @@ pub(crate) struct Catalog {
     /// A worker choosing a task name can still be busy creating its checkout.
     starting: BTreeMap<RawFd, (String, String)>,
     heads: super::checkout::Heads,
+    /// How Moonship is set up in the agents here ([`Self::set_up_is`]).
+    set_up: Option<String>,
     revision: u64,
     unpublished: bool,
 }
@@ -929,6 +947,15 @@ impl Catalog {
         self.unpublished = true;
     }
 
+    /// How Moonship is set up in the agents of this computer goes with the
+    /// list, as the profiles do: `told` is JSON, as text.
+    pub fn set_up_is(&mut self, told: &str) {
+        if self.set_up.as_deref() != Some(told) {
+            self.set_up = Some(told.to_owned());
+            self.changed();
+        }
+    }
+
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.unpublished)
     }
@@ -983,6 +1010,7 @@ impl Catalog {
             leaving: Vec::new(),
             starting: BTreeMap::new(),
             heads: Default::default(),
+            set_up: None,
             revision,
             unpublished: false,
         };
@@ -1271,6 +1299,7 @@ impl Catalog {
         snapshot.tens = Some(self.ports.tens().clone());
         snapshot.repositories = Some(self.repositories.kept().clone());
         snapshot.can = Can::ALL;
+        snapshot.set_up = self.set_up.clone();
         for temp in &self.temps {
             let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
             snapshot.rows.push((temp.clone(), terminals));
@@ -1885,7 +1914,7 @@ mod tests {
     fn the_order_the_ports_the_repositories_and_what_the_core_can_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
         let group = || Told { id: "g".repeat(32), name: "Work".into(), color: "blue".into(), projects: vec!["/work/orbit".into()] };
-        for n in 0..32 {
+        for n in 0..64 {
             let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
             let can = Can { updates: n & 8 != 0, signs: n & 16 != 0 };
             let told = Snapshot {
@@ -1896,6 +1925,7 @@ mod tests {
                 tens: ports.then(|| [("/work/orbit-status".to_owned(), 21_340)].into()),
                 repositories: repositories.then(super::super::repositories::tests::full),
                 can,
+                set_up: (n & 32 != 0).then(|| r#"{"later":true,"profiles":[]}"#.to_owned()),
             };
             let mut w = Writer::default();
             w.tag(1);
@@ -1910,7 +1940,7 @@ mod tests {
     #[test]
     fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
         let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
-        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, tens: None, repositories: None, can: Can::default() };
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, tens: None, repositories: None, can: Can::default(), set_up: None };
         let mut w = Writer::default();
         w.tag(1);
         snapshot.write(&mut w);
@@ -1925,7 +1955,7 @@ mod tests {
         // no list.
         let mut w = Writer::default();
         w.tag(1);
-        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, tens: None, repositories: None, can: Can::default() }.without_temps().write(&mut w);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, tens: None, repositories: None, can: Can::default(), set_up: None }.without_temps().write(&mut w);
         let saved = w.finish();
         let section = later[saved.len()..later.len() - 11].to_vec();
         let mut before = saved.clone();
@@ -1936,5 +1966,32 @@ mod tests {
         let read = Snapshot::read(&mut Reader(&before[5..])).unwrap();
         assert!(read == snapshot);
         assert!(Snapshot::read(&mut Reader(&before[5..before.len() - 1])).is_none());
+    }
+
+    /// How Moonship is set up in the agents stands after everything else: one
+    /// that does not know it reads the rest as it was, and it is read whether
+    /// or not the section a later version may have before it is there.
+    #[test]
+    fn how_the_agents_are_set_up_is_read_with_and_without_the_section_before_it() {
+        let told = r#"{"later":true,"profiles":[{"id":"claude","state":"set"}]}"#;
+        let row = (Workspace { id: "a".repeat(32), folder: "/work/orbit".into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
+        let list = |set_up: Option<&str>| Snapshot { rows: vec![row.clone()], titles: true, temps: true, arranged: None, tens: None, repositories: None, can: Can::ALL, set_up: set_up.map(str::to_owned) };
+        let written = |list: &Snapshot| {
+            let mut w = Writer::default();
+            w.tag(1);
+            list.write(&mut w);
+            w.finish()[5..].to_vec()
+        };
+        let (with, without) = (written(&list(Some(told))), written(&list(None)));
+        let its = with.strip_prefix(&without[..]).unwrap();
+        assert_eq!(its[..4], u32::from(SET_UP).to_le_bytes());
+        let another = [&7u32.to_le_bytes()[..], &2u32.to_le_bytes(), b"{}"].concat();
+        for before in [&[][..], &another] {
+            let read = Snapshot::read(&mut Reader(&[&without, before, its].concat())).unwrap();
+            assert!(read.set_up.as_deref() == Some(told) && read.rows == list(None).rows);
+        }
+        // What is no JSON goes to no window.
+        let odd = [&without[..], &u32::from(SET_UP).to_le_bytes(), &2u32.to_le_bytes(), b"{,"].concat();
+        assert!(Snapshot::read(&mut Reader(&odd)).unwrap().set_up.is_none());
     }
 }

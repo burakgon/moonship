@@ -279,8 +279,8 @@ fn main() -> ExitCode {
             agents::hook_codex();
             return ExitCode::SUCCESS;
         }
-        ["skill", "setup", options @ ..] => agents::run(options, true),
-        ["skill", "remove", options @ ..] => agents::run(options, false),
+        ["skill", "setup", options @ ..] => agents::setup::run(options, true),
+        ["skill", "remove", options @ ..] => agents::setup::run(options, false),
         ["skill", "version"] => {
             println!("{}", agents::SKILL_VERSION);
             Ok(())
@@ -288,11 +288,11 @@ fn main() -> ExitCode {
         ["skill", "refresh"] => {
             #[cfg(target_os = "linux")]
             update::settle();
-            let done = agents::refresh();
+            let done = agents::setup::renew();
             mcp_list::written::freshen();
             done
         }
-        ["skill", "status"] => agents::status(),
+        ["skill", "status", options @ ..] => agents::setup::status(options),
         ["skill", "show"] => {
             print!("{}", agents::GUIDE);
             Ok(())
@@ -556,7 +556,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          teach the agents on this computer to use
                                          Moonship, as each is found by its folder
                                          or its program, or as named: claude, codex,
-                                         opencode, pi; Moonship's skill where each
+                                         opencode, pi; for each of its accounts:
+                                         Moonship's skill where it
                                          reads skills, a hook that tells each
                                          conversation it runs in Moonship where the
                                          agent has hooks (Claude Code, Codex),
@@ -565,12 +566,18 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          there, and an extension with which the chat
                                          of a Pi in a Terminal goes back in its
                                          conversation; one line for each, what was
-                                         done, and the file; --force replaces a
-                                         skill or an extension of another's
+                                         done, and the file; a file you changed, or
+                                         one of another's, stays as it is, but for
+                                         --force, which replaces it
        moonship skill remove [--agent <name>]... [--dry-run]
                                          take them away from every agent, or from
                                          those named; whatever else is in the files
                                          stays as it was
+       moonship skill setup|remove --everywhere
+                                         the same on this computer and on every other
+                                         one of yours, those added later too; one
+                                         that is not connected is told as it comes
+                                         back
        moonship --version                 show the installed version
        moonship --on <name> <command>     use a remote computer for app, Terminal and Agent commands
        moonship bridge help              manage connections to other computers
@@ -579,11 +586,14 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship browser status           check the running App for Chromium
        moonship skill version            installed binary's skill revision
        moonship skill refresh            refresh unmodified older Moonship skills
-       moonship skill status             for each agent: found or not, then its skill,
+       moonship skill status [--json] [--everywhere]
+                                         for each agent: found or not, then its skill,
                                          its hook, Claude Code's mod and Pi's
                                          extension: current,
-                                         outdated, missing, foreign, unreadable or
-                                         unsupported, and the file
+                                         outdated, changed, kept (changed, and you
+                                         keep it), missing, foreign, unreadable or
+                                         unsupported, and the file; then the same
+                                         for each account that keeps its own
        moonship skill show               the guide Moonship's skill gives agents
        moonship questions                installed question hooks on this computer
        moonship questions enable|disable claude|codex

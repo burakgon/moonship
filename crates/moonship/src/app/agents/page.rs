@@ -27,10 +27,12 @@ use std::time::{Duration, Instant};
 
 mod elsewhere;
 mod going;
+mod set_up;
 pub use elsewhere::{Elsewhere, page_on};
 use elsewhere::{At, Lacking, Laid};
 pub use going::{Deed, LeftOut, Why, goes, offered};
 use going::{Going, Marked, Printed};
+pub use set_up::Set;
 
 /// Sizes, in points, as the mock-up has them.
 const WIDE: f64 = 900.;
@@ -133,6 +135,8 @@ pub enum Spot {
     /// Of the card that sets accounts up on another computer, and the line
     /// that leads to it.
     Elsewhere(At),
+    /// Of how Moonship is set up in them.
+    Set(Set),
 }
 
 impl Spot {
@@ -187,6 +191,7 @@ impl Spot {
             Spot::PrintedCopy => "printed-copy",
             Spot::PrintedClose => "printed-close",
             Spot::Elsewhere(at) => at.word(),
+            Spot::Set(set) => set.word(),
         }
     }
 
@@ -232,6 +237,9 @@ pub enum Outcome {
     Where(Rect),
     /// Moonship on these computers is brought up to date.
     Moonship(Vec<String>),
+    /// What a button of how Moonship is set up does, on the computer of the
+    /// tab.
+    SetUp(Set),
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -376,7 +384,7 @@ pub struct Layout {
     /// The card of accounts that go to another computer, in the list's
     /// place; and the line under the list that leads to it.
     elsewhere: Option<Laid>,
-    lacking: Option<Lacking>,
+    lacking: Vec<Lacking>,
     /// Only tiles in the list.
     tiles: bool,
     scale: f64,
@@ -865,7 +873,7 @@ impl Agents {
             going,
             printed: self.lay_printed(body, scale).filter(|_| !self.is_elsewhere()),
             elsewhere: self.lay_elsewhere(body, scale),
-            lacking: None,
+            lacking: Vec::new(),
             tiles,
             scale,
         };
@@ -886,8 +894,8 @@ impl Agents {
         // The list: its rows from the top; New Profile and "…" are in the
         // head.
         let list = layout.list;
-        layout.lacking = if tiles { None } else { self.lay_lacking(list, scale) };
-        let foot = layout.lacking.as_ref().map_or(px(8.), |lacking| list.y + list.height - lacking.top());
+        layout.lacking = if tiles { Vec::new() } else { self.lay_lacking(list, scale) };
+        let foot = layout.lacking.last().map_or(px(8.), |lacking| list.y + list.height - lacking.top());
         layout.rows_view = Rect { x: list.x, y: list.y + px(8.), width: list.width, height: (list.height - px(8.) - foot).max(0) };
         let mut ry = layout.rows_view.y - (self.list_top * scale).round() as i32;
         let rows = self.rows();
@@ -1803,6 +1811,7 @@ impl Agents {
                 parts.push((Part::Words(the::fit_path(&path, Style::Mono, room, scale), Ink::Label, Style::Mono), Rect { width: room, ..row }));
             }
         }
+        self.set_up_row(section, &profile.id, &mut parts, &mut y, (r, label_w, value_x, value_w), scale);
         // What it starts with.
         caption(&mut parts, &mut y, "Starts With".to_owned());
         let models = section.connection.models(profile.agent.name());
@@ -2154,6 +2163,7 @@ impl Agents {
             Spot::Printed => self.focus = Some(Spot::Printed),
             Spot::PrintedClose => self.close_output(),
             Spot::Elsewhere(at) => return self.press_elsewhere(at, layout, waker),
+            Spot::Set(set) => return Outcome::SetUp(set),
             Spot::PrintedCopy => {
                 let printed = self.output.as_ref().map(|output| output.said.field.value.clone()).unwrap_or_default();
                 self.copy(view, spot, &printed, waker);
@@ -2323,6 +2333,7 @@ impl Agents {
                 self.detail_top = 0.;
             }
             "update-all" => self.update_all(waker),
+            "take-away" => return Outcome::SetUp(Set::Away),
             word => return self.elsewhere_chosen(word, waker),
         }
         Outcome::Stay
@@ -2862,7 +2873,7 @@ impl Agents {
             return caret;
         }
         p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());
-        if let Some(lacking) = &layout.lacking {
+        for lacking in &layout.lacking {
             self.draw_lacking(&mut p, lacking, theme);
         }
         // The list.
@@ -3258,7 +3269,7 @@ impl Agents {
             out.push_str(&self.describe_elsewhere(laid));
             return out;
         }
-        if let Some(lacking) = &layout.lacking {
+        for lacking in &layout.lacking {
             out.push_str(&self.describe_lacking(lacking));
         }
         if layout.earlier.is_some() {

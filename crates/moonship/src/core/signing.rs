@@ -135,6 +135,7 @@ impl Core {
         let home = std::env::var("HOME").ok().filter(|home| home.starts_with('/')).unwrap_or_else(|| "/".to_owned());
         let (_, _, theirs) = crate::cli::local_shell(&crate::settings::current());
         let terminal = self.next_id;
+        self.make_ready(Some(&start), &[]);
         let mut env = self.environment(terminal, &home, None, &theirs, None, Some(&start));
         // The page opens where the person sits, by the address the program
         // prints: one opened here would show on a screen nobody sees, and

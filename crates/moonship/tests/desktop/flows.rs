@@ -57,6 +57,10 @@ mod wanted;
 mod mcp_servers;
 #[path = "same_place.rs"]
 mod same_place;
+#[path = "setting_up.rs"]
+mod setting_up;
+#[path = "setting_up_pictures.rs"]
+mod setting_up_pictures;
 #[path = "sleeping.rs"]
 mod sleeping;
 #[path = "sleeping_pictures.rs"]

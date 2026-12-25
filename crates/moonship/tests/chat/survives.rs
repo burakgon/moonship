@@ -47,19 +47,14 @@ fn waits_there(scene: &str) -> bool {
     scene.lines().any(|line| line.starts_with("talk-waiting ") && line.ends_with(WAITS))
 }
 
-/// A Moonship whose Claude Code is the stand-in that talks as a chat, and
-/// whose person was asked about the hook and the mod before.
+/// A Moonship whose Claude Code is the stand-in that talks as a chat.
 fn person() -> Moonship {
-    asked(agents())
+    talking(agents())
 }
 
-fn asked(ms: Moonship) -> Moonship {
+fn talking(ms: Moonship) -> Moonship {
     std::fs::create_dir_all(ms.dir.join("bin")).unwrap();
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
-    std::fs::create_dir_all(ms.dir.join("state")).unwrap();
-    for card in ["claude-hook", "claude-mod-asked"] {
-        std::fs::write(ms.dir.join("state").join(card), "declined\n").unwrap();
-    }
     ms
 }
 
@@ -78,7 +73,7 @@ fn lives_in(dir: PathBuf) -> Moonship {
     let ms = Moonship { dir, agents: true, shell: None, updates: Default::default() };
     ms.stand_ins();
     trust_in_records(&ms, &ms.dir.join("folder"));
-    asked(ms)
+    talking(ms)
 }
 
 /// What a person has begun: a program in a Terminal of a folder, a chat in

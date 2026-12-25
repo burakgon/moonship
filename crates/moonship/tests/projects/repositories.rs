@@ -372,7 +372,14 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
             number(&mut last, can);
             number(&mut last, 0);
         }
-        assert!(frame.ends_with(&last), "{case}");
+        // And after them, once the Core looked at its agents, how they are
+        // set up.
+        let told = br#"{"later":false,"profiles":[]}"#;
+        let mut whole = last.clone();
+        number(&mut whole, 8);
+        number(&mut whole, told.len());
+        whole.extend(told);
+        assert!(frame.ends_with(&last) || frame.ends_with(&whole), "{case}");
         // And one from before temp projects is told nothing of it at all.
         for word in ["with-tasks", "with-titles"] {
             let (read, known) = read_by_0_39(&host.core(&[word, "list"]));

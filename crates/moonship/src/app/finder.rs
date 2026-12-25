@@ -1938,7 +1938,7 @@ fn aliases(command: Command) -> &'static str {
         Command::MarkupBrowser => "annotate feedback capture draw",
         Command::NewPaneBelow => "split bottom horizontal",
         Command::NewPaneRight => "split side vertical",
-        Command::SetUpAgents => "skill install codex claude",
+        Command::SetUpAgents => "install moonship skill hook mod extension agents claude codex pi",
         Command::Settings => "preferences theme font",
         Command::ScheduledTasks | Command::NewScheduledTask => "schedule scheduled task cron timer daily nightly every morning automation recurring routine repeat zamanlanmış görev",
         Command::AgentStatus => "/status /cost /usage chat agent status version account model plan left durum",
@@ -2587,7 +2587,7 @@ mod tests {
         assert_eq!(item.name, "Split Down");
         assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
         // Named as the menu has them, "…" and all.
-        for (words, name) in [("rename tab", "Rename Tab…"), ("pane id", "Copy Terminal Number"), ("skill", "Install Moonship’s Skill and Hook…"), ("accounts", "Agents…"), ("preferences", "Settings…"), ("add project", "Open Folder…")] {
+        for (words, name) in [("rename tab", "Rename Tab…"), ("pane id", "Copy Terminal Number"), ("skill", "Set Up Your Agents…"), ("accounts", "Agents…"), ("preferences", "Settings…"), ("add project", "Open Folder…")] {
             assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
         }
         assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));

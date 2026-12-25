@@ -962,7 +962,8 @@ fn one_window_of_an_installed_moonship_looks_for_updates() {
 
 /// A Core of before 0.29 in the place of a computer's: it does not know
 /// which version it is, keeps no updates of agents, signs nobody in for a
-/// window elsewhere, and does not go now where it is asked to make room.
+/// window elsewhere, sets no agents up, and does not go now where it is
+/// asked to make room.
 /// What it is asked else, the one behind it answers. How often it was asked
 /// the first.
 pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
@@ -1005,8 +1006,9 @@ pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
                 while window.read_exact(&mut length).is_ok() {
                     let mut request = vec![0; u32::from_le_bytes(length) as usize];
                     let passed = window.read_exact(&mut request).and_then(|()| match request.first() {
-                        // What is to be done about updates.
-                        Some(131) => window.write_all(&refusal("malformed request")),
+                        // What is to be done about updates, or about setting
+                        // up the agents.
+                        Some(131 | 132) => window.write_all(&refusal("malformed request")),
                         // `sign-in` as the first word of what is asked of its profiles.
                         Some(62) if request.get(5..16) == Some(&b"\x07\0\0\0sign-in"[..]) => window.write_all(&refusal("moonship profiles [--json]")),
                         Some(69) => {
@@ -1033,16 +1035,22 @@ pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
     asked
 }
 
-/// The words that a Core keeps the updates of its agents and signs them in,
-/// in its projects and in its profiles, as ones this version does not know.
+/// The words that a Core keeps the updates of its agents, signs them in and
+/// sets them up, in its projects and in its profiles, as ones this version
+/// does not know.
 fn says_nothing_of_what_it_cannot(answer: &mut [u8]) {
     for word in [&br#""agentUpdates":true"#[..], br#""profileSignIn":true"#] {
         if let Some(at) = answer.windows(word.len()).position(|bytes| bytes == word) {
             answer[at + word.len() - 4..at + word.len()].copy_from_slice(b"null");
         }
     }
-    // The last sections of the projects, with nothing in them.
+    // How Moonship is set up in its agents, the last section of the projects.
     let mut end = answer.len();
+    if let Some(at) = answer.windows(9).position(|bytes| bytes == br#"{"later":"#) {
+        end = at - 8;
+        answer[end] = 250;
+    }
+    // Those before it, with nothing in them.
     while end >= 8 && matches!(answer[end - 8..end], [5 | 6, 0, 0, 0, 0, 0, 0, 0]) {
         end -= 8;
         answer[end] = 250;

@@ -114,6 +114,9 @@ pub struct Now<'a> {
     /// Which step what turns is at.
     pub turned: u8,
     pub place: String,
+    /// On which computers the agents are set up, as the window was told
+    /// (`setting_up::summed`).
+    pub set_up: Option<(String, bool)>,
 }
 
 /// How a theme tile writes the theme.
@@ -341,9 +344,6 @@ type Button<'w> = Option<(Part, &'w str, Face)>;
 /// Words at a row's end, in their ink.
 type End<'w> = Option<(&'w str, fn(&Theme) -> Rgb)>;
 
-/// What the command step read: the command, and the skill's state.
-pub type CommandRead = (Option<command::Command>, Option<crate::agents::SetUp>);
-
 pub struct Welcome {
     pub step: Step,
     pub state: state::State,
@@ -355,7 +355,7 @@ pub struct Welcome {
     looked: Job<bring::Found>,
     taking: Option<(Source, Job<Taken>)>,
     taken: Vec<(Source, Result<Vec<String>, String>)>,
-    read: Job<CommandRead>,
+    read: Job<Option<command::Command>>,
     /// What the last press on the command step came to.
     pub command_said: Option<Result<String, String>>,
     pub recent: Option<Result<Vec<Recent>, String>>,
@@ -411,7 +411,7 @@ impl Welcome {
         }
     }
 
-    /// Reads the command again, after it was installed or the skill set up.
+    /// Reads the command again, after it was installed.
     pub fn read_command_again(&mut self, waker: &Waker) {
         if !self.read.waiting() {
             self.read = Job::start(read_command, waker, "welcome-command");
@@ -447,11 +447,7 @@ impl Welcome {
     }
 
     pub fn command(&self) -> Option<&command::Command> {
-        self.read.done().and_then(|(command, _)| command.as_ref())
-    }
-
-    fn skill(&self) -> Option<&crate::agents::SetUp> {
-        self.read.done().and_then(|(_, skill)| skill.as_ref())
+        self.read.done().and_then(Option::as_ref)
     }
 
     /// Whether a step is done: as the computer is, or as it was chosen here.
@@ -767,16 +763,14 @@ fn home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|home| home.is_absolute())
 }
 
-/// Reads the command and the skill, beside the window.
-fn read_command() -> CommandRead {
-    let command = home().and_then(|home| {
-        let exe = crate::beside::own().ok()?;
-        let shell = std::env::var("SHELL").unwrap_or_default();
-        let path = crate::agents::environment::login_path();
-        let variable = |name: &str| crate::agents::environment::login_variable(name).or_else(|| std::env::var_os(name));
-        Some(command::look(exe, &home, &shell, path.as_deref(), &variable))
-    });
-    (command, crate::agents::set_up().ok())
+/// Reads the command, beside the window.
+fn read_command() -> Option<command::Command> {
+    let home = home()?;
+    let exe = crate::beside::own().ok()?;
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let path = crate::agents::environment::login_path();
+    let variable = |name: &str| crate::agents::environment::login_variable(name).or_else(|| std::env::var_os(name));
+    Some(command::look(exe, &home, &shell, path.as_deref(), &variable))
 }
 
 /// Where everything is, in pixels.
@@ -1321,7 +1315,7 @@ impl Welcome {
         // for it.
         let lines = wrap(line.0, line.1, room, scale, if below { 4 } else { 2 });
         let more = (lines.len().max(1) as i32 - 1) * px(17.);
-        let r = Rect { height: px(ROW) + more + if below { px(BUTTON) } else { 0 }, ..at };
+        let r = Rect { height: px(ROW) + more + if below { px(BUTTON + 9.) } else { 0 }, ..at };
         Self::group(pen, r);
         // Where a row of one line has them, whatever lines it has: the tile
         // and the button level with the name, its lines under it.
@@ -1786,16 +1780,11 @@ impl Welcome {
             }
         }
         y += px(10.);
-        let (state, button) = match self.skill() {
-            None => ("Reading what is set up…".to_owned(), "Set Up…"),
-            Some(set) if set.done.is_empty() => ("Not set up. Agents learn Moonship's command, and Claude Code tells when it waits for you.".to_owned(), "Set Up…"),
-            Some(set) if set.left.is_empty() => ("✓ Set up".to_owned(), "Set Up Again…"),
-            Some(set) => (format!("Set up for {}", set.done.iter().map(|agent| agent.title()).collect::<Vec<_>>().join(", ")), "Set Up…"),
-        };
-        let ink: fn(&Theme) -> Rgb = if state.starts_with('✓') { |t| t.status_label("done") } else { |t| t.chrome.secondary };
-        y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Agent), "Moonship's skill and hook", (&state, Style::Note, ink), Some((Part::Skill, button, Face::Plain)), None) + px(10.);
-        let _ = now;
-        y + pen.lines(Rect { y, ..at }, "The same as Settings › General › Moonship's skill and hook. Each file it changes is named before it is changed.", Style::Note, |t| t.chrome.tertiary, 2)
+        // What it is good for, until nothing is missing.
+        let (state, all) = now.set_up.clone().filter(|(_, all)| *all).unwrap_or_else(|| ("Your agents can ask each other, use the browser and run servers in tabs.".to_owned(), false));
+        let ink: fn(&Theme) -> Rgb = if all { |t| t.status_label("done") } else { |t| t.chrome.secondary };
+        y = Self::row(pen, Rect { y, ..at }, Lead::Icon(Icon::Agent), "Agent setup", (&state, Style::Note, ink), Some((Part::Skill, crate::app::setting_up::opens(now.set_up.as_ref()), Face::Plain)), None) + px(10.);
+        y + pen.lines(Rect { y, ..at }, "On every computer you connect, and kept up to date by itself. Settings › General has it later.", Style::Note, |t| t.chrome.tertiary, 2)
     }
 
     fn project(&self, pen: &mut Pen<'_, '_, '_>, at: Rect, now: &Now) -> i32 {
@@ -2071,6 +2060,7 @@ mod tests {
             keeps: true,
             turned: 0,
             place: "this Mac".into(),
+            set_up: None,
         }
     }
 
