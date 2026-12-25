@@ -7,6 +7,7 @@ use super::*;
 use super::tidying::Back;
 use crate::app::projects::{NAMING, ProjectGroup, Projects, not_there, older_there};
 use crate::app::sidebar::{Action, Banded, Landing, Thing};
+use crate::app::tidy;
 use crate::projects::settings::COLORS;
 
 /// What a menu changes in the list of a computer.
@@ -152,11 +153,31 @@ impl Viewer {
             // called is written next, and Esc leaves it with this name.
             Landing::With(project) => {
                 let name = self.projects_of(&computer).map(Projects::free_name).unwrap_or_default();
-                if let Ok(Some(id)) = self.arrange(view, &computer, &["groups", "new", &name, &project, thing.word()]) {
+                if let Ok(Some(id)) = self.arrange(view, &computer, &["groups", "new", &name, &project, &thing.word()]) {
                     self.write_group_name(view, &computer, &id);
                 }
             }
+            Landing::Beside { terminal, after } => {
+                let Thing::Agent(id) = thing else { return };
+                self.move_agent(view, &computer, id, terminal, after);
+            }
         }
+    }
+
+    /// Moves the tab of an agent right after that of another one, or right
+    /// before it, on whichever computer the two are. The list shows it there
+    /// at once.
+    fn move_agent(&mut self, view: View, computer: &str, id: u32, beside: u32, after: bool) {
+        if computer == self.connection.name() {
+            if let Some(at) = self.bar.as_mut().and_then(|bar| bar.stand_beside(id, beside, after)) {
+                let _ = self.requests.send((Request::Move { id, at }, None));
+            }
+        } else if let Some(route) = self.fleet.routes().into_iter().find(|route| route.name() == computer)
+            && let Some(at) = self.fleet.bar_mut(&route).and_then(|bar| bar.stand_beside(id, beside, after))
+        {
+            self.sends(tidy::tell(route, Request::Move { id, at }, view.waker()));
+        }
+        self.arranged(view);
     }
 
     /// Esc puts back what is dragged in the list, whatever is in front.
@@ -354,7 +375,7 @@ impl Viewer {
         let [up, down] = bar.steps(computer, thing);
         for (title, side, beside, command) in [("Move Up", "before", up, Command::MoveUp), ("Move Down", "after", down, Command::MoveDown)] {
             if let Some(beside) = beside {
-                menu.keyed(title, Offer::Arrange(computer.to_owned(), Arrange::words(["order", thing.word(), side, &beside])), command);
+                menu.keyed(title, Offer::Arrange(computer.to_owned(), Arrange::words(["order", &thing.word(), side, &beside])), command);
             }
         }
     }
@@ -368,7 +389,7 @@ impl Viewer {
         let (side, beside) = if command == Command::MoveUp { ("before", up) } else { ("after", down) };
         // At the end of its row it stays where it is.
         let Some(beside) = beside else { return };
-        let _ = self.arrange(view, &computer, &["order", thing.word(), side, &beside]);
+        let _ = self.arrange(view, &computer, &["order", &thing.word(), side, &beside]);
         if let Some(bar) = &mut self.bar {
             bar.show_thing(&computer, &thing);
         }

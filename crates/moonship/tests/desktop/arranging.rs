@@ -467,6 +467,85 @@ fn a_workspace_is_dragged_among_those_of_its_project_and_no_further() {
     });
 }
 
+/// The agents of a computer's list, from the top.
+fn agents(app: &mut App, computer: &str) -> String {
+    let start = format!("agent {computer}.");
+    app.scene().lines().filter_map(|line| line.strip_prefix(&start)?.split(' ').next().map(str::to_owned)).collect::<Vec<_>>().join(" ")
+}
+
+/// These of a computer's tabs, in their order.
+fn tabs(host: &Client, ids: &[&String]) -> String {
+    let there = host.ok(&["layout"]);
+    let tabs = there.lines().filter_map(|line| line.strip_prefix("tab "));
+    tabs.filter(|tab| ids.iter().any(|id| id == tab)).collect::<Vec<_>>().join(" ")
+}
+
+/// Three agents of a project's folder, once their rows are there.
+fn three(app: &mut App, host: &Client, computer: &str) -> [String; 3] {
+    install_in(host, ".local/bin/codex", super::handing::AGENT);
+    let ids = ["First", "Second", "Third"].map(|name| super::handing::agent_in(host, &host.0.join("Orbit"), name, "idle"));
+    until(|| agents(app, computer) == ids.join(" "));
+    app.still();
+    ids
+}
+
+#[test]
+fn an_agent_is_dragged_among_those_of_its_folder_and_its_tab_goes_along() {
+    let host = Client::new();
+    let mut app = window(&host, &["Orbit", "Atlas"]);
+    let mut other = shown(&host, 800);
+    let [one, two, three] = three(&mut app, &host, "local");
+    let row = |id: &str| format!("agent local.{id}");
+    let end = drag(&mut app, &row(&three), &row(&one), 0.2);
+    assert!(app.scene().contains("\nlist-drag agent ") && landing(&mut app).is_some_and(|says| says.starts_with("line ")), "{}", app.scene());
+    let front = app.scene().lines().find(|line| line.starts_with("pane ")).map(str::to_owned);
+    let_go(&mut app, end);
+    // It stands there at once, here and in every other window, and it was no
+    // press: what was in front still is.
+    assert_eq!(agents(&mut app, "local"), format!("{three} {one} {two}"));
+    until(|| agents(&mut other, "local") == format!("{three} {one} {two}"));
+    assert_eq!(app.scene().lines().find(|line| line.starts_with("pane ")).map(str::to_owned), front);
+    let tabs = |host: &Client| tabs(host, &[&one, &two, &three]);
+    until(|| tabs(&host) == format!("{three} {one} {two}"));
+    // Another project is no place for it, and Esc leaves it where it was.
+    let end = drag(&mut app, &row(&three), "workspace local.Atlas", 0.8);
+    assert!(app.scene().contains("\nlist-drag agent ") && landing(&mut app).is_none(), "{}", app.scene());
+    let_go(&mut app, end);
+    let end = drag(&mut app, &row(&three), &row(&two), 0.8);
+    assert!(landing(&mut app).is_some());
+    send_key(&mut app, ESCAPE, 0);
+    let_go(&mut app, end);
+    assert_eq!(agents(&mut app, "local"), format!("{three} {one} {two}"));
+    // Under the last of them it is the last.
+    let end = drag(&mut app, &row(&three), &row(&two), 0.8);
+    let_go(&mut app, end);
+    until(|| tabs(&host) == format!("{one} {two} {three}"));
+    assert_eq!(agents(&mut app, "local"), format!("{one} {two} {three}"));
+    // A press on it opens it as before.
+    app.click(&row(&one));
+    see(&mut app, &format!("\npane {one} "));
+}
+
+#[test]
+fn an_agent_of_another_computer_is_dragged_there_and_stays_there() {
+    let pair = Pair::new();
+    for host in [&pair.here, &pair.there] {
+        projects(host, &["Orbit"]);
+    }
+    let mut app = shown(&pair.here, 900);
+    stands(&mut app, "studio", "Orbit");
+    known(&mut app, "studio.Orbit");
+    let [one, two, three] = three(&mut app, &pair.there, "studio");
+    let row = |id: &str| format!("agent studio.{id}");
+    let end = drag(&mut app, &row(&one), &row(&three), 0.8);
+    let_go(&mut app, end);
+    let wanted = format!("{two} {three} {one}");
+    assert_eq!(agents(&mut app, "studio"), wanted);
+    until(|| tabs(&pair.there, &[&one, &two, &three]) == wanted);
+    app.still();
+    assert_eq!(agents(&mut app, "studio"), wanted);
+}
+
 #[test]
 fn with_less_than_all_shown_nothing_is_dragged_and_no_step_is_offered() {
     let host = Client::new();

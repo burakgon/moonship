@@ -424,9 +424,10 @@ variables](adr/0036-a-projects-variables-stay-on-its-computer-and-a-profiles-val
 
 The projects of a computer stand in the order you give them. Drag one by its
 name to where you want it: a line shows where it lands, and Escape leaves it
-where it was. A workspace is dragged among those of its project. What is pinned
-stays on top, a project’s own folder stays the first of its rows, and a new
-project comes last.
+where it was. A workspace is dragged among those of its project, and an agent
+among those of its folder: its tab goes there too, with what it is split with.
+What is pinned stays on top, a project’s own folder stays the first of its rows,
+and a new project comes last.
 
 Drop a project on the middle of another, and the two are a **group**: write its
 name, and more can be dragged in, or out again. Without dragging, **Move to

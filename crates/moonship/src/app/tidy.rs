@@ -104,6 +104,33 @@ pub fn send(asks: Vec<(Connection, Vec<String>)>, waker: Waker) -> mpsc::Receive
     rx
 }
 
+/// Asks a computer that is not in front for one thing, on a thread of its
+/// own, and tells its refusal.
+pub fn tell(connection: Connection, request: Request, waker: Waker) -> mpsc::Receiver<Result<(), String>> {
+    let (tx, rx) = mpsc::channel();
+    let failed = tx.clone();
+    let spawned = std::thread::Builder::new().name("asks".into()).spawn(move || {
+        let _ = tx.send(told(&connection, &request));
+        waker.wake();
+    });
+    if spawned.is_err() {
+        let _ = failed.send(Err("Could not ask the computer.".to_owned()));
+    }
+    rx
+}
+
+fn told(connection: &Connection, request: &Request) -> Result<(), String> {
+    let mut stream = connection.stream(false).map_err(|_| connection.unreachable())?;
+    let lost = |_| SILENT.to_owned();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
+    wire::send(&mut stream, &request.encode()).map_err(lost)?;
+    match Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?) {
+        Some(Reply::Failed { reason }) => Err(reason),
+        Some(_) => Ok(()),
+        None => Err(SILENT.into()),
+    }
+}
+
 /// The notifications as a computer told them: how many are unread, and
 /// the list, newest first.
 type Told = (usize, Vec<Read>);

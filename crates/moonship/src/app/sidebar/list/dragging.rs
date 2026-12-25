@@ -1,10 +1,11 @@
 //! What a person drags in the list, and where it would land: a project among
 //! the projects and groups of its computer, onto another for a new group,
 //! into a group and out of one; a group among what stands by itself; a
-//! workspace among those of its project. A line stands where it would go, a
-//! ring around what it would be put together with. Neither is kept: both
-//! are told from where the rows stand and where the pointer is now, so they
-//! are true too once the list was scrolled or told anew under it.
+//! workspace among those of its project; an agent among those of its folder,
+//! with its tab. A line stands where it would go, a ring around what it would
+//! be put together with. Neither is kept: both are told from where the rows
+//! stand and where the pointer is now, so they are true too once the list was
+//! scrolled or told anew under it.
 use super::moving::Top;
 use super::*;
 use crate::app::look;
@@ -39,6 +40,8 @@ pub enum Landing {
     Moved(Vec<String>),
     /// In a new group with this project, where that one stands.
     With(String),
+    /// Its tab right after that of this Terminal, or right before it.
+    Beside { terminal: u32, after: bool },
 }
 
 /// A landing as the list shows it.
@@ -83,12 +86,16 @@ impl Bar {
 
     fn thing_at(&self, x: f64, y: f64) -> Option<(String, Thing)> {
         let kind = self.place_at(x, y).filter(|_| self.shows_all())?.kind;
-        let (Kind::Band(at, one) | Kind::Project(at, one) | Kind::Fold(at, one) | Kind::Entry(at, one)) = kind else { return None };
+        let (Kind::Band(at, one) | Kind::Project(at, one) | Kind::Fold(at, one) | Kind::Entry(at, one) | Kind::Agent(at, one, _)) = kind else { return None };
         let group = self.list.groups.get(at).filter(|group| group.arranges && group.connected())?;
         let thing = match kind {
             Kind::Band(..) => Thing::Group(group.bands.get(one)?.id.clone()),
             // One that stands by the order of the pinned Terminals stays.
             Kind::Project(..) | Kind::Fold(..) => Thing::Project(group.project(one).filter(|entry| entry.top != Some(Top::Terminal))?.root.clone()),
+            Kind::Agent(.., agent) => {
+                let entry = group.rows.get(one).filter(|entry| !entry.archived && entry.put.is_none() && !self.in_folded_band(group, entry))?;
+                Thing::Agent(entry.agents.get(agent).filter(|agent| agent.moves())?.terminal)
+            }
             _ => {
                 let entry = group.rows.get(one).filter(|entry| entry.moves() && !self.in_folded_band(group, entry))?;
                 Thing::Workspace(entry.workspace.clone())
@@ -123,6 +130,7 @@ impl Bar {
             Thing::Project(root) => group.rows.iter().any(|entry| !entry.temp && entry.root == *root),
             Thing::Group(id) => group.bands.iter().any(|band| band.id == *id),
             Thing::Workspace(id) => group.rows.iter().any(|entry| entry.workspace == *id),
+            Thing::Agent(id) => group.rows.iter().flat_map(|entry| &entry.agents).any(|agent| agent.terminal == *id && agent.moves()),
         }
     }
 
@@ -168,7 +176,17 @@ impl Bar {
         let first = self.list.places[from];
         let under = |kind: Kind| match (first.kind, kind) {
             (Kind::Entry(at, row), Kind::Agent(of, its, _) | Kind::Helper(of, its, _)) => (at, row) == (of, its),
-            (Kind::Entry(..), _) => false,
+            // What shares its tab, and their Helpers.
+            (Kind::Agent(at, row, one), Kind::Agent(of, its, _) | Kind::Helper(of, its, _)) if (at, row) == (of, its) => {
+                let entry = &self.list.groups[at].rows[row];
+                let other = match kind {
+                    Kind::Helper(.., helper) => entry.helpers[helper].under,
+                    Kind::Agent(.., agent) => Some(entry.agents[agent].terminal),
+                    _ => None,
+                };
+                entry.agents.iter().any(|agent| Some(agent.terminal) == other && agent.goes_with(&entry.agents[one]))
+            }
+            (Kind::Entry(..) | Kind::Agent(..), _) => false,
             (_, Kind::Entry(..) | Kind::Agent(..) | Kind::Helper(..) | Kind::Task(..) | Kind::Shelf(..)) => true,
             (Kind::Band(at, band), Kind::Project(of, row)) => at == of && self.list.groups[of].rows[row].grouped == Some(band),
             _ => false,
@@ -215,9 +233,40 @@ impl Bar {
         self.list.places.iter().enumerate().filter_map(block).collect()
     }
 
+    /// The agents one moves among, in its folder: those pinned as it is,
+    /// what is in one tab together.
+    fn agent_blocks(&self, at: usize, id: u32) -> Vec<Block> {
+        let Some(group) = self.list.groups.get(at) else { return Vec::new() };
+        let is = |entry: &&Entry| entry.agents.iter().any(|agent| agent.terminal == id);
+        let Some((of, me)) = group.rows.iter().find(is).and_then(|entry| Some((entry, entry.agents.iter().find(|agent| agent.terminal == id)?))) else { return Vec::new() };
+        let mut tab = None;
+        let block = |(n, place): (usize, &Place)| {
+            let Kind::Agent(computer, row, one) = place.kind else { return None };
+            let entry = group.rows.get(row).filter(|entry| computer == at && entry.workspace == of.workspace)?;
+            let agent = entry.agents.get(one).filter(|agent| agent.moves() && agent.pinned == me.pinned)?;
+            if std::mem::replace(&mut tab, agent.tab) == agent.tab {
+                return None;
+            }
+            Some(Block { word: agent.terminal.to_string(), head: place.rect, room: self.room(n), band: None, under: Vec::new() })
+        };
+        self.list.places.iter().enumerate().filter_map(block).collect()
+    }
+
+    /// The one of a computer's agents that stands first of all in its tab.
+    fn first_of_tab(&self, computer: &str, id: u32) -> Option<u32> {
+        let group = self.list.groups.iter().find(|group| group.name == computer)?;
+        let entry = group.rows.iter().find(|entry| entry.agents.iter().any(|agent| agent.terminal == id))?;
+        let me = entry.agents.iter().find(|agent| agent.terminal == id)?;
+        entry.agents.iter().find(|agent| agent.goes_with(me)).map(|agent| agent.terminal)
+    }
+
     /// All of the list that goes along with a thing.
     fn thing_room(&self, computer: &str, thing: &Thing) -> Option<Rect> {
-        self.thing_place(computer, thing).map(|at| self.room(at))
+        let first = match thing {
+            Thing::Agent(id) => Some(Thing::Agent(self.first_of_tab(computer, *id)?)),
+            _ => None,
+        };
+        self.thing_place(computer, first.as_ref().unwrap_or(thing)).map(|at| self.room(at))
     }
 
     /// Where what is dragged would land now: nowhere where it stands, over
@@ -238,8 +287,18 @@ impl Bar {
         if spans(self.thing_room(&grip.computer, &grip.thing)?, y) {
             return None;
         }
-        let me = grip.thing.word();
-        match &grip.thing {
+        let me = &grip.thing;
+        match me {
+            Thing::Agent(id) => {
+                // It stays in its folder: past the row over its agents, and
+                // under the last of them, it goes nowhere.
+                let rows = self.agent_blocks(at, *id);
+                let (first, last) = (rows.first()?.head, rows.last()?.room);
+                let top = first.y - first.height;
+                let near = Rect { y: top, height: last.y + last.height + self.px(12.) - top, ..first };
+                let me = Thing::Agent(self.first_of_tab(&grip.computer, *id)?);
+                spans(near, y).then(|| self.aim_between(&rows, &me, between(&rows, y), None)).flatten()
+            }
             Thing::Workspace(id) => {
                 // It stays in its project: past that it goes nowhere.
                 let root = &self.list.groups[at].rows.iter().find(|entry| entry.workspace == *id)?.root;
@@ -260,13 +319,13 @@ impl Bar {
                     pinned.retain(|block| group.band_of(&block.word) == group.band_of(root));
                     return self.aim_between(&pinned, me, between(&pinned, y), None);
                 }
-                self.aim_project(group, root, &free, y)
+                self.aim_project(group, me, &free, y)
             }
         }
     }
 
     /// Where a project lands that stands under no pin.
-    fn aim_project(&self, group: &Group, me: &str, free: &[Block], y: f64) -> Option<Aim> {
+    fn aim_project(&self, group: &Group, me: &Thing, free: &[Block], y: f64) -> Option<Aim> {
         // What is pinned stays over the rest: it stops under that.
         let Some(at) = free.iter().rposition(|block| y >= f64::from(block.head.y)) else { return self.aim_between(free, me, 0, None) };
         let block = &free[at];
@@ -279,15 +338,15 @@ impl Bar {
         let Some(band) = block.band else {
             // Over the rows under a project it is past them.
             let on = if block.room.height > block.head.height { 1. } else { 1. - BESIDE };
-            return if part < on && block.word != me { ring(Landing::With(block.word.clone())) } else { past() };
+            return if part < on && block.word != me.word() { ring(Landing::With(block.word.clone())) } else { past() };
         };
-        let (inside, open) = (group.band_of(me) == Some(band), !block.under.is_empty());
+        let (inside, open) = (group.band_of(&me.word()) == Some(band), !block.under.is_empty());
         if part >= 1. {
             // Under its last project, or what else shows of it, is outside.
             return if open && spans(block.room, y) { self.aim_between(&block.under, me, between(&block.under, y), Some(block.head)) } else { past() };
         }
         match (inside, open) {
-            (false, _) if part < 1. - BESIDE => ring(Landing::Moved(["groups", "put", me, &block.word].map(str::to_owned).to_vec())),
+            (false, _) if part < 1. - BESIDE => ring(Landing::Moved(["groups", "put", &me.word(), &block.word].map(str::to_owned).to_vec())),
             (_, true) => self.aim_between(&block.under, me, 0, Some(block.head)),
             (false, false) => past(),
             (true, false) => None,
@@ -296,8 +355,8 @@ impl Bar {
 
     /// Lands it in the `at`th place of these, in the group with this
     /// heading if any: nowhere where it is there already.
-    fn aim_between(&self, blocks: &[Block], me: &str, at: usize, into: Option<Rect>) -> Option<Aim> {
-        if blocks.iter().position(|block| block.word == me).is_some_and(|own| at == own || at == own + 1) {
+    fn aim_between(&self, blocks: &[Block], me: &Thing, at: usize, into: Option<Rect>) -> Option<Aim> {
+        if blocks.iter().position(|block| block.word == me.word()).is_some_and(|own| at == own || at == own + 1) {
             return None;
         }
         let (above, below) = (at.checked_sub(1).and_then(|above| blocks.get(above)), blocks.get(at));
@@ -308,14 +367,18 @@ impl Bar {
             (Some(above), None) => foot(above) + self.px(1.),
             (None, below) => below?.head.y - height,
         };
-        let (side, other) = match (above, below) {
-            (Some(above), _) => ("after", above),
-            (None, below) => ("before", below?),
+        let (after, other) = match (above, below) {
+            (Some(above), _) => (true, above),
+            (None, below) => (false, below?),
+        };
+        let landing = match me {
+            Thing::Agent(_) => Landing::Beside { terminal: other.word.parse().ok()?, after },
+            _ => Landing::Moved(["order", &me.word(), if after { "after" } else { "before" }, &other.word].map(str::to_owned).to_vec()),
         };
         // As far in as the group's own name where it comes into one.
         let left = self.px(if into.is_some() { bands::NAME } else { 12. });
         let mark = Rect { x: left, y, width: self.side() - self.px(12.) - left, height };
-        Some(Aim { landing: Landing::Moved(["order", me, side, &other.word].map(str::to_owned).to_vec()), mark, ring: false, into })
+        Some(Aim { landing, mark, ring: false, into })
     }
 
     /// What goes along steps back, and where it would land stands out.
@@ -373,6 +436,12 @@ impl Bar {
                 let x = r.x + p.px(WORDS);
                 self.name_marks(&entry.name, entry.shared, Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, Style::Tab, theme.chrome.label, &mut p);
             }
+            Thing::Agent(id) => {
+                let Some(agent) = group.rows.iter().flat_map(|entry| &entry.agents).find(|agent| agent.terminal == *id) else { return };
+                p.sized(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..r }, agent.icon, 15., theme.chrome.secondary);
+                let x = r.x + p.px(WORDS);
+                self.name_marks(&agent.name, agent.shared, Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, Style::Tab, theme.chrome.label, &mut p);
+            }
         }
     }
 
@@ -384,6 +453,7 @@ impl Bar {
             Thing::Project(_) => "project",
             Thing::Group(_) => "group",
             Thing::Workspace(_) => "workspace",
+            Thing::Agent(_) => "agent",
         };
         let _ = writeln!(out, "list-drag {what} {} {}", self.grip_card(grip), grip.computer);
         if let Some(Aim { mark, ring, into, .. }) = self.aim() {
@@ -438,6 +508,7 @@ mod tests {
         let words = match &aim.landing {
             Landing::Moved(words) => words[1..].iter().map(|word| name(word)).collect::<Vec<_>>().join(" "),
             Landing::With(root) => format!("with {}", name(root)),
+            Landing::Beside { terminal, after } => format!("{} {terminal}", if *after { "after" } else { "before" }),
         };
         format!("{words}{}{}", if aim.ring { " ring" } else { "" }, if aim.into.is_some() { " inside" } else { "" })
     }
@@ -557,12 +628,104 @@ mod tests {
         assert_eq!(drag(&mut bar, &task("Third"), &project("orbit"), 1.5), "Third before First");
         assert_eq!(drag(&mut bar, &task("First"), &task("Third"), 1.2), "First after Third");
         assert_eq!(drag(&mut bar, &task("First"), &project("atlas"), 0.9), "-");
-        // It has all its rows with it, and an agent's row is no thing to drag.
-        let agents = bar.list.places.iter().find(|place| matches!(place.kind, Kind::Agent(..))).unwrap().rect;
-        bar.take_hold(f64::from(agents.x + 40), f64::from(agents.y + 5));
-        assert!(bar.list.grip.is_none());
+        // It has all its rows with it.
         let (second, third) = (at(&bar, &task("Second")), at(&bar, &task("Third")));
         assert_eq!(bar.thing_room("local", &task("Second")).unwrap().height, third.y - second.y - 1);
+    }
+
+    /// `docs/cases/moving.txt` has the same for a finger on a phone.
+    #[test]
+    fn an_agent_goes_past_those_of_its_folder_and_stays_in_it() {
+        let mut bar = listing(&[
+            ("orbit", "", "orbit", "main", &[1, 2, 3]),
+            ("orbit", "/ws/a", "First", "ms/a", &[4, 5]),
+            ("atlas", "", "atlas", "main", &[6]),
+        ]);
+        bar.projects.arranges = true;
+        for id in 1..=6 {
+            agent(&mut bar, id, "idle", "");
+        }
+        see(&mut bar);
+        let one = Thing::Agent;
+        assert_eq!(drag(&mut bar, &one(3), &one(2), 0.2), "after 1");
+        assert_eq!(drag(&mut bar, &one(3), &one(2), 0.8), "-");
+        assert_eq!(drag(&mut bar, &one(3), &one(1), 0.2), "before 1");
+        assert_eq!(drag(&mut bar, &one(1), &one(2), 0.8), "after 2");
+        assert_eq!(drag(&mut bar, &one(1), &one(3), 0.8), "after 3");
+        // Over its project's heading it is over the first of them. Among
+        // those of a task it is in another folder, and so are those there.
+        assert_eq!(drag(&mut bar, &one(3), &project("orbit"), 0.5), "before 1");
+        assert_eq!(drag(&mut bar, &one(3), &one(4), 0.5), "-");
+        assert_eq!(drag(&mut bar, &one(5), &one(4), 0.2), "before 4");
+        assert_eq!(drag(&mut bar, &one(5), &task("First"), 0.5), "before 4");
+        assert_eq!(drag(&mut bar, &one(5), &one(1), 0.5), "-");
+        assert_eq!(drag(&mut bar, &one(1), &project("atlas"), 0.8), "-");
+        // Its tab stands there at once, and its Core is told which one of all
+        // it is to be: also of what is closed here and there still.
+        crate::app::sidebar::lock(&bar.told).sidebar.rows = [7, 1, 2, 3, 4, 5, 6].map(Node::Terminal).to_vec();
+        assert_eq!(bar.stand_beside(3, 1, false), Some(2));
+        see(&mut bar);
+        assert!(at(&bar, &one(3)).y < at(&bar, &one(1)).y && at(&bar, &one(1)).y < at(&bar, &one(2)).y);
+        assert_eq!(bar.stand_beside(3, 2, true), Some(4));
+        assert_eq!(bar.stand_beside(3, 9, true), None);
+    }
+
+    #[test]
+    fn what_shares_an_agents_tab_goes_along_and_what_is_pinned_stays_among_its_own() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2, 3, 4])]);
+        bar.projects.arranges = true;
+        for id in 1..=4 {
+            agent(&mut bar, id, "idle", "");
+        }
+        let half = |id| (Node::Terminal(id), 1);
+        bar.sidebar.rows = vec![Node::Terminal(1), Node::Row(vec![half(2), half(3)]), Node::Terminal(4)];
+        see(&mut bar);
+        let one = Thing::Agent;
+        // The two of a Split are gone past as one, and taken by either.
+        assert_eq!(drag(&mut bar, &one(4), &one(2), 0.8), "after 1");
+        assert_eq!(drag(&mut bar, &one(4), &one(3), 0.2), "-");
+        assert_eq!(drag(&mut bar, &one(1), &one(2), 0.8), "-");
+        assert_eq!(drag(&mut bar, &one(1), &one(3), 0.2), "after 2");
+        assert_eq!(drag(&mut bar, &one(3), &one(1), 0.3), "before 1");
+        assert_eq!(drag(&mut bar, &one(3), &one(4), 0.8), "after 4");
+        assert_eq!(drag(&mut bar, &one(3), &one(2), 0.1), "-");
+        let (second, fourth) = (at(&bar, &one(2)), at(&bar, &one(4)));
+        assert_eq!(bar.thing_room("local", &one(3)).map(|room| (room.y, room.y + room.height)), Some((second.y, fourth.y - 1)));
+        // A pin keeps it over the others, and among those that have one.
+        bar.sidebar.pinned = vec![1, 3];
+        see(&mut bar);
+        assert_eq!(drag(&mut bar, &one(4), &one(3), 0.2), "-");
+        assert_eq!(drag(&mut bar, &one(3), &one(1), 0.3), "before 1");
+        assert_eq!(drag(&mut bar, &one(3), &one(4), 0.8), "-");
+    }
+
+    #[test]
+    fn an_agent_takes_its_helpers_along_and_one_opened_from_another_folder_stays_with_its_opener() {
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2]), ("atlas", "", "atlas", "main", &[3, 4])]);
+        bar.projects.arranges = true;
+        let mut layout = crate::layout::Layout::default();
+        (1..=3).for_each(|id| layout.add(id));
+        layout.add_helper(4, 1);
+        layout.add_helper(5, 2);
+        bar.sidebar.helpers = layout.sidebar().helpers;
+        bar.sidebar.rows.retain(|row| *row != Node::Terminal(4));
+        for id in 1..=5 {
+            agent(&mut bar, id, "working", "Reading");
+        }
+        see(&mut bar);
+        let one = Thing::Agent;
+        // The second one's Helper stands under it: the middle of both is
+        // further down.
+        let (second, atlas) = (at(&bar, &one(2)), at(&bar, &project("atlas")));
+        let room = bar.thing_room("local", &one(2)).unwrap();
+        assert!(room.height > second.height + 20 && room.y + room.height <= atlas.y, "{room:?}");
+        assert_eq!(drag(&mut bar, &one(1), &one(2), 0.7), "-");
+        assert_eq!(drag(&mut bar, &one(1), &one(2), 1.2), "after 2");
+        // The other one's tab is that of the first here: it is not moved
+        // from there, and nothing goes beside it.
+        take(&mut bar, &one(4));
+        assert!(!bar.drag_on(100., 0., FAR));
+        assert_eq!(drag(&mut bar, &one(3), &one(4), 0.8), "-");
     }
 
     #[test]

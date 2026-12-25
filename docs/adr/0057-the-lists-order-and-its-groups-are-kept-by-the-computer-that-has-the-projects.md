@@ -11,7 +11,8 @@ The list is therefore **in the person's own order, and in their own groups**:
 - **What is pinned stays on top**, over every group. A pin is for now, a group is where a project belongs: once unpinned it stands in its group again.
 - **Only a person arranges the list.** A program in a Terminal, an agent too, reads the order and does not change it, as with a project's settings.
 - **What is folded is each window's computer's and each phone's own**: it follows the room there is, not the work. A folded group keeps in sight the rows that need the person, each under its project, so that folding never hides a question.
-- **Everything a drag does a menu does as well.** A drag is quick where it works; a menu is found, works by the keyboard and on a phone, and says why something cannot be.
+- **Everything a drag does to this order a menu does as well.** A drag is quick where it works; a menu is found, works by the keyboard, and says why something cannot be. On a phone a row is held and moved with the finger, as everywhere else on it: its menu offers no step up or down, which only TalkBack, VoiceOver and a keyboard have there.
+- **An agent's row is moved by its tab.** Among the agents of a folder the order of the list is that of the tabs, which the Core has kept since before there was a list: a drag there asks for that, and nothing of it is in the file. `docs/cases/moving.txt` says for the phones what may go where; the window lets the same go there.
 
 ## Why a group is of one computer
 

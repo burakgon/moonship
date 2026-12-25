@@ -119,6 +119,11 @@ pub struct Agent {
     pub(super) touched: Option<u64>,
     /// Whether the person muted it, as an agent of a project's own folder.
     pub(super) muted: bool,
+    /// The tab it is in, by the first Terminal there: those of a Split share
+    /// one. None for one that another agent opened, which stands where that
+    /// one's tab does. And whether that tab is pinned.
+    pub(super) tab: Option<u32>,
+    pub(super) pinned: bool,
 }
 
 impl Agent {
@@ -129,6 +134,18 @@ impl Agent {
     /// Whether there is something for the second line of its row.
     fn says(&self) -> bool {
         !self.line.is_empty() || !self.age.is_empty()
+    }
+
+    /// Whether it is a row a person moves: with a tab to move, and not put
+    /// away.
+    pub(super) fn moves(&self) -> bool {
+        self.tab.is_some() && self.put.is_none()
+    }
+
+    /// Whether it goes along with another one of its folder: the two share a
+    /// tab, and neither is put away without the other.
+    pub(super) fn goes_with(&self, other: &Agent) -> bool {
+        self.terminal == other.terminal || self.tab.is_some() && self.tab == other.tab && self.put.is_some() == other.put.is_some()
     }
 }
 
@@ -1077,7 +1094,27 @@ impl Bar {
         // another workspace goes with its opener's.
         let row = Row::Terminal(self.root(id));
         let (put, touched, muted) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row), self.sidebar.list.muted(&row));
-        Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id), put, touched, muted }
+        let tab = self.sidebar.rows.iter().find(|row| row.contains(id)).and_then(|row| {
+            let mut members = Vec::new();
+            row.terminals(&mut members);
+            let pinned = self.sidebar.pinned.iter().any(|&pin| row.contains(self.root(pin)));
+            members.first().map(|&first| (first, pinned))
+        });
+        Agent {
+            terminal: id,
+            icon: self.kind(id),
+            name,
+            shared: 0,
+            line,
+            age: self.age(id),
+            state,
+            inferred: self.guessed(id),
+            put,
+            touched,
+            muted,
+            tab: tab.map(|(first, _)| first),
+            pinned: tab.is_some_and(|(_, pinned)| pinned),
+        }
     }
 
     /// A Helper is listed while it works, asks something or has an answer

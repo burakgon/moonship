@@ -1,9 +1,10 @@
 //! What a person moves in the list, and where to: a project among the
 //! projects and groups of its computer, a group among what stands there by
-//! itself, and a workspace among those of its project. What is moved past is
-//! what the list shows: while it shows less than all, nothing moves, as what
-//! lies between is not seen.
+//! itself, a workspace among those of its project, and an agent among those
+//! of its folder. What is moved past is what the list shows: while it shows
+//! less than all, nothing moves, as what lies between is not seen.
 use super::*;
+use std::borrow::Cow;
 
 /// What is moved, by what its computer knows it by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,12 +14,15 @@ pub enum Thing {
     /// By their ids.
     Group(String),
     Workspace(String),
+    /// By its Terminal: its tab goes along, with all that is in it.
+    Agent(u32),
 }
 
 impl Thing {
-    pub fn word(&self) -> &str {
+    pub fn word(&self) -> Cow<'_, str> {
         match self {
-            Thing::Project(word) | Thing::Group(word) | Thing::Workspace(word) => word,
+            Thing::Project(word) | Thing::Group(word) | Thing::Workspace(word) => word.into(),
+            Thing::Agent(id) => id.to_string().into(),
         }
     }
 }
@@ -105,6 +109,9 @@ impl Bar {
                 };
                 places.filter_map(row).filter(|entry| entry.root == of.root && entry.moves()).map(|entry| entry.workspace.clone()).collect()
             }
+            // It is moved with the pointer: no menu and no key goes by its
+            // tab one at a time.
+            Thing::Agent(_) => Vec::new(),
         }
     }
 
@@ -113,7 +120,7 @@ impl Bar {
     pub fn steps(&self, computer: &str, thing: &Thing) -> [Option<String>; 2] {
         let Some(at) = self.list.groups.iter().position(|group| group.name == computer) else { return [None, None] };
         let mates = self.mates(at, thing);
-        let Some(place) = mates.iter().position(|one| one == thing.word()) else { return [None, None] };
+        let Some(place) = mates.iter().position(|one| *one == thing.word()) else { return [None, None] };
         [place.checked_sub(1).and_then(|above| mates.get(above)).cloned(), mates.get(place + 1).cloned()]
     }
 
@@ -137,6 +144,9 @@ impl Bar {
                 (Kind::Band(at, band), Thing::Group(id)) => of(at).and_then(|group| group.bands.get(band)).is_some_and(|band| band.id == *id),
                 (Kind::Project(at, row), Thing::Project(root)) => of(at).and_then(|group| group.rows.get(row)).is_some_and(|entry| entry.root == *root),
                 (Kind::Entry(at, row), Thing::Workspace(id)) => of(at).and_then(|group| group.rows.get(row)).is_some_and(|entry| entry.workspace == *id),
+                (Kind::Agent(at, row, one), Thing::Agent(id)) => {
+                    of(at).and_then(|group| group.rows.get(row)?.agents.get(one)).is_some_and(|agent| agent.terminal == *id)
+                }
                 _ => false,
             }
         };

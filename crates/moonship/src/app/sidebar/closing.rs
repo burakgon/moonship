@@ -160,6 +160,20 @@ impl Bar {
         there
     }
 
+    /// Puts the tab Terminal `id` is in right after that of another one, or
+    /// right before it, as it is shown here from now on; and tells the place
+    /// its Core is to give it, counted from 1. None where one of the two is
+    /// gone.
+    pub fn stand_beside(&mut self, id: u32, other: u32, after: bool) -> Option<u32> {
+        let place = |rows: &[Node]| Some(rows.iter().filter(|row| !row.contains(id)).position(|row| row.contains(other))? + usize::from(after));
+        let from = self.sidebar.rows.iter().position(|row| row.contains(id))?;
+        let (here, there) = (place(&self.sidebar.rows)?, place(&lock(&self.told).sidebar.rows)?);
+        let row = self.sidebar.rows.remove(from);
+        self.sidebar.rows.insert(here, row);
+        self.lay_out(self.size, self.scale);
+        u32::try_from(there + 1).ok()
+    }
+
     /// Shows Terminals again that were closed here, where their Core has
     /// them: as the next [`Bar::take`] has it.
     pub fn show_again(&mut self, ids: &[u32]) {

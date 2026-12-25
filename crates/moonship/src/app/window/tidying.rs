@@ -815,6 +815,12 @@ impl Viewer {
         }
     }
 
+    /// Something is on its way to a computer: what it says against it is
+    /// told once it came.
+    pub(super) fn sends(&mut self, told: mpsc::Receiver<Result<(), String>>) {
+        self.tidying.sending.push(told);
+    }
+
     /// Takes in what came, puts the toast away in time, asks again for the
     /// notifications where they changed, and rings what another part posted.
     pub(super) fn tend_tidy(&mut self, view: View) {
