@@ -143,10 +143,12 @@ impl Both {
     /// and back in the first.
     #[track_caller]
     fn typed_in_server(&mut self, words: &str) {
-        self.app.click("ship-repository 1");
-        self.says("next Commit 2 Files in server");
+        // It is there before the look that the press brings: none follows by
+        // itself.
         std::fs::write(self.server.join("later.txt"), "of the next one\n").unwrap();
+        self.app.click("ship-repository 1");
         self.says("repository 1 server, chosen, 3 files, 3 added, 1 removed | open");
+        self.says("next Commit 2 Files in server");
         self.write_message(words);
         self.app.click("ship-repository 0");
         self.says("next Commit 1 File in web");
