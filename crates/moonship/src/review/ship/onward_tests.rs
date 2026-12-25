@@ -1293,6 +1293,42 @@ fn a_setting_that_is_not_text_turns_no_filter_on_and_a_name_that_is_not_text_sto
     });
 }
 
+/// A folder that is moved away while Git reads its settings could not be
+/// read: that holds of that moment, and not of the folder as it is back.
+#[test]
+fn a_repository_that_goes_while_it_is_read_is_read_again_as_soon_as_it_is_back() {
+    isolated(|repo, root| {
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.save("a", "changed\n");
+        // Git waits at a pipe that the person's own settings lead to until
+        // somebody opens it to write: at that moment the folder goes.
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (gate, away) = (home.join("gate"), repo.0.with_extension("away"));
+        assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
+        fs::write(home.join(".gitconfig"), "[include]\n\tpath = gate\n").unwrap();
+        let reads = std::thread::spawn({
+            let folder = repo.0.clone();
+            move || programs::git(&folder).map(drop)
+        });
+        let (opened, opens) = std::sync::mpsc::channel();
+        std::thread::spawn({
+            let gate = gate.clone();
+            move || opened.send(fs::File::options().write(true).open(gate))
+        });
+        let pipe = opens.recv_timeout(std::time::Duration::from_secs(20)).expect("Git reads the person's settings").unwrap();
+        fs::rename(&repo.0, &away).unwrap();
+        fs::remove_file(&gate).unwrap();
+        fs::write(&gate, "").unwrap();
+        drop(pipe);
+        assert!(reads.join().unwrap().is_err());
+        fs::rename(&away, &repo.0).unwrap();
+        assert_eq!(programs::git(&repo.0).map(drop), Ok(()));
+        assert_eq!(panel_reads(root, "a"), Ok(()));
+    });
+}
+
 #[test]
 fn a_filter_whose_name_holds_an_equals_sign_is_turned_off_all_the_same() {
     isolated(|repo, root| {

@@ -531,7 +531,8 @@ fn turned_off(programs: &Programs) -> Vec<(String, String)> {
 /// settings to give, or why no Git runs there. A reason is kept for a few
 /// seconds, so that a slow repository is not read again at every command,
 /// and no longer than what may be in the way stands as it was: once that
-/// is mended, the next command reads again.
+/// is mended, the next command reads again. Of a folder that went while it
+/// was read none is kept: it is read as soon as it is back.
 struct Kept {
     stamps: Vec<(PathBuf, Vec<u8>)>,
     off: Result<Vec<(String, String)>>,
@@ -685,7 +686,8 @@ fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
         }
         Err(reason) => (taken(in_the_way(folder)), Err(reason)),
     };
-    if settled && let Ok(mut kept) = KEPT.lock() {
+    let stands = off.is_ok() || folder.is_dir();
+    if settled && stands && let Ok(mut kept) = KEPT.lock() {
         let kept = kept.get_or_insert_with(HashMap::new);
         if kept.len() > 256 {
             kept.clear();
