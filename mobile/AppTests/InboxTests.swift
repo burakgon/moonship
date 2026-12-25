@@ -510,7 +510,7 @@ extension Refusal {
                         #""body":"\#(body)","workspace":"\#((of?.id ?? item.id).word)","link":"https://github.com/acme/server/pull/8""#
                     )), asked: asked)
             let its = try #require(host.inboxRows(tasks: nil).first)
-            #expect(its.line == "lint failed.")
+            #expect(its.line == ChatWords.sentences("lint failed."))
             return [its.title, its.place]
         }
         #expect(try row("beside", 0, 1) == ["server #8", "web"])
