@@ -285,7 +285,9 @@ fn what_was_written_to_a_helper_is_in_the_drafts_as_its_opener_closes_with_it() 
         app.ask("command 60");
         until(|| app.scene().contains(&format!("\npane-keys {parent} ")) && in_drafts(&c, "Tablet") == 0);
     }
-    c.ok(&["focus", "2"]);
+    // In the window: asked of its computer, it could come there before the
+    // window's own word of the tab that it has just brought back.
+    app.click("tab 2");
     until(|| answer_reads(&mut app, "Tablet"));
 }
 

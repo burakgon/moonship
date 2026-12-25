@@ -204,6 +204,8 @@ fn a_chat_goes_along_with_its_field_its_card_and_the_place_one_was_reading() {
     for _ in 0.."thought".len() {
         send_key(&mut app, 0x7b, 0);
     }
+    // A chat that has nothing in it yet does not move.
+    see(&mut app, "\ntalk-text ");
     let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
     app.ask(&format!("wheel {} {} 9", x + w / 2, y + h / 3));
     see(&mut app, "follow false");
