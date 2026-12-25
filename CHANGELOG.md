@@ -1,5 +1,15 @@
 # Moonship release notes
 
+## 0.45.0 · 2026-12-26
+
+- Look closer at a picture in a chat. Large, it comes closer with two fingers on the trackpad, the mouse’s wheel, a double click or ⌘+, where the pointer is. Drag it to see another part, and press ⌘0 to see all of it again. A picture in Files does the same.
+- Copy a picture. ⌘C, or Ctrl+C on Linux, copies the one you look at, and so do its Copy button and a right-click, also on a small one in the conversation. Paste it into another chat or any app: it is copied as the picture it is.
+- On your phone Copy stands beside Share over a large picture, and a finger held on a picture, large or small, offers it (iPhone 153, Android 53). With a keyboard on an iPad ⌘C does it too.
+
+### Also
+
+- Scheduled Tasks with a task at work, and Pull Requests while it loads, no longer keep the window drawing all the time while an agent works beside them.
+
 ## 0.44.0 · 2026-12-26
 
 - Copy and paste in a terminal of another computer. What you select in Claude Code there is on the clipboard of the computer in front of you, and ⌘V and Ctrl+V paste from it, text and pictures. Moonship let go of what an agent on another computer copied and did not say so.
