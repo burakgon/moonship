@@ -77,7 +77,8 @@ enum Kind {
     /// A chat, a page of the browser, all that a program writes from then on,
     /// or work that the end over there does itself, as a step of Git: it ends
     /// by itself, and no other link can go on with it. So does a list of
-    /// servers, which comes in two answers.
+    /// servers, which comes in two answers. And what a window keeps for the
+    /// pages of the browser over there, which it begins anew by itself.
     Ends,
 }
 
@@ -103,7 +104,7 @@ impl RequestTags {
                 self.whole = (matches!(bytes[0], Request::ATTACH_TAG | Request::SIDEBAR_TAG | Request::PRESENT_TAG) && self.remaining <= 256).then(Vec::new);
                 match bytes[0] {
                     Request::ATTACH_TAG | Request::SIDEBAR_TAG => self.kind = Kind::Listens,
-                    Request::WATCH_TAG | Request::REVIEW_TAG | Request::RECORD_TAG | Request::PROJECTS_TAG | Request::WORKSPACE_TAG | Request::DOCUMENT_TAG | Request::SERVERS_TAG | Request::PREVIEW_TAG | Request::CHAT_TAG | Request::HEAR_TAG => self.kind = Kind::Ends,
+                    Request::WATCH_TAG | Request::REVIEW_TAG | Request::RECORD_TAG | Request::PROJECTS_TAG | Request::WORKSPACE_TAG | Request::DOCUMENT_TAG | Request::SERVERS_TAG | Request::PREVIEW_TAG | Request::CHAT_TAG | Request::HEAR_TAG | Request::BROWSER_TAG => self.kind = Kind::Ends,
                     _ => {}
                 }
                 if !std::mem::replace(&mut self.seen, true)
@@ -1142,19 +1143,22 @@ impl Link<'_> {
                                     }
                                     return Ok(());
                                 }
+                                // Whereto a page's connection goes stands right
+                                // behind its request.
                                 if first
                                     && frame.len() <= 21
-                                    && ch.partial.is_empty()
                                     && let Some(
                                         request @ (Request::DevelopmentServers
                                         | Request::Preview { .. }),
                                     ) = Request::decode(&frame)
+                                    && (ch.partial.is_empty() || request == Request::Preview { service: super::preview::REACH })
                                 {
                                     let service = match request {
                                         Request::Preview { service } => Some(service),
                                         _ => None,
                                     };
-                                    self.pending = self.pending - before + ch.ready.len();
+                                    let rest = ch.partial.as_slice().to_vec();
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
                                     self.remove(id, false);
                                     // Refuse a new preview without interrupting the
                                     // terminal if the OS cannot allocate another pair.
@@ -1166,8 +1170,18 @@ impl Link<'_> {
                                     if let Some(ch) = self.channels.get_mut(&id) {
                                         ch.fresh = false;
                                         ch.preview = true;
+                                        ch.ready.push(&rest);
                                     }
-                                    super::preview::serve(write, service);
+                                    self.pending += rest.len();
+                                    // A sender that does not judge who asks for the way out
+                                    // may pass on what a program asked.
+                                    super::preview::serve(write, service, || {
+                                        use super::preview::{CANNOT, OLDER};
+                                        super::judged(super::GATE_PAGES, CANNOT, OLDER, told_gates(), started_by())
+                                    });
+                                    if !rest.is_empty() {
+                                        self.deliver(id)?;
+                                    }
                                     return Ok(());
                                 }
                                 // Hearing has a thread of its own, and its stream while
@@ -1541,6 +1555,8 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         // Neither protocol allows a Bridge to act as the running Helper.
         Request::Consult(_) | Request::LegacyConsult(_) => return Err(invalid()),
         Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
+        // An agent asks for a page on the computer it runs on.
+        Request::Browser { words, .. } if words.first().is_none_or(|word| word == "do") => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::ToolContext { .. } | Request::ToolFolder { .. } | Request::ToolCall { .. } |
         Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Who { .. } | Request::Report { .. } | Request::QuestionEvent { .. } | Request::Runs { .. } | Request::Gate { .. } | Request::Shows { .. } | Request::FarEnd { .. } | Request::Network(_) => return Err(invalid()),

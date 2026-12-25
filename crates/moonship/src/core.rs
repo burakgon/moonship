@@ -12,6 +12,7 @@ mod line_editor;
 mod projects;
 mod list;
 mod held;
+mod pages;
 mod setup;
 mod sleep;
 mod sleeper;
@@ -425,6 +426,8 @@ struct Core {
     opened: BTreeSet<(RawFd, u32)>,
     /// The far ends of Bridges it began in this login, and for whom.
     far_ends: far::FarEnds,
+    /// The pages of this computer's browser, and the windows that show them.
+    pages: pages::Pages,
 }
 
 impl Core {
@@ -475,6 +478,10 @@ impl Core {
         core.keeper_link = std::env::var(link::VERSION_VAR).ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         core.take_sleepers(false);
         core.take_layout(&layout.unwrap_or_default());
+        // Not the first Core of its Keeper: a window may be there already.
+        if !core.terminals.is_empty() {
+            core.pages.begun_anew(Instant::now());
+        }
         Ok(core)
     }
 
@@ -1272,6 +1279,7 @@ impl Core {
             gates: BTreeMap::new(),
             opened: BTreeSet::new(),
             far_ends: far::FarEnds::default(),
+            pages: pages::Pages::default(),
         };
         let keeper = std::os::unix::process::parent_id();
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
@@ -1337,6 +1345,7 @@ impl Core {
             }
             let inbox_timeout = self.deliver_inboxes();
             self.publish();
+            self.tell_elsewhere();
             for id in std::mem::take(&mut self.refit) {
                 self.fit_window(id);
             }
@@ -1384,6 +1393,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == updates::TIMER => self.update_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == signing::TIMER => self.sign_in_timer(),
+            (sys::EVFILT_TIMER, _) if ev.ident == pages::TIMER => self.window_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
@@ -1452,6 +1462,7 @@ impl Core {
                 Some(Request::FarEnd { told }) => self.far_end(fd, &told),
                 Some(Request::Setup(words)) => self.set_up_asked(fd, words),
                 Some(Request::Network(words)) => self.network(fd, &words),
+                Some(Request::Browser { words, payload }) => self.browser(fd, &words, payload),
                 Some(Request::ToolCall { terminal, turn, call }) => match self.tool_call(fd, terminal, &turn, call) {
                     Ok(reply) => reply,
                     Err(reason) => Some(Reply::Failed { reason }),
@@ -1931,7 +1942,7 @@ impl Core {
             Request::List(words) => self.list_request(client, &words),
             Request::Updates(words) => self.updates_request(client, &words),
             Request::Hear(_) | Request::HearSound(_) => Reply::Failed { reason: "hearing is served by the host".into() },
-            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::Setup(_) | Request::Network(_) | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
+            Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::FarEnd { .. } | Request::Setup(_) | Request::Network(_) | Request::Browser { .. } | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
         }
@@ -2077,6 +2088,7 @@ impl Core {
         self.inboxes.remove(&fd);
         self.projects.client_gone(fd);
         self.set_up.client_gone(fd);
+        self.window_gone(fd);
         self.gate_left(fd);
         self.finds.retain(|find| find.client != fd);
         if self.handoff == Some(Some(fd)) {
@@ -3100,6 +3112,7 @@ impl Core {
         self.leave_gates();
         self.leave_set_up();
         self.finish_finds();
+        self.leave_windows();
         self.list.settle();
         for (fd, _) in std::mem::take(&mut self.inboxes) {
             self.send(fd, &Reply::Done);
@@ -3194,6 +3207,7 @@ impl Core {
         let mut core = Core::new(runtime, listener, keeper, state.next_id)?;
         core.windows = state.windows;
         core.far_ends.take_over(state.far_ends);
+        core.pages.begun_anew(Instant::now());
         for t in state.terminals {
             let mut screen = vt::Screen::new(t.cols, t.rows);
             screen.feed(&t.screen);

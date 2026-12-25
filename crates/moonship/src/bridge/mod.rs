@@ -29,18 +29,22 @@ use std::io;
 /// could pass a program's request. A later release that makes another tag
 /// a person's alone adds it to `PERSONS` with the next number, and raises
 /// `GATES` to it.
-pub const GATES: u32 = 3;
+pub const GATES: u32 = 4;
 /// The words about MCP servers, but for their list, are a person's in a tag
 /// that is anyone's: from this number on a sender judges them.
 pub const GATE_MCP: u32 = 2;
+/// So is what a window tells of the pages of a computer's browser, and the way
+/// out for what they load, which is one service of a tag that is anyone's.
+pub const GATE_PAGES: u32 = 4;
 pub const GATES_VAR: &str = "MOONSHIP_BRIDGE_GATES";
-pub const PERSONS: [(u8, u32); 4] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1), (Request::SETUP_TAG, 3)];
+pub const PERSONS: [(u8, u32); 5] = [(Request::VOICE_TAG, 1), (Request::HEAR_TAG, 1), (Request::HEAR_SOUND_TAG, 1), (Request::SETUP_TAG, 3), (Request::BROWSER_TAG, GATE_PAGES)];
 
 /// What a program is told it cannot do, by the tag it sent.
 fn cannot(tag: u8) -> &'static str {
     match tag {
         Request::VOICE_TAG => crate::hearing::CANNOT,
         Request::SETUP_TAG => crate::who::SET_UP,
+        Request::BROWSER_TAG => crate::browser::CANNOT,
         _ => crate::hear::CANNOT,
     }
 }
@@ -49,6 +53,7 @@ fn cannot(tag: u8) -> &'static str {
 fn older(tag: u8) -> &'static str {
     match tag {
         Request::SETUP_TAG => "The computer you connect from has an older Moonship: update Moonship there to set up agents here.",
+        Request::BROWSER_TAG => preview::OLDER,
         _ => "The computer you connect from has a Moonship older than 0.30: update Moonship there to hear speech or manage its keys and models here.",
     }
 }

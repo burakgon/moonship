@@ -4,7 +4,7 @@ use crate::{
     cli,
     runtime::Runtime,
     sys,
-    wire::{Reply, Request},
+    wire::{self, Reply, Request},
 };
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
@@ -50,7 +50,10 @@ moonship browser viewport <page> reset
 moonship browser cdp <page> <method> [params-json]
 moonship browser devtools <page>
 
-All Moonship agents can access all pages, including signed-in ones.
+The agents on this computer can access all pages of its browser, including
+signed-in ones. The person may look from another computer: a page then stands
+in the window there, which open and status say. It goes out from this computer
+all the same: localhost is this one.
 open puts the page beside your Terminal where there is room, else a tab
 behind; it never takes the keys. Each row in list has the Terminal that
 opened the page and whether it is shown. Use the numeric page id for a
@@ -64,12 +67,19 @@ none once its pages close. On Linux every page shares one profile.
 Check the live page after navigation or another person's input. Commands
 must run in a Moonship Terminal. Open Moonship.app before using them."#;
 
-const LIMIT: u64 = 256 * 1024;
+pub(crate) const LIMIT: u64 = 256 * 1024;
 const RESPONSE: u64 = 32 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 const UNAVAILABLE: &str = "Chromium is unavailable. Start the installed Moonship desktop with 'moonship app' and try again";
 #[cfg(not(target_os = "linux"))]
 const UNAVAILABLE: &str = "Chromium is unavailable. Open Moonship.app and try again";
+/// What the Core says where no window could show a page, and of a page that is
+/// not there, or that is not this computer's.
+pub(crate) const NOBODY: &str = "No window of Moonship is open";
+pub(crate) const NO_PAGE: &str = "No such page. Use browser list for open pages.";
+/// What a program does not do: that it shows a page is a person's window's to
+/// say.
+pub(crate) const CANNOT: &str = "show the pages of this computer";
 
 fn socket() -> std::path::PathBuf {
     Runtime::locate().dir.join("browser.sock")
@@ -78,21 +88,97 @@ fn socket() -> std::path::PathBuf {
 /// Only status is a public liveness check. It does not load a page or
 /// disclose the tabs, selected window or browser profile.
 pub fn available() -> bool {
-    exchange(0, &["status"], Duration::from_millis(300)).is_ok_and(|s| s == b"available\n")
+    exchange(0, &["status"], Duration::from_millis(300)).is_ok_and(|answer| answer.data.starts_with(b"available\n"))
 }
 
-pub(crate) fn exchange(terminal: u32, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> {
-    if args.iter().any(|arg| arg.contains('\0')) { return Err("invalid browser argument".into()); }
+/// What a command of an agent's gave, and in which window, where that is one
+/// on another computer.
+#[derive(Debug, Default)]
+pub(crate) struct Answer {
+    pub data: Vec<u8>,
+    pub window: Option<String>,
+}
+
+/// Asks what the agent in Terminal `terminal` wants of a page. The Core knows
+/// which window has it, wherever that is (`core::pages`). An App of before is
+/// asked itself, by its socket on this computer.
+pub(crate) fn exchange(terminal: u32, args: &[&str], timeout: Duration) -> Result<Answer, String> {
+    if args.iter().any(|arg| arg.contains('\0')) {
+        return Err("invalid browser argument".into());
+    }
+    match by_core(terminal, args, timeout) {
+        Asked::Answered(answer) => answer,
+        Asked::Else(reason) => match here(terminal, args, timeout) {
+            Ok(data) => Ok(Answer { data, window: None }),
+            Err(None) => Err(reason.unwrap_or_else(|| UNAVAILABLE.into())),
+            Err(Some(why)) => Err(why),
+        },
+    }
+}
+
+/// What came of asking the Core.
+enum Asked {
+    Answered(Result<Answer, String>),
+    /// It knows of no window for this, and says so in these words, or is of
+    /// before this.
+    Else(Option<String>),
+}
+
+fn by_core(terminal: u32, args: &[&str], timeout: Duration) -> Asked {
+    let Ok(Some(mut core)) = cli::local_connection(false) else { return Asked::Else(None) };
+    let words = ["do".to_owned(), terminal.to_string()].into_iter().chain(args.iter().map(|&arg| arg.to_owned())).collect();
+    let mut answer = Answer::default();
+    let read = || -> io::Result<Asked> {
+        core.set_read_timeout(Some(timeout))?;
+        core.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
+        wire::send(&mut core, &Request::Browser { words, payload: Vec::new() }.encode())?;
+        loop {
+            match Reply::decode(&wire::receive(&mut core, RESPONSE as usize + 64)?) {
+                Some(Reply::Output { bytes }) if (answer.data.len() + bytes.len()) as u64 <= RESPONSE => answer.data.extend_from_slice(&bytes),
+                Some(Reply::Output { .. }) => return Err(io::Error::other("browser reply too large")),
+                Some(Reply::Text { text }) if *args == ["status"] => {
+                    answer.data = text.into_bytes();
+                    return Ok(Asked::Answered(Ok(std::mem::take(&mut answer))));
+                }
+                Some(Reply::Text { text }) => answer.window = Some(text),
+                Some(Reply::Exited { .. }) => return Ok(Asked::Answered(Ok(std::mem::take(&mut answer)))),
+                Some(Reply::Failed { reason }) if reason == "malformed request" => return Ok(Asked::Else(None)),
+                // Exception messages may contain text supplied by the site.
+                Some(Reply::Failed { reason }) => return Ok(Asked::Answered(Err(reason.replace(char::is_control, " ")))),
+                Some(Reply::Browser { words, payload }) if words == ["else"] => return Ok(Asked::Else(String::from_utf8(payload).ok())),
+                _ => return Err(io::Error::other("the Core did not understand the browser command")),
+            }
+        }
+    };
+    read().unwrap_or_else(|e| {
+        Asked::Answered(Err(match e.kind() {
+            io::ErrorKind::UnexpectedEof => "The answer broke off on its way. Try again.".into(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "The page did not answer in time.".into(),
+            _ => e.to_string(),
+        }))
+    })
+}
+
+/// The App of this computer by its own socket; `None` where none listens.
+fn here(terminal: u32, args: &[&str], timeout: Duration) -> Result<Vec<u8>, Option<String>> {
     let command = format!("{terminal}\0{}", args.join("\0"));
     if command.len() as u64 > LIMIT {
-        return Err("browser command too long".into());
+        return Err(Some("browser command too long".into()));
     }
-    let exchange = || -> io::Result<(u8, Vec<u8>)> {
-        let mut s = UnixStream::connect(socket()).map_err(|_| io::Error::other(UNAVAILABLE))?;
-        s.set_read_timeout(Some(timeout))?;
+    let Ok(mut s) = UnixStream::connect(socket()) else { return Err(None) };
+    let mut asks = || -> io::Result<()> {
         s.set_write_timeout(Some(timeout.min(Duration::from_secs(3))))?;
         s.write_all(command.as_bytes())?;
-        s.shutdown(Shutdown::Write)?;
+        s.shutdown(Shutdown::Write)
+    };
+    asks().map_err(|e| Some(e.to_string()))?;
+    told(&mut s, timeout).map_err(Some)
+}
+
+/// What the browser answers there, or why it did not do what it was asked.
+pub(crate) fn told(s: &mut UnixStream, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut read = || -> io::Result<(u8, Vec<u8>)> {
+        s.set_read_timeout(Some(timeout))?;
         // A short write must not create a plausible but truncated file.
         let mut header = [0; 5];
         s.read_exact(&mut header)?;
@@ -104,11 +190,9 @@ pub(crate) fn exchange(terminal: u32, args: &[&str], timeout: Duration) -> Resul
         s.read_exact(&mut data)?;
         Ok((header[0], data))
     };
-    let (code, reply) = exchange().map_err(|e| e.to_string())?;
-    let data = reply.as_slice();
+    let (code, reply) = read().map_err(|e| e.to_string())?;
     if code != 0 {
-        // Exception messages may contain text supplied by the site.
-        return Err(String::from_utf8_lossy(data).replace(char::is_control, " "));
+        return Err(String::from_utf8_lossy(&reply).replace(char::is_control, " "));
     }
     Ok(reply)
 }
@@ -132,8 +216,11 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         ["record", ..] => return Err("usage: moonship browser record <page> start | stop <path>".into()),
         _ => (args, None),
     };
-    let reply = exchange(terminal, args, Duration::from_secs(40))?;
-    let data = reply.as_slice();
+    let answer = exchange(terminal, args, Duration::from_secs(40))?;
+    if let Some(name) = &answer.window {
+        eprintln!("In the window on {name}.");
+    }
+    let data = answer.data.as_slice();
     if let Some(path) = output {
         let png = data.starts_with(b"\x89PNG\r\n\x1a\n");
         let video = data.get(4..8) == Some(b"ftyp");
@@ -221,6 +308,8 @@ fn whole(stream: &mut UnixStream, wait: Duration) -> Result<String, String> {
     }
 }
 
+pub(crate) const FOREIGN: &str = "browser access requires a process in the requesting Terminal";
+
 fn request(stream: &mut UnixStream) -> Result<(), String> {
     let pid = sys::peer_pid(stream.as_raw_fd()).ok_or("cannot identify the browser client")?;
     stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
@@ -235,9 +324,9 @@ fn request(stream: &mut UnixStream) -> Result<(), String> {
         Ok(Some(Reply::Failed { reason })) if reason == "malformed request" => {
             return Err("the running Core predates Chromium. Install this app at the same path and run moonship handoff".into());
         }
-        _ => return Err("browser access requires a process in the requesting Terminal".into()),
+        _ => return Err(FOREIGN.into()),
     };
-    desktop::browser::submit(id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
+    desktop::browser::submit("", id, args.as_bytes(), stream.try_clone().map_err(|e| e.to_string())?)
 }
 
 #[cfg(test)]

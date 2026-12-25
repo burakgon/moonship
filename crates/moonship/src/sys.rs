@@ -1337,6 +1337,27 @@ mod tests {
         }
     }
 
+    /// A program that this one began is told by its connection, and no other
+    /// program is, nor this one itself.
+    #[test]
+    fn the_kernel_tells_which_child_of_this_process_connects() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connects_to = |port: u16| std::process::Command::new("bash").args(["-c", &format!("exec 3<>/dev/tcp/127.0.0.1/{port}; exec sleep 60")]).spawn().unwrap();
+        let [mut child, mut other] = [connects_to(port), std::process::Command::new("sleep").arg("60").spawn().unwrap()];
+        let (_client, from) = listener.accept().unwrap();
+        let own = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let [pid, idle] = [&child, &other].map(|child| child.id() as Pid);
+        assert_eq!(connects(from.port(), port, |_| true), Some(pid));
+        assert_eq!(connects(from.port(), port, |pid| pid == idle), None);
+        assert_eq!(connects(port, from.port(), |_| true), None);
+        assert_eq!(connects(own.local_addr().unwrap().port(), port, |_| true), None);
+        for child in [&mut child, &mut other] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+    }
+
     #[test]
     fn this_computer_tells_when_it_started() {
         let started = process(std::process::id() as Pid).unwrap().started;

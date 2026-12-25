@@ -178,7 +178,7 @@ fn own_pages(src: &str, parent: u32) -> Result<Vec<(u32, String)>, String> {
 pub fn run(parent: u32, name: &str, a: &Args<'_>) -> Result<Output, String> {
     let send = |args: &[&str]| browser::exchange(parent, args, Duration::from_secs(40));
     let text = |args: &[&str]| {
-        String::from_utf8(send(args)?).map_err(|_| String::from("Expected a UTF-8 browser reply"))
+        String::from_utf8(send(args)?.data).map_err(|_| String::from("Expected a UTF-8 browser reply"))
     };
     if name == "browser_open" {
         let url = web(a.text("url"))?;
@@ -188,11 +188,15 @@ pub fn run(parent: u32, name: &str, a: &Args<'_>) -> Result<Output, String> {
             args.extend(["--profile", profile]);
         }
         args.push(url);
-        let id = text(&args)?
+        let answer = send(&args)?;
+        let id = String::from_utf8_lossy(&answer.data)
             .trim()
             .parse::<u32>()
             .map_err(|_| "Expected a page id")?;
-        return Ok(Output::Object(format!(r#"{{"page":{id}}}"#)));
+        // Where the person has this Terminal in front of them on another
+        // computer, the page is there.
+        let window = answer.window.map_or_else(String::new, |name| format!(r#","window":{}"#, quoted(&name)));
+        return Ok(Output::Object(format!(r#"{{"page":{id}{window}}}"#)));
     }
     let pages = own_pages(&text(&["list"])?, parent)?;
     if name == "browser_list" {
@@ -213,7 +217,7 @@ pub fn run(parent: u32, name: &str, a: &Args<'_>) -> Result<Output, String> {
         } else {
             "screenshot"
         };
-        let png = send(&[cmd, page])?;
+        let png = send(&[cmd, page])?.data;
         if png.len() > 4 << 20 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
             return Err(
                 "Use a smaller viewport or capture just the visible page (4 MiB limit)".into(),

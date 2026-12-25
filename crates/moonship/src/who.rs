@@ -418,6 +418,13 @@ pub const TABLE: &[Line] = &[
     // are a person's, every word of it (ADR 0047): a program would spend or
     // replace their key.
     line(Request::VOICE_TAG, &[], 0, Need::Person(crate::hearing::CANNOT)),
+    // The pages of this computer's browser: an agent asks for them with
+    // `do`, as `moonship browser` does. What a window tells of them, and is
+    // asked of them, is a person's window's.
+    Line { tag: Request::BROWSER_TAG, words: &[], least: 0, only: Some(as_a_window), need: Need::Person(crate::browser::CANNOT) },
+    // What such a page loads goes out from the other computer: to its own
+    // servers and to all of its network.
+    line(Request::PREVIEW_TAG, &["reach"], 1, Need::Person(crate::bridge::preview::CANNOT)),
 ];
 
 const fn line(tag: u8, words: &'static [&'static str], least: usize, need: Need) -> Line {
@@ -443,6 +450,10 @@ pub const SET_UP: &str = "say whether agents are set up for Moonship";
 
 fn set_up_by_a_person(words: &[&str]) -> bool {
     !matches!(words, ["status" | "look"])
+}
+
+fn as_a_window(words: &[&str]) -> bool {
+    words.first() != Some(&"do")
 }
 
 fn actions_by_a_person(words: &[&str]) -> bool {
@@ -541,6 +552,8 @@ fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
         Request::Hear(words) => (Request::HEAR_TAG, strs(words)),
         Request::HearSound(_) => (Request::HEAR_SOUND_TAG, Vec::new()),
         Request::Voice { words, .. } => (Request::VOICE_TAG, strs(words)),
+        Request::Browser { words, .. } => (Request::BROWSER_TAG, strs(words)),
+        Request::Preview { service } => (Request::PREVIEW_TAG, if *service == crate::bridge::preview::REACH { vec!["reach"] } else { Vec::new() }),
         _ => return None,
     })
 }
@@ -1042,6 +1055,8 @@ mod tests {
             Request::FarEnd { told: Vec::new() },
             Request::Setup(words(&["yes"])),
             Request::Network(words(&["through", &"ab".repeat(16), "studio"])),
+            Request::Browser { words: words(&["window", "4f", "9c", "MacBook", "over"]), payload: Vec::new() },
+            Request::Preview { service: crate::bridge::preview::REACH },
         ];
         for request in kinds {
             let tag = request.encode()[4];
@@ -1087,6 +1102,22 @@ mod tests {
             }
         }
         assert!(gated(Request::SETUP_TAG));
+    }
+
+    /// An agent asks for a page with its own words alone: it neither says that
+    /// it is a window, nor goes where a page of another computer goes.
+    #[test]
+    fn a_program_shows_no_page_and_goes_nowhere_from_another_computer() {
+        let browser = |w: &[&str]| Request::Browser { words: w.iter().map(|word| (*word).to_owned()).collect(), payload: Vec::new() };
+        assert_eq!(for_program(&browser(&["do", "3", "open", "http://localhost:3000/"]), Who::Program(Some(3))), Ok(None));
+        for request in [browser(&["window", "4f", "9c", "MacBook", "over"]), browser(&["page", "1", "0"]), browser(&["claim", "3", "0"]), browser(&["take", "1"]), browser(&["answer", "1", "0"]), browser(&["carries", "1"]), browser(&[]), Request::Preview { service: crate::bridge::preview::REACH }] {
+            for who in [Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen] {
+                assert!(for_program(&request, who).is_err(), "{request:?}");
+            }
+            assert!(gated(request.encode()[4]));
+        }
+        // A server of the person's work is anyone's to look at, as before.
+        assert_eq!(for_program(&Request::Preview { service: [7; 16] }, Who::Program(Some(3))), Ok(None));
     }
 
     // A program in a Terminal hears with no model and downloads none, over

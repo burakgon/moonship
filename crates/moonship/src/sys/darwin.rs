@@ -329,6 +329,17 @@ fn descriptors(pid: Pid) -> Vec<[u32; 2]> {
     fds
 }
 
+/// The child of this process that holds the end at port `from` of a
+/// connection to port `to`, both of 127.0.0.1, of those that `may`: the
+/// kernel's word on who connects. macOS tells of a connection only by who has
+/// it open, so each socket of theirs is looked at, and nobody else's.
+pub fn connects(from: u16, to: u16, may: impl Fn(Pid) -> bool) -> Option<Pid> {
+    let port = |data: &[u8; SOCKET_INFO], at: usize| u16::from_be_bytes([data[at], data[at + 1]]);
+    let is = |pid: Pid, fd: u32| tcp_socket(pid, fd as RawFd).is_some_and(|data| (port(&data, 268), port(&data, 264)) == (from, to));
+    let holds = |pid: &Pid| may(*pid) && descriptors(*pid).iter().rev().any(|&[fd, kind]| kind == PROX_FDTYPE_SOCKET && is(*pid, fd));
+    children(std::process::id() as Pid).into_iter().find(holds)
+}
+
 /// The file behind a descriptor of process `pid`: its mode, and its path.
 fn file_behind(pid: Pid, fd: u32) -> Option<(u16, std::path::PathBuf)> {
     /// A `struct vnode_fdinfowithpath`: its `struct proc_fileinfo`, then a

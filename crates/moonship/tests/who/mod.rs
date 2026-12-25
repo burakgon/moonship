@@ -99,8 +99,9 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
 }
 
 /// What a far end of a Bridge is asked here that only a person asks: of
-/// speech, of the models of hearing, and to hear. Each does nothing where it
-/// is served, on a person's own computer too.
+/// speech, of the models of hearing, to hear, to be told as a window what the
+/// agents here want of its pages, and to connect out for such a page. Each does
+/// nothing where it is served, on a person's own computer too.
 fn persons_requests() -> String {
     hex(&[
         packet(1, 1, &[]),
@@ -109,6 +110,10 @@ fn persons_requests() -> String {
         packet(2, 2, &frame(&[&[140][..], &words(&["models"])].concat())),
         packet(1, 3, &[]),
         packet(2, 3, &frame(&[&[141][..], &field(&[0; 64])].concat())),
+        packet(1, 4, &[]),
+        packet(2, 4, &frame(&[&[76][..], &words(&["window"]), &field(b"")].concat())),
+        packet(1, 5, &[]),
+        packet(2, 5, &[&frame(&[&[44][..], &field(b"moonship-reach:1")].concat())[..], b"\0\x09localhost\0\x01"].concat()),
     ]
     .concat())
 }
@@ -141,9 +146,9 @@ socket(my $s, PF_UNIX, SOCK_STREAM, 0) or die; connect($s, sockaddr_un($at)) or 
 $SIG{ALRM} = sub { exit }; alarm 10; syswrite $s, pack("H*", $ask); sysread $s, my $said, 65536; print $said;
 alarm 3; syswrite $s, pack("H*", $link); print $said while sysread $s, $said, 65536;"#;
     std::fs::write(out.join("ask.pl"), by_hand).unwrap();
-    let ask = hex(&frame(&[&[72][..], &words(&["MOONSHIP_BRIDGE_GATES=2", "MOONSHIP_BRIDGE_FROM=192.0.2.7"])].concat()));
+    let ask = hex(&frame(&[&[72][..], &words(&["MOONSHIP_BRIDGE_GATES=4", "MOONSHIP_BRIDGE_FROM=192.0.2.7"])].concat()));
     let link = persons_requests();
-    let serve = |exe: &std::path::Path, to: &str| format!("perl -e 'binmode STDOUT; $|=1; print pack(\"H*\", shift); sleep 3' {link} | MOONSHIP_BRIDGE_GATES=2 MOONSHIP_TEST_LOGIN='7 background' '{}' bridge serve > {to} 2>/dev/null\n", exe.display());
+    let serve = |exe: &std::path::Path, to: &str| format!("perl -e 'binmode STDOUT; $|=1; print pack(\"H*\", shift); sleep 3' {link} | MOONSHIP_BRIDGE_GATES=4 MOONSHIP_TEST_LOGIN='7 background' '{}' bridge serve > {to} 2>/dev/null\n", exe.display());
     let mut script = String::from("cd \"$1\"\n");
     for (name, lab) in [("own", &ms), ("other", &other)] {
         let run = lab.dir.join("run");
@@ -168,7 +173,7 @@ alarm 3; syswrite $s, pack("H*", $link); print $said while sysread $s, $said, 65
             assert!(said.contains(REFUSED) && !said.contains("MOONBR01"), "{name}, {hand}: {said:?}");
         }
         let said = read(&format!("{name}.serve"));
-        assert!(said.starts_with("MOONBR01") && said.matches(REFUSED).count() == 3, "{name}: {said:?}");
+        assert!(said.starts_with("MOONBR01") && said.matches(REFUSED).count() == 5, "{name}: {said:?}");
     }
 
     // From outside the Terminals: the Core's, and a person's.
@@ -182,7 +187,7 @@ alarm 3; syswrite $s, pack("H*", $link); print $said while sysread $s, $said, 65
     }
     assert!(asked.wait().unwrap().success());
     let said = read("person");
-    assert!(said.starts_with("MOONBR01") && said.contains("no voice command none") && said.contains(r#""models":["#) && !said.contains(REFUSED), "{said:?}");
+    assert!(said.starts_with("MOONBR01") && said.contains("no voice command none") && said.contains(r#""models":["#) && said.contains("malformed request") && said.contains("Cannot reach this server") && !said.contains(REFUSED), "{said:?}");
     // It ends with the connection, and is collected.
     let deadline = patience();
     while !begun_by_the_core(&ms).is_empty() {

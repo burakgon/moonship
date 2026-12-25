@@ -664,6 +664,12 @@ impl Destination {
     pub fn stream(&self) -> io::Result<UnixStream> {
         UnixStream::connect(self.paths.socket(&self.epoch))
     }
+    /// Another computer, which nobody has reached.
+    #[cfg(test)]
+    pub fn other(name: &str) -> Self {
+        let host = Host { name: name.into(), address: name.into(), port: None, key: None, binary: None, identity: None };
+        Self { name: name.into(), paths: Paths { base: "/nowhere".into(), host, pin: "/nowhere".into() }, epoch: String::new() }
+    }
     pub fn state(&self) -> &'static str {
         match self.paths.status() {
             Status::Online { epoch, .. } if epoch == self.epoch => "online",

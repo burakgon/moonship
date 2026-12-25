@@ -3,6 +3,8 @@
 //! process selected from the inventory before any traffic is forwarded.
 //! One port the peer may name: where an agent here waits for the browser of
 //! a person who signs it in there, and only while it does.
+//! The pages of this computer's own browser are another matter: a window over
+//! there draws them, and all they load goes out from here (ADR-0073).
 use crate::wire::{self, Reader, Reply, Request, Writer};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -24,6 +26,7 @@ const UNSUPPORTED: &str = "Update Moonship on the other computer";
 const INVALID: &str = "Invalid server list";
 const BUSY: &str = "Server list busy. Try again";
 const UNREACHABLE: &str = "Cannot reach this server";
+const NO_HOST: &str = "Cannot find this address";
 pub(crate) type Report = Result<Vec<Server>, &'static str>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +39,14 @@ pub(crate) struct Server {
 
 /// What stands before the port in the service of a sign-in.
 const SIGN_IN: &[u8; 14] = b"moonship-port:";
+/// The service of what a page of this computer's browser loads: whereto stands
+/// right behind the request, as the length of a name, that name or address,
+/// and a port.
+pub(crate) const REACH: [u8; 16] = *b"moonship-reach:1";
+/// It is for a person's window alone, and what one is told that comes from a
+/// Moonship that would let any program ask for it.
+pub(crate) const CANNOT: &str = "browse from another computer";
+pub(crate) const OLDER: &str = "The computer you connect from has an older Moonship: update Moonship there to use the browser of this one.";
 
 impl Server {
     /// Where an agent of another computer waits at `port` for the browser to
@@ -431,7 +442,7 @@ pub(crate) fn parse_fixture(data: &[u8]) -> Vec<Server> {
 
 // Fixed tokens only. No text received from the peer becomes a URL,
 // a diagnostic in the picker or a process name to execute.
-const ERRORS: &[&str] = &[READ_ERROR, MISSING, TIMEOUT, LIMIT, GONE, BUSY, UNREACHABLE];
+const ERRORS: &[&str] = &[READ_ERROR, MISSING, TIMEOUT, LIMIT, GONE, BUSY, UNREACHABLE, NO_HOST];
 fn catalog(rows: &[Server]) -> Vec<u8> {
     let mut w = Writer::default();
     w.tag(1).u32(rows.len() as u32);
@@ -487,10 +498,13 @@ fn fail(stream: &mut UnixStream, reason: &'static str) {
     );
 }
 fn send(stream: &mut UnixStream, request: Request) -> Result<(), &'static str> {
+    exchange(stream, &request.encode(), Duration::from_secs(8))
+}
+fn exchange(stream: &mut UnixStream, request: &[u8], patience: Duration) -> Result<(), &'static str> {
     let mut exchange = || -> io::Result<_> {
-        stream.set_read_timeout(Some(Duration::from_secs(8)))?;
+        stream.set_read_timeout(Some(patience))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        wire::send(stream, &request.encode())?;
+        wire::send(stream, request)?;
         wire::receive(stream, 512)
     };
     let reply = match exchange() {
@@ -532,20 +546,133 @@ pub(crate) fn connect(mut stream: UnixStream, server: &Server) -> Result<UnixStr
     Ok(stream)
 }
 
+/// Why a page's connection does not go out from the other computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unreached {
+    /// Nothing answers there.
+    Refused,
+    /// That computer knows no such name.
+    NoHost,
+    /// The Moonship there is of before this, or the way there broke.
+    Away,
+}
+
+/// Has `stream`'s computer connect with `host` for a page of its browser: what
+/// goes over the stream from then on is that connection's.
+pub(crate) fn reach(mut stream: UnixStream, host: &str, port: u16) -> Result<UnixStream, Unreached> {
+    let mut request = Request::Preview { service: REACH }.encode();
+    request.extend_from_slice(&(host.len() as u16).to_be_bytes());
+    request.extend_from_slice(host.as_bytes());
+    request.extend_from_slice(&port.to_be_bytes());
+    exchange(&mut stream, &request, REACHES + Duration::from_secs(5)).map_err(|reason| match reason {
+        UNREACHABLE => Unreached::Refused,
+        NO_HOST => Unreached::NoHost,
+        _ => Unreached::Away,
+    })?;
+    let forever = stream.set_read_timeout(None).and_then(|()| stream.set_write_timeout(None));
+    forever.map(|()| stream).map_err(|_| Unreached::Away)
+}
+
+/// How long a server somewhere on the network has to answer, and how long
+/// before the next of its addresses is tried beside it.
+const REACHES: Duration = Duration::from_secs(20);
+const BESIDE: Duration = Duration::from_millis(250);
+/// How long a page may leave what comes for it, as a film does that was
+/// paused: for as long as it is open.
+pub(crate) const HOLDS: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whereto the page's connection goes, as it stands behind the request.
+fn whereto(from: &mut impl Read) -> io::Result<(String, u16)> {
+    let mut length = [0; 2];
+    from.read_exact(&mut length)?;
+    let mut name = vec![0; usize::from(u16::from_be_bytes(length))];
+    if name.is_empty() || name.len() > 255 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut port = [0; 2];
+    from.read_exact(&mut name)?;
+    from.read_exact(&mut port)?;
+    let name = String::from_utf8(name).ok().filter(|name| name.bytes().all(|b| b.is_ascii_graphic()));
+    Ok((name.ok_or(io::ErrorKind::InvalidData)?, u16::from_be_bytes(port)))
+}
+
+/// The addresses of a name as this computer knows it: names of its own
+/// network and of its VPN too. The browser calls every `….localhost` the
+/// computer itself, which not every system does.
+fn addresses(name: &str, port: u16) -> Vec<SocketAddr> {
+    let plain = name.trim_end_matches('.').to_ascii_lowercase();
+    if plain == "localhost" || plain.ends_with(".localhost") {
+        return vec![SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))];
+    }
+    if let Ok(address) = plain.parse::<std::net::IpAddr>() {
+        return vec![SocketAddr::from((address, port))];
+    }
+    std::net::ToSocketAddrs::to_socket_addrs(&(name, port)).map(|found| found.take(8).collect()).unwrap_or_default()
+}
+
+/// The first of `addresses` that answers: each one that does not at once has
+/// the next tried beside it, as a network may lead only some of them on.
+fn first(addresses: Vec<SocketAddr>) -> Option<TcpStream> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let mut waits = 0;
+    for address in addresses {
+        let tell = tell.clone();
+        let tries = move || drop(tell.send(TcpStream::connect_timeout(&address, REACHES).ok()));
+        if std::thread::Builder::new().name("page-connects".into()).spawn(tries).is_err() {
+            continue;
+        }
+        waits += 1;
+        match told.recv_timeout(BESIDE) {
+            Ok(Some(tcp)) => return Some(tcp),
+            Ok(None) => waits -= 1,
+            Err(_) => {}
+        }
+    }
+    drop(tell);
+    std::iter::repeat_with(|| told.recv().ok().flatten()).take(waits).flatten().next()
+}
+
+/// A page's connection from this computer to wherever it goes, where `may`
+/// says that its sender may have one.
+fn go_out(mut channel: UnixStream, may: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    static OPEN: AtomicUsize = AtomicUsize::new(0);
+    let Some(permit) = Permit::of(&OPEN, 128) else { return fail(&mut channel, BUSY) };
+    let _ = std::thread::Builder::new().name("page-connection".into()).spawn(move || {
+        let _permit = permit;
+        let limits = channel.set_read_timeout(Some(Duration::from_secs(5))).and_then(|()| channel.set_write_timeout(Some(Duration::from_secs(4))));
+        let Ok((name, port)) = limits.and_then(|()| whereto(&mut channel)) else { return fail(&mut channel, NO_HOST) };
+        if let Err(reason) = may() {
+            return drop(channel.write_all(&Reply::Failed { reason }.encode()));
+        }
+        let addresses = addresses(&name, port);
+        if addresses.is_empty() {
+            return fail(&mut channel, NO_HOST);
+        }
+        let Some(tcp) = first(addresses) else { return fail(&mut channel, UNREACHABLE) };
+        if channel.write_all(&Reply::Done.encode()).and_then(|()| channel.set_read_timeout(None)).is_ok() {
+            let _ = relay(tcp, channel, HOLDS);
+        }
+    });
+}
+
 // Never start a subprocess on the Bridge's event thread. Cap both
 // concurrent discovery processes and open preview sockets.
 static JOBS: AtomicUsize = AtomicUsize::new(0);
-struct Permit;
+struct Permit(&'static AtomicUsize);
 impl Permit {
     fn take() -> Option<Self> {
-        let active = JOBS.fetch_add(1, Ordering::Relaxed);
+        Self::of(&JOBS, 32)
+    }
+    fn of(count: &'static AtomicUsize, most: usize) -> Option<Self> {
+        let active = count.fetch_add(1, Ordering::Relaxed);
         // The guard balances the counter even on refusal.
-        (active < 32).then_some(Self)
+        let permit = Self(count);
+        (active < most).then_some(permit)
     }
 }
 impl Drop for Permit {
     fn drop(&mut self) {
-        JOBS.fetch_sub(1, Ordering::Relaxed);
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -701,7 +828,12 @@ fn dial(service: [u8; 16]) -> Result<TcpStream, &'static str> {
     Ok(tcp)
 }
 
-pub(super) fn serve(mut channel: UnixStream, service: Option<[u8; 16]>) {
+/// Serves the list of the servers here, one of them, or, where `may` says so,
+/// a page's connection to anywhere.
+pub(super) fn serve(mut channel: UnixStream, service: Option<[u8; 16]>, may: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    if service == Some(REACH) {
+        return go_out(channel, may);
+    }
     let Some(permit) = Permit::take() else {
         fail(&mut channel, BUSY);
         return;
@@ -727,18 +859,21 @@ pub(super) fn serve(mut channel: UnixStream, service: Option<[u8; 16]>) {
                 Err(reason) => return fail(&mut channel, reason),
             };
             if channel.write_all(&ok).is_ok() {
-                let _ = relay(tcp, channel);
+                let _ = relay(tcp, channel, HOLDS_BACK);
             }
         });
 }
 
+/// How long a page or its server may take nothing of what is meant for it.
+pub(crate) const HOLDS_BACK: Duration = Duration::from_secs(20);
+
 // One direction per thread, constant memory, no shared traffic queues.
 // Either endpoint going away wakes the opposite half, including idle
 // WebSockets and keep-alive connections when the tab or route closes.
-pub(crate) fn relay(tcp: TcpStream, stream: UnixStream) -> io::Result<()> {
+pub(crate) fn relay(tcp: TcpStream, stream: UnixStream, holds_back: Duration) -> io::Result<()> {
     tcp.set_nodelay(true)?;
-    tcp.set_write_timeout(Some(Duration::from_secs(20)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(20)))?;
+    tcp.set_write_timeout(Some(holds_back))?;
+    stream.set_write_timeout(Some(holds_back))?;
     let mut from = tcp.try_clone()?;
     let mut to = stream.try_clone()?;
     let upload = std::thread::Builder::new()
@@ -832,6 +967,63 @@ mod tests {
         const NEWER: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000000000000000000001000000:A873 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 601 1 0000000000000000 100 0 0 10 0\n   1: 00000000000000000000000000000000:A873 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 602 1 0000000000000000 100 0 0 10 0\n";
         assert_eq!((sockets_at(OLDER, false, 43123, 1000), sockets_at(NEWER, true, 43123, 1000)), (vec![501], vec![601]));
         assert!(sockets_at(OLDER, false, 43123, 1002).is_empty() && sockets_at(OLDER, false, 5432, 1000).is_empty() && sockets_at("", true, 43123, 1000).is_empty());
+    }
+    /// What a page loads goes to wherever it says, found from this computer:
+    /// its own servers at either of its addresses, by name or number.
+    #[test]
+    fn a_pages_connection_goes_out_from_this_computer() {
+        use std::net::TcpListener;
+        // Says what it was sent, once, and ends.
+        let serves = |at: &str| {
+            let listener = TcpListener::bind(at).ok()?;
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for client in listener.incoming().flatten() {
+                    let (mut from, mut to) = (client.try_clone().unwrap(), client);
+                    let mut word = [0; 4];
+                    from.read_exact(&mut word).unwrap();
+                    to.write_all(&word).unwrap();
+                }
+            });
+            Some(port)
+        };
+        let through = |host: &str, port: u16| {
+            let (here, there) = UnixStream::pair().unwrap();
+            let mut there = Some(there);
+            // As the far end takes it: the request, then whereto.
+            let far = std::thread::spawn(move || {
+                let mut there = there.take().unwrap();
+                let request = Request::decode(&wire::receive(&mut there, 64).unwrap());
+                assert_eq!(request, Some(Request::Preview { service: REACH }));
+                serve(there, Some(REACH), || Ok(()));
+            });
+            let reached = reach(here, host, port);
+            far.join().unwrap();
+            reached.map(|mut stream| {
+                stream.write_all(b"ping").unwrap();
+                let mut said = String::new();
+                stream.read_to_string(&mut said).unwrap();
+                said
+            })
+        };
+        let port = serves("127.0.0.1:0").unwrap();
+        for host in ["127.0.0.1", "localhost", "app.localhost", "LOCALHOST."] {
+            assert_eq!(through(host, port), Ok("ping".into()), "{host}");
+        }
+        // One that listens at the newer address alone.
+        if let Some(port) = serves("[::1]:0") {
+            for host in ["::1", "localhost"] {
+                assert_eq!(through(host, port), Ok("ping".into()), "{host}");
+            }
+        }
+        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(through("localhost", free), Err(Unreached::Refused));
+        assert_eq!(through("no.such.name.invalid", 80), Err(Unreached::NoHost));
+        assert_eq!(through("a b", 80), Err(Unreached::NoHost));
+        // A computer whose Moonship is of before this ends the stream.
+        let (here, there) = UnixStream::pair().unwrap();
+        drop(there);
+        assert_eq!(reach(here, "localhost", 80).map(drop), Err(Unreached::Away));
     }
     const SAMPLE: &[u8] = b"p123\ncpython3.14\ntIPv6\nn[::1]:5173\np456\ncnode\ntIPv4\nn*:8080\n";
     #[test]

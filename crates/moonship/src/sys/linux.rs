@@ -264,6 +264,21 @@ pub fn listens(pid: Pid) -> bool {
     sockets.any(|socket| listening.contains(socket.as_str()))
 }
 
+/// The child of this process that holds the end at port `from` of a
+/// connection to port `to`, both of 127.0.0.1, of those that `may`: the
+/// kernel's word on who connects.
+pub fn connects(from: u16, to: u16, may: impl Fn(Pid) -> bool) -> Option<Pid> {
+    let ends = [from, to].map(|port| format!("0100007F:{port:04X}"));
+    let table = std::fs::read_to_string("/proc/net/tcp").ok()?;
+    let row = table.lines().find(|row| row.split_ascii_whitespace().skip(1).take(2).eq(ends.iter().map(String::as_str)))?;
+    let socket = format!("socket:[{}]", row.split_ascii_whitespace().nth(9)?);
+    let holds = |pid: &Pid| {
+        let fds = std::fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten();
+        may(*pid) && fds.into_iter().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|path| path.as_os_str() == socket.as_str()))
+    };
+    children(std::process::id() as Pid).into_iter().find(holds)
+}
+
 /// The variable `name` in the environment this user's process `pid` was
 /// started with.
 pub fn variable(pid: Pid, name: &str) -> Option<std::ffi::OsString> {

@@ -261,6 +261,13 @@ pub enum Request {
     /// SERVICE`; answered `Text`. The bridge at this end answers it, beside
     /// the Core; a Moonship of before 0.30 answers `Failed`.
     Voice { words: Vec<String>, payload: Vec<u8> },
+    /// This computer's browser (ADR-0073). A program in a Terminal
+    /// asks `do TERMINAL ARGS…`, the words of `moonship browser`, and is
+    /// answered in `Output` with `Exited` after them, or `Failed`. A window
+    /// keeps one connection, begun with `window RUN DEVICE NAME`, and tells on
+    /// it what the browser of this computer has there; it is asked on it by
+    /// `Reply::Browser` (`core::pages`). A Core of before answers `Failed`.
+    Browser { words: Vec<String>, payload: Vec<u8> },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -455,6 +462,9 @@ pub enum Reply {
     /// the Status one of `asleep::TALK_ASLEEP` and its like, `kind` the file
     /// its whole conversation is kept in, and `message` why it did not wake.
     Talk { session: String, folder: String, pid: i32, status: String, kind: String, message: String, reports: u64, agent: String },
+    /// To a window that keeps a connection with `Request::Browser`: what an
+    /// agent here asks of a page it shows, and which pages others show.
+    Browser { words: Vec<String>, payload: Vec<u8> },
 }
 
 /// What the Sidebar shows of a Terminal: its title, the program it was
@@ -642,6 +652,7 @@ impl Request {
     pub const FAR_END_TAG: u8 = 72;
     pub const NETWORK_TAG: u8 = 73;
     pub const VOICE_TAG: u8 = 75;
+    pub const BROWSER_TAG: u8 = 76;
     pub const HEAR_TAG: u8 = 140;
     pub const HEAR_SOUND_TAG: u8 = 141;
 
@@ -712,6 +723,7 @@ impl Request {
             Request::Who { pid } => w.tag(Self::WHO_TAG).u32(*pid),
             Request::CoreVersion => w.tag(Self::CORE_VERSION_TAG),
             Request::Voice { words, payload } => w.tag(Self::VOICE_TAG).strs(words).bytes(payload),
+            Request::Browser { words, payload } => w.tag(Self::BROWSER_TAG).strs(words).bytes(payload),
             Request::Hear(words) => w.tag(Self::HEAR_TAG).strs(words),
             Request::HearSound(bytes) => w.tag(Self::HEAR_SOUND_TAG).bytes(bytes),
             Request::Present { id, size, intent } => {
@@ -879,6 +891,7 @@ impl Request {
             Self::WHO_TAG => Request::Who { pid: r.u32()? },
             Self::CORE_VERSION_TAG => Request::CoreVersion,
             Self::VOICE_TAG => Request::Voice { words: r.strs()?, payload: r.bytes()?.to_vec() },
+            Self::BROWSER_TAG => Request::Browser { words: r.strs()?, payload: r.bytes()?.to_vec() },
             Self::HEAR_TAG => Request::Hear(r.strs()?),
             Self::HEAR_SOUND_TAG => Request::HearSound(r.bytes()?.to_vec()),
             Self::PRESENT_TAG => {
@@ -986,6 +999,7 @@ impl Reply {
             Reply::Talk { session, folder, pid, status, kind, message, reports, agent } => {
                 w.tag(26).str(session).str(folder).u32(*pid as u32).str(status).str(kind).str(message).u64(*reports).str(agent)
             }
+            Reply::Browser { words, payload } => w.tag(27).strs(words).bytes(payload),
         };
         w.finish()
     }
@@ -1069,6 +1083,7 @@ impl Reply {
             19 => Reply::Moved { at: (r.u64()?, r.u32()?), start: r.u64()? },
             // What a newer Core adds at its end is left unread.
             26 => return Some(Reply::Talk { session: r.str()?, folder: r.str()?, pid: r.u32()? as i32, status: r.str()?, kind: r.str()?, message: r.str()?, reports: r.u64()?, agent: r.str().unwrap_or_else(|| "claude".into()) }),
+            27 => Reply::Browser { words: r.strs()?, payload: r.bytes()?.to_vec() },
             _ => return None,
         };
         r.end(reply)
@@ -1399,6 +1414,7 @@ mod tests {
             (73, Request::Network(vec!["through".into(), "ab".repeat(16), "studio".into(), "web".into(), "5173".into()])),
             (69, Request::CoreVersion),
             (75, Request::Voice { words: vec!["hear".into(), "openai".into(), "gpt-transcribe".into(), "tr".into()], payload: b"RIFF".to_vec() }),
+            (76, Request::Browser { words: vec!["answer".into(), "3".into(), "0".into()], payload: b"\x89PNG".to_vec() }),
             (140, Request::Hear(vec!["listen".into(), "large-v3-turbo".into(), "auto".into(), "0".into()])),
             (141, Request::HearSound(vec![0, 0, 128, 63])),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
@@ -1591,6 +1607,9 @@ mod tests {
         assert!(matches!(Reply::decode(&bytes[4..bytes.len() - 4 - 5]), Some(Reply::Talk { agent, reports: 7, .. }) if agent == "claude"));
         let reply = Reply::Moved { at: from, start: from.0 - 8 };
         assert_eq!(Reply::decode(&reply.encode()[4..]), Some(reply));
+        let asks = Reply::Browser { words: vec!["asks".into(), "1".into(), "7".into(), "text".into(), "4".into()], payload: vec![0, 255] };
+        assert_eq!(asks.encode()[4], 27);
+        assert_eq!(Reply::decode(&asks.encode()[4..]), Some(asks));
         let invalid = Writer::default().tag(31).u32(3).u64(2).u32(5).u32(255).u32(1).str("").finish();
         assert_eq!(Request::decode(&invalid[4..]), None);
         let invalid = Writer::default().tag(32).u32(3).u64(2).u32(5).u64(3).u32(8).u32(255).finish();
