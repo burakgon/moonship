@@ -383,6 +383,45 @@ fn close_at_work(app: &mut App) {
     app.click("close confirm");
 }
 
+/// A chat can be in sight before its computer's list of projects tells whose
+/// it is, as on a busy computer or a far one. The drafts of that project are
+/// at its field once it is known.
+#[test]
+fn a_chat_in_sight_before_its_project_is_known_has_the_drafts_of_it_once_it_is() {
+    let (pair, held) = Pair::holding();
+    let there = &pair.there;
+    shell(there, "Editor");
+    let atlas = there.0.join("Atlas");
+    std::fs::create_dir_all(&atlas).unwrap();
+    let play = || super::talking::play_in(there, &atlas, ANSWERED);
+    let id = play();
+    there.ok(&["focus", &id]);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("focus in");
+    see(&mut app, &format!("\ntalk-composer {id} "));
+    until(|| app.row("studio.Atlas").is_some());
+    app.ask("commit half a thought");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    close_at_work(&mut app);
+    until(|| !lives(there, &id));
+    assert_eq!(kept(&pair.here, "parked").matches("half a thought").count(), 1);
+    let folder = atlas.to_str().unwrap();
+    there.ok(&["projects", "remove", folder]);
+    until(|| app.row("studio.Atlas").is_none());
+    // It is added again, and the list that tells so is on its way still.
+    held.hold(&["listing"]);
+    there.ok(&["projects", "add", folder]);
+    let id = play();
+    there.ok(&["focus", &id]);
+    held.holds_a("listing");
+    see(&mut app, &format!("\ntalk-composer {id} "));
+    assert!(!app.scene().contains("\ntalk-dock parked "), "{}", app.scene());
+    held.release(&["listing"]);
+    until(|| app.row("studio.Atlas").is_some());
+    until(|| app.scene().lines().any(|line| line.starts_with("talk-dock parked ") && line.ends_with(" 1")));
+}
+
 /// What stands in a chat's field as its tab closes is in the drafts of the
 /// project, and in the field alone again after Undo.
 #[test]
