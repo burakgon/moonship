@@ -211,6 +211,7 @@ class InboxTest {
         val rows = rows()
         assertEquals(listOf("server #8 Fix", "web #12 Fix") to listOf("web", "web"), rows.map { it.title } to rows.map { it.place })
         assertEquals(listOf("lint failed.", "Merged into main."), rows.map { it.line.text })
+        assertEquals(listOf(null, null), rows.map { it.aloud })
         // Nothing is noted of either yet.
         assertEquals(listOf(Signal.Failed, Signal.Done) to listOf(false, false), rows.map { it.sign } to rows.map { it.waits })
         assertEquals(listOf(Goes.Pull(item.id, 8, eight, server), Goes.Pull(item.id, 12, twelve, web)), rows.map { it.goes })
@@ -267,7 +268,7 @@ class InboxTest {
     }
 
     /** A long name of a repository is cut in what its pull request is called, in the bell as in every other row and on its page: as on a button, and so
-     * that two of a project are told apart. */
+     * that two of a project are told apart. Read aloud it is whole. */
     @Test fun aLongNameIsCutInWhatARequestIsCalled() {
         val item = Examples.list(Examples.repositories("lists", "beside")).workspaces[1]
         val (web, server) = item.repositories
@@ -276,10 +277,12 @@ class InboxTest {
         assertEquals("#7", one.called(7, one.id))
         val long = item.copy(repositories = listOf(web.copy(name = "customer-payments-service"), server.copy(name = "customer-notifications-service")))
         assertEquals(listOf("customer-pay…rvice #12", "customer-not…rvice #8"), listOf(long.called(12, web.id), long.called(8, server.id)))
+        assertEquals("customer-notifications-service #8 ms/fix", long.headed(8, server.id, whole = true))
         val eight = "https://github.com/acme/notifications/pull/8"
         val told = news(notice(4, "checks", "Checks failed", """"body":"customer-notifications-service: lint failed.","workspace":"${server.id}","link":"$eight"""", at = 1500))
         val row = computer(told, workspaces = mapOf(item.id to InboxComputer.Place("web", "Fix", repositories = long.repositories.associate { it.name to it.id }))).single()
         assertEquals(listOf("customer-not…rvice #8 Fix", "lint failed.", Goes.Pull(item.id, 8, eight, server.id)), listOf(row.title, row.line.text, row.goes))
+        assertEquals("customer-notifications-service #8 Fix", row.aloud)
     }
 
     /** One whose page could not be read is called by its repository too where the workspace has several, with its own title as far as that is known. */

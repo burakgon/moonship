@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,7 +89,9 @@ private fun PullRow(fleet: Fleet, one: WatchedPull, named: Boolean) {
         Glyph(G.GitPullRequest, tint = tone, size = 18.dp)
         val stands: @Composable () -> Unit = { Text(words, color = tone, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(visibleText(ws.headed(number, one.of)), color = ink.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val aloud = visibleText(ws.headed(number, one.of, whole = true))
+            Text(visibleText(ws.headed(number, one.of)), Modifier.semantics { contentDescription = aloud }, color = ink.text, fontSize = 16.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
             Text(where, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // Beside large words the name would have no room left.
             if (largeText) stands()

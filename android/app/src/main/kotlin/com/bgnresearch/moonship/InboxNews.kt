@@ -129,6 +129,8 @@ internal data class InboxRow(
     /** It cannot go on without the person. */
     val waits: Boolean = false,
     val goes: Goes = Goes.Nowhere,
+    /** Its title as it is read aloud, where a long name is cut in it. */
+    val aloud: String? = null,
 ) {
     val key get() = "$host/$id"
 
@@ -246,10 +248,10 @@ internal class InboxComputer(
     }
 
     private fun row(item: InboxNews.Item, key: String, mark: InboxRow.Mark, title: String, place: String, line: String, sign: Signal, goes: InboxRow.Goes,
-        apart: Boolean = false, past: Boolean = false, @StringRes state: Int = sign.label, waits: Boolean = false, again: Boolean = true) =
+        apart: Boolean = false, past: Boolean = false, @StringRes state: Int = sign.label, waits: Boolean = false, again: Boolean = true, aloud: String = title) =
         InboxRow(key, id, mark, visibleText(title), apart, place.takeIf { it != title }.orEmpty(), Said(visibleText(line)), sign, past,
             if (past) 0 else state, since(item.newest), item.unread,
-            item.newest.number.takeIf { again }, mutes(item.newest), waits, goes)
+            item.newest.number.takeIf { again }, mutes(item.newest), waits, goes, visibleText(aloud).takeIf { aloud != title })
 
     private fun since(notice: Notice) = notice.second.takeIf { it > 0 }?.let { it - ahead }
 
@@ -319,18 +321,20 @@ internal class InboxComputer(
         val came = if (said.startsWith("The agent was not told")) notice.title.removeSuffix(untold) else notice.title
         val told = words.sentences(said).summaryLine().ifEmpty { title(notice) }
         // The only one goes without its name.
-        val several = one?.key?.takeIf { there.size > 1 }?.let { RepositoryWords.short(it, there.keys.toList()) }.orEmpty()
+        val several = one?.key?.takeIf { there.size > 1 }.orEmpty()
         // Without its own title it goes by the name of its work. The project is no title of a request of one of its repositories: in "server #8 web" web would
         // be read as that, or as another one of them.
         val called = note?.title?.let(::visibleText).orEmpty()
             .ifEmpty { (workspace?.name ?: notice.about).takeUnless { several.isNotEmpty() && it == workspace?.project }.orEmpty() }
-        val name = listOf(several, number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
-        return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
+        fun named(repository: String) = listOf(repository, number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
+            .ifEmpty { title(notice) }
+        return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), named(RepositoryWords.short(several, there.keys.toList())),
             // The project's own folder is called as the project is: that once.
             workspace?.project?.takeIf { it != called }.orEmpty(),
             if (why) joined(words.say(came), told) else told, if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
             // A page of the web where it is of no workspace, or of a repository, that is there.
-            if (workspace == null || of == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(home, number, link, of), past = !merged && !waits, waits = waits)
+            if (workspace == null || of == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(home, number, link, of), past = !merged && !waits, waits = waits,
+            aloud = named(several))
     }
 
     /** A task's news that left no tab. One an agent made, or that switched itself off, waits until it is switched on or taken away. */

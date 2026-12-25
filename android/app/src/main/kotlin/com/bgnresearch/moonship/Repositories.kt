@@ -42,16 +42,18 @@ internal fun WorkspaceInfo.called(id: String): String? =
 /** The same as a button says it. */
 internal fun WorkspaceInfo.short(id: String): String? = if (hasSeveral) repositories.firstOrNull { it.id == id }?.let(repositories::short) else null
 
-/** What a pull request of the repository with this [id] is called: "#8", and where the workspace has several "server #8". */
-internal fun WorkspaceInfo.called(number: Long, id: String): String = listOfNotNull(short(id), "#$number").joinToString(" ")
+/** What a pull request of the repository with this [id] is called: "#8", and where the workspace has several "server #8". [whole] for what is read aloud: a
+ * long name is not cut there. */
+internal fun WorkspaceInfo.called(number: Long, id: String, whole: Boolean = false): String =
+    listOfNotNull(if (whole) called(id) else short(id), "#$number").joinToString(" ")
 
 /** What stands over the words why its page is not there: what it is called, and its own title as far as that is known. */
 internal fun WorkspaceInfo.called(note: PullNote): String = listOf(called(note.number, note.of), visibleText(note.title)).filter { it.isNotEmpty() }.joinToString(" ")
 
 /** The same with the name of its work behind it, for a row that has the project under it. In the project's own folder that is no title of a request of one of
  * its repositories: in "server #8 web" web would be read as that, or as another one of them. */
-internal fun WorkspaceInfo.headed(number: Long, id: String): String =
-    listOfNotNull(called(number, id), name.takeUnless { short(id) != null && displayName == project }).joinToString(" ")
+internal fun WorkspaceInfo.headed(number: Long, id: String, whole: Boolean = false): String =
+    listOfNotNull(called(number, id, whole), name.takeUnless { short(id) != null && displayName == project }).joinToString(" ")
 
 /** What a button and a row call [one] of them. */
 internal fun List<ProjectRepository>.short(one: ProjectRepository): String = RepositoryWords.short(one.name, map { it.name })

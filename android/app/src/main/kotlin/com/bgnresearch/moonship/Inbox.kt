@@ -215,7 +215,7 @@ private fun NewsLine(page: ListPage, ways: InboxWays, host: Computer, row: Inbox
     val fresh = row.unread.isNotEmpty()
     val place = listOfNotNull(row.place, if (several) visibleText(host.profile.name) else null).filter { it.isNotEmpty() }.joinToString(" · ")
     val line = row.line.words(page.now)
-    val told = listOfNotNull(if (fresh) t(R.string.inbox_unread) else null, row.title, place, if (row.state == 0) null else t(row.state), line,
+    val told = listOfNotNull(if (fresh) t(R.string.inbox_unread) else null, row.aloud ?: row.title, place, if (row.state == 0) null else t(row.state), line,
         agoSpoken(row.since, page.now), if (row.muted) t(R.string.list_muted_mark) else null).filter { it.isNotEmpty() }.joinToString(", ")
     val large = largeText
     val notices = host.board.noticeBook
