@@ -259,6 +259,9 @@ final class GridPainter {
         hash ^= hash >> 29
     }
 
+    /// “) ↓ ”: how the words end that Claude Code lays over the last row of its text.
+    private static let arrow: [UInt8] = [0x29, 0x20, 0xE2, 0x86, 0x93, 0x20]
+
     /// How many bytes at the end of this text, which goes to the right edge, are a
     /// piece of a scroll bar: programs draw one with lines from top to bottom, with
     /// blocks, and with an arrow at either end.
@@ -293,11 +296,14 @@ final class GridPainter {
             starts.append(next)
             var mark = ReelRow()
             var ground: (first: UInt16, end: UInt16, color: UInt32, points: Bool)?
+            // How much of “) ↓ ” the text on that ground ends with.
+            var told = 0
             func lies(_ ground: (first: UInt16, end: UInt16, color: UInt32, points: Bool)) {
                 Self.mix(&mark.ground, UInt64(ground.first) | UInt64(ground.end) << 16 | 1 << 40)
                 let isIn = ground.first > 0 && ground.end < frame.columns
                 if isIn || ground.points, (ground.first..<ground.end).contains(frame.columns / 2) {
                     mark.middle = UInt64(ground.color)
+                    mark.points = told >= 5
                 }
             }
             if frame.reverse != 0 { Self.mix(&mark.look, 1) }
@@ -315,10 +321,18 @@ final class GridPainter {
                 let atEdge = Int(run.col) + Int(run.columns) == Int(frame.columns)
                 let words = length - (atEdge ? Self.bar(text[start..<start + length]) : 0)
                 if words < length { Self.mix(&mark.bar, UInt64(run.fg)) }
+                let color = run.attrs & 16 != 0 ? ~run.fg : run.bg
+                let goesOn = ground.map { $0.color == color && $0.end == run.col } ?? false
+                if !goesOn {
+                    if let last = ground { lies(last) }
+                    told = 0
+                }
                 var points = false
                 for index in 0..<length {
                     let byte = UInt64(text[start + index])
                     Self.mix(&mark.look, byte)
+                    let isNext = told < Self.arrow.count && text[start + index] == Self.arrow[told]
+                    told = isNext ? told + 1 : byte == 0x29 ? 1 : 0
                     // “↓”
                     if byte == 0x93, index > 1, text[start + index - 1] == 0x86, text[start + index - 2] == 0xE2 {
                         points = true
@@ -331,12 +345,10 @@ final class GridPainter {
                         Self.mix(&mark.words, byte | UInt64(Int(run.col) + (single ? index : 0) + 1) << 8)
                     }
                 }
-                let color = run.attrs & 16 != 0 ? ~run.fg : run.bg
-                if let last = ground, last.color == color, last.end == run.col {
+                if goesOn {
                     ground?.end = run.col + run.columns
                     if points { ground?.points = true }
                 } else {
-                    if let last = ground { lies(last) }
                     ground = color == 0 ? nil : (run.col, run.col + run.columns, color, points)
                 }
             }

@@ -707,6 +707,24 @@ struct ReelTests {
         #expect(wheel.stride == 1 && !wheel.waits)
     }
 
+    /// It leapt, and is found again: what is left of that way comes with its next frames,
+    /// and tells nothing of the notch that left meanwhile.
+    @Test func whatIsLeftOfALeapTellsNothingOfTheNotchesAfterIt() {
+        var wheel = ReelWheel(grows: true, stride: 1)
+        wheel.allow(0.1)
+        #expect(wheel.notches(for: -60, view: 34, at: 1, exactly: false, pace: .full) < -9)
+        for frame in 1...13 { wheel.expire(at: 1 + Double(frame) / 60, after: nil) }
+        #expect(wheel.jumped(-33, at: 1.22) == true)
+        wheel.expire(at: 1.23, after: nil)
+        #expect(!wheel.knows)
+        #expect(wheel.notches(for: 1, view: 34, at: 1.25, exactly: true) == 2)
+        #expect(wheel.went(-9, at: 1.27, known: true) && wheel.went(-3, at: 1.33, known: true))
+        #expect(wheel.stride == 1)
+        #expect(wheel.went(1, at: 1.36, known: true) && wheel.stride == 1)
+        for frame in 0...30 { wheel.expire(at: 1.38 + Double(frame) / 60, after: nil) }
+        #expect(wheel.knows && wheel.settled(at: 1.9))
+    }
+
     /// Notches that got lost do not take the answers to later ones, and leave the
     /// room to those. A few that would only take the last of it wait for an answer.
     @Test func notchesThatWereNeverAnsweredHoldNothingUp() {
@@ -833,6 +851,89 @@ struct ReelTests {
                 #expect(text.take(grid(20 - way * step), direction: way) == .moved(way))
                 #expect(!text.marked && text.band == 0..<10)
             }
+        }
+    }
+
+    /// A text of Claude Code over its input, `up` rows from its end. What it lays over the
+    /// last row by itself is known by its own words, which end with an arrow.
+    private func shown(
+        _ text: [String], view: Int = 35, up: Int = 0, over list: [String] = []
+    ) -> [ReelText<Int>.Row] {
+        let top = text.count - view - up
+        var part = Array(text[top..<(top + view)])
+        var ground = [Int: UInt64]()
+        for (row, words) in part.enumerated() {
+            ground[row] = words.hasPrefix("❯") ? 5 : words.hasPrefix("+") ? 6 : words.hasPrefix("-") ? 7 : nil
+        }
+        if up > 0 {
+            part[view - 1] = part[view - 1].prefix(5) + " Jump to bottom (ctrl+end) ↓ "
+            ground[view - 1] = ground[view - 1] ?? 9
+        }
+        let input = ["", "────", "❯", "────", "manual mode"]
+        var grid = rows(part + list + input, ground: ground, middle: up > 0 ? [view - 1: 5] : [:])
+        grid[view - 1].row.points = up > 0
+        return grid
+    }
+
+    /// As a command ends or a message is taken up, Claude Code lays the last rows of its text
+    /// anew, also in the frame that goes on for a notch: the text above goes, and what comes
+    /// after it stands. That was taken for no text at all, and nothing moved for half a minute.
+    @Test func theTextGoesOnWhereItsLastRowsAreLaidAnew() {
+        let answer = (0..<60).map { $0 % 6 == 5 ? "" : "row \($0)" }
+        let list = ["", "* Puzzling…", "  ◻ one", "  ◻ two"]
+        let runs = answer + ["Counting", "  ⎿  $ seq", "", "❯ more", "  ⎿  Queued"] + list
+        let ran = answer + ["Ran 1 shell command", "", "❯ more"] + list
+        var text = ReelText(shown(runs), leaps: true)
+        #expect(text.take(shown(ran), direction: 1) == .moved(2))
+        #expect(text.leapt == nil && text.band?.lowerBound == 0)
+        #expect(text.take(shown(ran, up: 3), direction: 1) == .moved(3))
+        #expect(text.place == 5 && text.band == 0..<34)
+        #expect(text.take(shown(ran, up: 12), direction: 1) == .moved(9))
+        #expect(text.take(shown(ran, up: 1), direction: -1) == .moved(-11))
+        // Its end is known by the words that are gone.
+        #expect(text.over.last && text.band == 0..<34)
+        #expect(text.take(shown(ran), direction: -1) == .moved(-1))
+        #expect(!text.over.last && text.band == 0..<35 && text.place == 2)
+        for row in 0..<35 { #expect(text[row - 2]?.row.words == shown(ran)[row].row.words, "\(row)") }
+    }
+
+    /// A list of steps under the text goes, and the text gets its rows: the words over the
+    /// last one stand further down then, over a line of a change, too. Of the text no more
+    /// than a few rows were shown there.
+    @Test func theTextGetsTheRowsOfAListThatGoes() {
+        let change = (0..<14).map { ($0 % 3 == 2 ? "+ line " : "- line ") + "\($0)" }
+        let text = (0..<80).map { $0 % 6 == 5 ? "" : "row \($0)" } + change + (80..<99).map { "row \($0)" }
+        let list = ["", "2/2 tasks done", "  ✔ one", "  ✔ two"]
+        // The words lie over a line that was taken out.
+        let with = shown(text, view: 31, up: 20, over: list)
+        var reel = ReelText(shown(text, view: 31, up: 18, over: list), leaps: true)
+        #expect(reel.take(with, direction: 1) == .moved(2))
+        #expect(reel.band == 0..<30)
+        let without = shown(text, up: 16)
+        #expect(without.count == with.count && reel.take(without, direction: 1) == .none)
+        #expect(reel.band == 0..<34 && reel.place == 2)
+        #expect(reel.take(shown(text, up: 25), direction: 1) == .moved(9))
+        #expect(reel.take(shown(text, up: 29), direction: 1) == .moved(4))
+        #expect(reel.band == 0..<34 && reel.place == 15)
+        // It comes back, and takes them again.
+        #expect(reel.take(shown(text, view: 31, up: 33, over: list), direction: 1) == .none)
+        #expect(reel.band == 0..<30 && reel.leapt == nil)
+        #expect(reel.take(shown(text, view: 31, up: 38, over: list), direction: 1) == .moved(5))
+        #expect(reel.place == 20)
+    }
+
+    /// The program went almost as far as it shows rows. The few that are left at an edge tell
+    /// how far, or at least which way, whatever it was asked for.
+    @Test func theFewRowsLeftAtAnEdgeTellWhichWayTheTextWent() {
+        let text = (0..<200).map { $0 % 6 == 5 ? "" : "row \($0)" }
+        for way in [1, -1] {
+            var far = ReelText(shown(text, up: 60), leaps: true)
+            #expect(far.take(shown(text, up: 60 + 2 * way), direction: way) == .moved(2 * way))
+            var near = far
+            #expect(near.take(shown(text, up: 60 + 28 * way), direction: -way, leapt: -way) == .moved(26 * way))
+            #expect(near.leapt == nil && near.place == 28 * way)
+            #expect(far.take(shown(text, up: 60 + 32 * way), direction: -way, leapt: -way) == .leapt)
+            #expect(far.leapt == way)
         }
     }
 
@@ -1040,6 +1141,29 @@ struct ReelTests {
         #expect(middle("\(color(50))❯ a message of so many words\u{1B}[K") == 0)
         #expect(middle("\(color(50)) tag \u{1B}[0m some words of the text") == 0)
         #expect(middle("") == 0)
+    }
+
+    /// Claude Code’s own words over its last row end with an arrow, and their ground ends right
+    /// behind it. By that they are known whatever lies under them, a message of the same ground
+    /// aside: there it goes on.
+    @Test func theWordsThatClaudeCodeLaysOverARowAreKnownByThemselves() {
+        let painter = GridPainter(theme: .dark, type: TypeSettings(), scale: 2)
+        func points(_ row: String) -> Bool {
+            let screen = Screen(40, 2)
+            screen.feed(Data("\(row)\u{1B}[0m\u{1B}[2;1Hthe next".utf8))
+            return painter.rows(of: screen)[0].row.points
+        }
+        func color(_ red: Int) -> String { "\u{1B}[48;2;\(red);50;50m" }
+        #expect(points("some words \(color(50)) Jump to bottom (ctrl+end) ↓ "))
+        #expect(points("\u{1B}[7G\(color(50)) 12 new messages (click) ↓ "))
+        #expect(points("\(color(9)) - was \(color(50)) 1 new message (ctrl+end) ↓ \(color(9)) it"))
+        #expect(points("\(color(51))❯ said\(color(50)) Jump to bottom (click) ↓ \(color(51))\u{1B}[K"))
+        #expect(!points("\(color(50))❯ said Jump to bottom (click) ↓ of it\u{1B}[K"))
+        #expect(!points("\(color(50))❯ said Jump to bottom (click) ↓ \u{1B}[K"))
+        #expect(!points("some words Jump to bottom (ctrl+end) ↓ "))
+        #expect(!points("\(color(9)) - some words Jump to bottom \u{1B}[K"))
+        #expect(!points("\u{1B}[7G\(color(50)) ↓ 112 tokens (thinking) "))
+        #expect(!points(""))
     }
 
     @Test func aRowIsDrawnOnceHoweverOftenItIsShown() throws {

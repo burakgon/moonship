@@ -819,6 +819,30 @@ struct ProgramScrollTests {
         }
     }
 
+    /// It can leap over the rows that are known on its way back to them, and stand at the
+    /// first row of its text or at the last then. There it gives no answer: it is looked for
+    /// on the other side at once, and not once the line had its time.
+    @Test(arguments: 1...12, [0.012, 0.09, 0.18])
+    func aTextThatLeaptToItsEndIsSoonFoundAgain(_ seed: Int, trip: Double) throws {
+        var dice = Dice(state: UInt64(seed) &* 5_381 &+ 7)
+        func finger(_ way: Double) -> Finger {
+            Finger(
+                name: "", speed: [40.0, 90, 160][dice.next(3)] * way, seconds: 0.1 + dice.next() * 0.3,
+                lets: dice.next(2) == 0, after: 0.05 + dice.next() * 0.5)
+        }
+        let claude = Claude(
+            Self.conversation(230, seed: UInt64(seed)), view: 33, from: 110, slips: 0.4, seed: UInt64(seed))
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        var memory: ProgramScroll.Memory?
+        for _ in 0..<4 {
+            let seen = try drag(
+                finger(1), then: [finger(-1), finger(1)], stage, trip: trip, memory: memory, lifted: 6)
+            #expect(seen.wrong == 0, "\(seen.first)")
+            memory = seen.memory
+        }
+    }
+
     /// A program that draws slowly says only with its next frame that there is more
     /// below. Until then whoever went up from the end is not called back to it: a
     /// fling goes all of its way, and where a finger left the text it stays.

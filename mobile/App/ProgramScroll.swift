@@ -110,6 +110,19 @@ final class ProgramScroll {
     /// Nothing was on its way that can have had it leap there: it can have gone to its
     /// end by itself, as for a new message.
     private var doubts = false
+    /// What was written took it to newer rows, and no notches did: those that were seen are not
+    /// far above. Beyond them it would leap, and nothing would turn it round.
+    private var isNear = false
+    /// How far it went to older rows since then, at least, and how far it was at most.
+    private var climbed: CGFloat = 0
+    private var peak: CGFloat = 0
+    /// At its first row a program gives no answer, and none comes over a line that stands
+    /// still. So it is asked for a few newer rows, and then for older ones again: there it
+    /// goes as many back, and no further.
+    private enum Sounding { case none, asked, below, top }
+    private var sounding = Sounding.none
+    /// Since when its place is not known, whichever way it was looked for.
+    private var strayed: TimeInterval?
     /// When it was found again.
     private var met = -TimeInterval.infinity
     /// The last notches were not to take the program beyond the rows that are known.
@@ -351,7 +364,8 @@ final class ProgramScroll {
         let late = asked ?? (claude ? wheel.heeded(at: now, long: ReelWheel.long) : nil)
         let leapt = now - slipped < 0.3 ? 1 : late
         let ahead = abs(wheel.ahead)
-        switch text.take(rows, direction: way, turned: wheel.asks(-way), asked: asks, leapt: leapt) {
+        let change = text.take(rows, direction: way, turned: wheel.asks(-way), asked: asks, leapt: leapt)
+        switch change {
         case .none:
             // Its mark went on, and the text did not. A scroll bar that comes is no mark.
             if differs, asks, !trusted, !answered, zip(rows, was).contains(where: { changes($0.row, $1.row) }) {
@@ -407,14 +421,32 @@ final class ProgramScroll {
             answered = true
             text.alight(at: Int(motion.place.rounded()))
         }
+        if text.isAnew, let band = text.band {
+            // What is in sight stays.
+            text.forget(below: Int((CGFloat(band.upperBound) - motion.place).rounded(.up)) - 1)
+        }
         if text.leapt == nil {
             if lost != nil { (met, ownMoves) = (now, 0) }
-            (lost, looksBack) = (nil, false)
+            (lost, strayed, looksBack) = (nil, nil, false)
         } else if lost == nil {
             // Notches that came together can have taken another program no further than they go.
             (lost, span) = (now, claude ? Self.leap : ahead + view)
+            (climbed, peak, sounding) = (0, 0, .none)
+            strayed = strayed ?? now
+            isNear = claude && text.leapt == -1 && wheel.since(-1, now) > max(0.5, wheel.patience * 2)
         } else {
             span = min(span * 1.5, CGFloat(lines) * 3)
+            if case .moved(let rows) = change {
+                climbed += CGFloat(rows)
+                switch sounding {
+                case .asked: sounding = rows < 0 ? .below : .none
+                case .below where climbed >= peak: sounding = climbed == peak ? .top : .none
+                default: break
+                }
+            } else if change == .leapt {
+                (climbed, sounding) = (climbed + view, .none)
+            }
+            peak = max(peak, climbed)
         }
         if text.leapt != nil, misses || looksBack { span = min(span, sight) }
     }
@@ -495,33 +527,44 @@ final class ProgramScroll {
     /// Until then nothing of what it shows on its way is seen.
     private func bringBack(_ terminal: Terminal, _ way: Int, _ now: TimeInterval) -> Bool {
         let back = stays ? -1 : -way
+        // Those that were seen are above, and not found as far as they can be: then they are on
+        // the other side.
+        let climbs = back > 0 && !looksBack
+        let isFar = climbs && climbed > (isNear ? max(60, view * 2.5) : 300)
         // As long as it goes, it is on its way: over a slow line that takes its time. Where
         // nothing came at all since it was asked, that can be the line, which stands still:
         // then it is no end, and more would only come together with the rest.
         let since = lost ?? now
         let stood = now - max(since, wheel.moved)
         let silent = isSilent(now) && stood < 6
-        let isOver = stood > max(1.5, wheel.latency * 6) && !silent || !stays && now - since > 30
+        let isLong = now - (strayed ?? now) > 10
+        let isOver = stood > max(1.5, wheel.latency * 6) && !silent || isLong
         if goesOn == true { doubts = false }
         if silent, heard < now - 1, !isOver { return true }
         if doubts, atBottom(now) {
             wheel.forget()
             text.alight(at: Int(motion.place.rounded()))
-            lost = nil
+            (lost, strayed) = (nil, nil)
             return true
         }
-        if isOver || ends(back) && !silent || !claude && leaps > 2 {
-            if claude, !looksBack, !stays {
+        let isEnd = back > 0 ? sounding == .top : atBottom(now)
+        if isOver || isFar || isEnd || ends(back) && !silent || !claude && leaps > 2 {
+            if claude, !looksBack, !stays, !isLong {
                 // It is not on that side: then it is on the other one.
                 text.turnRound()
-                (lost, heard, looksBack) = (now, now, true)
+                (lost, heard, looksBack, sounding) = (now, now, true, .none)
                 wheel.anew()
             } else {
                 wheel.forget()
                 text.alight(at: Int(motion.place.rounded()))
-                (lost, looksBack) = (nil, false)
+                (lost, strayed, looksBack) = (nil, nil, false)
             }
             return true
+        }
+        if back > 0, silent, sounding == .none, stood > max(0.4, wheel.patience * 1.5) {
+            sounding = .asked
+            wheel.turn(-3, at: now)
+            return send(-3, terminal)
         }
         // It can go too far: there its rows are known. Too little would take as long again.
         let need = CGFloat(back) * span - (now - heard > wheel.patience ? wheel.owed : wheel.ahead)
@@ -530,8 +573,10 @@ final class ProgramScroll {
         // any other it goes one step at a time.
         let isEven = !isCareful && !looksBack
         if !isEven, !wheel.settled(at: now) { return true }
+        let isGentle = climbs && isNear
         let notches = wheel.notches(
-            for: need, view: view, at: now, exactly: false, pace: .full, sight: isEven ? .infinity : sight)
+            for: need, view: view, at: now, exactly: false, pace: isGentle ? .gentle : .full,
+            sight: isEven && !isGentle ? .infinity : sight)
         return notches == 0 || send(notches, terminal)
     }
 

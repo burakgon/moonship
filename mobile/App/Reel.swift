@@ -15,6 +15,9 @@ struct ReelRow: Equatable, Sendable {
     /// have the same whatever they say, and whatever they lie over: a line of a change has a
     /// ground of its own on either side of them, and a message can have theirs.
     var middle: UInt64 = 0
+    /// What stands there are those words, by themselves: they end with “) ↓”, and their ground
+    /// right behind.
+    var points = false
     /// Its piece of a scroll bar at the right edge; 0 for none. A bar comes and goes
     /// and has a way of its own: the row does not say it.
     var bar: UInt64 = 0
@@ -88,15 +91,23 @@ struct RowTranslation: Equatable {
                 }
             }
         }
-        guard let best else { return nil }
-        // Rows without text look the same whether they moved or not. They belong
-        // to the text where one beyond them did.
-        let shift = best.shift
+        return best.map { Self(before, after, $0.rows, by: $0.shift) }
+    }
+
+    /// The few rows at the edge of these that are left where the text went so far.
+    init(_ before: [UInt64], _ after: [UInt64], in rows: Range<Int>, by shift: Int) {
+        let inner = rows.dropFirst().dropLast()
+        self.init(before, after, inner.lowerBound...(inner.upperBound - 1), by: shift)
+    }
+
+    /// Rows that moved, and those beside them that did, too. Rows without text look the same
+    /// whether they moved or not: they belong to the text where one beyond them moved.
+    private init(_ before: [UInt64], _ after: [UInt64], _ moving: ClosedRange<Int>, by shift: Int) {
         func moved(_ row: Int, from inside: Bool) -> Bool {
             inside ? after[row] == before[row - shift] : before[row] == after[row + shift]
         }
-        var top = best.rows.lowerBound
-        var bottom = best.rows.upperBound
+        var top = moving.lowerBound
+        var bottom = moving.upperBound
         var row = top
         while row > 0, moved(row - 1, from: shift < 0) {
             row -= 1
@@ -107,7 +118,86 @@ struct RowTranslation: Equatable {
             end += 1
             if before[end] != 0 || after[end] != 0 { bottom = end }
         }
-        return Self(rows: top..<(bottom + 1), distance: shift, most: row..<(end + 1))
+        (rows, distance, most) = (top..<(bottom + 1), shift, row..<(end + 1))
+    }
+
+    /// How far the upper part of the text within these rows went, where what stands below it
+    /// was laid anew: a message that waited was taken up, a command ended, a list went. The
+    /// text is where its first rows are; they can stand, too. A few that say the same by
+    /// chance, as the lines of two tables, are no part of it.
+    static func upper(_ before: [UInt64], _ after: [UInt64], in rows: Range<Int>) -> Self? {
+        guard before.count == after.count, rows.count > 8, rows.lowerBound >= 0, rows.upperBound <= before.count
+        else { return nil }
+        /// The rows of the grid before that say so far down what the next one does.
+        func told(_ shift: Int) -> (rows: ClosedRange<Int>, hits: Int)? {
+            let top = rows.lowerBound + max(0, -shift)
+            var (first, last, hits, misses): (Int?, Int, Int, Int) = (nil, 0, 0, 0)
+            var words = Set<UInt64>()
+            for row in top..<(rows.upperBound - max(0, shift)) {
+                if before[row] != after[row + shift] {
+                    // Something can lie over the first one, and one in between can tell the time.
+                    if row > top { misses += 1 }
+                    if misses * 8 > hits { break }
+                } else if before[row] != 0 {
+                    (first, last, hits) = (first ?? row, row, hits + 1)
+                    words.insert(before[row])
+                }
+            }
+            let enough = abs(shift) * 3 <= rows.count ? 3 : 4
+            guard let first, words.count >= enough, (last + 1 - top) * 4 >= rows.count else { return nil }
+            return (first...last, hits)
+        }
+        let still = told(0)
+        var best: (rows: ClosedRange<Int>, hits: Int, shift: Int)?
+        var next = still?.hits ?? 0
+        for step in 1..<rows.count {
+            for shift in [step, -step] {
+                guard let rows = told(shift) else { continue }
+                if rows.hits > best?.hits ?? 0 {
+                    next = max(next, best?.hits ?? 0)
+                    best = (rows.rows, rows.hits, shift)
+                } else {
+                    next = max(next, rows.hits)
+                }
+            }
+        }
+        if let best, best.hits * 2 > next * 3 {
+            let rows = best.rows
+            let first = min(rows.lowerBound, rows.lowerBound + best.shift)
+            let last = max(rows.upperBound, rows.upperBound + best.shift)
+            return Self(before, after, first...last, by: best.shift)
+        }
+        guard let still, best.map({ still.hits * 2 > $0.hits * 3 }) ?? true else { return nil }
+        let lines = still.rows.lowerBound..<(still.rows.upperBound + 1)
+        return Self(rows: lines, distance: 0, most: lines)
+    }
+
+    /// How far the text within these rows went that shows only a few of those that it
+    /// showed: its first ones stand at its end now, or the last ones at its beginning. So
+    /// many different ones say that.
+    static func edge(_ before: [UInt64], _ after: [UInt64], in rows: Range<Int>) -> (distance: Int, words: Int)? {
+        guard before.count == after.count, rows.count > 5, rows.lowerBound >= 0, rows.upperBound <= before.count
+        else { return nil }
+        // What the program lays over the first row and the last is none of the text.
+        let inner = rows.dropFirst().dropLast()
+        var best: (distance: Int, words: Int)?
+        var isOne = true
+        for left in 2...max(2, inner.count / 2) {
+            for shift in [inner.count - left, left - inner.count] {
+                let from = (inner.lowerBound + max(0, -shift))..<(inner.upperBound - max(0, shift))
+                guard from.allSatisfy({ before[$0] == after[$0 + shift] }) else { continue }
+                let words = Set(from.lazy.map { before[$0] }).subtracting([0]).count
+                if words >= max(2, best?.words ?? 0) {
+                    isOne = words != best?.words
+                    best = (shift, words)
+                }
+            }
+        }
+        return isOne ? best : nil
+    }
+
+    init(rows: Range<Int>, distance: Int, most: Range<Int>) {
+        (self.rows, self.distance, self.most) = (rows, distance, most)
     }
 
     /// Whether most of the text within these rows stands where it stood. A grid
@@ -192,6 +282,13 @@ struct ReelText<Ink> {
     private var word: UInt64 = 0
     /// The color of that word over the middle of whatever row it lies over, once it was seen.
     private var mark: UInt64 = 0
+    /// It was seen by itself. From then on it alone tells where the text ends, and nothing
+    /// else is taken for it: a line of a change has a ground as well, and comes where a list
+    /// went or the end was laid anew.
+    private var isSure = false
+    /// What stood below the rows shown now is not known any more: the text was laid anew
+    /// there, and what comes instead can have more rows, or fewer.
+    private(set) var isAnew = false
     /// The text only went to newer rows since its area is known, as what is written has it
     /// go: where that ends shows once something lies over it, and nothing did yet.
     private var isRough = false
@@ -205,10 +302,12 @@ struct ReelText<Ink> {
     init(_ grid: [Row], area: Range<Int>? = nil, leaps: Bool = false) {
         self.grid = grid
         self.leaps = leaps
+        look(grid)
         if let area, area.count > 3, area.upperBound <= grid.count {
             self.area = area
             covers(area)
-            unsure = over.last
+            unsure = over.last && !isSure
+            seek()
             lay()
         }
     }
@@ -221,7 +320,7 @@ struct ReelText<Ink> {
     /// What can lie over the ends of the text in `area`, where nothing was seen of it yet.
     private mutating func covers(_ area: Range<Int>) {
         let first = Self.stands(grid, area.lowerBound)
-        let last = Self.stands(grid, area.upperBound - 1)
+        let last = isSure ? isMarked(grid[area.upperBound - 1]) : Self.stands(grid, area.upperBound - 1)
         over = (first && (last || !leaps), last && (first || !leaps))
     }
 
@@ -230,6 +329,11 @@ struct ReelText<Ink> {
     private func lies(_ row: Int, before: @autoclosure () -> Bool) -> Bool {
         guard Self.stands(grid, row) else { return false }
         return rows[row - place].map { $0.row.words != grid[row].row.words } ?? before()
+    }
+
+    /// Whether something lies over that one, the last of the text.
+    private func ends(at row: Int, before: @autoclosure () -> Bool) -> Bool {
+        isSure ? isMarked(grid[row]) : lies(row, before: before())
     }
 
     /// Row `n` of the text, if it was seen.
@@ -272,10 +376,10 @@ struct ReelText<Ink> {
             var text = Self(now, area: same ? area : nil, leaps: leaps)
             text.marked = marked
             text.word = word
-            text.mark = mark
+            if !text.isSure { (text.mark, text.isSure) = (mark, isSure) }
             text.hasBar = hasBar
             text.isRough = isRough
-            text.unsure = text.over.last && !isWord(now[area.upperBound - 1])
+            text.unsure = text.over.last && !text.isWord(now[(text.area ?? area).upperBound - 1])
             return text
         }
         var text = self
@@ -309,35 +413,57 @@ struct ReelText<Ink> {
         let before = grid.map(\.row.words)
         let after = next.map(\.row.words)
         let old = area
-        let found =
+        look(next)
+        isAnew = false
+        var found =
             before == after
             ? nil : RowTranslation.measure(before, after, direction: direction, known: moves ? band : nil, leaps: leaps)
+        let edge =
+            leaps && found == nil && before != after
+            ? old.flatMap { RowTranslation.edge(before, after, in: $0) } : nil
+        if let edge, edge.words >= 4, let old { found = RowTranslation(before, after, in: old, by: edge.distance) }
+        if let upper = upper(than: found, before, after) {
+            if upper.distance == 0 {
+                isAnew = ended(before, after)
+                stay(next)
+                return .none
+            }
+            isAnew = true
+            found = upper
+        }
+        // Where it shows none of them, a few can tell on which side they are.
+        let side = edge.map { $0.distance < 0 ? -1 : 1 } ?? leapt ?? direction
         if leaps, moves, let found, let old, abs(found.distance) * 2 > old.count {
             // Few rows tell of so long a way. Where all of them were seen before, that tells
             // more, and so it does if they should have been.
             let to = place + found.distance
             let there = self.found(in: next)
-            if there == nil ? knows(to) : there != to { return lose(next, leapt ?? direction) }
+            if there == nil ? knows(to) : there != to { return lose(next, side) }
         }
         // The first answer goes the finger's way. Text that moves the other way
         // before it is the program's own: new output at its end. Claude Code is known
         // to scroll, and where most of the grid goes that is its text: what the finger
         // took hold of stays under it.
-        let written = found.map { leaps && asked && $0.rows.count * 2 > next.count } ?? false
+        let written =
+            found.map { leaps && asked && ($0.rows.count * 2 > next.count || isAnew && old != nil) } ?? false
         if let found, moves || turned || written || found.distance * direction > 0 {
-            // A part of the text that made room for something is no scroll of all of it.
-            if moves, let old, found.most.count * 2 < old.count { return lose(next, leapt ?? direction) }
+            // A part of the text that made room for something is no scroll of all of it: but
+            // where its upper part goes, that is where the text is.
+            if moves, !isAnew, let old, found.most.count * 2 < old.count { return lose(next, side) }
             let was = grid
-            let new = spread(found, before, after, next)
+            let new = ending(spread(found, before, after, next), in: next)
             area = new
             isRough = found.distance < 0 && (old == nil || isRough)
             if old == nil {
                 // Of the grid before it cannot be told yet what lay over its text.
-                covers(new)
+                let own = ending(new, in: was)
+                area = own
+                covers(own)
                 lay()
+                area = new
             }
             grid = next
-            if let old, isle == nil { grew(from: old, to: new, was) }
+            if let old, isle == nil { grew(from: old, to: ending(new, in: was), was) }
             place += found.distance
             if isle == nil { been = min(been.lowerBound, place)...max(been.upperBound, place) }
             func covered(_ row: Int, newest: Bool) -> Bool {
@@ -348,7 +474,7 @@ struct ReelText<Ink> {
             }
             let (first, last) = (new.lowerBound, new.upperBound - 1)
             let lidded = old != nil && over.first
-            over.last = lies(last, before: covered(last, newest: found.distance < 0))
+            over.last = ends(at: last, before: covered(last, newest: found.distance < 0))
             // Both words are there, or none.
             over.first = lies(first, before: over.last || covered(first, newest: found.distance > 0))
             if leaps, found.distance < 0 {
@@ -371,7 +497,7 @@ struct ReelText<Ink> {
                     seen = seen.map { min($0.lowerBound, start)...$0.upperBound }
                 }
             }
-            if old == nil, found.distance > 0, !over.last {
+            if old == nil, found.distance > 0, !over.last, !isMarked(was[last]) {
                 // The word below does not go while the text leaves its end: none was there.
                 let end = last - place + found.distance
                 rows[end] = was[last]
@@ -386,6 +512,8 @@ struct ReelText<Ink> {
             widen(was)
             seek()
             lay()
+            // Its last rows went another way than the others.
+            isAnew = isAnew || leaps && band.map { found.most.upperBound < $0.upperBound } ?? false
             meet()
             return .moved(found.distance)
         }
@@ -394,19 +522,44 @@ struct ReelText<Ink> {
             !RowTranslation.stays(before, after, in: low..<high + 1)
         {
             // It leapt with its very first answer: what changed is its text.
-            area = low..<high + 1
-            covers(low..<high + 1)
+            let own = ending(low..<high + 1, in: grid)
+            area = own
+            covers(own)
             lay()
-            return lose(next, leapt ?? direction)
+            return lose(next, side)
         }
         if before != after, let old, !RowTranslation.stays(before, after, in: old) {
-            if moves || isSame(next, but: old) { return lose(next, leapt ?? direction) }
+            if moves || isSame(next, but: old) { return lose(next, side) }
             // Not the page that the earlier drag was on.
             (area, band, rows, seen, isle, oldest) = (nil, nil, [:], nil, nil, nil)
             been = place...place
         }
+        isAnew = ended(before, after)
         stay(next)
         return .none
+    }
+
+    /// Which way the text went by its upper part, where not all of it did as one: nil where
+    /// that tells nothing, or nothing more than what was `found`.
+    private func upper(than found: RowTranslation?, _ before: [UInt64], _ after: [UInt64]) -> RowTranslation? {
+        guard leaps, let last = before.indices.last(where: { before[$0] != after[$0] }) else { return nil }
+        let rows = area ?? 0..<last + 1
+        let isPart: Bool
+        if let found {
+            let few = moves && area.map { found.most.count * 2 < $0.count } ?? false
+            isPart = few || found.rows.lowerBound > rows.lowerBound + 4
+        } else {
+            isPart = !RowTranslation.stays(before, after, in: rows)
+        }
+        return isPart ? RowTranslation.upper(before, after, in: rows) : nil
+    }
+
+    /// Whether the last rows of the text say something else, while those above them stand: it
+    /// was laid anew there, and can have more rows now, or fewer.
+    private func ended(_ before: [UInt64], _ after: [UInt64]) -> Bool {
+        guard leaps, let band, band.count > 3 else { return false }
+        let last = band.suffix(4).filter { before[$0] != 0 || after[$0] != 0 }
+        return !last.isEmpty && last.allSatisfy { before[$0] != after[$0] }
     }
 
     /// More of the grid than was thought is text: those rows showed it until now, too.
@@ -426,11 +579,12 @@ struct ReelText<Ink> {
     private mutating func stay(_ next: [Row]) {
         let was = grid
         grid = next
+        look(next)
         if let area {
             let (first, last) = (area.lowerBound, area.upperBound - 1)
             if was[first].row.words != next[first].row.words { over.first = lies(first, before: true) }
             if was[last].row.words != next[last].row.words {
-                over.last = lies(last, before: true)
+                over.last = ends(at: last, before: true)
                 tells(area)
             }
         }
@@ -456,7 +610,7 @@ struct ReelText<Ink> {
             was.indices.contains(row) && was[row].row.words == 0 && Self.stands(grid, row)
         }
         let first = comes(area.lowerBound - 1)
-        let last = comes(area.upperBound)
+        let last = comes(area.upperBound) && (!isSure || isMarked(grid[area.upperBound]))
         if first { over.first = true }
         if last {
             (over.last, marked, unsure) = (true, true, false)
@@ -467,21 +621,40 @@ struct ReelText<Ink> {
 
     /// That row is under the word over the last one, and was `bare` of any ground.
     private mutating func learn(_ row: Row, bare: Bool = true) {
+        guard !isSure else { return }
         if bare { word = row.row.ground }
         if row.row.middle != 0 { mark = row.row.middle }
     }
 
-    private func isWord(_ row: Row) -> Bool { row.row.ground == word || isMarked(row) }
+    /// Where the word stands by itself, its color needs no guess.
+    private mutating func look(_ grid: [Row]) {
+        guard leaps, let row = grid.last(where: { $0.row.points }) else { return }
+        (mark, isSure) = (row.row.middle, true)
+    }
+
+    private func isWord(_ row: Row) -> Bool { isMarked(row) || !isSure && row.row.ground == word }
     private func isMarked(_ row: Row) -> Bool { mark != 0 && row.row.middle == mark }
+
+    /// What of that area is text in a grid that shows the word: it lies over the last row.
+    private func ending(_ area: Range<Int>, in grid: [Row]) -> Range<Int> {
+        guard isSure, area.count > 3, let there = grid.indices.last(where: { isMarked(grid[$0]) }),
+            there > area.lowerBound + 3
+        else { return area }
+        return area.lowerBound..<there + 1
+    }
 
     /// The word over the last row goes with the end of the text where that has more rows than
     /// it had, or fewer: a message that waited below it is gone, or a list came there. Its end
     /// would be taken for reached, as the word is nowhere where it was.
     private mutating func seek() {
-        guard leaps, !over.last || unsure, let area, area.count > 3 else { return }
-        guard let there = grid.indices.last(where: { isMarked(grid[$0]) }), there > area.lowerBound + 3 else { return }
+        guard leaps, isSure || !over.last || unsure, let area, area.count > 3 else { return }
+        guard let there = grid.indices.last(where: { isMarked(grid[$0]) }), there > area.lowerBound + 3 else {
+            if isSure { (over.last, unsure) = (false, false) }
+            return
+        }
         self.area = area.lowerBound..<there + 1
         (over.last, unsure) = (true, false)
+        marked = marked || isSure
     }
 
     /// Whether the rows beside the text say what they said: it is the same page.
@@ -493,14 +666,17 @@ struct ReelText<Ink> {
     /// The grid shows none of the rows that it showed. They can be among those that
     /// were seen; otherwise the program leapt over some, or this is another page.
     private mutating func lose(_ next: [Row], _ direction: Int) -> Change {
-        guard let area else { return .torn }
-        let (stood, was, isSame) = (place, isle, isSame(next, but: area))
+        guard let old = area else { return .torn }
+        let (stood, was, isSame) = (place, isle, isSame(next, but: old))
         grid = next
+        let area = ending(old, in: next)
+        self.area = area
         // Where it leapt to is not its end: its words are there, a moment later. Both
         // are, or none.
-        over.last = (over.last || leaps) && Self.stands(grid, area.upperBound - 1)
+        let last = grid[area.upperBound - 1]
+        over.last = isSure ? isMarked(last) : (over.last || leaps) && last.row.ground != 0
         over.first = (over.first || leaps) && Self.stands(grid, area.lowerBound) && (over.last || !leaps)
-        unsure = over.last && !isWord(grid[area.upperBound - 1])
+        unsure = over.last && !isWord(last)
         moves = true
         if let far = was?.rows { rows = rows.filter { !far.contains($0.key) } }
         isle = nil
@@ -580,7 +756,7 @@ struct ReelText<Ink> {
 
     /// What lies over the text where its rows are known again: they tell.
     private mutating func covers(again area: Range<Int>) {
-        over.last = lies(area.upperBound - 1, before: over.last)
+        over.last = ends(at: area.upperBound - 1, before: over.last)
         over.first = lies(area.lowerBound, before: over.first && (over.last || !leaps))
         tells(area)
     }
@@ -625,6 +801,18 @@ struct ReelText<Ink> {
         rows = rows.filter { low <= $0.key && $0.key <= high }
         self.seen = low...high
         been = max(been.lowerBound, band.upperBound - 1 - high)...min(been.upperBound, band.lowerBound - low)
+    }
+
+    /// What stands below that row of the text is not known any more: it was laid anew. No row
+    /// that is shown is forgotten, nor one that the grid has.
+    mutating func forget(below row: Int) {
+        guard isle == nil, let band, let seen else { return }
+        let last = max(row, band.upperBound - 1 - place)
+        guard last < seen.upperBound, last >= seen.lowerBound else { return }
+        rows = rows.filter { $0.key <= last }
+        self.seen = seen.lowerBound...last
+        let end = band.upperBound - 1 - last
+        been = max(been.lowerBound, end)...max(been.upperBound, end)
     }
 
     /// It is not on the side where it was looked for: the program leapt the other way, or
@@ -1481,8 +1669,11 @@ struct ReelWheel {
             // The first after a turn can be one for which a program goes no row.
             if unanswered >= many + (!grows && gone == -way ? 1 : 0) + (goesOn ? 3 : 0) { ended = way }
         }
-        // An answer that can still come is for these notches, and none for the next.
-        if !waits, now - last > patience, tally.notches != 0 || !tells, !sent.contains(where: { isDue($0, now) }) {
+        // An answer that can still come is for these notches, and none for the next. Where it
+        // leapt, more of that way can come yet: with its next frame.
+        if !waits, now - last > patience, tally.notches != 0 || !tells, !sent.contains(where: { isDue($0, now) }),
+            tells || now - moved > min(0.3, max(0.05, pause * 1.5, latency - least))
+        {
             if tells, ended == 0 { learn() } else if tells { less.stride = 0 }
             (tally, tells) = ((0, 0, 0), true)
         }
