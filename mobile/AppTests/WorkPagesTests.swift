@@ -106,6 +106,30 @@ import Testing
         #expect(!fleet.listAway && fleet.visibility == .all && fleet.searchRequested == 1)
     }
 
+    /// What the system does to the list as the window folds or turns is nobody's
+    /// wish, however late a busy phone comes to look at it: the list stays, and
+    /// the next window begins with it. In a window that stands, a person did it.
+    @Test func whatBecomesOfTheListAsTheWindowTurnsIsNobodysWish() async throws {
+        let (fleet, _, _) = try window()
+        let left = UserDefaults.standard.object(forKey: "list-away")
+        defer {
+            UserDefaults.standard.set(left, forKey: "list-away")
+            fleet.shutdown()
+        }
+        fleet.resize(true)
+        fleet.putList(away: false)
+        fleet.resized = .now
+        await fleet.hear(of: .detailOnly) { try? await Task.sleep(for: .milliseconds(1100)) }.value
+        #expect(!fleet.listAway && fleet.visibility == .all)
+        // It folds only after it was told.
+        fleet.resized = .now - .seconds(2)
+        await fleet.hear(of: .detailOnly) { fleet.resized = .now }.value
+        #expect(!fleet.listAway && fleet.visibility == .all)
+        fleet.resized = .now - .seconds(2)
+        await fleet.hear(of: .detailOnly) {}.value
+        #expect(fleet.listAway && fleet.visibility == .detailOnly)
+    }
+
     @Test func aWideColumnShowsWhatItCanAndTheRestStandsOverTheSession() throws {
         let (fleet, host, ids) = try window()
         let settings = Preferences.shared

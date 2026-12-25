@@ -23,8 +23,6 @@ struct MoonshipApp: App {
 struct WindowRoot: View {
     @State private var fleet: Fleet
     @State private var availableWidth: CGFloat = 0
-    /// Since when the window is as wide as that.
-    @State private var resized = ContinuousClock.now
     /// The window without the keyboard.
     @State private var window = CGSize.zero
     @State private var opening = true
@@ -168,7 +166,7 @@ struct WindowRoot: View {
         let pages = Binding(get: { fleet.openPages }, set: { fleet.openPages = $0 })
         // The session stands alone on a narrow screen, as `hidesPlaces` says of it.
         let alone = horizontal == .compact && fleet.homeTab == place && column.wrappedValue == .detail
-        let visibility = Binding(get: { fleet.visibility }, set: { hear(of: $0) })
+        let visibility = Binding(get: { fleet.visibility }, set: { fleet.hear(of: $0) })
         return PlaceSplit(visibility: visibility, column: column, hinge: listToHinge, away: fleet.workAlone) {
             list()
                 .onAppear {
@@ -188,22 +186,6 @@ struct WindowRoot: View {
         // Said of the whole place too: beside a list a session's own word for
         // its pane on the whole screen is not heard.
         .toolbarVisibility(immersive || alone ? .hidden : .automatic, for: .tabBar)
-    }
-
-    /// The system tells what it shows of the list. While the window is as wide
-    /// as it was, that is a person, with the system's sign for it or a finger.
-    /// As it folds or turns, it is nobody's wish: the list is as it was left.
-    private func hear(of visibility: NavigationSplitViewVisibility) {
-        fleet.visibility = visibility
-        let since = resized
-        Task {
-            try? await Task.sleep(for: .milliseconds(500))
-            guard fleet.expanded, fleet.visibility == visibility, let host = fleet.current, !host.fullScreen,
-                host.selectedTerminal != nil
-            else { return }
-            let still = since == resized && since.duration(to: .now) > .seconds(1)
-            if still { fleet.putList(away: visibility == .detailOnly) } else { fleet.settleList() }
-        }
     }
 
     @ViewBuilder private var detail: some View {
@@ -302,7 +284,7 @@ struct WindowRoot: View {
             proxy.size.width
         } action: { width in
             availableWidth = width
-            resized = .now
+            fleet.resized = .now
             // Room for the work as a card (0.32).
             let wide = width >= 1000
             if fleet.wide != wide { fleet.wide = wide }

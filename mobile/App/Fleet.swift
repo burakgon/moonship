@@ -280,6 +280,30 @@ final class Fleet {
         settleList()
     }
 
+    /// When the window came to the width it has.
+    @ObservationIgnored var resized = ContinuousClock.now
+
+    /// The system tells what it shows of the list. While the window is as wide
+    /// as it was, that is a person, with the system's sign for it or a finger.
+    /// As it folds or turns, it is nobody's wish: the list is as it was left.
+    /// The moment that it was told in counts. The pause is for a fold that comes
+    /// only then, and on a busy phone it lasts longer than it is asked to.
+    @discardableResult func hear(
+        of visibility: NavigationSplitViewVisibility,
+        pause: @escaping @MainActor () async -> Void = { try? await Task.sleep(for: .milliseconds(500)) }
+    ) -> Task<Void, Never> {
+        self.visibility = visibility
+        let since = resized
+        let still = since.duration(to: .now) > .milliseconds(500)
+        return Task {
+            await pause()
+            guard expanded, self.visibility == visibility, let host = current, !host.fullScreen,
+                host.selectedTerminal != nil
+            else { return }
+            if still, since == resized { putList(away: visibility == .detailOnly) } else { settleList() }
+        }
+    }
+
     /// Shows the list as it is to be.
     func settleList() {
         let next = workAlone ? NavigationSplitViewVisibility.detailOnly : .all
