@@ -132,12 +132,13 @@ bilgisayar yapar.
 
 **…** içinde Değişiklikler, Dosyalar, Pull Request ve Bul, sonra Tarayıcı,
 Ekranlar ve Tam Ekran, bir sohbette bunların yerine Eylemler ve Hakkında, en
-sonda da Yeniden Adlandır… ve Sekmeyi Kapat bulunur. Kapatmak yalnızca bir şey
-kaybolacaksa sorar: çalışan bir program, siz alıkoymazsanız onunla birlikte
-kapanan yardımcıları ya da göndermediğiniz sözler. Sonra birkaç saniye,
-listenin üstünde de, **Geri Al** durur. Başka bir işe ya da başka bir
-uygulamaya geçerseniz sekme hemen kapanır; önce bağlantı koparsa telefon
-sekmenin kapatılmadığını söyler.
+sonda da Yeniden Adlandır…, Terminal Numarasını Kopyala, Uykuya Al ve Sekmeyi
+Kapat bulunur. Bir ajan bir başkasına o numarayla sorar: `moonship ask @20`.
+Kapatmak yalnızca bir şey kaybolacaksa sorar: çalışan bir program, siz
+alıkoymazsanız onunla birlikte kapanan yardımcıları ya da göndermediğiniz
+sözler. Sonra birkaç saniye, listenin üstünde de, **Geri Al** durur. Başka bir
+işe ya da başka bir uygulamaya geçerseniz sekme hemen kapanır; önce bağlantı
+koparsa telefon sekmenin kapatılmadığını söyler.
 
 **Eylemler**’de projenin komutları durur. Çalışan biri, bilgisayarda
 başlatıldıysa da, sunucusunun portuyla yazılır: “Dev · 21340”. **Aç**

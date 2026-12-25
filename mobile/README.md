@@ -123,13 +123,13 @@ letters on, **Said in conversations** stands under the titles, with each line
 that has the words, who said it and where. The computer does the searching.
 
 **…** holds Changes, Files, Pull Request and Find, then Browser, Screens and
-Full Screen, or a chat's Actions and About, then Rename Tab…, Put to Sleep and
-Close Tab. Closing asks only when something would be lost: a program at work,
-its helpers, which close with it unless you keep them, or words you did not
-send.
-**Undo** then stands for a few seconds, over the list too. Going on to
-something else, or to another app, closes the tab at once; when the
-connection is lost first, the phone says that it was not closed.
+Full Screen, or a chat's Actions and About, then Rename Tab…, Copy Terminal
+Number, Put to Sleep and Close Tab. The number is what one agent asks another
+by, as in `moonship ask @20`. Closing asks only when something would be lost:
+a program at work, its helpers, which close with it unless you keep them, or
+words you did not send. **Undo** then stands for a few seconds, over the list
+too. Going on to something else, or to another app, closes the tab at once;
+when the connection is lost first, the phone says that it was not closed.
 
 **Actions** has the commands of the project. One that runs is named with the
 port of its server, such as “Dev · 21340”, also when it was started on the
