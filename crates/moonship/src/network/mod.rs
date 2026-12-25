@@ -4,9 +4,11 @@
 //!
 //! - `picture`: what the map in Settings shows and `moonship network` tells.
 //! - `message`: what a phone and a computer say to each other about it.
+//! - `records`: what is kept of each phone.
 
 pub mod message;
 pub mod picture;
+pub mod records;
 
 use picture::{Id, Picture};
 

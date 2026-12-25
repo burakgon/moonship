@@ -427,6 +427,12 @@ mod tests {
     }
 
     #[test]
+    fn what_a_person_did_is_told_in_the_order_they_did_it() {
+        let told = Told::read(sample!("phone-again.json")).unwrap();
+        assert_eq!(told.wants, [Want::Join, Want::Use(Which::These(vec!["studio".into(), "attic".into()]))]);
+    }
+
+    #[test]
     fn a_phone_that_tells_only_who_it_is_only_asks() {
         let told = Told::read(sample!("phone-least.json")).unwrap();
         assert_eq!(told.phone, Phone { id: ID.into(), name: String::new(), model: String::new(), kind: Kind::Phone, system: String::new(), app: String::new(), key: String::new(), direct: String::new() });

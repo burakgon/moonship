@@ -14,6 +14,7 @@ bits hold.
 | `phone.json` | The phone's message, with all it can want in `do`. |
 | `phone-least.json` | The least it says: it only asks. |
 | `phone-later.json` | From a later app: of its five wants two are known, `{"use":["studio"]}` and the No to question 8; its `kind` counts as `phone`. |
+| `phone-again.json` | One press on Connect Again, on a phone that was removed there: it is known again, and has these computers, in this order. Where a computer cannot be given, the phone is known all the same, and `failed` says why (`answer-failed.json`). |
 | `answer.json` | The computer's answer: one computer that is reached, one that does not answer now, one that a person disconnected and that was never reached (it has no `id`), and a question about another phone. |
 | `answer-alone.json` | From a computer that is connected with no other. |
 | `answer-failed.json` | One thing the phone wanted could not be done. |
