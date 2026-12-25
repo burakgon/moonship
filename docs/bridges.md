@@ -161,14 +161,17 @@ doesn’t connect to anything.
 
 Hold **⌘** on Mac or **Ctrl** on Linux and click a link such as
 `http://localhost:5173/dashboard` in a terminal there; in a chat a click is
-enough. The page opens in Moonship’s browser through an address on this
-computer, and with **⇧** held too in your default browser.
+enough. The page opens in [that computer’s
+browser](browser.md#the-browser-of-another-computer), in this window and by that
+same address, and with **⇧** held too in your default browser. An agent there
+that opens a page opens it in this window as well.
 
 To choose from all its servers, type `localhost` in Search or choose **View →
 Open Development Server…**. Right-click one to copy its address, to use HTTPS
 or to stop forwarding. The other computer needs `lsof` for this list.
 
-The forwarded port listens on 127.0.0.1, so other programs here can use it
+Your default browser, and any other program here, reaches such a server through
+a port of this computer. It listens on 127.0.0.1, so other programs here can use it
 while it is open. It leads to the server that was chosen and to nothing else. It
 stays when you close the page, and ends when you stop it, disconnect or close
 the window. A development server may need to be told to accept the address.

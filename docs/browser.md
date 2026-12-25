@@ -2,7 +2,8 @@
 
 Chromium comes with Moonship and updates with it. A page is a tab of the
 workspace, like a Terminal, or it stands beside one Terminal. You and every
-agent in a Moonship Terminal use the same pages.
+agent in a Moonship Terminal use the same pages. A workspace on another
+computer has [a browser of its own](#the-browser-of-another-computer).
 
 The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
 [Linux](#linux)).
@@ -26,7 +27,8 @@ The keys here are a Mac's. On Linux, Ctrl takes the place of ⌘ (see
   once you answer, and **Reopen** stands in the corner.
 
 Chromium's own toolbar stays at the top of each page: back, forward, reload,
-the address and its menu.
+the address and its menu. A site that lets nobody in without a name and a
+password, as a staging site does, asks for them in a window of its own.
 
 ## Links
 
@@ -40,10 +42,12 @@ list or in a file.
 | Every other page | In your default browser, where you are signed in | In Moonship |
 
 Right-click a link in a chat or a Terminal for **Open in Moonship**, **Open
-in Default Browser** and **Copy Link**. An address of a server in a chat or a
-Terminal of another computer is that computer's: it opens through a port of
-this one (see [Development servers](#development-servers)). Where Moonship
-has no browser, every link opens in your default browser.
+in Default Browser** and **Copy Link**. In a chat or a Terminal of another
+computer `localhost` is that computer: such a link opens in [its
+browser](#the-browser-of-another-computer), and so does one to an address of
+its own network. In your default browser it opens through a port of this
+computer (see [Development servers](#development-servers)). Where Moonship has
+no browser, every link opens in your default browser.
 
 ## Tabs and the page beside a Terminal
 
@@ -134,7 +138,46 @@ the tab to read the profile's name. **Profile** in its **…** menu moves the
 page to another.
 
 **A private page** opens with **View ▸ New Private Browser Page** (⌃⌘N) or
-**New Private Page** on the Private profile.
+**New Private Page** on the Private profile. In a workspace of another computer
+it says to open one in a workspace of this computer.
+
+## The browser of another computer
+
+A workspace on a [connected computer](bridges.md) has **that computer's
+browser**, as it has its Terminals and its files, and you use it here, in this
+window:
+
+- A page is a tab beside that computer's Terminals, whether you opened it
+  (**+ ▸ Browser**, ⌘T, ⇧⌘B, a press on a link to one of its servers) or an
+  agent there did. The agent and you see the same page: sign in where it
+  cannot, and it goes on.
+- **What the page asks for goes out from that computer.**
+  `http://localhost:3000` is the server that runs there, its network and its
+  VPN are the ones that are reached, and a sign-in that comes back to
+  `localhost` arrives at the program there that waits for it. Nothing of it
+  goes out from this computer: what only this computer reaches, its own
+  `localhost` first of all, such a page does not reach.
+- **It has sign-ins of its own.** They are kept on this computer, apart from
+  your browser profiles', so you sign in to a site once here. The agents of
+  that computer reach its pages and no other page of yours.
+- **Profile** in the page's **…** menu takes it into a profile of yours. From
+  then on it goes out from this computer, and that computer's agents do not
+  see it.
+- While that computer is not connected its pages stay as they are. They go on
+  once it is back, and what broke off is loaded again.
+- A page that another window of Moonship shows, as one on that computer's own
+  screen, is a quiet tab here, **Open on studio**. Press it to take the page
+  here: it opens at its address. What was typed in it stays there, which the
+  tab says before you press it.
+
+**Settings › Browser** lists these browsers under **Other Computers**: which
+pages are open in each, and **Clear Data…**, which signs every site out. What
+is signed in to in a browser on that computer itself stays. All of it goes as
+you remove the computer.
+
+A file you download in such a page is saved on this computer. A video call in
+one works only where its service can do without UDP: nothing of the page goes
+out past that computer.
 
 ## Bring your sign-ins along
 
@@ -206,13 +249,17 @@ servers” in the bar at the bottom lists the development servers of the
 computer in front, by port, workspace and tool. Return opens one in Moonship,
 beside your Terminal when there is room. **→**, or a right click, offers your
 default browser, **Copy Address** and **Use HTTPS**. A server of another
-computer is reached through a port of this one, until **Stop Forwarding**.
+computer opens in that computer's browser, by its own address there. Your
+default browser reaches it through a port of this computer, until **Stop
+Forwarding**.
 Discovery uses `lsof` and lists the tools you run on ports 1024 and above.
 
 ## What an agent can do
 
-**Every program in a Moonship Terminal can use every page,** in the browser
-profile the page is in: its signed-in sites, cookies and what forms hold. On
+**Every program in a Moonship Terminal can use every page** of its computer's
+browser, in the browser profile the page is in: its signed-in sites, cookies
+and what forms hold. One on another computer reaches [that computer's
+pages](#the-browser-of-another-computer) and no others. On
 macOS a page an agent opens goes in the profile of its Terminal's project,
 else in the one new pages open in; on Linux every page shares one profile.
 
@@ -241,6 +288,10 @@ moonship browser list
   the only page shown, which it may only read. Use the number to act on a
   page another Terminal opened.
 - `browser show <page>` brings a page in front.
+- You may look at an agent's Terminal from another computer. Its page then
+  opens in the window there, which `browser open` and `browser status` say
+  (“In the window on MacBook.”), and every command goes on as before. Where no
+  window could show a page, `open` says so, and the agent tells you the address.
 - An agent's clicks, keys and scrolling reach a page behind another too. No
   page is drawn while it cannot be seen, and none takes input before it was
   drawn once: so the page counts as seen while the agent works with it and

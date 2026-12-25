@@ -30,8 +30,11 @@ machines and accounts you trust. SSH authenticates the peer. The first
 successful greeting also pins a random ID kept beside the remote settings.
 It catches a route that now reaches a different installation. It is
 neither secret nor a replacement for checking the SSH host key. The
-host derives the shell and environment locally. Local update, shutdown,
-agent hook and browser control paths cannot target a Bridge. A remote
+host derives the shell and environment locally. Local update, shutdown
+and agent hook paths cannot target a Bridge, and no program does by one what
+moves the browser of the other computer. That browser's pages are drawn in the
+person's window here and go out from there over a stream each
+([ADR-0073](0073-a-computers-browser-is-that-computers-in-whichever-window-it-is-drawn.md)). A remote
 program cannot set the local clipboard through terminal output. Agent
 discovery queries the host's programs. A consultation uses a named
 opener on the host, its folder, a host-generated environment and the
