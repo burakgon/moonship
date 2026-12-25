@@ -151,7 +151,7 @@ fn windows_walked_at_random_lose_nothing_and_none_waits() {
             _ => {
                 // What is typed on the way to a computer that is away waits.
                 let scene = ask("describe");
-                let rests = !awaits && !away && (online || at == 0 && number != 1) && !["\nlink ", " card ", " is not connected", "Reconnecting"].iter().any(|word| scene.contains(word));
+                let rests = !awaits && !away && (online || at == 0 && number != 1) && !["\nlink ", " card ", " is not connected", "Retrying…"].iter().any(|word| scene.contains(word));
                 if let Some(terminal) = scene.lines().find_map(|line| line.strip_prefix("pane-keys ")?.split(' ').next()).filter(|_| rests) {
                     let word = format!("w{seed}x{step}y");
                     ask(&format!("commit {word}"));

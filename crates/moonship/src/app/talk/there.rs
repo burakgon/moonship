@@ -233,7 +233,7 @@ mod tests {
         let mut talk = chat();
         talk.lost = Some("The connection to the chat was lost.".into());
         let one = talk.notices_height(720., 2.);
-        for (says, button) in [("studio is not connected.", Some("Connect")), ("Moonship’s background program has ended.", Some("Start Again")), ("Reconnecting to studio…", None)] {
+        for (says, button) in [("studio is not connected.", Some("Connect")), ("Moonship’s background program has ended.", Some("Start Again")), ("studio does not answer. Retrying…", Some("Try Again"))] {
             talk.away = Some((says.into(), button));
             assert_eq!(talk.notices_height(720., 2.), one, "{says}");
             for width in [720., 300., 200.] {

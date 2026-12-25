@@ -5,6 +5,7 @@
 use super::*;
 use crate::app::{
     card::{self, Paint},
+    computers::TRY_AGAIN,
     icons::Icon,
     look,
     renderer::Align,
@@ -22,11 +23,17 @@ const LINES: usize = 4;
 
 struct Word {
     card: Rect,
-    /// Connects again, or begins: none while that goes on by itself.
+    /// Connects again, or begins what ended.
     button: Option<Rect>,
     label: &'static str,
     says: String,
     lines: Vec<String>,
+}
+
+/// What is said of a computer that Moonship reaches again by itself, and the
+/// button for one who will not wait.
+pub(super) fn retrying(name: &str) -> (String, Option<&'static str>) {
+    (format!("{name} does not answer. Retrying…"), Some(TRY_AGAIN))
 }
 
 impl Viewer {
@@ -58,14 +65,14 @@ impl Viewer {
     }
 
     /// What is said of the computer in front while it does not answer, and
-    /// the button that leads back to it: none while that goes on by itself.
+    /// the button that leads back to it, at once where that goes on by itself.
     fn lost_word(&self) -> Option<(String, Option<&'static str>)> {
         if !self.is_lost() {
             return None;
         }
         Some(match self.connection.host() {
             Some(host) if self.link_waits() => (format!("{} is not connected", host.name), Some("Connect")),
-            Some(host) => (format!("Reconnecting to {}…", host.name), None),
+            Some(host) => retrying(&host.name),
             None => self.ended_word().map(|(says, button)| (says.to_owned(), button.then_some("Start Again")))?,
         })
     }
@@ -154,8 +161,8 @@ impl Viewer {
         let mut p = Paint { marks, scale };
         let area = Rect { height: p.px(38.), ..word.card };
         let (icon, ink) = match word.button {
-            Some(_) => (Icon::Computers, c.secondary),
-            None => (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent()),
+            Some(_) if word.label != TRY_AGAIN => (Icon::Computers, c.secondary),
+            _ => (Icon::Spinner(self.bar.as_ref().map_or(0, Bar::step)), self.theme.accent()),
         };
         p.sized(Rect { x: area.x + p.px(13.), width: p.px(15.), ..area }, icon, 15., ink);
         let x = area.x + p.px(36.);

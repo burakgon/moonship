@@ -535,10 +535,10 @@ impl Fleet {
                     (Some(_), _) => job.map_or(Link::Connecting, Job::link),
                     // A Sidebar lost for a moment while its Bridge is online
                     // is heard again before it is worth a word.
-                    (None, "online") if h.name == active.name() && active.stale_for(Duration::from_secs(2)) => Link::Reconnecting,
+                    (None, "online") if h.name == active.name() && active.stale_for(Duration::from_secs(2)) => Link::Retrying(None),
                     (None, "online") => Link::Online,
                     (None, "connecting") => Link::Connecting,
-                    (None, "retrying") => Link::Reconnecting,
+                    (None, "retrying") => Link::Retrying((!h.detail.is_empty()).then(|| Trouble::read(&h.detail, &h.address))),
                     // After a restart, why it failed is still known.
                     (None, _) => match self.errors.get(&h.name) {
                         Some(why) => Link::Failed(why.clone()),
@@ -706,7 +706,7 @@ impl Fleet {
                 Link::Online => ("online", format!("Online · {}", machine.address)),
                 Link::Connecting => ("connecting", "Connecting…".into()),
                 Link::Placing(now) => ("connecting", computers::step(*now)),
-                Link::Reconnecting => ("retrying", "Reconnecting…".into()),
+                Link::Retrying(_) => ("retrying", Computers::status(machine)),
                 Link::Busy(what) => ("connecting", (*what).into()),
                 Link::Failed(why) => ("offline", format!("Failed · {}", why.says)),
                 Link::Offline | Link::Incoming => ("offline", "Offline".into()),
@@ -800,7 +800,8 @@ impl Viewer {
             menu.choose(group.title(), group.name == self.connection.name(), Offer::GoTo(group.name.clone()));
             match group.status.as_str() {
                 "offline" => menu.key("Not connected"),
-                "connecting" | "retrying" => menu.key("Connecting…"),
+                "retrying" => menu.key("Retrying…"),
+                "connecting" => menu.key("Connecting…"),
                 _ => {}
             }
         }

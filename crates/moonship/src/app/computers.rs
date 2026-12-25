@@ -24,6 +24,9 @@ use crate::{
 use desktop::window::{self, Event, Key, KeyKind, Mouse, MouseKind, Pointer, View, modifiers};
 use std::{fmt::Write as _, sync::mpsc};
 
+/// What the button says of a computer that does not answer.
+pub const TRY_AGAIN: &str = "Try Again";
+
 /// A computer as the card shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
@@ -53,10 +56,12 @@ impl Machine {
     pub fn choice(&self) -> Option<(Choice, &'static str)> {
         Some(match &self.link {
             Link::Online if self.older.is_some() => (Choice::Install, "Update"),
-            Link::Online | Link::Reconnecting | Link::Incoming => (Choice::Disconnect, "Disconnect"),
+            Link::Online | Link::Incoming => (Choice::Disconnect, "Disconnect"),
             Link::Connecting | Link::Placing(_) => (Choice::Cancel, "Cancel"),
-            Link::Failed(trouble) if trouble.absent => (Choice::Install, "Install"),
-            Link::Failed(_) => (Choice::Connect, "Try Again"),
+            Link::Failed(trouble) | Link::Retrying(Some(trouble)) if trouble.absent => (Choice::Install, "Install"),
+            // Moonship tries again by itself: this is for one who does not
+            // want to wait for it.
+            Link::Failed(_) | Link::Retrying(_) => (Choice::Connect, TRY_AGAIN),
             Link::Offline => (Choice::Connect, "Connect"),
             Link::Busy(_) => return None,
         })
@@ -85,6 +90,15 @@ impl Trouble {
     pub fn said(says: String) -> Self {
         Self { says, absent: false }
     }
+
+    /// The same where Moonship tries again by itself: that is no person's to
+    /// do there.
+    pub fn while_retrying(&self) -> String {
+        match self.says.strip_suffix(", then try again.") {
+            Some(says) => format!("{says}."),
+            None => self.says.trim_end_matches(" Try again.").to_owned(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,8 +107,10 @@ pub enum Link {
     Connecting,
     /// Moonship is being put there, or updated.
     Placing(Step),
-    /// It was online and is finding its way back.
-    Reconnecting,
+    /// It is wanted and away: Moonship tries again by itself. Why the last
+    /// try failed, where that is known.
+    Retrying(Option<Trouble>),
+    /// It waits for a person.
     Failed(Trouble),
     Offline,
     /// What is being done to it.
@@ -116,7 +132,7 @@ pub fn step(step: Step) -> String {
 
 impl Link {
     pub fn connected(&self) -> bool {
-        matches!(self, Link::Online | Link::Connecting | Link::Placing(_) | Link::Reconnecting | Link::Incoming)
+        matches!(self, Link::Online | Link::Connecting | Link::Placing(_) | Link::Retrying(_) | Link::Incoming)
     }
 
     fn word(&self) -> &'static str {
@@ -124,7 +140,7 @@ impl Link {
             Link::Online => "online",
             Link::Connecting => "connecting",
             Link::Placing(_) => "placing",
-            Link::Reconnecting => "reconnecting",
+            Link::Retrying(_) => "retrying",
             Link::Failed(trouble) if trouble.absent => "absent",
             Link::Failed(_) => "failed",
             Link::Offline => "offline",
@@ -774,7 +790,7 @@ impl Computers {
         if machine.link == Link::Incoming { &machine.address } else { &machine.name }
     }
 
-    fn status(machine: &Machine) -> String {
+    pub fn status(machine: &Machine) -> String {
         let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
         match &machine.link {
             Link::Online => match (&machine.refused, machine.older) {
@@ -784,7 +800,9 @@ impl Computers {
             },
             Link::Connecting => "Connecting…".into(),
             Link::Placing(now) => step(*now),
-            Link::Reconnecting => "Reconnecting…".into(),
+            Link::Retrying(None) => "Retrying…".into(),
+            Link::Retrying(Some(trouble)) if trouble.absent => "Retrying… Moonship is not installed there".into(),
+            Link::Retrying(Some(trouble)) => format!("Retrying… {}", trouble.while_retrying()),
             Link::Failed(trouble) if trouble.absent => "Moonship is not there yet".into(),
             Link::Failed(trouble) => trouble.says.clone(),
             Link::Offline => format!("Not connected · {}", machine.address),
@@ -1611,7 +1629,7 @@ impl Computers {
             let line = Rect { x, y: r.y + p.px(30.), width: end - x, height: p.px(15.) };
             let dot = match machine.link {
                 Link::Online | Link::Incoming => Some(c.status[3]),
-                Link::Connecting | Link::Placing(_) | Link::Reconnecting => Some(c.status[2]),
+                Link::Connecting | Link::Placing(_) | Link::Retrying(_) => Some(c.status[2]),
                 Link::Busy(_) if !gone => Some(c.status[2]),
                 Link::Offline => Some(c.tertiary),
                 _ => None,
@@ -1965,6 +1983,17 @@ mod tests {
         assert_eq!(row(Link::Failed(linux), None), ("Install", "Moonship is not there yet".into()));
         assert_eq!(row(Link::Failed(mac), None), ("Install", "Moonship is not there yet".into()));
         assert_eq!(row(Link::Failed(other.clone()), None), ("Try Again", other.says));
+        // One that is wanted and away goes on by itself, and says why it is
+        // not there: the button is for who will not wait.
+        assert_eq!(row(Link::Retrying(None), None), ("Try Again", "Retrying…".into()));
+        assert_eq!(row(Link::Retrying(Some(read("Linux x86_64"))), None), ("Install", "Retrying… Moonship is not installed there".into()));
+        for (reason, says) in [
+            ("SSH ended before the remote Moonship answered. dev@box: Permission denied (publickey).", "Retrying… The key was refused. Check ~/.ssh/config."),
+            ("SSH ended before the remote Moonship answered. ssh: connect to host box port 22: Connection refused", "Retrying… box.local did not answer. Is it on, and can you reach it with ssh?"),
+            ("something new happened", "Retrying… Something new happened."),
+        ] {
+            assert_eq!(row(Link::Retrying(Some(Trouble::read(reason, "dev@box.local --port 22"))), None), ("Try Again", says.into()));
+        }
         assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
         assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
         let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 26 MB.".into()), ..machine("box", Link::Online) };
