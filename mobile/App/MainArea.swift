@@ -362,7 +362,12 @@ struct SessionMenu: View, Equatable {
             Button("Files", systemImage: "folder") { fleet.openFiles(of: terminal.id, on: host) }
                 .accessibilityIdentifier("workspace-files")
             if let pull, host.readsPulls {
-                Button("Pull Request", systemImage: "arrow.triangle.pull") {
+                // Of several it is said which one it is of: another may be
+                // chosen in Changes.
+                Button(
+                    pull.repository.map { host.projects.called(pull.number, of: $0) }
+                        ?? String(localized: "Pull Request"), systemImage: "arrow.triangle.pull"
+                ) {
                     fleet.open(.pull, of: terminal.id, on: host, in: pull.repository)
                 }
                     .accessibilityIdentifier("workspace-pull")

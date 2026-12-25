@@ -842,7 +842,7 @@ private struct ChangesFoot: View {
     /// What the last step said, with Undo after a discard; else what is
     /// missing for the main action, or what the step is about.
     @ViewBuilder private func line(_ ship: ShipStatus?, _ main: (step: ChangesSteps.Main, ready: Bool)?) -> some View {
-        if book.slow {
+        if several?.slow ?? book.slow {
             FootLine(text: Text("Still working on the computer…"), id: "changes-still-working")
         } else if book.step?.words != nil || several?.round != nil {
             EmptyView()

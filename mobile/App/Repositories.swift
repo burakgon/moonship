@@ -114,6 +114,7 @@ final class Repositories {
         self.host = host
         words = host.projects.words(of: row, in: nil, on: host)
         chosen = host.projects.row(holding: row)?.workspace?.repos.first?.id.key ?? row
+        known = all.map(\.id.key)
     }
 
     // MARK: Which there are
@@ -565,6 +566,10 @@ final class Repositories {
     /// They are all read whole, but those that cannot be.
     func isRead(_ step: Together) -> Bool { step.keys.allSatisfy { isRead($0) || hasFailed($0) } }
 
+    /// The step at the foot takes longer than one does: for several that of the
+    /// one it is at, whichever is chosen.
+    var slow: Bool { book(round?.at ?? chosen)?.slow == true }
+
     /// A step for several can begin.
     var ready: Bool { round == nil && host?.canInteract == true && book(chosen)?.step == nil }
 
@@ -890,6 +895,13 @@ enum RepositoryWords {
         case ...named: String(localized: "place.within.all %@", defaultValue: "in \(listed)", bundle: bundle)
         default: String(localized: "place.within %lld", defaultValue: "in \(names.count) repositories", bundle: bundle)
         }
+    }
+
+    /// The same read aloud: without the dots at its end, as of any button, and
+    /// with those of a long name.
+    static func spoken(_ step: Repositories.Together) -> String {
+        let title = title(step)
+        return title.hasSuffix("…") ? String(title.dropLast()) : title
     }
 
     /// The step of the menu for several: "Commit 4 Files in web and server…",

@@ -916,6 +916,40 @@ import Testing
         #expect(several.message.text == "Both")
     }
 
+    /// That one of them takes long is said, whichever is chosen.
+    @Test func aSlowOneIsToldOfWhereAnotherIsChosen() async throws {
+        let there = try await both()
+        defer { there.stop() }
+        let several = try await there.open()
+        let (web, server) = (there.book("web"), there.book("server"))
+        several.write(try #require(several.together(push: false)))
+        try await there.computer.until {
+            several.field.map(several.isRead) == true && several.ready && several.takesPress
+        }
+        several.message = CommitWords(text: "Both", proposed: "")
+        there.holds = ["commit server"]
+        several.commit()
+        try await there.computer.until { several.round?.at == server.key }
+        #expect(!several.slow && several.chosen == web.key)
+        try await Task.sleep(for: .seconds(4))
+        try await there.computer.until { server.slow }
+        #expect(several.slow && !web.slow)
+        there.release()
+        try await there.computer.until { several.round == nil }
+        #expect(!several.slow && there.did == ["commit web: Both", "commit server: Both"])
+    }
+
+    /// Read aloud the button for them has no dots at its end, and a long name
+    /// keeps those in it.
+    @Test func theButtonForSeveralIsReadWithTheWholeOfAName() {
+        var step = Repositories.Together(push: false)
+        step.names = ["web", RepositoryWords.short("customer-notifications-service")]
+        step.files = 3
+        let title = RepositoryWords.title(step)
+        #expect(title.contains("customer-…") || title.contains("customer-not…"))
+        #expect(title.hasSuffix("…") && RepositoryWords.spoken(step) + "…" == title)
+    }
+
     /// Where no answer came nobody knows whether it went: it is not said that
     /// it did not.
     @Test func aCommitWithoutAnAnswerIsNotSaidToHaveFailed() async throws {

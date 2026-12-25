@@ -346,7 +346,7 @@ struct TogetherFoot: View {
                 FootLine(text: Text(verbatim: Self.line(several, step)), id: "changes-result")
                 FootField(
                     Text("Message"), text: $several.message.text, selection: $selection, focused: $typing,
-                    symbol: "checkmark", name: Text(verbatim: RepositoryWords.title(step).replacing("…", with: "")),
+                    symbol: "checkmark", name: Text(verbatim: RepositoryWords.spoken(step)),
                     ready: several.ready && several.isRead(step), takesNothing: true, fieldID: "commit-message",
                     confirmID: "commit-confirm"
                 ) {

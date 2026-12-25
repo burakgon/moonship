@@ -979,6 +979,8 @@
 "Rebase and Merge" = "Rebase ile Birleştir";
 "Create a Merge Commit" = "Birleştirme Commit’i Oluştur";
 "This workspace has no open pull request." = "Bu çalışma alanının açık pull request’i yok.";
+"This branch has no open pull request." = "Bu dalın açık pull request’i yok.";
+"This branch has no open pull request" = "Bu dalın açık pull request’i yok";
 "This workspace has no open pull request" = "Bu çalışma alanının açık pull request’i yok";
 "Pull Request" = "Pull Request";
 "#%@ goes into %@ on %@ as it stands now: %lld files, +%lld −%lld. This cannot be undone from here." = "#%1$@ şimdiki hâliyle %3$@ deposundaki %2$@ dalına girer: %4$lld dosya, +%5$lld −%6$lld. Bu, buradan geri alınamaz.";

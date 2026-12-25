@@ -380,12 +380,12 @@ final class PullBook {
         self.page = page
         none = page == nil
         failure = nil
-        // It was merged on GitHub meanwhile, say.
-        if let page, let known = host?.projects.ships[key]?.pr, known.number == page.number,
-            known.state.rawValue != page.state
-        {
-            passOn()
-        }
+        // It was merged on GitHub meanwhile, say. Of one of several that is not
+        // read whole its row has what the list was told.
+        let projects = host?.projects
+        let read = projects?.ships[key]?.pr.map { ($0.number, $0.state.rawValue) }
+        let told = projects?.repositories(holding: key)?.looks[key]?.pull.map { ($0.number, $0.state) }
+        if let page, let (number, state) = read ?? told, number == page.number, state != page.state { passOn() }
     }
 
     /// Reads what the request changes, once for each commit its branch is at.
@@ -651,7 +651,11 @@ final class PullBook {
             await reading?.value
             await look(on: host)
             guard let page, failure == nil else {
-                issue = failure ?? String(localized: "This workspace has no open pull request.")
+                let none =
+                    name == nil
+                    ? String(localized: "This workspace has no open pull request.")
+                    : String(localized: "This branch has no open pull request.")
+                issue = failure ?? none
                 failure = nil
                 return
             }
