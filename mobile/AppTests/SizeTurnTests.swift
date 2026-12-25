@@ -12,6 +12,8 @@ private func size(_ columns: UInt16, _ rows: UInt16, ground: UInt32 = 0x111111) 
 private let folded = size(49, 40)
 private let open = size(100, 44)
 private let desk = size(150, 45)
+/// What the work passes through while the panel at the side comes, and where it ends.
+private let besideThePanel = [size(90, 40), size(81, 40), size(80, 40)]
 
 /// Whether the app is in front.
 @MainActor @Observable private final class Place { var phase = ScenePhase.active }
@@ -244,7 +246,7 @@ private enum Word: Equatable {
 
         var said: [Word] {
             let known: [(Word, Data?)] =
-                [folded, open, desk].flatMap { size in
+                ([folded, open, desk] + besideThePanel).flatMap { size in
                     [
                         (Word.claim(size.columns), try? Request.present(1, size, claim: true).encode()),
                         (Word.offer(size.columns), try? Request.present(1, size, claim: false).encode()),
@@ -489,8 +491,8 @@ private enum Word: Equatable {
         defer { stand.ends() }
         stand.settles()
         stand.host.slides()
-        for columns in [90, 81, 80] as [UInt16] {
-            stand.terminal.fit(size(columns, 40))
+        for size in besideThePanel {
+            stand.terminal.fit(size)
             try await Task.sleep(for: .milliseconds(120))
         }
         #expect(stand.news().isEmpty)
@@ -498,9 +500,9 @@ private enum Word: Equatable {
         try await Task.sleep(for: .milliseconds(100))
         #expect(stand.news() == [.offer(80)])
         // After that another size is told as soon as it has come to rest.
-        stand.terminal.fit(size(70, 40))
-        try await Task.sleep(for: .milliseconds(120))
-        #expect(stand.news() == [.offer(70)])
+        stand.terminal.fit(open)
+        try await stand.until { stand.wire.said.last == .offer(100) }
+        #expect(stand.news() == [.offer(100)])
     }
 
     @Test func aWindowOfAnotherSizeIsClaimedOnceItsViewIsAtRest() async throws {
