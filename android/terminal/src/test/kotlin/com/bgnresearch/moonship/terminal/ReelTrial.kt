@@ -62,14 +62,14 @@ internal class ReelTrial(
     enum class Kind { TEXT, HEADER, PILL, FIXED }
 
     /** One row of a program: the [number]th of its text, or one that lies over it or stands beside it. */
-    data class Line(val kind: Kind, val number: Int, val text: String, val ground: Long = 0, val bar: Long = 0) {
+    data class Line(val kind: Kind, val number: Int, val text: String, val ground: Long = 0, val bar: Long = 0, val middle: Long = 0) {
         val pinned get() = kind != Kind.TEXT
         val blank = text.all { it == ' ' }
         val row = text.trimEnd(' ').let { words ->
             val mark = words.encodeToByteArray().fold(if (words.isEmpty()) 0L else -3750763034362895579) { hash, byte ->
                 (hash xor (byte.toLong() and 0xff)) * 1099511628211
             }
-            ReelRow(mark, mark * 31 + ground + bar * 1009, ground, bar)
+            ReelRow(mark, mark * 31 + ground + bar * 1009, ground, bar, middle)
         }
     }
 
@@ -223,7 +223,7 @@ internal class ReelTrial(
                 val under = text[top + view - 1].padEnd(46).take(46)
                 val own = ground(under)
                 rows[view - 1] = Line(Kind.PILL, top + view - 1, under.take(8) + " Jump to bottom (ctrl+end) ↓ " + under.drop(37),
-                    if (own == MESSAGE) MESSAGE else own * 10 + 9)
+                    if (own == MESSAGE) MESSAGE else own * 10 + 9, middle = 9)
             }
             return rows + if (every == null) FOOT else listOf(Line(Kind.FIXED, 0, "✻ Working… ($works s)")) + FOOT.drop(1)
         }

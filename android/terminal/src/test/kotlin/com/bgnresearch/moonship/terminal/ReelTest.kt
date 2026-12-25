@@ -9,9 +9,10 @@ import org.junit.Test
 /** The text that a finger moves over a program that scrolls by itself: what is known of it, where it is shown, and what the wheel does for it. */
 class ReelTest {
     /** Rows with these [words], some on a [ground] of their own. */
-    private fun rows(words: List<String>, ground: Map<Int, Long> = emptyMap()) = words.mapIndexed { index, text ->
-        ReelText.Row(ReelRow(mark(text), mark(text), ground[index] ?: 0), text)
-    }
+    private fun rows(words: List<String>, ground: Map<Int, Long> = emptyMap(), middle: Map<Int, Long> = emptyMap()) =
+        words.mapIndexed { index, text ->
+            ReelText.Row(ReelRow(mark(text), mark(text), ground[index] ?: 0, middle = middle[index] ?: 0), text)
+        }
 
     /** The same number for the same words, 0 for none. */
     private fun mark(words: String) = words.encodeToByteArray().fold(if (words.isEmpty()) 0L else 7L) { hash, byte ->
@@ -95,6 +96,78 @@ class ReelTest {
         val few = ReelText(list(1), leaps = true)
         assertEquals(ReelText.Change.None, few.take(list(2), 1, asked = true))
         assertNull(few.band)
+    }
+
+    /**
+     * The end of the text of Claude Code, whose last row tells how long it works: [up] rows from its end, where it lays its words over the
+     * first row and over the last. Below it stands what [waits], if anything does.
+     */
+    private fun working(newest: Int, up: Int = 0, waits: Int = 0): List<ReelText.Row<String>> {
+        val all = (0..newest).map { "row $it" } + listOf("", "works for $newest")
+        val view = 12 - waits
+        val text = all.subList(all.size - up - view, all.size - up).toMutableList()
+        if (up > 0) {
+            text[0] = "a message"
+            text[view - 1] = "Jump to bottom"
+        }
+        val grid = text + (0 until waits).map { "waits $it" } + "" + "prompt"
+        if (up == 0) return rows(grid)
+        // A row of a change is under its words now and then.
+        val under = if (up % 2 == 0) 3L else 0L
+        return rows(grid, mapOf(0 to 5L, view - 1 to 9L + under), mapOf(view - 1 to 9L))
+    }
+
+    /**
+     * Text that was written tells where most of it is, and not that its last rows are some of it. Taken for one that ends before them, it was
+     * at its end wherever it stood, and went back up as the finger let go.
+     */
+    @Test fun whereAWrittenTextEndsIsSeenOnceItGoesUp() {
+        for (rows in 1..3) {
+            var text = ReelText(working(30), leaps = true)
+            assertEquals(ReelText.Change.Moved(-rows), text.take(working(30 + rows), 1, asked = true))
+            assertEquals(ReelText.Change.Moved(3), text.take(working(30 + rows, up = 3), 1, asked = true))
+            assertEquals(0..11, text.area)
+            assertEquals(1..10, text.band)
+            assertTrue(text.overLast && text.marked && !text.unsure)
+            assertEquals(-rows..3 - rows, text.reach)
+            // Its own drag, or the next one: it is known.
+            text = text.again(working(30 + rows, up = 3))
+            assertEquals(ReelText.Change.Moved(4), text.take(working(30 + rows, up = 7), 1, asked = true))
+            assertEquals(0..11, text.area)
+            assertTrue(text.overLast)
+            assertEquals(ReelText.Change.Moved(-7), text.take(working(30 + rows), -1, asked = true))
+            assertEquals(0..11, text.area)
+            assertFalse(text.overLast)
+            assertEquals(-rows, text.place)
+        }
+    }
+
+    /**
+     * A message that waits comes below the text while that is scrolled, and goes again. The text has fewer rows then, and more, and the word
+     * over its last one goes with that.
+     */
+    @Test fun theWordOverTheTextGoesWithItsLastRow() {
+        val text = ReelText(working(30), leaps = true)
+        assertEquals(ReelText.Change.Moved(6), text.take(working(30, up = 6), 1, asked = true))
+        assertTrue(text.marked)
+        fun stands(grid: List<ReelText.Row<String>>, last: Int) {
+            // The first row of the text stays where it is.
+            assertEquals(ReelText.Change.None, text.take(grid, 1, asked = true))
+            assertEquals(0..last, text.area)
+            assertTrue(text.overLast && !text.unsure)
+            assertEquals(6, text.place)
+        }
+        stands(working(30, up = 8, waits = 2), 9)
+        assertEquals(ReelText.Change.Moved(3), text.take(working(30, up = 11, waits = 2), 1, asked = true))
+        assertEquals(0..9, text.area)
+        assertTrue(text.overLast)
+        assertEquals(ReelText.Change.Moved(-3), text.take(working(30, up = 8, waits = 2), -1, asked = true))
+        stands(working(30, up = 6), 11)
+        assertEquals(ReelText.Change.Moved(3), text.take(working(30, up = 9), 1, asked = true))
+        assertEquals(0..11, text.area)
+        assertEquals(1..10, text.band)
+        assertTrue(text.overLast)
+        for (row in 21..30) assertEquals("row $row", text[row - 21]?.ink)
     }
 
     /** Lines of a change have a ground of their own, as what a program lays over its text has. That one stays while the text goes. */

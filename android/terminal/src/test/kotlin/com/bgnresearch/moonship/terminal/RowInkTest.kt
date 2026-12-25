@@ -89,6 +89,26 @@ class RowInkTest {
         assertNotEquals("in reverse", 0L, frame(1, Run(0, 0, "less", flags = TerminalFrame.INVERSE)).rows()[0].row.ground)
     }
 
+    /** The words over the last row lie over whatever that is: their color in the middle tells them, or their arrow. */
+    @Test fun wordsOverTheMiddleOfARowAreKnownByTheirColorWhateverIsUnderThem() {
+        fun middle(vararg runs: Run) = frame(1, *runs).rows()[0].row.middle
+        val words = " Jump to bottom ↓ "
+        val word = middle(Run(0, 0, "some words"), Run(0, 11, words, bg = GRAY))
+        assertNotEquals(0L, word)
+        // It says something else, and lies over a row of a change, over a message, over nothing.
+        assertEquals(word, middle(Run(0, 6, " 12 new messages (click) ↓ ", bg = GRAY)))
+        assertEquals(word, middle(Run(0, 0, " 12 + was  ", bg = RED), Run(0, 11, words, bg = GRAY), Run(0, 29, "  bytes    ", bg = RED)))
+        assertEquals("in pieces", word, middle(Run(0, 11, " Jump to bot", bg = GRAY), Run(0, 23, "tom ↓ ", fg = RED, bg = GRAY)))
+        assertNotEquals(word, middle(Run(0, 11, words, bg = RED)))
+        // The message has their color: there the arrow tells.
+        assertEquals(word, middle(Run(0, 0, "❯ a message" + words + "of more    ", bg = GRAY)))
+        // Words of the text have none.
+        assertEquals(0L, middle(Run(0, 0, "some words, ↓ 112 tokens and more of it")))
+        assertEquals(0L, middle(Run(0, 0, "❯ a message of so many words            ", bg = GRAY)))
+        assertEquals(0L, middle(Run(0, 0, " tag ", bg = GRAY), Run(0, 6, "some words of the text")))
+        assertEquals(0L, frame(1).rows()[0].row.middle)
+    }
+
     @Test fun aKeptGridStaysAsItWas() {
         val shown = frame(2, Run(0, 0, "one"), Run(1, 0, "two"))
         val row = shown.rows()[1]

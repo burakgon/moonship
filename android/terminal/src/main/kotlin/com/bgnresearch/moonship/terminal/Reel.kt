@@ -20,6 +20,12 @@ internal data class ReelRow(
     val ground: Long = 0,
     /** Its piece of a scroll bar at the right edge; 0 for none. A bar comes and goes and has a way of its own: the row does not say it. */
     val bar: Long = 0,
+    /**
+     * The color of what stands over its middle on a ground that ends before both edges, or that a "↓" stands on; 0 for none. The words that
+     * Claude Code lays over the last row have the same whatever they say, and whatever they lie over: a line of a change has a ground of its
+     * own on either side of them, and a message can have theirs.
+     */
+    val middle: Long = 0,
 )
 
 internal val IntRange.count get() = last - first + 1
@@ -194,6 +200,14 @@ internal class ReelText<Ink>(
         private set
     /** The ground of what lies there by itself, over a row that has none. */
     private var word = 0L
+    /** The color of that word over the middle of whatever row it lies over, once it was seen. */
+    private var mark = 0L
+
+    /**
+     * The text only went to newer rows since its area is known, as what is written has it go: where that ends shows once something lies over
+     * it, and nothing did yet.
+     */
+    private var isRough = false
     /** The program has a scroll bar beside its text, or had one: it is no part of that, and stands still while that goes. */
     var hasBar = false
         private set
@@ -270,8 +284,10 @@ internal class ReelText<Ink>(
             return ReelText(now, area.takeIf { same }, leaps).also {
                 it.marked = marked
                 it.word = word
+                it.mark = mark
                 it.hasBar = hasBar
-                it.unsure = it.overLast && now[area.last].row.ground != word
+                it.isRough = isRough
+                it.unsure = it.overLast && !isWord(now[area.last])
             }
         }
         val text = ReelText(grid, leaps = leaps)
@@ -291,7 +307,9 @@ internal class ReelText<Ink>(
         text.marked = marked
         text.unsure = unsure
         text.word = word
+        text.mark = mark
         text.hasBar = hasBar
+        text.isRough = isRough
         if (isle != null) text.alight(0)
         text.stay(now)
         return text
@@ -338,6 +356,7 @@ internal class ReelText<Ink>(
             val new = spread(found, before, after, next)
             val was = grid
             area = new
+            isRough = found.distance < 0 && (old == null || isRough)
             if (old == null) {
                 // Of the grid before it cannot be told yet what lay over its text.
                 covers(new)
@@ -368,7 +387,7 @@ internal class ReelText<Ink>(
             if (leaps && found.distance < 0) {
                 // The one above went as the text came to its end: so did the one below, and what stands there is the last row of the text. It
                 // goes as well where the message that it tells of comes to the first row itself.
-                if (lidded && !overFirst && overLast && rows[new.last - place] == null && next[new.last].row.ground != word &&
+                if (lidded && !overFirst && overLast && rows[new.last - place] == null && !isWord(next[new.last]) &&
                     next[new.first].row.ground != lid?.row?.ground) overLast = false
                 // Its last row went on with the text: no word lay there, and so none lay over the first. Or the word below is there and the one
                 // above is not: here it has none.
@@ -387,10 +406,11 @@ internal class ReelText<Ink>(
             }
             val there = new.last + found.distance
             if (there in new && before[new.last] != after[there] && next[there].row.ground == 0L && stands(was, new.last))
-                word = was[new.last].row.ground
+                learn(was[new.last])
             tells(new)
             moves = true
             widen(was)
+            seek()
             lay()
             meet()
             return Change.Moved(found.distance)
@@ -432,6 +452,7 @@ internal class ReelText<Ink>(
             }
         }
         widen(was)
+        seek()
         lay()
     }
 
@@ -439,8 +460,8 @@ internal class ReelText<Ink>(
     private fun tells(area: IntRange) {
         val known = rows[area.last - place]
         val ground = grid[area.last].row.ground
-        if (overLast && known?.row?.ground == 0L) word = ground
-        unsure = overLast && known == null && ground != word
+        if (overLast && known != null) learn(grid[area.last], known.row.ground == 0L)
+        unsure = overLast && known == null && !isWord(grid[area.last])
         marked = marked || overLast && !unsure && area.count > 3
     }
 
@@ -455,9 +476,32 @@ internal class ReelText<Ink>(
             overLast = true
             marked = true
             unsure = false
-            word = grid[area.last + 1].row.ground
+            learn(grid[area.last + 1])
         }
         this.area = area.first - (if (first) 1 else 0)..area.last + if (last) 1 else 0
+    }
+
+    /** That row is under the word over the last one, and was [bare] of any ground. */
+    private fun learn(row: Row<Ink>, bare: Boolean = true) {
+        if (bare) word = row.row.ground
+        if (row.row.middle != 0L) mark = row.row.middle
+    }
+
+    private fun isWord(row: Row<Ink>) = row.row.ground == word || isMarked(row)
+    private fun isMarked(row: Row<Ink>) = mark != 0L && row.row.middle == mark
+
+    /**
+     * The word over the last row goes with the end of the text where that has more rows than it had, or fewer: a message that waited below it
+     * is gone, or a list came there. Its end would be taken for reached, as the word is nowhere where it was.
+     */
+    private fun seek() {
+        val area = area ?: return
+        if (!leaps || overLast && !unsure || area.count <= 3) return
+        val there = grid.indexOfLast(::isMarked)
+        if (there <= area.first + 3) return
+        this.area = area.first..there
+        overLast = true
+        unsure = false
     }
 
     /** Whether the rows beside the text say what they said: it is the same page. */
@@ -479,7 +523,7 @@ internal class ReelText<Ink>(
         // Where it leapt to is not its end: its words are there, a moment later. Both are, or none.
         overLast = (overLast || leaps) && stands(grid, area.last)
         overFirst = (overFirst || leaps) && stands(grid, area.first) && (overLast || !leaps)
-        unsure = overLast && grid[area.last].row.ground != word
+        unsure = overLast && !isWord(grid[area.last])
         moves = true
         was?.rows?.let { far -> rows.keys.removeAll { it in far } }
         isle = null
@@ -488,6 +532,7 @@ internal class ReelText<Ink>(
             overLast = lies(area.last) { overLast }
             overFirst = lies(area.first) { overFirst && (overLast || !leaps) }
             tells(area)
+            seek()
             lay()
             return if (was == null) Change.Moved(there - stood) else Change.Leapt
         }
@@ -505,6 +550,7 @@ internal class ReelText<Ink>(
         val way = was?.way ?: if (direction < 0) -1 else 1
         if (was == null) place += way * FAR
         isle = Isle(null, way)
+        seek()
         lay()
         return Change.Leapt
     }
@@ -629,14 +675,12 @@ internal class ReelText<Ink>(
 
     /** Where the text is, after it moved: wherever it was seen to, less the rows at its ends that did not though the text beside them did. */
     private fun spread(found: RowTranslation, before: LongArray, after: LongArray, next: List<Row<Ink>>): IntRange {
-        val area = area
-        if (area == null) {
-            // What has a ground beside the text lies over a row of it, or did until now.
-            fun lies(row: Int) = stands(next, row) || stands(grid, row)
-            val first = found.most.first - 1
-            val last = found.most.last + 1
-            return (if (lies(first)) first else found.rows.first)..(if (lies(last)) last else found.rows.last)
-        }
+        // What has a ground beside the text lies over a row of it, or did until now.
+        fun lies(row: Int) = stands(next, row) || stands(grid, row)
+        val start = if (lies(found.most.first - 1)) found.most.first - 1 else found.rows.first
+        val end = if (lies(found.most.last + 1)) found.most.last + 1 else found.rows.last
+        val area = area ?: return start..end
+        if (leaps && isRough && found.distance > 0) return minOf(area.first, start)..maxOf(area.last, end)
         fun stands(row: Int): Boolean {
             if (before[row] != after[row] || grid[row].row.ground != 0L) return false
             val from = row - found.distance
@@ -956,9 +1000,12 @@ internal class ReelMotion(view: Double, place: Double = 0.0, private val frictio
             val stood = shown(wanted, ends)
             if (phase == Phase.HELD && pulled(next) != pulled(ends)) waived = if (pulled(next)) abs(over(next)) else 0.0
             debt += shown(wanted, next) - stood
-            // Only now it shows how little of the text is seen.
-            val most = next.view * FAR
-            if (phase == Phase.GLIDING && next.view < ends.view) land(nearest(goal.coerceIn(from - most, from + most)))
+            // Only now it shows how little of the text is seen. What it went already it keeps.
+            if (phase == Phase.GLIDING && next.view < ends.view) {
+                val most = next.view * FAR
+                val nearer = nearest(goal.coerceIn(from - most, from + most))
+                land(if (goal > place) maxOf(nearer, minOf(goal, ceil(place))) else minOf(nearer, maxOf(goal, floor(place))))
+            }
             ends = next
             goOnToMeant()
         }
