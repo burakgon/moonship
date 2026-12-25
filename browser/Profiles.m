@@ -4,15 +4,23 @@
 // pages sharing one jar until the last of them closes, as Chrome's private
 // windows do. The window gives the list, the default and which profile
 // each Terminal's project has; a page keeps the profile it opened in.
+//
+// The browser of another computer is a profile too, "@NAME", with a folder
+// of its own beside the person's. Its pages go out by a door of this App: a
+// SOCKS server on the loopback that carries each connection to NAME, which
+// looks every name up and makes every connection there, those to localhost
+// too. So nothing of this computer or its network is reached from one.
 #import "Page.h"
 #include "include/capi/cef_cookie_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
+#include "include/capi/cef_parser_capi.h"
 #include "include/capi/cef_request_context_handler_capi.h"
 #include <dlfcn.h>
 #include <stdatomic.h>
 #include <stdio.h>
 
 static __typeof__(&cef_request_context_create_context) createContext;
+static __typeof__(&cef_parse_json) parseJSON;
 static __typeof__(&cef_string_userfree_utf16_free) freeText;
 
 NSString *loadProfileFunctions(void *library) {
@@ -20,7 +28,10 @@ NSString *loadProfileFunctions(void *library) {
   if (!createContext)
     return @"Missing CEF export cef_request_context_create_context";
   freeText = dlsym(library, "cef_string_userfree_utf16_free");
-  return freeText ? nil : @"Missing CEF export cef_string_userfree_utf16_free";
+  if (!freeText)
+    return @"Missing CEF export cef_string_userfree_utf16_free";
+  parseJSON = dlsym(library, "cef_parse_json");
+  return parseJSON ? nil : @"Missing CEF export cef_parse_json";
 }
 
 static cef_string_t cefString(NSString *s) {
@@ -77,6 +88,10 @@ static cef_request_context_t *privateContext;
 // The folders of contexts that Chromium has opened: it reads a folder's
 // settings first, and until then a page there is refused.
 static NSMutableSet<NSString *> *ready;
+// The browsers of other computers as the window last gave them: name →
+// folder and door, the port on this computer their pages go out by.
+static NSDictionary<NSString *, NSDictionary *> *computers;
+static NSArray<NSString *> *goneOfComputers;
 
 // A folder's name the window chose: one level, nothing that leads out.
 static BOOL plainFolder(NSString *folder) {
@@ -87,6 +102,40 @@ static BOOL plainFolder(NSString *folder) {
           @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_ "];
   return [folder rangeOfCharacterFromSet:allowed.invertedSet].location == NSNotFound &&
          ![folder hasPrefix:@" "] && ![folder isEqual:@"Global"];
+}
+static NSArray<NSString *> *plainFolders(id list) {
+  NSMutableArray *folders = [NSMutableArray array];
+  for (NSString *folder in [list isKindOfClass:NSArray.class] ? list : @[])
+    if (plainFolder(folder))
+      [folders addObject:folder];
+  return folders;
+}
+// The folders that are in use: of the person's profiles and of computers.
+static NSSet<NSString *> *liveFolders(void) {
+  NSArray *own = [(known ?: builtIn()).allValues valueForKey:@"folder"];
+  return [NSSet setWithArray:[own arrayByAddingObjectsFromArray:[computers.allValues valueForKey:@"folder"] ?: @[]]];
+}
+// A context whose folder nothing has any more goes once its pages do: each
+// page holds its own reference.
+static void dropContexts(void) {
+  NSSet *live = liveFolders();
+  for (NSString *folder in contexts.allKeys)
+    if (![live containsObject:folder]) {
+      releaseRef(contexts[folder].pointerValue);
+      [contexts removeObjectForKey:folder];
+      [ready removeObject:folder];
+    }
+}
+// Of the folders a list has as gone, those still there: they go when
+// Chromium next starts.
+NSArray<NSString *> *foldersLeft(NSDictionary *list) {
+  NSString *error = nil;
+  NSString *root = chromiumRoot(&error);
+  NSMutableArray *left = [NSMutableArray array];
+  for (NSString *folder in root && [list isKindOfClass:NSDictionary.class] ? plainFolders(list[@"gone"]) : @[])
+    if ([NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:folder]])
+      [left addObject:folder];
+  return left;
 }
 
 void setProfiles(NSDictionary *list) {
@@ -114,21 +163,82 @@ void setProfiles(NSDictionary *list) {
       if ([given[key] isKindOfClass:NSString.class] && key.intValue > 0)
         terminals[@(key.intValue)] = given[key];
   byTerminal = terminals.copy;
-  NSMutableArray *folders = [NSMutableArray array];
-  NSArray *old = list[@"gone"];
-  for (NSString *folder in [old isKindOfClass:NSArray.class] ? old : @[])
-    if (plainFolder(folder))
-      [folders addObject:folder];
-  gone = folders.copy;
-  // A context whose folder no profile has any more goes once its pages do:
-  // each page holds its own reference.
-  NSSet *live = [NSSet setWithArray:[known.allValues valueForKey:@"folder"]];
-  for (NSString *folder in contexts.allKeys)
-    if (![live containsObject:folder]) {
-      releaseRef(contexts[folder].pointerValue);
-      [contexts removeObjectForKey:folder];
-      [ready removeObject:folder];
-    }
+  gone = plainFolders(list[@"gone"]);
+  dropContexts();
+}
+
+NSString *computerOf(NSString *profile) {
+  return [profile hasPrefix:@"@"] ? [profile substringFromIndex:1] : @"";
+}
+
+// What a computer's browser goes by: every connection to its door, those to
+// a loopback too, which Chromium would make itself otherwise; and no call
+// of a page past the door, as WebRTC finds its own ways by UDP.
+static NSString *doorWords(int door) {
+  return [NSString stringWithFormat:@"{\"mode\":\"fixed_servers\",\"server\":\"socks5://127.0.0.1:%d\","
+                                    @"\"bypass_list\":\"<-loopback>\"}", door];
+}
+static NSString *const callWords = @"\"disable_non_proxied_udp\"";
+
+static BOOL prefer(cef_request_context_t *context, NSString *name, NSString *json) {
+  cef_string_t key = cefString(name), words = cefString(json), error = {0};
+  cef_value_t *value = parseJSON(&words, JSON_PARSER_RFC);
+  BOOL set = value && context->base.set_preference(&context->base, &key, value, &error);
+  free(key.str);
+  free(words.str);
+  if (error.dtor)
+    error.dtor(error.str);
+  return set;
+}
+static BOOL setDoor(cef_request_context_t *context, NSDictionary *computer) {
+  return prefer(context, @"proxy", doorWords([computer[@"door"] intValue])) &&
+         prefer(context, @"webrtc.ip_handling_policy", callWords);
+}
+
+// Told once Chromium has opened a folder: only from then on does it have
+// pages there, and take what it is told.
+static struct {
+  cef_request_context_handler_t value;
+} opened;
+static void openedAdd(cef_base_ref_counted_t *b) {}
+static int openedNever(cef_base_ref_counted_t *b) { return 0; }
+static int openedAlways(cef_base_ref_counted_t *b) { return 1; }
+static void folderOpened(cef_request_context_handler_t *self, cef_request_context_t *context) {
+  cef_string_userfree_t path = context->get_cache_path(context);
+  NSString *folder = path ? [[NSString alloc] initWithCharacters:path->str length:path->length] : @"";
+  if (path)
+    freeText(path);
+  releaseRef(context);
+  if (!ready)
+    ready = [NSMutableSet set];
+  [ready addObject:folder.lastPathComponent];
+}
+
+// {"computers":[{"name", "folder", "door"}], "gone":[folder]}: all of them,
+// each time one changes. A door of none has no browser.
+void setComputers(NSDictionary *list) {
+  if (![list isKindOfClass:NSDictionary.class])
+    return;
+  NSMutableDictionary *given = [NSMutableDictionary dictionary];
+  NSArray *rows = list[@"computers"];
+  for (NSDictionary *row in [rows isKindOfClass:NSArray.class] ? rows : @[]) {
+    if (![row isKindOfClass:NSDictionary.class])
+      continue;
+    NSString *name = row[@"name"], *folder = row[@"folder"];
+    double door = pageNumber(row[@"door"]);
+    if ([name isKindOfClass:NSString.class] && name.length && plainFolder(folder) && door >= 1 && door <= 65535)
+      given[name] = @{@"folder" : folder, @"door" : @((int)door)};
+  }
+  computers = given.copy;
+  goneOfComputers = plainFolders(list[@"gone"]);
+  dropContexts();
+  for (NSDictionary *computer in given.allValues)
+    if ([ready containsObject:computer[@"folder"]])
+      setDoor(contexts[computer[@"folder"]].pointerValue, computer);
+}
+
+NSString *profileOffered(NSString *name) {
+  return computers[computerOf(name)] ? name : profileNamed(name);
 }
 
 // The folders of profiles deleted or cleared, before Chromium starts,
@@ -141,8 +251,8 @@ void forgetFolders(void) {
   if (!root)
     return;
   NSFileManager *files = NSFileManager.defaultManager;
-  NSSet *live = [NSSet setWithArray:[known.allValues valueForKey:@"folder"]];
-  for (NSString *folder in gone) {
+  NSSet *live = liveFolders();
+  for (NSString *folder in [gone ?: @[] arrayByAddingObjectsFromArray:goneOfComputers ?: @[]]) {
     if ([live containsObject:folder])
       continue;
     NSString *aside = [root stringByAppendingPathComponent:
@@ -201,25 +311,6 @@ NSString *profileFor(unsigned terminal, NSString *asked, NSString **error) {
   return project && known[project] ? project : defaultProfile;
 }
 
-// Told once Chromium has opened a folder: only from then on does it have
-// pages there.
-static struct {
-  cef_request_context_handler_t value;
-} opened;
-static void openedAdd(cef_base_ref_counted_t *b) {}
-static int openedNever(cef_base_ref_counted_t *b) { return 0; }
-static int openedAlways(cef_base_ref_counted_t *b) { return 1; }
-static void folderOpened(cef_request_context_handler_t *self, cef_request_context_t *context) {
-  cef_string_userfree_t path = context->get_cache_path(context);
-  NSString *folder = path ? [[NSString alloc] initWithCharacters:path->str length:path->length] : @"";
-  if (path)
-    freeText(path);
-  releaseRef(context);
-  if (!ready)
-    ready = [NSMutableSet set];
-  [ready addObject:folder.lastPathComponent];
-}
-
 // A new reference to the request context of `profile`, made at its first
 // page. None where the profile is not known.
 cef_request_context_t *contextFor(NSString *profile) {
@@ -233,7 +324,8 @@ cef_request_context_t *contextFor(NSString *profile) {
       privateContext->base.base.add_ref(&privateContext->base.base);
     return privateContext;
   }
-  NSString *folder = (known ?: builtIn())[profile][@"folder"];
+  NSDictionary *computer = computers[computerOf(profile)];
+  NSString *folder = computer ? computer[@"folder"] : (known ?: builtIn())[profile][@"folder"];
   if (!plainFolder(folder))
     return NULL;
   if (!contexts)
@@ -259,6 +351,10 @@ cef_request_context_t *contextFor(NSString *profile) {
     workUntil(^{
       return [ready containsObject:folder];
     });
+  // The folder still has the door of the last run. No page goes out by
+  // another way than the one of today.
+  if (computer && !([ready containsObject:folder] && setDoor(context, computer)))
+    return NULL;
   context->base.base.add_ref(&context->base.base);
   return context;
 }

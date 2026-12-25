@@ -192,6 +192,97 @@ def check_first_pages(ask, run, url):
     print("The first page of each profile opened", flush=True)
 
 
+class Door:
+    """The way out of another computer's browser, SOCKS as Moonship's own:
+    what it was asked for, and one server there, at localhost:3000."""
+    def __init__(self, server):
+        self.asked, self.server = [], server
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(client,), daemon=True).start()
+
+    def one(self, client):
+        with client:
+            try:
+                client.recv(client.recv(2)[1])
+                client.sendall(b"\x05\x00")
+                kind = client.recv(4)[3]
+                if kind == 3:
+                    name = client.recv(client.recv(1)[0]).decode()
+                else:
+                    name = socket.inet_ntop(*((socket.AF_INET, client.recv(4)) if kind == 1 else (socket.AF_INET6, client.recv(16))))
+                where = f"{name}:{int.from_bytes(client.recv(2), 'big')}"
+                self.asked.append(where)
+                found = where == "localhost:3000"
+                client.sendall(bytes([5, 0 if found else 4, 0, 1]) + bytes(6))
+                if not found:
+                    return
+                with socket.create_connection(self.server) as there:
+                    def back():
+                        try:
+                            while data := there.recv(65536):
+                                client.sendall(data)
+                        except OSError:
+                            pass
+                    threading.Thread(target=back, daemon=True).start()
+                    while data := client.recv(65536):
+                        there.sendall(data)
+            except (OSError, IndexError):
+                pass
+
+
+def check_elsewhere(ask, run, server):
+    """The browser of another computer: what its pages ask for goes out by the
+    door of that computer alone, this one's own address too. An agent here has
+    none of them, and with its computer the browser goes."""
+    if "computers" not in ask("page elsewhere features").split():
+        return
+    first, second, folder = Door(server), Door(server), "Computer-1a2b3c4d"
+
+    def by(door):
+        ask("page elsewhere computers " + json.dumps({"computers": [{"name": "studio", "folder": folder, "door": door.port}], "gone": []}))
+
+    def opened(address):
+        return ask(f"page elsewhere open-in @studio 0 {address}")
+
+    by(first)
+    there = opened("http://localhost:3000/input")
+    retry(lambda: ask(f"page elsewhere title {there}") == "Mouse input")
+    assert ask(f"page elsewhere computer-of {there}") == "studio"
+    here = opened("http://%s:%d/input" % server)
+    retry(lambda: "%s:%d" % server in first.asked)
+    time.sleep(.5)
+    assert ask(f"page elsewhere title {here}") != "Mouse input", "a page of another computer reached this one's own server"
+    assert not {int(there), int(here)} & {page["page"] for page in run("list")}
+    assert "No such page" in run("text", there, deny=True)
+    # Its computer is connected anew, by another door: none goes by the first.
+    before = len(first.asked)
+    by(second)
+    ask(f"page elsewhere drop {here}")
+    again = opened("http://localhost:3000/input")
+    retry(lambda: ask(f"page elsewhere title {again}") == "Mouse input")
+    assert "localhost:3000" in second.asked and len(first.asked) == before, (second.asked, first.asked[before:])
+    ask(f"page elsewhere drop {there}")
+    ask(f"page elsewhere drop {again}")
+    assert ask('page elsewhere computers {"computers":[],"gone":["%s"]}' % folder) == folder
+    try:
+        opened("http://localhost:3000/input")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("a page opened in the browser of a computer that is gone")
+    ask("page elsewhere close")
+    print("The pages of another computer went out there and nowhere else", flush=True)
+
+
 def check_moves(ask, run, page, other, type_z):
     """A page in front goes to another window and comes back as that one
     closes, the same page all the time: what was typed in it, its scroll and
@@ -1417,6 +1508,7 @@ def exercise(home, cli, httpd, listener, window_input=False):
         subprocess.check_output([cli, "open", "--", "cat"], env=env, cwd=beside, timeout=12)
         check_away(ask, run, moving, tab, beside.resolve())
         check_first_pages(ask, run, url)
+        check_elsewhere(ask, run, httpd.server_address)
         run("close", moving)
         retry(lambda: state()["pages"] == 1)
         assert url in ms("read", tid)

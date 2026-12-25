@@ -108,6 +108,22 @@ static BOOL permitted(NSString *method, NSDictionary *params) {
   return [methods containsObject:method];
 }
 
+// A key that would put this computer's clipboard into the page, for an
+// agent of another to read there: by an editing command, or as pressed.
+static BOOL pastes(NSString *method, NSDictionary *params) {
+  if (![method isEqual:@"Input.dispatchKeyEvent"])
+    return NO;
+  if (params[@"commands"])
+    return YES;
+  id modifiers = params[@"modifiers"], code = params[@"windowsVirtualKeyCode"];
+  int held = [modifiers isKindOfClass:NSNumber.class] ? [modifiers intValue] : 0;
+  int key = [code isKindOfClass:NSNumber.class] ? [code intValue] : 0;
+  NSString *named = [NSString stringWithFormat:@"%@ %@", params[@"key"], params[@"code"]].lowercaseString;
+  BOOL v = key == 86 || [named hasPrefix:@"v "] || [named hasSuffix:@" keyv"];
+  BOOL insert = key == 45 || [named containsString:@"insert"];
+  return ((held & (2 | 4)) && v) || ((held & 8) && insert);
+}
+
 static void append(NSMutableArray *array, NSDictionary *record) {
   if (array.count >= 100)
     [array removeObjectAtIndex:0];
@@ -150,6 +166,16 @@ static NSString *const soundScript =
     @"    c.addEventListener('statechange', () => { if (c.state === 'closed') contexts.delete(c); check(); });"
     @"    setTimeout(check, 0); return c; } }); }"
     @"})()";
+
+// Tells once in each document that the person typed there. A page of
+// another computer can go on in another window, where it loads anew: what
+// was typed does not go along.
+static NSString *const typedScript =
+    @"(() => { const send = window.__moonshipTyped; if (typeof send !== 'function' || window.__moonshipTyping) return;"
+    @"window.__moonshipTyping = 1;"
+    @"const heard = e => { if (!e.isTrusted) return; removeEventListener('input', heard, true);"
+    @"  try { send('1'); } catch (x) {} };"
+    @"addEventListener('input', heard, true); })()";
 
 // While pointing, in the same world in every document of the page and of
 // each frame it can enter, from the document's start: a press that
@@ -808,6 +834,7 @@ void forgetDeadElementFolders(void) {
   tellState(self);
 }
 - (void)loadStarted {
+  self.typed = self.unloaded = NO;
   BOOL changed = self.errorCount || self.sounding.count;
   [self.errors removeAllObjects];
   self.errorCount = 0;
@@ -902,6 +929,11 @@ void forgetDeadElementFolders(void) {
   [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipSound"}];
   [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
             params:@{@"source" : soundScript, @"runImmediately" : @YES}];
+  if (computerOf(self.profile).length) {
+    [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipTyped"}];
+    [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
+              params:@{@"source" : typedScript, @"runImmediately" : @YES}];
+  }
 }
 - (void)call:(NSString *)method params:(NSDictionary *)params done:(Completion)completion {
   if (!self.response || !host)
@@ -957,6 +989,10 @@ void forgetDeadElementFolders(void) {
           [self pressedIn:context];
         }, nil);
       });
+    return;
+  }
+  if ([event isEqual:@"Runtime.bindingCalled"] && [info[@"name"] isEqual:@"__moonshipTyped"]) {
+    self.typed = YES;
     return;
   }
   // A frame of another process: covered while pointing lasts.
@@ -1659,9 +1695,17 @@ void forgetDeadElementFolders(void) {
       [self result:self.console];
       return;
     }
-    // The elements the person pointed at, with their notes and pictures.
+    // The elements the person pointed at, with their notes and pictures. The
+    // pictures are files of this computer: an agent of another has the page.
     if ([op isEqual:@"elements"]) {
-      [self result:self.elements.copy ?: @[]];
+      NSMutableArray *rows = [NSMutableArray array];
+      for (NSDictionary *element in self.elements) {
+        NSMutableDictionary *row = element.mutableCopy;
+        if (computerOf(self.profile).length)
+          row[@"picture"] = @"none: the page is drawn on the person's computer";
+        [rows addObject:row];
+      }
+      [self result:rows];
       return;
     }
     if ([op isEqual:@"network"]) {
@@ -1785,6 +1829,10 @@ void forgetDeadElementFolders(void) {
     }
     if (!permitted(args[2], params)) {
       [self cancel:@"Method unavailable on this page"];
+      return;
+    }
+    if (computerOf(self.profile).length && pastes(args[2], params)) {
+      [self cancel:@"The clipboard is the person's, on their own computer. Use type for text."];
       return;
     }
     [self simple:args[2] params:params];

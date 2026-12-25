@@ -74,8 +74,13 @@ typedef NS_ENUM(unsigned, PageNews) {
 // undrawn: that is told as done if the page counted it.
 @property(nonatomic, strong) NSArray *undrawn;
 @property(nonatomic, strong) Capture *capture;
-// The profile it was opened in: "default", "private" or a profile's id.
+// The profile it was opened in: "default", "private", a profile's id, or
+// "@NAME" in the browser of the computer of that name.
 @property(nonatomic, copy) NSString *profile;
+// Whether something was typed in it since it loaded, which only a page of
+// another computer tells; whether its last load failed; and whether it goes
+// on in another window, so that it closes here for good.
+@property(nonatomic) BOOL typed, unloaded, elsewhere;
 // Whether a frame of it plays sound now, by the execution context that
 // said so; its errors since it last loaded; the elements pointed at.
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *sounding;
@@ -140,6 +145,15 @@ typedef NS_ENUM(unsigned, PageNews) {
 void setProfiles(NSDictionary *list);
 NSString *profileFor(unsigned terminal, NSString *asked, NSString **error);
 NSString *profileNamed(NSString *name);
+// The browsers of other computers, each a profile "@NAME" apart from the
+// person's: its pages are on that computer's network, not on this one's.
+void setComputers(NSDictionary *list);
+// The computer whose browser a profile is, by its name: empty for this one.
+NSString *computerOf(NSString *profile);
+// A profile as the window names it: one of another computer's browser too,
+// which no agent here may name.
+NSString *profileOffered(NSString *name);
+NSArray<NSString *> *foldersLeft(NSDictionary *list);
 void workUntil(BOOL (^done)(void));
 NSArray<NSDictionary *> *profileRows(void);
 cef_request_context_t *contextFor(NSString *profile);

@@ -56,9 +56,10 @@ static int nextNumber;
 // Addresses of pages closed lately, the last first to come back, in the
 // window that had the page.
 static NSMutableArray<NSMutableDictionary *> *closed;
-static NSMutableDictionary *lastClosed(NSView *home) {
+// The one of `computer`'s browser: empty for this one's own.
+static NSMutableDictionary *lastClosed(NSView *home, NSString *computer) {
   for (NSMutableDictionary *entry in closed.reverseObjectEnumerator)
-    if (entry[@"home"] == home)
+    if (entry[@"home"] == home && [computerOf(entry[@"profile"]) isEqual:computer])
       return entry;
   return nil;
 }
@@ -627,8 +628,9 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
   releaseCEF(browser);
   if (!page)
     return;
-  // A private page leaves nothing behind, not even its address.
-  if (!quitting && page.address.length <= 8192 && webURL(page.address) &&
+  // A private page leaves nothing behind, not even its address. One that
+  // goes on in another window has not closed.
+  if (!quitting && !page.elsewhere && page.address.length <= 8192 && webURL(page.address) &&
       ![page.profile isEqual:@"private"]) {
     if (!closed)
       closed = [NSMutableArray array];
@@ -696,6 +698,13 @@ static void loadStarted(cef_load_handler_t *self, cef_browser_t *browser, cef_fr
                         cef_transition_type_t transition) {
   if (frame->is_main(frame))
     [pageFor(browser) loadStarted];
+  releaseCEF(frame);
+  releaseCEF(browser);
+}
+static void loadFailed(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                       cef_errorcode_t code, const cef_string_t *why, const cef_string_t *url) {
+  if (frame->is_main(frame) && code != ERR_ABORTED)
+    pageFor(browser).unloaded = YES;
   releaseCEF(frame);
   releaseCEF(browser);
 }
@@ -981,6 +990,7 @@ static NSString *startChromium(void) {
   client.value.get_load_handler = getLoads;
   client.value.get_download_handler = getDownloads;
   loads.value.on_load_start = loadStarted;
+  loads.value.on_load_error = loadFailed;
   downloads.value.on_before_download = askWhereToSave;
   life.value.on_before_close = beforeClose;
   display.value.on_title_change = titleChanged;
@@ -1483,9 +1493,21 @@ BOOL webDocument(NSString *url) {
 static NSData *line(NSString *s) {
   return [[s stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
 }
-// Identity comes from the authenticated Terminal. Names are display data
-// supplied by the Sidebar, never a field supplied in a browser request.
-static NSDictionary<NSNumber *, NSString *> *agentNames;
+// Identity comes from the authenticated Terminal, which is a number on a
+// computer: the empty name is this one. Names are display data supplied by
+// the Sidebar, never a field supplied in a browser request.
+static NSMutableDictionary<NSString *, NSDictionary<NSNumber *, NSString *> *> *agentNames;
+static void setAgentNames(NSString *computer, NSArray<NSString *> *pairs) {
+  NSMutableDictionary *names = [NSMutableDictionary dictionary];
+  for (NSString *pair in pairs) {
+    NSArray *fields = [pair componentsSeparatedByString:@"="];
+    if (fields.count == 2 && [fields[0] intValue] > 0)
+      names[@([fields[0] intValue])] = fields[1];
+  }
+  if (!agentNames)
+    agentNames = [NSMutableDictionary dictionary];
+  agentNames[computer] = names.count ? names.copy : nil;
+}
 
 @interface BrowserAccess : NSObject
 @property(nonatomic) unsigned terminal, pending;
@@ -1544,9 +1566,15 @@ static BrowserAccess *beginAccess(unsigned terminalID, Page *page, NSString *op)
     updateBrowserActivity(page);
   return a;
 }
-static NSString *actor(unsigned terminalID) {
-  NSString *name = agentNames[@(terminalID)] ?: @"Terminal";
-  return [NSString stringWithFormat:@"%@ #%u", name, terminalID];
+// The Terminal that works with a page: one of the page's own computer.
+static NSString *actor(Page *page) {
+  NSString *name = agentNames[computerOf(page.profile)][@(page.operatorID)] ?: @"Terminal";
+  return [NSString stringWithFormat:@"%@ #%u", name, page.operatorID];
+}
+// An agent has the pages of its own computer's browser and no others: the
+// number of any other is no page to it.
+static BOOL reaches(NSString *computer, Page *page) {
+  return page->host && [computerOf(page.profile) isEqual:computer];
 }
 
 // The Terminals working with a page now, the one recording it first.
@@ -1562,11 +1590,13 @@ static NSArray<NSNumber *> *agentActivity(Page *page) {
 
 // The page a Terminal means by "current": the one it opened that was shown
 // last, or the only page shown, which it may only read.
-static Page *currentPage(unsigned caller) {
+static Page *currentPage(NSString *computer, unsigned caller) {
   Page *own = nil, *only = nil;
   NSUInteger visible = 0;
   for (Page *p in pages) {
-    if (p.opener == caller && p->host && p.shown && (!own || p.shown > own.shown))
+    if (!reaches(computer, p))
+      continue;
+    if (p.opener == caller && p.shown && (!own || p.shown > own.shown))
       own = p;
     if (p.nativeWindow.parentWindow) {
       visible++;
@@ -1576,7 +1606,7 @@ static Page *currentPage(unsigned caller) {
   return own ?: visible == 1 ? only : nil;
 }
 
-static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response reply) {
+static void agentRequest(NSString *computer, unsigned caller, NSArray<NSString *> *args, Response reply) {
   NSString *cmd = args.firstObject;
   if (quitting) {
     reply(nil, @"Moonship is closing");
@@ -1584,9 +1614,9 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
   }
   if ([cmd isEqual:@"list"] && args.count == 1) {
     NSMutableArray *rows = [NSMutableArray array];
-    Page *active = currentPage(caller);
+    Page *active = currentPage(computer, caller);
     for (Page *p in pages) {
-      if (!p->host)
+      if (!reaches(computer, p))
         continue;
       BOOL shown = p.nativeWindow.parentWindow != nil;
       NSString *profile = @"Default";
@@ -1603,8 +1633,9 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
     reply(jsonData(rows), nil);
     return;
   }
+  // The profiles are the person's: another computer's browser is one alone.
   if ([cmd isEqual:@"profiles"] && args.count == 1) {
-    reply(jsonData(profileRows()), nil);
+    reply(jsonData(computer.length ? @[] : profileRows()), nil);
     return;
   }
   // open [--background] [--profile NAME] URL, the options in any order.
@@ -1624,9 +1655,14 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
       return;
     }
     // Beside the agent's own Terminal, or a tab behind: never the keys.
-    // In the profile asked for, else its project's, else the default.
+    // In the profile asked for, else its project's, else the default; for
+    // an agent of another computer in that one's browser.
     NSString *error = nil;
-    NSString *profile = profileFor(caller, asked, &error);
+    if (computer.length && asked) {
+      reply(nil, @"The profiles are on the person's own computer. Leave --profile out.");
+      return;
+    }
+    NSString *profile = computer.length ? [@"@" stringByAppendingString:computer] : profileFor(caller, asked, &error);
     if (!profile) {
       reply(nil, error);
       return;
@@ -1647,9 +1683,9 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
     return;
   }
   BOOL useCurrent = [args[1] isEqual:@"current"];
-  Page *active = useCurrent ? currentPage(caller) : nil;
+  Page *active = useCurrent ? currentPage(computer, caller) : nil;
   for (Page *p in pages) {
-    if (!p->host || (useCurrent ? active != p : ![args[1] isEqual:@(p.number).stringValue]))
+    if (!reaches(computer, p) || (useCurrent ? active != p : ![args[1] isEqual:@(p.number).stringValue]))
       continue;
     if (useCurrent && caller != p.opener &&
         ![@[ @"feedback", @"attachment", @"snapshot", @"text", @"wait", @"wait-text", @"picked",
@@ -1663,7 +1699,7 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
     BOOL capture = [@[ @"feedback", @"attachment", @"record" ] containsObject:cmd];
     if (!capture && p.response) {
       reply(nil, [NSString stringWithFormat:@"Page is busy with %@. Retry after it finishes.",
-                                            actor(p.operatorID)]);
+                                            actor(p)]);
       return;
     }
     BrowserAccess *access = beginAccess(caller, p, op);
@@ -1721,19 +1757,24 @@ static void answer(int fd, NSData *data, NSString *error) {
   });
 }
 
-// The bytes belong to Rust for the duration of the call only.
-void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length, int fd) {
+// An agent's command, from Terminal `owner` of `computer`: empty for this
+// one. The bytes belong to Rust for the duration of the call only.
+void moonship_browser_submit_v2(const char *computer, unsigned owner, const void *input, size_t length, int fd) {
   @autoreleasepool {
+    NSString *from = [NSString stringWithUTF8String:computer] ?: @"";
     NSString *request = [[NSString alloc] initWithBytes:input
                                                  length:length
                                                encoding:NSUTF8StringEncoding];
     NSArray *args = [request componentsSeparatedByString:@"\0"];
     dispatch_async(dispatch_get_main_queue(), ^{
-      agentRequest(owner, args, ^(NSData *data, NSString *error) {
+      agentRequest(from, owner, args, ^(NSData *data, NSString *error) {
         answer(fd, data, error);
       });
     });
   }
+}
+void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length, int fd) {
+  moonship_browser_submit_v2("", owner, input, length, fd);
 }
 
 static NSString *actionResult;
@@ -1858,34 +1899,42 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     actionResult = [words componentsJoinedByString:@" "];
     return actionResult.UTF8String;
   }
-  if ([op isEqual:@"agents"]) {
-    NSMutableDictionary *names = [NSMutableDictionary dictionary];
-    for (NSString *pair in tokens) {
-      NSArray *fields = [pair componentsSeparatedByString:@"="];
-      if (fields.count == 2 && [fields[0] intValue] > 0)
-        names[@([fields[0] intValue])] = fields[1];
-    }
-    agentNames = names.copy;
+  // The agents by their Terminals: "agents ID=NAME …" of this computer,
+  // "agents-on COMPUTER ID=NAME …" of another.
+  if ([op isEqual:@"agents"] || ([op isEqual:@"agents-on"] && tokens.count > 1)) {
+    setAgentNames([op isEqual:@"agents"] ? @"" : tokens[1], tokens);
     return "ok";
   }
   // What this adapter can do, for the window to offer.
   if ([op isEqual:@"features"])
-    return "profiles import elements sound errors downloads find";
+    return "profiles import elements sound errors downloads find computers";
   if ([op isEqual:@"profiles"]) {
     NSData *json = [[request substringFromIndex:op.length] dataUsingEncoding:NSUTF8StringEncoding];
     NSDictionary *list = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
     setProfiles(list);
-    // The folders still to remove: they go when Chromium next starts.
-    NSString *error = nil;
-    NSString *root = chromiumRoot(&error);
-    NSMutableArray *left = [NSMutableArray array];
-    NSArray *gone = [list isKindOfClass:NSDictionary.class] && [list[@"gone"] isKindOfClass:NSArray.class] ? list[@"gone"] : @[];
-    for (NSString *folder in gone)
-      if ([folder isKindOfClass:NSString.class] && root &&
-          [NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:folder]])
-        [left addObject:folder];
-    actionResult = [left componentsJoinedByString:@"\n"];
+    actionResult = [foldersLeft(list) componentsJoinedByString:@"\n"];
     return actionResult.UTF8String;
+  }
+  // The computers whose browsers are used here: their folders and doors.
+  if ([op isEqual:@"computers"]) {
+    NSData *json = [[request substringFromIndex:op.length] dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *list = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    setComputers(list);
+    actionResult = [foldersLeft(list) componentsJoinedByString:@"\n"];
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"computer-of"]) {
+    actionResult = computerOf(page.profile);
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"typed"])
+    return page.typed ? "1" : "";
+  // Its computer is there again: what could not be loaded is, once more.
+  if ([op isEqual:@"retry"] && tokens.count == 2) {
+    for (Page *p in pages.copy)
+      if (p.unloaded && reaches(tokens[1], p))
+        p->browser->reload(p->browser);
+    return "ok";
   }
   if ([op isEqual:@"state"] && page) {
     actionResult = [[NSString alloc] initWithData:jsonData(page.state) encoding:NSUTF8StringEncoding];
@@ -1991,10 +2040,13 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
   // "move PAGE PROFILE" answers the new page's number, and the old one
   // closes. A cleared profile's pages come back so, signed out.
   if ([op isEqual:@"move"] && page && tokens.count == 3) {
-    NSString *profile = profileNamed(tokens[2]);
+    NSString *profile = profileOffered(tokens[2]);
     NSString *error = nil;
     NSString *url = page.address.length ? page.address : @"about:blank";
-    Page *p = profile ? newPage(page.home, page.opener, url, @"", profile, &error) : nil;
+    // From one computer's browser into another's, no Terminal there has
+    // opened it.
+    unsigned opener = [computerOf(profile) isEqual:computerOf(page.profile)] ? page.opener : 0;
+    Page *p = profile ? newPage(page.home, opener, url, @"", profile, &error) : nil;
     if (!p)
       return NULL;
     [page requestClose];
@@ -2012,7 +2064,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     request = [([op isEqual:@"open-in"] ? @"open " : @"new ") stringByAppendingString:[request substringFromIndex:skip]];
     tokens = [request componentsSeparatedByString:@" "];
     op = tokens.firstObject;
-    profileNext = profileNamed(profile);
+    profileNext = profileOffered(profile);
     if (!profileNext)
       return NULL;
   }
@@ -2026,10 +2078,20 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
         entry[@"home"] = home;
     return "ok";
   }
-  // The page that would open again: the number it had.
+  // The page that would open again: the number it had. "closed @NAME" is of
+  // that computer's browser.
   if ([op isEqual:@"closed"]) {
-    actionResult = [lastClosed(home)[@"number"] stringValue] ?: @"";
+    NSString *computer = tokens.count > 1 ? computerOf(tokens[1]) : @"";
+    actionResult = [lastClosed(home, computer)[@"number"] stringValue] ?: @"";
     return actionResult.UTF8String;
+  }
+  // A page that goes on in a window elsewhere closes here at once: its site
+  // is not asked, and it does not open again here.
+  if ([op isEqual:@"drop"] && page) {
+    page.elsewhere = YES;
+    page->host->close_browser(page->host, 1);
+    assistPump();
+    return "ok";
   }
   if ([op isEqual:@"open"] || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
     unsigned opener = tokens.count > 1 ? [tokens[1] intValue] : 0;
@@ -2040,12 +2102,17 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     if ([op isEqual:@"open"] && tokens.count > 2)
       url = [request substringFromIndex:op.length + [tokens[1] length] + 2];
     if ([op isEqual:@"reopen"]) {
-      NSMutableDictionary *last = lastClosed(home);
+      NSMutableDictionary *last = lastClosed(home, tokens.count > 2 ? computerOf(tokens[2]) : @"");
       if (!last)
         return NULL;
       url = last[@"address"];
-      profile = profileNamed(last[@"profile"]) ?: profile;
+      NSString *had = profileOffered(last[@"profile"]);
       [closed removeObjectIdenticalTo:last];
+      // A page of another computer never goes out from this one: with its
+      // computer gone it does not open.
+      if (!had && computerOf(last[@"profile"]).length)
+        return NULL;
+      profile = had ?: profile;
     }
     Page *p = newPage(home, opener, url, @"", profile, &error);
     if (!p) {
