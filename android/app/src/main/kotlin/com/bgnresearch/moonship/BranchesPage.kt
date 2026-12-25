@@ -83,6 +83,15 @@ internal class BranchChoice(private val current: String, private val local: List
         private const val MOST = 300
         private val NEVER = listOf("..", "//", "@{")
 
+        /** The folder another branch is checked out in, by its name. A piece of work in several repositories has a worktree of each, under the name that
+         * each has in the project ([home]): that alone says nothing of which work it is, so the folder before it is named too, as in "fix-login/server". */
+        fun place(folder: String, home: String?): String {
+            val parts = folder.split('/').filter { it.isNotEmpty() }
+            val own = home.orEmpty().split('/').filter { it.isNotEmpty() }
+            val alike = parts.asReversed().zip(own.asReversed()).takeWhile { (part, its) -> part == its }.size
+            return if (parts.isEmpty()) folder else parts.takeLast(alike + 1).joinToString("/")
+        }
+
         /** A name that Git takes for a branch. */
         fun valid(name: String) = name.isNotEmpty() && name.first() !in "-/." && name.last() !in "/." && !name.endsWith(".lock") && name != "@" &&
             NEVER.none { it in name } && name.none { it.isISOControl() || it.isWhitespace() || it in "~^:?*[\\" }
@@ -144,6 +153,7 @@ internal fun BranchesScreen(fleet: Fleet, page: BranchesPage) {
         val away = lasting(!host.interactive, host)
         val tint = if (page.able) ink.text else ink.muted
         val current = visibleText(Conflict.plain(branches.current)).ifEmpty { branchName(book) }
+        val home = host.ships.row(book.id)?.repositories?.firstOrNull { it.id == book.id }?.folder
         LazyColumn(Modifier.weight(1f).then(if (away) Modifier else Modifier.toEnd()).fillMaxWidth().testTag("branches-list"),
             contentPadding = PaddingValues(bottom = if (away) FOOT_FADE else LocalEnd.current + 8.dp)) {
             item("current") {
@@ -162,7 +172,7 @@ internal fun BranchesScreen(fleet: Fleet, page: BranchesPage) {
                     when (where) {
                         // Another workspace's: that one is opened instead.
                         BranchChoice.Where.Folders -> SignRow(G.GitBranch, Modifier.tagged("branch-held-" + row.name)) {
-                            NameAndAbout(name, t(R.string.changes_branch_held, visibleText(row.folder.trimEnd('/').substringAfterLast('/'))), tint = ink.muted)
+                            NameAndAbout(name, t(R.string.changes_branch_held, visibleText(BranchChoice.place(row.folder, home))), tint = ink.muted)
                         }
                         BranchChoice.Where.New -> SignRow(G.Plus, Modifier.tagged("branch-new"), press = { page.switch(fleet, row.name, new = true) }, enabled = page.able) {
                             NameAndAbout(t(R.string.changes_branch_new, name), t(R.string.changes_from, current), tint = tint)

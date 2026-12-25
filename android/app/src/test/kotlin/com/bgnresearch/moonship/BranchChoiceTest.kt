@@ -21,6 +21,17 @@ class BranchChoiceTest {
         for (known in listOf("topic", "main", "later", "other")) assertFalse(known, choice.rows(known).any { it.first == Where.New })
     }
 
+    @Test fun aBranchHeldElsewhereNamesTheWorkThatHasIt() {
+        // One repository: a workspace is its worktree.
+        assertEquals("fix-login", BranchChoice.place("/w/orbit/fix-login", null))
+        assertEquals("fix-login", BranchChoice.place("/w/orbit/fix-login/", null))
+        // Several: each has one there, under the name it has in the project, and as deep.
+        assertEquals("fix-login/server", BranchChoice.place("/w/acme/fix-login/server", "/dev/acme/server"))
+        assertEquals("fix-login/apps/server", BranchChoice.place("/w/acme/fix-login/apps/server", "/dev/acme/apps/server"))
+        // One that joined later stands beside its workspace, whose name it has.
+        assertEquals("fix-login-server", BranchChoice.place("/w/web/fix-login-server", "/dev/server"))
+    }
+
     @Test fun aNameThatGitDoesNotTakeIsRefused() {
         assertTrue(choice.rows(" new one ").isEmpty() && choice.refuses(" new one "))
         assertTrue(listOf("", "topic", "main", "new").none(choice::refuses))

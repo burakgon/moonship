@@ -62,6 +62,16 @@ struct BranchChoice: Identifiable, Equatable {
 
     enum Kind: Hashable { case here, remotes, folders, new }
 
+    /// The folder another branch is checked out in, by its name. A piece of
+    /// work in several repositories has a worktree of each, under the name that
+    /// each has in the project (`home`): that alone says nothing of which work
+    /// it is, so the folder before it is named too, as in "fix-login/server".
+    static func place(_ folder: String, of home: String?) -> String {
+        let (parts, own) = (folder.split(separator: "/"), (home ?? "").split(separator: "/"))
+        let alike = zip(parts.reversed(), own.reversed()).prefix { $0 == $1 }.count
+        return parts.isEmpty ? folder : parts.suffix(alike + 1).joined(separator: "/")
+    }
+
     /// No branch has what is typed in its name, and Git takes it for no new one.
     func refuses(_ typed: String) -> Bool {
         let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -175,7 +185,8 @@ struct BranchesPage: View {
         switch row {
         case .held(_, let folder):
             // Another workspace's: that one is opened instead.
-            self.row(name.foregroundStyle(Ink.secondary), aside: Text("in \((folder as NSString).lastPathComponent)"))
+            let place = BranchChoice.place(folder, of: host.projects.repository(book.key)?.folder)
+            self.row(name.foregroundStyle(Ink.secondary), aside: Text("in \(ReviewSource.visible(place))"))
                 .accessibilityElement(children: .combine)
         case .new(let name):
             press(row, choice, book) {

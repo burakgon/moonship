@@ -438,6 +438,18 @@ private func commit(_ name: String, pushed: Bool?) -> [String: Any] {
         // An older Moonship there says only that some are changed.
         #expect(BranchChoice(try value(#"{"key":"k","current":"a","changed":true}"#))?.changed == 1)
     }
+
+    @Test func aBranchHeldElsewhereNamesTheWorkThatHasIt() {
+        // One repository: a workspace is its worktree.
+        #expect(BranchChoice.place("/w/orbit/fix-login", of: nil) == "fix-login")
+        #expect(BranchChoice.place("/w/orbit/fix-login/", of: nil) == "fix-login")
+        // Several: each has one there, under the name it has in the project, and as deep.
+        #expect(BranchChoice.place("/w/acme/fix-login/server", of: "/dev/acme/server") == "fix-login/server")
+        #expect(
+            BranchChoice.place("/w/acme/fix-login/apps/server", of: "/dev/acme/apps/server") == "fix-login/apps/server")
+        // One that joined later stands beside its workspace, whose name it has.
+        #expect(BranchChoice.place("/w/web/fix-login-server", of: "/dev/server") == "fix-login-server")
+    }
 }
 
 // Where a note's lines stand in a diff read later.
