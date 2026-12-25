@@ -225,6 +225,11 @@ impl Projects {
         self.out.iter().any(|out| out.id == id)
     }
 
+    /// The same, of a project that is there still, which it can be back in.
+    pub fn waits_out(&self, id: &str) -> bool {
+        self.out.iter().any(|out| out.id == id && self.find(&out.row).is_some())
+    }
+
     /// Those that were taken out of the rows that are `of` it: what is open
     /// of them goes wherever its row does.
     pub fn out_of(&self, of: impl Fn(&str) -> bool) -> Vec<Out> {
@@ -369,14 +374,17 @@ mod tests {
         other.were_taken_out(projects.out_of(|_| true));
         other.were_taken_out(out_of(&web));
         assert_eq!(other.out.len(), 2);
-        assert!(other.taken_out(&server));
+        assert!(other.taken_out(&server) && !other.waits_out(&server), "no row of it is known yet");
         let rows = vec![without(&web), fix.clone()];
         other.note_taken_out(&rows);
         other.workspaces = rows;
-        assert!(other.taken_out(&server) && !other.taken_out(&of_the_work));
+        assert!(other.taken_out(&server) && other.waits_out(&server) && !other.taken_out(&of_the_work));
         // One that is there is not out, whatever an older list saw.
         other.were_taken_out(out_of(&fix));
         assert!(!other.taken_out(&of_the_work));
+        // With its project gone from the list there is nothing to be back in.
+        other.workspaces.remove(0);
+        assert!(other.taken_out(&server) && !other.waits_out(&server));
     }
 
     /// What the window hands an agent ends as what the computer hands it.

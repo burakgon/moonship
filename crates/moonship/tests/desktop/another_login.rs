@@ -16,13 +16,13 @@ const NOW: &str = "2";
 /// A computer with the App as a person has it: in the folder its system
 /// keeps one in, from which alone it opens itself anew. What opens it is a
 /// stand-in, which writes what it was given and what ran just then.
-struct Home {
-    client: Client,
+pub(super) struct Home {
+    pub(super) client: Client,
     program: PathBuf,
 }
 
 impl Home {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let client = Client::new();
         let place = if cfg!(target_os = "macos") { "Moonship.app/Contents/MacOS/moonship" } else { "moonship/bin/moonship" };
         let program = client.lab().join(place);
@@ -65,8 +65,24 @@ impl Home {
         self.ok(BEFORE, &[&["open", "--tab", "--"], words].concat())
     }
 
+    /// The same with a shell in `folder`.
+    pub(super) fn shell_in(&self, folder: &Path) {
+        let out = self.command(BEFORE, &["open", "--tab", "--", "/bin/sh"]).current_dir(folder).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
     fn window(&self) -> App {
         App::launch(&mut self.command(NOW, &["app", "--control"]))
+    }
+
+    /// The same with the programs in the home folder, and told later where
+    /// it asks to start the Terminals again.
+    pub(super) fn window_told_later(&self) -> App {
+        let path = format!("{}:/usr/bin:/bin", self.client.0.display());
+        let mut app = App::launch(self.command(NOW, &["app", "--control"]).env("PATH", path));
+        see(&mut app, "\nagain card ");
+        app.click("again later");
+        app
     }
 
     /// Ends the Terminals and opens the App as the window asked for:

@@ -41,11 +41,12 @@ impl Viewer {
         self.pulls_unsent(|_, _| true)
     }
 
-    /// The same, of the workspaces still there: what is kept for one that
-    /// left the list is on no page to be sent from, and would hold an
-    /// update up for good.
+    /// The same, of the workspaces still there, and of a repository that was
+    /// taken out of one and has its page again once it is back: what is kept
+    /// for one that left the list is on no page to be sent from, and would
+    /// hold an update up for good.
     pub(super) fn unsent_pulls_listed(&self) -> bool {
-        self.pulls_unsent(|computer, workspace| self.has(computer, |bar| bar.keeps(workspace)))
+        self.pulls_unsent(|computer, workspace| self.has(computer, |bar| bar.keeps(workspace) || bar.projects.waits_out(workspace)))
     }
 
     /// What is not saved or not sent here in each repository.

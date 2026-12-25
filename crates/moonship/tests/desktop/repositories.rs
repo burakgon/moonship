@@ -40,11 +40,27 @@ pub(super) struct Both {
 impl Both {
     pub(super) fn with(prepare: impl FnOnce(&Client, &Path, &Path)) -> Self {
         let host = Client::new();
+        let folders = Self::folders(&host, |web| _ = shell_in(&host, web), prepare);
+        let app = App::start(&host, &["app", "--control"]);
+        Self::shown(app, host, folders)
+    }
+
+    /// The same where the login the Terminals were begun in has ended: the
+    /// window has a row that leads to starting them again.
+    fn past_its_login(prepare: impl FnOnce(&Client, &Path, &Path)) -> Self {
+        let home = super::another_login::Home::new();
+        let folders = Self::folders(&home.client, |web| home.shell_in(web), prepare);
+        let app = home.window_told_later();
+        Self::shown(app, home.client, folders)
+    }
+
+    /// Makes the two, with `shell` in `web`.
+    fn folders(host: &Client, shell: impl FnOnce(&Path), prepare: impl FnOnce(&Client, &Path, &Path)) -> [PathBuf; 2] {
         // Nothing looks at a pull request but what the test does.
         std::fs::create_dir_all(host.0.join("config")).unwrap();
         std::fs::write(host.0.join("config/settings"), "pull-watch = off\n").unwrap();
-        let [web, server] = ["web", "server"].map(|name| {
-            let folder = repository(&host, name);
+        let folders @ [web, server] = &["web", "server"].map(|name| {
+            let folder = repository(host, name);
             let bare = format!("{name}.git");
             git_in(&host.0, &host.0, &["init", "-q", "--bare", &bare]);
             git_in(&folder, &host.0, &["remote", "add", "origin", host.0.join(&bare).to_str().unwrap()]);
@@ -52,12 +68,15 @@ impl Both {
             git_in(&folder, &host.0, &["switch", "-q", "-c", "topic"]);
             folder
         });
-        shell_in(&host, &web);
+        shell(web);
         host.ok(&["projects", "add", web.to_str().unwrap()]);
         host.ok(&["projects", "repositories", web.to_str().unwrap(), "add", server.to_str().unwrap()]);
-        prepare(&host, &web, &server);
+        prepare(host, web, server);
         host.ok(&["focus", "1"]);
-        let mut app = App::start(&host, &["app", "--control"]);
+        folders.clone()
+    }
+
+    fn shown(mut app: App, host: Client, [web, server]: [PathBuf; 2]) -> Self {
         app.ask("resize 1280 800");
         app.ask("focus in");
         see(&mut app, "\nship-repository 0 ");
@@ -1706,6 +1725,42 @@ fn what_is_written_for_a_repository_that_is_out_outlives_the_background_program(
     both.app.click("file-tab server/notes.txt");
     see(&mut both.app, "\nfiles-lines ");
     assert_eq!(super::along::text(&mut both.app), typed);
+}
+
+/// A reply that is not sent holds up what begins Moonship anew, as an update
+/// does, also while the repository it is about is out of its project: nobody
+/// is to lose it without a word. A quit says so too.
+#[test]
+fn a_reply_on_a_repository_that_is_out_holds_a_restart_up_and_a_quit_asks() {
+    let (mut both, _) = Both::past_its_login(with_one_file).words_in_server();
+    let holds_up = |app: &mut App| {
+        app.click("button notice");
+        see(app, "\nagain card ");
+        let held = app.scene().contains("\nagain-says Failed Save edits and finish drafts first.");
+        app.click("again later");
+        until(|| !app.scene().contains("\nagain card "));
+        held
+    };
+    both.server_is("remove");
+    until(|| labels(&mut both.app).is_empty() && pull_tabs(&mut both.app).is_empty());
+    assert!(holds_up(&mut both.app), "a restart would lose it");
+    both.app.ask("command 23");
+    see(&mut both.app, "What you wrote on the page of a pull request and did not send is lost.");
+    both.app.click("quit stay");
+    until(|| !both.app.scene().contains("\nquit "));
+    // Nothing is held up by what is kept on the disk, nor once the reply is
+    // gone: the file is typed in still.
+    both.server_is("add");
+    until(|| !pull_tabs(&mut both.app).is_empty());
+    both.app.click("pull-tab pull1");
+    see(&mut both.app, " text Because of the rows.\n");
+    both.app.click("pr reply-0");
+    both.app.ask("select-all");
+    press(&mut both.app, 0x33, 0, ["\u{7f}"; 3]);
+    until(|| !both.app.scene().contains(" text Because of the rows.\n"));
+    both.server_is("remove");
+    until(|| labels(&mut both.app).is_empty() && pull_tabs(&mut both.app).is_empty());
+    assert!(!holds_up(&mut both.app), "there is nothing to lose");
 }
 
 /// A repository that was taken out can be a project by itself: a file of it
