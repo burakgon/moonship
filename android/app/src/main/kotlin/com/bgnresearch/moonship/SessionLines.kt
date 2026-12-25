@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.Sleep
 import com.bgnresearch.moonship.kit.Answer
@@ -150,14 +153,15 @@ internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = M
 /** The computer did not answer, or no longer: that it is not connected says it all. */
 private val UNREACHED = setOf(Failure.Offline, Failure.Ended, Failure.Timeout, Failure.Channel)
 
-/** That it is [so], and has been for a moment: most of what is in the way passes before anyone could read of it. [already] where it is
- * nothing new for this one, as in a tab that is opened. */
+/** That it is [so], and has been for a moment while the app was in front: most of what is in the way passes before anyone could read of it, also
+ * as one comes back to the app. [already] where it is nothing new for this one, as in a tab that is opened. */
 @Composable
 internal fun lasting(so: Boolean, of: Any, already: Boolean = false): Boolean {
     var late by remember(of) { mutableStateOf(so && already) }
-    LaunchedEffect(of, so) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(of, so, lifecycle) {
         if (!so) late = false
-        else if (!late) {
+        else if (!late) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             delay(450)
             late = true
         }
