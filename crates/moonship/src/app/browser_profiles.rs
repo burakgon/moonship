@@ -5,6 +5,8 @@
 //! opens in the profile its workspace's project names, else in the one new
 //! pages open in. Kept by this App in a file beside its restore file: the
 //! browser is this computer's, whichever computer a project is on.
+//! The browser of another computer (ADR-0073) keeps its sign-ins in a folder
+//! of its own beside them. It is no profile one can choose.
 use std::cell::RefCell;
 use std::path::PathBuf;
 
@@ -35,6 +37,14 @@ pub struct Profile {
     pub folder: String,
 }
 
+/// What the browser of another computer keeps here, by the name of that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Computer {
+    pub name: String,
+    /// Its folder under Chromium's: anew each time its sign-ins are cleared.
+    pub folder: String,
+}
+
 thread_local! {
     /// They as a window kept them last, and how often one did: there is one
     /// list of them, and each window has it.
@@ -50,6 +60,8 @@ pub struct Profiles {
     pub new_pages: String,
     /// A project's profile: by its computer and its root folder.
     pub projects: Vec<(String, String, String)>,
+    /// The other computers whose browser was used here.
+    pub computers: Vec<Computer>,
     /// Folders of profiles deleted or cleared, removed when Chromium next
     /// starts.
     pub gone: Vec<String>,
@@ -88,6 +100,9 @@ impl Profiles {
                     }
                 }
                 ["project", computer, root, id] => profiles.projects.push((computer.into(), root.into(), id.into())),
+                ["computer", folder, name] if plain_folder(folder) && !name.is_empty() && profiles.computers.iter().all(|c| c.name != name) => {
+                    profiles.computers.push(Computer { name: name.into(), folder: folder.into() });
+                }
                 ["gone", folder] if plain_folder(folder) => profiles.gone.push(folder.into()),
                 _ => {}
             }
@@ -109,6 +124,9 @@ impl Profiles {
             if !computer.contains(['\t', '\n']) && !root.contains(['\t', '\n']) {
                 text.push_str(&format!("project\t{computer}\t{root}\t{id}\n"));
             }
+        }
+        for Computer { name, folder } in &self.computers {
+            text.push_str(&format!("computer\t{folder}\t{name}\n"));
         }
         for folder in &self.gone {
             text.push_str(&format!("gone\t{folder}\n"));
@@ -145,7 +163,7 @@ impl Profiles {
         match id {
             DEFAULT => "Default".into(),
             PRIVATE => "Private".into(),
-            _ => self.find(id).map_or_else(|| "Default".into(), |p| p.name.clone()),
+            _ => self.find(id).map(|p| p.name.clone()).or_else(|| computer_of(id).map(str::to_owned)).unwrap_or_else(|| "Default".into()),
         }
     }
 
@@ -231,6 +249,29 @@ impl Profiles {
         }
     }
 
+    /// What the browser of this computer keeps here: from its first page on.
+    pub fn computer(&mut self, name: &str) -> Computer {
+        if let Some(kept) = self.computers.iter().find(|computer| computer.name == name) {
+            return kept.clone();
+        }
+        let new = Computer { name: name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(), folder: computer_folder() };
+        self.computers.push(new.clone());
+        new
+    }
+
+    /// The sign-ins in the browser of a computer go: a fresh folder from now
+    /// on, the old one removed when Chromium next starts.
+    pub fn sign_out(&mut self, name: &str) {
+        if let Some(computer) = self.computers.iter_mut().find(|computer| computer.name == name) {
+            self.gone.push(std::mem::replace(&mut computer.folder, computer_folder()));
+        }
+    }
+
+    /// The computer was removed, and what its browser kept here goes with it.
+    pub fn forget_computer(&mut self, name: &str) {
+        self.gone.extend(self.computers.extract_if(.., |computer| computer.name == name).map(|computer| computer.folder));
+    }
+
     /// The profile a project names, if any.
     pub fn of_project(&self, computer: &str, root: &str) -> Option<&str> {
         self.projects.iter().find(|(c, r, _)| c == computer && r == root).map(|(_, _, id)| id.as_str())
@@ -297,6 +338,12 @@ pub fn import_words(profile: &str, sites: &[String], cookies: &[crate::cookies::
     format!("{{\"profile\":{},\"sites\":[{}],\"replace\":[{}],\"cookies\":[{}]}}", quoted(profile), sites.join(","), hosts.join(","), rows.join(","))
 }
 
+/// The other computer whose browser a page is in, by what the page says for
+/// its profile: “@” and that one's name.
+pub fn computer_of(id: &str) -> Option<&str> {
+    id.strip_prefix('@')
+}
+
 /// A name as it is kept: on one line, without space around it.
 fn clean_name(name: &str) -> String {
     name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_owned()
@@ -310,6 +357,12 @@ fn plain_id(id: &str) -> bool {
 /// checks it too.
 fn plain_folder(folder: &str) -> bool {
     !folder.is_empty() && folder.len() <= 64 && folder != "Global" && folder.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// A folder for the browser of a computer: none says whose it is, for a name
+/// may have any letters.
+fn computer_folder() -> String {
+    format!("Computer-{}", random_hex())
 }
 
 fn random_hex() -> String {
@@ -348,6 +401,25 @@ mod tests {
         profiles.remove(&work);
         assert_eq!((profiles.new_pages.as_str(), profiles.projects.len()), (DEFAULT, 0));
         assert!(profiles.words(&[(7, DEFAULT.into())]).contains("\"7\":\"default\""));
+    }
+
+    #[test]
+    fn the_browser_of_a_computer_keeps_its_folder_until_it_is_signed_out_or_removed() {
+        let mut profiles = Profiles::read("");
+        let studio = profiles.computer("studio");
+        assert_eq!(profiles.computer("studio"), studio);
+        let attic = profiles.computer("Büro PC");
+        assert!(plain_folder(&studio.folder) && plain_folder(&attic.folder) && studio.folder != attic.folder);
+        // It is no profile, and none that a page here could open in.
+        assert!(!profiles.known("studio") && profiles.ids() == [DEFAULT, PRIVATE]);
+        assert_eq!(Profiles::read(&profiles.text()).computers, [studio.clone(), attic.clone()]);
+        profiles.sign_out("studio");
+        let anew = profiles.computer("studio");
+        assert_ne!(anew.folder, studio.folder);
+        profiles.forget_computer("Büro PC");
+        profiles.forget_computer("nobody");
+        let back = Profiles::read(&profiles.text());
+        assert_eq!((back.computers, back.gone), (vec![anew], vec![studio.folder, attic.folder]));
     }
 
     /// Each window has the profiles as another left them last, and takes
