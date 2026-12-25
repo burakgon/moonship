@@ -1,0 +1,452 @@
+import MoonshipBridge
+import OSLog
+import Testing
+import UIKit
+
+@testable import Moonship
+
+private func size(_ columns: UInt16, _ rows: UInt16, ground: UInt32 = 0x111111) -> GridSize {
+    GridSize(columns: columns, rows: rows, cellWidth: 24, cellHeight: 45, colors: [0xe5e5e5, ground, 0xbababa])
+}
+private let folded = size(49, 40)
+private let open = size(100, 44)
+private let desk = size(150, 45)
+
+/// Whose size a Terminal has: the same cases on both phones.
+@MainActor @Suite struct SizeTurnTests {
+    /// A Terminal as the app goes about it: after everything that happens it
+    /// tells the computer at once what is due at once.
+    @MainActor private final class Told {
+        var turn = SizeTurn()
+        var view: GridSize?
+        var line: Bool
+        /// What went out: a claim with its size, or an offer.
+        var said = [Word]()
+        init(line: Bool = true) { self.line = line }
+
+        func look() {
+            guard line, let view, turn.due(view) == .now else { return }
+            said.append(turn.owed ? .claim(view.columns) : .offer(view.columns))
+            turn.told(view)
+        }
+        @discardableResult func come(rest: Bool = false) -> Self {
+            turn.come(rest: rest)
+            look()
+            return self
+        }
+        @discardableResult func measured(_ size: GridSize) -> Self {
+            view = size
+            look()
+            return self
+        }
+        @discardableResult func comes(_ size: GridSize) -> Bool { turn.came(size.columns, size.rows) }
+        @discardableResult func left() -> Bool { turn.left() }
+        @discardableResult func lost() -> Bool { turn.lost() }
+        func joined() {
+            line = true
+            look()
+        }
+    }
+
+    /// One that stands in this phone's size, claimed and answered.
+    private func standing() -> Told {
+        let told = Told().come().measured(folded)
+        told.comes(folded)
+        told.said = []
+        return told
+    }
+
+    @Test func whoComesToItHasItInWhateverOrderItsViewAndTheLineCome() {
+        let steps: [(String, (Told) -> Void)] = [
+            ("come", { $0.come() }), ("measured", { $0.measured(folded) }), ("joined", { $0.joined() }),
+        ]
+        for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let told = Told(line: false)
+            for step in order { steps[step].1(told) }
+            let names = order.map { steps[$0].0 }.joined(separator: ", ")
+            #expect(told.said.last == .claim(49), "\(names)")
+            #expect(told.turn.due(folded) == .nothing, "\(names)")
+        }
+    }
+
+    @Test func whatChangesByItselfOffers() {
+        #expect(Told().measured(folded).said == [.offer(49)])
+        // Another size of the same view waits until it has come to rest.
+        let told = standing().measured(open)
+        #expect(told.turn.due(open) == .soon && !told.turn.owed && told.said.isEmpty)
+        told.turn.told(open)
+        #expect(told.turn.due(open) == .nothing)
+        // Another look alone is told as well.
+        #expect(told.turn.due(size(100, 44, ground: 0xffffff)) == .soon)
+    }
+
+    @Test func oneThatWasLeftIsClaimedAnew() {
+        let told = standing()
+        #expect(told.left())
+        #expect(!told.left(), "told once")
+        #expect(!told.comes(desk))
+        #expect(told.come().said == [.claim(49)] && told.turn.asked)
+        #expect(told.comes(folded) && !told.turn.asked)
+    }
+
+    @Test func aScreenThatWasNotReadWhileTheAppStoodStillIsNoAnswer() {
+        let told = standing()
+        told.left()
+        // The system stops the app, somebody opens a window at the computer, and
+        // the person is back before the app has read of it.
+        told.come()
+        #expect(told.turn.asked)
+        #expect(!told.comes(desk) && told.turn.asked)
+        #expect(told.comes(folded) && !told.turn.asked)
+    }
+
+    @Test func aWindowOfAnotherSizeClaimsItOnceItsViewIsAtRest() {
+        let told = standing().come(rest: true)
+        #expect(told.said.isEmpty && told.turn.due(folded) == .soon)
+        told.measured(open)
+        #expect(told.said.isEmpty && told.turn.due(open) == .soon && told.turn.owed)
+        told.turn.told(open)
+        #expect(told.turn.claimed && told.turn.due(open) == .nothing)
+        // A person who comes to it meanwhile does not wait.
+        #expect(standing().come(rest: true).come().said == [.claim(49)])
+    }
+
+    @Test func anotherLineGetsWhatThisPhoneHadAndNothingOfAnotherViewer() {
+        // It was this phone's.
+        let had = standing()
+        #expect(had.lost())
+        had.look()
+        #expect(had.said == [.claim(49)])
+        // It was another's, and nobody touched it here.
+        let taken = standing()
+        taken.comes(desk)
+        taken.lost()
+        taken.look()
+        #expect(taken.said == [.offer(49)])
+        // The person had just come to it, and the line went before the answer.
+        let asked = standing()
+        asked.left()
+        asked.comes(desk)
+        asked.come()
+        asked.said = []
+        // Two hear of it: the one that the list had not named yet, and the list.
+        asked.lost()
+        asked.lost()
+        asked.look()
+        #expect(asked.said == [.claim(49)])
+        // It was never told of anything.
+        let fresh = Told()
+        #expect(!fresh.lost() && !fresh.turn.owed)
+    }
+
+    @Test func aSizeOfAMomentAgoIsThisPhonesTooAndNoAnswerIsWaitedForForEver() {
+        let told = standing().measured(open)
+        told.turn.told(open)
+        // The keyboard came while the first answer was on its way.
+        #expect(told.comes(folded) && told.comes(open))
+        told.comes(desk)
+        told.come()
+        #expect(told.turn.asked && told.turn.claimed)
+        told.turn.gaveUp()
+        #expect(!told.turn.asked)
+    }
+
+    // MARK: What is in sight meanwhile
+
+    private final class Frame {
+        let name: String
+        init(_ name: String) { self.name = name }
+    }
+    @MainActor private final class Shown {
+        var fitting = FittingScreen<Frame>()
+        var live: Frame?
+        var fits = false
+        var name: String? { (fitting.holds ? fitting.kept : live)?.name }
+
+        func came(_ name: String, fits: Bool, waits: Bool = false) {
+            fitting.came(after: live, fitted: self.fits, fits: fits, waits: waits)
+            (live, self.fits) = (Frame(name), fits)
+        }
+        func leave() { fitting.leave(fits: fits) }
+    }
+
+    @Test func whatFittedStaysInSightUntilTheNextThatFits() {
+        let shown = Shown()
+        shown.came("own 1", fits: true)
+        #expect(shown.name == "own 1")
+        // Nobody looks, and another viewer has it, in one size after another.
+        shown.leave()
+        #expect(shown.name == "own 1" && !shown.fitting.holds)
+        shown.came("window 1", fits: false, waits: true)
+        shown.came("window 2", fits: false, waits: true)
+        #expect(shown.name == "own 1" && shown.fitting.holds)
+        shown.came("own 2", fits: true)
+        #expect(shown.name == "own 2" && !shown.fitting.holds && shown.fitting.kept == nil)
+    }
+
+    @Test func itStaysForAMomentOnlyAndIsThereAgainForWhoComesBack() {
+        let shown = Shown()
+        shown.came("own", fits: true)
+        shown.came("window", fits: false, waits: true)
+        shown.fitting.show()
+        #expect(shown.name == "window")
+        shown.leave()
+        #expect(shown.name == "own")
+    }
+
+    @Test func whoLooksOnSeesThatAnotherTookIt() {
+        let shown = Shown()
+        shown.came("own", fits: true)
+        shown.came("window", fits: false)
+        #expect(shown.name == "window")
+        // An answer is waited for, but what fitted before does not come back
+        // over what goes on.
+        shown.came("wider", fits: false, waits: true)
+        #expect(shown.name == "wider")
+    }
+
+    @Test func whereNothingFittedYetNothingIsSeenForThatMoment() {
+        let shown = Shown()
+        shown.came("window", fits: false, waits: true)
+        #expect(shown.name == nil && shown.fitting.holds)
+        shown.fitting.show()
+        #expect(shown.name == "window")
+        // With nothing that fitted there is nothing to come back to.
+        shown.leave()
+        #expect(shown.name == "window")
+    }
+}
+
+/// What the computer is told of a Terminal's size, a word each.
+private enum Word: Equatable {
+    case claim(UInt16), offer(UInt16)
+    /// It has it back.
+    case back
+    /// Its screens are asked for.
+    case view
+    /// It is asked whether the line still goes.
+    case ping
+}
+
+/// How a Terminal comes by this phone's size again, and gives it back.
+@MainActor @Suite(.serialized) struct SizeReturnTests {
+    /// A computer that keeps what it is told and answers nothing by itself.
+    private final class Wire: BridgePipe {
+        let stream = AsyncThrowingStream<SSHOutput, Error>.makeStream()
+        var output: AsyncThrowingStream<SSHOutput, Error> { stream.stream }
+        private let frames = OSAllocatedUnfairLock(initialState: [Data]())
+        func write(_ data: Data) { frames.withLock { $0.append(data) } }
+        func close() { stream.continuation.finish() }
+
+        var said: [Word] {
+            let known: [(Word, Data?)] =
+                [folded, open, desk].flatMap { size in
+                    [
+                        (Word.claim(size.columns), try? Request.present(1, size, claim: true).encode()),
+                        (Word.offer(size.columns), try? Request.present(1, size, claim: false).encode()),
+                    ]
+                } + [
+                    (.back, try? Request.present(1, nil, claim: false).encode()),
+                    (.view, try? Request.attach(1).encode()),
+                ]
+            return frames.withLock { $0 }.compactMap { frame in
+                if frame.first == 5 { return .ping }
+                return known.first { $0.1.map { frame.count > $0.count && frame.suffix($0.count) == $0 } == true }?.0
+            }
+        }
+    }
+
+    /// Terminal 1 of a computer, in front.
+    @MainActor private final class Stand {
+        let host = Computer(Profile(name: "Studio", endpoint: .init(host: "host.invalid", user: "test")))
+        let terminal: Terminal
+        private(set) var wire = Wire()
+        private var running: Task<Void, Never>?
+
+        init() async throws {
+            terminal = Terminal(id: 1, host: host)
+            host.terminals = [1: terminal, 2: Terminal(id: 2, host: host)]
+            host.layout.rows = [.terminal(1), .terminal(2)]
+            host.selected = 1
+            host.showing = true
+            try await joins()
+        }
+
+        /// A line, or the next one after it broke.
+        func joins() async throws {
+            running?.cancel()
+            wire = Wire()
+            let (wire, bridge) = (wire, Bridge(wire))
+            host.bridge = bridge
+            running = Task { try? await bridge.run(wire, device: nil, keeper: nil) { _ in } }
+            wire.stream.continuation.yield(.bytes(Data("MOONBR01".utf8) + Data(0..<28)))
+            for _ in 0..<400 where !bridge.ready { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(bridge.ready)
+            host.state = .online
+            host.reconcile()
+        }
+
+        func ends() {
+            host.disconnect()
+            running?.cancel()
+        }
+
+        /// What the computer was told since it was asked last.
+        private var told = 0
+        func news() -> [Word] {
+            defer { told = wire.said.count }
+            return Array(wire.said.dropFirst(told))
+        }
+
+        func screen(_ size: GridSize) { terminal.ingest(.attached(size.columns, size.rows, 0)) }
+
+        /// It stands in this phone's size.
+        func settles() {
+            terminal.fit(folded)
+            screen(folded)
+            _ = news()
+        }
+
+        func until(_ condition: () -> Bool) async throws {
+            for _ in 0..<400 where !condition() { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(condition())
+        }
+    }
+
+    @Test func whoComesBackToTheAppHasItBeforeTheLineHasProvenThatItGoes() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        let own = try #require(stand.terminal.live)
+        stand.host.active(false)
+        #expect(stand.news() == [.back])
+        // The window at the computer has its own size again, and nobody here
+        // meets that in letters too small to read.
+        stand.screen(desk)
+        #expect(stand.terminal.shown === own && stand.terminal.live?.columns == 150)
+        stand.host.active(true)
+        #expect(stand.host.checking)
+        #expect(stand.news() == [.ping, .claim(49)])
+        #expect(stand.terminal.shown === own)
+        stand.screen(folded)
+        #expect(stand.terminal.shown === stand.terminal.live && stand.terminal.live?.columns == 49)
+        // The line proves itself, and that claims nothing more.
+        stand.host.reconcile()
+        #expect(stand.news().isEmpty)
+    }
+
+    @Test func itsSizeGoesAheadOfTheQuestionForItsScreens() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        stand.host.showing = false
+        stand.host.reconcile()
+        stand.host.showing = true
+        stand.host.reconcile()
+        #expect(stand.news() == [.back, .claim(49), .view])
+    }
+
+    @Test func aLineThatComesBackClaimsWhatThisPhoneHadAndNothingOfAnother() async throws {
+        for another in [false, true] {
+            let stand = try await Stand()
+            defer { stand.ends() }
+            stand.settles()
+            if another { stand.screen(desk) }
+            stand.host.disconnect()
+            try await stand.joins()
+            #expect(stand.wire.said == [another ? .offer(49) : .claim(49), .view])
+        }
+    }
+
+    @Test func whoTurnsToItAgainTakesItBackOnlyFromAnother() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        stand.host.attended()
+        #expect(stand.news().isEmpty)
+        // An older window at the computer can have it for a moment as it is chosen.
+        try await Task.sleep(for: .milliseconds(420))
+        stand.screen(desk)
+        // Who looks on sees that another took it.
+        #expect(stand.terminal.shown === stand.terminal.live)
+        stand.host.attended()
+        #expect(stand.news() == [.claim(49)])
+    }
+
+    @Test func whatFittedStaysForAMomentAtTheMost() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        stand.host.showing = false
+        stand.host.reconcile()
+        let own = try #require(stand.terminal.live)
+        stand.host.showing = true
+        stand.host.reconcile()
+        let before = ContinuousClock.now
+        stand.screen(desk)
+        #expect(stand.terminal.shown === own)
+        try await stand.until { !stand.terminal.holds }
+        #expect(ContinuousClock.now - before >= .milliseconds(390))
+        #expect(stand.terminal.shown === stand.terminal.live && stand.terminal.live?.columns == 150)
+    }
+
+    @Test func aChatInItsPlaceHasNoSize() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        let own = try #require(stand.terminal.live)
+        stand.host.layout.talks[1] = "one"
+        stand.host.showTalk(1, as: .chat)
+        #expect(stand.news() == [.back])
+        stand.screen(desk)
+        stand.host.reconcile()
+        #expect(stand.news().isEmpty)
+        // Its history is read while a chat is searched: it is seen for that.
+        stand.terminal.isFinding = true
+        #expect(stand.news() == [.claim(49)])
+        stand.terminal.endFind()
+        #expect(stand.news() == [.back])
+        stand.screen(desk)
+        stand.host.showTalk(1, as: .terminal)
+        #expect(stand.news() == [.claim(49)] && stand.terminal.shown === own)
+    }
+
+    @Test func rowsThatAreReadBackStayAsTheyAre() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        stand.terminal.ingest(.output(Data((0..<120).map { "row \($0)\r\n" }.joined().utf8)))
+        try #require(stand.terminal.beginPan())
+        _ = stand.terminal.pages.move(-18, on: stand.terminal)
+        stand.terminal.finishPan()
+        try #require(stand.terminal.showingHistory)
+        _ = stand.news()
+        stand.host.active(false)
+        #expect(!stand.news().contains(.back))
+        stand.host.active(true)
+        #expect(!stand.news().contains(.claim(49)))
+        // At its end again it is claimed.
+        stand.terminal.bottom()
+        #expect(stand.news().contains(.claim(49)))
+    }
+
+    @Test func aWindowOfAnotherSizeIsClaimedOnceItsViewIsAtRest() async throws {
+        let stand = try await Stand()
+        defer { stand.ends() }
+        stand.settles()
+        let view = UIView()
+        stand.terminal.observe(view) {}
+        stand.host.reshaped()
+        stand.host.reconcile()
+        stand.terminal.fit(open)
+        #expect(stand.news().isEmpty)
+        try await stand.until { stand.wire.said.contains(.claim(100)) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(stand.news() == [.claim(100)])
+        // What was measured in the last window is no size of this one.
+        stand.terminal.observe(view, nil)
+        stand.host.reshaped()
+        #expect(stand.terminal.grid == nil)
+        withExtendedLifetime(view) {}
+    }
+}

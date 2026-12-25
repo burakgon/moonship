@@ -1770,9 +1770,9 @@ struct EngineTests {
         second.ingest(.attached(45, 27, 0))
         let phone = try #require(second.live)
         second.ingest(.attached(164, 57, 0))
-        #expect(second.landing === phone && second.live?.columns == 164)
+        #expect(second.shown === phone && second.live?.columns == 164)
         second.ingest(.attached(45, 27, 0))
-        #expect(second.landing == nil && second.live?.columns == 45)
+        #expect(second.shown === second.live && second.live?.columns == 45)
         host.expanded = true
         host.reconcile()
         for pane in [first, second] {
@@ -1792,7 +1792,7 @@ struct EngineTests {
         #expect(pipe.sent.count == count)
         host.active(false)
         let released = pipe.sent.count
-        first.selectSize()
+        first.comes()
         #expect(pipe.sent.count == released)
     }
 

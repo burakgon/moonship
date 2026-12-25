@@ -326,7 +326,7 @@ final class Terminal: Identifiable {
         guard !isClosing else { return false }
         if interactive { return true }
         if needsScreenRefresh && !raw && facts.exitStatus == nil { return true }
-        guard let host, visible != nil || landing != nil || (keyboard && host.online && !raw),
+        guard let host, visible != nil || (keyboard && host.online && !raw),
             facts.exitStatus == nil, shellIssue == nil,
             host.state == .suspended || host.state == .dialing || host.online
         else { return false }
@@ -385,20 +385,41 @@ final class Terminal: Identifiable {
     var locked: UInt8 = 0
     var grid: GridSize?
     @ObservationIgnored var paneFrame: CGRect?
-    @ObservationIgnored private(set) var landing: Screen?
+    @ObservationIgnored private var fitting = FittingScreen<Screen>()
+    @ObservationIgnored private var patience: Task<Void, Never>?
     @ObservationIgnored private var selectedUntil: ContinuousClock.Instant?
+    /// What fitted here before is in sight, and not what goes on.
+    var holds: Bool { fitting.holds }
+    /// What a person sees of it: nothing for the moment in which its first
+    /// screen comes in another viewer's size and this phone's is on its way.
+    var shown: Screen? { holds ? fitting.kept : visible }
 
-    private func holdFrame(_ preview: Screen) {
-        guard landing !== preview else { return }
-        landing = preview
-        Task { [weak self, weak preview] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, let preview, landing === preview else { return }
-            landing = nil
+    /// Somebody looks at it. What fitted before stays for a moment at the
+    /// most, once there is something that goes on.
+    private func looks() {
+        guard holds, ready, patience == nil, !unseen, host?.canInteract == true else { return }
+        patience = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            patience = nil
+            turn.gaveUp()
+            fitting.show()
             redraw()
         }
     }
-    var isFinding = false
+
+    private func looksAway() {
+        patience?.cancel()
+        patience = nil
+        let held = holds
+        fitting.leave(fits: live.map { turn.owns($0.columns, $0.rows) } ?? true)
+        if holds != held { redraw() }
+    }
+
+    /// While it is searched, a chat shows its Terminal.
+    var isFinding = false {
+        didSet { if isFinding != oldValue, showsChatView || supportsChat { host?.reconcile() } }
+    }
     var query = ""
     var selection: (CellPoint, CellPoint)? { didSet { redraw() } }
     // During a hinge transition SwiftUI can mount the new canvas before
@@ -419,10 +440,10 @@ final class Terminal: Identifiable {
     @ObservationIgnored private var resizing: Task<Void, Never>?
     @ObservationIgnored private var lookup: Task<Void, Never>?
     @ObservationIgnored private var scrolling: Task<Void, Never>?
-    @ObservationIgnored private var requested: GridSize?
+    @ObservationIgnored private var turn = SizeTurn()
+    /// The size that is told once the view has come to rest in it.
+    @ObservationIgnored private var resting: GridSize?
     @ObservationIgnored private var deferredFit = false
-    @ObservationIgnored private var claimed = false
-    @ObservationIgnored private var selectionPending = false
     @ObservationIgnored private var wantedTop: UInt64?
     @ObservationIgnored private var inFlightTop: UInt64?
     @ObservationIgnored private var firstKnown: UInt64 = 0
@@ -462,14 +483,27 @@ final class Terminal: Identifiable {
         guard previewOnly != enabled else { return }
         previewOnly = enabled
         if enabled {
-            if requested != nil { releaseSize() }
+            leave()
             keyboard = false
             modifiers = 0
             locked = 0
-        } else if !raw, ready, stream != nil, let top = historyTop ?? evictedTop {
-            scroll(to: top)
+            return
         }
+        turn.come()
+        if !raw, ready, stream != nil, let top = historyTop ?? evictedTop { scroll(to: top) }
     }
+
+    /// A chat stands in its place, and it has no size here then. Its history
+    /// and its keys stay as they are: Find shows it again.
+    private(set) var covered = false
+    func cover(_ covered: Bool) {
+        guard self.covered != covered else { return }
+        self.covered = covered
+        if covered { leave() } else { turn.come() }
+    }
+
+    /// Nobody can see it here.
+    private var unseen: Bool { previewOnly || covered || host?.inFront != true }
 
     var canSwitchStream: Bool {
         ready && !isClosing && !isFinding && !readingHistory && selection == nil
@@ -507,9 +541,7 @@ final class Terminal: Identifiable {
         ready = false
         next = nil
         remaining = 0
-        claimed = false
-        requested = nil
-        resizing?.cancel()
+        stopResting()
         stopMomentum()
     }
 
@@ -572,7 +604,7 @@ final class Terminal: Identifiable {
     func switchStream() {
         stopRetry()
         releaseViewer()
-        selectionPending = false
+        turn.lost()
         selectedUntil = nil
     }
 
@@ -588,11 +620,14 @@ final class Terminal: Identifiable {
             }
             stopRetry()
             releaseViewer()
+            turn.lost()
         }
         guard retry == nil, !needsScreenRefresh, !finishedScreen else { return }
         resizingLiveStream = false
         ready = false
         viewer = bridge
+        // Its size goes ahead: the first screen that comes has it already.
+        tellSize(attaching: true)
         do {
             stream = try bridge.subscribe(.attach(id)) { [weak self, weak bridge] result in
                 guard let self, let bridge, host?.bridge === bridge, viewer === bridge else { return }
@@ -610,38 +645,32 @@ final class Terminal: Identifiable {
                     viewerEnded(on: bridge, error: error)
                 }
             }
-            if let grid { fit(grid, force: true) }
         } catch { viewerEnded(on: bridge, error: error) }
     }
 
-    func detach() {
+    /// It is not looked at here any more, or its line is `lost`.
+    func detach(lost: Bool = false) {
         pendingOpen = nil
         endKeyPresses()
         stopRetry()
         finishedScreen = false
-        landing = nil
+        looksAway()
         stopMomentum()
         pages.reset()
         previewOnly = false
+        covered = false
         shellReader?.cancel()
         shellReader = nil
         rawPipe?.close()
         rawPipe = nil
-        claimed = false
-        selectionPending = false
-        selectedUntil = nil
-        if let stream {
-            try? viewer?.present(id, size: nil)
-            viewer?.discard(stream)
-        }
+        giveBack(lost ? turn.lost() : turn.left())
+        if let stream { viewer?.discard(stream) }
         viewer = nil
         stream = nil
         resizingLiveStream = false
         ready = false
         next = nil
-        requested = nil
         deferredFit = false
-        resizing?.cancel()
         lookup?.cancel()
         scrolling?.cancel()
         scrolling = nil
@@ -664,24 +693,30 @@ final class Terminal: Identifiable {
         evictedTop = top
         firstKnown = 0
         live = nil
-        landing = nil
+        fitting.clear()
         next = nil
         match = nil
     }
 
-    func releaseSize() {
-        claimed = false
-        selectionPending = false
-        selectedUntil = nil
-        requested = nil
+    /// Nobody looks at it here any more: who does at the computer has it in
+    /// their own size again.
+    private func leave() {
         deferredFit = false
-        resizing?.cancel()
-        try? host?.bridge?.present(id, size: nil)
+        giveBack(turn.left())
+        looksAway()
     }
 
-    func restoreSize() {
-        if let grid, requested == nil { fit(grid, force: true) }
+    /// The app goes behind another one. The rows that somebody reads back here
+    /// stay as they are: in another width they would not be found again.
+    func goesBehind() { if !readingHistory { leave() } }
+
+    private func giveBack(_ had: Bool) {
+        selectedUntil = nil
+        stopResting()
+        if had { try? host?.bridge?.present(id, size: nil) }
     }
+
+    func restoreSize() { tellSize() }
 
     func ingest(_ reply: Reply) {
         switch reply {
@@ -750,17 +785,13 @@ final class Terminal: Identifiable {
         resizingLiveStream = false
         pages.reset()
         if !raw && !previewOnly { next?.keepRecentHistory() }
-        // During a handoff an older viewer can publish an intervening
-        // desktop-sized grid. Keep the last frame that fit this pane until
-        // its replacement lands. Input always uses the actual live modes.
-        if let selectedUntil, selectedUntil > .now, !readingHistory, let grid, let next, let prior = landing ?? live,
-            prior.columns == grid.columns, prior.rows == grid.rows,
-            next.columns != grid.columns || next.rows != grid.rows
-        {
-            holdFrame(prior)
-        } else {
-            landing = nil
-        }
+        // Keep the last frame that fit this pane while its own size is on its
+        // way. During a handoff an older viewer can also publish an intervening
+        // desktop-sized grid. Input always uses the actual live modes.
+        let fitted = live.map { turn.owns($0.columns, $0.rows) } == true
+        let fits = raw || next.map { turn.came($0.columns, $0.rows) } == true
+        let waits = turn.asked || unseen && live != nil || selectedUntil.map { $0 > .now } == true
+        fitting.came(after: live, fitted: fitted, fits: fits, waits: waits && !readingHistory)
         let marked: (CellPoint, CellPoint)? =
             if let live, let selection, historyTop == nil, evictedTop == nil {
                 next?.place(selection, of: live)
@@ -769,9 +800,14 @@ final class Terminal: Identifiable {
         readPasteMode(soon: false)
         let mouse = live?.tracksMouse == true
         if takesTaps != mouse { takesTaps = mouse }
-        claimed = false
         next = nil
         ready = true
+        if holds {
+            looks()
+        } else {
+            patience?.cancel()
+            patience = nil
+        }
         if lastOpened == nil { lastOpened = .now }
         if repairingView {
             repairingView = false
@@ -836,50 +872,77 @@ final class Terminal: Identifiable {
         fit(grid)
     }
 
-    func fit(_ value: GridSize, force: Bool = false) {
-        guard !previewOnly else { return }
+    /// Its view has this size now.
+    func fit(_ value: GridSize) {
+        guard !previewOnly, !covered else { return }
         if grid != value { grid = value }
-        guard selectionPending || force || value != requested else { return }
-        if deferResize(value) {
+        tellSize()
+    }
+
+    private func stopResting() {
+        resizing?.cancel()
+        resting = nil
+    }
+
+    /// Tells the computer how large it is here, where there is something to
+    /// tell. It is attached, or about to be.
+    private func tellSize(attaching: Bool = false) {
+        looks()
+        guard let size = grid, takesSize(attaching: attaching) else { return }
+        if deferResize(size) {
             deferredFit = true
             return
         }
-        guard host?.canInteract == true, raw || stream != nil else { return }
-        if selectionPending {
-            claimSelection(value)
+        let due = turn.due(size)
+        guard due != .nothing else { return stopResting() }
+        if due == .now, !raw {
+            stopResting()
+            return tell(size)
+        }
+        guard resting != size else { return }
+        resizing?.cancel()
+        resting = size
+        resizing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(due == .now ? 0 : 65))
+            guard !Task.isCancelled, let self else { return }
+            resting = nil
+            // A deferred fold or reopened keyboard changes the grid without starting a new timer.
+            guard grid == size, takesSize(), turn.due(size) != .nothing else { return }
+            if deferResize(size) {
+                deferredFit = true
+            } else {
+                tell(size)
+            }
+        }
+    }
+
+    /// The line may have yet to prove that it still goes: who comes back has
+    /// it in this phone's size one way sooner.
+    private func takesSize(attaching: Bool = false) -> Bool {
+        guard !previewOnly, !covered, let host else { return false }
+        return raw ? host.canInteract : host.takesSizes && (attaching || stream != nil)
+    }
+
+    private func tell(_ size: GridSize) {
+        guard !raw else {
+            turn.told(size)
+            resizeLocalScreen(size.columns, size.rows)
+            rawPipe?.resize(
+                columns: Int(size.columns), rows: Int(size.rows),
+                width: Int(size.columns) * Int(size.cellWidth), height: Int(size.rows) * Int(size.cellHeight))
+            redraw()
             return
         }
-        requested = value
-        resizing?.cancel()
-        resizing = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(force ? 0 : 65))
-            // A deferred fold or reopened keyboard changes the grid without starting a new timer.
-            guard let self, !Task.isCancelled, grid == value, let host, host.canInteract else {
-                if !Task.isCancelled { self?.requested = nil }
-                return
+        guard let bridge = host?.bridge else { return }
+        do {
+            if turn.owed {
+                try bridge.claim(id, size: size, visibleColumns: live?.columns ?? 0, visibleRows: live?.rows ?? 0)
+                selectedUntil = .now + .milliseconds(400)
+            } else {
+                try bridge.present(id, size: size)
             }
-            if deferResize(value) {
-                requested = nil
-                deferredFit = true
-                return
-            }
-            if raw {
-                resizeLocalScreen(value.columns, value.rows)
-                rawPipe?.resize(
-                    columns: Int(value.columns), rows: Int(value.rows),
-                    width: Int(value.columns) * Int(value.cellWidth), height: Int(value.rows) * Int(value.cellHeight))
-                redraw()
-                return
-            }
-            do {
-                try host.bridge?.present(id, size: value)
-            } catch {
-                if !Task.isCancelled {
-                    requested = nil
-                    host.notice = error.localizedDescription
-                }
-            }
-        }
+            turn.told(size)
+        } catch { host?.notice = error.localizedDescription }
     }
 
     func resizeLocalScreen(_ columns: UInt16, _ rows: UInt16) {
@@ -898,27 +961,28 @@ final class Terminal: Identifiable {
         if isFinding && !query.isEmpty { find(fresh: true) }
     }
 
-    /// A user selecting a pane is input even when UIKit reuses the
-    /// canvas, or when the first keyboard event is still seconds away.
-    /// The first measurement consumes this intent for a brand new pane.
-    func selectSize() {
-        guard !previewOnly, !raw, let host, host.canInteract, host.showing, stream != nil else { return }
-        selectionPending = true
-        selectedUntil = .now + .milliseconds(400)
-        if let grid { fit(grid) }
+    /// A person comes to it: it is asked for in the size of this screen, and
+    /// taken from whoever has it. Selecting a pane is that even when UIKit
+    /// reuses the canvas, or when the first keyboard event is still seconds
+    /// away. A brand new pane is claimed by its first measurement.
+    func comes(rest: Bool = false) {
+        guard !previewOnly, !covered, !raw else { return }
+        turn.come(rest: rest)
+        tellSize()
     }
 
-    private func claimSelection(_ value: GridSize) {
-        guard let bridge = host?.bridge else { return }
-        do {
-            try bridge.claim(id, size: value, visibleColumns: live?.columns ?? 0, visibleRows: live?.rows ?? 0)
-            resizing?.cancel()
-            requested = value
-            claimed = true
-            selectionPending = false
-        } catch {
-            host?.notice = error.localizedDescription
-        }
+    /// The window has another size, as where the phone was folded or turned.
+    /// It is claimed in the one that its view takes with that; without a view,
+    /// nothing that was measured in the last window holds.
+    func reshaped() {
+        guard !raw else { return }
+        if observers.isEmpty { grid = nil } else { comes(rest: true) }
+    }
+
+    /// The person turns to it again, and it was here all the time. Another
+    /// viewer may have taken it meanwhile.
+    func attended() {
+        if let live, !turn.owns(live.columns, live.rows) { reclaimSize() }
     }
 
     /// Older desktops follow the shared focus by mounting a fresh
@@ -932,14 +996,12 @@ final class Terminal: Identifiable {
         reclaimSize()
     }
 
+    /// A finger or a key is on it: whoever had it, it is this phone's now. Once
+    /// for each screen that comes.
     func reclaimSize() {
-        guard !previewOnly, !readingHistory, !claimed, let grid, let live, let host, host.canInteract, !raw,
-            let bridge = host.bridge
+        guard !previewOnly, !covered, !raw, !readingHistory, !turn.claimed, live != nil, host?.canInteract == true
         else { return }
-        do {
-            try bridge.claim(id, size: grid, visibleColumns: live.columns, visibleRows: live.rows)
-            claimed = true
-        } catch { host.notice = error.localizedDescription }
+        comes()
     }
 
     /// `receipt` is told once whether the computer has it. A shell of its own

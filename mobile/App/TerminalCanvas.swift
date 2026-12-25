@@ -577,13 +577,13 @@ final class GridView: UIView {
     @discardableResult
     private func arrange(as edge: CABasicAnimation? = nil) -> Bool {
         guard let painter, let terminal, area.width >= 20, area.height >= 12,
-            let screen = terminal.landing ?? terminal.visible
+            let screen = terminal.shown
         else { return false }
         let room = painter.fit(area, scale: scale)
         let row = painter.cell.height
         let own = !terminal.previewOnly && screen.columns == room.columns
         let waits = own && screen.rows != room.rows
-        let live = terminal.landing != nil || !terminal.showingHistory
+        let live = terminal.holds || !terminal.showingHistory
         var top = area.minY
         if !waits {
             pulled = 0
@@ -666,7 +666,7 @@ final class GridView: UIView {
             }
             return
         }
-        guard let screen = terminal.landing ?? terminal.visible, !area.isEmpty else {
+        guard let screen = terminal.shown, !area.isEmpty else {
             surface.clear()
             return
         }
@@ -705,7 +705,7 @@ final class GridView: UIView {
     /// drag them, so that its first step has none to draw.
     private func warm() {
         guard clock == nil, let painter, let terminal, !terminal.pages.active,
-            let screen = terminal.landing ?? terminal.visible, screen.rows > 0
+            let screen = terminal.shown, screen.rows > 0
         else { return }
         let deadline = CACurrentMediaTime() + Self.ahead
         pictures.wake()
@@ -743,7 +743,7 @@ final class GridView: UIView {
     }
 
     private func hit(at point: CGPoint) -> GridProjection.Hit? {
-        guard let painter, terminal?.landing == nil, let screen = terminal?.visible else { return nil }
+        guard let painter, terminal?.holds == false, let screen = terminal?.visible else { return nil }
         let front = planes.front
         let adjusted = CGPoint(
             x: point.x, y: point.y - front.top + (terminal?.pages.rowAdjustment ?? 0) * rowHeight)
@@ -802,6 +802,8 @@ final class GridView: UIView {
             terminal.selection = nil
             return
         }
+        // Whoever touches it has it, whatever else the tap is for.
+        if active { terminal.reclaimSize() }
         let point = tap.location(in: self)
         if let screen = terminal.visible, let hit = hit(at: point) {
             let link = terminal.pages.link(
@@ -832,7 +834,6 @@ final class GridView: UIView {
             return
         }
         guard terminal.keepsControls else { return }
-        terminal.reclaimSize()
         if !Preferences.shared.keyBar.manual { terminal.keyboard = true }
     }
 

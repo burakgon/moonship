@@ -183,6 +183,7 @@ extension Computer {
         guard let terminal = terminals[id] else { return }
         terminal.talkForm = form
         show(terminal, form)
+        reconcile()
         guard choosing else { return }
         let saved = form == .terminal ? "terminal" : nil
         if profile.talkForm != saved {
@@ -195,6 +196,7 @@ extension Computer {
     func endTalk(_ id: TerminalID) {
         guard let terminal = terminals[id], terminal.talkShown else { return }
         show(terminal, .terminal)
+        reconcile()
     }
 
     private func show(_ terminal: Terminal, _ form: ConversationForm) {

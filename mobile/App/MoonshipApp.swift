@@ -323,7 +323,11 @@ struct WindowRoot: View {
         }
         .onChange(of: fleet.openPages.isEmpty) { _, away in if away { fleet.panelDismissed?() } }
         // What came under a page or a sheet is read as that is gone.
-        .onChange(of: fleet.sessionInSight) { _, inSight in if inSight { fleet.current?.readInFront() } }
+        .onChange(of: fleet.sessionInSight) { _, inSight in
+            guard inSight else { return }
+            fleet.current?.readInFront()
+            fleet.current?.attended()
+        }
         .onChange(of: fleet.pendingClose == nil) { fleet.panelDismissed?() }
         .onChange(of: roomForPanes, initial: true) { _, room in fleet.roomForPanes = room }
         .onChange(of: alone, initial: true) { _, alone in fleet.visibility = alone == nil ? .all : .detailOnly }
@@ -332,7 +336,10 @@ struct WindowRoot: View {
         }
         .background {
             Color.clear
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { window = $0 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                    window = $0
+                    fleet.window(is: $0)
+                }
                 .ignoresSafeArea(.keyboard)
             NavigationEvents(fleet: fleet)
             FilePickers(picker: fleet.picker)

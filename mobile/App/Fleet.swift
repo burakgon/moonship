@@ -703,6 +703,14 @@ final class Fleet {
         }
     }
 
+    @ObservationIgnored private var windowSize: CGSize?
+
+    /// The app's window has this size, whatever stands in it.
+    func window(is size: CGSize) {
+        if let windowSize, windowSize != size { for host in computers { host.reshaped() } }
+        windowSize = size
+    }
+
     func scene(_ phase: ScenePhase) {
         guard !finished else { return }
         activeScene = phase == .active

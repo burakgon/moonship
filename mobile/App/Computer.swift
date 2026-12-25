@@ -77,6 +77,11 @@ final class Computer: Identifiable {
     private(set) var checking = false
     private(set) var connectionID = UUID()
     var canInteract: Bool { online && !checking && !background }
+    /// Its work is in sight and the app in front.
+    var inFront: Bool { showing && !background }
+    /// It can be told how large a Terminal is here: also while its line has yet
+    /// to prove that it still goes.
+    var takesSizes: Bool { inFront && bridge?.ready == true }
     var allowsRoamingInput: Bool {
         !background && !userStopped && profile.usesMosh && (online || state == .suspended || state == .dialing)
     }
@@ -667,7 +672,9 @@ final class Computer: Identifiable {
                         }
                     }
                     client.onSizeFailure = { [weak self] id, error in
-                        guard let self, token == generation, online, visible.contains(id) else { return }
+                        // One that went while the phone was away is no news: the
+                        // list that says so is on its way.
+                        guard let self, token == generation, canInteract, visible.contains(id) else { return }
                         notice = error.localizedDescription
                     }
                     client.onLatency = { [weak self, weak client] ms in
@@ -763,11 +770,15 @@ final class Computer: Identifiable {
                         }
                         // Only after the host and Keeper have both matched.
                         // Avoid a second round trip on a high-latency network.
-                        // No sizing, focusing or input until the new Sidebar
-                        // confirms the terminal is present in this workspace.
+                        // No focusing or input until the new Sidebar confirms
+                        // the terminal is present in this workspace. Its size
+                        // goes ahead, or the first screen would come in another
+                        // viewer's.
                         if knownKeeper, showing, !background, let selected {
                             let terminal = terminals[selected] ?? Terminal(id: selected, host: self)
                             earlyScreen = terminal
+                            place(terminal)
+                            if fitOnShow { terminal.comes() }
                             terminal.attach()
                         }
                         try client.subscribe(.programs, single: true) { [weak self] event in
@@ -1437,21 +1448,13 @@ final class Computer: Identifiable {
             if profile.mode == .moonship { terminals[id]?.detach() } else { terminals[id]?.setPreviewOnly(false) }
         }
         visible = next
-        let editing = activeDocument != nil
+        for id in next { if let terminal = terminals[id] { place(terminal) } }
+        claimOnShow()
         for id in next {
             guard let terminal = terminals[id] else { continue }
-            // An editor or transcript can keep the current snapshot, but
-            // has no input responder or cell grid to claim the desktop size.
-            terminal.setPreviewOnly(editing || terminal.showingChat)
             if profile.mode == .moonship { terminal.attach() } else { terminal.restoreSize() }
         }
         guard profile.mode == .moonship else { return }
-        if fitOnShow, showing, canInteract, bridge?.ready == true, let selected, visible.contains(selected),
-            terminals[selected] != nil
-        {
-            fitOnShow = false
-            for id in group?.ids ?? [] { terminals[id]?.selectSize() }
-        }
         standby.setVisible(wantsStandby)
         recent.removeAll { next.contains($0) || terminals[$0] == nil }
         recent.append(contentsOf: next)
@@ -1459,6 +1462,32 @@ final class Computer: Identifiable {
         focusChanged()
         readInFront()
     }
+
+    /// An editor or transcript in a terminal's place can keep the current
+    /// snapshot, but has no input responder or cell grid to claim the desktop
+    /// size. Nor has a chat.
+    private func place(_ terminal: Terminal) {
+        terminal.setPreviewOnly(activeDocument != nil || terminal.showingChat)
+        terminal.cover(terminal.showsChatView && !terminal.isFinding)
+    }
+
+    /// Whoever comes to the work has what they see of it in the size of this
+    /// screen: at once, or with the first word on the next line.
+    private func claimOnShow() {
+        guard fitOnShow, profile.mode == .moonship, let selected, visible.contains(selected),
+            terminals[selected] != nil
+        else { return }
+        fitOnShow = false
+        for id in group?.ids ?? [] { terminals[id]?.comes() }
+    }
+
+    /// The app's window has another size: the phone was folded or turned, or
+    /// stands beside another app.
+    func reshaped() { for terminal in terminals.values { terminal.reshaped() } }
+
+    /// The person turns to the work again, and it was there all the time: a
+    /// sheet lay over it, or the app switcher.
+    func attended() { for id in visible { terminals[id]?.attended() } }
 
     /// What comes in the session in front while the person looks at it is
     /// read, and waits for them no longer: its computer is told so, once each
@@ -1594,7 +1623,7 @@ final class Computer: Identifiable {
         projects.disconnect()
         conversations.disconnect()
         connectionID = UUID()
-        earlyScreen?.detach()
+        earlyScreen?.detach(lost: true)
         earlyScreen = nil
         checkingSince = nil
         checking = false
@@ -1603,7 +1632,7 @@ final class Computer: Identifiable {
         activeProbe?.cancel()
         activeProbe = nil
         (focusedTerminal, toldSeen) = (nil, [])
-        for terminal in terminals.values where !keepingMosh || terminal.roaming == nil { terminal.detach() }
+        for terminal in terminals.values where !keepingMosh || terminal.roaming == nil { terminal.detach(lost: true) }
         visible = []
         let old = bridge
         bridge = nil
@@ -1649,10 +1678,12 @@ final class Computer: Identifiable {
             standby.setVisible(false)
             for id in visible {
                 terminals[id]?.endKeyPresses()
-                terminals[id]?.releaseSize()
+                terminals[id]?.goesBehind()
             }
+            earlyScreen?.goesBehind()
         } else if online && returning {
             verifyPath()
+            claimOnShow()
         } else if state == .suspended && !userStopped {
             connect()
         } else if returning && state == .dialing {
