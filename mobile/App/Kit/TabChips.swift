@@ -21,9 +21,63 @@ struct TabSign: View {
     }
 }
 
+/// Tabs in one line. Each is as wide as it is while all of them fit into what
+/// is seen of the line. Where they do not, the longest give way first, and no
+/// more than it takes for every tab to stay in sight. Only a line that scrolls
+/// even so holds each to a measure, which leaves the beginning of the next one
+/// in sight. Android's strip goes by the same rule (`nameRoom`).
+struct TabLine: Layout {
+    /// What is seen of the line at once; nothing until it is known.
+    let room: CGFloat?
+    /// How wide each may be in a line that scrolls.
+    let measure: CGFloat
+    private static let between: CGFloat = 2
+    /// What the open tab leaves of the line to those on both sides of it.
+    private static let next: CGFloat = 72
+
+    /// How wide one of `tabs` may be in a line that has `room` for them.
+    static func most(_ tabs: [CGFloat], room: CGFloat, least: CGFloat) -> CGFloat {
+        var left = room
+        for (at, tab) in tabs.sorted().enumerated() {
+            let each = left / CGFloat(tabs.count - at)
+            // A hair of what was measured is no reason to cut a name.
+            if tab > each + 0.5 { return max(each, least) }
+            left -= tab
+        }
+        return .infinity
+    }
+
+    private func sizes(_ tabs: Subviews) -> [CGSize] {
+        let whole = tabs.map { $0.sizeThatFits(.unspecified) }
+        guard let room else { return whole }
+        let most = Self.most(
+            whole.map(\.width), room: room - Self.between * CGFloat(max(0, tabs.count - 1)),
+            least: max(92, min(measure, room - Self.next)))
+        return zip(tabs, whole).map { tab, size in
+            size.width > most ? tab.sizeThatFits(ProposedViewSize(width: most, height: nil)) : size
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = sizes(subviews)
+        return CGSize(
+            width: sizes.map(\.width).reduce(0, +) + Self.between * CGFloat(max(0, sizes.count - 1)),
+            height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (tab, size) in zip(subviews, sizes(subviews)) {
+            tab.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(size))
+            x += size.width + Self.between
+        }
+    }
+}
+
 /// The workspace's tabs as one slim strip, for the bar's row (or the cover's
 /// first row): each tab its sign and its name, the open one on a field plane
-/// of its own. It scrolls; the tab it cuts at the end fades out, and the open
+/// of its own. A long name is cut in its middle, so that both its ends are
+/// read. The line scrolls; the tab it cuts at the end fades out, and the open
 /// tab is brought to the middle. A long press offers Rename and Close, or
 /// the caller's own menu of the tab.
 ///
@@ -54,6 +108,11 @@ struct TabChips<ID: Hashable>: View {
     var menu: ((ID) -> AnyView)?
     /// Whether tabs stand past the strip's two ends, out of sight.
     @State private var past = Past()
+    /// How much is seen of it at once.
+    @State private var room: CGFloat?
+    /// A finger moved it since the open tab was brought to the middle.
+    @State private var moved = false
+    @ScaledMetric(relativeTo: .footnote) private var measure: CGFloat = 200
 
     private struct Past: Equatable {
         var start = false
@@ -73,27 +132,32 @@ struct TabChips<ID: Hashable>: View {
 
     var body: some View {
         ScrollViewReader { reader in
+            let bring = {
+                moved = false
+                reader.scrollTo(selected, anchor: .center)
+            }
             strip
-                .onAppear { reader.scrollTo(selected, anchor: .center) }
-                .onChange(of: selected) { _, now in
-                    withAnimation { reader.scrollTo(now, anchor: .center) }
-                }
+                .onAppear(perform: bring)
+                .onChange(of: selected) { withAnimation { bring() } }
                 // A bar lays its item out more than once, and a tab may come or
                 // go beside the open one: it is brought to the middle again.
                 .onGeometryChange(for: CGFloat.self) {
                     $0.size.width
-                } action: { _ in
-                    reader.scrollTo(selected, anchor: .center)
+                } action: {
+                    room = $0
                 }
-                .onChange(of: tabs.map(\.id)) {
-                    reader.scrollTo(selected, anchor: .center)
-                }
+                .onChange(of: room) { bring() }
+                .onChange(of: tabs.map(\.id)) { bring() }
+                // A new chat gets its name while it is open: grown by that, it
+                // would stand half past the end.
+                .onChange(of: tabs.first { $0.id == selected }?.title) { if !moved { bring() } }
+                .onScrollPhaseChange { _, phase in if phase == .interacting { moved = true } }
         }
     }
 
     private var strip: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 2) {
+            TabLine(room: room, measure: measure) {
                 ForEach(tabs) { chip($0) }
             }
             .background { KeepsSwipes() }
@@ -132,7 +196,7 @@ struct TabChips<ID: Hashable>: View {
                 TabSign(sign: tab.sign, agent: tab.agent, shell: tab.shell, symbol: tab.symbol)
                 Text(verbatim: tab.title)
                     .font(.footnote.weight(on ? .semibold : .regular))
-                    .lineLimit(1)
+                    .lineLimit(1).truncationMode(.middle)
             }
             .foregroundStyle(on ? Color.primary : Ink.secondary)
             .padding(.horizontal, 10).frame(minHeight: 28)
