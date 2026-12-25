@@ -377,6 +377,29 @@ import UIKit
         try await talk.until { talk.reads("It is fixed.") && !talk.reads("make check") }
     }
 
+    /// A command that ran unasked says what let it once it is opened, under
+    /// what it printed; its line alone does not.
+    @Test func aStepThatRanUnaskedSaysWhatLetItOnceOpened() async throws {
+        let computer = try await ScriptedComputer([:])
+        defer { computer.stop() }
+        let host = computer.host
+        let terminal = Terminal(id: 5, host: host)
+        let feed = terminal.chatFeed()
+        let fleet = Fleet(windows: ProfileWindows())
+        func height(_ more: [String: Any], open: Bool) throws -> CGFloat {
+            let json: [String: Any] = ["id": "r", "kind": "step", "verb": "run", "title": "Ran", "what": "rm -rf x"]
+            let item = try #require(ChatItem(json: json.merging(more) { $1 }))
+            let row = ChatStep(item: item, open: open, host: host, terminal: terminal, feed: feed) {}
+            return UIHostingController(rootView: row.environment(fleet))
+                .sizeThatFits(in: CGSize(width: 370, height: 10_000)).height
+        }
+        let why = ["why": "Allowed without asking, by CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS."]
+        #expect(try height(why, open: false) == height([:], open: false))
+        for more in [[:], ["out": "gone"], ["diff": "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"]] {
+            #expect(try height(more.merging(why) { $1 }, open: true) > height(more, open: true) + 15, "\(more)")
+        }
+    }
+
     /// All rows of the turn at work stand in one cell. In the largest text the
     /// time of a step was drawn over its command there.
     @Test func everyRowOfACellHasItsWholeHeight() async throws {

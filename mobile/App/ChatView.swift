@@ -905,6 +905,13 @@ struct ChatStep: View {
                 .padding(.leading, mark + ChatType.gap).padding(.top, 4).padding(.bottom, 6)
             }
             if open { detail.padding(.top, 4).padding(.bottom, ChatType.gap) }
+            // What let it run without asking, in the quiet ink of a thought.
+            if open, let why = item["why"]?.string, !why.isEmpty {
+                Text(verbatim: ChatVisible.text(ChatWords.sentences(why))).chatFont(size: ChatType.line)
+                    .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .padding(.leading, mark + ChatType.gap).padding(.bottom, ChatType.gap)
+                    .accessibilityIdentifier("chat-step-why")
+            }
         }
     }
 

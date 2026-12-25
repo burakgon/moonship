@@ -340,7 +340,8 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
     val json = item.json
     val verb = json.optString("verb")
     val cut = ((json.opt("cut") as? Number)?.toInt() ?: 0) > 0
-    val opens = json.has("diff") || item.out.isNotEmpty() || verb == "agent" || verb == "run" && item.copied.isNotEmpty() || cut
+    val why = json.optString("why")
+    val opens = json.has("diff") || item.out.isNotEmpty() || verb == "agent" || verb == "run" && item.copied.isNotEmpty() || cut || why.isNotEmpty()
     val open = room.opened[item.id] == true
     val doing = item.state == "doing"
     val stop = doing && stops(item)
@@ -369,6 +370,8 @@ internal fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, it
             if (json.opt("cut") == true) WorkNote(t(R.string.chat_cut_whole), ink.muted)
             // An agent that told only part of it says so, in its words.
             json.optString("partial").takeIf { it.isNotEmpty() }?.let { WorkNote(said(it), ink.warning) }
+            // What let it run without asking, in the quiet ink of a thought.
+            if (why.isNotEmpty()) WorkNote(saidSentences(why), ink.muted, Modifier.testTag("step-why-${item.id}"))
         }
     }
 }

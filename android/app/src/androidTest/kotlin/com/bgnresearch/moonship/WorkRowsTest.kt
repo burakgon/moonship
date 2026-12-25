@@ -116,6 +116,29 @@ internal class WorkRowsTest {
         }
     }
 
+    /** What let something run that is asked about else stands under it once it is opened, in the words of the phone; its line alone says nothing of it. */
+    @Test fun whatLetAStepRunUnaskedIsSaidOnceItIsOpened() {
+        val name = "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"
+        draw {
+            tells(running("t", 1), step("s1", "t", "run").put("at", 2).put("what", "rm -rf x").put("why", "Allowed without asking, by $name."),
+                step("s2", "t", "tool").put("at", 3).put("why", "Allowed without asking, by $name."), step("s3", "t", "tool").put("at", 4), more = works)
+        }
+        ui.onNodeWithTag("step-s3").assertHasNoClickAction()
+        for (id in listOf("s1", "s2")) {
+            assertFalse(there("step-why-$id"))
+            ui.onNodeWithTag("step-$id").performClick()
+            seen("step-why-$id")
+            assertTrue(at("step-why-$id").top >= at("step-$id").bottom - 1)
+        }
+        for (language in listOf("en", "tr")) for (text in listOf(1f, 2f)) {
+            main { shown = Shown(360.dp, text = text, language = language) }
+            seen("step-why-s2")
+            val said = ui.onNodeWithTag("step-why-s2").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+            assertEquals(said, language == "en", said.startsWith("Allowed without asking"))
+            assertTrue(said, name in said)
+        }
+    }
+
     /** The last answer's buttons say what they do; those of the answers before it are their signs, which begin where the words over them do. */
     @Test fun onlyTheNewestAnswersButtonsHaveTheirWords() {
         draw { tells(turn("t1").put("at", 1), words("x1", "t1", "Both are back.").put("at", 2), turn("t2").put("at", 3), words("x2", "t2", "It is done.").put("at", 4)) }
