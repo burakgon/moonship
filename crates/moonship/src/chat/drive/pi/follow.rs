@@ -46,6 +46,9 @@ const GIVEN: Duration = Duration::from_secs(10);
 /// The most the extension holds a message that begins a turn: a moment
 /// longer than Moonship may take to keep the files.
 const HOLDS: Duration = Duration::from_secs(7);
+/// How long a message that Pi's file has goes on as a turn though Pi was not
+/// seen at work at it: a busy computer tells its Status so much later.
+const AHEAD: Duration = Duration::from_secs(1);
 /// How often it is given one again while Pi sums up its conversation.
 const SUMS_UP: Duration = Duration::from_millis(500);
 /// What Pi says in its Status while it does.
@@ -147,6 +150,9 @@ pub struct Follow {
     served: Vec<String>,
     grow: Grow,
     said: Said,
+    /// The turn that runs in its file, and until when it goes on though Pi
+    /// waits.
+    ahead: Option<(String, Instant)>,
     /// The items of the conversation that were told, each as far as it was.
     known: HashMap<String, Far>,
     events: Vec<Event>,
@@ -185,6 +191,7 @@ impl Follow {
             told,
             served: Vec::new(),
             grow: Grow::default(),
+            ahead: None,
             known: HashMap::new(),
             events: Vec::new(),
             over: false,
@@ -206,7 +213,8 @@ impl Follow {
     /// Reads the conversation so far.
     pub fn read(&mut self) {
         let told = std::mem::take(&mut self.told);
-        self.heard(told);
+        // What stands open there from before was left so.
+        self.heard(told, Duration::ZERO);
     }
 
     pub fn folder(&self) -> &str {
@@ -219,8 +227,9 @@ impl Follow {
     }
 
     /// What the Core told: a new conversation is read from its start, the
-    /// Status asks or no longer does.
-    fn heard(&mut self, mut told: Told) {
+    /// Status asks or no longer does. A turn that is new in the file may be
+    /// `ahead` of the Status by so much.
+    fn heard(&mut self, mut told: Told, ahead: Duration) {
         let asks = told.status == "blocked" && told.kind != "auth";
         let anew = crate::chat::drive::follow::counted_anew(&self.told, &told, self.asking);
         if !asks {
@@ -247,11 +256,7 @@ impl Follow {
             self.stopped = None;
         }
         self.grow();
-        // A turn the file leaves open while Pi waits has ended.
-        if self.said.running() && !self.works() {
-            self.said.finish();
-            self.tell(false);
-        }
+        self.left_open(Instant::now(), ahead);
         if anew {
             self.asking = Some(self.told.reports);
         }
@@ -260,6 +265,25 @@ impl Follow {
             self.ask_card();
         }
         self.tell_state();
+    }
+
+    /// Ends a turn that the file leaves open though Pi waits: at once where
+    /// it was answered or Pi was seen at work in it. Its file has the next
+    /// message a moment before its Status does, and a turn ended for that
+    /// would leave its answer to a second one.
+    fn left_open(&mut self, now: Instant, ahead: Duration) {
+        let Some(turn) = self.said.turn() else { return };
+        let until = match self.ahead.take() {
+            _ if self.works() || self.said.answered() => now,
+            Some((of, until)) if of == turn => until,
+            _ => now + ahead,
+        };
+        if self.works() || now < until {
+            self.ahead = Some((turn, until));
+            return;
+        }
+        self.said.finish();
+        self.tell(false);
     }
 
     /// Pi shows conversation `session` now, in `file` where that is known:
@@ -293,7 +317,10 @@ impl Follow {
         if let Some(end) = self.extension.end(self.grow.rows()) {
             anew |= self.grow.ends(end.as_deref(), &mut self.said, &folder);
         }
-        if anew && !self.works() {
+        // Back at a message, its turn is over, also where Undo brings that
+        // back; a new message begins one here.
+        let over = |turn: String| self.said.answered() || self.said.moved.is_some() || self.known.contains_key(&turn);
+        if anew && !self.works() && self.said.turn().is_some_and(over) {
             self.said.finish();
         }
         self.tell(anew);
@@ -511,7 +538,7 @@ impl Follow {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE),
             Some(Ok(told)) => {
                 self.extension.unknown = None;
-                self.heard(told);
+                self.heard(told, AHEAD);
             }
             Some(Err(why)) if Watch::closed(&why) => self.end(CLOSED),
             Some(Err(_)) if self.shows_more(now) => {}
@@ -1026,7 +1053,7 @@ impl Driver for Follow {
         std::mem::swap(&mut self.watch, watch);
         self.extension = Extension::new(Line::new(self.watch.terminal, told.pid));
         self.told.pid = told.pid;
-        self.heard(told.clone());
+        self.heard(told.clone(), AHEAD);
         Ok(())
     }
 
@@ -1325,6 +1352,70 @@ mod line {
             _ => None,
         }).collect();
         assert_eq!(ends, [None, Some("done".to_owned())]);
+    }
+
+    /// Its file has the next message a moment before its Status does, on a
+    /// busy computer a longer one: a turn ended for that left its answer to a
+    /// second one.
+    #[test]
+    fn a_turn_that_pis_file_has_before_its_status_does_is_one_with_its_answer() {
+        let at = |status: &str| Told { status: status.into(), kind: String::new(), ..told() };
+        let ahead = Duration::from_secs(60);
+        let file = crate::chat::unsent::state().unwrap().join("ahead-of-its-status.jsonl");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let row = |id: &str, follows: &str, message: &str| {
+            use std::io::Write;
+            let mut out = std::fs::OpenOptions::new().create(true).append(true).open(&file).unwrap();
+            writeln!(out, r#"{{"type":"message","id":"{id}","parentId":{follows},"timestamp":"2026-12-25T16:11:49.000Z","message":{message}}}"#).unwrap();
+        };
+        let asked = r#"{"role":"user","content":"Draw"}"#;
+        let answered = r#"{"role":"assistant","content":[{"type":"text","text":"Drawn"}],"stopReason":"stop"}"#;
+        let turns = |follow: &mut Follow| -> Vec<(String, bool)> {
+            follow.events().iter().filter_map(|event| match event {
+                Event::Set(item) if item.str("kind") == Some("turn") => Some((item.str("id").unwrap().to_owned(), item.get("end").is_some())),
+                _ => None,
+            }).collect()
+        };
+        let turn = |id: &str, ended: bool| (format!("t-{id}"), ended);
+        // One left open before the chat was: over.
+        row("e1", "null", asked);
+        let start = Instant::now();
+        let mut follow = follower(at("idle"), start);
+        follow.grow = super::Grow::at(Some(file.clone()), 0);
+        follow.read();
+        assert_eq!(turns(&mut follow), [turn("e1", false), turn("e1", true)]);
+        // The next has its Status late, and is over with it.
+        row("e2", r#""e1""#, asked);
+        follow.heard(at("idle"), ahead);
+        follow.heard(at("idle"), ahead);
+        assert_eq!(turns(&mut follow), [turn("e2", false)]);
+        follow.heard(at("working"), ahead);
+        row("e3", r#""e2""#, answered);
+        follow.heard(at("working"), ahead);
+        assert!(turns(&mut follow).is_empty());
+        follow.heard(at("done"), ahead);
+        assert_eq!(turns(&mut follow), [turn("e2", true)]);
+        // One that was answered before anybody saw Pi at work, and one that
+        // Pi was at work in and left: over at once.
+        row("e4", r#""e3""#, asked);
+        row("e5", r#""e4""#, answered);
+        follow.heard(at("done"), ahead);
+        assert_eq!(turns(&mut follow), [turn("e4", false), turn("e4", true)]);
+        row("e6", r#""e5""#, asked);
+        follow.heard(at("working"), ahead);
+        follow.heard(at("idle"), ahead);
+        assert_eq!(turns(&mut follow), [turn("e6", false), turn("e6", true)]);
+        // One that Pi never was at work in: over after that while.
+        row("e7", r#""e6""#, asked);
+        follow.heard(at("idle"), ahead);
+        assert_eq!(turns(&mut follow), [turn("e7", false)]);
+        follow.left_open(start + 2 * ahead, ahead);
+        assert_eq!(turns(&mut follow), [turn("e7", true)]);
+        // A message sent after going back is a turn of its own from there,
+        // late as its Status is.
+        row("e8", r#""e3""#, asked);
+        follow.heard(at("idle"), ahead);
+        assert_eq!(turns(&mut follow), [turn("e8", false)]);
     }
 
     #[test]

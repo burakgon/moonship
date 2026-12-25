@@ -89,6 +89,11 @@ impl Said {
         self.turn.as_ref().map(|(id, _)| id.clone())
     }
 
+    /// Whether the last answer in it said how it ends.
+    pub fn answered(&self) -> bool {
+        self.end.is_some()
+    }
+
     /// Ends the turn that runs, as its last answer said, else done: nothing
     /// more of it will come.
     pub fn finish(&mut self) {
