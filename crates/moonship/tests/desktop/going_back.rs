@@ -605,8 +605,9 @@ fn a_chat_with_pi_goes_back_and_begins_anew_as_every_chat_does() {
 /// program is asked it answers late then, as with a long conversation to
 /// read first.
 struct Far {
-    pair: Pair,
+    /// It ends before the computers go, or it writes in a home that is gone.
     app: App,
+    pair: Pair,
     /// Its Terminal, and that of the other workspace there.
     id: String,
     atlas: String,
