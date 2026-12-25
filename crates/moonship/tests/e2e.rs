@@ -16023,6 +16023,32 @@ fn quitting_an_old_window_cannot_install_over_a_newer_app() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn an_update_that_came_before_a_restart_does_not_come_again() {
+    let ms = Moonship::new();
+    let current = env!("CARGO_PKG_VERSION");
+    let installed = ms.dir.join("Applications/Moonship.app");
+    make_bundle(&installed, current, BUNDLE_ID);
+    let came = ms.dir.join("home/Library/Caches/com.bgnresearch.moonship/updates/99.0.0/unpacked/Moonship.app");
+    // Where it would come from, there is nothing.
+    let feed = ms.dir.join("update.txt");
+    std::fs::write(&feed, format!("version 99.0.0\nurl file://{}/absent.zip\n", ms.dir.display())).unwrap();
+    let update = || {
+        let out = ms.command_from(&installed.join("Contents/MacOS/moonship"), &["update"])
+            .env("MOONSHIP_UPDATE_FEED", format!("file://{}", feed.display()))
+            .env("MOONSHIP_UPDATE_TRUST", format!("identifier \"{BUNDLE_ID}\""))
+            .output().unwrap();
+        (out.status.success(), bundle_version(&installed))
+    };
+    // One that is not signed as it must be is thrown away.
+    make_bundle(&came, "99.0.0", "com.example.other");
+    assert_eq!(update(), (false, current.to_owned()));
+    assert!(!came.exists());
+    make_bundle(&came, "99.0.0", BUNDLE_ID);
+    assert_eq!(update(), (true, "99.0.0".to_owned()));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn a_newly_installed_core_retires_only_older_queued_apps() {
     let ms = Moonship::new();
     let installed = ms.dir.join("Applications/Moonship.app");

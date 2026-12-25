@@ -134,8 +134,9 @@ version brings, on signed installations: save your work, then choose
 **Ask First** under **Updates** in Settings checks without downloading.
 
 Run `moonship update --check` to check the feed and `moonship update` to
-install a newer signed release. Use `updates = off` in settings to stop
-automatic checks. A Handoff keeps existing programs running.
+install a newer signed release. A download that broke off goes on from there
+the next time. Use `updates = off` in settings to stop automatic checks. A
+Handoff keeps existing programs running.
 
 ## Build and test
 

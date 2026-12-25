@@ -8,10 +8,12 @@
 //! line see the same state. The words of `answer` are those of
 //! `Request::Hear` (target/parity/road-0300/w1/hear/WIRE.md).
 use crate::chat::js::J;
+use crate::download::{QUIET, Wanted};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// What a program in a Terminal is told it cannot do (`who::TABLE`).
@@ -344,21 +346,11 @@ fn get(f: &Files, model: &Model) -> Result<(), String> {
         let _ = std::fs::remove_file(&f.part);
     }
     if size_of(&f.part) < model.size {
-        let status = Command::new("/usr/bin/curl")
-            .args(["--disable", "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https"])
-            .args(["--retry", "3", "--connect-timeout", "20", "--speed-time", "60", "--speed-limit", "1024", "--continue-at", "-", "--output"])
-            .arg(&f.part)
-            .arg(url(model))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| format!("curl could not start: {e}"))?;
-        if !status.status.success() {
-            let said = String::from_utf8_lossy(&status.stderr);
-            let said = said.lines().next().unwrap_or("").trim_start_matches("curl: ").to_owned();
-            return Err(format!("The download stopped: {said}. Download again to go on from where it stopped."));
-        }
+        let wanted = Wanted { url: &url(model), protocols: "=https", size: model.size, quiet: QUIET };
+        // Whether it is the model is told below, as of one that was there.
+        wanted
+            .fetch(&f.part, |_| Ok(()), &AtomicBool::new(false), || ())
+            .map_err(|ended| format!("The download stopped: {ended}. Download again to go on from where it stopped."))?;
     }
     if size_of(&f.part) != model.size {
         return Err("The download ended short. Download again to go on from where it stopped.".into());

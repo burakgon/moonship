@@ -32,6 +32,7 @@ mod consult;
 mod conversations;
 mod cookies;
 mod directory;
+mod download;
 mod forward;
 mod core;
 mod crash;

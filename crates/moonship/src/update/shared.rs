@@ -1,5 +1,12 @@
-use crate::sys;
-use std::{fmt, path::Path};
+use crate::{
+    download::{Ended, Wanted},
+    sys,
+};
+use std::{
+    fmt, fs,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
 
 /// A version, as three numbers.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -86,6 +93,29 @@ impl super::Source {
         (curl.wait().ok()?.success() && read.is_ok() && bytes.len() <= MAX as usize)
             .then_some(bytes)
     }
+}
+
+/// What has come of the file `name` of an update, in the cache. The name
+/// tells it from the same file of any other version or build.
+pub(super) fn part(cache: &Path, name: &str) -> PathBuf {
+    cache.join(format!("{name}.part"))
+}
+
+/// Throws away what came of all files but these.
+pub(super) fn leave_only(cache: &Path, parts: &[PathBuf]) {
+    for path in fs::read_dir(cache).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        if path.extension().is_some_and(|end| end == "part") && !parts.contains(&path) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// Brings a file of an update, and goes on with what an earlier try left.
+pub(super) fn bring(wanted: &Wanted, part: &Path, right: impl Fn(&Path) -> Result<(), String>) -> Result<(), Ended> {
+    wanted.fetch(part, right, &AtomicBool::new(false), || ()).map_err(|ended| match ended {
+        Ended::Broken(why) => Ended::Broken(format!("The download stopped: {why}. Try again to go on from where it stopped.")),
+        ended => Ended::Refused(format!("could not download {}: {ended}", wanted.url)),
+    })
 }
 
 /// Holds the updates' cache for one update at a time.

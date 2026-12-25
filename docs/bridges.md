@@ -126,6 +126,9 @@ you type there in that moment is lost. The programs in the terminals there run
 on. A package and the Mac’s app are updated by their own updater, which can take
 a few minutes; the row says so.
 
+On a slow line Moonship is downloaded for as long as something comes. If that
+breaks off, or you cancel it, the next press goes on from there.
+
 Nothing is updated without a press, and no program in a terminal can do it. A
 newer Moonship is left alone, and one that somebody else installed for
 everybody is named, not replaced. A computer that isn’t connected is not

@@ -8,6 +8,7 @@
 mod delta;
 
 use crate::cli;
+use crate::download::{Ended, QUIET, Wanted};
 use crate::sys;
 use crate::wire::{Reply, Request};
 use std::fs;
@@ -206,23 +207,15 @@ fn property(app: &Path, key: &str) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-/// Fetches `url` to `to`, or to memory with `to` none.
-fn download(source: &Source, url: &str, to: Option<(&Path, usize)>) -> Result<Vec<u8>, String> {
+/// What the feed says: a few lines, so that this may end by the clock.
+fn read(source: &Source) -> Result<Vec<u8>, String> {
     let mut curl = Command::new("/usr/bin/curl");
     curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2"]);
     curl.args(["--proto", source.protocols, "--proto-redir", "=https"]);
-    curl.args(["--connect-timeout", "10", "--retry-max-time", "45"]);
-    match to {
-        // A feed is a few lines.
-        None => curl.args(["--max-time", "30", "--max-filesize", "65536"]),
-        Some((path, max)) => {
-            let timeout = if max <= delta::MAX_DOWNLOAD { "300" } else { "900" };
-            curl.args(["--max-time", timeout, "--max-filesize"]).arg(max.to_string()).arg("--output").arg(path)
-        }
-    };
-    let out = curl.arg("--url").arg(url).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
+    curl.args(["--connect-timeout", "10", "--retry-max-time", "45", "--max-time", "30", "--max-filesize", "65536"]);
+    let out = curl.arg("--url").arg(&source.feed).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {
-        return Err(format!("could not fetch {url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!("could not fetch {}: {}", source.feed, String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(out.stdout)
 }
@@ -238,7 +231,7 @@ fn run(tool: &str, args: &[&Path]) -> Result<(), String> {
 
 /// The newest release, if it is newer than this version.
 pub fn check(source: &Source) -> Result<Option<Release>, String> {
-    let feed = download(source, &source.feed, None)?;
+    let feed = read(source)?;
     let release = Release::parse(&String::from_utf8_lossy(&feed)).ok_or("the feed tells no version and address")?;
     Ok((release.version > Version::current()).then_some(release))
 }
@@ -308,6 +301,31 @@ enum Package<'a> {
     Zip(&'a str),
 }
 
+impl Package<'_> {
+    /// Where it comes to in the cache.
+    fn part(self, cache: &Path, version: Version) -> PathBuf {
+        match self {
+            Package::Delta(a) | Package::Compact(a) => shared::part(cache, &a.digest),
+            Package::Zip(_) => shared::part(cache, &version.to_string()),
+        }
+    }
+
+    /// Has it come to `part`. Of a ZIP the feed tells no more than where it
+    /// is: what is wrong with one shows as it is unpacked.
+    fn bring(self, source: &Source, part: &Path) -> Result<(), Ended> {
+        let (url, size, told) = match self {
+            Package::Delta(a) | Package::Compact(a) => (a.url.as_str(), a.bytes, Some(a)),
+            Package::Zip(url) => (url, MAX_ARCHIVE, None),
+        };
+        let wanted = Wanted { url, protocols: source.protocols, size: size as u64, quiet: QUIET };
+        shared::bring(&wanted, part, |file| match told {
+            Some(asset) if fs::metadata(file).map_err(|e| e.to_string())?.len() != asset.bytes as u64 => Err("incomplete update".into()),
+            Some(asset) if !matches_digest(file, &asset.digest) => Err("update checksum mismatch".into()),
+            _ => Ok(()),
+        })
+    }
+}
+
 /// Check the signed base executable and downloaded assets without
 /// bringing an entire archive into the App.
 fn matches_digest(file: &Path, expected: &str) -> bool {
@@ -316,23 +334,12 @@ fn matches_digest(file: &Path, expected: &str) -> bool {
         .is_ok_and(|out| out.status.success() && out.stdout.starts_with(expected.as_bytes()))
 }
 
-fn unpack(source: &Source, bundle: &Path, dir: &Path, package: Package<'_>) -> Result<PathBuf, String> {
+/// Unpacks what came to `part` in `dir`, which is new.
+fn unpack(bundle: &Path, dir: &Path, part: &Path, package: Package<'_>) -> Result<PathBuf, String> {
     let file = dir.join("download");
     let unpacked = dir.join("unpacked");
-    let (url, limit) = match package {
-        Package::Delta(a) | Package::Compact(a) => (a.url.as_str(), a.bytes),
-        Package::Zip(url) => (url, MAX_ARCHIVE),
-    };
-    download(source, url, Some((&file, limit)))?;
-    if let Package::Delta(asset) | Package::Compact(asset) = package {
-        let size = fs::metadata(&file).map_err(|e| e.to_string())?.len();
-        if size != asset.bytes as u64 {
-            return Err("incomplete update".into());
-        }
-        if !matches_digest(&file, &asset.digest) {
-            return Err("update checksum mismatch".into());
-        }
-    }
+    fs::DirBuilder::new().mode(0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::rename(part, &file).map_err(|e| e.to_string())?;
     fs::create_dir(&unpacked).map_err(|e| e.to_string())?;
     match package {
         Package::Delta(_) => {
@@ -349,7 +356,7 @@ fn unpack(source: &Source, bundle: &Path, dir: &Path, package: Package<'_>) -> R
     let _ = fs::remove_file(file);
     let app = unpacked.join("Moonship.app");
     if !app.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        return Err(format!("{url} does not contain Moonship.app"));
+        return Err("the update does not contain Moonship.app".into());
     }
     Ok(app)
 }
@@ -383,8 +390,9 @@ fn compress_resources(source: &Source, app: &Path, dir: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// A failed attempt never contributes files to the next attempt. Check
-/// the signed version on every path, including after resource compression.
+/// A failed attempt contributes nothing to the next but what came of a
+/// download that broke. Check the signed version on every path, including
+/// after resource compression.
 pub fn fetch(source: &Source, release: &Release, cache: &Path, bundle: &Path) -> Result<PathBuf, String> {
     let dir = cache.join(release.version.to_string());
     let patch = release.delta.as_ref().filter(|patch| {
@@ -396,17 +404,32 @@ pub fn fetch(source: &Source, release: &Release, cache: &Path, bundle: &Path) ->
         release.compact.as_ref().map(Package::Compact),
         Some(Package::Zip(&release.url)),
     ];
+    // One that came whole before Moonship was quit does not come again.
+    let ready = dir.join("unpacked/Moonship.app");
+    if verify(source, &ready, release.version).is_ok() {
+        return Ok(ready);
+    }
+    let parts = packages.iter().flatten().map(|package| package.part(cache, release.version));
+    shared::leave_only(cache, &parts.collect::<Vec<_>>());
     let _ = fs::remove_dir_all(&dir);
     for package in packages.into_iter().flatten() {
-        fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let result = unpack(source, bundle, &dir, package).and_then(|app| {
-            verify(source, &app, release.version)?;
-            #[cfg(target_os = "macos")]
-            compress_resources(source, &app, &dir)?;
-            Ok(app)
-        });
+        let part = package.part(cache, release.version);
+        let result = match package.bring(source, &part) {
+            // The next try goes on with it. No larger one is begun instead.
+            Err(Ended::Broken(why)) => return Err(why),
+            Err(ended) => Err(ended.to_string()),
+            Ok(()) => unpack(bundle, &dir, &part, package).and_then(|app| {
+                verify(source, &app, release.version)?;
+                #[cfg(target_os = "macos")]
+                compress_resources(source, &app, &dir)?;
+                Ok(app)
+            }),
+        };
         match result {
-            Ok(app) => return Ok(app),
+            Ok(app) => {
+                shared::leave_only(cache, &[]);
+                return Ok(app);
+            }
             Err(why) => {
                 let _ = fs::remove_dir_all(&dir);
                 if matches!(package, Package::Zip(_)) {
@@ -515,6 +538,8 @@ pub fn open(bundle: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::download::tests::{Server, give};
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
     #[test]
     fn a_version_is_three_numbers_compared_in_turn() {
@@ -559,5 +584,30 @@ mod tests {
         ] {
             assert!(parse(&format!("delta {current} {hash} {fields}")).delta.is_none());
         }
+    }
+    #[test]
+    fn a_line_that_broke_begins_nothing_larger_and_the_next_try_goes_on() {
+        let cache = std::env::temp_dir().join(format!("ms-update-{}", std::process::id()));
+        fs::create_dir_all(&cache).unwrap();
+        let well = Arc::new(AtomicBool::new(false));
+        let is_well = well.clone();
+        let full = Server::new(move |_, from, client| {
+            if is_well.load(Ordering::Relaxed) { give(client, from, 5, &b"hello"[from as usize..]) } else { Ok(()) }
+        });
+        let zip = Server::new(|_, from, client| give(client, from, 5, b"hello"));
+        let digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"; // of "hello"
+        let release = Release::parse(&format!("version 99.0.0\nurl {}\nxz 5 {digest} {}\n", zip.url, full.url)).unwrap();
+        let source = Source { feed: String::new(), trust: TRUST.into(), protocols: "=http", original: None };
+        let part = shared::part(&cache, digest);
+        fs::write(&part, "hel").unwrap();
+        let why = fetch(&source, &release, &cache, Path::new("/nowhere")).unwrap_err();
+        assert!(why.starts_with("The download stopped: ") && part.exists(), "{why}");
+        assert_eq!((full.asked(), zip.asked()), (vec![3; 3], vec![]));
+        // What came whole is no Moonship: only then the next one is asked for.
+        well.store(true, Ordering::Relaxed);
+        assert!(fetch(&source, &release, &cache, Path::new("/nowhere")).is_err());
+        assert_eq!((full.asked().len(), zip.asked()), (4, vec![0]));
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 0);
+        fs::remove_dir_all(&cache).unwrap();
     }
 }

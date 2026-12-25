@@ -5,7 +5,9 @@ mod shared;
 pub use shared::{Lock, Version};
 
 use crate::{
-    cli, sys,
+    cli,
+    download::{QUIET, Wanted},
+    sys,
     wire::{Reply, Request},
 };
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -158,7 +160,8 @@ impl Drop for Temp {
     }
 }
 
-fn fetch_url(url: &str, max: u64, path: Option<&Path>) -> Result<Vec<u8>, String> {
+/// What is at `url`: a few lines, so that this may end by the clock.
+fn fetch_url(url: &str, max: u64) -> Result<Vec<u8>, String> {
     let mut curl = Command::new("/usr/bin/curl");
     curl.args([
         "--disable",
@@ -175,13 +178,10 @@ fn fetch_url(url: &str, max: u64, path: Option<&Path>) -> Result<Vec<u8>, String
         "--connect-timeout",
         "10",
         "--max-time",
-        if path.is_some() { "900" } else { "30" },
+        "30",
         "--max-filesize",
         &max.to_string(),
     ]);
-    if let Some(path) = path {
-        curl.arg("--output").arg(path);
-    }
     let got = curl.arg("--url").arg(url).stdin(Stdio::null()).output().map_err(fail)?;
     if !got.status.success() {
         return Err(format!(
@@ -259,8 +259,8 @@ fn verify_for(
 
 pub fn check(_: &Source) -> Result<Option<Release>, String> {
     let url = format!("{RELEASES}/latest/download/linux-x86_64.txt");
-    let manifest = fetch_url(&url, 1024, None)?;
-    let signature = fetch_url(&format!("{url}.sig"), 64, None)?;
+    let manifest = fetch_url(&url, 1024)?;
+    let signature = fetch_url(&format!("{url}.sig"), 64)?;
     let dir = cache();
     fs::DirBuilder::new()
         .mode(0o700)
@@ -288,13 +288,21 @@ fn check_archive(release: &Release, file: &Path) -> Result<(), String> {
 }
 
 pub fn fetch(_: &Source, release: &Release, cache: &Path, _: &Path) -> Result<PathBuf, String> {
-    let dest = cache.join(release.version.to_string());
-    let temp = Temp::new(cache)?;
-    let archive = temp.0.join("moonship.tar.xz");
     let version = release.version;
     let url = format!("{RELEASES}/download/v{version}/Moonship-{version}-linux-x86_64.tar.xz");
-    fetch_url(&url, release.bytes, Some(&archive))?;
-    check_archive(release, &archive)?;
+    ready(release, cache, &Wanted { url: &url, protocols: "=https", size: release.bytes, quiet: QUIET })
+}
+
+/// The archive with what signs it, in a folder of their own.
+fn ready(release: &Release, cache: &Path, archive: &Wanted) -> Result<PathBuf, String> {
+    let dest = cache.join(release.version.to_string());
+    let part = shared::part(cache, &release.digest);
+    shared::leave_only(cache, std::slice::from_ref(&part));
+    // One that came whole before Moonship was quit does not come again.
+    let _ = fs::rename(dest.join("moonship.tar.xz"), &part);
+    shared::bring(archive, &part, |file| check_archive(release, file)).map_err(|ended| ended.to_string())?;
+    let temp = Temp::new(cache)?;
+    fs::rename(&part, temp.0.join("moonship.tar.xz")).map_err(fail)?;
     fs::write(temp.0.join("manifest"), &release.manifest).map_err(fail)?;
     fs::write(temp.0.join("signature"), &release.signature).map_err(fail)?;
     if dest.exists() {
@@ -545,6 +553,38 @@ mod tests {
         // Where the file system has no such thing, as this one, that is no
         // fault of the update.
         flushed(Path::new("/proc/sys/fs/epoll")).unwrap();
+    }
+
+    #[test]
+    fn a_download_that_broke_goes_on_with_the_next_try() {
+        use crate::download::tests::{Server, give};
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering::Relaxed}};
+        let cache = Temp::new(&std::env::temp_dir()).unwrap();
+        let digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"; // of "hello"
+        let release = Release { version: Version([99, 0, 0]), bytes: 5, digest: digest.into(), manifest: b"told".into(), signature: b"signed".into() };
+        let well = Arc::new(AtomicBool::new(false));
+        let is_well = well.clone();
+        let server = Server::new(move |number, from, client| match number {
+            0 => give(client, from, 5, b"hel"),
+            _ if is_well.load(Relaxed) => give(client, from, 5, &b"hello"[from as usize..]),
+            _ => client.read(&mut [0]).map(drop),
+        });
+        let archive = Wanted { url: &server.url, protocols: "=http", size: 5, quiet: std::time::Duration::from_secs(3) };
+        let other = shared::part(&cache.0, "of-another-version");
+        fs::write(&other, "old").unwrap();
+        let why = ready(&release, &cache.0, &archive).unwrap_err();
+        assert_eq!(why, "The download stopped: nothing came for 3 seconds. Try again to go on from where it stopped.");
+        assert!(!other.exists());
+        well.store(true, Relaxed);
+        let dir = ready(&release, &cache.0, &archive).unwrap();
+        assert!(server.asked()[0] == 0 && server.asked()[1..].iter().all(|from| *from == 3), "{:?}", server.asked());
+        for (name, holds) in [("moonship.tar.xz", "hello"), ("manifest", "told"), ("signature", "signed")] {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), holds);
+        }
+        // Nothing is left beside it, and it does not come once more.
+        assert_eq!(fs::read_dir(&cache.0).unwrap().count(), 1);
+        let asked = server.asked().len();
+        assert_eq!((ready(&release, &cache.0, &archive), server.asked().len()), (Ok(dir), asked));
     }
 
     #[test]

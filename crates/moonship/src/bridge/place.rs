@@ -4,13 +4,16 @@
 //! updates itself from its own signed releases. Nothing is ever put
 //! anywhere without a person asking for it, and never over a newer one.
 use super::{profile::Host, worker};
-use crate::update::{self, Version};
+use crate::{
+    download::{Ended, QUIET, Wanted},
+    update::{self, Version},
+};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Child,
     sync::{
         Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -48,8 +51,9 @@ fn listed() -> Option<String> {
 const RELEASES: &str = "https://github.com/burakgon/moonship/releases/download";
 /// Longer than this says nothing, the other side is not working.
 const SILENT: Duration = Duration::from_secs(60);
-/// A package there fetches some hundred megabytes by itself.
-const PACKAGE: Duration = Duration::from_secs(15 * 60);
+/// A package there fetches some hundred megabytes by itself and says nothing
+/// meanwhile, however long it takes: ssh ends where the connection does.
+const PACKAGE: Duration = Duration::MAX;
 
 /// How many computers are brought up to date at once: the others wait for
 /// one of them to be through.
@@ -196,12 +200,7 @@ impl Servers {
         }
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&version).map_err(|e| e.to_string())?;
         let url = format!("{RELEASES}/v{}/{file}", env!("CARGO_PKG_VERSION"));
-        once(&path, size, whole, stop, tell, |partial| {
-            let mut curl = Command::new("/usr/bin/curl");
-            curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--proto", "=https", "--proto-redir", "=https"]);
-            curl.args(["--connect-timeout", "10", "--max-time", "300", "--max-filesize"]).arg(size.to_string()).arg("--output").arg(partial).arg("--url").arg(&url);
-            curl
-        })
+        once(&path, &Wanted { url: &url, protocols: "=https", size, quiet: QUIET }, whole, stop, tell)
     }
 }
 
@@ -212,11 +211,11 @@ static FAILED: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
 /// Has the file at `path` fetched by one alone, however many computers wait
 /// for it, in this process or another: the others are told how far that one
 /// is, and go on with what it brought. Where it is stopped, the next of them
-/// takes its place.
-fn once(path: &Path, size: u64, whole: impl Fn(&Path) -> bool, stop: &AtomicBool, tell: &impl Fn(Step), fetch: impl Fn(&Path) -> Command) -> Result<PathBuf, String> {
+/// takes its place, and begins where it ended.
+fn once(path: &Path, from: &Wanted, whole: impl Fn(&Path) -> bool, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<PathBuf, String> {
     let beside = |end: &str| path.with_file_name(format!("{}.{end}", path.file_name().unwrap_or_default().to_string_lossy()));
     let (partial, since) = (beside("part"), Instant::now());
-    let far = || tell(Step::Fetching((partial.metadata().map_or(0, |meta| meta.len()) * 100 / size).min(99) as u8));
+    let far = || tell(Step::Fetching((partial.metadata().map_or(0, |meta| meta.len()) * 100 / from.size).min(99) as u8));
     // It is let go with this file, however this ends.
     let lock = File::options().create(true).truncate(false).write(true).open(beside("lock")).map_err(|e| e.to_string())?;
     while !crate::sys::try_lock(&lock).map_err(|e| e.to_string())? {
@@ -234,24 +233,12 @@ fn once(path: &Path, size: u64, whole: impl Fn(&Path) -> bool, stop: &AtomicBool
     if failed().iter().any(|(of, at)| of == path && *at > since) {
         return no();
     }
-    let _ = fs::remove_file(&partial);
-    let mut child = fetch(&partial).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("curl: {e}"))?;
-    let done = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-            break status.success();
-        }
-        if stop.load(Ordering::Relaxed) {
-            end(&mut child);
-            let _ = fs::remove_file(&partial);
-            return Err("stopped".into());
-        }
-        far();
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    if done && whole(&partial) && fs::rename(&partial, path).is_ok() {
-        return Ok(path.to_owned());
+    let right = |partial: &Path| if whole(partial) { Ok(()) } else { Err("it is another file".to_owned()) };
+    match from.fetch(&partial, right, stop, far) {
+        Ok(()) if fs::rename(&partial, path).is_ok() => return Ok(path.to_owned()),
+        Err(Ended::Stopped) => return Err("stopped".into()),
+        _ => {}
     }
-    let _ = fs::remove_file(&partial);
     let mut failed = failed();
     failed.retain(|(of, _)| of != path);
     failed.push((path.to_owned(), Instant::now()));
@@ -451,6 +438,8 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::download::tests::{Server, give};
+    use std::{net::TcpStream, process::Command};
 
     #[test]
     fn what_is_there_is_read_from_a_few_lines() {
@@ -515,52 +504,98 @@ mod tests {
         }
     }
 
-    /// Has `get` taken by four at once: what each was told and how it ended,
-    /// and how often the program was fetched.
-    fn four(name: &str, fetch: &str, stop: impl Fn(usize) -> bool + Sync) -> (Vec<Result<PathBuf, String>>, usize) {
-        let folder = std::env::temp_dir().join(format!("ms-servers-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).unwrap();
-        let (file, runs) = (folder.join("moonship-server-linux-x86_64.gz"), folder.join("runs"));
+    /// The file of a server: five bytes, "whole".
+    fn whole(path: &Path) -> bool {
+        fs::read(path).is_ok_and(|bytes| bytes == b"whole")
+    }
+
+    fn wanted(server: &Server, seconds: u64) -> Wanted<'_> {
+        Wanted { url: &server.url, protocols: "=http", size: 5, quiet: Duration::from_secs(seconds) }
+    }
+
+    /// A folder for it, away with this.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let folder = Folder(std::env::temp_dir().join(format!("ms-servers-{name}-{}", std::process::id())));
+            let _ = fs::remove_dir_all(&folder.0);
+            fs::create_dir_all(&folder.0).unwrap();
+            folder
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.join("moonship-server-linux-x86_64.gz")
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Has it taken by four at once, each of them until `stop`: how it ended
+    /// for each, and from which byte on the server was asked for it.
+    fn four(name: &str, answer: impl Fn(usize, u64, &mut TcpStream) -> io::Result<()> + Send + Sync + 'static, stop: impl Fn(usize, Step) -> bool + Sync) -> (Vec<Result<PathBuf, String>>, Vec<u64>) {
+        let (folder, server) = (Folder::new(name), Server::new(answer));
         let ended = std::thread::scope(|scope| {
             let asked: Vec<_> = (0..4).map(|n| {
-                let (file, runs, stop) = (&file, &runs, &stop);
+                let (file, server, stop) = (folder.file(), &server, &stop);
                 scope.spawn(move || {
                     // One after another, the first well on its way.
                     std::thread::sleep(Duration::from_millis(60 * n as u64));
-                    let (stopped, whole) = (AtomicBool::new(false), |path: &Path| fs::read(path).is_ok_and(|bytes| bytes == b"whole"));
-                    let begun = Instant::now();
-                    let tell = |_: Step| if stop(n) && begun.elapsed() > Duration::from_millis(300) { stopped.store(true, Ordering::Relaxed) };
-                    once(file, 5, whole, &stopped, &tell, |partial| {
-                        let mut fetched = Command::new("/bin/sh");
-                        fetched.args(["-c", &format!("echo run >> '{}'; {fetch}", runs.display())]).env("TO", partial);
-                        fetched
-                    })
+                    let stopped = AtomicBool::new(false);
+                    let tell = |step| if stop(n, step) { stopped.store(true, Ordering::Relaxed) };
+                    once(&file, &wanted(server, 20), whole, &stopped, &tell)
                 })
             }).collect();
             asked.into_iter().map(|asked| asked.join().unwrap()).collect()
         });
-        let runs = fs::read_to_string(&runs).unwrap_or_default().lines().count();
-        let _ = fs::remove_dir_all(&folder);
-        (ended, runs)
+        (ended, server.asked())
     }
 
     #[test]
     fn a_program_that_four_computers_wait_for_is_downloaded_once() {
-        let (ended, runs) = four("once", "sleep 0.5; printf whole > \"$TO\"", |_| false);
+        let wait = || std::thread::sleep(Duration::from_millis(500));
+        let (ended, asked) = four("once", move |_, from, client| { wait(); give(client, from, 5, b"whole") }, |_, _| false);
         assert!(ended.iter().all(|ended| ended.as_ref().is_ok_and(|file| file.ends_with("moonship-server-linux-x86_64.gz"))), "{ended:?}");
-        assert_eq!(runs, 1);
-        // Nor is what failed tried once more by each who waited for it.
-        let (ended, runs) = four("fails", "sleep 0.5; printf half > \"$TO\"; exit 1", |_| false);
+        assert_eq!(asked, [0]);
+        // Nor is what is not there asked for once more by each who waited.
+        let (ended, asked) = four("fails", move |_, _, client| { wait(); client.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n") }, |_, _| false);
         assert!(ended.iter().all(|ended| ended.as_ref().is_err_and(|why| why.starts_with("Moonship could not be downloaded for it."))), "{ended:?}");
-        assert_eq!(runs, 1);
+        assert_eq!(asked, [0; 3]);
     }
 
     #[test]
     fn a_download_that_is_stopped_for_one_computer_goes_on_for_the_next() {
-        let (ended, runs) = four("stops", "sleep 0.6; printf whole > \"$TO\"", |n| n == 0);
+        let answer = |number: usize, from: u64, client: &mut TcpStream| {
+            give(client, from, 5, if number == 0 { b"wh" } else { &b"whole"[from as usize..] })?;
+            if number == 0 { client.read(&mut [0]).map(drop) } else { Ok(()) }
+        };
+        let (ended, asked) = four("stops", answer, |n, step| n == 0 && step == Step::Fetching(40));
         assert_eq!(ended[0], Err("stopped".into()));
-        assert!(ended[1..].iter().all(Result::is_ok) && runs == 2, "{ended:?} {runs}");
+        assert!(ended[1..].iter().all(Result::is_ok), "{ended:?}");
+        // Where the first one had come to.
+        assert_eq!(asked, [0, 2]);
+    }
+
+    #[test]
+    fn a_download_that_broke_goes_on_with_the_next_press() {
+        let (folder, well) = (Folder::new("breaks"), std::sync::Arc::new(AtomicBool::new(false)));
+        let is_well = well.clone();
+        let server = Server::new(move |number, from, client| match number {
+            0 => give(client, from, 5, b"wh"),
+            _ if is_well.load(Ordering::Relaxed) => give(client, from, 5, &b"whole"[from as usize..]),
+            _ => Ok(()),
+        });
+        let far = Mutex::new(Vec::new());
+        let press = || once(&folder.file(), &wanted(&server, 3), whole, &AtomicBool::new(false), &|step| far.lock().unwrap().push(step));
+        assert!(press().is_err_and(|why| why.starts_with("Moonship could not be downloaded for it.")));
+        well.store(true, Ordering::Relaxed);
+        far.lock().unwrap().clear();
+        assert_eq!(press(), Ok(folder.file()));
+        assert_eq!((server.asked().last(), far.lock().unwrap().first()), (Some(&2), Some(&Step::Fetching(40))));
     }
 
     #[test]
