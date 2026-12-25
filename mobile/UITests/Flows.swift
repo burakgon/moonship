@@ -7713,7 +7713,20 @@ final class Flows: XCTestCase {
         let row = app.buttons["workspace-row-" + name].firstMatch
         if !row.waitForExistence(timeout: 10) { for _ in 0..<5 where !row.exists { turnList(up: true) } }
         XCTAssertTrue(row.exists, app.debugDescription)
+        lift(row)
         return row
+    }
+
+    /// A row right over the foot of the screen goes up a little: a tap on it
+    /// there is the places'.
+    private func lift(_ row: XCUIElement) {
+        let window = app.windows.firstMatch
+        guard row.frame.maxY > window.frame.maxY - 150 else { return }
+        let start = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: row.frame.midX, dy: window.frame.midY + 100))
+        start.press(
+            forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)), withVelocity: .slow,
+            thenHoldForDuration: 0.2)
     }
 
     /// Changes of a work in several repositories, from its row in the list.
