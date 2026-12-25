@@ -1358,6 +1358,7 @@ internal class ReelWheel(private val claude: Boolean) {
         val sign = if (notches < 0) -1 else 1
         if (sign != turned) {
             unanswered = 0
+            lessStride = 0.0
             hears()
             clear()
         }
@@ -1584,7 +1585,7 @@ internal class ReelWheel(private val claude: Boolean) {
         }
         // A late answer tells as much of how far it goes for a notch.
         if (!waits && now - last > patience && (notchesSent != 0 || !tells) && sent.none { isDue(it, now) }) {
-            if (tells && ended == 0) learn()
+            if (tells && ended == 0) learn() else if (tells) lessStride = 0.0
             clear()
             tells = true
         }
@@ -1592,12 +1593,14 @@ internal class ReelWheel(private val claude: Boolean) {
 
     /**
      * The program stands still again: how far it went tells how it goes. Where it went less far than it does otherwise, the text may have
-     * ended there: that counts once it is seen twice.
+     * ended there: that counts once it went on the same way, and again no further.
      */
     private fun learn() {
         val notches = abs(notchesSent).toDouble()
         val gaits = abs(gaitsSent)
         val rows = abs(rowsGone).toDouble()
+        val twice = lessStride
+        lessStride = 0.0
         if (rows == 0.0) return
         beyond = 0
         if (!claude && notches >= 4 && rows > notches * stride * 1.25) {
@@ -1608,9 +1611,7 @@ internal class ReelWheel(private val claude: Boolean) {
             lessGain = true
         }
         val each = if (gain == Gain.GROWS) pace ?: min(stride, maxOf(1.0, nearest(rows / gaits))) else maxOf(1.0, nearest(rows / notches))
-        val twice = lessStride == each
-        lessStride = 0.0
-        if (each >= stride || twice) stride = each else lessStride = each
+        if (each >= stride || each == twice) stride = each else lessStride = each
     }
 
     /**

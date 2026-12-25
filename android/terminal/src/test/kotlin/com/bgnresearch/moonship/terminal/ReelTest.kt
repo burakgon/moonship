@@ -817,6 +817,33 @@ class ReelTest {
         flick(4.0)
         assertEquals(ReelWheel.Gain.EVEN, pager.gain)
         assertEquals(1.0, pager.stride, 0.0)
+        // Three rows for each are known at once. That it goes less far counts once it went on, and again no further: its text may have ended.
+        fun scroll(wheel: ReelWheel, at: Double, rows: Int): Double {
+            for (packet in 0 until 4) {
+                val now = at + packet * 0.05
+                val sent = wheel.notches(12.0, 30.0, now, exactly = false)
+                if (rows > 0) wheel.went(rows * sent, now + 0.02, known = false)
+            }
+            wheel.expire(at + 1.2, many = null)
+            return at + 2.2
+        }
+        val far = ReelWheel(claude = false)
+        var time = scroll(far, 1.0, 3)
+        time = scroll(far, time, 1)
+        assertEquals(3.0, far.stride, 0.0)
+        scroll(far, time, 1)
+        assertEquals(1.0, far.stride, 0.0)
+        // It ran into the end of its text, stood there, and after a turn did so again.
+        val ending = ReelWheel(claude = false)
+        time = scroll(ending, 1.0, 3)
+        time = scroll(ending, time, 1)
+        time = scroll(ending, time, 0)
+        time = scroll(ending, time, 1)
+        assertEquals(3.0, ending.stride, 0.0)
+        assertEquals(-1, ending.notches(-3.0, 30.0, time, exactly = true))
+        assertTrue(ending.went(-3, time + 0.02, known = false))
+        scroll(ending, time + 0.05, 1)
+        assertEquals(3.0, ending.stride, 0.0)
         // Closer notches that go further and further, as Claude Code's do.
         val other = ReelWheel(claude = false)
         assertEquals(1, other.notches(1.0, 30.0, now = 1.0, exactly = false))
