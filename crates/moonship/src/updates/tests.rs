@@ -123,6 +123,9 @@ fn a_restart_cuts_what_was_under_way_and_says_by_what() {
     // Moonship alone was closed; the clock was put right by a second.
     let closed = Book::of_text(&text, (41, 9), boot + 1_000_000).unwrap();
     assert_eq!(states(&closed)[0], "codex Cut(\"Moonship ended\")");
+    // As 0.42.2 kept it on a Mac, which knew no start of the computer.
+    let unknown = Book::of_text(&book.text(mine, 0), (41, 9), boot).unwrap();
+    assert_eq!(states(&unknown)[0], "codex Cut(\"Moonship ended\")");
     // Its numbers go on, so that no window mistakes one for another.
     let mut closed = closed;
     closed.start(vec![asked("pi", &["pi"])]);

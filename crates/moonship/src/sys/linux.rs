@@ -395,6 +395,12 @@ fn booted() -> u64 {
     })
 }
 
+/// When this computer started, on the clock `process` tells starts by: its
+/// first process starts with it.
+pub fn booted_at() -> Option<u64> {
+    Some(process(1)?.started)
+}
+
 /// What the kernel tells now.
 fn told_boot() -> Option<u64> {
     let stat = std::fs::read_to_string("/proc/stat").ok()?;

@@ -1328,6 +1328,14 @@ mod tests {
     }
 
     #[test]
+    fn this_computer_tells_when_it_started() {
+        let started = process(std::process::id() as Pid).unwrap().started;
+        let booted = booted_at().unwrap();
+        // After 2020, and before this very program.
+        assert!((1_577_836_800_000_000..=started).contains(&booted), "{booted} {started}");
+    }
+
+    #[test]
     fn a_process_tells_the_files_it_holds_open_and_no_more_once_it_closed_them() {
         let path = std::env::temp_dir().join(format!("ms-open-{}", std::process::id()));
         let file = std::fs::File::create(&path).unwrap();

@@ -35,8 +35,7 @@ pub(super) struct Updates {
 
 impl Updates {
     pub(super) fn load(owner: restore::Owner) -> Updates {
-        // The first process starts with the computer.
-        let boot = sys::process(1).map_or(0, |first| first.started);
+        let boot = sys::booted_at().unwrap_or(0);
         let book = Book::load(Book::path().as_deref(), owner, boot);
         Updates { kept: Book::default(), book, owner, boot, due: true, ..Updates::default() }
     }

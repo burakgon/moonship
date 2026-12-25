@@ -380,7 +380,9 @@ impl Book {
         if (told.num("keeper").map_or(0, |n| n as u32), number("since")) == owner {
             return Some(book);
         }
-        let why = if boot.abs_diff(number("boot")) > SAME_BOOT { RESTARTED } else { STOPPED };
+        // 0.42.2 could not read on a Mac when that started, and kept a 0.
+        let known = boot != 0 && number("boot") != 0;
+        let why = if known && boot.abs_diff(number("boot")) > SAME_BOOT { RESTARTED } else { STOPPED };
         book.entries.retain(|entry| entry.state != State::Done);
         for entry in &mut book.entries {
             (entry.terminal, entry.shown) = (None, false);

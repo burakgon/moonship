@@ -163,6 +163,24 @@ pub fn parent(pid: Pid) -> Option<Pid> {
     Some(Pid::from_ne_bytes(info[560..564].try_into().ok()?))
 }
 
+/// When this computer started, on the clock `process` tells starts by. Its
+/// first process is root's, of which that tells nothing.
+pub fn booted_at() -> Option<u64> {
+    // CTL_KERN, KERN_BOOTTIME: one `struct timeval`, the seconds in eight
+    // bytes and the microseconds in four, with four to fill it up.
+    let mut asked = [1, 21];
+    let mut time = [0u8; 16];
+    let mut size = time.len();
+    // SAFETY: the buffer holds as many bytes as `size` says.
+    let told = unsafe { sysctl(asked.as_mut_ptr(), 2, time.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    if told != 0 || size != time.len() {
+        return None;
+    }
+    let seconds = i64::from_ne_bytes(time[..8].try_into().ok()?);
+    let micros = i32::from_ne_bytes(time[8..12].try_into().ok()?);
+    Some(u64::try_from(seconds).ok()? * 1_000_000 + u64::try_from(micros).ok()?)
+}
+
 /// What the kernel tells of process `pid`, if it is still running: of one
 /// that has exited, still to be collected by its parent, it tells nothing.
 pub fn process(pid: Pid) -> Option<Process> {
