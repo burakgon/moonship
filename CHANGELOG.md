@@ -1,5 +1,25 @@
 # Moonship release notes
 
+## 0.44.0 · 2026-12-26
+
+- Copy and paste in a terminal of another computer. What you select in Claude Code there is on the clipboard of the computer in front of you, and ⌘V and Ctrl+V paste from it, text and pictures. Moonship let go of what an agent on another computer copied and did not say so.
+- See pictures in the terminal, as in a chat. Claude Code in its full-screen form and Pi show the pictures of a conversation among its lines, on this computer, on a connected one and on your phone. A press on one in Claude Code makes it larger.
+- Open what a terminal names. Hold ⌘, or Ctrl on Linux, and press the path of a picture, a file or a folder. What is in the workspace opens in Files, at the line that is said with it, also on another computer.
+
+### In the terminal
+
+- What an agent copies is on the clipboard at once, also while another window covers Moonship’s. It came only as the window was drawn next, so that you could paste the text of before into the window in front of it.
+- Ctrl+V in an agent on another computer pastes from the computer in front of you. The agent looked at the clipboard of its own computer, which has nothing of yours.
+- Claude Code asks what a terminal can show as it starts: one that runs already shows pictures once you open it anew, and on another computer Moonship 0.44 has to be there too. In its classic form “[Image #1]” stays, and “/tui fullscreen” turns the other form on.
+- Codex draws no pictures in any terminal. Press the path it names, or look at it as a chat.
+- A picture that you open by its path from outside the workspace opens as your system shows pictures, a text in your text editor, and a folder in its own. Nothing is run.
+- Right-click a path for Open and Copy Path. In a program that takes the mouse, as Claude Code in full screen, hold Shift.
+- The small pictures of a conversation are still there after an update of Moonship.
+
+### On your phone (iPhone 152, Android 52)
+
+- A terminal shows the pictures that Claude Code and Pi draw in it, and they move with its text. An older app shows signs in their place.
+
 ## 0.43.0 · 2026-12-26
 
 - Connect your phone with one computer, and it reaches all the others. Press Add All on the phone, and every computer that this one is connected with is there: its terminals, chats, files and the pages of its web servers, with no address, password or code to type. Until now each had to be connected with the phone by itself, and one that the phone could not reach from where you were was out of reach.
