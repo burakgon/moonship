@@ -132,7 +132,7 @@ fn is_return(bytes: &[u8]) -> bool {
 
 /// Whether these bytes only tell where the mouse is, or whether the window
 /// has the keys: nothing was typed.
-fn only_points(mut bytes: &[u8]) -> bool {
+pub(super) fn only_points(mut bytes: &[u8]) -> bool {
     while let Some(rest) = bytes.strip_prefix(b"\x1b[") {
         bytes = match rest {
             [b'I' | b'O', rest @ ..] | [b'M', _, _, _, rest @ ..] => rest,

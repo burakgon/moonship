@@ -2804,6 +2804,24 @@ fn the_app_gives_the_mouse_to_a_program_that_tracks_it() {
     wait_until_sent(&ms, &id, "^[[<0;3;2M^[[<0;3;2m^[[<0;3;2M^[[<32;6;2M^[[<0;6;2m^[[<2;1;1M^[[<2;1;1m^[[<64;2;1M^[[<64;2;1M^[[<65;2;1M");
 }
 
+/// A phone far away can turn the wheel for a program that has ended by then.
+#[test]
+fn a_program_that_takes_no_mouse_is_told_nothing_of_it() {
+    let ms = Moonship::new();
+    let takes = r"printf '\033[?1002h\033[?1006h\033[?1004h'; stty raw -echo; printf 'ready\r\n'; head -c 13 | cat -v";
+    let ends = r"printf '\033[?1002l\033[?1006l\033[?1004l\r\nended\r\n'; exec cat -v";
+    let id = ms.open(&["sh", "-c", &format!("{takes}; {ends}")]);
+    ms.wait_for_screen(&id, |rows| rows[0] == "ready");
+    ms.ok(&["write", &id, "\x1b[<65;3;2M"]);
+    ms.ok(&["write", &id, "\x1b[I"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"^[[<65;3;2M^[[I") && rows.contains(&"ended"));
+    for told in ["\x1b[<65;3;2M", "\x1b[<65;3;2M\x1b[<65;3;2M", "\x1b[I", "\x1b[O", "\x1b[M !!"] {
+        ms.ok(&["write", &id, told]);
+    }
+    ms.ok(&["write", &id, "keys\x1b[A"]);
+    ms.wait_for_screen(&id, |rows| rows.contains(&"keys^[[A"));
+}
+
 #[test]
 fn the_app_pastes_and_reports_focus_as_the_program_asked() {
     let ms = Moonship::new();

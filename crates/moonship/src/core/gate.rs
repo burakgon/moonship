@@ -87,6 +87,19 @@ fn keys(bytes: &[u8]) -> bool {
     !let_go && ![&b"\x1b[<"[..], b"\x1b[M", b"\x1b[I", b"\x1b[O"].iter().any(|told| bytes.starts_with(told))
 }
 
+/// Whether `bytes` only tell where the mouse is, or whether a window has the
+/// keys, and the program did not ask for it. What a phone turned the wheel
+/// for can have ended while that was on its way: the shell after it would
+/// have it typed into its line.
+fn unasked(bytes: &[u8], modes: vt::Modes) -> bool {
+    let asked = match bytes {
+        b"" => true,
+        b"\x1b[I" | b"\x1b[O" => modes.focus_events,
+        _ => modes.mouse != vt::MouseTracking::None,
+    };
+    !asked && sleep::only_points(bytes)
+}
+
 /// One Terminal's, from when it is shut until all that was kept went on, and
 /// a Return need not wait for that any more.
 #[derive(Debug)]
@@ -229,6 +242,9 @@ impl Core {
     /// Input goes to the program in Terminal `id`, however much it is, in
     /// messages the link carries.
     fn pass_on(&mut self, id: u32, bytes: &[u8]) {
+        if self.terminals.get(&id).is_some_and(|t| unasked(bytes, t.screen.modes())) {
+            return;
+        }
         for piece in bytes.chunks(link::PIECE) {
             self.send_keeper(&ToKeeper::Input { id, bytes: piece.to_vec() });
         }
@@ -515,6 +531,25 @@ mod tests {
         }
         for bytes in ["\x1b[<35;10;4M", "\x1b[M !!", "\x1b[I", "\x1b[O", "\x1b[97;1:3u", "\x1b[1;1:3A"] {
             assert!(!keys(bytes.as_bytes()), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_is_told_of_the_mouse_and_of_the_keys_only_where_it_asked() {
+        let modes = |asks: &[u8]| {
+            let mut screen = vt::Screen::new(20, 4);
+            screen.feed(asks);
+            screen.modes()
+        };
+        let (none, mouse, keys) = (modes(b""), modes(b"\x1b[?1002h\x1b[?1006h"), modes(b"\x1b[?1004h"));
+        for bytes in [&b"\x1b[<65;3;2M"[..], b"\x1b[<65;3;2M\x1b[<65;3;2M", b"\x1b[M !!", b"\x1b[35;10;4M"] {
+            assert!(unasked(bytes, none) && unasked(bytes, keys) && !unasked(bytes, mouse), "{bytes:?}");
+        }
+        for bytes in [&b"\x1b[I"[..], b"\x1b[O"] {
+            assert!(unasked(bytes, none) && unasked(bytes, mouse) && !unasked(bytes, keys), "{bytes:?}");
+        }
+        for bytes in [&b""[..], b"a", b"\r", b"\x1b[A", b"\x1b", b"65;3;2M", b"\x1b[<65;3;2Ma", b"\x1b[200~\x1b[<65;3;2M\x1b[201~"] {
+            assert!(!unasked(bytes, none), "{bytes:?}");
         }
     }
 }
