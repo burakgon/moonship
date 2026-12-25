@@ -168,7 +168,7 @@ internal fun FilesScreen(fleet: Fleet, page: FileBrowser) {
                         enabled = page.canAttach && Shell.safe(path)) { page.attach(fleet, path) }
                     Rule()
                 }
-                Detail(t(R.string.file_insert), icon = G.Terminal, enabled = page.canPaste && Shell.safe(path)) {
+                Detail(t(R.string.file_insert), icon = G.Terminal, enabled = page.canInsert && Shell.safe(path)) {
                     page.uploaded = null
                     page.insert(fleet, path)
                 }
@@ -372,7 +372,7 @@ private fun FileList(
                 page.host.notice = R.string.copied
             }
             Rule()
-            Detail(t(R.string.file_insert), icon = G.Terminal, enabled = folder != null && page.canPaste && Shell.safe(page.location)) {
+            Detail(t(R.string.file_insert), icon = G.Terminal, enabled = folder != null && page.canInsert && Shell.safe(page.location)) {
                 options = false
                 page.insert(fleet, page.location)
             }
@@ -517,7 +517,7 @@ private fun EntrySheet(fleet: Fleet, page: FileBrowser, entry: RemoteFile) {
                 Detail(t(R.string.folder_link), icon = G.FolderOpen, enabled = page.online) { hide(); page.visit(entry.path) }
                 Rule()
             }
-            Detail(t(R.string.file_insert), icon = G.Terminal, enabled = page.canPaste && Shell.safe(entry.path)) {
+            Detail(t(R.string.file_insert), Modifier.testTag("file-insert"), icon = G.Terminal, enabled = page.canInsert && Shell.safe(entry.path)) {
                 hide()
                 page.insert(fleet, entry.path)
             }

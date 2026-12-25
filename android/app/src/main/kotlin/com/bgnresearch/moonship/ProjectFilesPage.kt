@@ -50,12 +50,10 @@ internal class ProjectFilesPage(
     /** The repository that a file is in, where the project has several or this page is about one. */
     private fun repository(of: ProjectEditor) = (listOfNotNull(repository) + others).firstOrNull { it.folder == of.root }
 
-    /** The path of the open file as its agent finds it from the folder it began in: "../server/src/lib.rs". */
-    fun named(path: String): String {
-        val editor = editor ?: return path
-        repository(editor)?.beside(host.ships)?.path(path)?.let { return it }
-        // One of another project is found by its whole path alone.
-        return if ((folder.trimEnd('/') + "/").startsWith(editor.root.trimEnd('/') + "/")) path else wholePath(editor.root, path)
+    /** The path of an open file as its agent finds it from the folder it works in: "../server/src/lib.rs". One of another project is told whole. */
+    fun near(of: ProjectEditor): String {
+        val read = (of.file.hand as? SourceFile.Hand.Project)?.place?.repository
+        return terminal.near(wholePath(read?.folder ?: of.root, of.path))
     }
 
     /** A file as the list has it: "server/src/lib.rs". */
@@ -315,7 +313,7 @@ internal class ProjectFilesPage(
     fun question(kind: String): FileQuestion? {
         val current = editor ?: return null
         if (!canAsk) return null
-        val excerpt = current.draft.excerpt(named(current.path))
+        val excerpt = current.draft.excerpt(near(current))
         val updated = excerpt.quote(kind, terminal.agent.text)
         if (updated == null) {
             problem = if (excerpt.content.isBlank()) R.string.doc_empty_quote else R.string.doc_long_quote

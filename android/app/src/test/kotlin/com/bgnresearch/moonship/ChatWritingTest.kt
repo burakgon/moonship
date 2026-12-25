@@ -45,6 +45,20 @@ class ChatWritingTest {
         assertEquals(listOf("Check the cover and the inner screen"), program.did("send").map { it.getString("text") })
     }
 
+    /** A file from Files stands after what is written, as a word of its own that can be gone on after, and is told to the other clients like any words. */
+    @Test fun aFileIsNamedAfterWhatIsWritten() = test {
+        val phone = phone()
+        settled()
+        phone.writing.name("../server/src/db.py")
+        assertEquals("@../server/src/db.py ", phone.words)
+        phone.writing.type("See")
+        phone.writing.name("src/a.rs")
+        phone.writing.name("README.md")
+        assertEquals("See @src/a.rs @README.md ", phone.words)
+        settled()
+        assertEquals("See @src/a.rs @README.md ", program.draft!!.getString("text"))
+    }
+
     @Test fun whatWasDeletedJustAsItWasToldStaysDeleted() = test {
         val phone = phone()
         settled()

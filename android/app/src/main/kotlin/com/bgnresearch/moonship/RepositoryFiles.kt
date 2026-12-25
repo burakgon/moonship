@@ -58,6 +58,24 @@ internal fun WorkspaceInfo.asks(repository: ProjectRepository?, at: String, ids:
 internal fun Session.asks(repository: ProjectRepository?): ProjectRepository? =
     host.projects.listing.let { it.workspace(id)?.asks(repository, facts.folder, it.holdsRepositories) }
 
+/** A file or a folder of the computer as the agent here finds it: "../server/src/lib.rs" from the repository that it works in, which can be another one than the
+ * first. One that works in none of the project's folders is told the whole path. */
+internal fun Session.near(whole: String): String =
+    whole.near(host.chatShown(this)?.folder(this) ?: facts.folder, repositories.map { it.folder } + workspaceFolder)
+
+/** This whole path as one finds it who is in the folder [at], where a project has these [folders]. */
+internal fun String.near(at: String, folders: List<String>): String {
+    fun around(path: String) = folders.filter { it.isNotEmpty() && path.under(it) != null }.maxByOrNull { it.length }
+    if (at.isEmpty()) return this
+    val root = around(this) ?: return under(at)?.ifEmpty { null } ?: this
+    val home = around(at) ?: return this
+    return listOf(wayTo(root, home), under(root).orEmpty()).filter { it.isNotEmpty() }.joinToString("/").ifEmpty { this }
+}
+
+/** This whole path from [folder] on: nothing for the folder itself, and none where it is not in it. */
+private fun String.under(folder: String): String? =
+    if (this == folder) "" else (folder.trimEnd('/') + "/").let { start -> if (startsWith(start)) drop(start.length) else null }
+
 /** A [path] in it as it stands by itself: after its name where it is another one than the workspace's own. */
 internal fun ProjectRepository?.named(path: String) = if (this == null || at == ".") path else "$name/$path"
 

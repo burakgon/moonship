@@ -325,11 +325,8 @@ extension Computer {
     }
 
     /// The path of an open file as its agent finds it, from the folder it
-    /// started in: "../server/src/lib.rs".
-    func near(_ draft: ProjectDraft, in terminal: Terminal) -> String {
-        let one = repositories(of: terminal).first { SourceFile.same($0.folder, draft.root) }
-        return one?.path(draft.file.path) ?? draft.file.path
-    }
+    /// works in: "../server/src/lib.rs".
+    func near(_ draft: ProjectDraft, in terminal: Terminal) -> String { terminal.near(draft.whole) }
 
     /// What files of a terminal's project are on: its own branch, or that of
     /// the workspace or the repository they were read in by its id.

@@ -33,7 +33,9 @@ internal class FileBrowser private constructor(
     /** How much had been written there as the folder was last read. */
     private var writes = shelf.writes
     val online get() = host.interactive && host.accountKey == account
-    val canPaste get() = target?.selected == true && target.session.acceptsInput
+    /** The chat that is shown there in the place of the Terminal. */
+    private val chat get() = target?.takeIf { it.selected }?.let { host.chatShown(it.session) }
+    val canInsert get() = chat != null || target?.selected == true && target.session.acceptsInput
     var listing by mutableStateOf(shown)
         private set
     var location by mutableStateOf(initial)
@@ -136,11 +138,16 @@ internal class FileBrowser private constructor(
         }
     }
 
+    /** Puts a path where the person writes: at the Terminal's prompt or in the field over its keys, and in a chat's field as a file its agent is told of. */
     fun insert(fleet: Fleet, path: String) {
-        if (canPaste && Shell.safe(path)) {
-            target?.session?.put(Shell.pathForPaste(path))
-            fleet.show(host)
-        } else problem = R.string.target_changed
+        val session = target?.session
+        if (session == null || !canInsert || !Shell.safe(path)) {
+            problem = R.string.target_changed
+            return
+        }
+        val room = chat
+        if (room == null) session.put(Shell.pathForPaste(path)) else room.writing.name(session.near(path))
+        fleet.show(host)
     }
 
     val canAttach get() = online && host.profile.isBridge && target?.selected == true &&

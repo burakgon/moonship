@@ -13,7 +13,7 @@
     <string name="file_search">Find in This Folder</string>
     <string name="file_hidden">Show Hidden Items</string>
     <string name="file_copy">Copy Path</string>
-    <string name="file_insert">Insert Path in Terminal</string>
+    <string name="file_insert">Insert Path</string>
     <string name="file_link">Symbolic link</string>
     <string name="file_preview">Preview and Share</string>
     <string name="file_no_preview">No preview available. Open in another app or save a copy on your device.</string>

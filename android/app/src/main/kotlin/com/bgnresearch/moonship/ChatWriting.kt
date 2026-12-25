@@ -168,10 +168,15 @@ internal class ChatWriting(private val line: ChatLine, private val keep: ChatKee
     /** Begins a command before all that is written, or the name of a file after it, to be gone on with. */
     fun begin(mark: Char) {
         val words = draft
-        if (mark == '/') fill(if (words.isBlank()) "/" else "/ " + words.trimStart(), 1)
-        else (words + (if (words.isEmpty() || words.last().isWhitespace()) "" else " ") + mark).let { fill(it, it.length) }
+        if (mark == '/') fill(if (words.isBlank()) "/" else "/ " + words.trimStart(), 1) else follow("$mark")
         call()
     }
+
+    /** Names a [file] after all that is written, as "@" does. */
+    fun name(file: String) = follow("@$file ")
+
+    private fun follow(word: String) =
+        (draft + (if (draft.isEmpty() || draft.last().isWhitespace()) "" else " ") + word).let { fill(it, it.length) }
 
     private fun edit(change: TextFieldBuffer.() -> Unit) {
         field.edit(change)

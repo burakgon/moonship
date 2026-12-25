@@ -193,6 +193,23 @@ extension Terminal {
     func folder(of feed: ChatFeed) -> String {
         feed.hello.map(\.folder).flatMap { $0.isEmpty ? nil : $0 } ?? facts.folder
     }
+
+    /// A file or a folder of the computer as the agent here finds it:
+    /// "../server/src/lib.rs" from the repository that it works in, which can
+    /// be another one than the first. One that works in none of the project's
+    /// folders is told the whole path.
+    func near(_ whole: String) -> String {
+        let at = showsChatView ? folder(of: chatFeed()) : facts.folder
+        guard !at.isEmpty else { return whole }
+        let folders = ((host?.repositories(of: self).map(\.folder) ?? []) + [workspaceFolder]).filter { !$0.isEmpty }
+        func around(_ path: String) -> String? {
+            folders.filter { FolderPath.holds($0, path) }.max { $0.utf8.count < $1.utf8.count }
+        }
+        guard let root = around(whole) else { return FolderPath.from(at, whole) ?? whole }
+        guard let home = around(at) else { return whole }
+        let way = [Joins.way(to: root, from: home), FolderPath.from(root, whole) ?? ""].filter { !$0.isEmpty }
+        return way.isEmpty ? whole : way.joined(separator: "/")
+    }
 }
 
 /// Tells an answer which files can be named in it. By itself: what is told of

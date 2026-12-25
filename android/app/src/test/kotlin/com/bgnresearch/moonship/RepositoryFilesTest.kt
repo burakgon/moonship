@@ -237,6 +237,30 @@ class RepositoryFilesTest {
         assertEquals(listOf("../web/src/web.rs"), folder.mentioned("web.rs"))
     }
 
+    /** Copied, told to an agent or put into its words, a file has the way from where that works by now, as a folder has. */
+    @Test fun aFileIsNamedFromWhereTheAgentWorks() {
+        val work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        fun names(row: WorkspaceInfo, at: String, vararg whole: String) = whole.map { it.near(at, row.present.map { one -> one.folder } + row.folder) }
+        val beside = row("beside", 1)
+        val files = arrayOf("$work/web/src/web.rs", "$work/server/src/server.rs", "$work/server")
+        assertEquals(listOf("src/web.rs", "../server/src/server.rs", "../server"), names(beside, "$work/web", *files))
+        assertEquals(listOf("src/web.rs", "../server/src/server.rs", "../server"), names(beside, "$work/web/src", *files))
+        assertEquals(listOf("../web/src/web.rs", "src/server.rs", "$work/server"), names(beside, "$work/server", *files))
+        // The project's own copy is another one, and so is any folder elsewhere; nothing is known of a Terminal that does not say where it is.
+        for (at in listOf("/home/dev/server", "/", "")) assertEquals(at, files.toList(), names(beside, at, *files))
+        // What is beside the project has a short way from its own folder alone.
+        assertEquals(listOf("a.rs", "/etc/hosts"), names(beside, "/home/dev/other", "/home/dev/other/a.rs", "/etc/hosts"))
+        // An agent that works in the folder around them finds each by the name of its own.
+        val (fix, folder) = "/home/dev/Moonship Workspaces/acme-0000/fix" to row("inside a folder", 1)
+        assertEquals(listOf("api/src/api.rs", "notes.md"), names(folder, fix, "$fix/api/src/api.rs", "$fix/notes.md"))
+        assertEquals(listOf("../api/src/api.rs", "../notes.md"), names(folder, "$fix/web", "$fix/api/src/api.rs", "$fix/notes.md"))
+        // With one repository it is as it was.
+        val only = "$work/web"
+        assertEquals("src/web.rs", files[0].near(only, listOf(only)))
+        assertEquals("src/web.rs", files[0].near("$only/src", listOf(only)))
+        assertEquals(files[0], files[0].near("/", listOf(only)))
+    }
+
     /** Two tabs of the same name say which repository the other one is of. */
     @Test fun aTabSaysTheRepositoryWhereTwoAreCalledTheSame() {
         assertEquals("README.md", shortest("server/README.md", listOf("src/a.rs")))

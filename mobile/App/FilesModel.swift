@@ -359,9 +359,6 @@ struct ProjectNames: Sendable {
         /// repository.
         func shown(_ path: String) -> String { repository.map { $0.name + "/" + path } ?? path }
 
-        /// The same as an agent finds it, from the folder it started in.
-        func near(_ path: String) -> String { repository?.path(path) ?? path }
-
         /// A row for a file in it, and where in the project that is.
         func row(_ path: String) -> FolderRow {
             let folder = (path as NSString).deletingLastPathComponent

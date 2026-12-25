@@ -34,10 +34,44 @@ import Testing
         let one = try await found("server/readme.md", names)
         #expect(one.map(\.path) == [work + "/server/README.md"])
         #expect(try await found("server/src/server.rs", names).first?.place == "server/src")
-        // An agent that starts in web finds it by this path.
-        let server = try #require(names.parts.last)
-        #expect(server.near("src/server.rs") == "../server/src/server.rs" && names.parts[0].near("a.rs") == "a.rs")
-        #expect(server.shown("src/server.rs") == "server/src/server.rs")
+        #expect(try #require(names.parts.last).shown("src/server.rs") == "server/src/server.rs")
+    }
+
+    /// Copied, told to an agent or put into its words, a file has the way from
+    /// where that works by now, as a folder has.
+    @Test func aFileIsNamedFromWhereTheAgentWorks() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        let files = ["/web/src/web.rs", "/server/src/server.rs", "/server"].map { work + $0 }
+        for (folder, told) in [
+            (work + "/web", ["src/web.rs", "../server/src/server.rs", "../server"]),
+            (work + "/web/src", ["src/web.rs", "../server/src/server.rs", "../server"]),
+            (work + "/server", ["../web/src/web.rs", "src/server.rs", files[2]]),
+            // The project's own copy is another one, and so is any folder
+            // elsewhere. Where it works may not have been told at all.
+            ("/home/dev/server", files), ("/", files), ("", files),
+        ] {
+            there.host.facts[1]?.folder = folder
+            #expect(files.map { there.terminal.near($0) } == told, "\(folder)")
+        }
+        // What is beside the project has a short way from its own folder alone.
+        there.host.facts[1]?.folder = "/home/dev/other"
+        #expect(there.terminal.near("/home/dev/other/a.rs") == "a.rs")
+        #expect(there.terminal.near("/etc/hosts") == "/etc/hosts")
+    }
+
+    /// With one repository it is as it was, wherever its Terminal went.
+    @Test func aFileOfTheOnlyRepositoryIsNamedFromItsFolder() async throws {
+        let there = try await ToldRepositories("beside", row: 1, only: [])
+        defer { there.stop() }
+        let own = there.terminal.workspaceFolder
+        for folder in [own, own + "/src"] {
+            there.host.facts[1]?.folder = folder
+            #expect(there.terminal.near(own + "/src/web.rs") == "src/web.rs", "\(folder)")
+        }
+        there.host.facts[1]?.folder = "/"
+        #expect(there.terminal.near(own + "/src/web.rs") == own + "/src/web.rs")
     }
 
     /// A project in a folder without Git has the files that lie in it
@@ -49,8 +83,13 @@ import Testing
         #expect(names.parts.map { $0.repository?.name } == ["api", "web", nil])
         let row = try #require(try await found("notes.md", names).first)
         #expect(row.path == "/home/dev/Moonship Workspaces/acme-0000/fix/notes.md" && row.place == "fix")
-        let api = try #require(names.parts.first)
-        #expect(api.near("src/api.rs") == "api/src/api.rs")
+        // An agent that works in the folder around them finds each by the name of its own.
+        let fix = "/home/dev/Moonship Workspaces/acme-0000/fix"
+        #expect(there.terminal.near(fix + "/api/src/api.rs") == "api/src/api.rs")
+        #expect(there.terminal.near(fix + "/notes.md") == "notes.md")
+        there.host.facts[1]?.folder = fix + "/web"
+        #expect(there.terminal.near(fix + "/api/src/api.rs") == "../api/src/api.rs")
+        #expect(there.terminal.near(fix + "/notes.md") == "../notes.md")
     }
 
     /// The only repository in such a folder has its files there too, by their
@@ -65,7 +104,7 @@ import Testing
         #expect(names.parts.map { $0.repository?.name } == ["web", nil])
         let row = try #require(try await found("web.rs", names).first)
         #expect(row.path == fix + "/web/src/web.rs" && row.place == "web/src")
-        #expect(names.parts[0].near("src/web.rs") == "web/src/web.rs")
+        #expect(there.terminal.near(fix + "/web/src/web.rs") == "web/src/web.rs")
         #expect(try await found("notes.md", names).first?.path == fix + "/notes.md")
         // A link in a chat that began above it leads into it.
         try await there.host.open(try #require(ChatLink("web/src/web.rs:1")), from: fix, in: there.terminal)

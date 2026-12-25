@@ -478,9 +478,8 @@ struct FolderPage: View {
     private func insert(_ path: String) {
         if terminal.showsChatView {
             let feed = terminal.chatFeed()
-            let near = files.names?.file(at: path).map { $0.part.near($0.path) } ?? path
             let space = feed.draft.isEmpty || feed.draft.last?.isWhitespace == true ? "" : " "
-            feed.draft += space + "@" + near + " "
+            feed.draft += space + "@" + terminal.near(path) + " "
             feed.typed()
             stack.close()
             return
