@@ -145,6 +145,9 @@ pub enum Want {
     Answer { ask: u64, yes: bool },
     /// A person wants the phone known here again, after it was removed.
     Join,
+    /// A person removed this computer on the phone: the phone is to be
+    /// removed here as well.
+    Forget,
 }
 
 impl Want {
@@ -163,7 +166,10 @@ impl Want {
             let Some(J::Bool(yes)) = entry.get("yes") else { return None };
             return (ask >= 0. && ask.fract() == 0.).then_some(Self::Answer { ask: ask as u64, yes: *yes });
         }
-        entry.flag("join").then_some(Self::Join)
+        if entry.flag("join") {
+            return Some(Self::Join);
+        }
+        entry.flag("forget").then_some(Self::Forget)
     }
 }
 
@@ -270,7 +276,7 @@ pub struct Asked {
 /// Something the phone wanted that could not be done.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failed {
-    /// "use", "leave", "name", "answer", "join".
+    /// "use", "leave", "name", "answer", "join", "forget".
     pub what: &'static str,
     /// The computer, or nothing.
     pub computer: String,
@@ -430,6 +436,8 @@ mod tests {
     fn what_a_person_did_is_told_in_the_order_they_did_it() {
         let told = Told::read(sample!("phone-again.json")).unwrap();
         assert_eq!(told.wants, [Want::Join, Want::Use(Which::These(vec!["studio".into(), "attic".into()]))]);
+        let told = Told::read(sample!("phone-forget.json")).unwrap();
+        assert_eq!((told.phone.id.as_str(), told.wants), (ID, vec![Want::Forget]));
     }
 
     #[test]
@@ -465,7 +473,7 @@ mod tests {
     fn a_yes_is_a_yes_and_nothing_else_is() {
         let wants = |entry: &str| Told::read(&format!(r#"{{"network":1,"phone":{{"id":"{ID}"}},"do":[{entry}]}}"#)).unwrap().wants;
         assert_eq!(wants(r#"{"answer":7,"yes":true}"#), [Want::Answer { ask: 7, yes: true }]);
-        for entry in [r#"{"answer":7}"#, r#"{"answer":7,"yes":1}"#, r#"{"answer":7,"yes":"true"}"#, r#"{"answer":-7,"yes":true}"#, r#"{"answer":7.5,"yes":true}"#, r#"{"use":"All"}"#, r#"{"use":true}"#, r#"{"join":false}"#, r#"{"name":" \n "}"#] {
+        for entry in [r#"{"answer":7}"#, r#"{"answer":7,"yes":1}"#, r#"{"answer":7,"yes":"true"}"#, r#"{"answer":-7,"yes":true}"#, r#"{"answer":7.5,"yes":true}"#, r#"{"use":"All"}"#, r#"{"use":true}"#, r#"{"join":false}"#, r#"{"forget":false}"#, r#"{"forget":"studio"}"#, r#"{"name":" \n "}"#] {
             assert!(wants(entry).is_empty(), "{entry}");
         }
     }

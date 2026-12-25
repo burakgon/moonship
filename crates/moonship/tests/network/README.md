@@ -11,14 +11,15 @@ bits hold.
 
 | File | What it is |
 |---|---|
-| `phone.json` | The phone's message, with all it can want in `do`. |
+| `phone.json` | The phone's message, with all it can want in `do` but `forget`. |
 | `phone-least.json` | The least it says: it only asks. |
 | `phone-later.json` | From a later app: of its five wants two are known, `{"use":["studio"]}` and the No to question 8; its `kind` counts as `phone`. |
 | `phone-again.json` | One press on Connect Again, on a phone that was removed there: it is known again, and has these computers, in this order. Where a computer cannot be given, the phone is known all the same, and `failed` says why (`answer-failed.json`). |
+| `phone-forget.json` | A person removed that computer on the phone: the computer forgets the phone, as if it had been removed there. It is said last. The answer is `answer-removed.json`, and comes before the connection ends. Said again it is no fault, and has the same answer. A phone forgets nobody but itself. One that a person adds that computer to again says `{"join":true}` first. |
 | `answer.json` | The computer's answer: one computer that is reached, one that does not answer now, one that a person disconnected and that was never reached (it has no `id`), and a question about another phone. |
 | `answer-alone.json` | From a computer that is connected with no other. |
 | `answer-failed.json` | One thing the phone wanted could not be done. |
-| `answer-removed.json` | To a phone that was removed on that computer: no `you`, no `computers`. Only `{"join":true}`, which a person's press sends, makes it known there again. |
+| `answer-removed.json` | To a phone that was removed on that computer, or has itself forgotten there: no `you`, no `computers`. Only `{"join":true}`, which a person's press sends, makes it known there again. |
 | `answer-later.json` | From a later computer: a `kind` nobody knows is drawn as a desktop, a `state` nobody knows counts as `away`, the rest is skipped. |
 | `through-terminal.json`, `through-files.json`, `through-web.json`, `through-servers.json` | What opens channel 13. Over SSH the same is said as `moonship bridge through NAME [files \| web PORT \| servers] --phone ID`. |
 | `through-refused.json` | What follows the `0` on channel 13. Over SSH the sentence is on stderr, and the exit status is 1. |
