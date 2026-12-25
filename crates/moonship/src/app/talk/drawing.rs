@@ -40,6 +40,9 @@ const LONGEST_FORMULA: usize = 8 << 10;
 const PATIENCE: Duration = Duration::from_secs(2);
 const HEAVIEST: u64 = 9 << 20;
 const REST: Duration = Duration::from_secs(60);
+/// How often it is asked again for one it drew before, in new colors, where it
+/// did not answer: a busy computer is slow to start it.
+const AGAIN: u8 = 8;
 /// How often the windows are woken while more is on its way.
 const OFTEN: Duration = Duration::from_millis(40);
 /// How much is kept of what was painted, past what is in sight; while there
@@ -192,6 +195,8 @@ pub struct One {
     /// The colors it is drawn in, and those it was asked for in.
     colors: Cell<Option<Colors>>,
     asked: Cell<Option<Colors>>,
+    /// How often it was asked for in vain since it was drawn.
+    tries: Cell<u8>,
     painted: RefCell<Vec<Painted>>,
 }
 
@@ -443,7 +448,7 @@ fn one(what: What, quiet: bool, text: &str) -> Rc<One> {
         let id = desk.last;
         let most = if what == What::Diagram { LONGEST_DIAGRAM } else { LONGEST_FORMULA };
         let state = RefCell::new(if text.len() > most { State::Not(Why::Large) } else { State::New });
-        let one = Rc::new(One { id, what, text: key.2.clone(), quiet, state, turn: Cell::new(0), colors: Cell::new(None), asked: Cell::new(None), painted: RefCell::default() });
+        let one = Rc::new(One { id, what, text: key.2.clone(), quiet, state, turn: Cell::new(0), colors: Cell::new(None), asked: Cell::new(None), tries: Cell::new(0), painted: RefCell::default() });
         desk.ids.insert(key, id);
         desk.ones.insert(id, one.clone());
         one
@@ -498,9 +503,17 @@ impl Desk {
                     if one.asked.get() == Some(colors) {
                         one.asked.set(None);
                     }
+                    let before = one.list();
+                    // What was drawn stays until it is drawn anew: in the
+                    // colors of a dark theme nobody reads it on a light one.
+                    let tries = one.tries.get();
+                    if said.is_err() && before.is_some() && tries < AGAIN {
+                        one.tries.set(tries + 1);
+                        continue;
+                    }
+                    one.tries.set(0);
                     // Whatever it said, in these colors it said it.
                     one.colors.set(Some(colors));
-                    let before = one.list();
                     let state = match said {
                         Ok((list, width, pixels)) => {
                             if pixels.is_some() {

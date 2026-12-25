@@ -439,6 +439,8 @@ fn an_answer_of_very_many_large_drawings_takes_the_memory_of_a_few() {
 }
 
 /// In another theme it is drawn anew, and what was drawn stays until then.
+/// A helper that does not answer in time, as on a busy computer, is asked
+/// again.
 #[test]
 fn a_new_theme_draws_it_anew_and_the_old_picture_stays_until_then() {
     let host = Client::new();
@@ -453,6 +455,8 @@ fn a_new_theme_draws_it_anew_and_the_old_picture_stays_until_then() {
     until(|| asked(&host).len() == 2);
     assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
     assert!(asked(&host)[1].contains(r#""dark":false"#));
+    until(|| asked(&host).len() == 3);
+    assert_eq!(color_of(&mut app, &host, "talk-drawing x0 "), [255; 3]);
     std::fs::remove_file(host.0.join("hold")).unwrap();
     until(|| color_of(&mut app, &host, "talk-drawing x0 ") == [0; 3]);
 }
