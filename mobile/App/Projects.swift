@@ -160,7 +160,8 @@ final class Projects {
                 }
             }
         }
-        let catalog = try await change(bridge)
+        let catalog: ProjectCatalog
+        do { catalog = try await change(bridge) } catch { throw error.onceSent }
         guard host.bridge === bridge, host.canInteract else { throw WorkspaceIssue.check }
         withAnimation(animated ? .snappy : nil) { take(catalog, on: host) }
     }

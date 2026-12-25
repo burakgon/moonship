@@ -51,7 +51,7 @@ final class Joins {
                 marking.said = host.map { Self.news(joined, of: item, on: $0) }
             } catch {
                 slow.cancel()
-                marking.said = .init(words: ChatWords.sentences(Refusal(error).words), undo: nil)
+                marking.said = .init(words: ChatWords.sentences(Refusal(error.onceSent).words), undo: nil)
             }
             self?.asked.remove(key)
             if let host { host.projects.refresh(on: host) }

@@ -25,6 +25,13 @@ struct Refusal: Error, Equatable {
     }
 }
 
+extension Error {
+    /// What ended a request that went out already. Of itself a line that
+    /// breaks says that nothing was sent: that is not so of this one, and
+    /// nobody knows whether it was done.
+    var onceSent: any Error { self as? BridgeFailure == .disconnected ? BridgeFailure.ended : self }
+}
+
 extension Computer {
     /// Asks `projects WORDS…`; the answer, or the computer's words.
     func projectAnswer(_ words: [String]) async -> Result<ChatValue, Refusal> {

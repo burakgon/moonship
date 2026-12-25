@@ -831,6 +831,7 @@ final class ChangesBook {
             // A lost reply: look before anything else.
             defer { refresh(github: true) }
             let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            asked = true
             let made = try await bridge.openPullRequest(
                 item.id, draft.preview, title: title, body: draft.text, draft: draft.draft)
             result = String(localized: "Opened #\(String(made.pr.number)).")
@@ -1123,6 +1124,7 @@ final class ChangesBook {
         }
         working = Task {
             do { try await work(item, host) } catch {
+                let error = asked ? error.onceSent : error
                 unknown = asked && Refusal(error).unanswered
                 await fail(error.localizedDescription, on: host)
             }

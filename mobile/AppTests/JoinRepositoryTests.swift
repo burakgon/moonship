@@ -175,6 +175,22 @@ import Testing
         try await computer.until { computer.asked("list").count > lists }
     }
 
+    /// The line breaks while the computer is at it: nobody says that it was
+    /// not asked, nor of a project that is being added.
+    @Test func aLineThatBreaksUnderItIsNoRefusal() async throws {
+        let (computer, item) = try await work { _ in nil }
+        defer { computer.stop() }
+        computer.answers["add"] = { _ in nil }
+        let (host, marking) = (computer.host, ListMarking())
+        host.joins.join(try #require(host.joins.offer(item).first), to: item, marking: marking)
+        let added = Task { try await host.projects.update(on: host) { try await $0.addProject("/home/dev/docs") } }
+        try await computer.until { !computer.asked("join").isEmpty && !computer.asked("add").isEmpty }
+        host.bridge?.close()
+        await #expect(throws: BridgeFailure.ended) { try await added.value }
+        try await computer.until { marking.said?.lasts == false }
+        #expect(marking.said?.words == String(localized: "The computer did not answer. Try again."))
+    }
+
     /// One asleep lacks the folder too, and one that ended lacks nothing.
     @Test(arguments: [Sleep.asleep, .waking, .notWoken, .can])
     func anAgentAsleepCountsAsOneAwake(_ sleep: Sleep) async throws {

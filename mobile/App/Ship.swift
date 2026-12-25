@@ -75,7 +75,7 @@ struct DeletionQuestion: ViewModifier {
                 }
             } catch {
                 // Never again by itself: the list says what happened.
-                fleet.notice = error.localizedDescription
+                fleet.notice = error.onceSent.localizedDescription
             }
         }
     }
@@ -211,7 +211,7 @@ struct WorkspaceDeletion: View {
                 }
             } catch {
                 // Never again by itself: the list says what happened.
-                problem = error.localizedDescription
+                problem = error.onceSent.localizedDescription
             }
         }
     }

@@ -894,6 +894,52 @@ import Testing
             })
     }
 
+    /// The line breaks while the computer is at what was asked of it: nobody
+    /// says that it was not sent, and in a step for several not that it did
+    /// not go there.
+    @Test(arguments: ["commit", "push", "pr"]) func aLineThatBreaksUnderAStepDoesNotSayItWasNotSent(
+        _ word: String
+    ) async throws {
+        let there = try await both { $0.ahead = 1 }
+        defer { there.stop() }
+        there.repositories[1].ahead = 1
+        there.repositories[1].look["pull"] = nil
+        let id = there.repositories[1].id
+        let answer = try #require(there.computer.answers[word])
+        // What it asks first is answered, and what it does then is not.
+        func goesOut(_ words: [String]) -> Bool { words[1] == id && words.count > (word == "commit" ? 3 : 2) }
+        there.computer.answers[word] = { goesOut($0) ? nil : answer($0) }
+        let several = try await there.open()
+        let server = there.book("server")
+        switch word {
+        case "commit":
+            several.write(try #require(several.together(push: false)))
+            try await there.computer.until { several.field.map(several.isRead) == true && several.ready }
+            several.message = CommitWords(text: "Both", proposed: "")
+            several.commit()
+        case "push": several.push(try #require(several.together(push: true)))
+        default:
+            several.turn(to: server.key)
+            try await there.computer.until { server.ship != nil && server.step == nil }
+            server.propose()
+            try await there.computer.until { server.proposing && server.step == nil }
+            server.openPullRequest()
+        }
+        try await there.computer.until { there.computer.asked(word).contains(where: goesOut) }
+        there.host.bridge?.close()
+        try await there.computer.until { several.round == nil && server.step == nil }
+        let ended = BridgeFailure.ended.localizedDescription
+        if word == "pr" {
+            #expect(there.did.isEmpty && server.issue == ended)
+        } else {
+            let pushes = word == "push"
+            let went =
+                pushes ? either("Pushed web.", "web gönderildi.") : either("Committed in web.", "web commit edildi.")
+            #expect(there.did == [pushes ? "push web" : "commit web: Both"])
+            #expect(went.contains { several.said == $0 + " server: " + ended })
+        }
+    }
+
     /// What stands where a step for several stopped: all that are left, and
     /// why, by the name of the one it stopped at where there are more.
     @Test func whatIsLeftIsNamedWithTheReason() throws {
