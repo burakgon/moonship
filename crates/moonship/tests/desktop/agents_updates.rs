@@ -714,6 +714,27 @@ fn a_core_left_behind_by_an_update_updates_its_agents_in_a_terminal() {
     assert_eq!(updates(&host.0).len(), 1);
 }
 
+/// The connection to an earlier computer goes over to the new Moonship there
+/// without a break. What was asked of the one before is asked again all the same.
+#[test]
+fn an_earlier_computer_is_among_all_as_soon_as_its_moonship_is_updated_over_there() {
+    let (pair, update) = Pair::before_an_update("0.42");
+    for host in [&pair.here, &pair.there] {
+        codex(&host.0, "0.178.0", "0.179.0");
+    }
+    let mut app = on_two(&pair);
+    open_page(&mut app);
+    until(|| computers(&mut app) == [format!("{HERE} · 1"), "studio · 1".to_owned()]);
+    all_offered(&mut app, "Update 1 Agent");
+    // What was asked as the window began has been answered.
+    std::thread::sleep(Duration::from_secs(1));
+    update();
+    all_offered(&mut app, "Update 2 Agents on 2 Computers");
+    // It is so for good, not only until the window looks at its list again.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(line(&mut app, "button agents-update-all ").ends_with(" | Update 2 Agents on 2 Computers"), "{}", app.scene());
+}
+
 /// The same from Search, whose command says what the button does and leads
 /// to the page, which tells how it goes.
 #[test]

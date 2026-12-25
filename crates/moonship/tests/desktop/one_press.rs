@@ -472,3 +472,42 @@ fn a_program_in_a_terminal_puts_moonship_nowhere() {
     }
     assert_eq!(lab.version("studio"), "0.5.0");
 }
+
+/// Who types in a Terminal over there goes on typing: the next link is there
+/// before the one in use goes, and its Core gives way with nothing lost.
+#[test]
+fn what_is_typed_there_while_its_moonship_is_updated_arrives() {
+    let lab = Several::behind(&["studio"]);
+    let there = lab.there("studio");
+    let id = there.ok(&["open", "--", "sh", "-c", "stty raw -echo; echo ready; exec cat > \"$HOME/typed\""]).trim().to_owned();
+    until(|| there.ok(&["read", &id]).contains("ready"));
+    let mut app = window(&lab.here);
+    tells(&mut app, &format!("Update studio · {VERSION}"));
+    app.click("workspace studio.moonship");
+    see(&mut app, "active-computer studio ");
+    app.click(&format!("tab {id}"));
+    see(&mut app, &format!("\npane {id} "));
+    // A new connection takes its time, as over a real way.
+    lab.has("studio", "far", true);
+    app.click("button others");
+    // Word after word, until a while after it is through.
+    let (mut typed, mut over) = (Vec::new(), None);
+    while over.is_none_or(|over: Instant| over.elapsed() < Duration::from_millis(1500)) {
+        typed.push(Instant::now());
+        app.ask(&format!("commit {:04} ", typed.len()));
+        std::thread::sleep(Duration::from_millis(10));
+        if over.is_none() && app.scene().contains(" studio is updated\n") {
+            over = Some(Instant::now());
+        }
+        assert!(typed.len() < 6000, "{}", app.scene());
+    }
+    let last = format!("{:04} ", typed.len());
+    let read = || std::fs::read_to_string(there.0.join("typed")).unwrap();
+    until(|| read().ends_with(&last));
+    let came = read();
+    let lost: Vec<usize> = (1..=typed.len()).filter(|n| !came.contains(&format!("{n:04} "))).collect();
+    let spans = lost.iter().map(|n| (typed[*n - 1] - typed[0]).as_millis()).collect::<Vec<_>>();
+    eprintln!("typed {} words in {} ms, lost {}: {spans:?}", typed.len(), typed[0].elapsed().as_millis(), lost.len());
+    assert!(lost.is_empty(), "of {} words these were lost: {lost:?}", typed.len());
+    assert_eq!(lab.version("studio"), VERSION);
+}

@@ -1197,6 +1197,12 @@ impl Viewer {
                 view.request_frame();
             }
         }
+        for host in &self.fleet.hosts {
+            let bar = if host.name == self.connection.name() { self.bar.as_mut() } else { self.fleet.others.get_mut(&host.name).map(|parked| &mut parked.bar) };
+            if bar.is_some_and(|bar| bar.projects.of(host.version)) {
+                view.waker().wake();
+            }
+        }
         for (name, doing, result) in std::mem::take(&mut self.fleet.done) {
             self.computer_done(view, name, doing, result);
         }

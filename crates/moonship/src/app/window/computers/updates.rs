@@ -38,10 +38,12 @@ impl Updates {
 
     /// One is through: whether it has it now. None where nobody can say so
     /// yet, or a person stopped it: then it was none of them.
+    /// One that got its first Moonship is none of them either.
     pub(super) fn ended(&mut self, name: &str, has: Option<bool>) {
-        match self.round.iter_mut().find(|(other, _)| other == name) {
-            Some(one) if has.is_some() => one.1 = has,
-            _ => self.round.retain(|(other, _)| other != name),
+        let Some(at) = self.round.iter().position(|(other, _)| other == name) else { return };
+        match has {
+            Some(_) => self.round[at].1 = has,
+            None => drop(self.round.remove(at)),
         }
         self.over = Some(Instant::now());
     }
@@ -194,5 +196,27 @@ impl Viewer {
             many => format!("Moonship {} on {}", env!("CARGO_PKG_VERSION"), which(many)),
         };
         Some((crate::app::computers::update_words(&behind), about))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn that_one_is_updated_is_not_told_again_as_another_gets_its_first_moonship() {
+        let mut updates = Updates::default();
+        updates.began("studio");
+        updates.ended("studio", Some(true));
+        let told = updates.over;
+        assert!(told.is_some());
+        for has in [Some(true), Some(false), None] {
+            updates.ended("box", has);
+            assert_eq!((updates.over, updates.round.as_slice()), (told, [("studio".to_owned(), Some(true))].as_slice()));
+        }
+        // One that a person stopped was none of them.
+        updates.began("attic");
+        updates.ended("attic", None);
+        assert!(updates.round.is_empty());
     }
 }

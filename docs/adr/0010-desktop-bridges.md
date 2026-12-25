@@ -74,6 +74,14 @@ Helper's answer or subscribe as if it were that Helper.
   and bounded backoff. Stop on explicit disconnect, an identity mismatch or
   an SSH authentication error. No local fallback. A fresh invocation
   with an explicit destination may dial a disconnected Bridge.
+- The far end lives as long as its connection, over an update of its
+  computer too, and then knows less than the Moonship there. So a route in
+  use asks the Core every ten seconds which version it is, and at once
+  where a person has just updated that computer from here. Where it is a
+  newer one, a second connection is begun beside the first, takes its
+  socket and is handed what can go on there: lists, Terminals, what is
+  typed, and questions whose answers have all come. A chat, a page, a step
+  of Git and an answer on its way stay on the first until they end.
 
 ## A future mobile client
 

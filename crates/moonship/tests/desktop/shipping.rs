@@ -3,7 +3,7 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
-const RETURN: &str = "key down 24 100000 0d 0d 0d";
+pub(super) const RETURN: &str = "key down 24 100000 0d 0d 0d";
 const ESCAPE: &str = "key down 35 0 1b 1b 1b";
 
 /// GitHub's answer is a file. What was asked is one as well.

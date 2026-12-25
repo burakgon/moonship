@@ -5,7 +5,7 @@
 //! tries again whatever failed, and one that is gone is begun anew by any
 //! window (`super::tended`).
 use super::{mux, pace::{Pace, Why}, profile::Host};
-use crate::{cli, runtime::Runtime, sys, update::Version};
+use crate::{cli, runtime::Runtime, sys, update::Version, wire::{Reply, Request}};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -13,6 +13,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 const MAGIC: &[u8; 8] = b"MOONBR01";
@@ -20,6 +22,15 @@ const HELLO: usize = 8 + 16 + 4 + 8;
 /// More than this is no greeting.
 const GREETING: usize = 64 << 10;
 const DIAL: Duration = Duration::from_secs(12);
+
+/// How often a link in use looks whether the Moonship at its other end gave
+/// way to a newer one; and for tests, in milliseconds.
+const LOOKS: Duration = Duration::from_secs(10);
+const LOOKS_MS: &str = "MOONSHIP_LINK_LOOKS_MS";
+/// How seldom it tries where no other comes about.
+const AT_MOST: Duration = Duration::from_secs(60 * 60);
+/// How long the other end may take to say which it is.
+const SAYS: Duration = Duration::from_secs(5);
 
 fn private_file(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut file = File::options().write(true).create_new(true).mode(0o600).open(path)?;
@@ -93,7 +104,7 @@ pub fn serve() -> io::Result<()> {
     let identity = device()?;
     // Waiting for a real reply also orders the welcome after publication
     // of the Keeper's pid file on a cold start.
-    if !matches!(cli::ask(&crate::wire::Request::Layout)?, crate::wire::Reply::Sidebar(_)) {
+    if !matches!(cli::ask(&Request::Layout)?, Reply::Sidebar(_)) {
         return Err(io::Error::other("remote Core did not become ready"));
     }
     // Over SSH, in the background of a Mac: one in the person's login does
@@ -133,14 +144,20 @@ pub struct Paths {
 
 /// What another process of Moonship's says to the one that holds a link.
 const STOP: &[u8] = b"stop";
-/// A person asks for it: it is tried now, whenever it would be.
+/// A person asks for it: it is tried now, whenever it would be. One that is up
+/// looks now whether a newer Moonship is there.
 const NOW: &[u8] = b"now";
 
 /// Whether such a word asks it to stop: any but the other, as an earlier
-/// Moonship knew none.
+/// Moonship knew none. Where one link takes another's place both listen, and
+/// one of them can find that the other has the word. That to stop is said until
+/// nobody holds the link any more (`Paths::stop`), so each hears it.
 fn stops(link: &UnixDatagram) -> bool {
     let mut word = [0; 8];
-    !matches!(link.recv(&mut word), Ok(n) if word[..n] == *NOW)
+    match link.recv(&mut word) {
+        Ok(n) => word[..n] != *NOW,
+        Err(e) => e.kind() != io::ErrorKind::WouldBlock,
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -351,6 +368,25 @@ impl Paths {
             let _ = UnixDatagram::unbound().and_then(|tx| tx.set_nonblocking(true).and_then(|()| tx.send_to(NOW, self.file("stop"))));
         }
     }
+    /// Has a link that is up go over to the Moonship that was put there just
+    /// now: whether it did. Not where that computer goes on with the one before,
+    /// as one that did not give way.
+    pub(super) fn goes_over(&self) -> bool {
+        let new = |version: Option<Version>| version.is_some_and(|version| version >= Version::current());
+        let Status::Online { epoch, .. } = self.status() else { return false };
+        if self.holder() != Some(Version::current()) || !new(serves(&self.socket(&epoch))) {
+            return false;
+        }
+        self.hurry();
+        let until = Instant::now() + DIAL;
+        while !new(self.version()) {
+            if Instant::now() >= until || !matches!(self.status(), Status::Online { .. }) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
     /// When its state was last written down.
     fn told_at(&self) -> Option<std::time::SystemTime> {
         fs::metadata(self.file("status")).ok()?.modified().ok()
@@ -358,6 +394,19 @@ impl Paths {
     /// Which Moonship answered there last, as it said itself on the way.
     pub(super) fn version(&self) -> Option<Version> {
         Version::parse(fs::read_to_string(self.file("version")).ok()?.trim())
+    }
+    /// The socket that leads over the link. Where this one takes the place of
+    /// another there is one at every moment.
+    fn listen(&self, epoch: &str) -> io::Result<UnixListener> {
+        let socket = self.socket(epoch);
+        if fs::symlink_metadata(&socket).is_err() {
+            return UnixListener::bind(socket);
+        }
+        let staged = self.file("new");
+        let _ = fs::remove_file(&staged);
+        let clients = UnixListener::bind(&staged)?;
+        fs::rename(staged, socket)?;
+        Ok(clients)
     }
     fn socket(&self, epoch: &str) -> PathBuf {
         self.file(&hex(&sys::sha256(epoch.as_bytes())[..6]))
@@ -383,28 +432,128 @@ impl Paths {
     }
 }
 
+/// The way from a link to the one that takes its place, for what is open.
+pub struct Next {
+    to: mpsc::Sender<mux::Passed>,
+    bell: UnixStream,
+}
+
+/// Its other end. What nobody takes any more ends with it.
+pub struct Before {
+    pub from: mpsc::Receiver<mux::Passed>,
+    pub bell: UnixStream,
+}
+
+impl Next {
+    pub fn begin() -> io::Result<(Self, Before)> {
+        let ((to, from), (bell, theirs)) = (mpsc::channel(), UnixStream::pair()?);
+        bell.set_nonblocking(true)?;
+        theirs.set_nonblocking(true)?;
+        Ok((Self { to, bell }, Before { from, bell: theirs }))
+    }
+    pub fn takes(&self, passed: mux::Passed) {
+        if self.to.send(passed).is_ok() {
+            let _ = (&self.bell).write(&[0]);
+        }
+    }
+}
+
+/// What a link and the one that takes its place know of each other.
+pub struct Turn {
+    looks: Duration,
+    /// The next one, once there is one: it has the socket, and what begins
+    /// from then on goes over it.
+    next: Mutex<Option<Next>>,
+    /// The next one ended too: this one goes with it.
+    over: AtomicBool,
+    /// Something is open over the link.
+    used: AtomicBool,
+    /// It is to look now, whether or not something is.
+    now: AtomicBool,
+    /// This one ended, and whether it was told to.
+    ended: Mutex<Option<bool>>,
+    bell: Condvar,
+}
+
+impl Turn {
+    fn new() -> Self {
+        let looks = std::env::var(LOOKS_MS).ok().and_then(|ms| ms.parse().ok()).map_or(LOOKS, Duration::from_millis);
+        Self { looks, next: None.into(), over: false.into(), used: false.into(), now: false.into(), ended: None.into(), bell: Condvar::new() }
+    }
+    /// Waits for as long, until the link ended or until it is to look now:
+    /// whether it was told to end, where it did.
+    fn wait(&self, long: Duration) -> Option<bool> {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        *self.bell.wait_timeout_while(ended, long, |ended| ended.is_none() && !self.now.load(Ordering::Acquire)).unwrap_or_else(PoisonError::into_inner).0
+    }
+    fn look(&self) {
+        let _waits = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        self.now.store(true, Ordering::Release);
+        self.bell.notify_all();
+    }
+    fn end(&self, told: bool) {
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(told);
+        self.bell.notify_all();
+    }
+    pub fn next(&self) -> MutexGuard<'_, Option<Next>> {
+        self.next.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn over(&self) -> bool {
+        self.over.load(Ordering::Acquire)
+    }
+    pub fn uses(&self, open: bool) {
+        self.used.store(open, Ordering::Release);
+    }
+}
+
 pub struct Local<'a> {
     paths: &'a Paths,
     pub clients: UnixListener,
     pub stop: &'a UnixDatagram,
+    pub turn: &'a Turn,
+    /// The link whose place this one took.
+    pub before: Option<Before>,
     epoch: String,
 }
 impl Local<'_> {
-    pub fn measured(&self, latency: Duration) {
-        let _ = self.paths.publish(&format!(
-            "online {} {:.2} ms",
-            self.epoch,
-            latency.as_secs_f64() * 1000.
-        ));
+    /// One end of a link, for a test of what comes over it.
+    #[cfg(test)]
+    pub fn tried(base: PathBuf, before: Option<Before>, test: impl FnOnce(&Local)) {
+        let host = Host { name: "studio".into(), address: "studio.test".into(), port: None, key: None, binary: None, identity: None };
+        let paths = Paths { pin: base.with_extension("pin"), base, host };
+        let stop = UnixDatagram::unbound().unwrap();
+        let (turn, clients) = (Turn::new(), paths.listen("epoch").unwrap());
+        clients.set_nonblocking(true).unwrap();
+        test(&Local { paths: &paths, clients, stop: &stop, turn: &turn, before, epoch: "epoch".into() });
     }
-    /// Whether what came for the link asks it to stop.
+    pub fn measured(&self, latency: Duration) {
+        // From then on the next one says how it is.
+        let next = self.turn.next();
+        if next.is_none() {
+            let _ = self.paths.publish(&format!(
+                "online {} {:.2} ms",
+                self.epoch,
+                latency.as_secs_f64() * 1000.
+            ));
+        }
+    }
+    /// Whether what came for the link asks it to stop. Asked to try now, it
+    /// looks whether a newer Moonship is there.
     pub fn stops(&self) -> bool {
-        stops(self.stop)
+        let stops = stops(self.stop);
+        if !stops {
+            self.turn.look();
+        }
+        stops
     }
 }
 impl Drop for Local<'_> {
     fn drop(&mut self) {
-        let _ = fs::remove_file(self.paths.socket(&self.epoch));
+        // The next one has its own socket there.
+        let next = self.turn.next();
+        if next.is_none() {
+            let _ = fs::remove_file(self.paths.socket(&self.epoch));
+        }
     }
 }
 
@@ -494,6 +643,10 @@ impl Destination {
     /// Which device it is, and which Keeper runs there.
     pub fn epoch(&self) -> &str {
         &self.epoch
+    }
+    /// Which Moonship answered there last.
+    pub fn version(&self) -> Option<Version> {
+        self.paths.version()
     }
     pub fn stream(&self) -> io::Result<UnixStream> {
         UnixStream::connect(self.paths.socket(&self.epoch))
@@ -678,21 +831,38 @@ fn greeting(bytes: &[u8]) -> usize {
 /// The ssh of a link, and what it says beside: ended with it.
 struct Ssh {
     child: Child,
-    said: std::sync::mpsc::Receiver<String>,
+    said: mpsc::Receiver<String>,
+    /// The Moonship there, which says so before it answers.
+    version: Arc<OnceLock<Version>>,
 }
 
 impl Ssh {
-    fn dial(host: &Host, paths: &Paths) -> io::Result<Self> {
+    /// Which Moonship is there, is written into `file` as soon as it says so,
+    /// also where it never answers.
+    fn dial(host: &Host, file: Option<PathBuf>) -> io::Result<Self> {
         let mut child = ssh(host, &serving(host))?;
         let stderr = child.stderr.take().unwrap();
-        let (tx, said) = std::sync::mpsc::channel();
-        let version = paths.file("version");
+        let (tx, said) = mpsc::channel();
+        let version = Arc::new(OnceLock::new());
+        let known = version.clone();
         std::thread::spawn(move || {
             let _ = tx.send(diagnostic(stderr, |told| {
-                let _ = fs::write(&version, told.to_string());
+                let _ = known.set(told);
+                if let Some(file) = &file {
+                    let _ = fs::write(file, told.to_string());
+                }
             }));
         });
-        Ok(Self { child, said })
+        Ok(Self { child, said, version })
+    }
+
+    /// Which Moonship is there: none where it does not say so.
+    fn version(&self) -> Option<Version> {
+        let until = Instant::now() + SAYS;
+        while self.version.get().is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.version.get().copied()
     }
 
     fn end(&mut self) {
@@ -741,9 +911,10 @@ struct Answered {
     epoch: String,
 }
 
-/// Connects; none where the person stopped it meanwhile.
-fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>) -> io::Result<Option<Answered>> {
-    let mut ssh = Ssh::dial(host, paths)?;
+/// Connects; none where the person stopped it meanwhile. One `beside` another
+/// link says which Moonship is there only as it takes the place of that.
+fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>, beside: bool) -> io::Result<Option<Answered>> {
+    let mut ssh = Ssh::dial(host, (!beside).then(|| paths.file("version")))?;
     let result = (|| {
         let mut reader = File::from(OwnedFd::from(ssh.child.stdout.take().unwrap()));
         let writer = File::from(OwnedFd::from(ssh.child.stdin.take().unwrap()));
@@ -790,25 +961,106 @@ fn dial(host: &Host, paths: &Paths, stop: Option<&UnixDatagram>) -> io::Result<O
     }
 }
 
-/// Carries what goes over a connection for as long as it lasts: true where
-/// the person stopped it.
-fn carry(answered: Answered, paths: &Paths, stop: &UnixDatagram) -> io::Result<bool> {
+/// Carries what goes over a connection for as long as it lasts, and over the
+/// one that took its place: true where the person stopped it. `from`: its
+/// socket, and the link whose place it takes itself.
+fn carry(host: &Host, answered: Answered, paths: &Paths, stop: &UnixDatagram, from: Option<(UnixListener, Before)>) -> io::Result<bool> {
     let Answered { ssh, reader, writer, epoch } = answered;
-    let result = (|| {
-        let socket = paths.socket(&epoch);
-        let _ = fs::remove_file(&socket);
-        let clients = UnixListener::bind(socket)?;
-        clients.set_nonblocking(true)?;
-        let local = Local {
-            clients,
-            stop,
-            paths,
-            epoch,
+    let (turn, version) = (Turn::new(), ssh.version.clone());
+    std::thread::scope(|scope| {
+        let mut next = None;
+        let result = (|| {
+            let (clients, before) = match from {
+                Some((clients, before)) => (clients, Some(before)),
+                None => (paths.listen(&epoch)?, None),
+            };
+            clients.set_nonblocking(true)?;
+            if let Some(version) = version.get() {
+                let _ = fs::write(paths.file("version"), version.to_string());
+            }
+            let local = Local {
+                clients,
+                stop,
+                turn: &turn,
+                before,
+                paths,
+                epoch: epoch.clone(),
+            };
+            paths.publish(&format!("online {epoch}"))?;
+            next = std::thread::Builder::new().name("link-next".into()).spawn_scoped(scope, || follow(host, paths, stop, &epoch, &version, &turn)).ok();
+            mux::run(reader, writer, mux::Side::Client(&local))
+        })();
+        let result = ssh.over(result);
+        turn.end(matches!(result, Ok(true)));
+        let Some(next) = next else { return result };
+        // It may be connecting just now.
+        let given = turn.next();
+        if given.is_none() && !next.is_finished() && result.is_err() {
+            let _ = paths.publish("retrying");
+        }
+        drop(given);
+        next.join().ok().flatten().unwrap_or(result)
+    })
+}
+
+/// Looks after the other end of a link. That lives as long as its connection,
+/// over an update of its computer too, and then knows less than the Moonship
+/// there. So another link is begun beside, and takes in what is asked from
+/// then on, and what a window listens to and types. The rest goes on where it
+/// is: a message on its way, a step of Git, a page. How that one ended, where
+/// it came to one.
+fn follow(host: &Host, paths: &Paths, stop: &UnixDatagram, epoch: &str, version: &OnceLock<Version>, turn: &Turn) -> Option<io::Result<bool>> {
+    // Two links listen from here on, each with one of its own.
+    let stop = &stop.try_clone().ok()?;
+    let mut rest = turn.looks;
+    loop {
+        if turn.wait(rest).is_some() {
+            return None;
+        }
+        // One that nobody uses is no reason to ask. Its next user is, and so is
+        // whoever has just put a newer Moonship there.
+        if !turn.now.swap(false, Ordering::AcqRel) && !turn.used.load(Ordering::Acquire) {
+            rest = turn.looks;
+            continue;
+        }
+        let was = *version.get()?;
+        if serves(&paths.socket(epoch)).is_none_or(|now| now <= was) {
+            continue;
+        }
+        // Where nothing comes of it, it is left alone for longer each time.
+        rest = (rest * 6).min(AT_MOST);
+        let Ok((on, before)) = Next::begin() else { continue };
+        let Ok(Some(next)) = dial(host, paths, Some(stop), true) else { continue };
+        let better = next.epoch == epoch && next.ssh.version().is_some_and(|next| next > was);
+        match turn.wait(Duration::ZERO) {
+            Some(true) => return None,
+            // It broke meanwhile, and this one goes on in any case.
+            Some(false) => {}
+            None if better => {}
+            None => continue,
+        }
+        // The link there is may end at once from here on, and waits until this
+        // one has its socket: there is always one for whoever comes.
+        let clients = {
+            let mut place = turn.next();
+            let Ok(clients) = paths.listen(&next.epoch) else { continue };
+            *place = Some(on);
+            clients
         };
-        paths.publish(&format!("online {}", local.epoch))?;
-        mux::run(reader, writer, mux::Side::Client(&local))
-    })();
-    ssh.over(result)
+        let result = carry(host, next, paths, stop, Some((clients, before)));
+        turn.over.store(true, Ordering::Release);
+        return Some(result);
+    }
+}
+
+/// The version of the Core that a link leads to.
+fn serves(socket: &Path) -> Option<Version> {
+    let mut core = UnixStream::connect(socket).ok()?;
+    core.set_read_timeout(Some(SAYS)).ok()?;
+    match cli::exchange(&mut core, &Request::CoreVersion).ok()? {
+        Reply::Text { text } => Version::parse(text.trim()),
+        _ => None,
+    }
 }
 
 /// Why a link ended whose login has: no account is known there any more, so
@@ -859,7 +1111,7 @@ pub fn take_over(host: &Host) -> io::Result<()> {
     if !paths.of_another_version() {
         return Ok(());
     }
-    let answered = if matches!(paths.status(), Status::Online { .. }) { dial(host, &paths, None)? } else { None };
+    let answered = if matches!(paths.status(), Status::Online { .. }) { dial(host, &paths, None, false)? } else { None };
     // The person may have disconnected it meanwhile.
     if !paths.of_another_version() {
         return Ok(());
@@ -878,6 +1130,7 @@ fn hold(paths: &Paths, lock: File, begun: Begun, mut answered: Option<Answered>)
     let _ = fs::remove_file(&stop_path);
     paths.publish("connecting")?;
     let stop = UnixDatagram::bind(&stop_path)?;
+    stop.set_nonblocking(true)?;
     // From here on whoever stops it finds it. One that was disconnected in the
     // moment before knows it by the person's word alone.
     if begun == Begun::Wanted && !paths.wanted() {
@@ -886,6 +1139,7 @@ fn hold(paths: &Paths, lock: File, begun: Begun, mut answered: Option<Answered>)
     let mut ever = begun != Begun::Asked;
     let mut rest = Rest::new(&stop)?;
     let mut pace = Pace::new(Instant::now());
+    let mut host = paths.host.clone();
     loop {
         rest.look();
         let result = match answered.take() {
@@ -893,18 +1147,18 @@ fn hold(paths: &Paths, lock: File, begun: Begun, mut answered: Option<Answered>)
             // Its address may be another since the last try, and a computer
             // that left the list is held by nobody.
             None => {
-                let host = paths.host.now().map_err(|why| {
+                host = paths.host.now().map_err(|why| {
                     let _ = paths.publish(&format!("offline {why}"));
                     io::Error::other(why)
                 })?;
-                dial(&host, paths, Some(&stop))
+                dial(&host, paths, Some(&stop), false)
             }
         };
         let result = match result {
             Ok(Some(answered)) => {
                 let there = Instant::now();
                 ever = true;
-                let result = carry(answered, paths, &stop);
+                let result = carry(&host, answered, paths, &stop, None);
                 if there.elapsed() > Duration::from_secs(10) {
                     pace.anew(Instant::now());
                 }

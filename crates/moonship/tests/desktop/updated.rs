@@ -2,9 +2,10 @@
 //! another folder where the one lies that it runs from, and deletes that
 //! one. What a window, or the far end of a Bridge, starts from then on is
 //! the new version, and its Core still knows it for what it is.
+use super::computers::{dials, runs};
 use super::computers_card::says;
-use super::shipping::{repository, shell_in};
-use super::talking::{show_chat, typed, Followed};
+use super::shipping::{git_in, repository, shell_in, RETURN};
+use super::talking::{self, show_chat, typed, Followed};
 use super::*;
 use std::path::{Path, PathBuf};
 
@@ -145,6 +146,130 @@ fn a_window_left_open_over_an_update_still_allows_a_repositorys_hooks() {
     installed.update();
     app.click("ship allow");
     see(&mut app, "\nship programs-allowed ");
+}
+
+/// The link to a computer that was updated begins anew beside the one there
+/// is: a commit that waits for its hook then goes on over that, and says how
+/// it went.
+#[test]
+fn a_commit_under_way_as_its_link_begins_anew_says_how_it_went() {
+    let (pair, update) = Pair::before_an_update("0.37");
+    with_a_hook(&pair.there);
+    git_in(&pair.there.0.join("Orbit"), &pair.there.0, &["checkout", "-qb", "fix"]);
+    let [waits, goes_on] = ["waits", "goes-on"].map(|name| pair.there.0.join(name));
+    let hook = format!("#!/bin/sh\n: > '{}'\nuntil [ -e '{}' ]; do sleep 0.05; done\n", waits.display(), goes_on.display());
+    install_in(&pair.there, "Orbit/.git/hooks/pre-commit", &hook);
+    terminal_in(&pair.here, "Atlas", "Console");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.ask("resize 1736 1100");
+    app.back_to("studio.Orbit");
+    see(&mut app, "\nship allow ");
+    app.click("ship allow");
+    see(&mut app, "\nship programs-allowed ");
+    app.click("ship stage-all");
+    see(&mut app, " Commit 1 File\n");
+    app.click("ship message");
+    app.ask("commit Two");
+    app.ask(RETURN);
+    until(|| waits.exists());
+    let before = dials(&pair);
+    update();
+    until(|| dials(&pair).len() > before.len() && pair.here.run(&["--on", "studio", "sleep", "--quiet"]).status.success());
+    // All else that was open went over to the next one long ago.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    std::fs::write(&goes_on, "").unwrap();
+    see(&mut app, " Two | Alex");
+    assert!(!app.scene().contains("\nlink ") && dials(&pair).len() == before.len() + 1, "{}", app.scene());
+    assert_eq!(git_in(&pair.there.0.join("Orbit"), &pair.there.0, &["log", "--format=%s"]), "Two\nStart");
+    // The window goes over too, and the link of before ends.
+    until(|| !runs(before.last().unwrap()));
+    app.ask("commit echo over-the-next");
+    until(|| pair.there.ok(&["read", "1"]).contains("over-the-next"));
+    assert!(dials(&pair).len() == before.len() + 1 && !app.scene().contains("\nlink "), "{}", app.scene());
+}
+
+/// What a person types as the link goes over arrives, also where the next one
+/// takes a moment to answer.
+#[test]
+fn what_is_typed_as_a_link_begins_anew_arrives() {
+    let (pair, update) = Pair::before_an_update("0.37");
+    terminal_in(&pair.there, "Orbit", "Console");
+    terminal_in(&pair.here, "Atlas", "Console");
+    let mut app = App::start(&pair.here, &["app", "--control"]);
+    app.back_to("studio.Orbit");
+    see(&mut app, "\npane 1 ");
+    app.ask("commit echo over-the-first");
+    until(|| pair.there.ok(&["read", "1"]).contains("over-the-first"));
+    let before = dials(&pair);
+    update();
+    // One of before does not know what is asked here.
+    until(|| pair.here.run(&["--on", "studio", "sleep", "--quiet"]).status.success());
+    let next = dials(&pair).pop().unwrap();
+    let tell = |how: &str| assert!(Command::new("kill").args([how, &next]).status().unwrap().success());
+    tell("-STOP");
+    until(|| !runs(before.last().unwrap()));
+    app.ask("commit echo over-the-next");
+    app.scene();
+    tell("-CONT");
+    until(|| pair.there.ok(&["read", "1"]).contains("over-the-next"));
+    assert!(dials(&pair).len() == before.len() + 1 && !app.scene().contains("\nlink "), "{}", app.scene());
+}
+
+/// There is no moment without a link as one goes over to the next: whoever
+/// asks something just then has the answer.
+#[test]
+fn nobody_is_turned_away_as_a_link_begins_anew() {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (pair, update) = Pair::before_an_update("0.37");
+    let its = |path: &PathBuf| path.extension().is_some_and(|end| end.len() == 12);
+    let link = std::fs::read_dir(pair.here.0.join("r")).unwrap().map(|entry| entry.unwrap().path()).find(its).unwrap();
+    let before = dials(&pair);
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                while !over.load(Ordering::Relaxed) {
+                    // The status of every agent there.
+                    let mut asks = std::os::unix::net::UnixStream::connect(&link).unwrap();
+                    asks.write_all(&[1, 0, 0, 0, 10]).unwrap();
+                    let mut length = [0; 4];
+                    asks.read_exact(&mut length).unwrap();
+                    asks.read_exact(&mut vec![0; u32::from_le_bytes(length) as usize]).unwrap();
+                }
+            });
+        }
+        update();
+        until(|| !runs(before.last().unwrap()));
+        over.store(true, Ordering::Relaxed);
+    });
+    assert_eq!(dials(&pair).len(), before.len() + 1);
+}
+
+/// An open chat stays on the link it began on until it is closed: it is not
+/// said to be lost for a moment, and nobody waits for its answer in vain.
+#[test]
+fn an_open_chat_goes_on_as_its_link_begins_anew() {
+    let (pair, update) = Pair::before_an_update("0.37");
+    let id = talking::play(&pair.there, talking::DONE);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    see(&mut app, "\ntalk-text i5 ");
+    let before = dials(&pair);
+    update();
+    until(|| pair.here.run(&["--on", "studio", "sleep", "--quiet"]).status.success());
+    // Both hear it when that computer is asked for once more, and neither
+    // takes it for its end. All else goes over meanwhile.
+    for _ in 0..5 {
+        pair.run(&["bridge", "connect", "studio"]);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!([&before, &dials(&pair)].iter().all(|links| runs(links.last().unwrap())) && app.scene().contains("lost no"), "{}", app.scene());
+    pair.there.ok(&["chat", "send", &id, "Measure it"]);
+    see(&mut app, "Measure it");
+    drop(app);
+    until(|| !runs(before.last().unwrap()));
+    assert_eq!(dials(&pair).len(), before.len() + 1);
 }
 
 /// The far end of a Bridge lives as long as its connection, over an update

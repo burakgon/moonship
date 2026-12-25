@@ -382,6 +382,20 @@ impl Connection {
     pub fn shell(&self, settings: &Settings) -> (Vec<String>, String, Vec<String>) {
         if self.remote() { Default::default() } else { cli::local_shell(settings) }
     }
+    /// Whether the computer's Moonship was updated while it was connected: the
+    /// connection, which still ends at the one before, begins anew by itself.
+    pub fn goes_over(&self) -> bool {
+        let Some(ends_at) = self.host().and_then(bridge::Destination::version) else { return false };
+        let core = || {
+            let mut stream = self.stream(false).ok()?;
+            stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+            match cli::exchange(&mut stream, &Request::CoreVersion).ok()? {
+                Reply::Text { text } => crate::update::Version::parse(text.trim()),
+                _ => None,
+            }
+        };
+        core().is_some_and(|core| core > ends_at)
+    }
     fn agent_names(&self) -> Option<Vec<String>> {
         let mut stream = self.stream(false).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;

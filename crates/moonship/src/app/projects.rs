@@ -2,10 +2,12 @@
 //! including when two computers happen to use the same terminal numbers.
 use super::connection::Connection;
 use crate::json::{self, Kind, Value};
+use crate::update::Version;
 use desktop::window::View;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::{mpsc, Arc, Weak};
+use std::time::{Duration, Instant};
 
 mod arranged;
 mod several;
@@ -438,6 +440,29 @@ pub fn request(computer: &Connection, args: &[&str]) -> Result<String, String> {
     crate::projects::run(stream, computer.remote(), args)
 }
 
+/// How long one waits for a connection that begins anew.
+const GOES_OVER: Duration = Duration::from_secs(15);
+
+/// What a computer answers to a command that its own list says it knows. One
+/// whose Moonship was updated while it was connected is asked again as soon as
+/// the connection, which ends at the one before, has begun anew.
+pub fn request_known(computer: &Connection, args: &[&str]) -> Result<String, String> {
+    let unknown = |answer: &Result<String, String>| answer.as_ref().is_err_and(|reason| reason == crate::projects::UNKNOWN);
+    let (mut answer, until) = (request(computer, args), Instant::now() + GOES_OVER);
+    while unknown(&answer) {
+        let waits = computer.goes_over() && Instant::now() < until;
+        if waits {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        // It may have begun as the first was answered.
+        answer = request(computer, args);
+        if !waits {
+            break;
+        }
+    }
+    if unknown(&answer) { Err(behind(computer)) } else { answer }
+}
+
 /// What is said of a command that an earlier Moonship does not know, where
 /// nothing else can be done instead.
 pub fn older(computer: &Connection) -> String {
@@ -449,8 +474,8 @@ pub fn older(computer: &Connection) -> String {
 
 /// The same where a computer's own list says that it knows the command: its
 /// Moonship was updated while it was connected, and the connection still ends
-/// at the one before.
-pub fn behind(computer: &Connection) -> String {
+/// at the one before, as no other came about.
+fn behind(computer: &Connection) -> String {
     match computer.name() {
         "local" => older(computer),
         name => format!("Reconnect {name} to do this. Moonship there was updated."),
@@ -568,6 +593,8 @@ pub struct Projects {
     pub others: bool,
     requested: bool,
     pending: Option<mpsc::Receiver<Result<Directory, String>>>,
+    /// The Moonship of the computer, as it was heard last.
+    of: Option<Version>,
     /// The folder of each row that only stood for its Terminals, by the
     /// row's id: see [`Projects::find`].
     stood: HashMap<String, String>,
@@ -857,6 +884,17 @@ impl Projects {
 
     pub fn refresh(&mut self) {
         self.requested = false;
+    }
+    /// Which Moonship the computer has now. Another one's list says what that
+    /// can do, so it is asked for: whether it is. The connection may have gone
+    /// over to that one without a break.
+    pub fn of(&mut self, version: Option<Version>) -> bool {
+        let Some(version) = version else { return false };
+        let another = self.of.replace(version).is_some_and(|before| before != version);
+        if another {
+            self.refresh();
+        }
+        another
     }
     /// Whether the computer takes files; one not heard of yet is asked.
     pub fn takes_files(&self) -> bool {

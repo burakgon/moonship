@@ -1272,11 +1272,11 @@ fn a_computer_that_connects_once_it_is_chosen_comes_without_what_was_in_front() 
 }
 
 /// The processes ssh ran as, one for each try to connect.
-fn dials(pair: &Pair) -> Vec<String> {
+pub fn dials(pair: &Pair) -> Vec<String> {
     std::fs::read_to_string(pair.here.0.join("connections")).unwrap().lines().map(str::to_owned).collect()
 }
 
-fn runs(pid: &str) -> bool {
+pub fn runs(pid: &str) -> bool {
     Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
 }
 
@@ -1332,6 +1332,37 @@ fn a_link_of_the_moonship_before_an_update_is_the_new_ones_as_its_window_starts(
     assert!(waits.try_wait().unwrap().is_none());
     pair.run(&["--on", "studio", "write", id.trim(), "on\r"]);
     assert_eq!(waits.wait().unwrap().code(), Some(17));
+}
+
+/// The far end of a link lives as long as its connection, over an update of
+/// its computer too, and knows then less than what runs there.
+#[test]
+fn a_link_begins_anew_by_itself_once_its_computer_was_updated_and_what_is_open_goes_on() {
+    let (pair, update) = Pair::before_an_update("0.37");
+    let id = pair.run(&["--on", "studio", "open", "--", "sh", "-c", "read line; echo got-$line; exit 17"]);
+    let waits = || pair.here.command(&["--on", "studio", "wait", id.trim()]).spawn().unwrap();
+    let sleep = || pair.here.run(&["--on", "studio", "sleep", "--quiet"]);
+    let (mut first, before) = (waits(), dials(&pair));
+    // Nothing newer is there for as long as this one is not updated.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!(!sleep().status.success() && dials(&pair) == before);
+    update();
+    until(|| sleep().status.success());
+    let after = dials(&pair);
+    assert_eq!(after.len(), before.len() + 1);
+    // What waits for its answer has it over the one it began on, and what
+    // comes after goes over the next.
+    let mut second = waits();
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    assert!(runs(before.last().unwrap()) && runs(after.last().unwrap()) && online(&pair));
+    assert!(first.try_wait().unwrap().is_none() && second.try_wait().unwrap().is_none());
+    pair.run(&["--on", "studio", "write", id.trim(), "on\r"]);
+    assert_eq!((first.wait().unwrap().code(), second.wait().unwrap().code()), (Some(17), Some(17)));
+    until(|| !runs(before.last().unwrap()));
+    assert!(online(&pair) && dials(&pair) == after);
+    // Lost, it comes back as any other does.
+    assert!(Command::new("kill").args(["-9", after.last().unwrap()]).status().unwrap().success());
+    until(|| dials(&pair).len() == after.len() + 1 && online(&pair) && sleep().status.success());
 }
 
 #[test]

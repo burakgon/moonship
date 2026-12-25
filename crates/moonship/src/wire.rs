@@ -103,6 +103,10 @@ pub fn held(agent: &str, id: u32) -> String {
     format!("{agent} in Terminal {id} is stopped or behind another program. It is typed once {agent} is in front again.")
 }
 
+/// One that has more answers than one, or lets the other end ask something over
+/// its connection as well, is to be named in `bridge::mux` too (`Kind`). Any
+/// other is handed on between two answers where a link gives its place to the
+/// next, and what the other end kept of it is gone then.
 #[derive(Debug, PartialEq)]
 pub enum Request {
     /// The App checks the kernel-reported peer of its browser socket
@@ -601,6 +605,11 @@ const SHAPES: &[vt::Shape] = &[vt::Shape::Cells, vt::Shape::Rows, vt::Shape::Blo
 
 impl Request {
     pub const WRITE_TAG: u8 = 4;
+    pub const WATCH_TAG: u8 = 6;
+    pub const ATTACH_TAG: u8 = 9;
+    pub const SIDEBAR_TAG: u8 = 19;
+    pub const PRESENT_TAG: u8 = 42;
+    pub const SERVERS_TAG: u8 = 43;
     pub const PREVIEW_TAG: u8 = 44;
     pub const REVIEW_TAG: u8 = 45;
     pub const WORKSPACE_TAG: u8 = 46;
@@ -639,7 +648,7 @@ impl Request {
             Request::Write { id, bytes } => w.tag(Self::WRITE_TAG).u32(*id).bytes(bytes),
             Request::Handoff => w.tag(5),
             Request::Owner { pid } => w.tag(36).u32(*pid),
-            Request::Watch { id } => w.tag(6).u32(*id),
+            Request::Watch { id } => w.tag(Self::WATCH_TAG).u32(*id),
             Request::Wait { id } => w.tag(7).u32(*id),
             Request::Resize { id, cols, rows, cell, colors } => {
                 w.tag(8).u32(*id).u32(u32::from(*cols) << 16 | u32::from(*rows));
@@ -656,7 +665,7 @@ impl Request {
                 }
                 &mut w
             }
-            Request::Attach { id } => w.tag(9).u32(*id),
+            Request::Attach { id } => w.tag(Self::ATTACH_TAG).u32(*id),
             Request::Directory => w.tag(37),
             Request::QuestionEvent { id, event } => { event.write(w.tag(48).u32(*id)); &mut w }
             Request::DismissQuestions { id, revision } => w.tag(49).u32(*id).u64(*revision),
@@ -674,7 +683,7 @@ impl Request {
             Request::Workspace(call) => { call.write(w.tag(Self::WORKSPACE_TAG)); &mut w }
             Request::Record(call) => { call.write(w.tag(Self::RECORD_TAG)); &mut w }
             Request::Document(call) => { call.write(w.tag(Self::DOCUMENT_TAG)); &mut w }
-            Request::DevelopmentServers => w.tag(43),
+            Request::DevelopmentServers => w.tag(Self::SERVERS_TAG),
             Request::Preview { service } => w.tag(Self::PREVIEW_TAG).bytes(service),
             Request::Chat { id, inside } => w.tag(Self::CHAT_TAG).u32(*id).u32(u32::from(*inside)),
             Request::AsChat { id } => w.tag(Self::AS_CHAT_TAG).u32(*id),
@@ -697,7 +706,7 @@ impl Request {
             Request::Hear(words) => w.tag(Self::HEAR_TAG).strs(words),
             Request::HearSound(bytes) => w.tag(Self::HEAR_SOUND_TAG).bytes(bytes),
             Request::Present { id, size, intent } => {
-                w.tag(42).u32(*id);
+                w.tag(Self::PRESENT_TAG).u32(*id);
                 if let Some(size) = size {
                     size.write(w.u32(*intent as u32));
                 }
@@ -720,7 +729,7 @@ impl Request {
                 &mut w
             }
             Request::Focus { id } => w.tag(18).u32(*id),
-            Request::Sidebar => w.tag(19),
+            Request::Sidebar => w.tag(Self::SIDEBAR_TAG),
             Request::Divide { id, side, at } => w.tag(20).u32(*id).u32(*side).u32(*at),
             Request::Focused { id, focused } => w.tag(21).u32(*id).u32(u32::from(*focused)),
             Request::Foreground { id } => w.tag(22).u32(*id),
@@ -767,7 +776,7 @@ impl Request {
                 bytes: r.bytes()?.to_vec(),
             },
             5 => Request::Handoff,
-            6 => Request::Watch { id: r.u32()? },
+            Self::WATCH_TAG => Request::Watch { id: r.u32()? },
             7 => Request::Wait { id: r.u32()? },
             8 => {
                 let (id, size) = (r.u32()?, r.u32()?);
@@ -779,7 +788,7 @@ impl Request {
                 };
                 Request::Resize { id, cols: (size >> 16) as u16, rows: size as u16, cell, colors }
             }
-            9 => Request::Attach { id: r.u32()? },
+            Self::ATTACH_TAG => Request::Attach { id: r.u32()? },
             10 => Request::Status,
             11 => Request::Scrollback { id: r.u32()?, top: r.u64()? },
             12 => Request::Layout,
@@ -789,7 +798,7 @@ impl Request {
             16 => Request::Pin { id: r.u32()?, pinned: r.u32()? != 0 },
             17 => Request::Close { id: r.u32()?, helpers: r.u32()? != 0 },
             18 => Request::Focus { id: r.u32()? },
-            19 => Request::Sidebar,
+            Self::SIDEBAR_TAG => Request::Sidebar,
             20 => Request::Divide { id: r.u32()?, side: r.u32()?, at: r.u32()? },
             21 => Request::Focused { id: r.u32()?, focused: r.u32()? != 0 },
             22 => Request::Foreground { id: r.u32()? },
@@ -835,7 +844,7 @@ impl Request {
             38 => Request::LegacyConsult(crate::consult::Call::read(&mut r)?),
             39 => Request::Programs,
             41 => Request::Models { agent: r.str()? },
-            43 => Request::DevelopmentServers,
+            Self::SERVERS_TAG => Request::DevelopmentServers,
             Self::REVIEW_TAG => Request::Review(crate::review::Call::read(&mut r)?),
             Self::PROJECTS_TAG if r.0.len() < crate::projects::FILES_LIMIT => Request::Projects(crate::projects::Call::read(&mut r)?),
             Self::WORKSPACE_TAG => Request::Workspace(crate::review::workspaces::Call::read(&mut r)?),
@@ -862,7 +871,7 @@ impl Request {
             Self::VOICE_TAG => Request::Voice { words: r.strs()?, payload: r.bytes()?.to_vec() },
             Self::HEAR_TAG => Request::Hear(r.strs()?),
             Self::HEAR_SOUND_TAG => Request::HearSound(r.bytes()?.to_vec()),
-            42 => {
+            Self::PRESENT_TAG => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
                     Request::Present {

@@ -8,11 +8,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The line to the other computer. Cut off, what runs there comes to the end
 /// of its input, as it does when an SSH connection ends. A file `slow` there
-/// makes it a slow one. The Moonship that is sent there stands still on the
+/// makes it a slow one, a file `far` has each begin only after a while. The
+/// Moonship that is sent there stands still on the
 /// way for as long as there is a file `holds`, and gets no further than to a
 /// file `cut`.
 const LINE: &str = r#"
-my $put = $ARGV[-1] =~ /echo writing/; my $slow = -e "$ENV{HOME}/slow"; open(my $there, "|-", @ARGV) or exit 255; close STDOUT; close STDERR; binmode STDIN; binmode $there;
+my $put = $ARGV[-1] =~ /echo writing/; my $slow = -e "$ENV{HOME}/slow"; select(undef, undef, undef, 0.7) if -e "$ENV{HOME}/far"; open(my $there, "|-", @ARGV) or exit 255; close STDOUT; close STDERR; binmode STDIN; binmode $there;
 while (my $n = sysread(STDIN, my $bytes, 4096)) {
     my $at = 0;
     while ($at < $n) { $at += syswrite($there, $bytes, $n - $at, $at) // exit 255 }

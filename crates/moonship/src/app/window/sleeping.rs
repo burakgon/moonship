@@ -532,9 +532,8 @@ impl Viewer {
             // of as one that does not answer.
             let _ = std::thread::Builder::new().name("asleep".into()).spawn(move || {
                 let words: Vec<&str> = words.iter().map(String::as_str).collect();
-                let answer = crate::app::projects::request(&route, &words);
                 // Nobody is asked whose list does not say how its agents sleep.
-                let answer = answer.map_err(|reason| if reason == crate::projects::UNKNOWN { crate::app::projects::behind(&route) } else { reason });
+                let answer = crate::app::projects::request_known(&route, &words);
                 let _ = tx.send((at, answer));
                 drop(tx);
                 waker.wake();

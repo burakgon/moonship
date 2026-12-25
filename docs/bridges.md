@@ -101,8 +101,9 @@ computer again by itself, except the ones you disconnected.
 
 After an update of Moonship here, its window connects them anew as it starts,
 for a connection goes on with the Moonship it was begun with. Where Moonship on
-the other computer was updated while you were connected, press **Update** beside
-that computer, which then only connects it anew.
+the other computer is updated while you are connected, the connection goes over
+to the new one by itself within about ten seconds. What you have open goes on,
+and so does a message on its way or a commit that is still being made.
 
 **Computers and Phones** in Settings shows what each computer is doing and,
 if it can’t connect, what to do about it. Remove a computer there once you no
@@ -123,10 +124,9 @@ the version. Its ✕ puts that away until the next version. The Agents page has
 **Update Moonship** beside the computers that an older one leaves out, and
 Search finds the command.
 
-It takes some seconds, and the connection is away for one or two of them: what
-you type there in that moment is lost. The programs in the terminals there run
-on. A package and the Mac’s app are updated by their own updater, which can take
-a few minutes; the row says so.
+It takes some seconds. The programs in the terminals there run on, and what you
+type there meanwhile arrives. A package and the Mac’s app are updated by their
+own updater, which can take a few minutes; the row says so.
 
 On a slow line Moonship is downloaded for as long as something comes. If that
 breaks off, or you cancel it, the next press goes on from there.

@@ -282,17 +282,21 @@ impl Failure {
 }
 
 /// Puts this version of Moonship on a saved computer, or has the package
-/// there update itself, then reaches it again. A Bridge that is up lives on
-/// with the Moonship it found, so it is taken down first. Where that computer
-/// does not answer at once, the link goes on trying by itself. Of many that
-/// are asked for, a few go at once.
+/// there update itself, then reaches it again. A Bridge that is up goes over to
+/// it with all that is open, and with what is typed meanwhile; one that does not
+/// is taken down first. Where that computer does not answer at once, the link
+/// goes on trying by itself. Of many that are asked for, a few go at once.
 pub fn install(name: &str, stop: &AtomicBool, tell: impl Fn(Step)) -> Result<(), Failure> {
     let host = Host::load(name).map_err(Failure::Place)?;
     let _place = place::Place::take(stop, &tell).ok_or_else(|| Failure::Place("stopped".into()))?;
     place::place(&host, stop, &tell).map_err(Failure::Place)?;
     tell(Step::Connecting);
     let _ = host.want(true);
-    let again = Paths::for_host(&host).and_then(|paths| paths.stop()).and_then(|()| Destination::press(&host).map(drop));
+    let paths = Paths::for_host(&host);
+    if paths.as_ref().is_ok_and(Paths::goes_over) {
+        return Ok(());
+    }
+    let again = paths.and_then(|paths| paths.stop()).and_then(|()| Destination::press(&host).map(drop));
     again.map_err(|e| Failure::Connect(e.to_string()))
 }
 

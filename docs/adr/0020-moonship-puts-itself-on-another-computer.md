@@ -33,5 +33,5 @@ Whoever has three other computers pressed Update three times after each release,
 - **It is still a press.** The offer waits until the connections stand, waits behind an update of Moonship here, and does not come back for a version once it was put away.
 - **Each goes its own way**, as with one press on its row, and at most four at once: one that is refused or cut off says so and holds up none.
 - **The program for one kind of computer is downloaded once**, by whichever needs it first; the others wait for that one.
-- **Whoever is updated was connected and stays so**: Cancel ends the update alone.
+- **Whoever is updated was connected and stays so**: Cancel ends the update alone, and once the new Moonship is there the connection goes over to it with all that is open, so that nothing typed there meanwhile is lost (ADR-0010).
 - **Only a person asks for it.** `bridge install` is refused to what runs in a Terminal, as an agent does: it puts a program on another computer in that person's name.

@@ -756,7 +756,30 @@ fn an_agent_of_another_computer_sleeps_there_and_has_no_bar_while_that_is_away()
 }
 
 /// Its list says that its agents can sleep, and what answers from there is
-/// still the Moonship before its update.
+/// still the Moonship before its update: the window asks again as soon as the
+/// link begins anew, and says nothing of it.
+#[test]
+fn a_computer_updated_while_it_is_connected_puts_an_agent_to_sleep_as_soon_as_its_link_begins_anew() {
+    // It is asked before the link looks.
+    let (pair, update) = Pair::before_an_update_seen_in("0.37", 3000);
+    furnish(&pair.there);
+    let id = agent(&pair.there, "Orbit", "Fix the login", "Fixed the login test.", "");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1280 800");
+    let row = format!("agent studio.{id}");
+    until(|| app.scene().contains(&row));
+    until_offered(&mut app, &row, "Put to Sleep");
+    app.menu_of(&row);
+    update();
+    app.choose("Put to Sleep");
+    bar_says(&mut app, &id, "asleep | Asleep | Press Return to wake it");
+    assert_eq!(toasts(&mut app), ["“Fix the login” is asleep. | Undo"]);
+    send_key(&mut app, RETURN, 0);
+    until(|| !app.scene().contains("\nsleeping-") && pair.there.ok(&["read", &id]).contains(NOTHING_TYPED));
+}
+
+/// Where the link does not begin anew by itself, as that computer does not say
+/// which Moonship it has, the window says what is to be done.
 #[test]
 fn a_computer_updated_while_it_is_connected_says_to_reconnect_it_and_no_agent_there_ends() {
     let pair = Pair::through(&Pair::as_of("0.37")[0], "");

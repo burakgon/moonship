@@ -449,6 +449,8 @@ print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
     $data =~ s/^(.{4}\x3e.{4}\x03\0\0\0)mcp/$1-cp/s if $way eq "ask";
+    # Until it is updated, its Core is none that says a later version.
+    $data =~ s/^(.{4})\x45$/$1\xff/s if $way eq "ask" && -e ($ENV{BEFORE} || "");
     $data =~ s/^(.{4}\x3e.{4}[\x07\x0c]\0\0\0)sign-in/$1-ign-in/s if $way eq "ask";
     if ($way eq "tell") {
         for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge }
@@ -527,6 +529,27 @@ gates=$(cat '{local}/gates' 2>/dev/null || printf '%s' "$*" | sed -n 's/.*MOONSH
         let pair = Self { here, there };
         pair.run(&["bridge", "connect", "studio"]);
         pair
+    }
+    /// A computer over there of this version, connected. What comes beside
+    /// updates it: the connection there is ends at the one before still, and
+    /// the next at this one. Looked at five times a second.
+    fn before_an_update(version: &str) -> (Self, impl Fn() + use<>) {
+        Self::before_an_update_seen_in(version, 200)
+    }
+    /// The same, looked at once in so many milliseconds.
+    fn before_an_update_seen_in(version: &str, looks: u32) -> (Self, impl Fn() + use<>) {
+        let pair = Self::new();
+        pair.run(&["bridge", "disconnect", "studio"]);
+        let (ssh, before) = (pair.here.0.join("ssh"), pair.here.0.join("before-the-update"));
+        let script = std::fs::read_to_string(&ssh).unwrap();
+        let (head, serve) = script.split_at(script.find("exec /usr/bin/env -i ").unwrap());
+        let ([ask, tell], serve) = (Self::as_of(version), serve.trim_end());
+        std::fs::write(&ssh, format!("{head}export BEFORE='{}'\nif [ -e \"$BEFORE\" ]; then\necho 'Moonship {version}.0' >&2\n{ask}{serve}{tell}\nelse\necho 'Moonship {}' >&2\n{serve}\nfi\n", before.display(), env!("CARGO_PKG_VERSION"))).unwrap();
+        crate::stand_ins::ready_to_run(&ssh);
+        std::fs::write(&before, "").unwrap();
+        let connected = pair.here.command(&["bridge", "connect", "studio"]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).env("MOONSHIP_LINK_LOOKS_MS", looks.to_string()).output().unwrap();
+        assert!(connected.status.success(), "{connected:?}");
+        (pair, move || std::fs::remove_file(&before).unwrap())
     }
     fn run(&self, args: &[&str]) -> String {
         let out = self
