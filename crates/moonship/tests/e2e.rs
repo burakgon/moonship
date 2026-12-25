@@ -347,6 +347,9 @@ impl Moonship {
 struct AppWindow {
     child: Child,
     replies: std::sync::mpsc::Receiver<String>,
+    /// How it was started, for a window that macOS refuses, once: until it
+    /// has answered.
+    again: Option<Command>,
 }
 
 impl AppWindow {
@@ -356,7 +359,7 @@ impl AppWindow {
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let (tell, replies) = std::sync::mpsc::channel();
         std::thread::spawn(move || lines.map_while(Result::ok).try_for_each(|line| tell.send(line)));
-        AppWindow { child, replies }
+        AppWindow { child, replies, again: Some(refused::like(command)) }
     }
 
     fn open(ms: &Moonship, id: &str) -> AppWindow {
@@ -372,10 +375,18 @@ impl AppWindow {
     /// ended answers nothing.
     #[track_caller]
     fn ask(&mut self, line: &str) -> String {
-        writeln!(self.child.stdin.as_mut().unwrap(), "{line}").unwrap();
-        match self.replies.recv_timeout(Duration::from_secs(60)) {
+        let given = writeln!(self.child.stdin.as_mut().unwrap(), "{line}");
+        let again = self.again.take();
+        match given.map_or(Err(std::sync::mpsc::RecvTimeoutError::Disconnected), |()| self.replies.recv_timeout(Duration::from_secs(60))) {
             Ok(reply) => reply.trim_end().to_owned(),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => String::new(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => match again {
+                Some(mut again) if refused::refused(&mut self.child) => {
+                    *self = AppWindow::attend(&mut again);
+                    self.again = None;
+                    self.ask(line)
+                }
+                _ => String::new(),
+            },
             Err(_) => panic!("{line}: no answer"),
         }
     }
@@ -17441,6 +17452,8 @@ use bundle::{BUNDLE_ID, make_bundle};
 mod patience;
 #[path = "harness/program.rs"]
 mod program;
+#[path = "harness/refused.rs"]
+mod refused;
 #[path = "harness/sealed.rs"]
 #[allow(dead_code)]
 mod sealed;

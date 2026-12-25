@@ -482,7 +482,13 @@ fn open(
     let begins = role != Role::Own;
     let app = match windows::app() {
         Some(app) => app,
-        None => App::new(if mode == Mode::Control { Policy::Prohibited } else { Policy::Regular })?,
+        // A window of a test that macOS refuses to be without a place in the
+        // Dock never begins, and its test starts another: by this it knows.
+        None if mode == Mode::Control => App::new(Policy::Prohibited).unwrap_or_else(|reason| {
+            eprintln!("moonship: {reason}");
+            std::process::exit(75)
+        }),
+        None => App::new(Policy::Regular)?,
     };
     let hidden = bar.as_ref().is_some_and(Bar::hidden);
     if control && begins {

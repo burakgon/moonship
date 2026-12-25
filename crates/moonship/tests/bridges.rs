@@ -1329,6 +1329,8 @@ mod bundle;
 mod patience;
 #[path = "harness/program.rs"]
 mod program;
+#[path = "harness/refused.rs"]
+mod refused;
 #[path = "harness/sealed.rs"]
 mod sealed;
 #[path = "harness/trips.rs"]
@@ -1385,6 +1387,9 @@ struct App {
     /// The same program in the same surroundings, asking its computer for
     /// the layout: for a test that fell.
     host: Command,
+    /// How it was started, for one that macOS refuses, once: until it has
+    /// answered.
+    again: Option<Command>,
 }
 impl App {
     fn start(client: &Client, args: &[&str]) -> Self {
@@ -1417,7 +1422,8 @@ impl App {
         Self::start(client, args)
     }
 
-    fn launch(command: &mut Command) -> Self {
+    /// Starts a window's program: it, and what it answers.
+    fn begin(command: &mut Command) -> (std::process::Child, std::sync::mpsc::Receiver<String>) {
         use std::{io::BufRead, process::Stdio};
         let mut child = command
             .stdin(Stdio::piped())
@@ -1427,6 +1433,11 @@ impl App {
         let lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
         let (tell, answers) = std::sync::mpsc::channel();
         std::thread::spawn(move || lines.map_while(Result::ok).try_for_each(|line| tell.send(line)));
+        (child, answers)
+    }
+
+    fn launch(command: &mut Command) -> Self {
+        let (child, answers) = Self::begin(command);
         // Whatever stood before `app`, such as `--on studio`, names the
         // computer the window shows.
         let mut host = Command::new(command.get_program());
@@ -1437,7 +1448,7 @@ impl App {
                 None => host.env_remove(name),
             };
         }
-        Self { child, answers, window: 1, host }
+        Self { child, answers, window: 1, host, again: Some(refused::like(command)) }
     }
     fn line(&self, command: &str) -> String {
         if self.window == 1 { format!("{command}\n") } else { format!("window {} {command}\n", self.window) }
@@ -1452,10 +1463,16 @@ impl App {
     }
     /// What the window answers, also that it cannot.
     fn answer(&mut self, command: &str) -> String {
-        use std::io::Write;
+        use std::{io::Write, sync::mpsc::RecvTimeoutError::Disconnected};
         let line = self.line(command);
-        self.child.stdin.as_mut().unwrap().write_all(line.as_bytes()).unwrap();
-        self.answers.recv_timeout(PATIENCE).unwrap_or_else(|e| panic!("{command}: no answer ({e})"))
+        loop {
+            // One that has ended takes no line, and tells no more.
+            let given = self.child.stdin.as_mut().unwrap().write_all(line.as_bytes());
+            let answer = given.map_err(|_| Disconnected).and_then(|()| self.answers.recv_timeout(PATIENCE));
+            let again = self.again.take().filter(|_| answer == Err(Disconnected) && refused::refused(&mut self.child));
+            let Some(mut again) = again else { return answer.unwrap_or_else(|e| panic!("{command}: no answer ({e})")) };
+            (self.child, self.answers) = Self::begin(&mut again);
+        }
     }
     /// Gives the window lines in one write, which it obeys in one turn: what
     /// the first asks of the Core cannot be answered before the last is
@@ -1494,6 +1511,20 @@ impl Drop for App {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_window_that_macos_refuses_is_started_again_and_no_other_is() {
+    let home = Client::new();
+    let window = |first: &str| {
+        let begun = home.0.join(first);
+        let script = format!("[ -e '{0}' ] || {{ : > '{0}'; exec 1>&-; {first}; }}; while read -r line; do echo \"ok $line\"; done", begun.display());
+        App::launch(Command::new("/bin/sh").args(["-c", &script]))
+    };
+    assert_eq!(window("exit 75").ask("stats"), "ok stats\n");
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| window("exit 1").ask("stats"))).unwrap_err();
+    assert!(ended.downcast_ref::<String>().unwrap().starts_with("stats: no answer"));
 }
 
 /// What a command prints, unless it takes longer than so many seconds.
