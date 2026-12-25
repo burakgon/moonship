@@ -689,6 +689,10 @@ final class WindowTests: XCTestCase {
 
     func testChangingWindowKeepsTheSelectionAndBothDrafts() async throws {
         let scene = try await windowScene()
+        // The list is beside the work, however it was left on this simulator.
+        let left = UserDefaults.standard.object(forKey: "list-away")
+        UserDefaults.standard.set(false, forKey: "list-away")
+        defer { UserDefaults.standard.set(left, forKey: "list-away") }
         let fleet = Fleet()
         fleet.locked = false
         fleet.started = true
