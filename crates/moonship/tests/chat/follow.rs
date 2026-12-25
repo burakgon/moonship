@@ -2161,6 +2161,8 @@ fn messages_that_wait_beside_a_terminal_are_there_once_after_the_computer_restar
         while still_running(&pid) {
             std::thread::sleep(Duration::from_millis(10));
         }
+        // A thread of it may end after its first, and its socket with that.
+        assert!(crate::patience::comes(|| UnixStream::connect(ms.dir.join(format!("run/chat/{again}.sock"))).is_err()));
     }
     let said = written_down(&ms);
     assert!(said.contains("this goes at once") && !waits.iter().any(|words| said.contains(words)), "one went by itself: {said}");
