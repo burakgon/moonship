@@ -50,6 +50,8 @@ Write “Fix #41” to start from one of the project’s GitHub issues: the agen
 
 Under the words stand both places the work can go, and what each does to your files. **Project Folder** says how many files you haven’t committed, and who is at work there already. **New Branch** gives the work a branch and a folder of its own, from the latest commit on your Git server, and your files stay as they are. Its name, what it starts from and what runs first open under it. A folder without Git works too.
 
+A project can have several Git repositories, such as a website and its server: add the folder that holds them, or choose **Add Repository…** in the project’s menu. **New Branch** then makes a branch in each at once, side by side as they stand on your disk, every agent works in all of them, and **Changes** shows each under its name with its commits and its pull request. [More about several repositories](docs/projects.md#several-repositories-in-one-project).
+
 ## As a chat or in a terminal
 
 In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like where you start, and change it whenever you want: the conversation goes on.
