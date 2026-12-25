@@ -23,6 +23,11 @@ struct NewsPage: View {
             }
             Section {
                 NewRow(
+                    sign: "laptopcomputer.and.iphone", name: "All your computers on your phone",
+                    detail:
+                        "Connect it with one and press Add All: the others that this one is connected with are here too, without a password."
+                )
+                NewRow(
                     sign: "folder.badge.plus", name: "Several repositories in one project",
                     detail:
                         "Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both."
@@ -57,14 +62,9 @@ struct NewsPage: View {
                     detail:
                         "Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour."
                 )
-                NewRow(
-                    sign: "arrow.uturn.backward", name: "Go back in a conversation",
-                    detail:
-                        "Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back."
-                )
             } footer: {
                 Text(
-                    "Several repositories need Moonship 0.42 on the computer too, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38."
+                    "Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38."
                 )
             }
             Section {

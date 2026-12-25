@@ -58,9 +58,9 @@ struct PullsPage: View {
     @ViewBuilder private func section(_ host: Computer, _ stand: Stand, bare: Bool) -> some View {
         switch stand {
         case .some:
-            if !host.online, lone == nil { AwayLine(host: host).planeRow() }
+            hosts.awayLine(of: host)?.planeRow()
             ForEach(fleet.morePlace.open(on: host) ?? [], id: \.workspace) { row($0, on: host) }
-        case .away: if lone == nil { AwayLine(host: host).planeRow() }
+        case .away: hosts.awayLine(of: host)?.planeRow()
         case .none: if !bare { sentence(Text("None open"), Ink.secondary) }
         case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:

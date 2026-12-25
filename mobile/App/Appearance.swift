@@ -240,6 +240,7 @@ final class Preferences {
         var alerts = false
         var column = false
         var tool = InspectorTool.changes
+        var passed = Set<Data>()
 
         init() {}
 
@@ -259,6 +260,7 @@ final class Preferences {
             alerts = read(.alerts, alerts)
             column = read(.column, column)
             tool = read(.tool, tool)
+            passed = read(.passed, passed)
         }
     }
     private var values: Values {
@@ -288,6 +290,12 @@ final class Preferences {
     var keyBar: KeyBarLayout {
         get { values.keyBar ?? .standard }
         set { values.keyBar = newValue.validated() }
+    }
+    /// The computers, by their Moonship, that the line over the agents offers
+    /// no more: it was put away as it named them, or they left this phone.
+    var passed: Set<Data> {
+        get { values.passed }
+        set { if values.passed != newValue { values.passed = newValue } }
     }
     var haptics: Bool {
         get { values.haptics }

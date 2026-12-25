@@ -46,7 +46,10 @@ struct Pairing: Codable, Equatable {
                 else { return false }
                 return key.base64EncodedString().dropLast() == value.dropFirst(7)
             })
-        else { throw BridgeFailure.remote(String(localized: "Invalid Moonship pairing code.")) }
+        else {
+            throw BridgeFailure.remote(
+                String(localized: "This is not Moonship’s code. Copy it again on the computer."))
+        }
         if let other = p.alternate, !other.isEmpty {
             var fallback = p.endpoint
             fallback.host = other
@@ -75,7 +78,17 @@ struct Profile: Identifiable, Equatable, Codable {
     var firstSession: String?
     var standby: Bool?
     var direct: DirectAccess?
-    var supportsStandby: Bool { route == nil && mode == .moonship && activeDirect == nil }
+    /// The ways to it over other computers of this phone. Without an address
+    /// of its own it is reached by these alone.
+    var through: [Way]?
+    /// What it calls this phone, and what it is still to be told.
+    var phone: Acquaintance?
+    /// What it is, as a computer said: see ``device``.
+    var kind: String?
+    /// The account its drafts are kept under on this phone, where that is not
+    /// its address's: it was reached through another computer before.
+    var draftAccount: String?
+    var supportsStandby: Bool { byItself && route == nil && mode == .moonship && activeDirect == nil }
     var usesStandby: Bool { standby == true && supportsStandby }
     var mosh: Bool?
     var usesMosh: Bool { mosh == true && route == nil && mode != .moonship }
@@ -99,7 +112,7 @@ struct Profile: Identifiable, Equatable, Codable {
             String(localized: "Username"), endpoint.user,
             String(localized: "Hostname or IP address"), endpoint.host,
         ]
-        if endpoint.port != 22 { parts += [String(localized: "SSH port"), String(endpoint.port)] }
+        if endpoint.port != 22 { parts += [String(localized: "Port"), String(endpoint.port)] }
         return parts.joined(separator: ", ")
     }
 

@@ -392,23 +392,43 @@ struct WorkspaceList: View {
         return folded
     }
 
+    /// What it says of the computers, at its top. It comes in there, and goes,
+    /// while nobody has a hand on the list: all that stands under it moves then.
+    @State private var line: NetworkLine?
+    @State private var lineTall: CGFloat = 0
+
+    /// The computers the list is of. Those that were just added come into it
+    /// all at once, as the line about them goes.
+    private var computers: [Computer] {
+        let coming = [fleet.arrival, line?.arrival].compactMap { $0 }
+        guard !coming.isEmpty else { return fleet.computers }
+        return fleet.computers.filter { host in !coming.contains { $0.has(host) } }
+    }
+
     /// The one computer the list is of, where it holds one: its name is the
     /// list's title.
-    private var lone: Computer? { fleet.computers.count == 1 ? fleet.computers.first : nil }
+    private var lone: Computer? { computers.count == 1 ? computers.first : nil }
 
     var body: some View {
         let search = CommandSearch(query)
         let folded = search.isEmpty ? folded : [:]
         let _ = minute
-        let all = fleet.computers.map { contents(of: $0, search, folded) }
+        let all = computers.map { contents(of: $0, search, folded) }
+        let says = search.isEmpty ? line : nil
         List {
+            if let says {
+                NetworkRow(line: says) { withAnimation(.snappy) { line = NetworkLine(fleet) } }
+                    .padding(.horizontal, size.outside + size.inside).padding(.vertical, Measure.gap)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lineTall = $0 }
+                    .listLine()
+            }
             ForEach(all, id: \.host.id) { item in
                 if item.shown { rows(of: item, search) }
             }
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 1)
-        .overlay { emptiness(all, search) }
+        .overlay { emptiness(all, search).padding(.top, says == nil ? 0 : lineTall) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .sensoryFeedback(.selection, trigger: fleet.moving.places) { _, _ in Preferences.shared.haptics }
         .sensoryFeedback(.impact(weight: .medium), trigger: fleet.moving.hold?.joins == true) { _, joins in
@@ -416,6 +436,7 @@ struct WorkspaceList: View {
         }
         .onAppear {
             seen = true
+            line = NetworkLine(fleet)
             carrier.moving = fleet.moving
             carrier.arranger = { id in fleet.computers.first { $0.id == id }.map(arranger) }
             fleet.stepInFront = step
@@ -424,6 +445,7 @@ struct WorkspaceList: View {
             seen = false
             fleet.stepInFront = nil
         }
+        .task(id: NetworkLine(fleet)) { await say(NetworkLine(fleet)) }
         // Nothing runs while the list is not seen.
         .task(id: seen && phase == .active) {
             guard seen && phase == .active else { return }
@@ -508,6 +530,13 @@ struct WorkspaceList: View {
         }
     }
 
+    /// Shows what there is to say of the computers now. In the place of
+    /// something else it stands at once.
+    private func say(_ next: NetworkLine?) async {
+        if (line == nil) != (next == nil), await !carrier.rests(coming: next != nil) { return }
+        if line != next { withAnimation(.snappy) { line = next } }
+    }
+
     /// What the list holds of a computer, with what is typed.
     private func contents(of host: Computer, _ search: CommandSearch, _ folded: [UUID: Set<String>]) -> Listed {
         let name = fleet.computerName(host)
@@ -543,11 +572,11 @@ struct WorkspaceList: View {
     /// conversations what is typed finds.
     @ViewBuilder private func rows(of item: Listed, _ search: CommandSearch) -> some View {
         let host = item.host
-        if fleet.computers.count > 1 { heading(host, name: item.name).listLine() }
+        if computers.count > 1 { heading(host, name: item.name).listLine() }
         if let page = item.page {
             ForEach(page.rows) { row in listed(row, of: page, on: host).listLine() }
             // An empty computer among several: the two ways to begin, under its name.
-            if fleet.computers.count > 1, host.online, page.entries.isEmpty, search.isEmpty {
+            if computers.count > 1, host.online, page.entries.isEmpty, search.isEmpty {
                 Button("Open Folder…", systemImage: "folder.badge.plus") { fleet.panel = .addProject(host.id) }
                     .font(.subheadline).padding(.horizontal, size.outside + size.inside).frame(minHeight: 44)
                     .listLine()
@@ -637,8 +666,18 @@ struct WorkspaceList: View {
             DeliveredLine().padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
             ListSaid(marking: marking).padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
             if let host = lone, !host.online, !fleet.workConnects(host) {
-                MainAction("Connect", busy: host.state == .dialing) { fleet.connect(host) }
-                    .accessibilityIdentifier("list-connect")
+                // No heading of it is here to say why.
+                if host.forgot {
+                    Text("\(host.profile.name) no longer knows this phone").font(.subheadline)
+                        .foregroundStyle(Ink.waitingText).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, Measure.margin).padding(.bottom, Measure.gap)
+                        .accessibilityIdentifier("list-forgotten")
+                }
+                MainAction(host.forgot ? "Connect Again" : "Connect", busy: host.state == .dialing) {
+                    fleet.connect(host)
+                }
+                .accessibilityIdentifier("list-connect")
             }
         }
         .animation(.snappy, value: marking.said?.id)
@@ -825,18 +864,35 @@ struct WorkspaceList: View {
     /// whether it is connected: one that is not says so, with the way to
     /// reach it.
     private func heading(_ host: Computer, name: String) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: name).lineLimit(1).truncationMode(.middle)
-            if host.online {
-                Circle().fill(Ink.done).frame(width: 7, height: 7).accessibilityLabel("Connected")
-                Spacer(minLength: 0)
-            } else {
-                Text(host.state == .dialing ? "Connecting" : "Not connected").fontWeight(.regular)
-                Spacer(minLength: 0)
-                if host.state != .dialing {
-                    Button("Connect") { fleet.connect(host) }.buttonStyle(.borderless)
-                        .fontWeight(.semibold).foregroundStyle(Brand.blue).frame(minHeight: 34)
+        let stand = ComputerStand(host)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                if host.online {
+                    Circle().fill(Ink.done).frame(width: 7, height: 7).accessibilityLabel("Connected")
+                    Spacer(minLength: 0)
+                } else {
+                    Group {
+                        // Of one that waits for another only the way there is
+                        // said: that one says what is the matter.
+                        if stand.waits, let way = host.throughName {
+                            Text(verbatim: way).lineLimit(1).truncationMode(.middle)
+                        } else {
+                            Text(stand.comes ? "Connecting" : "Not connected")
+                        }
+                    }
+                    .fontWeight(.regular)
+                    Spacer(minLength: 0)
+                    if let title = stand.need.title {
+                        Button(title) { fleet.connect(host) }
+                            .buttonStyle(.borderless).fixedSize()
+                            .fontWeight(.semibold).foregroundStyle(Brand.blue).frame(minHeight: 34)
+                    }
                 }
+            }
+            if let words = fleet.waiting(on: host) ?? (host.online ? nil : stand.matter) {
+                Text(verbatim: words).fontWeight(.regular).fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 6)
             }
         }
         .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.secondary)
@@ -870,7 +926,7 @@ struct WorkspaceList: View {
     /// A row where it stands in the list: apart from what is above it. One
     /// that is under the finger leaves its room there.
     private func listed(_ row: ListRow, of page: ListPage, on host: Computer) -> some View {
-        let first = row.id == page.rows.first?.id && fleet.computers.count < 2
+        let first = row.id == page.rows.first?.id && computers.count < 2
         let place = ListPlace(host: host.id, row: row.id)
         let grip = RowGrip(place: place, carrier: carrier) { lift(row, of: page, on: host) }
         let room: CGFloat =
@@ -919,8 +975,8 @@ struct WorkspaceList: View {
         let hold = page.whole ? page.thing(of: row).flatMap { ListHold($0, on: page) } : nil
         return ListLift(
             hold: hold, refused: hold.flatMap { arranger(host).refusal(of: $0.thing) },
-            picture: { picture(row, of: hold?.home ?? page, on: host, $0) }, above: fleet.computers.count > 1,
-            below: fleet.computers.last !== host)
+            picture: { picture(row, of: hold?.home ?? page, on: host, $0) }, above: computers.count > 1,
+            below: computers.last !== host)
     }
 
     /// A picture of a row, as large as its face.

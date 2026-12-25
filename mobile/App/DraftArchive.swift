@@ -11,10 +11,12 @@ struct DraftScope: Codable, Equatable, Sendable {
     let binding: Data
 
     init?(profile: Profile, terminal: TerminalID, session: ShellLayout.Target?, editor: Editor) {
-        guard !profile.endpoint.fingerprints.isEmpty || profile.activeDirect != nil else { return nil }
+        guard !profile.endpoint.fingerprints.isEmpty || profile.activeDirect != nil || !profile.ways.isEmpty
+        else { return nil }
         host = profile.id
         self.editor = editor
-        var fields = [host.uuidString, profile.endpoint.user, editor.rawValue]
+        // Not by the way there: that can change while the words wait.
+        var fields = [host.uuidString, profile.draftAccount ?? profile.endpoint.user, editor.rawValue]
         if profile.mode == .moonship {
             guard let device = profile.installation, let keeper = profile.keeper,
                 device.count == 16, keeper.count == 12
@@ -123,7 +125,7 @@ actor DraftArchive {
     }
 
     private func fresh(_ item: SavedDraft) -> Bool {
-        item.date >= Date().addingTimeInterval(-7 * 86400) && item.text.utf8.count <= Self.byteLimit
+        item.date >= Date().addingTimeInterval(-30 * 86400) && item.text.utf8.count <= Self.byteLimit
     }
 
     func recover(_ scope: DraftScope, excluding launch: UUID = DraftArchive.launch) throws -> [SavedDraft] {

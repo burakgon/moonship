@@ -44,7 +44,6 @@ struct LiveScreens: View {
     /// The list's width on a device held like a book: up to its hinge.
     @State private var hinge: CGFloat?
     @State private var query = ""
-    @State private var pairing = false
     /// The viewer has slid in over the list, and does not slide out.
     @State private var rested = false
 
@@ -168,10 +167,7 @@ struct LiveScreens: View {
             UIApplication.shared.isIdleTimerDisabled = false
             model.leave()
         }
-        .sheet(isPresented: $pairing) {
-            NavigationStack { DirectSettings(host: host).modifier(ClosesWith(close: { pairing = false })) }
-                .addsOver().overSheet()
-        }
+        .addsOver()
     }
 
     /// From the viewer to the list, wherever that is.
@@ -203,11 +199,8 @@ struct LiveScreens: View {
 
     @ViewBuilder private var detail: some View {
         if model.choice != nil {
-            LiveViewer(
-                model: model, beside: wide && visibility.wrappedValue != .detailOnly, back: back,
-                pair: { pairing = true }
-            )
-            .background { Rest { rested = $0 }.frame(width: 0, height: 0) }
+            LiveViewer(model: model, beside: wide && visibility.wrappedValue != .detailOnly, back: back)
+                .background { Rest { rested = $0 }.frame(width: 0, height: 0) }
         } else if wide, signed {
             page.modifier(Bar(close: { dismiss() }))
         } else if !wide {
@@ -227,11 +220,8 @@ struct LiveScreens: View {
             case .list: rows
             case .reading:
                 ProgressView().accessibilityLabel("Connecting")
-            case .unpaired:
-                LiveSign(.unpaired, computer: host) {
-                    if host.profile.supportsDirect { LivePair { pairing = true } }
-                }
-            case .refused: LiveSign(.refused, computer: host) { LivePair { pairing = true } }
+            case .unpaired: LiveSign(.unpaired, computer: host) { LiveScan() }
+            case .refused: LiveSign(.refused, computer: host) { LiveScan() }
             case .silent:
                 LiveSign(.silent, computer: host) {
                     Button("Try Again") { Task { await model.refresh() } }.quietWay()
@@ -345,18 +335,6 @@ private struct Bar: ViewModifier {
     }
 }
 
-/// A sheet's page with its way out at the bar's start.
-private struct ClosesWith: ViewModifier {
-    let close: () -> Void
-    func body(content: Content) -> some View {
-        content.toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close", systemImage: "xmark", action: close).keyboardShortcut(.cancelAction)
-            }
-        }
-    }
-}
-
 /// One of them: whose it is, what it shows, and how large. The words come
 /// first: the size stands beside them only where some fifteen letters have
 /// room there, in every row alike, and under a name that is longer.
@@ -423,28 +401,5 @@ struct LiveRow: View {
         Text(verbatim: "\(surface.width) × \(surface.height)").font(Self.digits).foregroundStyle(Ink.secondary)
             // Whole, however narrow the list and large the text.
             .lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
-    }
-}
-
-/// Tells when the page it stands on has come to rest, and when it begins to
-/// go: while it slides in or out it does not rest.
-private struct Rest: UIViewControllerRepresentable {
-    let changed: (Bool) -> Void
-
-    func makeUIViewController(context: Context) -> Watch { Watch() }
-    func updateUIViewController(_ watch: Watch, context: Context) { watch.changed = changed }
-
-    final class Watch: UIViewController {
-        var changed: (Bool) -> Void = { _ in }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            changed(true)
-        }
-
-        override func viewWillDisappear(_ animated: Bool) {
-            super.viewWillDisappear(animated)
-            changed(false)
-        }
     }
 }

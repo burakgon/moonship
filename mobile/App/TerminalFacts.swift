@@ -80,7 +80,9 @@ struct TerminalMenu: View {
             Button("Files", systemImage: "folder") { fleet.openFiles(of: id, on: host) }
             Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
         }
-        Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
+        if host.hasScreens {
+            Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
+        }
         Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { host.toggleFullScreen(id) }
         Divider()
         if let form = host.terminals[id]?.talkSwitch {

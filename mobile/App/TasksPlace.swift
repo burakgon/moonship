@@ -193,7 +193,7 @@ private struct TasksList: View {
         case .tasks:
             if let book = fleet.taskBooks[host.id] {
                 if !host.online {
-                    if lone == nil { AwayLine(host: host).planeRow() }
+                    hosts.awayLine(of: host)?.planeRow()
                 } else if book.stale {
                     silent(host)
                 } else {
@@ -201,7 +201,7 @@ private struct TasksList: View {
                 }
                 ForEach(book.tasks) { row($0, on: host, book) }
             }
-        case .away: if lone == nil { AwayLine(host: host).planeRow() }
+        case .away: hosts.awayLine(of: host)?.planeRow()
         case .empty:
             if lone == nil { warned(host) }
             if !bare { sentence(Text("No tasks"), Ink.secondary) }

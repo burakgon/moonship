@@ -188,7 +188,11 @@ struct BrowserView: View {
             case .ended:
                 NetLine(
                     .failed, text: Text("Preview ended"), actionTitle: Text("Reopen"), actionID: "browser-reopen"
-                ) { browser.reopen(page, on: host.ssh, direct: host.directDestination) }
+                ) {
+                    browser.reopen(
+                        page, on: host.ssh, direct: host.directDestination, through: host.crossing?.way,
+                        to: host.profile.installation)
+                }
             case .freed:
                 NetLine(
                     .failed, text: Text("The page was closed to free memory"), actionTitle: Text("Reload"),
@@ -227,7 +231,9 @@ struct BrowserView: View {
     }
 
     private func open(_ asked: Browser.Opening) {
-        browser.openTunnel(asked, on: host.ssh, direct: host.directDestination)
+        browser.openTunnel(
+            asked, on: host.ssh, direct: host.directDestination, through: host.crossing?.way,
+            to: host.profile.installation)
     }
 
     private func close() {

@@ -252,6 +252,8 @@
         ///   in front says of its connection, for a picture: the connection
         ///   itself stands. `net:stopped`: with words of why; `net:gone`: none
         ///   of the computers is reached.
+        /// - `network:STAND`: what the computer in front says of its own
+        ///   computers and of this phone (see ``standNetwork(_:on:)``).
         /// - `offline`: the computer in front is no longer reached.
         /// - `none`: no tab of it is in front, as where none is open; how it
         ///   stands then: a `net:` after it.
@@ -470,6 +472,7 @@
                 case "gone": for each in computers { each.state = .stopped("") }
                 default: return "no connection \(value)"
                 }
+            case "network": return standNetwork(value, on: host)
             case "offline": host.disconnect()
             case "none":
                 show(host)

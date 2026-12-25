@@ -166,6 +166,45 @@ import XCTest
         }
     }
 
+    /// What there is to say of the computers comes in over all of the list and
+    /// moves it down: not under a finger, nor while a row is in the hand. Once
+    /// the hand is gone it is there.
+    func testTheLineOverTheListWaitsWhileAPersonHasAHandOnIt() async throws {
+        let passed = Preferences.shared.passed
+        defer { Preferences.shared.passed = passed }
+        let stage = try await stage(Order())
+        defer { stage.close() }
+        let (fleet, host) = (stage.fleet, stage.host)
+        host.layout.list = ListState()
+        let page = ListPage(host.entries)
+        let row = try XCTUnwrap(page.rows.first { row in if case .project = row.kind { true } else { false } })
+        XCTAssertNil(fleet.standNetwork("three", on: host))
+        try await stage.until("It does not come") { stage.has("network-more") }
+
+        func waits(_ what: String, _ hand: () async throws -> Void, gone: () async throws -> Void) async throws {
+            fleet.pass(try XCTUnwrap(fleet.offering))
+            try await stage.until("It stays") { !stage.has("network-more") }
+            try await hand()
+            Preferences.shared.passed = []
+            XCTAssertNotNil(fleet.offering)
+            try await Task.sleep(for: .milliseconds(700))
+            XCTAssertFalse(stage.has("network-more"), what)
+            try await gone()
+            try await stage.until("It does not come after that: " + what) { stage.has("network-more") }
+        }
+        try await waits("A finger is on the list") {
+            fleet.moving.touched = true
+        } gone: {
+            fleet.moving.touched = false
+        }
+        let place = ListPlace(host: host.id, row: row.id)
+        try await waits("A row is in the hand") {
+            fleet.moving.lift(place)
+        } gone: {
+            fleet.moving.rest()
+        }
+    }
+
     /// What was let go of somewhere stands there at once, and stays as the
     /// computer's own list has it there. Where it is not done it goes back,
     /// and that is said.

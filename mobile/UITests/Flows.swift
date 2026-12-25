@@ -1851,7 +1851,14 @@ final class Flows: XCTestCase {
         field.typeText("test")
         XCTAssertTrue(submit.isEnabled)
         capture("Sign in keyboard")
-        app.buttons["SSH Key"].firstMatch.tap()
+        let details = button("sign-in-details")
+        raise(details, over: submit)
+        details.tap()
+        let key = app.switches["sign-in-key"].firstMatch
+        raise(key, over: submit)
+        key.coordinate(withNormalizedOffset: .init(dx: 0.91, dy: 0.5)).tap()
+        waitForValue("1", of: key)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 4), app.debugDescription)
         XCTAssertTrue(button("ssh-key-create").isHittable)
         XCTAssertTrue(button("ssh-key-import").isHittable)
         capture("Device key")
@@ -2493,6 +2500,7 @@ final class Flows: XCTestCase {
         visibleButton("computer-edit").tap()
         XCTAssertLessThan(settledTop(app.navigationBars["Name and Address"]), short - 40, "A page over a page keeps it")
         capture("A page over a page of a short sheet")
+        openAddressDetails()
         let advanced = visibleButton("connection-advanced").label
         XCTAssertTrue(advanced.hasPrefix("Advanced"), advanced)
         back()
@@ -2874,7 +2882,7 @@ final class Flows: XCTestCase {
         }
         // Each field as the first that is pressed, with the keyboard still down.
         for (route, title) in [("more:computers/address", "Name and Address"), ("sheet:address", "Enter an Address")] {
-            for name in ["computer-name", "computer-address", "computer-port"] {
+            for name in ["computer-address", "computer-name", "computer-port"] {
                 startAt(route)
                 let bar = app.navigationBars[title].firstMatch
                 XCTAssertTrue(bar.waitForExistence(timeout: 15), app.debugDescription)
@@ -2888,7 +2896,10 @@ final class Flows: XCTestCase {
                     }
                     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
                 }
-                check(app.textFields[name].firstMatch, under: bar, "\(title), \(name)")
+                let field = app.textFields[name].firstMatch
+                if name == "computer-port" { openAddressDetails() }
+                for _ in 0..<4 where !field.exists || !field.isHittable { presentedContent().swipeUp() }
+                check(field, under: bar, "\(title), \(name)")
                 capture("\(title), \(name)", fold: false)
             }
         }
@@ -2898,7 +2909,14 @@ final class Flows: XCTestCase {
         XCTAssertTrue(bar.waitForExistence(timeout: 15), app.debugDescription)
         check(app.textFields["computer-address"].firstMatch, under: bar, "the first")
         check(app.textFields["computer-user"].firstMatch, by: next, under: bar, "the next")
-        check(app.textFields["computer-port"].firstMatch, by: next, under: bar, "the last")
+        check(app.textFields["computer-name"].firstMatch, by: next, under: bar, "the last in sight")
+        XCTAssertFalse(next.isEnabled)
+        app.buttons["connection-keyboard-done"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
+        openAddressDetails()
+        let port = app.textFields["computer-port"].firstMatch
+        for _ in 0..<4 where !port.exists || !port.isHittable { presentedContent().swipeUp() }
+        check(port, under: bar, "one that was folded")
         app.buttons["connection-keyboard-done"].firstMatch.tap()
         // The page behind it has the longest form.
         visibleButton("connection-advanced").tap()
@@ -2945,7 +2963,7 @@ final class Flows: XCTestCase {
     func testSavedComputersWithSimilarNames() throws {
         try startWithSavedComputers(large: false)
         for port in ["2233", "2244"] {
-            XCTAssertTrue(said("build@atlas.local:" + port).waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertTrue(scrolled(to: said("build@atlas.local:" + port)), app.debugDescription)
         }
         // One name that no other has needs no account under it.
         XCTAssertFalse(said("alex@luna.invalid").exists)
@@ -2997,11 +3015,11 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.navigationBars[large ? "Bilgisayarlar" : "Computers"].waitForExistence(timeout: 5))
     }
 
-    /// Moonship Direct with the fixture computer, from its page.
+    /// How the fixture computer is connected, in detail, from its page.
     private func directSettings() {
         openComputer()
         visibleButton("direct-settings").tap()
-        XCTAssertTrue(app.navigationBars["Moonship Direct"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 4), app.debugDescription)
     }
 
     private func findTailnet() throws {
@@ -3049,8 +3067,8 @@ final class Flows: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 15), app.debugDescription)
         let orion = button("nearby-Orion")
         // The one that lists them is known, the others are only there.
-        XCTAssertTrue(said("100.96.0.4 · Verified").exists, app.debugDescription)
-        XCTAssertTrue(said("100.96.1.7 · SSH key announced").exists)
+        XCTAssertTrue(said("It answers").exists, app.debugDescription)
+        XCTAssertTrue(said("You can sign in there").exists)
         capture("A Tailscale network", fold: false)
         orion.tap()
         let address = app.textFields["computer-address"].firstMatch
@@ -3616,7 +3634,7 @@ final class Flows: XCTestCase {
         }
     }
 
-    /// A page with nothing to see leads on: to a key for this device, to
+    /// A page with nothing to see leads on: to the computer's code, to
     /// another window, to a picture that stopped, and to a computer that did
     /// not answer.
     func testAPageWithNothingToSeeLeadsOn() throws {
@@ -3625,14 +3643,15 @@ final class Flows: XCTestCase {
         try start()
         sessionMenu().tap()
         menuButton("Screens").tap()
-        let pair = app.buttons["live-pair"].firstMatch
-        XCTAssertTrue(pair.waitForExistence(timeout: 12), app.debugDescription)
-        pair.tap()
-        XCTAssertTrue(pair.wait(for: \.isHittable, toEqual: false, timeout: 5), app.debugDescription)
-        capture("Pairing from Screens", fold: false)
+        let scan = app.buttons["live-scan"].firstMatch
+        XCTAssertTrue(scan.waitForExistence(timeout: 12), app.debugDescription)
+        scan.tap()
+        // A simulator has no camera: that step is a code's field there.
+        XCTAssertTrue(app.navigationBars["Enter a Code"].waitForExistence(timeout: 5), app.debugDescription)
+        capture("A code, from Screens", fold: false)
         let close = app.buttons.matching(NSPredicate(format: "label == 'Close'"))
         try XCTUnwrap(close.allElementsBoundByIndex.last { $0.isHittable }, app.debugDescription).tap()
-        XCTAssertTrue(pair.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertTrue(scan.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
 
         try misbehave("broken")
         try startScreens()
@@ -4013,6 +4032,34 @@ final class Flows: XCTestCase {
         return target
     }
 
+    /// What is folded on the page of an address stands open. It does from the
+    /// beginning for a computer that is reached otherwise than most are.
+    private func openAddressDetails() {
+        let fold = visibleButton("address-details")
+        if fold.value as? String == "Collapsed" { fold.tap() }
+    }
+
+    /// Scrolls a form until a row of it stands whole over the button at its
+    /// foot, which has the touch where one lies over the other. With the
+    /// keyboard up little of the form is left to take hold of.
+    private func raise(_ row: XCUIElement, over foot: XCUIElement) {
+        for _ in 0..<6 where !row.exists || row.frame.maxY > foot.frame.minY - 4 {
+            let from = foot.coordinate(withNormalizedOffset: .init(dx: 0.2, dy: 0)).withOffset(.init(dx: 0, dy: -24))
+            from.press(
+                forDuration: 0.05, thenDragTo: from.withOffset(.init(dx: 0, dy: -90)), withVelocity: .slow,
+                thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(row.exists && row.frame.maxY <= foot.frame.minY, app.debugDescription)
+    }
+
+    /// It stands on the page in front, which is scrolled down to it: a list
+    /// makes only the rows that are in sight.
+    private func scrolled(to element: XCUIElement) -> Bool {
+        guard !element.waitForExistence(timeout: 4) else { return true }
+        for _ in 0..<6 where !element.exists { presentedContent().swipeUp(velocity: .slow) }
+        return element.exists
+    }
+
     /// The whole of a button is in sight over the keyboard. The keyboard's own
     /// frame begins at its keys: what stands over them, a margin and at times
     /// a bar of suggestions, is of its ground.
@@ -4099,7 +4146,7 @@ final class Flows: XCTestCase {
     /// how it is reached is read, though no Terminal was in front.
     func testDirectIsTakenWhileItsPageIsRead() throws {
         startAt("more:computers/computer/direct", extra: ["-MoonshipTestFirstSignIn"])
-        XCTAssertTrue(app.navigationBars["Moonship Direct"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(cardRow("transport-status", says: "QUIC", timeout: 14), app.debugDescription)
         capture("Direct, taken while its page is read", fold: false)
         // The Terminal that comes in front then is alive.
@@ -4289,8 +4336,9 @@ final class Flows: XCTestCase {
         }
     }
 
-    /// A wrong password is said beside its field, which keeps it. The key that
-    /// the computer shows is trusted once, before any password goes out.
+    /// A wrong password is said beside its field, which keeps it. Whether the
+    /// computer is the right one is asked once, before any password goes out;
+    /// by what it is known stands under the details.
     func testSignInWithAWrongAndThenTheRightPassword() throws {
         startAt("sheet:lab", extra: ["-MoonshipBlank", "-MoonshipTestPassword", "moon"])
         XCTAssertTrue(app.buttons["save-computer"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -4304,8 +4352,11 @@ final class Flows: XCTestCase {
         let written = password.value as? String
         connect.tap()
         XCTAssertTrue(app.buttons["trust-key"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
-        XCTAssertTrue(app.navigationBars["First Connection"].exists && element("host-key").exists)
+        XCTAssertTrue(app.navigationBars["Is this your computer?"].exists, app.debugDescription)
+        XCTAssertTrue(element("unknown-computer").exists && !element("host-key").exists, app.debugDescription)
         capture("First connection")
+        visibleButton("unknown-details").tap()
+        XCTAssertTrue(element("host-key").waitForExistence(timeout: 4), app.debugDescription)
         button("trust-key").tap()
         let problem = element("sign-in-problem")
         XCTAssertTrue(problem.waitForExistence(timeout: 12), app.debugDescription)
@@ -4329,7 +4380,7 @@ final class Flows: XCTestCase {
         assertAboveKeyboard(connect)
         connect.tap()
         XCTAssertTrue(app.buttons["keyboard"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertFalse(app.navigationBars["First Connection"].exists)
+        XCTAssertFalse(app.navigationBars["Is this your computer?"].exists)
         capture("Signed in", fold: false)
     }
 
@@ -4517,6 +4568,8 @@ final class Flows: XCTestCase {
         waitForValue("sample", of: user)
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 3))
         capture("Address form filled TR", fold: false)
+        visibleButton("address-details").tap()
+        for _ in 0..<4 where !port.exists || !port.isHittable { presentedContent().swipeUp() }
         port.tap()
         port.typeText("99999")
         waitForValue("99999", of: port)
@@ -9943,9 +9996,7 @@ final class Flows: XCTestCase {
     func testWhyAComputerDoesNotConnect() throws {
         startAt("net:gone,more:computers", extra: ["-MoonshipTestComputers"])
         XCTAssertTrue(element("computers-page").waitForExistence(timeout: 15), app.debugDescription)
-        for port in ["2233", "2244"] {
-            XCTAssertTrue(said(port).waitForExistence(timeout: 4), app.debugDescription)
-        }
+        for port in ["2233", "2244"] { XCTAssertTrue(scrolled(to: said(port)), app.debugDescription) }
         capture("Several computers", fold: false)
         // Where several are not reached, first which.
         let why = visibleButton("why-not-connected")
@@ -9956,7 +10007,7 @@ final class Flows: XCTestCase {
         for words in ["luna.invalid", "tmux", "alex"] { XCTAssertTrue(said(words).exists, words) }
         button("BackButton").tap()
         // Its own page leads there too.
-        button("computer-Luna").tap()
+        visibleButton("computer-Luna").tap()
         visibleButton("why-not-connected").tap()
         XCTAssertTrue(element("why-page").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(button("computer-connect").label, "Try Again")
@@ -10016,6 +10067,102 @@ final class Flows: XCTestCase {
         XCTAssertTrue(app.buttons["computer-Studio"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["computer-Luna"].waitForNonExistence(timeout: 4))
         XCTAssertFalse(element("computer-page").exists)
+    }
+
+    /// The computers that one of this phone's is connected with stand in a line
+    /// over the agents, and come with one press. Each says by which way it is
+    /// reached, and goes along with the one that leads to it.
+    func testTheOthersOfAComputerComeAndGoWithIt() throws {
+        startAt("list,network:three")
+        XCTAssertTrue(said("MacBook Pro has 3 more computers").waitForExistence(timeout: 20), app.debugDescription)
+        capture("Three more computers")
+        // A press counts once the line has stood still.
+        sleep(1)
+        button("network-more-do").tap()
+        XCTAssertTrue(said("4 computers are on this phone now").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(element("network-more").exists)
+        openComputers()
+        capture("Four computers", fold: false)
+        for name in ["studio", "mac-mini", "pc"] {
+            XCTAssertTrue(scrolled(to: app.buttons["computer-" + name].firstMatch), app.debugDescription)
+        }
+        visibleButton("computer-pc").tap()
+        XCTAssertTrue(cardRow("computer-transport", says: "Through MacBook Pro"), app.debugDescription)
+        XCTAssertFalse(app.buttons["computer-edit"].exists || app.buttons["computer-login"].exists)
+        capture("One that is reached through another", fold: false)
+        back()
+        for _ in 0..<4 where !app.buttons["computer-MacBook Pro"].isHittable { presentedContent().swipeDown() }
+        button("computer-MacBook Pro").tap()
+        visibleButton("computer-remove").tap()
+        let now = questionButton("computer-remove-now", "Remove")
+        XCTAssertTrue(now.waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertTrue(said("are reached through it and leave this phone too").exists, app.debugDescription)
+        capture("Remove one with those behind it", fold: false)
+        now.tap()
+        XCTAssertTrue(app.buttons["computer-pc"].waitForNonExistence(timeout: 6), app.debugDescription)
+        XCTAssertFalse(app.buttons["computer-MacBook Pro"].exists)
+    }
+
+    /// On the page of the computers one of them is put on this phone by itself,
+    /// and this phone is given its name.
+    func testAComputerIsPutOnThisPhoneByItselfAndThisPhoneIsNamed() throws {
+        startAt("network:three,more:computers")
+        let one = app.buttons["add-studio"].firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(one.label, "Add studio")
+        XCTAssertEqual(button("add-all").label, "Add All 3")
+        capture("What the computers have for this phone")
+        one.tap()
+        XCTAssertTrue(one.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["computer-studio"].waitForExistence(timeout: 4), app.debugDescription)
+        XCTAssertEqual(button("add-all").label, "Add All 2")
+        XCTAssertTrue(scrolled(to: app.buttons["phone-name"].firstMatch), app.debugDescription)
+        button("phone-name").tap()
+        let naming = app.alerts.firstMatch
+        XCTAssertTrue(naming.waitForExistence(timeout: 4), app.debugDescription)
+        capture("The name of this phone", fold: false)
+        naming.textFields.firstMatch.typeText(" of Mine")
+        naming.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(said(" of Mine").waitForExistence(timeout: 5), app.debugDescription)
+        // Left empty, it goes by its model again.
+        button("phone-name").tap()
+        XCTAssertTrue(naming.waitForExistence(timeout: 4), app.debugDescription)
+        naming.textFields.firstMatch.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 40))
+        naming.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(said(" of Mine").waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// What an agent asks for comes up by itself, once, and waits in the line
+    /// over the agents. A yes does it; a no leaves all as it was.
+    func testAnAgentsQuestionIsAnsweredOnThisPhone() throws {
+        for allowed in [false, true] {
+            startAt("list,network:asks")
+            let sheet = app.navigationBars["Claude Code asks"]
+            XCTAssertTrue(sheet.waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(said("Connect this phone with studio and mac-mini").exists, app.debugDescription)
+            capture("An agent asks", fold: !allowed)
+            button("Close").tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), app.debugDescription)
+            sleep(1)
+            XCTAssertFalse(sheet.exists, "It comes up by itself once")
+            XCTAssertTrue(app.buttons["network-ask-do"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            sleep(1)
+            button("network-ask-do").tap()
+            XCTAssertTrue(sheet.waitForExistence(timeout: 5), app.debugDescription)
+            sleep(1)
+            button(allowed ? "network-allow" : "network-refuse").tap()
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(element("network-ask").waitForNonExistence(timeout: 5), app.debugDescription)
+            let told = said("3 computers are on this phone now")
+            if allowed {
+                XCTAssertTrue(told.waitForExistence(timeout: 8), app.debugDescription)
+            } else {
+                XCTAssertFalse(told.waitForExistence(timeout: 2))
+                // What it asked for can still be had with a press.
+                XCTAssertTrue(element("network-more").waitForExistence(timeout: 5), app.debugDescription)
+            }
+            app.terminate()
+        }
     }
 
     /// A folder of the computer becomes a project, is named anew and leaves

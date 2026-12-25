@@ -28,9 +28,9 @@ enum SignInStand: Equatable {
     var busy: Bool { self == .reaching || self == .silent }
 }
 
-/// Signing in to a computer over SSH, with its password or a key. The page
-/// stays until it is reached and says how that goes; what was written is still
-/// there after a try that was refused.
+/// Signing in to a computer at its address, with its password; or with a key,
+/// for whoever opens the details. The page stays until it is reached and says
+/// how that goes; what was written is still there after a try that was refused.
 struct SignIn: View {
     let computer: Computer
     /// It was added a moment ago: this is what comes next for it, also where
@@ -39,11 +39,12 @@ struct SignIn: View {
     /// It is signed in.
     let finished: () -> Void
 
-    private enum Method { case password, key }
-
     @Environment(Fleet.self) private var fleet
     @Environment(\.dynamicTypeSize) private var type
-    @State private var method = Method.password
+    /// With a key, not with the password.
+    @State private var usesKey = false
+    /// What only some want to choose is in sight.
+    @State private var details = false
     @State private var password = ""
     @State private var remember = true
     @State private var direct = true
@@ -55,7 +56,7 @@ struct SignIn: View {
     /// Connect was pressed here, and whether something was changed since.
     @State private var tried = false
     @State private var edited = false
-    /// The key that the computer shows is asked about, on a page over this one.
+    /// Whether it is the right computer is asked, on a page over this one.
     @State private var verifying = false
     /// That page is over this one still, until it has left altogether.
     @State private var covered = false
@@ -70,34 +71,21 @@ struct SignIn: View {
     }
     /// What was tried is what stands here: the words about it are of that.
     private var refused: Bool { stand == .refused && !edited }
-    private var ready: Bool { method == .password ? !password.isEmpty : key != nil }
+    private var ready: Bool { usesKey ? key != nil : !password.isEmpty }
 
-    /// Its Moonship could be paired in the same go.
+    /// Its Moonship could get to know this phone in the same go.
     private var offersDirect: Bool {
         let profile = computer.profile
         return profile.mode == .moonship && profile.route == nil && profile.direct == nil
-            && profile.installation == nil && (method == .key || remember)
+            && profile.installation == nil && (usesKey || remember)
     }
 
     var body: some View {
         ScrollViewReader { reader in
             Form {
                 account
-                switch method {
-                case .password: byPassword
-                case .key: byKey
-                }
-                if offersDirect {
-                    Section {
-                        Toggle("Use Direct Where Available", isOn: $direct).toggleStyle(GreenSwitch())
-                            .accessibilityIdentifier("prefer-direct")
-                    } footer: {
-                        if direct {
-                            Text("Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.")
-                                .foregroundStyle(Ink.secondary)
-                        }
-                    }
-                }
+                if usesKey { byKey } else { byPassword }
+                special
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: typing) { if typing { reader.scrollTo("password", anchor: .center) } }
@@ -117,7 +105,7 @@ struct SignIn: View {
             .onAppear {
                 guard key == nil, password.isEmpty else { return }
                 if let known = Self.key(of: computer.profile) {
-                    (key, method) = (known, .key)
+                    (key, usesKey, details) = (known, true, true)
                 } else if computer.state == .login {
                     // A lazy form may not have made this row at all at the
                     // largest text: it is brought in sight before it is asked
@@ -150,16 +138,16 @@ struct SignIn: View {
                 if !ended, !fleet.locked { follow(computer.state) }
             }
         }
-        // While the key is asked about, its own page hears how it goes on.
+        // While that is asked, its own page hears how it goes on.
         .onChange(of: computer.state, initial: true) { _, state in if !covered { follow(state) } }
         .onChange(of: verifying) {
             // The way back from the question is no to it.
             if !verifying, !fleet.locked, case .verify = computer.state { computer.disconnect() }
         }
         .onChange(of: password) { edited = true }
-        .onChange(of: method) {
+        .onChange(of: usesKey) {
             edited = true
-            typing = method == .password
+            typing = !usesKey
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data], onCompletion: take)
     }
@@ -198,16 +186,31 @@ struct SignIn: View {
                 words(Text(verbatim: why), ink: Ink.failedText, id: "sign-in-stopped")
                 if why == BridgeFailure.incompatible.localizedDescription {
                     words(
-                        Text("Moonship must be installed there. Without it, choose Shell as its connection."),
-                        ink: Ink.secondary, id: "sign-in-shell")
+                        Text("If it is not, choose Shell as its connection."), ink: Ink.secondary, id: "sign-in-shell")
                 }
             case .quiet, .reaching, .refused: EmptyView()
             }
-            Picker("Sign In With", selection: $method) {
-                Text("Password").tag(Method.password)
-                Text("SSH Key").tag(Method.key)
+        }
+    }
+
+    /// A key in the password's place, and the way that needs neither once
+    /// Moonship there knows this phone.
+    private var special: some View {
+        Section {
+            FoldRow(open: $details) { Text("Details") }.accessibilityIdentifier("sign-in-details")
+            if details {
+                Toggle("Use a Key Instead", isOn: $usesKey).toggleStyle(GreenSwitch())
+                    .accessibilityIdentifier("sign-in-key")
+                if offersDirect {
+                    Toggle("Use Direct Where Available", isOn: $direct).toggleStyle(GreenSwitch())
+                        .accessibilityIdentifier("prefer-direct")
+                }
             }
-            .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("sign-in-method")
+        } footer: {
+            if details, offersDirect, direct {
+                Text("Moonship there then knows this phone for up to 90 days. SSH stays as a backup.")
+                    .foregroundStyle(Ink.secondary)
+            }
         }
     }
 
@@ -279,14 +282,14 @@ struct SignIn: View {
         computer.requestDirect = offersDirect && direct
         fleet.bring(computer)
         computer.connect(
-            credential: method == .password ? .password(password) : key, remember: method == .key || remember)
+            credential: usesKey ? key : .password(password), remember: usesKey || remember)
     }
 
     private func follow(_ state: ConnectionState) {
         switch state {
         case .verify: (covered, verifying) = (true, true)
         case .online, .replaced: if tried || added { finished() }
-        case .login: if tried, method == .password { typing = true }
+        case .login: if tried, !usesKey { typing = true }
         case .dialing, .idle, .suspended, .stopped: break
         }
     }
@@ -323,76 +326,78 @@ struct SignIn: View {
     }
 }
 
-// MARK: - The key a computer shows
+// MARK: - A computer that is reached for the first time
 
-/// A host key's words: its kind as `ssh-keygen` names it, and where the
-/// computer keeps the one to compare it with.
+/// Which kind of key a computer showed, and where it keeps that one.
 struct HostKeyKind {
-    let name: String
     let file: String
 
     init(_ kind: String) {
-        if kind.hasPrefix("ecdsa") {
-            (name, file) = ("ECDSA", "ssh_host_ecdsa_key.pub")
-        } else if kind.hasSuffix("rsa") {
-            (name, file) = ("RSA", "ssh_host_rsa_key.pub")
-        } else {
-            (name, file) = ("ED25519", "ssh_host_ed25519_key.pub")
-        }
+        let name = kind.hasPrefix("ecdsa") ? "ecdsa" : kind.hasSuffix("rsa") ? "rsa" : "ed25519"
+        file = "ssh_host_" + name + "_key.pub"
     }
 
     /// Says the fingerprint of the computer's own key, in a Terminal there.
     var command: String { "ssh-keygen -lf /etc/ssh/" + file }
 }
 
-/// The key of a computer that is reached over SSH for the first time, to be
-/// compared with the one it has. Nothing is signed in to before it is trusted.
+/// What is asked where this phone reaches a computer at its address for the
+/// first time: whether it is the person's own. By what it is known from then
+/// on, and how to compare that, stands under the details for whoever looks.
+private struct UnknownComputer: View {
+    let host: Computer
+    let key: String
+    @Binding var details: Bool
+
+    var body: some View {
+        Text(
+            "This phone has not been connected with \(host.profile.endpoint.host) before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place."
+        )
+        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("unknown-computer")
+    }
+
+    @ViewBuilder var fold: some View {
+        FoldRow(open: $details) { Text("Details") }.accessibilityIdentifier("unknown-details")
+        if details { HostKeys(keys: [key], command: HostKeyKind(host.offeredKind).command) }
+    }
+}
+
+/// That question on a page over the sign-in. Nothing is signed in to before
+/// it is answered.
 struct FirstConnection: View {
     let computer: Computer
-    /// It was reached with the key that was trusted.
+    /// It was reached, and is the one it was taken for.
     let reached: () -> Void
     @Environment(\.dismiss) private var dismiss
-    /// What the page says once it is trusted, and while it goes.
+    /// What the page says once it is answered, and while it goes.
     @State private var last = ""
+    @State private var details = false
 
     private var asks: String? { if case .verify(let key) = computer.state { key } else { nil } }
 
     var body: some View {
-        let kind = HostKeyKind(computer.offeredKind)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: computer.profile.endpoint.host).font(.headline)
-                    Text(verbatim: kind.name).font(.subheadline).foregroundStyle(Ink.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                Text(verbatim: asks ?? last).font(.body.monospaced()).textSelection(.enabled).tint(Color.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                    .background(
-                        Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: Measure.corner)
-                    )
-                    .accessibilityIdentifier("host-key")
-                Text("It must match the fingerprint on the computer.").foregroundStyle(Ink.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Read it there in a Terminal:").foregroundStyle(Ink.secondary)
-                    Text(verbatim: kind.command).monospaced().textSelection(.enabled).tint(Color.primary)
-                        .foregroundStyle(Ink.secondary)
-                }
-                .font(.footnote)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity)
-            .padding(.horizontal, Measure.margin).padding(.vertical, 12)
+        let unknown = UnknownComputer(host: computer, key: asks ?? last, details: $details)
+        Form {
+            Section { unknown }
+            Section { unknown.fold }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .pageFoot {
-            // Until it is reached with that key: then the page before says more.
-            MainAction("Trust This Key", busy: [.dialing, .suspended, .online].contains(computer.state)) {
-                if let asks { computer.trust(asks) }
+        .pageFoot(cards: true) {
+            VStack(spacing: 0) {
+                // Until it is reached as that one: then the page before says more.
+                MainAction("Connect", busy: [.dialing, .suspended, .online].contains(computer.state)) {
+                    if let asks { computer.trust(asks) }
+                }
+                .accessibilityIdentifier("trust-key")
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Cancel").font(.subheadline.weight(.semibold)).foregroundStyle(Color.primary)
+                        .frame(minWidth: 120, minHeight: Measure.target).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("trust-cancel")
             }
-            .accessibilityIdentifier("trust-key")
         }
-        .navigationTitle("First Connection").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Is this your computer?").navigationBarTitleDisplayMode(.inline)
         .onChange(of: asks, initial: true) { if let asks { last = asks } }
         // Heard here: the page before is told nothing while this one covers it.
         .onChange(of: computer.state) { _, state in
@@ -411,20 +416,17 @@ struct FirstConnection: View {
 struct Verification: View {
     let host: Computer
     let key: String
+    @State private var details = false
 
     var body: some View {
-        let kind = HostKeyKind(host.offeredKind)
+        let unknown = UnknownComputer(host: host, key: key, details: $details)
         Section {
-            Text(verbatim: kind.name + "\n" + key).font(.footnote.monospaced()).textSelection(.enabled)
-                .tint(Color.primary).accessibilityIdentifier("host-key")
-            Text("It must match the fingerprint on the computer.").foregroundStyle(Ink.secondary)
-            Text(verbatim: kind.command).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
-                .textSelection(.enabled).tint(Color.primary)
-            Button("Trust This Key", systemImage: "checkmark.shield") { host.trust(key) }
-                .accessibilityIdentifier("trust-key")
-            Button("Cancel", role: .cancel) { host.disconnect() }
+            unknown
+            Button("Connect") { host.trust(key) }.accessibilityIdentifier("trust-key")
+            Button("Cancel", role: .cancel) { host.disconnect() }.accessibilityIdentifier("trust-cancel")
+            unknown.fold
         } header: {
-            CardTitle("First Connection")
+            CardTitle("Is this your computer?")
         }
     }
 }

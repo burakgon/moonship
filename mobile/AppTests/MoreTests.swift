@@ -311,13 +311,14 @@ import UIKit
         #expect(stand(.idle).words == said("Not connected") && !stand(.idle).unreached && !stand(.idle).asks)
         #expect(stand(.suspended).words == said("Not connected") && stand(.suspended).unreached)
         #expect(stand(.stopped("")).words == said("Not connected") && !stand(.stopped("")).asks)
-        // What stopped it is said in its own words: a changed identity is no silence.
-        let changed = stand(.stopped("SSH identity changed. Verify it at mac.local first.\nSHA256:key"))
-        #expect(changed.stopped == "SSH identity changed" && changed.asks && changed.unreached)
-        #expect(changed.words == said("Not connected") && changed.need == .connect)
+        // What stopped it is said in its own words.
+        let ended = stand(.stopped("The shell ended. Open a new one to continue."))
+        #expect(ended.stopped == "The shell ended" && ended.asks && ended.unreached)
+        #expect(ended.words == said("Not connected") && ended.need == .connect)
         // In More's own row there is room for a word or two.
         #expect(stand(.idle).short == stand(.idle).words && stand(.login).short == stand(.login).words)
-        #expect(stand(.verify("k")).short == said("Not verified"))
+        #expect(stand(.verify("k")).words == said("Is this your computer?"))
+        #expect(stand(.verify("k")).short == said("Not connected"))
         let anew = stand(.replaced)
         #expect(anew.short == said("Moonship restarted") && anew.words == anew.short)
         #expect(

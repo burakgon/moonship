@@ -179,7 +179,7 @@ private struct UsageRows: View {
         let shown = UsageList.shown(profiles, plans: host.plans)
         switch UsageStand(host, asked: asked) {
         case .some:
-            if !host.online, name != nil { away }
+            away
             ForEach(shown) { profile in
                 Section {
                     ForEach(Array((host.plans[profile.id]?.windows ?? []).enumerated()), id: \.offset) { _, window in
@@ -195,7 +195,7 @@ private struct UsageRows: View {
                     if profile.id == shown.last?.id { foot(shown, profiles) }
                 }
             }
-        case .away: if name != nil { away }
+        case .away: away
         case .none:
             let said = UsageList.leftOut(profiles, plans: host.plans)
             sentence(said.isEmpty ? Text("No account there tells what its plan has left.") : Text(verbatim: said))
@@ -230,7 +230,10 @@ private struct UsageRows: View {
         }
     }
 
-    private var away: some View { plane(AwayLine(host: host)) }
+    /// Said of each only where several are on the page.
+    @ViewBuilder private var away: some View {
+        if name != nil, let line = fleet.moonships.awayLine(of: host) { plane(line) }
+    }
 
     /// A line on a ground of its own, as wide as the cards.
     private func plane(_ line: some View) -> some View {

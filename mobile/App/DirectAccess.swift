@@ -33,7 +33,7 @@ struct DirectAccess: Codable, Equatable, Sendable {
     static func enroll(session: SSHSession, user: String, installation: Data, automatic: Bool = false) async throws
         -> Self
     {
-        let key = P256.Signing.PrivateKey()
+        let key = try await ThisPhone.shared.directKey()
         let publicKey = key.publicKey.x963Representation.base64EncodedString()
         let command = automatic ? "pair-if-running" : "authorize"
         let reply = try await session.run("exec \(helper) \(command) '\(publicKey)'", limit: 16384, seconds: 8)
@@ -87,6 +87,8 @@ extension Profile {
         guard let directAccess, directAccess.mode != .ssh, directAccess.ticket.valid else { return nil }
         return directAccess
     }
+    /// The computer let this phone in for a time that is over.
+    var lapsed: Bool { directAccess.map { $0.mode != .ssh && !$0.ticket.valid } ?? false }
 }
 
 struct DirectDestination: Equatable, Sendable {
@@ -225,9 +227,21 @@ struct DirectConnection: Sendable {
         using access: DirectAccess, destinations endpoints: [Endpoint], keeper: Data?, selected: TerminalID?,
         budget: Duration, replacingSilentPath: Bool = false
     ) async throws -> Self? {
+        try await reach(
+            using: access, destinations: endpoints, keeper: keeper, selected: selected, budget: budget,
+            replacingSilentPath: replacingSilentPath
+        ).0
+    }
+
+    /// The same, and where it came to nothing whether the computer turned this
+    /// phone's key away: see `LinkFailure.refusesKey`.
+    static func reach(
+        using access: DirectAccess, destinations endpoints: [Endpoint], keeper: Data?, selected: TerminalID?,
+        budget: Duration, replacingSilentPath: Bool = false
+    ) async throws -> (Self?, refused: Bool) {
         let start = ContinuousClock.now
         let timeout = budget
-        return try await withThrowingTaskGroup(of: Self?.self) { group in
+        return try await withThrowingTaskGroup(of: (Self?, refused: Bool).self) { group in
             for (index, route) in endpoints.prefix(2).enumerated() {
                 group.addTask {
                     // On a confirmed gap there is no reason to give the
@@ -243,24 +257,26 @@ struct DirectConnection: Sendable {
                             minimumReplyTime: access.mode == .automatic ? min(timeout, .milliseconds(400)) : .zero)
                         guard !Task.isCancelled else {
                             pipe.close()
-                            return nil
+                            return (nil, false)
                         }
-                        return Self(pipe: pipe, route: route, destination: destination, started: start)
+                        return (Self(pipe: pipe, route: route, destination: destination, started: start), false)
                     } catch let error as BridgeFailure {
                         // A verified helper reporting a new installation
                         // or Keeper always requires an explicit decision.
                         throw error
                     } catch {
                         try Task.checkCancellation()
-                        return nil
+                        return (nil, LinkFailure.refusesKey(error))
                     }
                 }
             }
             defer { group.cancelAll() }
+            var refused = false
             for try await result in group {
-                if let result { return result }
+                if result.0 != nil { return result }
+                refused = refused || result.refused
             }
-            return nil
+            return (nil, refused)
         }
     }
 }

@@ -26,7 +26,7 @@
 "Block" = "Blok";
 "Box" = "Çerçeve";
 "Browser" = "Tarayıcı";
-"Can’t open files over Direct. Check the connection and update Moonship on the computer." = "Dosyalar Direct üzerinden açılamıyor. Bağlantıyı kontrol edin ve bilgisayardaki Moonship’i güncelleyin.";
+"Can’t open files on this computer. Check the connection and update Moonship there." = "Bu bilgisayardaki dosyalar açılamıyor. Bağlantıyı kontrol edin ve oradaki Moonship’i güncelleyin.";
 "Check Git and folder access, then refresh Changes." = "Git’i ve klasör erişimini kontrol edip Değişiklikler’i yenileyin.";
 "No Git repository in this Terminal’s folder." = "Bu Terminal’in klasöründe Git deposu yok.";
 "Its folder is not there." = "Klasörü yerinde değil.";
@@ -58,7 +58,7 @@
 "Clear Search" = "Aramayı Temizle";
 "Click" = "Tıkla";
 "Close" = "Kapat";
-"Close an SSH tab before opening another one." = "Yeni bir sekme açmak için önce bir SSH sekmesini kapatın.";
+"Close a tab before opening another one." = "Yeni bir sekme açmak için önce bir sekmeyi kapatın.";
 "Close Now" = "Şimdi Kapat";
 "Close Search" = "Aramayı Kapat";
 "Closing this Terminal may end running work." = "Terminal’i kapatırsanız çalışan işlemler sona erebilir.";
@@ -82,7 +82,7 @@
 "Copy text from computer?" = "Bilgisayardaki metin kopyalansın mı?";
 "Copy Version" = "Sürümü Kopyala";
 "Couldn’t load" = "Yüklenemedi";
-"Couldn’t start Moonship Bridge. Check the installation and shell startup output." = "Moonship Bridge başlatılamadı. Kurulumu ve kabuğun başlangıç çıktısını denetleyin.";
+"Moonship could not start there. Check that it is installed on this computer." = "Moonship orada başlatılamadı. Bu bilgisayarda kurulu olduğunu kontrol edin.";
 "Cover" = "Karart";
 "Cover interrupted" = "Karartma yarıda kaldı";
 "Create" = "Oluştur";
@@ -93,7 +93,6 @@
 "Delete…" = "Sil…";
 "Diagnostics" = "Tanılama";
 "Direct" = "Doğrudan";
-"Direct access expired. Sign in with SSH to renew it." = "Direct erişiminin süresi doldu. Yenilemek için SSH ile giriş yapın.";
 "Discard Changes" = "Değişiklikleri Sil";
 "Discard your edits?" = "Düzenlemeleriniz silinsin mi?";
 "Disconnect" = "Bağlantıyı Kes";
@@ -145,8 +144,7 @@
 "Input may have arrived. Check the Terminal." = "İletilmiş olabilir. Terminal’i kontrol edin.";
 "Input wasn’t sent" = "Girdi gönderilmedi";
 "Insert" = "Insert";
-"Invalid Moonship pairing code." = "Moonship eşleme kodu geçersiz.";
-"Invalid SSH address." = "SSH adresi geçersiz.";
+"This address cannot be used." = "Bu adres kullanılamaz.";
 "Invalid data from the computer." = "Bilgisayardan geçersiz veri geldi.";
 "Invalid proxy settings." = "Proxy ayarları geçersiz.";
 "Key Bar" = "Tuş Çubuğu";
@@ -163,8 +161,7 @@
 "Mark Up" = "İşaretle";
 "Message" = "Mesaj";
 "Moonship" = "Moonship";
-"Moonship Bridge exited with code %lld." = "Moonship Bridge %lld koduyla sonlandı.";
-"Moonship Direct" = "Moonship Direct";
+"Moonship ended there with code %lld." = "Moonship orada %lld koduyla sonlandı.";
 "Moonship restarted on this computer. Choose it again to see its new Terminals." = "Moonship bu bilgisayarda yeniden başladı. Yeni Terminallerini görmek için bu bilgisayarı yeniden seçin.";
 "Moonship verifies both computers. The jump host must allow SSH port forwarding." = "Moonship her iki bilgisayarın kimliğini doğrular. Ara sunucuda SSH port yönlendirmeye izin verilmelidir.";
 "Mosh requires a direct SSH connection." = "Mosh için doğrudan SSH bağlantısı gerekiyor.";
@@ -244,17 +241,16 @@
 "Revoke on Mac" = "Mac’te Erişimi İptal Et";
 "Right" = "Sağ";
 "Right Click" = "Sağ Tık";
-"SSH identity changed. Verify this fingerprint on the computer before pairing again.\n%@" = "SSH kimliği değişti. Yeniden eşlemeden önce bu parmak izini bilgisayarda doğrulayın.\n%@";
-"SSH key" = "SSH anahtarı";
-"SSH port" = "SSH portu";
-"SSH request refused." = "SSH isteği reddedildi.";
-"SSH shell ended. Open a new shell to continue." = "SSH kabuğu sonlandı. Devam etmek için yeni bir kabuk açın.";
-"SSH sign-in failed. Check the account and its login method." = "SSH girişi başarısız oldu. Hesabı ve giriş yöntemini denetleyin.";
+"Another computer answers at %@, or it was set up anew. If you set it up anew, remove it here and add it again." = "%@ adresinde başka bir bilgisayar yanıt veriyor ya da bilgisayar baştan kuruldu. Baştan siz kurduysanız onu buradan kaldırıp yeniden ekleyin.";
+"Saved" = "Kayıtlı";
+"The computer refused the request." = "Bilgisayar isteği reddetti.";
+"The shell ended. Open a new one to continue." = "Kabuk sonlandı. Devam etmek için yeni bir kabuk açın.";
+"Signing in failed. Check the account and the password." = "Giriş yapılamadı. Hesabı ve parolayı kontrol edin.";
 "Save" = "Kaydet";
 "Save in Keychain" = "Anahtar Zinciri’ne Kaydet";
 "Drafts of its Terminals couldn’t be deleted from this device." = "Terminallerinin taslakları bu aygıttan silinemedi.";
 "Screenshot" = "Ekran görüntüsü";
-"Select a running development server or connect with SSH for other ports." = "Çalışan bir geliştirme sunucusu seçin veya diğer portlar için SSH ile bağlanın.";
+"Only a server that the list has can be opened here. Refresh the list, or start the server." = "Burada yalnızca listedeki bir sunucu açılabilir. Listeyi yenileyin ya da sunucuyu başlatın.";
 "Select a verified SSH jump host." = "Kimliği doğrulanmış bir SSH ara sunucusu seçin.";
 "Selection" = "Seçim";
 "Send" = "Gönder";
@@ -267,7 +263,6 @@
 "Shared screen" = "Paylaşılan ekran";
 "Shift" = "Shift";
 "Sign in to your jump host first." = "Önce ara sunucuya giriş yapın.";
-"Sign In With" = "Giriş Yöntemi";
 "Simulators" = "Simülatörler";
 "Size %lld pt" = "Boyut %lld pt";
 "Space" = "Boşluk";
@@ -288,7 +283,7 @@
 "Terminal input" = "Terminal girişi";
 "Text" = "Metin";
 "Text for the Mac" = "Mac’e yazılacak metin";
-"The Moonship identity has changed. Verify this computer and pair it again." = "Moonship kimliği değişti. Bu bilgisayarı doğrulayın ve yeniden eşleyin.";
+"Another computer answers there, or it was set up anew. If you set it up anew, remove it here and add it again." = "Orada başka bir bilgisayar yanıt veriyor ya da bilgisayar baştan kuruldu. Baştan siz kurduysanız onu buradan kaldırıp yeniden ekleyin.";
 "The computer closed the connection." = "Bilgisayar bağlantıyı kapattı.";
 "The computer did not answer in time." = "Bilgisayar zamanında yanıt vermedi.";
 "The computer is not connected. Your command was not sent." = "Bilgisayar bağlı değil. Komutunuz gönderilmedi.";
@@ -302,20 +297,19 @@
 "The selected file changed during upload. Choose it again." = "Yükleme sırasında seçilen dosya değişti. Dosyayı yeniden seçin.";
 "There isn’t enough room in this draft. Shorten it or choose a single line." = "Bu taslakta yeterli yer yok. Taslağı kısaltın veya tek satır seçin.";
 "This SFTP server can’t replace a file atomically. Save a copy instead." = "Bu SFTP sunucusu dosyayı tek işlemde değiştiremiyor. Bir kopya kaydedin.";
-"This SSH shell ended." = "SSH kabuğu sonlandı.";
 "This change is too long. Choose a single line." = "Bu değişiklik çok uzun. Tek satır seçin.";
 "This detaches the client. The session stays on the computer." = "İstemci bağlantısı kesilir. Oturum bilgisayarda açık kalır.";
 "This path contains control characters." = "Dosya yolu denetim karakterleri içeriyor.";
 "This proxy can receive its own login in plain text. Use a trusted network or choose HTTPS CONNECT." = "Proxy, kendi giriş bilgilerini açık metin olarak alabilir. Güvenilir bir ağ kullanın veya HTTPS CONNECT’i seçin.";
 "This session is no longer available" = "Bu oturum artık kullanılamıyor";
 "This shell ended." = "Bu kabuk kapandı.";
-"To open links on the Mac, enable web links in Moonship Direct." = "Mac’te bağlantı açmak için Moonship Direct’te web bağlantılarına izin verin.";
+"To open links on %@, allow that there in Moonship: Settings › Computers and Phones." = "%@ üzerinde bağlantı açmak için orada, Moonship’te izin verin: Settings › Computers and Phones.";
 "Too much data in flight. No input was replayed." = "Aktarım kapasitesi aşıldı. Yazdıkların yeniden gönderilmedi.";
 "Tool" = "Araç";
 "Trackpad" = "İzleme Dörtgeni";
 "Transport" = "Taşıma";
 "Type" = "Tür";
-"Update Moonship on the computer to review changes over Direct." = "Değişiklikleri Direct üzerinden incelemek için bilgisayardaki Moonship’i güncelleyin.";
+"Update Moonship on the computer to review changes." = "Değişiklikleri incelemek için bilgisayardaki Moonship’i güncelleyin.";
 "Update not confirmed. Refresh before trying again." = "Güncelleme doğrulanamadı. Tekrar denemeden önce yenileyin.";
 "Unavailable" = "Kullanılamıyor";
 "Undo" = "Geri Al";
@@ -330,7 +324,6 @@
 "Use a hostname or IP address without a URL scheme or port." = "Yalnızca bilgisayarın adını ya da IP adresini yazın: başında protokol, sonunda port olmadan.";
 "Use a hostname or IP address. Enter the username and port separately." = "Bilgisayarın adını ya da IP adresini girin. Kullanıcı adı ve port ayrı alanlara yazılır.";
 "Username" = "Kullanıcı adı";
-"Verify the computer’s SSH fingerprint.\n%@" = "Bilgisayarın SSH parmak izini doğrulayın.\n%@";
 "Verify the jump host and sign in to it first." = "Önce ara sunucunun kimliğini doğrulayın ve giriş yapın.";
 "Wait for your current message to finish." = "Gönderilen mesajın tamamlanmasını bekleyin.";
 "Waiting for you" = "Yanıtınızı bekliyor";
@@ -341,7 +334,6 @@
 "moonship" = "moonship";
 "On your computer" = "Bilgisayarınızda";
 "Open Settings" = "Ayarlar’ı Aç";
-"This computer has a different saved identity." = "Bu bilgisayarın kayıtlı kimliği farklı.";
 "Already saved as %@." = "%@ olarak kayıtlı.";
 "Saved addresses changed. Review the computer again." = "Kayıtlı adresler değişti. Bilgisayarı yeniden gözden geçir.";
 "Discard" = "Sil";
@@ -1194,7 +1186,6 @@
 "%lld%% of the week left" = "Haftanın %%%lld kadarı kaldı";
 "Address" = "Adres";
 "Pays per use (API key)" = "Kullandıkça öder (API anahtarı)";
-"Way" = "Yol";
 "Still reading from GitHub" = "Hâlâ GitHub’dan okunuyor";
 "Still working on the computer…" = "Bilgisayarda hâlâ çalışılıyor…";
 "The question went before it was answered: what you wrote for it is in the field." = "Soru yanıtlanmadan gitti: onun için yazdıklarınız alanda.";
@@ -1242,6 +1233,7 @@
 "Renews at %@" = "%@ yenilenir";
 "%@ is not connected" = "%@ bağlı değil";
 "Connecting to %@" = "%@ ile bağlantı kuruluyor";
+"Connecting to %lld computers" = "%lld bilgisayarla bağlantı kuruluyor";
 "Sign-in needed" = "Giriş gerekli";
 "Sign In" = "Giriş Yap";
 "Sent when the turn ends" = "Tur bitince gönderilir";
@@ -1641,12 +1633,12 @@
 /* Screens: a computer’s screens and windows, and the one that is watched */
 "Browser Pages" = "Tarayıcı Sayfaları";
 "Choose a screen or a window" = "Bir ekran ya da pencere seçin";
-"Screens come with Moonship Direct" = "Ekranlar Moonship Direct ile gelir";
-"Moonship Direct…" = "Moonship Direct…";
-"%@ no longer accepts this device" = "%@ bu aygıtı artık kabul etmiyor";
-"Pair it again with Moonship Direct." = "Moonship Direct ile yeniden eşleyin.";
+"Scan its code to see its screens" = "Ekranlarını görmek için kodunu tarayın";
+"%@ no longer knows this phone" = "%@ bu telefonu artık tanımıyor";
+"No longer knows this phone" = "Bu telefonu artık tanımıyor";
+"View only. Update Moonship on the Mac to allow more there." = "Yalnızca izlenir. Orada daha fazlasına izin vermek için Mac’teki Moonship’i güncelleyin.";
 "Screens are not shared" = "Ekranlar paylaşılmıyor";
-"On the Mac: Moonship Direct › Share displays and windows" = "Mac’te: Moonship Direct › Ekran ve pencereleri paylaş";
+"On the Mac, turn on screen sharing in Moonship: Settings › Computers and Phones." = "Mac’te, Moonship’te ekran paylaşımını açın: Settings › Computers and Phones.";
 "Screen permission needed" = "Ekran izni gerekli";
 "On the Mac: Privacy & Security › Screen & System Audio Recording › Moonship" = "Mac’te: Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı › Moonship";
 "Live view stopped" = "Canlı görüntü durdu";
@@ -1662,7 +1654,7 @@
 "Interrupt Test Video" = "Deneme Görüntüsünü Kes";
 "Take Control" = "Denetimi Al";
 "Stop Control" = "Denetimi Bırak";
-"View only. On the Mac: Moonship Direct › Allow keyboard and pointer control" = "Yalnızca izlenir. Mac’te: Moonship Direct › Klavye ve imleç kontrolüne izin ver";
+"View only. Allow control on the Mac: Settings › Computers and Phones" = "Yalnızca izlenir. Kontrole Mac’te izin verin: Settings › Computers and Phones";
 "Pointer" = "İşaretçi";
 "Touch" = "Dokunma";
 "Direct Touch" = "Doğrudan Dokunma";
@@ -1716,19 +1708,17 @@
 "Connection History" = "Bağlantı Geçmişi";
 "Control Keys" = "Denetim";
 "Delay Before Repeating" = "Yineleme Gecikmesi";
-"Device Key" = "Aygıt Anahtarı";
 "Direct Address" = "Direct Adresi";
 "Direct Only" = "Yalnızca Direct";
 "Direct connections from this device end. Your Terminals stay open on the Mac." = "Bu aygıtın Direct bağlantıları biter. Terminalleriniz Mac’te açık kalır.";
 "Direct did not answer. Check the address, and UDP on the Mac." = "Direct yanıt vermedi. Adresi ve Mac’te UDP’yi denetleyin.";
 "Expired" = "Süresi doldu";
-"For SSH: Remote Login is on" = "SSH için: Uzaktan Oturum Açma açık";
+"On a Mac: Remote Login is on" = "Mac’te: Uzaktan Oturum Açma açık";
 "Function Keys" = "İşlev Tuşları";
 "Haptic Keys" = "Dokunsal Tuşlar";
 "If this stays, quit Moonship there and open it again: your Terminals keep running." = "Böyle kalırsa oradaki Moonship’ten çıkıp yeniden açın: Terminalleriniz çalışmayı sürdürür.";
 "Installed on this phone" = "Bu telefonda kurulu";
 "Interrupted Terminal Views" = "Kesilen Terminal Görünümü";
-"Its identity is not verified" = "Kimliği doğrulanmadı";
 "Its sign-in leaves this device. Its Terminals keep running on the computer." = "Girişi bu aygıttan silinir. Terminalleri bilgisayarda çalışmayı sürdürür.";
 "Keep Keyboard Between Terminals" = "Terminal Değişince Klavyeyi Tut";
 "Keep a Standby Connection" = "Yedek Bağlantıyı Hazır Tut";
@@ -1754,7 +1744,6 @@
 "Not allowed in the phone’s settings" = "Telefonun ayarlarında izin yok";
 "Not connected" = "Bağlı değil";
 "Not paired" = "Eşlenmedi";
-"Not verified" = "Doğrulanmadı";
 "Nothing happened yet" = "Henüz bir şey olmadı";
 "On This Device" = "Bu Aygıtta";
 "On the bar" = "Çubukta";
@@ -1763,7 +1752,6 @@
 "Open a folder of the computer to work in it." = "Bilgisayardaki bir klasörü açın ve orada çalışın.";
 "Opens it on GitHub" = "GitHub’da açar";
 "Optional" = "İsteğe bağlı";
-"Paired by code" = "Kodla eşlendi";
 "Paired" = "Eşlendi";
 "Pull Requests" = "Pull Request’ler";
 "Put the keys back in their first order?" = "Tuşlar ilk sırasına dönsün mü?";
@@ -1813,7 +1801,6 @@
 "Use Mosh for Shells" = "Kabuklarda Mosh Kullan";
 "Use" = "Kullan";
 "User" = "Kullanıcı";
-"Verify…" = "Doğrula…";
 "What answered" = "Yanıt";
 "What was tried" = "Denenen";
 "While Moonship is open, and some minutes after" = "Moonship açıkken ve ondan sonra birkaç dakika";
@@ -1856,7 +1843,7 @@
 "It does not run again" = "Bir daha çalışmaz";
 
 /* A computer that is not reached, named in a list of several. */
-"%@ is not verified" = "%@ doğrulanmadı";
+"Is %@ your computer?" = "%@ sizin bilgisayarınız mı?";
 "Moonship restarted on %@" = "%@ üzerinde Moonship yeniden başladı";
 
 /* adding a computer, from the first page to the first connection */
@@ -1865,7 +1852,7 @@
 "In Moonship on your computer: Settings › Computers and Phones › Connect a Phone…" = "Bilgisayarda, Moonship’te: Settings › Computers and Phones › Connect a Phone…";
 "The code you copied on the computer" = "Bilgisayarda kopyaladığınız kod";
 "Copy its code there, and paste it here." = "Kodunu orada kopyalayıp buraya yapıştırın.";
-"Over SSH, with a password or key" = "SSH ile, parola ya da anahtarla";
+"With its address and your password there" = "Adresiyle ve oradaki parolanızla";
 "From a File…" = "Dosyadan Al…";
 "Code" = "Kod";
 "On this network or Tailscale" = "Bu ağda ya da Tailscale’de";
@@ -1888,13 +1875,13 @@
 "“%@” was sent to this phone" = "“%@” bu telefona gönderildi";
 "Don’t Add" = "Bu Bilgisayarı Ekleme";
 "Both then show six digits to compare." = "Sonra ikisi de karşılaştırmanız için altı rakam gösterir.";
-"You then sign in with its password or a key." = "Sonra parolasıyla ya da bir anahtarla giriş yaparsınız.";
+"You then sign in with your password there." = "Sonra oradaki parolanızla giriş yaparsınız.";
 "%@ is saved at this address with another identity. Nothing is changed. If it was set up anew, remove it on its page, then use its code again." = "%@ bu adreste başka bir kimlikle kayıtlı. Hiçbir şey değiştirilmedi. Bilgisayar baştan kurulduysa onu kendi sayfasından kaldırın, sonra kodunu yeniden kullanın.";
 "Open Computer" = "Bilgisayarı Aç";
 "SSH Port" = "SSH Portu";
 "Add %@ as its backup address" = "%@ yedek adresi olarak eklensin";
-"Moonship tries it where the first one does not answer. The computer is known by the same key." = "İlk adres yanıt vermezse Moonship bunu dener. Bilgisayar aynı anahtarla tanınır.";
-"Confirm on the Computer" = "Bilgisayarda Onayla";
+"Moonship tries it where the first one does not answer." = "İlk adres yanıt vermezse Moonship bunu dener.";
+"Do both show the same digits?" = "İkisi de aynı rakamları mı gösteriyor?";
 "Allow it on the computer only if it shows the same digits." = "Yalnızca bilgisayar aynı rakamları gösteriyorsa orada izin verin.";
 "Waiting for %@" = "%@ bekleniyor";
 "What answered there is not %@." = "Orada yanıt veren bilgisayar %@ değil.";
@@ -1902,7 +1889,7 @@
 "%@ did not take this code." = "%@ bu kodu kabul etmedi.";
 "Moonship was left before %@ had answered." = "%@ yanıt vermeden Moonship’ten çıkıldı.";
 "The phone and the computer must be on one network, or both on Tailscale, and Moonship must be allowed the local network." = "Telefon ve bilgisayar aynı ağda ya da ikisi de Tailscale’de olmalı; Moonship’in yerel ağa erişmesine de izin verilmeli.";
-"%@ announces no SSH, so its address may not be enough. With the code it shows, no password is needed." = "%@ SSH duyurmuyor; adresi yetmeyebilir. Gösterdiği kodla parola gerekmez.";
+"Its address may not be enough to reach %@. With the code it shows, no password is needed." = "%@ bilgisayarına ulaşmak için adresi yetmeyebilir. Gösterdiği kodla parola gerekmez.";
 "Connect Via" = "Bağlantı Yöntemi";
 "SSH Jump Host" = "SSH Ara Sunucusu";
 "Jump Host" = "Ara Sunucu";
@@ -1911,27 +1898,27 @@
 "Searching" = "Aranıyor";
 "Search Again" = "Yeniden Ara";
 "No longer on this network" = "Artık bu ağda değil";
-"A Mac shows up here while Moonship Direct runs on it, and any computer that announces SSH. Others are reached by their address." = "Burada, Moonship Direct’in çalıştığı Mac’ler ve SSH duyuran bilgisayarlar görünür. Ötekilere adresleriyle ulaşılır.";
+"Computers that announce themselves on this network show up here. Others are reached by their address." = "Bu ağda kendini duyuran bilgisayarlar burada görünür. Ötekilere adresleriyle ulaşılır.";
 "This network could not be searched. Allow Moonship the local network in Settings." = "Bu ağda arama yapılamadı. Ayarlar’da Moonship’in yerel ağa erişmesine izin verin.";
 "It did not say its address. Try it again, or go back and enter its address." = "Adresini bildirmedi. Tekrar deneyin ya da geri dönüp adresini girin.";
 "Read From" = "Şuradan Oku";
 "Status File…" = "Durum Dosyası…";
 "Status File" = "Durum Dosyası";
 "Choose" = "Seçin";
-"Verified Only" = "Yalnızca Doğrulananlar";
+"Only Those That Answer" = "Yalnızca Yanıt Verenler";
 "Reading" = "Okunuyor";
-"Verified" = "Doğrulandı";
-"SSH key announced" = "SSH anahtarı duyuruldu";
+"It answers" = "Yanıt veriyor";
+"You can sign in there" = "Oraya giriş yapılabilir";
 "Online" = "Çevrimiçi";
 "A computer that is connected here and runs Tailscale can list the others. Or save what “tailscale status --json” says there as a file, and choose that." = "Buraya bağlı olan ve Tailscale çalıştıran bir bilgisayar ötekileri listeleyebilir. Ya da orada “tailscale status --json” çıktısını dosya olarak kaydedip o dosyayı seçin.";
 "These were online as the file was saved." = "Bunlar, dosya kaydedildiğinde çevrimiçiydi.";
 "Its list could not be read. Tailscale must be running on that computer." = "Listesi okunamadı. O bilgisayarda Tailscale çalışıyor olmalı.";
 "This file is not Tailscale’s status. Save it again on the computer." = "Bu dosya Tailscale’in durumu değil. Bilgisayarda yeniden kaydedin.";
 "Use Direct Where Available" = "Varsa Direct Kullan";
-"Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup." = "Bu telefonu oradaki Moonship ile en çok 90 günlüğüne eşler. SSH yedek olarak kalır.";
+"Moonship there then knows this phone for up to 90 days. SSH stays as a backup." = "Oradaki Moonship bu telefonu en çok 90 gün tanır. SSH yedek olarak kalır.";
 "It has not answered yet; Moonship keeps trying." = "Henüz yanıt vermedi; Moonship denemeyi sürdürüyor.";
 "Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing." = "Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da telefon gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.";
-"Moonship must be installed there. Without it, choose Shell as its connection." = "Orada Moonship kurulu olmalı. Değilse bağlantısı için Shell’i seçin.";
+"If it is not, choose Shell as its connection." = "Kurulu değilse bağlantısı için Shell’i seçin.";
 "The computer refused it. Check the user and the password. Some computers take only a key." = "Bilgisayar bunu kabul etmedi. Kullanıcıyı ve parolayı denetleyin. Bazı bilgisayarlar yalnızca anahtar kabul eder.";
 "The computer refused this key. Add its public key to ~/.ssh/authorized_keys there." = "Bilgisayar bu anahtarı kabul etmedi. Ortak anahtarını oradaki ~/.ssh/authorized_keys dosyasına ekleyin.";
 "Copy Public Key" = "Ortak Anahtarı Kopyala";
@@ -1940,15 +1927,13 @@
 "A private key from a file must be Ed25519 (OpenSSH) or P-256 (PEM), without a passphrase." = "Dosyadan alınan özel anahtar Ed25519 (OpenSSH) ya da P-256 (PEM) olmalı ve parolası olmamalı.";
 "On the computer, the public key goes in ~/.ssh/authorized_keys" = "Ortak anahtarın bilgisayardaki yeri: ~/.ssh/authorized_keys";
 "This key cannot be used. It must be Ed25519 (OpenSSH) or P-256 (PEM), without a passphrase." = "Bu anahtar kullanılamaz. Ed25519 (OpenSSH) ya da P-256 (PEM) olmalı ve parolası olmamalı.";
-"First Connection" = "İlk Bağlantı";
-"SSH Key" = "SSH Anahtarı";
-"It must match the fingerprint on the computer." = "Bilgisayardaki parmak iziyle aynı olmalı.";
-"Read it there in a Terminal:" = "Orada bir Terminal’de okuyun:";
-"Trust This Key" = "Bu Anahtara Güven";
+"Is this your computer?" = "Bu sizin bilgisayarınız mı?";
+"Use a Key Instead" = "Bunun Yerine Anahtar Kullan";
+"The computer shows its key with this command:" = "Bilgisayar anahtarını şu komutla gösterir:";
 "Sign in to your computer to see its work." = "İşlerini görmek için bilgisayarınıza giriş yapın.";
 "This phone’s access to your computer has run out. Scan a new code there." = "Bu telefonun bilgisayarınıza erişim süresi doldu. Bilgisayarda yeni bir kod gösterip tarayın.";
 "Add another, or change this one" = "Başka bir bilgisayar ekleyin ya da bunu değiştirin";
-"Over SSH, with its password or a key" = "SSH ile, parolasıyla ya da bir anahtarla";
+"With your password there" = "Oradaki parolanızla";
 "“%@” is no longer on this device. Choose it again." = "“%@” artık bu aygıtta değil. Yeniden seçin.";
 "%lld files are no longer on this device. Choose them again." = "%lld dosya artık bu aygıtta değil. Yeniden seçin.";
 /* What closing a tab takes with it, and one that was not closed */
@@ -2207,6 +2192,8 @@
 "%@ answered it already. What you wrote for it is in the field." = "%@ zaten yanıtladı. Onun için yazdıklarınız alanda.";
 
 /* What is new since 0.38, on the page of that name */
+"All your computers on your phone" = "Bütün bilgisayarlarınız telefonunuzda";
+"Connect it with one and press Add All: the others that this one is connected with are here too, without a password." = "Birine bağlanıp Tümünü Ekle’ye dokunun: onun bağlı olduğu ötekiler de parolasız burada.";
 "Several repositories in one project" = "Bir projede birkaç depo";
 "Put a website and its server into one project on the computer: one agent, one new branch and one Changes page for both." = "Bilgisayarda bir web sitesiyle sunucusunu tek projede toplayın: ikisi için tek ajan, tek yeni dal ve tek Değişiklikler sayfası.";
 "An agent can sleep" = "Ajanlar uyuyabilir";
@@ -2221,9 +2208,7 @@
 "A Terminal scrolls like every other list, also over a slow connection, and stays where you leave it." = "Terminal, bağlantı yavaşken de her liste gibi kayar ve bıraktığınız yerde durur.";
 "Your own order, and groups" = "Kendi sıranız ve gruplarınız";
 "Hold a project, a workspace or a group to move it, or to put projects into a group with a name and a colour." = "Yerini değiştirmek için bir projeye, çalışma alanına ya da gruba basılı tutun. Projeleri adı ve rengi olan gruplarda toplayın.";
-"Go back in a conversation" = "Konuşmada geri dönün";
-"Edit from Here is in the chat of a Claude Code, Codex or Pi in a Terminal too. Undo brings it all back." = "Buradan Düzenle, Terminal’de çalışan Claude Code, Codex ve Pi’nin sohbetinde de var. Geri Al her şeyi geri getirir.";
-"Several repositories need Moonship 0.42 on the computer too, sleep and MCP servers 0.40, what ran 0.39, and groups and going back 0.38." = "Birkaç depo için bilgisayarda da Moonship 0.42 gerekir; uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar ve geri dönme için 0.38 yeter.";
+"Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38." = "Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar için 0.38 yeter.";
 
 /* What ran in a turn: the button under its answer, and the sheet that opens, a row for each run */
 "What Ran" = "Neler Çalıştı";
@@ -2333,3 +2318,62 @@
 "It goes on by itself later." = "Daha sonra kendiliğinden sürdürecek.";
 "It has a Helper." = "Bir yardımcısı var.";
 "It is waking." = "Şu an uyandırılıyor.";
+
+/* The computers of this phone and of its computers: what is offered, what changed, an agent's question */
+"Another computer" = "Başka bir bilgisayar";
+"Another computer answers at %@" = "%@ adresinde başka bir bilgisayar yanıt veriyor";
+"Another computer answers at this address. Look the address up on your computer." = "Bu adreste başka bir bilgisayar yanıt veriyor. Adrese bilgisayarınızda bakın.";
+"Address in Details" = "Ayrıntılardaki Adres";
+"Details" = "Ayrıntılar";
+"Directly" = "Doğrudan";
+"Through %@" = "%@ üzerinden";
+"%@ is connected with it" = "%@ bu bilgisayara bağlı";
+"SSH Fingerprint" = "SSH Parmak İzi";
+"Enter Its Address…" = "Adresini Girin…";
+"This iPhone" = "Bu iPhone";
+"This iPad" = "Bu iPad";
+"Name of This iPhone" = "Bu iPhone’un Adı";
+"Name of This iPad" = "Bu iPad’in Adı";
+"Your computers show this name." = "Bilgisayarlarınız bu adı gösterir.";
+"Rename %@" = "%@ Bilgisayarını Yeniden Adlandır";
+"Add All" = "Tümünü Ekle";
+"Add All %lld" = "Tümünü Ekle (%lld)";
+"Add %@" = "%@ Bilgisayarını Ekle";
+"%@ has one more computer: %@" = "%@ bir bilgisayara daha bağlı: %@";
+"%@ has %lld more computers" = "%@ %lld bilgisayara daha bağlı";
+"%lld computers are on this phone now" = "Artık bu telefonda %lld bilgisayar var";
+"%@ is no longer on this phone" = "%@ artık bu telefonda değil";
+"%@ are no longer on this phone" = "%@ artık bu telefonda değil";
+"%@ does not answer, and %@ is reached through it" = "%@ yanıt vermiyor; %@ bilgisayarına onun üzerinden ulaşılıyor";
+"Does not answer · %@ is reached through it" = "Yanıt vermiyor · %@ bilgisayarına onun üzerinden ulaşılıyor";
+"Does not answer · %lld computers are reached through it" = "Yanıt vermiyor · %lld bilgisayara onun üzerinden ulaşılıyor";
+"Connect Again" = "Yeniden Bağla";
+"Update Moonship on %@ to have its other computers here." = "%@ bilgisayarındaki Moonship’i güncelleyin: öteki bilgisayarları da burada görünür.";
+"Its screens can be seen once this phone reaches %@ directly." = "Ekranları görmek için bu telefonun %@ bilgisayarına doğrudan ulaşması gerekir.";
+"Screens come only to a phone that was connected by the code this computer shows." = "Ekranlar yalnızca bu bilgisayarın gösterdiği kodla bağlanan bir telefona gelir.";
+"Update Moonship on %@. You then turn its screens on there, in Settings › Computers and Phones." = "%@ bilgisayarındaki Moonship’i güncelleyin. Ekranlarını sonra orada, Settings › Computers and Phones’da açarsınız.";
+"Update Moonship on %@. You then allow links there, in Settings › Computers and Phones." = "%@ bilgisayarındaki Moonship’i güncelleyin. Bağlantılara sonra orada, Settings › Computers and Phones’da izin verirsiniz.";
+"This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place." = "Bu telefon %@ adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. Telefon onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.";
+"%@ is reached through it and leaves this phone too." = "%@ onun üzerinden bağlı; o da bu telefondan kalkar.";
+"%@ are reached through it and leave this phone too." = "%@ onun üzerinden bağlı; onlar da bu telefondan kalkar.";
+"It stays connected with %@." = "%@ ile bağlantısı sürer.";
+"%@ forgets this phone too." = "%@ bilgisayarı da bu telefonu unutur.";
+"%@ goes on showing this phone: remove it there too, in Settings › Computers and Phones." = "%@ bu telefonu göstermeyi sürdürür: onu orada da kaldırın, Settings › Computers and Phones’da.";
+"%@ is not connected now, so it goes on showing this phone until you remove it there too, in Settings › Computers and Phones." = "%@ şu an bağlı değil; bu telefonu oradan da kaldırana kadar göstermeyi sürdürür: Settings › Computers and Phones.";
+"%@ asks" = "%@ soruyor";
+"%@ asks for a change" = "%@ bir değişiklik istiyor";
+"Answer…" = "Yanıtla…";
+"Don’t Allow" = "İzin Verme";
+"Computers you add later come too." = "Sonradan eklediğiniz bilgisayarlar da gelir.";
+"Connect this phone with all computers" = "Bu telefon bütün bilgisayarlara bağlansın";
+"Connect this phone with all computers: %@" = "Bu telefon bütün bilgisayarlara bağlansın: %@";
+"Connect this phone with %@" = "Bu telefon şu bilgisayara bağlansın: %@";
+"Connect this phone with %@ and %@" = "Bu telefon şu bilgisayarlara bağlansın: %@ ve %@";
+"Disconnect this phone from %@" = "Bu telefonun şu bilgisayarla bağlantısı kesilsin: %@";
+"Disconnect this phone from %@ and %@" = "Bu telefonun şu bilgisayarlarla bağlantısı kesilsin: %@ ve %@";
+"Connect %@ with all computers" = "%@ bütün bilgisayarlara bağlansın";
+"Connect %@ with all computers: %@" = "%@ bütün bilgisayarlara bağlansın: %@";
+"Connect %@ with %@" = "%@ şu bilgisayara bağlansın: %@";
+"Connect %@ with %@ and %@" = "%@ şu bilgisayarlara bağlansın: %@ ve %@";
+"Disconnect %@ from %@" = "%@ ile şu bilgisayarın bağlantısı kesilsin: %@";
+"Disconnect %@ from %@ and %@" = "%@ ile şu bilgisayarların bağlantısı kesilsin: %@ ve %@";

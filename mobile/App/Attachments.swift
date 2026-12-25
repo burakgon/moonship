@@ -91,7 +91,9 @@ struct ReviewedUpload {
         self.file = file
         self.session = session
         self.terminal = terminal
-        destination = host.profile.name + "\n" + host.profile.accountLabel
+        let profile = host.profile
+        // One that only another computer leads to has no account to name.
+        destination = profile.byItself ? profile.name + "\n" + profile.accountLabel : profile.name
     }
 
     var description: Text {

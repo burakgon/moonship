@@ -274,6 +274,8 @@ import Testing
         #expect(match === host && fleet.pairingRoute(card) == nil)
         host.state = .online
         adding.agree(in: fleet)
+        // That a person added it is all that is new, and is told there.
+        profile.phone = Acquaintance(joins: true)
         #expect(fleet.panel == nil && fleet.computers.count == 1 && host.profile == profile)
         host.state = .login
     }
@@ -665,7 +667,7 @@ import Testing
         fleet.panel = .add(.address)
         #expect(adding.profile.endpoint.host == "studio.local" && adding.port == "2222" && adding.code == "abc")
         // Its own button puts it away, though not in sight.
-        adding.putAway()
+        adding.putAway(in: fleet)
         fleet.panel = nil
         #expect(adding.profile.endpoint.host == "studio.local")
         fleet.panel = .add(.address)
@@ -723,7 +725,6 @@ import Testing
 
     @Test func aKeyIsComparedWithTheFileOfItsKind() {
         #expect(HostKeyKind("ssh-ed25519").command == "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub")
-        #expect(HostKeyKind("ecdsa-sha2-nistp256").name == "ECDSA")
         #expect(HostKeyKind("ecdsa-sha2-nistp256").file == "ssh_host_ecdsa_key.pub")
         #expect(HostKeyKind("ssh-rsa").file == "ssh_host_rsa_key.pub")
     }

@@ -35,8 +35,13 @@ final class ProfileWindows {
     private var membership = 0
     /// A computer that was sent to this phone.
     @ObservationIgnored let delivery: Delivery
+    /// The computers that left it, for as long as they may come back.
+    @ObservationIgnored let departed: Departed
 
-    init(delivery: Delivery = Delivery()) { self.delivery = delivery }
+    init(delivery: Delivery = Delivery(), departed: Departed = Departed()) {
+        self.delivery = delivery
+        self.departed = departed
+    }
 
     func attach(_ fleet: Fleet) {
         windows.add(fleet)
@@ -88,7 +93,9 @@ extension Fleet {
         for profile in profiles {
             guard let host = computers.first(where: { $0.id == profile.id }) else {
                 let host = add(profile)
-                if !profile.automatic, profile.activeDirect == nil { host.state = .login }
+                if !profile.automatic, profile.ways.isEmpty, profile.activeDirect == nil, !profile.lapsed {
+                    host.state = .login
+                }
                 continue
             }
             guard host.profile != profile else { continue }
@@ -110,6 +117,7 @@ extension Fleet {
             }
             host.profile = profile
             if previous.usesStandby != profile.usesStandby { host.reconcile() }
+            if previous.ways != profile.ways { host.waysChanged() }
         }
         for host in computers {
             if case .jump(let id) = host.profile.route, removed.contains(where: { $0.id == id }) {

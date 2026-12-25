@@ -138,6 +138,7 @@ final class Projects {
                     ? String(localized: "Update Moonship on this computer and reconnect to use Projects.")
                     : error.localizedDescription
                 arrange(on: host)
+                if legacy { host.neighbours.listed(nil, on: host) }
             }
             read = nil
         }
@@ -176,6 +177,7 @@ final class Projects {
         // What was started over a line that ended before the answer.
         for start in starts where start.unsure { start.look(in: catalog) }
         gone.removeAll(where: \.late)
+        host.neighbours.listed(catalog.network, on: host)
     }
 
     /// Read what comes next for a workspace, and with `refresh` what GitHub

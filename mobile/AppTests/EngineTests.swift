@@ -2653,11 +2653,13 @@ struct EngineTests {
         let known = fleet.add(Profile(name: "Work", endpoint: original))
         known.state = .online
         known.profile.selected = 21
-        let old = known.profile
+        var old = known.profile
         let choice = try #require(fleet.pairingRoute(both))
         #expect(choice.computer == known.id && choice.address == primary.host)
         try fleet.acceptPairing(both)
         #expect(fleet.current === known && fleet.computers.count == 1)
+        // That a person added it is all that is new, and is told there.
+        old.phone = Acquaintance(joins: true)
         #expect(known.online && known.profile == old)
         try fleet.acceptPairing(both, adding: choice)
         #expect(known.profile.alternate == primary.host && known.profile.endpoint == original)

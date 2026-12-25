@@ -9,9 +9,9 @@ struct WhyPage: View {
 
     private var profile: Profile { host.profile }
     private var moonship: Bool { profile.mode == .moonship }
-    /// It is reached by its code: also where that has run out, and nothing
-    /// else may be used.
-    private var paired: Bool { profile.activeDirect != nil || profile.directAccess?.mode == .direct }
+    /// It lets this phone in by its code: also where that has run out, and
+    /// nothing else may be used.
+    private var coded: Bool { profile.activeDirect != nil || profile.directAccess?.mode == .direct }
 
     var body: some View {
         Form {
@@ -35,36 +35,42 @@ struct WhyPage: View {
         .pageFoot(cards: true) { ComputerFoot(host: host, again: true) }
         .navigationTitle("Why Can’t I Connect?").navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            PageMenu {
-                Button("Edit Computer…", systemImage: "pencil") { pages?.open(.address(host.id)) }
-                    .accessibilityIdentifier("why-edit")
+            // One that only another computer leads to has no address to change.
+            if profile.byItself {
+                PageMenu {
+                    Button("Edit Computer…", systemImage: "pencil") { pages?.open(.address(host.id)) }
+                        .accessibilityIdentifier("why-edit")
+                }
             }
         }
     }
 
     @ViewBuilder private var tried: some View {
+        if profile.byItself {
+            address
+        } else {
+            LabeledContent("Connection", value: host.throughName ?? "").accessibilityIdentifier("why-through")
+        }
+    }
+
+    @ViewBuilder private var address: some View {
         let endpoint = profile.endpoint
         LabeledContent("Address") {
             Text(verbatim: endpoint.host + (endpoint.port == 22 || endpoint.port == 0 ? "" : ":\(endpoint.port)"))
                 .textSelection(.enabled)
         }
-        LabeledContent("Way") {
-            if !moonship {
-                Text(verbatim: profile.mode == .shell ? "SSH" : "SSH · " + profile.mode.rawValue)
-            } else if paired {
-                Text("Paired by code")
-            } else {
-                Text(verbatim: "SSH")
-            }
+        LabeledContent("Connection") {
+            if moonship { Text("Directly") } else { Text(verbatim: profile.mode.rawValue) }
         }
         // Where one is written, it alone is tried by the code.
         if let address = profile.activeDirect?.preferred, !address.isEmpty {
-            LabeledContent("Direct Address") { Text(verbatim: address).textSelection(.enabled) }
+            LabeledContent("Address in Details") { Text(verbatim: address).textSelection(.enabled) }
         }
         if !profile.alternate.isEmpty {
             LabeledContent("Backup Address") { Text(verbatim: profile.alternate).textSelection(.enabled) }
         }
         LabeledContent("Account") { Text(verbatim: endpoint.user).textSelection(.enabled) }
+        if coded { LabeledContent("Sign-In") { Text("By code") } }
     }
 
     @ViewBuilder private var answer: some View {
@@ -101,11 +107,15 @@ struct WhyPage: View {
         } else {
             point("The computer is awake")
         }
-        point("The phone and the computer are on one network, or both on Tailscale")
-        if moonship && profile.directAccess != nil {
-            point("Settings › Computers and Phones lists this phone")
+        if !profile.byItself {
+            if let hop = host.hop { point("\(hop.profile.name) is connected with it") }
+        } else {
+            point("The phone and the computer are on one network, or both on Tailscale")
+            if moonship && profile.directAccess != nil {
+                point("Settings › Computers and Phones lists this phone")
+            }
+            if profile.triesSSH { point("On a Mac: Remote Login is on") }
         }
-        if profile.triesSSH { point("For SSH: Remote Login is on") }
     }
 
     private func point(_ words: LocalizedStringKey) -> some View {

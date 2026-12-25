@@ -123,7 +123,7 @@ struct DraftTests {
             try await archive.store(note, revision: 1)
         }
         let old = SavedDraft(
-            id: UUID(), launch: UUID(), scope: scope, date: Date().addingTimeInterval(-8 * 86400), text: "expired")
+            id: UUID(), launch: UUID(), scope: scope, date: Date().addingTimeInterval(-31 * 86400), text: "expired")
         try await archive.store(old, revision: 1)
         let huge = SavedDraft(
             id: UUID(), launch: UUID(), scope: scope, date: Date(), text: String(repeating: "Ö", count: 32769))

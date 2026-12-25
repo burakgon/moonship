@@ -401,6 +401,8 @@ struct ReviewStep: View {
     @Environment(\.dynamicTypeSize) private var type
     /// What the page says while it goes, once another code is asked for.
     @State private var last: FoundCode?
+    /// How it would be connected is in sight, for whoever wants to know.
+    @State private var details = false
 
     private var adding: Adding { fleet.adding }
 
@@ -441,7 +443,13 @@ struct ReviewStep: View {
             } footer: {
                 words(code, match)
             }
-            Section { way(code) }
+            Section {
+                if let alternate = code.alternate {
+                    LabeledContent("Backup Address", value: alternate).accessibilityIdentifier("pair-alternate")
+                }
+                FoldRow(open: $details) { Text("Details") }.accessibilityIdentifier("pair-details")
+                if details { way(code) }
+            }
             if let route { second(route) }
             if let problem = adding.problem {
                 Section {
@@ -482,7 +490,7 @@ struct ReviewStep: View {
                 }
                 switch code {
                 case .offer: Text("Both then show six digits to compare.")
-                case .card: if first(match) { Text("You then sign in with its password or a key.") }
+                case .card: if first(match) { Text("You then sign in with your password there.") }
                 }
             }
         }
@@ -516,12 +524,7 @@ struct ReviewStep: View {
         if case .card(let card) = code, card.endpoint.port != 22 {
             LabeledContent("SSH Port", value: String(card.endpoint.port))
         }
-        if let alternate = code.alternate {
-            LabeledContent("Backup Address", value: alternate).accessibilityIdentifier("pair-alternate")
-        }
-        if case .card(let card) = code {
-            SSHFingerprints(keys: card.endpoint.fingerprints).accessibilityIdentifier("pair-fingerprints")
-        }
+        if case .card(let card) = code { HostKeys(keys: card.endpoint.fingerprints) }
     }
 
     /// A computer that is there can get its other address from its code.
@@ -534,8 +537,7 @@ struct ReviewStep: View {
             }
             .toggleStyle(GreenSwitch()).accessibilityIdentifier("pair-add-alternate")
         } footer: {
-            Text("Moonship tries it where the first one does not answer. The computer is known by the same key.")
-                .foregroundStyle(Ink.secondary)
+            Text("Moonship tries it where the first one does not answer.").foregroundStyle(Ink.secondary)
         }
     }
 
@@ -623,7 +625,7 @@ struct ConfirmStep: View {
                 .accessibilityIdentifier("pair-again")
             }
         }
-        .navigationTitle("Confirm on the Computer").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Do both show the same digits?").navigationBarTitleDisplayMode(.inline)
         .onChange(of: adding.joining, initial: true) { _, now in
             if let now { last = now }
             hearing = now != nil && now != .reaching

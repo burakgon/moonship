@@ -209,7 +209,7 @@ struct NearbyStep: View {
         ForEach(nearby.offers.filter { search.score($0.name, service($0)) != nil }) { offer in
             row(
                 offer.name, offer.gone ? Text("No longer on this network") : Text(verbatim: service(offer)),
-                symbol: offer.direct ? "bolt.horizontal.circle" : "terminal", busy: nearby.resolving == offer.id
+                symbol: offer.direct ? "desktopcomputer" : "terminal", busy: nearby.resolving == offer.id
             ) {
                 nearby.resolve(offer) { adding.choose($0) }
             }
@@ -229,13 +229,15 @@ struct NearbyStep: View {
         if nearby.silent {
             words(
                 Text(
-                    "A Mac shows up here while Moonship Direct runs on it, and any computer that announces SSH. Others are reached by their address."
+                    "Computers that announce themselves on this network show up here. Others are reached by their address."
                 ), ink: Ink.secondary)
             again("Enter an Address", id: "discovery-address") { adding.path = [.address] }
         }
     }
 
-    private func service(_ offer: Nearby.Offer) -> String { offer.direct ? "Moonship Direct" : "SSH" }
+    private func service(_ offer: Nearby.Offer) -> String {
+        offer.direct ? "Moonship" : String(localized: "You can sign in there")
+    }
 
     // MARK: Over Tailscale
 
@@ -284,7 +286,7 @@ struct NearbyStep: View {
         .buttonStyle(.plain).nearbyRow().accessibilityIdentifier("tailnet-source")
         if let list = tailnet.list {
             if tailnet.origin != nil {
-                Toggle("Verified Only", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
+                Toggle("Only Those That Answer", isOn: $verifiedOnly).toggleStyle(GreenSwitch())
                     // A word a line at the largest text, and no word on two.
                     .lineLimit(2).minimumScaleFactor(0.6)
                     .frame(minHeight: Measure.target).nearbyRow().accessibilityIdentifier("verified-servers")
@@ -316,7 +318,7 @@ struct NearbyStep: View {
             let under = [item.address, said(item, verified: verified)].filter { !$0.isEmpty }
             row(
                 item.name, Text(verbatim: under.joined(separator: type.isAccessibilitySize ? "\n" : " · ")),
-                symbol: verified ? "checkmark.shield" : item.publishedSSH ? "key" : "circle"
+                symbol: verified ? "checkmark.circle" : item.publishedSSH ? "terminal" : "circle"
             ) {
                 adding.choose(
                     .init(
@@ -327,11 +329,11 @@ struct NearbyStep: View {
         if rows.isEmpty { words(Text("No matching computers"), ink: Ink.secondary) }
     }
 
-    /// What is known of one: that it answers for itself, that it announces an
-    /// SSH key, or only that it is there.
+    /// What is known of one: that it answers for itself, that one can sign in
+    /// there, or only that it is there.
     private func said(_ item: TailComputer, verified: Bool) -> String {
-        if verified { return String(localized: "Verified") }
-        if item.publishedSSH { return String(localized: "SSH key announced") }
+        if verified { return String(localized: "It answers") }
+        if item.publishedSSH { return String(localized: "You can sign in there") }
         return tailnet.origin == nil ? item.system : String(localized: "Online")
     }
 

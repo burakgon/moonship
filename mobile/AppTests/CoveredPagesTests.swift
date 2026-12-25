@@ -16,7 +16,7 @@ final class CoveredPagesTests: XCTestCase {
         defer { stage.close() }
         let fleet = stage.fleet
         let host = fleet.add(Profile(name: "Studio", endpoint: Endpoint(host: "studio.invalid", user: "sam")))
-        let (signIn, asked) = (String(localized: "Sign In"), String(localized: "First Connection"))
+        let (signIn, asked) = (String(localized: "Sign In"), String(localized: "Is this your computer?"))
         host.state = .login
         fleet.panel = .add(.address)
         fleet.adding.path = [.signIn(host.id)]
@@ -47,7 +47,7 @@ final class CoveredPagesTests: XCTestCase {
         defer { stage.close() }
         let fleet = stage.fleet
         let host = fleet.add(Profile(name: "Studio", endpoint: Endpoint(host: "studio.invalid", user: "sam")))
-        let (signIn, asked) = (String(localized: "Sign In"), String(localized: "First Connection"))
+        let (signIn, asked) = (String(localized: "Sign In"), String(localized: "Is this your computer?"))
 
         func reach() async throws {
             try await stage.until("There is no sign-in") { stage.title == signIn }

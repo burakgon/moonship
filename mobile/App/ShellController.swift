@@ -41,7 +41,7 @@ extension Computer {
             return
         }
         guard shells.targets.count < 32 else {
-            notice = String(localized: "Close an SSH tab before opening another one.")
+            notice = String(localized: "Close a tab before opening another one.")
             return
         }
         let id = shells.add(target, beside: beside, side: side)

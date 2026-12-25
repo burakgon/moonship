@@ -23,7 +23,7 @@ enum AddWay: String, CaseIterable, Identifiable {
         case .scan: "In Moonship on your computer: Settings › Computers and Phones"
         case .code: "The code you copied on the computer"
         case .nearby: "On this network or Tailscale"
-        case .address: "Over SSH, with a password or key"
+        case .address: "With its address and your password there"
         }
     }
 
@@ -128,8 +128,8 @@ final class Adding {
     }
 
     private(set) var way = AddWay.scan
-    /// The way its sheet was opened with; it can go on in another.
-    @ObservationIgnored private var opened = AddWay.scan
+    /// The sheet that it was opened with; it can go on in another way.
+    @ObservationIgnored private var opened = Panel.add(.scan)
     var path = [Step]() {
         didSet {
             if oldValue.contains(.confirm), !path.contains(.confirm) { unconfirmed() }
@@ -176,6 +176,10 @@ final class Adding {
     private(set) var asked = false
     /// The computer that was added from here, while its sign-in is open.
     private(set) var added: UUID?
+    /// The address is that of a computer which this phone reaches through
+    /// another one so far. It stays the computer it is: the one that is added
+    /// for the address goes as soon as it has answered there, or this is left.
+    private(set) var wanted: UUID?
     /// The name of one that was found, where it announces Moonship and no SSH:
     /// its address alone hardly reaches it, its code does.
     private(set) var coded: String?
@@ -198,18 +202,22 @@ final class Adding {
     typealias Pair = @Sendable (LinkInvitation, @escaping @Sendable (String) async -> Void) async throws -> (
         LinkTicket, Data
     )
-    @ObservationIgnored var pair: Pair = { try await $0.pair(show: $1) }
+    @ObservationIgnored var pair: Pair = { offer, show in
+        try await offer.pair(with: ThisPhone.shared.directKey(), show: show)
+    }
 
     static var blank: Profile { Profile(name: "", endpoint: Endpoint(host: "", user: "")) }
 
     // MARK: Opening and leaving
 
     /// The first step of a way, as it is chosen. What was written before is
-    /// there again, unless it was used or put away.
-    func begin(_ way: AddWay) {
-        opened = way
+    /// there again, unless it was used or put away, or was of another computer.
+    func begin(_ way: AddWay, for wanted: UUID? = nil) {
+        let other = self.wanted != wanted
+        opened = .add(way, of: wanted)
         turn(to: way)
-        guard done || added != nil else { return }
+        self.wanted = wanted
+        guard done || added != nil || other else { return }
         (code, profile, port) = ("", Self.blank, "22")
         (asked, added, coded, done) = (false, nil, nil, false)
     }
@@ -220,13 +228,24 @@ final class Adding {
         self.way = way
         path = []
         (found, sent, problem, alternate, spent, joining) = (nil, false, nil, nil, false, nil)
+        if way != .address { wanted = nil }
     }
 
     /// Closed by its own button: nothing is kept of it. Its fields are emptied
     /// as it is opened anew, not in sight.
-    func putAway() {
+    func putAway(in fleet: Fleet) {
         stop()
         done = true
+        dropTrial(in: fleet)
+    }
+
+    /// This one is there only to try the address of another.
+    func tries(_ host: Computer) -> Bool { wanted != nil && host.id == added && added != wanted }
+
+    private func dropTrial(in fleet: Fleet) {
+        guard let host = fleet.computers.first(where: { tries($0) }) else { return }
+        added = nil
+        fleet.discard(host)
     }
 
     /// Something was written, or a later step is open: it does not go by a
@@ -355,15 +374,35 @@ final class Adding {
         }
     }
 
+    /// Another computer than the one that is wanted answers at the address.
+    /// That is said where the address stands, and it is not added.
+    func mistakes(_ host: Computer, in fleet: Fleet) -> Bool {
+        guard tries(host), let answered = host.profile.installation,
+            let one = fleet.computers.first(where: { $0.id == wanted }), one.profile.installation != answered
+        else { return false }
+        dropTrial(in: fleet)
+        path = []
+        problem = String(localized: "Another computer answers at this address. Look the address up on your computer.")
+        return true
+    }
+
     /// The computer is reached, or on its way: the sheet has done its work.
     func end(with host: Computer, in fleet: Fleet) {
+        guard fleet.computers.contains(where: { $0 === host }), !mistakes(host, in: fleet) else { return }
         done = true
         close(in: fleet)
         fleet.bring(host)
     }
 
+    /// The computer that was added is one that is here already: the steps
+    /// that are open for it go on with that one.
+    func goOn(as old: UUID, for new: UUID) {
+        if added == new { added = old }
+        if path.contains(.signIn(new)) { path = path.map { $0 == .signIn(new) ? .signIn(old) : $0 } }
+    }
+
     /// Takes its sheet away, wherever it stands.
-    func close(in fleet: Fleet) { if over { over = false } else { fleet.close(.add(opened)) } }
+    func close(in fleet: Fleet) { if over { over = false } else { fleet.close(opened) } }
 
     // MARK: The pairing
 
@@ -439,7 +478,7 @@ final class Adding {
     static func failure(_ error: any Error, of name: String, answered: Bool, good: Bool) -> Joining {
         switch error {
         case BridgeFailure.changedDevice:
-            return .failed(String(localized: "This computer has a different saved identity."), again: false)
+            return .failed(error.localizedDescription, again: false)
         case BridgeFailure.remote(let reason): return .failed(reason, again: false)
         case LinkFailure.untrusted:
             return .failed(String(localized: "What answered there is not \(name)."), again: false)
@@ -565,6 +604,7 @@ final class Adding {
             if added != nil { draft.id = UUID() }
             host = fleet.add(draft)
             added = host.id
+            fleet.join(host)
             fleet.bring(host)
         }
         fleet.scheduleSave()
@@ -582,6 +622,17 @@ extension Fleet {
             panel = .add(way)
         } else {
             adding.begin(way)
+            adding.over = true
+        }
+    }
+
+    /// Asks for the address of a computer that is reached through another one
+    /// so far, over its own page. That way goes on meanwhile.
+    func enterAddress(of host: Computer) {
+        if panel == nil {
+            panel = .add(.address, of: host.id)
+        } else {
+            adding.begin(.address, for: host.id)
             adding.over = true
         }
     }

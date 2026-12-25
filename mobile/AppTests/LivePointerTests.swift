@@ -270,8 +270,8 @@ import UIKit
             "hand.tap", "hand.draw", "rectangle.and.hand.point.up.left", "dot.scope", "arrow.up.and.down", "command",
             "return", "escape", "arrow.right.to.line", "delete.left", "character.textbox", "doc.on.doc",
             "doc.on.clipboard", "arrow.uturn.backward", "keyboard", "keyboard.chevron.compact.down", "dial.medium",
-            "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left", "rectangle", "key.slash",
-            "lock.display", "display", "macwindow", "display.trianglebadge.exclamationmark",
+            "arrow.up.left.and.arrow.down.right", "arrow.down.right.and.arrow.up.left", "rectangle", "iphone.slash",
+            "lock.display", "display", "macwindow", "display.trianglebadge.exclamationmark", "qrcode.viewfinder",
         ] {
             #expect(UIImage(systemName: name) != nil, "Missing symbol \(name)")
         }

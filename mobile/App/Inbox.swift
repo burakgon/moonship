@@ -753,7 +753,7 @@ struct InboxPage: View {
                     .planeRow()
                 }
                 if lone == nil {
-                    ForEach(shown.filter { !$0.online }) { AwayLine(host: $0).planeRow() }
+                    ForEach(shown.away) { AwayLine(host: $0).planeRow() }
                 }
             }
         }

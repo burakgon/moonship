@@ -138,8 +138,10 @@ struct Welcome: View {
     }
 
     private func signIn(_ computer: Computer) -> some View {
-        row("Sign In", "Over SSH, with its password or a key", symbol: "key") { fleet.panel = .login(computer.id) }
-            .accessibilityIdentifier("sign-in-ssh")
+        row("Sign In", "With your password there", symbol: "person.crop.circle") {
+            fleet.panel = .login(computer.id)
+        }
+        .accessibilityIdentifier("sign-in-ssh")
     }
 
     private func row(
@@ -160,7 +162,7 @@ struct Welcome: View {
                 title: Text(verbatim: computer.profile.name),
                 under: Text(verbatim: computer.profile.accountLabel).font(.subheadline.monospaced())
                     .foregroundStyle(Ink.secondary),
-                symbol: ComputerStand.symbol(computer.profile.name))
+                symbol: computer.profile.device.symbol)
         }
         .accessibilityIdentifier("welcome-computer")
     }

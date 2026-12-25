@@ -28,9 +28,9 @@ enum DirectStand: Equatable {
     }
 }
 
-/// Moonship Direct with one computer: whether it is paired, what carries the
-/// work now, and the pairing itself. What is chosen is used at once: the page
-/// stays, and shows how that goes.
+/// The details of a computer's connection, for whoever wants to know them:
+/// what carries the work now, and Moonship Direct with it. What is chosen is
+/// used at once: the page stays, and shows how that goes.
 struct DirectSettings: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
@@ -82,14 +82,6 @@ struct DirectSettings: View {
                     LabeledContent("Access Ends") {
                         Text(access.expires.formatted(date: .long, time: .omitted))
                     }
-                    // As the Mac's own list of devices shows it.
-                    LabeledContent("Device Key") {
-                        Text(
-                            verbatim: access.ticket.identity.pin.prefix(6).map { String(format: "%02X", $0) }
-                                .joined(separator: " ")
-                        )
-                        .font(.footnote.monospaced()).textSelection(.enabled)
-                    }
                 }
                 Section {
                     if access.ticket.valid, access.mode != .ssh { check(access) }
@@ -103,7 +95,8 @@ struct DirectSettings: View {
         .accessibilityIdentifier("direct-page")
         .measures([host])
         .pageFoot(cards: true) { ComputerFoot(host: host) }
-        .navigationTitle(Text(verbatim: "Moonship Direct")).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(fleet.computerName(host))
         // Also the one that a new pairing brings, or another window writes; but
         // first what was being written as the app was locked.
         .onChange(of: access?.preferred, initial: true) { _, now in
@@ -125,15 +118,19 @@ struct DirectSettings: View {
     // MARK: How it stands
 
     @ViewBuilder private var state: some View {
-        LabeledContent("Status") {
+        LabeledContent {
             StandLine(
                 dot: live ? Ink.done : stand == .expired ? Ink.waiting : Ink.tertiary, words: stand.words,
                 ink: stand == .expired ? Ink.waitingText : Ink.secondary)
+        } label: {
+            Text(verbatim: "Moonship Direct")
         }
         .accessibilityIdentifier("direct-status")
         if host.online {
             LabeledContent("Transport") {
-                Text(verbatim: live ? "QUIC · " + String(localized: "direct") : host.transportName)
+                Text(
+                    verbatim: live
+                        ? "QUIC · " + String(localized: "direct") : host.throughName ?? host.transportName)
             }
             .accessibilityIdentifier("transport-status")
             if let latency = host.latency {

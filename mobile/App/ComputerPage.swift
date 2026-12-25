@@ -8,17 +8,19 @@ struct ComputerPage: View {
     let host: Computer
     @Environment(Fleet.self) private var fleet
     @State private var removing = false
-    /// How it is signed in to over SSH, as the Keychain has it.
+    /// How it is signed in to, as the Keychain has it.
     @State private var login: Login?
 
     private enum Login { case key, password }
+
+    private var name: String { fleet.computerName(host) }
 
     var body: some View {
         let stand = ComputerStand(host, version: fleet.morePlace.versions[host.id])
         Form {
             Section { state(stand) }
             asks
-            Section { reached }
+            Section { if host.profile.byItself { reached } else { through } }
             Section {
                 NavigationLink("Diagnostics", value: MoreRoute.diagnostics).accessibilityIdentifier("diagnostics")
             }
@@ -32,7 +34,8 @@ struct ComputerPage: View {
         .accessibilityIdentifier("computer-page")
         .measures([host])
         .pageFoot(cards: true) { ComputerFoot(host: host) }
-        .navigationTitle(Text(verbatim: fleet.computerName(host))).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(Text(verbatim: name)).navigationBarTitleDisplayMode(.inline)
+        .asksDeviceName(of: .computer(host.id))
         .task(id: host.state) {
             let saved = try? Vault.read(Credential.self, host.profile.key)
             login = saved.map { $0.publicKey == nil ? .password : .key }
@@ -44,32 +47,50 @@ struct ComputerPage: View {
     @ViewBuilder private func state(_ stand: ComputerStand) -> some View {
         LabeledContent("Status") {
             StandLine(
-                dot: stand.dot, words: stand.on ? String(localized: "Connected") : stand.words,
+                dot: stand.dot, words: stand.on ? String(localized: "Connected") : stand.short,
                 ink: stand.asks ? Ink.waitingText : Ink.secondary)
         }
         .accessibilityIdentifier("computer-status")
+        if host.online || host.profile.mode == .moonship {
+            LabeledContent("Connection", value: way).accessibilityIdentifier("computer-transport")
+        }
         if host.online {
-            LabeledContent("Connection", value: Self.carried(host)).accessibilityIdentifier("computer-transport")
             if let latency = host.latency {
                 LabeledContent("Round Trip") { Text(verbatim: TimingSamples.shown(latency)).monospacedDigit() }
                     .accessibilityIdentifier("connection-details")
             }
             if let runs = moonship { LabeledContent("Moonship") { Text(verbatim: runs) } }
-        } else {
-            if let why = host.why {
-                Text(verbatim: why).font(.subheadline).foregroundStyle(Ink.secondary).textSelection(.enabled)
-            }
-            if stand.unreached {
-                NavigationLink("Why Can’t I Connect?", value: MoreRoute.why(host.id))
-                    .lineLimit(2).minimumScaleFactor(0.7)
-                    .accessibilityIdentifier("why-not-connected")
-            }
+        }
+        if stand.need == .again, !stand.waits {
+            Text("\(name) no longer knows this phone").font(.subheadline).foregroundStyle(Ink.waitingText)
+                .accessibilityIdentifier("computer-forgotten")
+        } else if let why = fleet.why(host) {
+            quiet(Text(verbatim: why)).textSelection(.enabled)
+        }
+        if stand.unreached {
+            NavigationLink("Why Can’t I Connect?", value: MoreRoute.why(host.id))
+                .lineLimit(2).minimumScaleFactor(0.7)
+                .accessibilityIdentifier("why-not-connected")
+        }
+        if host.hidesScreens {
+            quiet(Text("Its screens can be seen once this phone reaches \(name) directly."))
+                .accessibilityIdentifier("computer-screens")
+        }
+        if host.online, host.neighbours.older {
+            quiet(Text("Update Moonship on \(name) to have its other computers here."))
+                .accessibilityIdentifier("computer-older")
         }
     }
 
-    /// What carries it now, as the person chose or as it found its way.
-    static func carried(_ host: Computer) -> String {
-        host.directDestination == nil ? host.transportName : String(localized: "Direct") + " · QUIC"
+    private func quiet(_ words: Text) -> some View {
+        words.font(.subheadline).foregroundStyle(Ink.secondary)
+    }
+
+    /// By which way it is reached. Of one that runs no Moonship there is only
+    /// what its person chose to reach it with.
+    private var way: String {
+        guard host.profile.mode == .moonship else { return host.transportName }
+        return host.throughName ?? String(localized: "Directly")
     }
 
     /// Which Moonship it has, and how that stands to this app's; nil until it
@@ -105,10 +126,7 @@ struct ComputerPage: View {
         NavigationLink(value: MoreRoute.signIn(host.id)) { LabeledContent("Sign-In") { signIn } }
             .accessibilityIdentifier("computer-login")
         if host.profile.mode == .moonship && host.profile.route == nil {
-            NavigationLink(value: MoreRoute.direct(host.id)) {
-                LabeledContent("Moonship Direct") { Text(verbatim: DirectStand(host.profile).words) }
-            }
-            .accessibilityIdentifier("direct-settings")
+            NavigationLink("Details", value: MoreRoute.direct(host.id)).accessibilityIdentifier("direct-settings")
         }
         if host.profile.supportsStandby {
             Toggle(
@@ -121,10 +139,32 @@ struct ComputerPage: View {
 
     private var signIn: Text {
         switch login {
-        case .key: Text("SSH key")
+        case .key: Text("Saved")
         case .password: Text("Password")
         case nil: host.profile.activeDirect != nil ? Text("By code") : Text("Not saved")
         }
+    }
+
+    /// Another computer leads to it, which gives it to this phone: there is
+    /// no sign-in and no address, until a person writes one.
+    @ViewBuilder private var through: some View {
+        Button {
+            fleet.askName(of: .computer(host.id))
+        } label: {
+            WayRow(name: "Name") { Text(verbatim: host.profile.name).lineLimit(1).truncationMode(.middle) }
+        }
+        .buttonStyle(.plain).accessibilityIdentifier("computer-rename")
+        Button("Enter Its Address…") { fleet.enterAddress(of: host) }.accessibilityIdentifier("computer-address-enter")
+        Toggle(
+            "Connect on Launch",
+            isOn: Binding(
+                get: { host.profile.automatic },
+                set: {
+                    host.profile.automatic = $0
+                    fleet.scheduleSave()
+                })
+        )
+        .toggleStyle(GreenSwitch())
     }
 
     // MARK: Letting it go
@@ -133,21 +173,12 @@ struct ComputerPage: View {
         Button("Remove Computer…", role: .destructive) { removing = true }
             .accessibilityIdentifier("computer-remove")
             .askBeside(
-                Text("Remove \(fleet.computerName(host))?"), isPresented: $removing, message: Text(verbatim: leaves)
+                Text("Remove \(name)?"), isPresented: $removing,
+                message: Text(verbatim: fleet.parting(with: host).joined(separator: "\n"))
             ) {
                 Button("Remove", role: .destructive) { fleet.remove(host) }
                     .accessibilityIdentifier("computer-remove-now")
             }
-    }
-
-    /// What goes with it, and what stays there.
-    private var leaves: String {
-        let here = String(localized: "Its sign-in leaves this device. Its Terminals keep running on the computer.")
-        guard host.profile.directAccess != nil else { return here }
-        return here + " "
-            + String(
-                localized:
-                    "The Mac goes on listing this device: revoke it there too, in Settings › Computers and Phones.")
     }
 }
 
@@ -155,12 +186,8 @@ extension Fleet {
     /// Connects a computer from a page that shows how it goes: the person
     /// stays there. Only a sign-in that is needed first opens over it.
     func connectHere(_ host: Computer) {
-        guard !finished, computers.contains(where: { $0 === host }) else { return }
-        switch host.state {
-        case .idle, .suspended, .stopped: host.connect()
-        case .online, .dialing, .login, .verify, .replaced: break
-        }
-        if host.state == .login { panel = .login(host.id) }
+        guard !finished, computers.contains(where: { $0 === host }), let next = dial(host) else { return }
+        if next.state == .login { panel = .login(next.id) }
     }
 }
 

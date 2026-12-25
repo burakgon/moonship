@@ -189,10 +189,8 @@ struct LinkQuestion: ViewModifier {
                 try await item.openOnComputer()
                 words = String(localized: "Opened on \(fleet.computerName(item.host))")
             } catch {
-                words =
-                    (error as? LinkFailure) == .rejected
-                    ? String(localized: "To open links on the Mac, enable web links in Moonship Direct.")
-                    : String(localized: "Opening was not confirmed. Check the computer before trying again.")
+                words = item.host.refusedLink(
+                    named: fleet.computerName(item.host), said: (error as? LinkFailure) == .rejected)
             }
             if !Task.isCancelled, let terminal = item.terminal { fleet.say(words, in: terminal) }
         }

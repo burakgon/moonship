@@ -4,11 +4,13 @@ import SwiftUI
 enum ConnectionField: Hashable {
     case address, user, port, name, session, alternate, proxyHost, proxyPort, proxyUser, proxyPassword
 
-    var neighbors: [Self] {
+    /// The fields that the keyboard's own arrows lead to from here. `details`:
+    /// the port is in sight.
+    func neighbors(details: Bool = true) -> [Self] {
         switch self {
-        case .address, .user, .port: [.address, .user, .port]
+        case .address, .user, .name, .port: details ? [.address, .user, .name, .port] : [.address, .user, .name]
         case .proxyHost, .proxyPort, .proxyUser, .proxyPassword: [.proxyHost, .proxyPort, .proxyUser, .proxyPassword]
-        case .name, .session, .alternate: []
+        case .session, .alternate: []
         }
     }
 }

@@ -2,6 +2,116 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>%@ are no longer on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ artık bu iPad’de değil</string>
+			<key>iphone</key>
+			<string>%@ artık bu telefonda değil</string>
+		</dict>
+	</dict>
+	<key>%@ are reached through it and leave this phone too.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ onun üzerinden bağlı; onlar da bu iPad’den kalkar.</string>
+			<key>iphone</key>
+			<string>%@ onun üzerinden bağlı; onlar da bu telefondan kalkar.</string>
+		</dict>
+	</dict>
+	<key>%@ forgets this phone too.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ bilgisayarı da bu iPad’i unutur.</string>
+			<key>iphone</key>
+			<string>%@ bilgisayarı da bu telefonu unutur.</string>
+		</dict>
+	</dict>
+	<key>%@ goes on showing this phone: remove it there too, in Settings › Computers and Phones.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ bu iPad’i göstermeyi sürdürür: onu orada da kaldırın, Settings › Computers and Phones’da.</string>
+			<key>iphone</key>
+			<string>%@ bu telefonu göstermeyi sürdürür: onu orada da kaldırın, Settings › Computers and Phones’da.</string>
+		</dict>
+	</dict>
+	<key>%@ is no longer on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ artık bu iPad’de değil</string>
+			<key>iphone</key>
+			<string>%@ artık bu telefonda değil</string>
+		</dict>
+	</dict>
+	<key>%@ is not connected now, so it goes on showing this phone until you remove it there too, in Settings › Computers and Phones.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ şu an bağlı değil; bu iPad’i oradan da kaldırana kadar göstermeyi sürdürür: Settings › Computers and Phones.</string>
+			<key>iphone</key>
+			<string>%@ şu an bağlı değil; bu telefonu oradan da kaldırana kadar göstermeyi sürdürür: Settings › Computers and Phones.</string>
+		</dict>
+	</dict>
+	<key>%@ is reached through it and leaves this phone too.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ onun üzerinden bağlı; o da bu iPad’den kalkar.</string>
+			<key>iphone</key>
+			<string>%@ onun üzerinden bağlı; o da bu telefondan kalkar.</string>
+		</dict>
+	</dict>
+	<key>%@ no longer knows this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ bu iPad’i artık tanımıyor</string>
+			<key>iphone</key>
+			<string>%@ bu telefonu artık tanımıyor</string>
+		</dict>
+	</dict>
+	<key>%lld computers are on this phone now</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Artık bu iPad’de %lld bilgisayar var</string>
+			<key>iphone</key>
+			<string>Artık bu telefonda %lld bilgisayar var</string>
+		</dict>
+	</dict>
+	<key>Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Tümünü Ekle için iPad’inizin bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar için 0.38 yeter.</string>
+			<key>iphone</key>
+			<string>Tümünü Ekle için telefonunuzun bağlı olduğu bilgisayarda Moonship 0.43 gerekir; orada birkaç depo için 0.42, uyku ve MCP sunucuları için 0.40, neyin çalıştığını görmek için 0.39, gruplar için 0.38 yeter.</string>
+		</dict>
+	</dict>
+	<key>All your computers on your phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bütün bilgisayarlarınız iPad’inizde</string>
+			<key>iphone</key>
+			<string>Bütün bilgisayarlarınız telefonunuzda</string>
+		</dict>
+	</dict>
 	<key>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -10,6 +120,66 @@
 			<string>Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da iPad gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.</string>
 			<key>iphone</key>
 			<string>Adresini denetleyin; bilgisayar uyanık olmalı ve bu ağda ya da telefon gibi Tailscale’de bulunmalı. Mac’te ayrıca Uzaktan Oturum Açma açık olmalı: Sistem Ayarları › Genel › Paylaşma.</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad şu bilgisayara bağlansın: %@</string>
+			<key>iphone</key>
+			<string>Bu telefon şu bilgisayara bağlansın: %@</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with %@ and %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad şu bilgisayarlara bağlansın: %@ ve %@</string>
+			<key>iphone</key>
+			<string>Bu telefon şu bilgisayarlara bağlansın: %@ ve %@</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with all computers</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad bütün bilgisayarlara bağlansın</string>
+			<key>iphone</key>
+			<string>Bu telefon bütün bilgisayarlara bağlansın</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with all computers: %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad bütün bilgisayarlara bağlansın: %@</string>
+			<key>iphone</key>
+			<string>Bu telefon bütün bilgisayarlara bağlansın: %@</string>
+		</dict>
+	</dict>
+	<key>Disconnect this phone from %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’in şu bilgisayarla bağlantısı kesilsin: %@</string>
+			<key>iphone</key>
+			<string>Bu telefonun şu bilgisayarla bağlantısı kesilsin: %@</string>
+		</dict>
+	</dict>
+	<key>Disconnect this phone from %@ and %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’in şu bilgisayarlarla bağlantısı kesilsin: %@ ve %@</string>
+			<key>iphone</key>
+			<string>Bu telefonun şu bilgisayarlarla bağlantısı kesilsin: %@ ve %@</string>
 		</dict>
 	</dict>
 	<key>For every chat on this phone.</key>
@@ -40,6 +210,36 @@
 			<string>Bu iPad’e gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.</string>
 			<key>iphone</key>
 			<string>Bu telefona gönderildi. Yalnızca sizinse bağlanın: yazdıklarınız oraya gider.</string>
+		</dict>
+	</dict>
+	<key>Its screens can be seen once this phone reaches %@ directly.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Ekranları görmek için bu iPad’in %@ bilgisayarına doğrudan ulaşması gerekir.</string>
+			<key>iphone</key>
+			<string>Ekranları görmek için bu telefonun %@ bilgisayarına doğrudan ulaşması gerekir.</string>
+		</dict>
+	</dict>
+	<key>Moonship there then knows this phone for up to 90 days. SSH stays as a backup.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Oradaki Moonship bu iPad’i en çok 90 gün tanır. SSH yedek olarak kalır.</string>
+			<key>iphone</key>
+			<string>Oradaki Moonship bu telefonu en çok 90 gün tanır. SSH yedek olarak kalır.</string>
+		</dict>
+	</dict>
+	<key>No longer knows this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad’i artık tanımıyor</string>
+			<key>iphone</key>
+			<string>Bu telefonu artık tanımıyor</string>
 		</dict>
 	</dict>
 	<key>Not allowed in the phone’s settings</key>
@@ -82,14 +282,14 @@
 			<string>Bu Telefonda Aç</string>
 		</dict>
 	</dict>
-	<key>Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.</key>
+	<key>Screens come only to a phone that was connected by the code this computer shows.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
 		<dict>
 			<key>ipad</key>
-			<string>Bu iPad’i oradaki Moonship ile en çok 90 günlüğüne eşler. SSH yedek olarak kalır.</string>
+			<string>Ekranlar yalnızca bu bilgisayarın gösterdiği kodla bağlanan bir iPad’e gelir.</string>
 			<key>iphone</key>
-			<string>Bu telefonu oradaki Moonship ile en çok 90 günlüğüne eşler. SSH yedek olarak kalır.</string>
+			<string>Ekranlar yalnızca bu bilgisayarın gösterdiği kodla bağlanan bir telefona gelir.</string>
 		</dict>
 	</dict>
 	<key>Settings › Computers and Phones lists this phone</key>
@@ -130,6 +330,16 @@
 			<string>iPad’in ayarları Moonship’in bildirim göndermesine izin vermiyor.</string>
 			<key>iphone</key>
 			<string>Telefonun ayarları Moonship’in bildirim göndermesine izin vermiyor.</string>
+		</dict>
+	</dict>
+	<key>This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Bu iPad %@ adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. iPad onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.</string>
+			<key>iphone</key>
+			<string>Bu telefon %@ adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. Telefon onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.</string>
 		</dict>
 	</dict>
 	<key>This phone’s access to your computer has run out. Scan a new code there.</key>

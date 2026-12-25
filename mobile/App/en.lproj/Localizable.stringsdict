@@ -2,6 +2,116 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>%@ are no longer on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ are no longer on this iPad</string>
+			<key>iphone</key>
+			<string>%@ are no longer on this phone</string>
+		</dict>
+	</dict>
+	<key>%@ are reached through it and leave this phone too.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ are reached through it and leave this iPad too.</string>
+			<key>iphone</key>
+			<string>%@ are reached through it and leave this phone too.</string>
+		</dict>
+	</dict>
+	<key>%@ forgets this phone too.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ forgets this iPad too.</string>
+			<key>iphone</key>
+			<string>%@ forgets this phone too.</string>
+		</dict>
+	</dict>
+	<key>%@ goes on showing this phone: remove it there too, in Settings › Computers and Phones.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ goes on showing this iPad: remove it there too, in Settings › Computers and Phones.</string>
+			<key>iphone</key>
+			<string>%@ goes on showing this phone: remove it there too, in Settings › Computers and Phones.</string>
+		</dict>
+	</dict>
+	<key>%@ is no longer on this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ is no longer on this iPad</string>
+			<key>iphone</key>
+			<string>%@ is no longer on this phone</string>
+		</dict>
+	</dict>
+	<key>%@ is not connected now, so it goes on showing this phone until you remove it there too, in Settings › Computers and Phones.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ is not connected now, so it goes on showing this iPad until you remove it there too, in Settings › Computers and Phones.</string>
+			<key>iphone</key>
+			<string>%@ is not connected now, so it goes on showing this phone until you remove it there too, in Settings › Computers and Phones.</string>
+		</dict>
+	</dict>
+	<key>%@ is reached through it and leaves this phone too.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ is reached through it and leaves this iPad too.</string>
+			<key>iphone</key>
+			<string>%@ is reached through it and leaves this phone too.</string>
+		</dict>
+	</dict>
+	<key>%@ no longer knows this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%@ no longer knows this iPad</string>
+			<key>iphone</key>
+			<string>%@ no longer knows this phone</string>
+		</dict>
+	</dict>
+	<key>%lld computers are on this phone now</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>%lld computers are on this iPad now</string>
+			<key>iphone</key>
+			<string>%lld computers are on this phone now</string>
+		</dict>
+	</dict>
+	<key>Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Add All needs Moonship 0.43 on the computer your iPad is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38.</string>
+			<key>iphone</key>
+			<string>Add All needs Moonship 0.43 on the computer your phone is connected with; several repositories need 0.42 there, sleep and MCP servers 0.40, what ran 0.39, and groups 0.38.</string>
+		</dict>
+	</dict>
+	<key>All your computers on your phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>All your computers on your iPad</string>
+			<key>iphone</key>
+			<string>All your computers on your phone</string>
+		</dict>
+	</dict>
 	<key>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
@@ -10,6 +120,66 @@
 			<string>Check its address, and that it is awake and on this network or, like the iPad, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</string>
 			<key>iphone</key>
 			<string>Check its address, and that it is awake and on this network or, like the phone, on Tailscale. A Mac also needs Remote Login: System Settings › General › Sharing.</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Connect this iPad with %@</string>
+			<key>iphone</key>
+			<string>Connect this phone with %@</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with %@ and %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Connect this iPad with %@ and %@</string>
+			<key>iphone</key>
+			<string>Connect this phone with %@ and %@</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with all computers</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Connect this iPad with all computers</string>
+			<key>iphone</key>
+			<string>Connect this phone with all computers</string>
+		</dict>
+	</dict>
+	<key>Connect this phone with all computers: %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Connect this iPad with all computers: %@</string>
+			<key>iphone</key>
+			<string>Connect this phone with all computers: %@</string>
+		</dict>
+	</dict>
+	<key>Disconnect this phone from %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Disconnect this iPad from %@</string>
+			<key>iphone</key>
+			<string>Disconnect this phone from %@</string>
+		</dict>
+	</dict>
+	<key>Disconnect this phone from %@ and %@</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Disconnect this iPad from %@ and %@</string>
+			<key>iphone</key>
+			<string>Disconnect this phone from %@ and %@</string>
 		</dict>
 	</dict>
 	<key>For every chat on this phone.</key>
@@ -40,6 +210,36 @@
 			<string>It was sent to this iPad. Connect only if it is yours: what you write goes there.</string>
 			<key>iphone</key>
 			<string>It was sent to this phone. Connect only if it is yours: what you write goes there.</string>
+		</dict>
+	</dict>
+	<key>Its screens can be seen once this phone reaches %@ directly.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Its screens can be seen once this iPad reaches %@ directly.</string>
+			<key>iphone</key>
+			<string>Its screens can be seen once this phone reaches %@ directly.</string>
+		</dict>
+	</dict>
+	<key>Moonship there then knows this phone for up to 90 days. SSH stays as a backup.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>Moonship there then knows this iPad for up to 90 days. SSH stays as a backup.</string>
+			<key>iphone</key>
+			<string>Moonship there then knows this phone for up to 90 days. SSH stays as a backup.</string>
+		</dict>
+	</dict>
+	<key>No longer knows this phone</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>No longer knows this iPad</string>
+			<key>iphone</key>
+			<string>No longer knows this phone</string>
 		</dict>
 	</dict>
 	<key>Not allowed in the phone’s settings</key>
@@ -82,14 +282,14 @@
 			<string>Open on This Phone</string>
 		</dict>
 	</dict>
-	<key>Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.</key>
+	<key>Screens come only to a phone that was connected by the code this computer shows.</key>
 	<dict>
 		<key>NSStringDeviceSpecificRuleType</key>
 		<dict>
 			<key>ipad</key>
-			<string>Pairs this iPad with Moonship there for up to 90 days. SSH stays as a backup.</string>
+			<string>Screens come only to an iPad that was connected by the code this computer shows.</string>
 			<key>iphone</key>
-			<string>Pairs this phone with Moonship there for up to 90 days. SSH stays as a backup.</string>
+			<string>Screens come only to a phone that was connected by the code this computer shows.</string>
 		</dict>
 	</dict>
 	<key>Settings › Computers and Phones lists this phone</key>
@@ -130,6 +330,16 @@
 			<string>The iPad’s settings do not let Moonship send any.</string>
 			<key>iphone</key>
 			<string>The phone’s settings do not let Moonship send any.</string>
+		</dict>
+	</dict>
+	<key>This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</key>
+	<dict>
+		<key>NSStringDeviceSpecificRuleType</key>
+		<dict>
+			<key>ipad</key>
+			<string>This iPad has not been connected with %@ before. Go on if the computer is yours. The iPad knows it from then on, and stops if another one answers in its place.</string>
+			<key>iphone</key>
+			<string>This phone has not been connected with %@ before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</string>
 		</dict>
 	</dict>
 	<key>This phone’s access to your computer has run out. Scan a new code there.</key>

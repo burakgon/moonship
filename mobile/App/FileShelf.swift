@@ -13,14 +13,14 @@ struct FileOwner: Codable, Sendable, Equatable {
 
     init?(_ profile: Profile) {
         computer = profile.id
-        user = profile.endpoint.user
+        user = profile.draftAccount ?? profile.endpoint.user
         device = profile.installation
         keys = profile.endpoint.fingerprints
         guard device != nil || !keys.isEmpty else { return nil }
     }
 
     func matches(_ profile: Profile) -> Bool {
-        computer == profile.id && user == profile.endpoint.user
+        computer == profile.id && user == profile.draftAccount ?? profile.endpoint.user
             && (device != nil && device == profile.installation
                 || !Set(keys).isDisjoint(with: profile.endpoint.fingerprints))
     }

@@ -25,15 +25,20 @@ extension NetLine {
     @MainActor init(
         _ host: Computer, name: String, named: Bool = false, id: String, connect: @escaping () -> Void
     ) {
-        let need = ComputerStand(host).need
+        let stand = ComputerStand(host)
+        // What is asked for one that waits for another is asked by that one.
+        let between = stand.waits ? host.waitsFor?.profile.name : nil
+        let (named, asks) = (named || between != nil, between ?? name)
         let (state, text): (State, Text) =
-            switch need {
+            switch stand.need {
             case .nothing: (.dialing, Text("Connecting to \(name)"))
             case .connect: (.offline, Text("\(name) is not connected"))
-            case .signIn: (.needsYou, named ? Text("\(name) needs a sign-in") : Text("Sign-in needed"))
-            case .verify: (.needsYou, named ? Text("\(name) is not verified") : Text("Not verified"))
-            case .review: (.needsYou, named ? Text("Moonship restarted on \(name)") : Text("Moonship restarted"))
+            case .signIn: (.needsYou, named ? Text("\(asks) needs a sign-in") : Text("Sign-in needed"))
+            case .again: (.needsYou, Text("\(asks) no longer knows this phone"))
+            case .look: (.needsYou, Text("Another computer answers at \((host.waitsFor ?? host).otherAt ?? asks)"))
+            case .verify: (.needsYou, named ? Text("Is \(asks) your computer?") : Text("Is this your computer?"))
+            case .review: (.needsYou, named ? Text("Moonship restarted on \(asks)") : Text("Moonship restarted"))
             }
-        self.init(state, text: text, actionTitle: need.title.map { Text($0) }, actionID: id, action: connect)
+        self.init(state, text: text, actionTitle: stand.need.title.map { Text($0) }, actionID: id, action: connect)
     }
 }

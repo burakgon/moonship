@@ -302,7 +302,7 @@ final class FormWordsTests: XCTestCase {
         let address = try await stage.field("mac.local")
         XCTAssertEqual(address.text, "studio.invalid")
         // Closed by its own button, it leaves the page under it.
-        fleet.adding.putAway()
+        fleet.adding.putAway(in: fleet)
         fleet.adding.over = false
         try await stage.until("The form is still there") { !stage.fields.contains { $0.placeholder == "mac.local" } }
         try await stage.sheet()

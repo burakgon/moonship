@@ -39,14 +39,11 @@ extension Fleet {
     /// Connects a computer from a place that stays in front. Where it needs
     /// the person first, that question opens over the place.
     func reconnect(_ host: Computer) {
-        guard !finished, computers.contains(where: { $0 === host }) else { return }
-        switch host.state {
-        case .idle, .suspended, .stopped: host.connect()
-        case .online, .dialing, .login, .verify, .replaced: break
-        }
-        switch host.state {
-        case .login: panel = .login(host.id)
-        case .verify, .replaced, .stopped: panel = .connection(host.id)
+        guard !finished, computers.contains(where: { $0 === host }), !looks(at: host), let next = dial(host)
+        else { return }
+        switch next.state {
+        case .login: panel = .login(next.id)
+        case .verify, .replaced, .stopped: panel = .connection(next.id)
         default: break
         }
     }
@@ -59,6 +56,18 @@ struct AwayLine: View {
 
     var body: some View {
         NetLine(host, name: fleet.computerName(host), named: true, id: "away-connect") { fleet.reconnect(host) }
+    }
+}
+
+@MainActor extension [Computer] {
+    /// Those that are not connected and say so themselves. Of one that is
+    /// reached through another of these, that one says it.
+    var away: [Computer] { filter { host in !host.online && !contains { $0 === host.waitsFor } } }
+
+    /// The line of one of them where it says that itself. Of the only one the
+    /// page's foot does.
+    func awayLine(of host: Computer) -> AwayLine? {
+        count > 1 && away.contains { $0 === host } ? AwayLine(host: host) : nil
     }
 }
 

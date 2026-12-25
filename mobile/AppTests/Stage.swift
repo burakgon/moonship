@@ -153,6 +153,9 @@ import XCTest
         heard { ScriptedChat.name(of: $0) == id }?.accessibilityTraits.contains(.notEnabled) == false
     }
 
+    /// Whether something of that name is there.
+    func has(_ id: String) -> Bool { heard { ScriptedChat.name(of: $0) == id } != nil }
+
     /// What a control says of itself.
     func label(_ id: String) -> String? { heard { ScriptedChat.name(of: $0) == id }?.accessibilityLabel }
 

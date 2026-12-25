@@ -55,6 +55,8 @@ enum AppInventory {
             #endif
             let report = try await ssh.run(query, limit: 256 << 10, seconds: 6)
             apps = try DevelopmentServer.localListeners(in: report)
+        } else if let crossing = host.crossing {
+            apps = try await crossing.way.servers()
         } else {
             let result = try await host.readPairedService { try await $0.servers() }
             apps = result.0

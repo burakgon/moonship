@@ -1,5 +1,6 @@
 import Foundation
 import MoonshipBridge
+import MoonshipLink
 import Network
 import Observation
 import UserNotifications
@@ -36,6 +37,20 @@ struct ConnectionRetry {
         return .milliseconds(min(8000, interval + jitter))
     }
 }
+
+/// It is reached through another computer: over which, by what name, and what
+/// its Moonship answers on.
+struct Crossing: Sendable {
+    let over: UUID
+    let way: ThroughComputer
+    let pipe: any BridgePipe
+}
+
+/// It is only reached through other computers, and none of them is here.
+private struct NoWay: Error {}
+
+/// It does not let this phone in, however often that is tried.
+private struct TurnedAway: Error {}
 
 /// The server can finish opening a terminal after the user selects another
 /// tab. Keep that request separate from permission to focus its result.
@@ -173,11 +188,25 @@ final class Computer: Identifiable {
     var ssh: SSHSession?
     private(set) var directDestination: DirectDestination?
     private var directFiles: DirectFileSession?
+    /// It is reached through another computer now, and how.
+    private(set) var crossing: Crossing?
+    private var crossingFiles: ThroughFiles?
     var fileSession: (any FileSession)? {
         if let directFiles { return directFiles }
+        if let crossingFiles { return crossingFiles }
         return ssh
     }
     var transportName: String { directDestination != nil ? "Direct · QUIC" : profile.usesMosh ? "Mosh" : "SSH" }
+    /// What it says of this phone and of its other computers.
+    let neighbours = Neighbours()
+    /// It does not let this phone in any more: the phone was removed there, or
+    /// its time is over. It is still tried now and then.
+    private(set) var turnedAway = false
+    /// It no longer knows this phone: a person decides whether it is to.
+    var forgot: Bool { online ? crossing == nil && neighbours.forgot : turnedAway }
+    /// How often it was tried in vain since it was there, or since a person
+    /// or the system had it tried anew.
+    private(set) var misses = 0
     @ObservationIgnored private var auxiliary: Task<Void, Never>?
     @ObservationIgnored private var toolsEndpoint: Endpoint?
     @ObservationIgnored private var toolsRetry = StandbyRetry()
@@ -221,6 +250,10 @@ final class Computer: Identifiable {
     }
     @ObservationIgnored var lookup: ((UUID) -> Computer?)?
     @ObservationIgnored var changed: (() -> Void)?
+    /// It is connected, by itself: what is reached through it can go on.
+    @ObservationIgnored var arrived: (() -> Void)?
+    /// A person let go of it: what is reached through it goes with it.
+    @ObservationIgnored var left: (() -> Void)?
     @ObservationIgnored var onSelect: (() -> Void)?
     /// Whether nothing of its window lies over the session in front.
     @ObservationIgnored var inSight: (() -> Bool)?
@@ -236,10 +269,36 @@ final class Computer: Identifiable {
         @ObservationIgnored var testFrame: ((Terminal) -> Void)?
         /// The lab's computer takes keys alone: the words that stand for one.
         static var testPassword: (words: String, key: Credential)?
+
+        /// As if it had been tried in vain.
+        func missed() { (crossing, state, misses) = (nil, .suspended, 2) }
+        /// As if it were reached through `hop`, which gives it to this phone.
+        func crossed(over hop: Computer) {
+            guard let passage = ScriptedNetwork.passage, let phone = ThisPhone.shared.id,
+                let installation = profile.installation,
+                let name = profile.ways.first(where: { $0.over == hop.id })?.name,
+                let way = try? ThroughComputer(name, installation: installation, over: passage, phone: phone)
+            else { return }
+            (crossing, state) = (Crossing(over: hop.id, way: way, pipe: ScriptedNetwork.StillPipe()), .online)
+        }
+        /// It leads to `other`, which stands then as its script says of it.
+        private func leads(to other: Computer) {
+            let row = neighbours.script?.rows.first { $0.installation == other.profile.installation }
+            other.state = .dialing
+            Task { [weak self, weak other] in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let self, let other, other.state == .dialing else { return }
+                if row?.state == "online" { other.crossed(over: self) } else { other.missed() }
+            }
+        }
+        /// As if it did not let this phone in any more.
+        func turnAway() { (state, turnedAway) = (.suspended, true) }
     #endif
     @ObservationIgnored private var link: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var temporaryCredential: Credential?
+    /// What it was signed in with last, where that is not kept.
+    var login: Credential? { temporaryCredential }
     @ObservationIgnored private var pendingStorage: Bool?
     @ObservationIgnored private var userStopped = false
     @ObservationIgnored var constrainedPath = false {
@@ -335,10 +394,13 @@ final class Computer: Identifiable {
             #endif
             pendingStorage = remember
         }
+        #if DEBUG && targetEnvironment(simulator)
+            if !profile.byItself, let hop, hop.neighbours.script != nil { return hop.leads(to: self) }
+        #endif
         do {
             let login = try temporaryCredential ?? Vault.read(Credential.self, profile.key)
-            guard login != nil || profile.activeDirect != nil else {
-                state = .login
+            guard login != nil || profile.activeDirect != nil || !profile.ways.isEmpty else {
+                if profile.lapsed { (turnedAway, state) = (true, .suspended) } else { state = .login }
                 return
             }
             let token = generation
@@ -420,6 +482,186 @@ final class Computer: Identifiable {
         var progressed: Bool { session.active && session.inboundGeneration != reads }
     }
 
+    /// What a connection begins on, whichever way it came.
+    private enum Found: Sendable {
+        case direct(DirectConnection)
+        case login(SSHSession, Endpoint)
+        case across(Crossing)
+
+        func close() {
+            switch self {
+            case .direct(let direct): direct.pipe.close()
+            case .login(let session, _): session.close()
+            case .across(let crossing): crossing.pipe.close()
+            }
+        }
+    }
+
+    /// Its own address goes first. Where another computer that is here reaches
+    /// it too, that way begins as soon as the first one has failed or has
+    /// taken a moment, and the one that answers is taken: on either its
+    /// greeting says which computer it is. Nil, where it is reached by its own
+    /// address alone and there is nothing to sign in with.
+    private func begin(_ credential: Credential?, routes: [Endpoint], token: UUID) async throws -> Found? {
+        // A login that is being tried is tried at its own address.
+        let ways = pendingStorage == nil ? openWays : []
+        let own = profile.byItself && (credential != nil || profile.activeDirect != nil)
+        guard own || !ways.isEmpty else {
+            if profile.lapsed { throw TurnedAway() }
+            if profile.byItself { return nil }
+            throw NoWay()
+        }
+        guard !ways.isEmpty else { return try await ownWay(credential, routes: routes, token: token) }
+        let across = ways.map { hop, name -> Race<Found>.Way in
+            { .across(try await self.cross(hop, as: name)) }
+        }
+        let mine: Race<Found>.Way = { try await self.ownWay(credential, routes: routes, token: token) }
+        return try await Race<Found>(headStart: .milliseconds(1500), discard: { $0.close() })
+            .run(own ? [mine] + across : across)
+    }
+
+    /// The computers that are connected now and lead to it, and what each of
+    /// them calls it.
+    private var openWays: [(Computer, String)] {
+        guard profile.mode == .moonship, profile.installation != nil else { return [] }
+        return profile.ways.compactMap { way in
+            guard way.over != id, ThroughRequest.isName(way.name), let hop = lookup?(way.over), hop.passage != nil
+            else { return nil }
+            return (hop, way.name)
+        }
+    }
+
+    /// Goes to it through `hop`.
+    private func cross(_ hop: Computer, as name: String) async throws -> Crossing {
+        guard let installation = profile.installation, let phone = ThisPhone.shared.id else {
+            throw BridgeFailure.disconnected
+        }
+        let way = try ThroughComputer(name, installation: installation, over: await hop.onward(), phone: phone)
+        return Crossing(over: hop.id, way: way, pipe: try await way.terminal())
+    }
+
+    /// A connection to this one for a computer that is reached through it.
+    /// Over SSH that is a sign-in of its own: a server opens ten things on
+    /// one, and a few computers with their files and pages would use those up.
+    private func onward() async throws -> Passage {
+        guard let passage else { throw BridgeFailure.disconnected }
+        guard case .ssh = passage else { return passage }
+        do {
+            guard let login = try temporaryCredential ?? Vault.read(Credential.self, profile.key) else {
+                throw BridgeFailure.disconnected
+            }
+            let path = try await connectionRoute()
+            let (session, _) = try await SSHSession.connect(routes: connectionAddresses, using: login, via: path)
+            // Let go of meanwhile: that is for this one too.
+            guard self.passage != nil else {
+                session.close()
+                throw BridgeFailure.disconnected
+            }
+            return .ssh(session)
+        } catch {
+            // Whatever it is, it is this one's: the other waits for it.
+            throw error is CancellationError ? error : BridgeFailure.disconnected
+        }
+    }
+
+    /// The connection that questions about this phone and ways on to other
+    /// computers go over: none, where this one is itself reached through another.
+    var passage: Passage? {
+        guard online, profile.mode == .moonship, bridge != nil, crossing == nil else { return nil }
+        #if DEBUG && targetEnvironment(simulator)
+            if neighbours.script != nil { return ScriptedNetwork.passage }
+        #endif
+        if let directDestination { return .direct(host: directDestination.host, ticket: directDestination.ticket) }
+        guard let ssh, ssh.active else { return nil }
+        return .ssh(ssh)
+    }
+
+    /// A computer that it is reached through is there now, or says that it can
+    /// be reached: nobody has to press Connect for that. Not where a person
+    /// disconnected it, nor for a Moonship that was started anew.
+    func wake() {
+        guard !userStopped, !background, !profile.ways.isEmpty else { return }
+        switch state {
+        case .suspended, .login, .stopped: connect()
+        case .idle: if profile.automatic { connect() }
+        case .dialing, .online, .verify, .replaced: break
+        }
+    }
+
+    /// A way to it was taken back, or there is another one.
+    func waysChanged() {
+        guard let crossing, !profile.ways.contains(where: { $0.over == crossing.over }) else { return wake() }
+        bridge?.close(BridgeFailure.disconnected)
+    }
+
+    /// The one that it is reached through was let go of: it goes with it, and
+    /// comes back with it, or by another way.
+    func leaves(with hop: UUID) { if crossing?.over == hop { bridge?.close(BridgeFailure.disconnected) } }
+
+    /// What answers in its place is not known to be this computer.
+    private var another: String {
+        String(
+            localized:
+                "Another computer answers at \(place), or it was set up anew. If you set it up anew, remove it here and add it again."
+        )
+    }
+
+    /// Where it is looked for: its address, or by its name behind another one.
+    private var place: String { profile.byItself ? profile.endpoint.host : profile.name }
+
+    /// Where another computer answers, not this one. Trying again does not mend
+    /// that: its address does, or its person, who takes it off this phone.
+    var otherAt: String? { state == .stopped(another) ? place : nil }
+
+    /// Why a connection ended, as its page says it.
+    private static func reason(_ error: any Error) -> String? {
+        switch error {
+        case is NoWay, is TurnedAway: nil
+        case let refused as WayRefused: refused.why.isEmpty ? nil : ChatWords.shared.sentences(refused.why)
+        default: error.localizedDescription
+        }
+    }
+
+    /// By itself: Moonship Direct where it has that, else the login.
+    private func ownWay(_ credential: Credential?, routes: [Endpoint], token: UUID) async throws -> Found {
+        let automatic = pendingStorage == nil
+        if automatic, let access = profile.activeDirect {
+            // A computer that stops at this very moment closes the way as one
+            // does that turns the phone away: that is asked twice.
+            for turn in 0..<2 {
+                let (direct, refused) = try await DirectConnection.reach(
+                    using: access, destinations: access.routes(routes),
+                    keeper: profile.keeper, selected: showing && !background ? selected : nil,
+                    budget: DirectConnection.handshakeBudget(
+                        for: access.mode, rtt: roundTrips.percentile(90),
+                        hasLogin: credential != nil, ready: false))
+                if let direct { return .direct(direct) }
+                guard refused, credential == nil else { break }
+                if turn > 0 { throw TurnedAway() }
+                try await Task.sleep(for: .milliseconds(600))
+            }
+        }
+        if automatic, !Task.isCancelled, token == generation, profile.activeDirect?.mode == .automatic,
+            let tools = ssh, tools.active, let endpoint = toolsEndpoint, routes.contains(endpoint),
+            tools.account.matches(endpoint), await tools.responds(withinMilliseconds: toolsProbeLimit)
+        {
+            // The listener can be down while the pinned SSH login
+            // still works. Open a new channel on that login. The
+            // ordinary greeting checks still precede any input.
+            return .login(tools, endpoint)
+        }
+        guard !Task.isCancelled, token == generation else { throw CancellationError() }
+        if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
+        if automatic, let access = profile.directAccess, access.mode == .direct {
+            guard access.ticket.valid else { throw TurnedAway() }
+            throw BridgeFailure.disconnected
+        }
+        guard let credential else { throw BridgeFailure.disconnected }
+        let path = try await connectionRoute()
+        let (session, route) = try await SSHSession.connect(routes: routes, using: credential, via: path)
+        return .login(session, route)
+    }
+
     private func run(_ credential: Credential?, token: UUID) async {
         var retry = ConnectionRetry()
         var prepared: PreparedBridge?
@@ -453,55 +695,32 @@ final class Computer: Identifiable {
             waitingForGrid = nil
             let routes = connectionAddresses
             seenSidebar = false
+            var across: Crossing?
             do {
                 let session: SSHSession?
                 let route: Endpoint
-                let automatic = pendingStorage == nil
-                if automatic, recovered == nil, direct == nil, let access = profile.activeDirect {
-                    direct = try await DirectConnection.open(
-                        using: access, destinations: access.routes(routes),
-                        keeper: profile.keeper, selected: showing && !background ? selected : nil,
-                        budget: DirectConnection.handshakeBudget(
-                            for: access.mode, rtt: roundTrips.percentile(90),
-                            hasLogin: credential != nil, ready: false))
-                }
-                guard !Task.isCancelled, token == generation else {
-                    direct?.pipe.close()
-                    recovered?.session.close()
-                    return
-                }
                 if let recovered {
-                    session = recovered.session
-                    route = recovered.endpoint
+                    (session, route) = (recovered.session, recovered.endpoint)
                 } else if let direct {
-                    session = nil
-                    route = direct.route
-                } else if automatic, profile.activeDirect?.mode == .automatic,
-                    let tools = ssh, tools.active, let endpoint = toolsEndpoint, routes.contains(endpoint),
-                    tools.account.matches(endpoint), await tools.responds(withinMilliseconds: toolsProbeLimit)
-                {
-                    // The listener can be down while the pinned SSH login
-                    // still works. Open a new channel on that login. The
-                    // ordinary greeting checks still precede any input.
-                    session = tools
-                    route = endpoint
+                    (session, route) = (nil, direct.route)
                 } else {
-                    guard !Task.isCancelled, token == generation else { return }
-                    if ssh != nil { teardown(keepingMosh: profile.usesMosh) }
-                    if automatic, let access = profile.directAccess, access.mode == .direct {
-                        guard access.ticket.valid else {
-                            throw BridgeFailure.remote(
-                                String(localized: "Direct access expired. Sign in with SSH to renew it."))
-                        }
-                        throw BridgeFailure.disconnected
+                    let found = try await begin(credential, routes: routes, token: token)
+                    guard !Task.isCancelled, token == generation else {
+                        found?.close()
+                        return
                     }
-                    guard let credential else {
-                        if profile.activeDirect != nil { throw BridgeFailure.disconnected }
+                    switch found {
+                    case .direct(let value)?:
+                        direct = value
+                        (session, route) = (nil, value.route)
+                    case .login(let value, let endpoint)?: (session, route) = (value, endpoint)
+                    case .across(let value)?:
+                        across = value
+                        (session, route) = (nil, profile.endpoint)
+                    case nil:
                         state = .login
                         return
                     }
-                    let path = try await connectionRoute()
-                    (session, route) = try await SSHSession.connect(routes: routes, using: credential, via: path)
                 }
                 guard !Task.isCancelled, token == generation else {
                     session?.close()
@@ -524,16 +743,21 @@ final class Computer: Identifiable {
                 }
                 authenticatedMs = recovered?.authenticatedMs ?? Self.elapsed(since: started)
                 if direct == nil {
+                    // Its own login for files gave no way back to it.
+                    if ssh !== session { ssh?.close() }
                     ssh = session
                     toolsEndpoint = nil
                 }
                 directDestination = direct?.destination
+                crossing = across
                 address = route.host
                 lastRoute = profile.routes.firstIndex(of: route) ?? 0
                 if profile.mode == .moonship {
                     let pipe: any BridgePipe
                     if let direct {
                         pipe = direct.pipe
+                    } else if let across {
+                        pipe = across.pipe
                     } else if let recovered {
                         pipe = recovered.pipe
                     } else if let session {
@@ -684,12 +908,14 @@ final class Computer: Identifiable {
                     }
                     client.onLatency = { [weak self, weak client] ms in
                         guard let self, let client, bridge === client, token == generation else { return }
-                        if let session, let access = profile.activeDirect, access.mode == .automatic {
+                        if session != nil || across != nil, let access = profile.activeDirect,
+                            access.mode == .automatic || session == nil
+                        {
                             tryDirectAgain(from: client, session: session, access: access, routes: connectionAddresses)
                             {
                                 value, ready in
                                 upgrade = (value, ready)
-                                self.toolsEndpoint = route
+                                if session != nil { self.toolsEndpoint = route }
                                 client.close()
                             }
                         }
@@ -739,6 +965,7 @@ final class Computer: Identifiable {
                                 host: direct.destination.host, user: profile.endpoint.user,
                                 ticket: direct.destination.ticket, installation: hello.device)
                         }
+                        crossingFiles = across?.way.files()
                         if let session, direct == nil {
                             enrollIfRequested(session, proof: hello, token: token)
                         }
@@ -800,7 +1027,7 @@ final class Computer: Identifiable {
                 throw BridgeFailure.ended
             } catch {
                 guard !Task.isCancelled, token == generation else { return }
-                if upgrade != nil, !background, let session = ssh, session.active {
+                if upgrade != nil, !background, ssh?.active == true || across != nil {
                     // The SSH child has ended. Keep the login, live previews,
                     // layout, drafts, keyboard and screen while handing the
                     // subscriptions to a verified, already buffered bridge.
@@ -810,6 +1037,9 @@ final class Computer: Identifiable {
                     for id in visible { terminals[id]?.switchStream() }
                     projects.disconnect()
                     conversations.disconnect()
+                    neighbours.stop()
+                    crossingFiles?.close()
+                    (crossingFiles, crossing) = (nil, nil)
                     bridge = nil
                     continue
                 }
@@ -853,7 +1083,8 @@ final class Computer: Identifiable {
                 } else {
                     keeperLoss = nil
                 }
-                detail = error.localizedDescription
+                detail = Self.reason(error)
+                if error is TurnedAway { turnedAway = true }
                 // Only transient path failures may keep a preview alive.
                 defer {
                     if token == generation && state != .suspended {
@@ -862,17 +1093,16 @@ final class Computer: Identifiable {
                         for t in terminals.values where t.roaming != nil { t.detach() }
                     }
                 }
+                if error is NoWay {
+                    // Whoever it is reached through says when that is there.
+                    state = .suspended
+                    link = nil
+                    return
+                }
                 switch error as? BridgeFailure {
                 case .hostKey(let key, let kind):
                     offeredKind = kind
-                    state =
-                        profile.endpoint.fingerprints.isEmpty
-                        ? .verify(key)
-                        : .stopped(
-                            String(
-                                localized:
-                                    "SSH identity changed. Verify this fingerprint on the computer before pairing again.\n\(key)"
-                            ))
+                    state = profile.endpoint.fingerprints.isEmpty ? .verify(key) : .stopped(another)
                     return
                 case .authentication:
                     state = .login
@@ -883,10 +1113,13 @@ final class Computer: Identifiable {
                 case .changedKeeper:
                     state = .replaced
                     return
-                case .changedDevice, .incompatible, .malformed, .remote:
+                case .changedDevice:
+                    state = .stopped(another)
+                    return
+                case .incompatible, .malformed, .remote:
                     state = .stopped(error.localizedDescription)
                     return
-                case .ended where !wasLive && retry.failures >= 3:
+                case .ended where !wasLive && retry.failures >= 3 && across == nil:
                     state = .stopped(error.localizedDescription)
                     return
                 default: break
@@ -894,7 +1127,7 @@ final class Computer: Identifiable {
                 if profile.mode == .shell && !shells.targets.isEmpty && shells.resumable == nil
                     && !terminals.values.contains(where: { $0.roaming != nil })
                 {
-                    state = .stopped(String(localized: "SSH shell ended. Open a new shell to continue."))
+                    state = .stopped(String(localized: "The shell ended. Open a new one to continue."))
                     return
                 }
                 if let direct, nextDirect == nil, let liveFor {
@@ -903,6 +1136,7 @@ final class Computer: Identifiable {
                         conserving: constrainedPath || ProcessInfo.processInfo.isLowPowerModeEnabled)
                 }
                 errorCount += 1
+                if !wasLive { misses += 1 }
                 state = .suspended
                 if background {
                     link = nil
@@ -933,7 +1167,11 @@ final class Computer: Identifiable {
                 let outage = earlyFailure && showing ? lostAt?.time.duration(to: .now) : nil
                 let conserving =
                     constrainedPath || profile.route != nil || ProcessInfo.processInfo.isLowPowerModeEnabled
-                let delay = retry.delay(liveFor: liveFor, outage: outage, conserving: conserving)
+                var delay = retry.delay(liveFor: liveFor, outage: outage, conserving: conserving)
+                // The computer in between says so when it reaches it again; one
+                // that does not know this phone waits for a person.
+                if !profile.byItself, error is WayRefused { delay = max(delay, .seconds(30)) }
+                if turnedAway { delay = max(delay, .seconds(30)) }
                 if delay > .zero { try? await Task.sleep(for: delay) }
             }
         }
@@ -986,7 +1224,7 @@ final class Computer: Identifiable {
     /// Only an idle, unchanged workspace may adopt a complete new grid.
     /// Where a page is read instead, no terminal is in sight to wait for.
     private func tryDirectAgain(
-        from current: Bridge, session: SSHSession, access: DirectAccess, routes: [Endpoint],
+        from current: Bridge, session: SSHSession?, access: DirectAccess, routes: [Endpoint],
         commit: @escaping @MainActor (DirectConnection, Bridge) -> Void
     ) {
         guard upgrading == nil, let proof = current.greeting else { return }
@@ -1002,7 +1240,7 @@ final class Computer: Identifiable {
         }
         func eligible() -> Bool {
             !Task.isCancelled && bridge === current && current.allowsUpgrade && canInteract && !userStopped
-                && directDestination == nil && ssh === session && session.active
+                && directDestination == nil && ssh === session && session?.active ?? (crossing != nil)
                 && profile.activeDirect == access && profile.installation == proof.device
                 && profile.keeper == proof.keeper && connectionAddresses == routes && settled()
         }
@@ -1069,7 +1307,7 @@ final class Computer: Identifiable {
             if fresh || shells.targets[id]?.program != nil {
                 startShell(id, create: fresh)
             } else {
-                terminals[id]?.shellIssue = String(localized: "This SSH shell ended.")
+                terminals[id]?.shellIssue = String(localized: "This shell ended.")
             }
         }
         reconcile()
@@ -1193,11 +1431,17 @@ final class Computer: Identifiable {
         if let directDestination {
             for browser in browsers { browser.resumePreviews(direct: directDestination) }
         }
+        if let crossing {
+            for browser in browsers { browser.resumePreviews(through: crossing.way) }
+            for forward in forwards where !forward.active {
+                do { try forward.resume(through: crossing.way) } catch { forward.close() }
+            }
+        }
         if let ssh {
-            for browser in browsers { browser.resumePreviews(on: ssh) }
+            for browser in browsers { browser.resumePreviews(on: ssh, to: profile.installation) }
             for forward in forwards where !forward.active {
                 // Resume only after successful installation and Keeper checks.
-                do { try forward.resume(on: ssh) } catch { forward.close() }
+                do { try forward.resume(on: ssh, to: profile.installation) } catch { forward.close() }
             }
         }
     }
@@ -1205,10 +1449,13 @@ final class Computer: Identifiable {
     private func established() {
         resumeTools()
         state = .online
+        turnedAway = false
+        misses = 0
         keeperLoss = nil
         detail = nil
         liveSince = .now
         firstScreenMs = Self.elapsed(since: started)
+        if passage != nil { arrived?() }
     }
 
     private static func elapsed(since instant: ContinuousClock.Instant?) -> Int? {
@@ -1601,14 +1848,22 @@ final class Computer: Identifiable {
         connect()
     }
 
+    /// Its window is told nothing of it any more.
+    func release() {
+        (changed, onSelect, inSight, onStatus, onUnclosed) = (nil, nil, nil, nil, nil)
+        (arrived, left, neighbours.heard) = (nil, nil, nil)
+    }
+
     func disconnect(permanent: Bool = true) {
         generation = UUID()
         userStopped = permanent
+        misses = 0
         link?.cancel()
         link = nil
         teardown(keepingMosh: !permanent && profile.usesMosh && state == .suspended)
         if permanent {
             requestDirect = false
+            turnedAway = false
             keeperLoss = nil
             detail = nil
             directRetry = DirectRetry()
@@ -1626,6 +1881,7 @@ final class Computer: Identifiable {
             for browser in browsers { browser.reset() }
         }
         state = .idle
+        if permanent { left?() }
     }
 
     private func teardown(keepingMosh: Bool = false, keepingTools: Bool = false) {
@@ -1637,6 +1893,7 @@ final class Computer: Identifiable {
         standby.reset(clearCount: userStopped)
         projects.disconnect()
         conversations.disconnect()
+        neighbours.stop()
         connectionID = UUID()
         earlyScreen?.detach(lost: true)
         earlyScreen = nil
@@ -1661,6 +1918,8 @@ final class Computer: Identifiable {
         directFiles?.close()
         directFiles = nil
         directDestination = nil
+        crossingFiles?.close()
+        (crossingFiles, crossing) = (nil, nil)
         if !keepingTools {
             ssh?.close()
             ssh = nil

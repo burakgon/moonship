@@ -12,6 +12,7 @@ struct ComputerEditor: View {
     @Environment(\.morePages) private var pages
     @State private var profile: Profile
     @State private var port: String
+    @State private var details: Bool
     @State private var advanced = false
     @State private var error: String?
     /// It was saved, or left: nothing is kept of it any more.
@@ -22,8 +23,10 @@ struct ComputerEditor: View {
     init(_ host: Computer, draft: MorePages.Draft? = nil) {
         self.host = host
         let draft = draft?.computer == host.id ? draft : nil
+        let profile = draft?.profile ?? host.profile
         _port = State(initialValue: draft?.port ?? String(host.profile.endpoint.port))
-        _profile = State(initialValue: draft?.profile ?? host.profile)
+        _profile = State(initialValue: profile)
+        _details = State(initialValue: profile.special)
     }
 
     private var edited: Profile { profile.edited(port: port) }
@@ -36,12 +39,11 @@ struct ComputerEditor: View {
     var body: some View {
         ScrollViewReader { reader in
             Form {
-                AddressRows(profile: $profile, port: $port, field: $field, issue: edited.saveIssue) {
+                AddressRows(
+                    profile: $profile, port: $port, field: $field, details: $details, issue: edited.saveIssue
+                ) {
                     field = nil
                     advanced = true
-                }
-                if !profile.endpoint.fingerprints.isEmpty {
-                    Section { SSHFingerprints(keys: profile.endpoint.fingerprints) }
                 }
                 if let error { Text(verbatim: error).foregroundStyle(Ink.failedText) }
             }
@@ -49,7 +51,7 @@ struct ComputerEditor: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let current = field, !advanced {
                     ConnectionAccessory(
-                        field: $field, current: current, fields: current.neighbors,
+                        field: $field, current: current, fields: current.neighbors(details: details),
                         invalidPort: current == .port && Profile.connectionPort(port) == 0)
                 }
             }
@@ -121,16 +123,21 @@ struct ComputerEditor: View {
     }
 }
 
-/// The rows of a computer's address: where it is, what runs there, what it is
-/// called, and the way to what is seldom asked for. What is wrong is said
-/// right under the row it is about.
+/// The rows of a computer's address: where it is, whose account, and what it
+/// is called. What is seldom asked for, and what runs there where that is not
+/// Moonship, stands folded under them. What is wrong is said right under the
+/// row it is about.
 struct AddressRows: View {
     @Binding var profile: Profile
     @Binding var port: String
     @FocusState.Binding var field: ConnectionField?
+    @Binding var details: Bool
     let issue: Profile.SaveIssue?
     /// It was tried as it stands: what is still empty is said then, too.
     var asked = false
+    /// It is the address of a computer that is there already by another way:
+    /// its name and what runs on it are known.
+    var known = false
     let advanced: () -> Void
     @State private var portSelection: TextSelection?
 
@@ -154,19 +161,36 @@ struct AddressRows: View {
                 .submitLabel(.done).onSubmit { field = nil }
             }
             hint(under: .user)
-            ConnectionRow("Port", .port, in: $field) {
-                TextField(
-                    "Port", text: $port, selection: $portSelection,
-                    prompt: Text(verbatim: "22").foregroundStyle(Ink.tertiary)
-                )
-                .numericInput().accessibilityIdentifier("computer-port")
-                .onChange(of: field) { _, value in
-                    portSelection = value == .port ? TextSelection(range: port.startIndex..<port.endIndex) : nil
+            if !known {
+                ConnectionRow("Name", .name, in: $field) {
+                    TextField("Name", text: $profile.name, prompt: Text("Optional").foregroundStyle(Ink.tertiary))
+                        .accessibilityIdentifier("computer-name")
                 }
             }
-            hint(under: .port)
         }
         Section {
+            FoldRow(open: $details) { Text("Details") }.accessibilityIdentifier("address-details")
+                .onChange(of: inside, initial: true) { if inside { details = true } }
+            if details {
+                more
+                if !profile.endpoint.fingerprints.isEmpty { HostKeys(keys: profile.endpoint.fingerprints) }
+            }
+        }
+    }
+
+    @ViewBuilder private var more: some View {
+        ConnectionRow("Port", .port, in: $field) {
+            TextField(
+                "Port", text: $port, selection: $portSelection,
+                prompt: Text(verbatim: "22").foregroundStyle(Ink.tertiary)
+            )
+            .numericInput().accessibilityIdentifier("computer-port")
+            .onChange(of: field) { _, value in
+                portSelection = value == .port ? TextSelection(range: port.startIndex..<port.endIndex) : nil
+            }
+        }
+        hint(under: .port)
+        if !known {
             Picker("Connection", selection: $profile.mode) {
                 ForEach(ConnectionMode.allCases) { Text(verbatim: $0.rawValue).tag($0) }
             }
@@ -181,20 +205,24 @@ struct AddressRows: View {
                 }
                 hint(under: .session)
             }
-            ConnectionRow("Name", .name, in: $field) {
-                TextField("Name", text: $profile.name, prompt: Text("Optional").foregroundStyle(Ink.tertiary))
-                    .accessibilityIdentifier("computer-name")
-            }
             Toggle("Connect on Launch", isOn: $profile.automatic).toggleStyle(GreenSwitch())
         }
-        Section {
-            Button(action: advanced) {
-                WayRow(name: "Advanced") { Text(way).foregroundStyle(Ink.secondary) }
+        Button(action: advanced) {
+            switch profile.route {
+            case nil: WayRow(name: "Advanced") {}
+            case .proxy: WayRow(name: "Advanced") { Text("Proxy").foregroundStyle(Ink.secondary) }
+            case .jump: WayRow(name: "Advanced") { Text("SSH Jump Host").foregroundStyle(Ink.secondary) }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("connection-advanced")
-            hint(under: nil)
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("connection-advanced")
+        hint(under: nil)
+    }
+
+    /// What is wrong stands among what is folded: that has to be seen.
+    private var inside: Bool {
+        guard let issue, asked || !issue.missing else { return false }
+        return issue.field != .address && issue.field != .user
     }
 
     /// What is wrong with the field over it; `nil`: with what Advanced holds.
@@ -207,30 +235,29 @@ struct AddressRows: View {
                 .accessibilityIdentifier("connection-hint")
         }
     }
-
-    /// How it is reached where its address alone does not do.
-    private var way: LocalizedStringKey {
-        switch profile.route {
-        case nil: "Direct"
-        case .proxy: "Proxy"
-        case .jump: "SSH Jump Host"
-        }
-    }
 }
 
-/// The keys a computer is known by over SSH, behind a row.
-struct SSHFingerprints: View {
+/// The keys by which this phone knows a computer again, for whoever opened
+/// the details; and, where it is asked whether they are the right ones, how
+/// the computer itself shows its own.
+struct HostKeys: View {
     let keys: [String]
-    @State private var open = false
+    var command: String?
 
     var body: some View {
-        FoldRow(open: $open) { Text("SSH Fingerprints") }
-        if open {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(keys.count == 1 ? "SSH Fingerprint" : "SSH Fingerprints").font(.subheadline)
             ForEach(keys, id: \.self) { key in
-                Text(verbatim: key).font(.footnote.monospaced()).foregroundStyle(Ink.secondary)
-                    .textSelection(.enabled)
+                Text(verbatim: key).font(.footnote.monospaced()).textSelection(.enabled).tint(Color.primary)
+                    .accessibilityIdentifier("host-key")
+            }
+            if let command {
+                Text("The computer shows its key with this command:").font(.subheadline).padding(.top, 4)
+                Text(verbatim: command).font(.footnote.monospaced()).textSelection(.enabled).tint(Color.primary)
             }
         }
+        .foregroundStyle(Ink.secondary).fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("host-keys")
     }
 }
 
@@ -288,7 +315,7 @@ struct AdvancedConnection: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let field {
                     ConnectionAccessory(
-                        field: $field, current: field, fields: field.neighbors, invalidPort: invalidPort)
+                        field: $field, current: field, fields: field.neighbors(), invalidPort: invalidPort)
                 }
             }
             .keeps(field, inSightOf: reader)
@@ -298,6 +325,11 @@ struct AdvancedConnection: View {
 }
 
 extension Profile {
+    /// It is reached otherwise than most computers are, or runs something else.
+    var special: Bool {
+        endpoint.port != 22 || mode != .moonship || route != nil || !alternate.isEmpty || firstSession?.isEmpty == false
+    }
+
     /// Both are reached the same way: as the same account at the same
     /// address, through the same route, for the same sessions.
     func sameWay(as other: Profile) -> Bool {
@@ -333,6 +365,7 @@ extension Computer {
         if account {
             next.direct = nil
             next.installation = nil
+            (next.through, next.phone, next.draftAccount) = (nil, nil, nil)
         }
         if sessions {
             next.forgetSession()

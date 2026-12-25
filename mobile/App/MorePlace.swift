@@ -370,7 +370,9 @@ struct MoreRowFace: View {
             if !type.isAccessibilitySize {
                 Image(systemName: symbol).foregroundStyle(Ink.secondary).frame(width: 26).accessibilityHidden(true)
             }
+            // The name is whole before what it says has its room: in a narrow column "Computers" broke within itself.
             title.lineLimit(type.isAccessibilitySize ? 1 : nil).minimumScaleFactor(type.isAccessibilitySize ? 0.5 : 1)
+                .layoutPriority(1)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             detail?.foregroundStyle(Ink.secondary).monospacedDigit()
                 .lineLimit(type.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.85)
@@ -503,6 +505,7 @@ struct MoreSheet: View {
             }
             .closesSheet()
         }
+        .overlay(alignment: .top) { NetworkNews(seen: true).padding(.horizontal, 10).padding(.top, 6) }
         .addsOver()
         .wholeSheet(!pages.path.isEmpty)
         .onAppear { waits = !reached }

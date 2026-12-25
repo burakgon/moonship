@@ -92,8 +92,6 @@ struct LiveViewer: View {
     /// The list stands beside it: another one is a tap away.
     let beside: Bool
     let back: () -> Void
-    /// Where this device is paired anew.
-    let pair: () -> Void
     @Environment(\.scenePhase) private var phase
     @FocusState private var focused: Bool
 
@@ -234,9 +232,11 @@ struct LiveViewer: View {
                 .disabled(!playback.live)
                 .accessibilityIdentifier("live-control")
         } else {
-            // Where it is allowed: the switch's own words on the Mac.
+            // Where it is allowed: the page of the Mac's settings.
             FootLine(
-                text: Text("View only. On the Mac: Moonship Direct › Allow keyboard and pointer control"),
+                text: model.host.neighbours.older
+                    ? Text("View only. Update Moonship on the Mac to allow more there.")
+                    : Text("View only. Allow control on the Mac: Settings › Computers and Phones"),
                 id: "live-view-only"
             )
             .padding(.bottom, Measure.gap)
@@ -254,7 +254,7 @@ struct LiveViewer: View {
                     Button("Resume") { model.resume() }.mainWay().accessibilityIdentifier("live-resume")
                     another
                 case .gone: another
-                case .refused: LivePair(action: pair)
+                case .refused: LiveScan()
                 case .off, .permission, .away: EmptyView()
                 }
             }
@@ -332,8 +332,8 @@ struct LiveSign<Ways: View>: View {
         ContentUnavailableView {
             Group {
                 switch reason {
-                case .unpaired: Label("Screens come with Moonship Direct", systemImage: "display")
-                case .refused: Label("\(name) no longer accepts this device", systemImage: "key.slash")
+                case .unpaired: Label("Scan its code to see its screens", systemImage: "qrcode.viewfinder")
+                case .refused: Label("\(name) no longer knows this phone", systemImage: "iphone.slash")
                 case .away: Label("\(name) is not connected", systemImage: "wifi.slash")
                 case .silent: Label("\(name) did not answer", systemImage: "display.trianglebadge.exclamationmark")
                 case .off: Label("Screens are not shared", systemImage: "display")
@@ -347,9 +347,14 @@ struct LiveSign<Ways: View>: View {
             .accessibilityIdentifier("live-sign")
         } description: {
             switch reason {
-            case .refused: Text("Pair it again with Moonship Direct.")
-            // The words of the Mac's own windows, one after the other.
-            case .off: Text("On the Mac: Moonship Direct › Share displays and windows")
+            case .unpaired: Text("Screens come only to a phone that was connected by the code this computer shows.")
+            // An older one has the switch elsewhere, under another name.
+            case .off:
+                computer.neighbours.older
+                    ? Text(
+                        "Update Moonship on \(name). You then turn its screens on there, in Settings › Computers and Phones."
+                    )
+                    : Text("On the Mac, turn on screen sharing in Moonship: Settings › Computers and Phones.")
             case .permission: Text("On the Mac: Privacy & Security › Screen & System Audio Recording › Moonship")
             case .gone: Text("It is shown here again once it is back.")
             default: EmptyView()
@@ -360,10 +365,10 @@ struct LiveSign<Ways: View>: View {
     }
 }
 
-/// Opens where this device gets its key.
-struct LivePair: View {
-    let action: () -> Void
+/// By the code that the Mac shows it knows this phone, or knows it again.
+struct LiveScan: View {
+    @Environment(Fleet.self) private var fleet
     var body: some View {
-        Button("Moonship Direct…", action: action).mainWay().accessibilityIdentifier("live-pair")
+        Button("Scan a Code") { fleet.addComputer(by: .scan) }.mainWay().accessibilityIdentifier("live-scan")
     }
 }

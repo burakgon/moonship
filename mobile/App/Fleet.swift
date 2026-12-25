@@ -8,8 +8,9 @@ import UserNotifications
 
 enum Panel: Identifiable {
     case settings
-    /// Adding a computer, from its first step to its last: see ``Adding``.
-    case add(AddWay)
+    /// Adding a computer, from its first step to its last: see ``Adding``. Or
+    /// the address `of` one that is reached through another so far.
+    case add(AddWay, of: UUID? = nil)
     /// The name and address of a computer that is there.
     case computer(UUID)
     case login(UUID)
@@ -33,6 +34,8 @@ enum Panel: Identifiable {
     case connection(UUID)
     case sessions(UUID)
     case copyMode(UUID, TerminalID)
+    /// An agent asks to change what a phone reaches.
+    case asked(AskedChange)
 
     /// A sheet, a cover, or one of the system's questions, which
     /// `NameQuestion` and `CloseQuestion` ask.
@@ -67,8 +70,23 @@ enum Panel: Identifiable {
     /// a card in the middle of a wide screen.
     var fits: Bool {
         switch self {
-        case .connections, .sessions, .addProject, .computer: true
+        case .connections, .sessions, .addProject, .computer, .asked: true
         default: false
+        }
+    }
+
+    /// The computer it is about, where it is about one.
+    var computer: UUID? {
+        switch self {
+        case .computer(let id), .login(let id), .options(let id), .addProject(let id), .resume(let id),
+            .browser(let id), .live(let id), .connection(let id), .sessions(let id):
+            id
+        case .delete(let id, _): id
+        case .send(let id, _), .close(let id, _), .copyMode(let id, _): id
+        case .name(let asked): asked.computer
+        case .asked(let asked): asked.host
+        case .add(_, let id): id
+        case .settings, .branches, .connections: nil
         }
     }
 
@@ -88,6 +106,15 @@ final class Fleet {
     var current: Computer? { computers.first { $0.id == focused } }
     var currentTerminal: Terminal? { current?.selectedTerminal }
 
+    /// What became of the computers on this phone, or why it did not, said for
+    /// a moment over whatever is in front: see ``NetworkNews``.
+    var news: Said?
+    /// Computers that are being put on this phone.
+    var arrival: Arrival?
+    /// The questions of agents that came up here: none does so by itself a
+    /// second time.
+    var seen = Set<AskedChange>()
+
     func needsAccount(_ host: Computer) -> Bool {
         computers.contains {
             $0 !== host && $0.profile.name.localizedCaseInsensitiveCompare(host.profile.name) == .orderedSame
@@ -95,7 +122,7 @@ final class Fleet {
     }
 
     func computerName(_ host: Computer) -> String {
-        needsAccount(host) ? host.profile.name + " · " + host.profile.accountLabel : host.profile.name
+        needsAccount(host) ? host.profile.name + " · " + account(of: host) : host.profile.name
     }
 
     /// What is being written for new work, kept while its page is closed.
@@ -155,7 +182,7 @@ final class Fleet {
                 if case .options = panel { forms.tab = TabChoice() }
                 // Adding ends with the sheet it stood in, or over.
                 adding.over = false
-                if case .add(let way) = panel { adding.begin(way) }
+                if case .add(let way, let host) = panel { adding.begin(way, for: host) }
             }
         }
     }
@@ -366,12 +393,8 @@ final class Fleet {
         registered = false
         for host in computers {
             host.flushDrafts()
-            host.changed = nil
+            host.release()
             host.lookup = nil
-            host.onSelect = nil
-            host.inSight = nil
-            host.onStatus = nil
-            host.onUnclosed = nil
             host.disconnect()
         }
     }
@@ -388,13 +411,18 @@ final class Fleet {
             let profiles = try other?.computers.map(\.profile) ?? Vault.read([Profile].self, "profiles") ?? []
             for p in profiles {
                 let host = add(p)
-                if !p.automatic, p.activeDirect == nil, try Vault.read(Credential.self, p.key) == nil {
+                if !p.automatic, p.ways.isEmpty, p.activeDirect == nil, !p.lapsed,
+                    try Vault.read(Credential.self, p.key) == nil
+                {
                     host.state = .login
                 }
             }
             windows.attach(self)
             registered = true
             started = true
+            // Made once, before a computer asks who this is.
+            _ = try? ThisPhone.shared.known()
+            settleDeparted()
             forgetIssues()
             restoreNewWork()
             let last = UserDefaults.standard.string(forKey: "last-computer")
@@ -437,7 +465,7 @@ final class Fleet {
         case .new: return nil
         case .saved(let host): return host
         case .differentIdentity:
-            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+            throw BridgeFailure.changedDevice
         }
     }
 
@@ -475,11 +503,11 @@ final class Fleet {
             saved?.id == expected, saved?.profile.installation.map({ $0 == installation }) ?? true
         else { throw BridgeFailure.changedDevice }
         let original = saved?.profile
-        var profile =
-            original
-            ?? Profile(
-                name: offer.name, endpoint: Endpoint(host: offer.host, user: offer.user),
-                alternate: offer.alternate ?? "")
+        // One that is reached through another so far stays the one it is.
+        let through = saved == nil ? on(installation).flatMap { $0.profile.byItself ? nil : $0 } : nil
+        let new = Profile(
+            name: offer.name, endpoint: Endpoint(host: offer.host, user: offer.user), alternate: offer.alternate ?? "")
+        var profile = original ?? through?.profile.gaining(new) ?? new
         profile.installation = installation
         var access = DirectAccess(ticket: ticket, user: offer.user, device: installation)
         if let previous = original, !previous.routes.contains(where: { $0.host == offer.host }) {
@@ -495,7 +523,7 @@ final class Fleet {
             profiles.append(profile)
         }
         if registered { try Vault.save(profiles, "profiles") }
-        let target = saved ?? add(profile)
+        let target = saved ?? through ?? add(profile)
         target.requestDirect = false
         target.profile = profile
         if registered { windows.publish(self) }
@@ -571,7 +599,7 @@ final class Fleet {
         let target: Computer
         switch pairingMatch(validated) {
         case .differentIdentity:
-            throw BridgeFailure.remote(String(localized: "This computer has a different saved identity."))
+            throw BridgeFailure.changedDevice
         case .saved(let host):
             target = host
             if host.profile.unmet {
@@ -591,8 +619,9 @@ final class Fleet {
             guard profile.canSave else { throw BridgeFailure.malformed }
             target = add(profile)
             target.state = .login
-            scheduleSave()
         }
+        join(target)
+        scheduleSave()
         bring(target)
         settleDelivered(with: target)
         return target
@@ -617,6 +646,19 @@ final class Fleet {
         host.onStatus = { [weak self, weak host] facts in
             guard let self, let host else { return }
             alert(for: facts, on: host)
+        }
+        host.arrived = { [weak self, weak host] in
+            guard let self, let host else { return }
+            for other in computers where other.profile.ways.contains(where: { $0.over == host.id }) { other.wake() }
+            // Once what it is connected by has come to rest.
+            Task { self.unite(host) }
+        }
+        host.left = { [weak self, weak host] in
+            guard let self, let host else { return }
+            for other in computers { other.leaves(with: host.id) }
+        }
+        host.neighbours.heard = { [weak self, weak host] answer, question in
+            if let host { self?.take(answer, to: question, from: host) }
         }
         computers.append(host)
         // The drafts of its files are known from the start: also to what
@@ -646,9 +688,10 @@ final class Fleet {
 
     /// Brings a computer in front where its work is in sight. A person who
     /// adds or signs in to one from another place stays there, and sees there
-    /// how it goes; so does new work that waits for this one.
+    /// how it goes; so does new work that waits for this one. One that only
+    /// tries the address of another stays behind.
     func bring(_ host: Computer) {
-        if newWorkInSight, StartNow(self).computer === host { return }
+        if adding.tries(host) || (newWorkInSight && StartNow(self).computer === host) { return }
         if homeTab.holdsWork || current == nil { show(host) }
     }
 
@@ -658,13 +701,10 @@ final class Fleet {
     func connect(_ host: Computer) {
         guard !finished, computers.contains(where: { $0 === host }) else { return }
         show(host)
-        switch host.state {
-        case .idle, .suspended, .stopped: host.connect()
-        case .online, .dialing, .login, .verify, .replaced: break
-        }
-        switch host.state {
-        case .login: panel = .login(host.id)
-        case .verify, .replaced, .stopped: panel = .connection(host.id)
+        guard !looks(at: host), let next = dial(host) else { return }
+        switch next.state {
+        case .login: panel = .login(next.id)
+        case .verify, .replaced, .stopped: panel = .connection(next.id)
         default: panel = nil
         }
     }
@@ -685,43 +725,6 @@ final class Fleet {
         updateVisibility()
         newWorkLeft()
         current?.reconcile()
-    }
-
-    func remove(_ host: Computer) {
-        do {
-            try Vault.delete(host.profile.key)
-            try Vault.delete(host.profile.deviceKey)
-            Task { [id = host.id] in
-                do { try await DraftArchive.shared.forget(id) } catch {
-                    notice = String(localized: "Drafts of its Terminals couldn’t be deleted from this device.")
-                }
-            }
-            host.projects.shelf.forget(host.id)
-            ChatWriting.forget(of: host.id)
-            Task { [id = host.id] in
-                do { try await FileShelf.forget(id) } catch {
-                    notice = String(localized: "Drafts of its files couldn’t be deleted from this device.")
-                }
-            }
-            host.disconnect()
-            for target in computers where target.profile.route == .jump(host.id) {
-                target.disconnect()
-                target.state = .stopped(String(localized: "Select a verified SSH jump host."))
-            }
-            computers.removeAll { $0 === host }
-            morePlace.leave(host.id)
-            keepWords(of: host)
-            if host.id == focused {
-                focused = nil
-                // The next computer in front, its list in sight, in the place
-                // the computer was removed from.
-                let place = homeTab
-                if let first = computers.first { show(first) }
-                compactColumn = .sidebar
-                homeTab = place
-            }
-            try save()
-        } catch { notice = error.localizedDescription }
     }
 
     func save() throws {

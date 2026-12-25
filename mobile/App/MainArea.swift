@@ -392,7 +392,9 @@ struct SessionMenu: View, Equatable {
                     .accessibilityIdentifier("chat-menu-about")
             } else {
                 Button("Browser", systemImage: "globe") { fleet.panel = .browser(host.id) }
-                Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
+                if host.hasScreens {
+                    Button("Screens", systemImage: "display") { fleet.panel = .live(host.id) }
+                }
                 Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
                     host.toggleFullScreen(terminal.id)
                 }
@@ -433,7 +435,7 @@ struct ComputerState: View {
                     Label {
                         Text(verbatim: fleet.computerName(host))
                     } icon: {
-                        Image(systemName: ComputerStand.symbol(host.profile.name))
+                        Image(systemName: host.profile.device.symbol)
                     }
                 } description: {
                     said
@@ -448,19 +450,22 @@ struct ComputerState: View {
 
     @ViewBuilder private var said: some View {
         let stand = ComputerStand(host)
-        StandLine(dot: stand.dot, words: stand.words, ink: stand.asks ? Ink.waitingText : Ink.secondary)
+        // Where another computer answers, what is said under it says it whole.
+        StandLine(
+            dot: stand.dot, words: stand.need == .look ? stand.short : stand.words,
+            ink: stand.asks ? Ink.waitingText : Ink.secondary)
         if case .replaced = host.state {
             Text("Moonship restarted on this computer. The Terminals that were open there are closed.")
                 .foregroundStyle(Ink.secondary)
-        } else if !host.online, let why = host.why {
+        } else if let why = fleet.why(host) {
             Text(verbatim: why).foregroundStyle(Ink.secondary).textSelection(.enabled)
         }
     }
 
     @ViewBuilder private var ways: some View {
+        let stand = ComputerStand(host)
         switch host.state {
         case .verify: EmptyView()
-        case .dialing: ProgressView()
         case .online:
             let terminal = Button("New Terminal") { host.openDefault() }
             if host.projects.catalog != nil, !fleet.expanded || fleet.visibility == .detailOnly {
@@ -483,10 +488,20 @@ struct ComputerState: View {
         case .replaced:
             Button("Review New Terminals") { host.resumeNewKeeper() }
                 .mainWay().accessibilityIdentifier("review-terminals")
-        case .idle, .suspended, .stopped:
-            Button("Connect") { fleet.connect(host) }.mainWay().accessibilityIdentifier("computer-connect")
-            Button("Edit Computer…") { fleet.panel = .computer(host.id) }
-                .quietWay().accessibilityIdentifier("computer-edit")
+        case .dialing, .idle, .suspended, .stopped:
+            if stand.comes {
+                ProgressView()
+            } else {
+                Button(stand.need.title ?? "Connect") { fleet.connect(host) }
+                    .mainWay().accessibilityIdentifier("computer-connect")
+                if host.profile.byItself {
+                    Button("Edit Computer…") { fleet.panel = .computer(host.id) }
+                        .quietWay().accessibilityIdentifier("computer-edit")
+                } else {
+                    Button("Computer Settings…") { fleet.panel = .connection(host.id) }
+                        .quietWay().accessibilityIdentifier("computer-settings")
+                }
+            }
         }
     }
 }

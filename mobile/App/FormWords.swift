@@ -33,6 +33,10 @@ final class FormWords {
     /// What the window asks a name for, once the question's field has the
     /// words it starts with; nil once the window knows that it is away.
     var asking: NameAsked?
+    /// The device that one of More's pages asks a name for, and what is
+    /// written in that question.
+    var naming: NamedDevice?
+    var deviceName = ""
 
     /// What stands in a field; nil where nothing was written in it.
     subscript(field: Field) -> String? {

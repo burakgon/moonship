@@ -37,8 +37,15 @@ struct ConnectionEvent: Identifiable {
         case direct = "Direct"
         case ssh = "SSH"
         case mosh = "Mosh"
+        case through = "Another computer"
 
-        var title: String { self == .direct ? String(localized: "Direct") : rawValue }
+        var title: String {
+            switch self {
+            case .direct: String(localized: "Direct")
+            case .through: String(localized: "Another computer")
+            case .ssh, .mosh: rawValue
+            }
+        }
     }
     enum Kind: String {
         case verifying, verified, verificationFailed, linkClosed, linkTimeout, gridReady
@@ -88,7 +95,7 @@ struct ConnectionEvent: Identifiable {
 extension Computer {
     func record(_ kind: ConnectionEvent.Kind, duration: Int? = nil) {
         let transport: ConnectionEvent.Transport =
-            directDestination != nil ? .direct : profile.usesMosh ? .mosh : .ssh
+            crossing != nil ? .through : directDestination != nil ? .direct : profile.usesMosh ? .mosh : .ssh
         health.record(kind, transport, duration: duration)
     }
 }
@@ -163,7 +170,7 @@ struct Diagnostics {
         for (index, host) in computers.enumerated() {
             let route =
                 switch host.profile.route {
-                case nil: "direct"
+                case nil: host.crossing == nil ? "direct" : "through another computer"
                 case .proxy: "proxy"
                 case .jump: "jump"
                 }
@@ -189,7 +196,9 @@ struct Diagnostics {
                 "view closed=\(health.viewerClosures) • stalled=\(health.viewerTimeouts) • other=\(health.viewerFailures) • recovered=\(health.repairedViews) • manual=\(health.manualRefreshes)"
             )
             lines.append("receipt timeouts • scroll=\(health.stalledScroll) • input=\(health.stalledInput)")
-            if let ms = host.authenticatedMs { lines.append("\(host.transportName) \(ms) ms") }
+            if let ms = host.authenticatedMs {
+                lines.append("\(host.crossing == nil ? host.transportName : "Another computer") \(ms) ms")
+            }
             if let ms = host.firstScreenMs { lines.append("list \(ms) ms") }
             if let ms = host.firstGridMs { lines.append("first grid \(ms) ms") }
             let rtt = host.roundTrips

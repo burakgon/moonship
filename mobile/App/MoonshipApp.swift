@@ -226,9 +226,13 @@ struct WindowRoot: View {
             if phase != .active && preferences.lock { MarkPage() }
         }
         .overlay(alignment: .top) {
-            // Where the closing tab's session is not in sight.
-            if phase == .active, !fleet.locked, !fleet.closesInSession {
-                CloseNotice().padding(.horizontal, 10).padding(.top, 6)
+            if phase == .active, !fleet.locked {
+                VStack(spacing: Measure.gap) {
+                    // Where the closing tab's session is not in sight.
+                    if !fleet.closesInSession { CloseNotice() }
+                    NetworkNews(seen: fleet.panel == nil)
+                }
+                .padding(.horizontal, 10).padding(.top, 6)
             }
         }
         .onChange(of: fleet.panel?.presentation, initial: true) { _, next in
@@ -241,6 +245,7 @@ struct WindowRoot: View {
         .modifier(CloseQuestion(ready: presented == .question))
         .modifier(LinkQuestion(ready: presented == nil))
         .modifier(LosingQuestion(ready: presented == nil))
+        .modifier(AsksForChanges(ready: presented == nil && phase == .active))
         .sheet(isPresented: displaying(.sheet), onDismiss: panelDidDismiss) {
             WorkspaceSheet(style: .sheet)
         }
@@ -445,6 +450,7 @@ struct PanelContent: View {
             if let c = host(h) { BrowserView(host: c).id(ObjectIdentifier(c.browser)) } else { unavailable }
         case .send(let h, let id):
             if let c = host(h), let t = c.terminals[id] { SendToAgent(host: c, terminal: t) } else { unavailable }
+        case .asked(let asked): AskedSheet(asked: asked)
         }
     }
 

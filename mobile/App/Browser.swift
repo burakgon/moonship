@@ -251,18 +251,30 @@ final class Browser {
 
     // MARK: Tunnels
 
-    /// The answer to the question: opens the tunnel, and its page.
-    func openTunnel(_ asked: Opening, on session: SSHSession?, direct: DirectDestination?) {
+    /// The answer to the question: opens the tunnel, and its page. Where the
+    /// computer is reached through another one, that carries it.
+    func openTunnel(
+        _ asked: Opening, on session: SSHSession?, direct: DirectDestination?, through: ThroughComputer? = nil,
+        to installation: Data? = nil
+    ) {
         stopOpening()
         if asked.returns {
             selected = asked.replacing
             typed = nil
         }
-        guard session?.active == true || direct != nil else { return refuse(asked, BridgeFailure.disconnected) }
+        guard session?.active == true || direct != nil || through != nil else {
+            return refuse(asked, BridgeFailure.disconnected)
+        }
         opening = asked
         job = Task { [dial] in
             do {
-                let forward = try await dial(asked.site, session, direct)
+                let forward =
+                    if let through, session?.active != true, direct == nil {
+                        try await PortForward.start(through: through, port: asked.site.port)
+                    } else {
+                        try await dial(asked.site, session, direct)
+                    }
+                forward.installation = installation
                 // What was asked for since then counts, not this late answer.
                 guard !Task.isCancelled else { return forward.close() }
                 guard forward.active else { throw BridgeFailure.disconnected }
@@ -287,9 +299,14 @@ final class Browser {
     func awaits(_ asked: Opening) -> Bool { !asked.returns || asked.replacing == selected && typed == nil }
 
     /// Opens a page whose tunnel ended once more, where it was.
-    func reopen(_ page: Page, on session: SSHSession?, direct: DirectDestination?) {
+    func reopen(
+        _ page: Page, on session: SSHSession?, direct: DirectDestination?, through: ThroughComputer? = nil,
+        to installation: Data? = nil
+    ) {
         guard page.stopped, let site = try? Site(page.address.absoluteString) else { return }
-        openTunnel(Opening(site: site, replacing: page.id, returns: true), on: session, direct: direct)
+        openTunnel(
+            Opening(site: site, replacing: page.id, returns: true), on: session, direct: direct, through: through,
+            to: installation)
     }
 
     /// The person went another way. A page that opens again in its own place
@@ -318,7 +335,9 @@ final class Browser {
         let targets = try await direct.servers()
         guard let target = targets.first(where: { Int($0.port) == site.port }) else {
             throw BridgeFailure.remote(
-                String(localized: "Select a running development server or connect with SSH for other ports."))
+                String(
+                    localized:
+                        "Only a server that the list has can be opened here. Refresh the list, or start the server."))
         }
         return try await PortForward.start(
             preview: .init(address: direct.host, ticket: direct.ticket, server: target))
@@ -373,12 +392,19 @@ final class Browser {
         }
     }
 
-    func resumePreviews(on session: SSHSession) {
+    func resumePreviews(on session: SSHSession, to installation: Data?) {
         for page in pages {
             guard let forward = page.forward, !forward.usesDirect, forward.localPort != 0, !forward.active else {
                 continue
             }
-            do { try forward.resume(on: session) } catch { page.expire() }
+            do { try forward.resume(on: session, to: installation) } catch { page.expire() }
+        }
+    }
+
+    func resumePreviews(through way: ThroughComputer) {
+        for page in pages {
+            guard let forward = page.forward, forward.localPort != 0, !forward.active else { continue }
+            do { try forward.resume(through: way) } catch { page.expire() }
         }
     }
 

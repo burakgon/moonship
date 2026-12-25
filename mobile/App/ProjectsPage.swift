@@ -78,13 +78,13 @@ struct ProjectsPage: View {
         switch stand {
         case .some:
             // What it had is still read here, though nothing changes there now.
-            if !host.online, lone == nil { AwayLine(host: host).planeRow() }
+            hosts.awayLine(of: host)?.planeRow()
             ForEach(host.projects.told) { group in
                 if let primary = group.primary {
                     ProjectLine(host: host, group: group, primary: primary)
                 }
             }
-        case .away: if lone == nil { AwayLine(host: host).planeRow() }
+        case .away: hosts.awayLine(of: host)?.planeRow()
         case .none: if !bare { sentence(Text("No projects"), Ink.secondary) }
         case .asking: if !bare { sentence(Text("Reading…"), Ink.secondary) }
         case .older:

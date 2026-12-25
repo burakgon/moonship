@@ -24,6 +24,11 @@ struct ListPlace: Hashable {
     private(set) var holds = 0
     /// So long it is held over a heading before the two come together.
     static let dwell: TimeInterval = 0.5
+    /// A finger is on the list.
+    @ObservationIgnored var touched = false
+    /// A person has a hand on it: a finger, or a row that is in the hand or
+    /// glides to its place.
+    var taken: Bool { touched || away != nil }
 
     /// What was let go of, of which computer.
     private struct Landed {
@@ -250,6 +255,42 @@ struct RowGrip: UIViewRepresentable {
         return ListSight(
             rows: rows, whole: seen.minY...max(seen.minY, seen.maxY), tall: held.home.height, above: held.lift.above,
             below: held.lift.below)
+    }
+
+    /// The first finger on the window went down on this, or left it.
+    fileprivate func touches(_ view: UIView?) {
+        moving?.touched = if let view, let list { view.isDescendant(of: list) } else { false }
+    }
+
+    /// Nobody has a hand on the list, nor does it run on from one, and nothing
+    /// lies over it.
+    private var alone: Bool {
+        guard moving?.taken != true, hand == nil else { return false }
+        guard let list, let window = list.window else { return true }
+        guard !list.isTracking, !list.isDecelerating else { return false }
+        let middle = list.convert(CGPoint(x: list.bounds.midX, y: list.bounds.midY), to: window)
+        guard let there = window.hitTest(middle, with: nil) else { return true }
+        return there.isDescendant(of: list) || list.isDescendant(of: there)
+    }
+
+    private var atTop: Bool { list.map { $0.contentOffset.y <= 4 - $0.adjustedContentInset.top } ?? true }
+
+    /// Waits until nobody has a hand on the list, for what moves all that
+    /// stands in it. `coming`: it comes in at its top, and has the time until
+    /// that is in sight; else it is waited for no longer than ten seconds.
+    /// False: it was given up.
+    func rests(coming: Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(10)
+        func now() -> Bool { alone && (!coming || atTop) || !coming && ContinuousClock.now > end }
+        while !now() {
+            repeat {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return false }
+            } while !now()
+            // A row that was let go of opens its menu a moment later.
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        return !Task.isCancelled
     }
 
     /// The finger was held still on something of the window. Of a row that has
@@ -494,6 +535,7 @@ private final class HoldWatch: UIGestureRecognizer {
             return
         }
         (finger, on, from) = (one, one.view, one.location(in: view))
+        carrier?.touches(one.view)
         clock = Task { [weak self] in
             try? await Task.sleep(for: Self.delay)
             guard !Task.isCancelled, let self, finger === one else { return }
@@ -530,6 +572,7 @@ private final class HoldWatch: UIGestureRecognizer {
     private func rest(lost: Bool) {
         clock?.cancel()
         if holds { carrier?.letGo(lost: lost) }
+        if finger != nil { carrier?.touches(nil) }
         (finger, holds) = (nil, false)
     }
 }

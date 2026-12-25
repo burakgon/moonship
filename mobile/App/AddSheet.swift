@@ -11,7 +11,7 @@ struct AddSheet: View {
         @Bindable var adding = fleet.adding
         NavigationStack(path: $adding.path) {
             first
-                .closesSheet { adding.putAway() }
+                .closesSheet { adding.putAway(in: fleet) }
                 .modifier(AddPage())
                 .navigationDestination(for: Adding.Step.self) { step in
                     AddStep(step: step).environment(\.pushedPage, true).modifier(AddPage())
@@ -104,27 +104,33 @@ extension View {
 
 // MARK: - An address
 
-/// A computer that is reached over SSH: its address, and what is asked for
-/// with it. It is added as it is written, and its sign-in follows.
+/// The address of a computer, and what is asked for with it. It is added as
+/// it is written, and its sign-in follows. Of one that is there already by
+/// another way only that is asked which leads to it.
 struct AddressStep: View {
     @Environment(Fleet.self) private var fleet
     @FocusState private var field: ConnectionField?
+    @State private var details = false
 
     private var adding: Adding { fleet.adding }
+    /// The computer that is there already.
+    private var wanted: Computer? { adding.wanted.flatMap { id in fleet.computers.first { $0.id == id } } }
 
     var body: some View {
         @Bindable var adding = fleet.adding
         ScrollViewReader { reader in
             Form {
                 AddressRows(
-                    profile: $adding.profile, port: $adding.port, field: $field,
-                    issue: adding.edited.saveIssue, asked: adding.asked
+                    profile: $adding.profile, port: $adding.port, field: $field, details: $details,
+                    issue: adding.edited.saveIssue, asked: adding.asked, known: adding.wanted != nil
                 ) {
                     field = nil
                     adding.path.append(.advanced)
                 }
                 if let problem = adding.problem {
-                    Section { Text(verbatim: problem).foregroundStyle(Ink.failedText) }
+                    Section {
+                        Text(verbatim: problem).foregroundStyle(Ink.failedText).accessibilityIdentifier("add-problem")
+                    }
                 }
                 if let name = adding.coded {
                     Section {
@@ -132,7 +138,7 @@ struct AddressStep: View {
                             .foregroundStyle(Color.primary).accessibilityIdentifier("computer-pair")
                     } footer: {
                         Text(
-                            "\(name) announces no SSH, so its address may not be enough. With the code it shows, no password is needed."
+                            "Its address may not be enough to reach \(name). With the code it shows, no password is needed."
                         )
                         .foregroundStyle(Ink.secondary)
                     }
@@ -142,13 +148,16 @@ struct AddressStep: View {
             .keeps(field, inSightOf: reader)
         }
         .pageFoot(cards: true) { foot }
-        .navigationTitle(AddWay.address.title).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(adding.wanted == nil ? AddWay.address.title : "Address")
+        .navigationBarTitleDisplayMode(.inline)
+        .barSubtitle(wanted.map { fleet.computerName($0) })
         .onAppear(perform: begin)
     }
 
     /// The first thing that is still to be written has the keys: the address,
     /// or the account on one that was found.
     private func begin() {
+        if adding.edited.special { details = true }
         guard field == nil, adding.added == nil else { return }
         let endpoint = adding.edited.endpoint
         if endpoint.host.isEmpty { field = .address } else if endpoint.user.isEmpty { field = .user }
@@ -165,7 +174,7 @@ struct AddressStep: View {
                     .accessibilityIdentifier("computer-open")
             }
         } else {
-            MainAction("Add", action: add)
+            MainAction(adding.wanted == nil ? "Add" : "Continue", action: add)
                 .disabled(adding.edited.endpoint.host.isEmpty).accessibilityIdentifier("save-computer")
         }
     }
