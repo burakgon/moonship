@@ -910,10 +910,10 @@ fn one_window_of_an_installed_moonship_looks_for_updates() {
 }
 
 /// A Core of before 0.29 in the place of a computer's: it does not know
-/// which version it is, and does not go now where it is asked to make room.
-/// What it is asked else, the one behind it answers. How often it was asked
-/// the first.
-fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
+/// which version it is, keeps no updates of agents, and does not go now where
+/// it is asked to make room. What it is asked else, the one behind it
+/// answers. How often it was asked the first.
+pub(super) fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
     let (socket, behind) = (host.0.join("r/core.sock"), host.0.join("r/was.sock"));
@@ -927,8 +927,24 @@ fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
         for mut window in listener.incoming().map_while(Result::ok) {
             let mut core = UnixStream::connect(&behind).unwrap();
             let (mut told, mut to) = (core.try_clone().unwrap(), window.try_clone().unwrap());
+            // Whether its projects or its profiles are asked for here.
+            let lists = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let listed = lists.clone();
             std::thread::spawn(move || {
-                let _ = std::io::copy(&mut told, &mut to);
+                let mut some = vec![0; 1 << 16];
+                'answers: while let Ok(n @ 1..) = told.read(&mut some) {
+                    let mut answer = some[..n].to_vec();
+                    while listed.load(Ordering::SeqCst) && answer.first_chunk().is_none_or(|length| answer.len() < 4 + u32::from_le_bytes(*length) as usize) {
+                        let Ok(n @ 1..) = told.read(&mut some) else { break 'answers };
+                        answer.extend_from_slice(&some[..n]);
+                    }
+                    if listed.load(Ordering::SeqCst) {
+                        says_nothing_of_updates(&mut answer);
+                    }
+                    if to.write_all(&answer).is_err() {
+                        break;
+                    }
+                }
                 let _ = to.shutdown(std::net::Shutdown::Both);
             });
             let count = count.clone();
@@ -937,13 +953,20 @@ fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
                 while window.read_exact(&mut length).is_ok() {
                     let mut request = vec![0; u32::from_le_bytes(length) as usize];
                     let passed = window.read_exact(&mut request).and_then(|()| match request.first() {
+                        // What is to be done about updates.
+                        Some(131) => window.write_all(&refusal("malformed request")),
                         Some(69) => {
                             count.fetch_add(1, Ordering::Relaxed);
                             window.write_all(&refusal("malformed request"))
                         }
                         // To make room.
                         Some(5) => window.write_all(&refusal("not now")),
-                        _ => core.write_all(&framed(&request)),
+                        tag => {
+                            if matches!(tag, Some(56 | 62)) {
+                                lists.store(true, Ordering::SeqCst);
+                            }
+                            core.write_all(&framed(&request))
+                        }
                     });
                     if passed.is_err() {
                         break;
@@ -954,6 +977,20 @@ fn core_of_before(host: &Client) -> std::sync::Arc<AtomicUsize> {
         }
     });
     asked
+}
+
+/// The word that a Core keeps the updates of its agents, in its projects and
+/// in its profiles, as one that this version does not know.
+fn says_nothing_of_updates(answer: &mut [u8]) {
+    let word = br#""agentUpdates":true"#;
+    if let Some(at) = answer.windows(word.len()).position(|bytes| bytes == word) {
+        answer[at..at + word.len()].copy_from_slice(br#""agentUpdates":null"#);
+    }
+    // The last section of the projects, with nothing in it.
+    if answer.ends_with(&[5, 0, 0, 0, 0, 0, 0, 0]) {
+        let at = answer.len() - 8;
+        answer[at] = 250;
+    }
 }
 
 /// A Core that an update left behind is asked once to make room for this

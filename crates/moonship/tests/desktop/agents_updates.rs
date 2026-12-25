@@ -626,6 +626,39 @@ fn an_earlier_computer_is_left_out_of_all_with_the_way_to_update_it_and_has_its_
     all_offered(&mut app, "Update 1 Agent");
 }
 
+/// So does the Core of before on this computer, which an update of Moonship
+/// leaves behind for a moment, or for as long as it cannot go: this version's
+/// window has it open a Terminal, and asks it nothing it does not know.
+#[test]
+fn a_core_left_behind_by_an_update_updates_its_agents_in_a_terminal() {
+    const OLDER: &str = "The Moonship there is older: its updates open a Terminal.";
+    let host = Client::new();
+    codex(&host.0, "0.178.0", "0.179.0");
+    hold_updates(&host);
+    host.ok(&["open", "--", "cat"]);
+    super::own_window::core_of_before(&host);
+    let mut app = window(&host);
+    open_page(&mut app);
+    row_ends(&mut app, "local.codex", "0.178.0 → 0.179.0");
+    see(&mut app, OLDER);
+    // Whatever is heard of its Terminals and projects says the same of it.
+    let beside = host.ok(&["open", "--", "cat"]);
+    until(|| app.scene().contains(&format!("\ntab {} ", beside.trim())));
+    host.ok(&["projects", "add", host.0.to_str().unwrap()]);
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_millis(1500) {
+        assert!(app.scene().contains(OLDER), "{}", app.scene());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    press_update(&mut app, "local.codex", "0.178.0 → 0.179.0");
+    until(|| app.scene().lines().any(|line| line.starts_with("tab ") && line.ends_with(" front Update Codex")));
+    assert!(!app.scene().contains("malformed request"), "{}", app.scene());
+    until(|| updates(&host.0).len() == 1);
+    let_them_go(&host);
+    until(|| line(&mut app, "foot-updates ").is_empty());
+    assert_eq!(updates(&host.0).len(), 1);
+}
+
 /// The same from Search, whose command says what the button does and leads
 /// to the page, which tells how it goes.
 #[test]

@@ -372,7 +372,7 @@ fn fallen(task: &Task, said: &mut String) -> Option<Task> {
     let known = crate::profiles::read();
     // Reading a plan asks its agent: only where the answer decides.
     known.known(&profile).filter(|own| !own.fallback.is_empty())?;
-    let listed = new_tab::profiles(&crate::json::parse(&known.json(&crate::profiles::installed()))?)?;
+    let listed = new_tab::profiles(&crate::json::parse(&known.json(&crate::profiles::installed(), true))?)?;
     new_tab::learn_offset();
     let now = new_tab::now();
     let fall = new_tab::fallen(&listed, &profile, |id| crate::usage::of(id, false).ok().as_deref().and_then(new_tab::told), now)?;

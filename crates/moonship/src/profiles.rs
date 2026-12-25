@@ -1347,8 +1347,9 @@ pub const CARRY: &str = "profileCarry";
 
 impl Profiles {
     /// What a window or a phone is told of the profiles of `installed`: all
-    /// but the values of their environments, which may be keys.
-    pub fn json(&self, installed: &[Agent]) -> String {
+    /// but the values of their environments, which may be keys. And whether
+    /// the Core of this computer keeps the updates of its agents (`keeps`).
+    pub fn json(&self, installed: &[Agent], keeps: bool) -> String {
         use crate::json::quoted;
         let offered = self.offered(installed);
         let profiles: Vec<String> = offered.iter().map(|profile| {
@@ -1373,7 +1374,7 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{}":true,"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::mcp_list::asked::HERE)
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true,"{}":{keeps},"{}":true}}"#, profiles.join(","), problems.join(","), crate::updates::FLAG, crate::mcp_list::asked::HERE)
     }
 }
 
@@ -1422,7 +1423,7 @@ pub fn asked(words: &[String]) -> Result<String, String> {
         ["mcp", ..] => return Err("Moonship on that computer was updated while it was connected: reconnect it to see its MCP servers.".into()),
         _ => return Err(UNKNOWN.into()),
     };
-    let told = read().json(&installed());
+    let told = read().json(&installed(), true);
     // The file they are in: who shows them to a person on this computer reads that one.
     let file = path().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
     let added = added.map(|id| format!(r#""added":{},"#, crate::json::quoted(&id))).unwrap_or_default();
@@ -1602,7 +1603,7 @@ fn here(args: &[&str], path: Option<PathBuf>) -> Result<bool, String> {
             Ok(profiles.problems.is_empty())
         }
         ["--json"] => {
-            println!("{}", read().json(&installed()));
+            println!("{}", read().json(&installed(), true));
             Ok(true)
         }
         ["add", agent, name, said @ ..] => add(agent, name, &said.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>()).map(|id| {
@@ -2128,7 +2129,7 @@ mod tests {
         // Its names are told, with no value, and as such.
         let told = values(text, "claude@work").unwrap();
         assert!(told.contains(r#"{"name":"NOTE","value":"","unkept":true}"#) && !told.contains("keptIn"), "{told}");
-        let listed = profiles.json(&[Agent::Claude]);
+        let listed = profiles.json(&[Agent::Claude], true);
         assert!(listed.contains(r#""environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE"]"#) && !listed.contains("profileSecrets") && !listed.contains(r#""secret""#), "{listed}");
         // Given again in plain text, each is no longer one without a value;
         // taken away, the same; the last leaves no `secret` line.
@@ -2165,12 +2166,14 @@ mod tests {
         assert_eq!(value(text, "claude@work", "GONE"), Err("claude@work has no variable GONE".to_owned()));
         // What every client is told of profiles is as it was, byte for byte:
         // the names alone.
-        let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex]);
+        let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex], true);
         assert_eq!(
             listed,
             r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true,"agentUpdates":true,"mcpServers":true}"#
         );
         assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
+        // And where the Core is of before, that it keeps no updates.
+        assert_eq!(Profiles::parse(text).json(&[Agent::Claude, Agent::Codex], false), listed.replace(r#""agentUpdates":true"#, r#""agentUpdates":false"#));
     }
 
     #[test]
@@ -2191,7 +2194,7 @@ mod tests {
         let text = "[claude@work]\nname = Work\nhome = ~/w\n\n[claude@same]\nhome = ~/w/\n\n[claude@moved]\nenvironment = CLAUDE_CONFIG_DIR=/m\n\n[claude@plain]\nmodel = opus\n\n[codex@x]\nname = X\n";
         let whose = |text: &str| {
             use crate::json::{Kind, Value};
-            let told = crate::json::parse(&Profiles::parse(text).json(&[Agent::Claude, Agent::Codex])).unwrap();
+            let told = crate::json::parse(&Profiles::parse(text).json(&[Agent::Claude, Agent::Codex], true)).unwrap();
             let Some(Value { kind: Kind::Array(all), .. }) = told.get("profiles") else { panic!("{text}") };
             let said = |profile: &Value, name: &str| profile.get(name).and_then(Value::as_str).unwrap().to_owned();
             all.iter().map(|profile| format!("{}>{}", said(profile, "id"), said(profile, "signIn"))).collect::<Vec<_>>().join(" ")
@@ -2263,7 +2266,7 @@ mod tests {
         assert_eq!((copy.environment.as_str(), copy.model.as_str(), copy.effort.as_str()), ("KEY=secret NOTE=x", "fable", "high"));
         // It signs in as the one it is like, which the answer says.
         let (_, both) = made(&text, "claude", "Work 2", &[("like", "claude@work")]).unwrap();
-        assert!(Profiles::parse(&both).json(&[Agent::Claude]).contains(r#""effort":"high","signIn":"claude@work","usageOf":"claude@work"}"#));
+        assert!(Profiles::parse(&both).json(&[Agent::Claude], true).contains(r#""effort":"high","signIn":"claude@work","usageOf":"claude@work"}"#));
         // Unless the request says otherwise; what it says comes after.
         let own = like(&[("sign-in", "own"), ("like", "claude@work"), ("variable", "NOTE"), ("model", "opus"), ("program", "")]);
         assert_eq!((own.home.as_str(), own.environment.as_str(), own.model.as_str(), own.program.as_str(), own.effort.as_str()), ("~/.config/moonship/homes/claude-work-2", "KEY=secret", "opus", "", "high"));
@@ -2294,7 +2297,7 @@ mod tests {
         // None of it changes what a start runs.
         assert!(Profiles::parse("[claude]\nfallback = claude@work\ncolour = red\nhidden = yes\n").of("claude").unwrap().plain());
         // Told after all an earlier window reads, and only where said.
-        let told = profiles.json(&[Agent::Claude]);
+        let told = profiles.json(&[Agent::Claude], true);
         assert!(told.contains(r#""signIn":"claude","usageOf":"claude","fallback":"claude@personal","hidden":true,"colour":"green"}"#), "{told}");
         assert!(told.contains(r#""name":"Personal","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"}"#), "{told}");
         // Set as other keys are, and what cannot be is refused.

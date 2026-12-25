@@ -44,6 +44,8 @@ const NOT_TEMP: &str = "This is not a temp project. Refresh Projects.";
 const PORTS: u8 = 3;
 /// And of the repositories that projects and works have beside their own.
 const REPOSITORIES: u8 = 4;
+/// And that the Core keeps the updates of its agents, with nothing in it.
+const UPDATES: u8 = 5;
 
 #[derive(Clone, PartialEq)]
 struct Workspace {
@@ -169,6 +171,9 @@ pub(crate) struct Snapshot {
     /// The repositories of the projects and works that have several; none
     /// from a Core that keeps one for each.
     repositories: Option<Kept>,
+    /// Whether the Core keeps the updates of its agents. The list is written
+    /// by whoever asks, which may be of a later version than the Core.
+    updates: bool,
 }
 
 /// The order the rows of a list are in is the person's own; this is what
@@ -300,6 +305,9 @@ impl Snapshot {
                 if let Some(kept) = &self.repositories {
                     w.u32(REPOSITORIES.into()).bytes(&kept.section());
                 }
+                if self.updates {
+                    w.u32(UPDATES.into()).bytes(&[]);
+                }
             }
         }
     }
@@ -331,8 +339,9 @@ impl Snapshot {
         }
         // The sections after the names: the temp projects, how the list is
         // arranged, the ports of its folders, the repositories of its
-        // projects, and whatever a later version adds, which is skipped.
-        let (mut temps, mut arranged, mut tens, mut repositories) = (false, None, None, None);
+        // projects, that the Core keeps its agents' updates, and whatever a
+        // later version adds, which is skipped.
+        let (mut temps, mut arranged, mut tens, mut repositories, mut updates) = (false, None, None, None, false);
         while titles && !r.0.is_empty() {
             let tag = r.u32()?;
             let section = r.bytes()?;
@@ -346,6 +355,10 @@ impl Snapshot {
             }
             if tag == u32::from(REPOSITORIES) {
                 repositories = Some(Kept::read(section)?);
+                continue;
+            }
+            if tag == u32::from(UPDATES) {
+                updates = true;
                 continue;
             }
             if tag != u32::from(TEMPS) || temps {
@@ -376,7 +389,7 @@ impl Snapshot {
         if let Some(kept) = &mut repositories {
             Kept::stand(kept, rows.iter().map(|(w, _)| (w.id.as_str(), w.folder.as_str())));
         }
-        Some(Self { rows, titles, temps, arranged, tens, repositories })
+        Some(Self { rows, titles, temps, arranged, tens, repositories, updates })
     }
 
     /// Each folder once, with the Terminals of every workspace in it. That
@@ -398,7 +411,7 @@ impl Snapshot {
             rows[at].1.extend(ids);
             rows[at].1.sort_unstable();
         }
-        Self { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None }
+        Self { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None, updates: false }
     }
 
     /// For a Bridge, whose other end may be of an earlier version: that
@@ -510,7 +523,7 @@ impl Snapshot {
                 // installed agent as it is, then its other profiles.
                 let installed: Vec<_> = crate::agents::OFFERED.into_iter().filter(|agent| available.iter().any(|name| name == agent.name())).collect();
                 let read = crate::profiles::read();
-                let profiles = read.json(&installed);
+                let profiles = read.json(&installed, self.updates);
                 whole += &format!(",{}", &profiles[1..profiles.len() - 1]);
                 // Since 0.27 what was last started there, by the profile:
                 // that it says it at all tells that it notes starts. And
@@ -598,7 +611,7 @@ impl Data {
             members.entry(workspace).or_insert_with(Vec::new).push(terminal);
         }
         let rows = self.workspaces.iter().map(|w| (w.clone(), members.remove(&w.id).unwrap_or_default())).collect();
-        Snapshot { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None }
+        Snapshot { rows, titles: false, temps: false, arranged: None, tens: None, repositories: None, updates: false }
     }
 
     /// The catalog as every version since 0.15 reads it: one workspace for
@@ -1248,6 +1261,7 @@ impl Catalog {
         snapshot.arranged = Some(arranged);
         snapshot.tens = Some(self.ports.tens().clone());
         snapshot.repositories = Some(self.repositories.kept().clone());
+        snapshot.updates = true;
         for temp in &self.temps {
             let terminals = opened.iter().filter(|(_, workspace)| **workspace == temp.id).map(|(&terminal, _)| terminal).collect();
             snapshot.rows.push((temp.clone(), terminals));
@@ -1855,14 +1869,15 @@ fn made_with(root: &str, branch: &str, folder: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The order of the list, the ports of its folders and the repositories
-    /// of its projects are told beside each other: none is taken for another.
+    /// The order of the list, the ports of its folders, the repositories of
+    /// its projects and that the Core keeps its agents' updates are told
+    /// beside each other: none is taken for another.
     #[test]
-    fn the_order_the_ports_and_the_repositories_of_a_list_are_told_together() {
+    fn the_order_the_ports_the_repositories_and_the_updates_of_a_list_are_told_together() {
         let row = |id: char, folder: &str| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: "Orbit".into(), additional: false, temp: false }, vec![1]);
         let group = || Told { id: "g".repeat(32), name: "Work".into(), color: "blue".into(), projects: vec!["/work/orbit".into()] };
-        for n in 0..8 {
-            let (order, ports, repositories) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
+        for n in 0..16 {
+            let (order, ports, repositories, updates) = (n & 1 != 0, n & 2 != 0, n & 4 != 0, n & 8 != 0);
             let told = Snapshot {
                 rows: vec![row('a', "/work/orbit"), row('b', "/work/orbit-status")],
                 titles: true,
@@ -1870,12 +1885,13 @@ mod tests {
                 arranged: order.then(|| Arranged { added: vec![1, 0], groups: vec![group()] }),
                 tens: ports.then(|| [("/work/orbit-status".to_owned(), 21_340)].into()),
                 repositories: repositories.then(super::super::repositories::tests::full),
+                updates,
             };
             let mut w = Writer::default();
             w.tag(1);
             told.write(&mut w);
             let bytes = w.finish();
-            assert!(Snapshot::read(&mut Reader(&bytes[5..])).unwrap() == told, "order {order}, ports {ports}, repositories {repositories}");
+            assert!(Snapshot::read(&mut Reader(&bytes[5..])).unwrap() == told, "order {order}, ports {ports}, repositories {repositories}, updates {updates}");
         }
     }
 
@@ -1884,7 +1900,7 @@ mod tests {
     #[test]
     fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
         let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
-        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, tens: None, repositories: None };
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true, arranged: None, tens: None, repositories: None, updates: false };
         let mut w = Writer::default();
         w.tag(1);
         snapshot.write(&mut w);
@@ -1899,7 +1915,7 @@ mod tests {
         // no list.
         let mut w = Writer::default();
         w.tag(1);
-        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, tens: None, repositories: None }.without_temps().write(&mut w);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false, arranged: None, tens: None, repositories: None, updates: false }.without_temps().write(&mut w);
         let saved = w.finish();
         let section = later[saved.len()..later.len() - 11].to_vec();
         let mut before = saved.clone();
