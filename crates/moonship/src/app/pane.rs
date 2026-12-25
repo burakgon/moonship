@@ -64,8 +64,9 @@ pub struct Live {
     /// During recovery the previous program may no longer be running.
     /// Don't accept any input until the replacement screen is complete.
     recovering: bool,
-    /// What was last seen before its connection broke, and that one's
-    /// number: shown until the screen that replaces it is complete.
+    /// What was last seen whole, and the number of the connection it came
+    /// by, while the screen that replaces it is on its way: shown until that
+    /// is complete where its connection breaks, or broke before.
     last: Option<(u64, vt::Screen)>,
     /// The window no longer shows it: its thread stops.
     detached: bool,
@@ -105,13 +106,15 @@ impl Live {
         self.incomplete() && !self.keeps()
     }
 
+    /// Whether its connection broke, and what was seen last stays in sight.
     fn keeps(&self) -> bool {
-        self.recovering && (self.last.is_some() || self.screens > 0)
+        self.last.is_some() && self.stream.is_none() || self.recovering && (self.last.is_some() || self.screens > 0)
     }
 
     /// The screen to show, and the connection it came by.
     fn seen(&self) -> (u64, &vt::Screen) {
-        self.last.as_ref().map_or((self.screen_connection, &self.screen), |(by, screen)| (*by, screen))
+        let last = self.last.as_ref().filter(|_| self.keeps());
+        last.map_or((self.screen_connection, &self.screen), |(by, screen)| (*by, screen))
     }
 
     pub fn subscription(&self) -> Option<Subscription> {
@@ -762,7 +765,7 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
                 // The Core starts over: after a resize, or when this fell
                 // behind.
                 Some(Reply::Attached { cols, rows, len }) => {
-                    let seen = live.keeps();
+                    let seen = live.owed == 0 || live.keeps();
                     live.screens += 1;
                     if live.screen.size().0 != cols {
                         live.reflowed += 1;
@@ -790,9 +793,11 @@ fn take(inbox: &mut Queue, live: &Shared, wake: impl FnOnce()) -> bool {
     // comes while a frame waits for the display is drawn with that frame.
     // Woken too when the Terminal ends, or the Core sends the screen anew.
     let done = live.done;
+    if live.owed == 0 {
+        live.last = None;
+    }
     if !was_ready && live.owed == 0 {
         live.recovering = false;
-        live.last = None;
         live.connection.screen_ready(true);
     }
     let wake_now = (!was_ready && live.owed == 0) || done || anew;
@@ -2425,6 +2430,43 @@ mod tests {
         assert_eq!(shared.screen.all_text(), "hello world");
         assert!(shared.changed);
         assert_eq!(shared.version, 1);
+    }
+
+    /// The computer goes away while a screen is on its way anew, as after a
+    /// resize: what was seen last stays in sight, and nothing of the half
+    /// that came. Until it breaks, that half is waited for.
+    #[test]
+    fn a_screen_cut_off_on_its_way_leaves_in_sight_what_was_seen_last() {
+        let live = test_live(5, false);
+        lock(&live).stream = Some(UnixStream::pair().unwrap().0);
+        let mut inbox = Queue::default();
+        let mut comes = |replies: &[Reply]| {
+            replies.iter().for_each(|reply| inbox.push(&reply.encode()));
+            assert!(!take(&mut inbox, &live, || ()));
+        };
+        let output = |bytes: &[u8]| Reply::Output { bytes: bytes.to_vec() };
+        comes(&[output(b"hello")]);
+        assert!(!lock(&live).blank());
+        comes(&[Reply::Attached { cols: 30, rows: 5, len: 5 }, output(b"ag")]);
+        assert!(lock(&live).blank());
+        // What the thread that reads does as the stream ends.
+        lock(&live).stream = None;
+        {
+            let live = lock(&live);
+            assert!(!live.blank());
+            assert_eq!((live.seen().0, live.seen().1.all_text()), (1, "hello".to_owned()));
+        }
+        // It is back, and sends the screen from its beginning.
+        {
+            let mut live = lock(&live);
+            live.stream = Some(UnixStream::pair().unwrap().0);
+            (live.connections, live.owed, live.recovering) = (2, u64::MAX, true);
+        }
+        comes(&[Reply::Attached { cols: 30, rows: 5, len: 5 }, output(b"ag")]);
+        assert_eq!(lock(&live).seen().1.all_text(), "hello");
+        comes(&[output(b"ain")]);
+        let live = lock(&live);
+        assert_eq!((live.seen().0, live.seen().1.all_text(), live.blank(), live.last.is_none()), (2, "again".to_owned(), false, true));
     }
 
     #[test]
