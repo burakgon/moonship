@@ -16,8 +16,11 @@ missing_debug_implementations = "warn"
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+# "fat" in one unit took 538 s where this takes 117 s, for the same speed: the
+# Core and the Keeper spend 1222 ms and 1230 ms on six kinds of output of 42 MB.
+# The program is 12 % larger, and 4 % once it is packed (25 December 2026).
+lto = "thin"
+codegen-units = 16
 strip = true
 # The Core needs no unwinding: if it dies, the Keeper restarts it and every
 # screen is rebuilt exactly (ADR-0005). Aborting keeps the binary smaller.
