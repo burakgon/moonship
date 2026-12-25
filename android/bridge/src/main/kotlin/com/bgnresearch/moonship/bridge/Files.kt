@@ -25,6 +25,11 @@ data class RemoteFile(
     val directory get() = (mode ?: 0) and 0xf000 == 0x4000
     val regular get() = (mode ?: 0) and 0xf000 == 0x8000
     val link get() = (mode ?: 0) and 0xf000 == 0xa000
+
+    companion object {
+        /** One that is known by its [path] alone. */
+        fun folder(path: String) = RemoteFile(path, null, null, 0x4000, null, null)
+    }
 }
 
 data class Directory(val path: String, val files: List<RemoteFile>) {

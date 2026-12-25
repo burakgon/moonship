@@ -261,6 +261,18 @@ class RepositoryFilesTest {
         assertEquals(files[0], files[0].near("/", listOf(only)))
     }
 
+    /** Files shows the others over the folder it opens with, as long as that is one of theirs: not once the shell went elsewhere. */
+    @Test fun filesLeadsToTheOthersFromAFolderOfTheirs() {
+        val work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        fun seen(row: WorkspaceInfo, at: String) = row.present.seenFrom(at, row.folder).map { it.name }
+        val beside = row("beside", 1)
+        assertEquals(listOf("server"), seen(beside, "$work/web"))
+        assertEquals(listOf("web"), seen(beside, "$work/server"))
+        assertEquals(listOf("web", "server"), seen(beside, "$work/web/src"))
+        for (at in listOf("/home/dev", "/", "/home/dev/server")) assertEquals(at, emptyList<String>(), seen(beside, at))
+        assertEquals(listOf("api", "web"), seen(row("inside a folder", 1), "/home/dev/Moonship Workspaces/acme-0000/fix"))
+    }
+
     /** Two tabs of the same name say which repository the other one is of. */
     @Test fun aTabSaysTheRepositoryWhereTwoAreCalledTheSame() {
         assertEquals("README.md", shortest("server/README.md", listOf("src/a.rs")))

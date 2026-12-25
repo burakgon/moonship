@@ -202,10 +202,11 @@ private fun FileList(
                 it.name.contains(page.query, ignoreCase = true)
         }
     }
-    // Where Files opens, the project's other repositories come first; those that lie in this folder stand there alone. The only one is a folder of it as any.
+    // Where Files opens, the project's other repositories come first, as long as that is a folder of theirs; those that lie in it stand there alone. The only one
+    // is a folder of it as any.
     val several = page.terminal?.let { page.host.projects.listing.workspace(it.id) }?.let { page.host.ships.repositories(it.id) }
     val repositories = if (several == null || search || folder?.path != page.initial) emptyList() else
-        page.terminal.repositories.filter { it.folder != page.initial }
+        page.terminal.repositories.seenFrom(page.initial, page.terminal.workspaceFolder)
     val apart = repositories.mapTo(HashSet()) { it.folder }
     LaunchedEffect(several) { several?.look() }
     val here = if (apart.isEmpty()) entries else entries.filter { it.path !in apart }
@@ -269,7 +270,9 @@ private fun FileList(
             if (repositories.isNotEmpty()) {
                 item("repositories") { Section(t(R.string.repositories), Modifier.padding(horizontal = 13.dp)) }
                 items(repositories, key = { "repository " + it.id }) { one ->
-                    RepositoryFolder(one, several?.looks?.get(one.id)?.changed == true, enabled = !page.busy) { page.visit(one.folder) }
+                    RepositoryFolder(one, several?.looks?.get(one.id)?.changed == true, enabled = !page.busy, options = { page.selected = RemoteFile.folder(one.folder) }) {
+                        page.visit(one.folder)
+                    }
                     Rule()
                 }
                 if (here.isNotEmpty()) item("here") { Section(t(R.string.repositories_here), Modifier.padding(horizontal = 13.dp)) }
@@ -382,13 +385,16 @@ private fun FileList(
 
 /** Another repository of the project, above the files of the folder. */
 @Composable
-private fun RepositoryFolder(one: ProjectRepository, changed: Boolean, enabled: Boolean, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag("file-repository-${one.name}").clickable(enabled, role = Role.Button, onClick = open)
-        .padding(start = 19.dp, end = 23.dp).heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun RepositoryFolder(one: ProjectRepository, changed: Boolean, enabled: Boolean, options: () -> Unit, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth().testTag("file-repository-${one.name}")
+        .combinedClickable(role = Role.Button, onLongClick = options, enabled = enabled, onClick = open)
+        .padding(start = 19.dp, end = 6.dp).heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
         Glyph(G.Folder, tint = ink.tint)
-        Text(visibleText(one.name), Modifier.weight(1f).padding(horizontal = 13.dp, vertical = 9.dp), maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
+        val name = visibleText(one.name)
+        Text(name, Modifier.weight(1f).padding(horizontal = 13.dp, vertical = 9.dp), maxLines = 2, overflow = TextOverflow.MiddleEllipsis,
             fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium)
         if (changed) ChangesDot()
+        Tool(G.Ellipsis, t(R.string.options) + " " + name, Modifier.testTag("file-repository-options-${one.name}"), enabled = enabled, color = ink.muted, onClick = options)
     }
 }
 

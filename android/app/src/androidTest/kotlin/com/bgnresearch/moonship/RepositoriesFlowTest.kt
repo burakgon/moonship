@@ -362,6 +362,37 @@ internal class RepositoriesFlowTest : Tour() {
         holds("head -1 '${server.folder}/src/db.py' | grep -q '^# elsewhere'", "WRITTEN there")
     }
 
+    /** Files over a chat names a file and another repository to its agent, by the way from where that works. With `claude=chat` too. */
+    @Test fun aPathFromFilesGoesIntoTheWordsOfAChat() {
+        begin(workspaces = 7)
+        val room = chat("Ask for the password")
+        trust(room)
+        wait("chat-field")
+        node("chat-field").performTextReplacement("Compare")
+        hide()
+        val server = ui.runOnUiThread<ProjectRepository> { session.repositories.single { it.name == "server" } }
+        fun insert(options: () -> Unit) {
+            main { fleet.open(FileBrowser(host, session)) }
+            wait("file-repository-server")
+            options()
+            wait("file-insert")
+            tap("file-insert")
+            wait("chat-field")
+        }
+        insert { hold("file-repository-server") }
+        assertEquals("Compare @../server ", ui.runOnUiThread<String> { room.draft })
+        insert { tap("file-repository-options-server") }
+        assertEquals("Compare @../server @../server ", ui.runOnUiThread<String> { room.draft })
+        main {
+            val files = FileBrowser(host, session)
+            assertTrue(files.canInsert)
+            files.insert(fleet, "${server.folder}/src/db.py")
+            files.close()
+        }
+        assertEquals("Compare @../server @../server @../server/src/db.py ", ui.runOnUiThread<String> { room.draft })
+        main { room.write("") }
+    }
+
     /** What was told of the request of the second one names it, and a press leads to its page. */
     @Test fun whatIsToldOfARequestLeadsToItsRepository() {
         begin(workspaces = 5)

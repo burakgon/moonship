@@ -24,6 +24,10 @@ import kotlinx.coroutines.coroutineScope
 internal val Session.repositories: List<ProjectRepository>
     get() = host.projects.listing.workspace(id)?.repositories.orEmpty().filterNot { it.missing }
 
+/** Those of them to go to from the folder [at], where Files opens: each but that one itself, as long as it is in one of them or in the workspace's own [folder]. */
+internal fun List<ProjectRepository>.seenFrom(at: String, folder: String): List<ProjectRepository> =
+    if ((map { it.folder } + folder).none { it.isNotEmpty() && at.under(it) != null }) emptyList() else filter { it.folder != at }
+
 /** Says of a repository that it has changes, where its files are listed. */
 @Composable
 internal fun ChangesDot() {
