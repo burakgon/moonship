@@ -1,5 +1,66 @@
 # Moonship release notes
 
+## 0.42.0 · 2026-12-25
+
+- A project can have several Git repositories, such as a website and its server. Every agent in it works in all of them, New Branch makes a branch in each at once, and Changes shows each under its name with its commits and its pull request. Each was a project of its own, and an agent in one knew nothing of the other.
+
+### Several repositories in one project
+
+- Add a folder that holds repositories, such as acme with web and server in it, and Moonship finds them by itself while there are eight or fewer. Such a folder had no changes and no branches, and its page offered to make it one repository around the others.
+- Add Repository… in the menu of a project takes another one of your projects into it, or any folder of the same computer, with Undo. A repository can be in two projects. What you take out again stays on the disk as it is, and brings back what you had written for it when you add it again.
+- New Branch makes a branch of one name in each repository, each from its usual branch or from one you choose. They stand in the new workspace as they stand on your disk, so an agent, a script or a compose file finds ../server where it always was. If one cannot be made, none is, and you read why.
+- New Work says what it is about, “New Branch: main, in web and server”. Its details have a tick for each repository, and the next new work has them as you left them. One you left out joins later, from the menu of the workspace’s row.
+- What stands beside the repositories in a folder without Git, such as a README or a compose file, is copied into the new workspace. A folder of more than 200 MB or 5,000 files stays out, and the card says so.
+- The setup of each repository runs in its own folder, one after the other, before the agent starts. One that fails is named, and you run that one again or go on without it.
+- Before you delete such a workspace, its card says of each repository what is lost and what is kept. While one of them has a merge under way or a file still changes, nothing is deleted. Clean Up calls it merged once every repository with commits of its own is.
+- A project’s page in Settings has its repositories, to add one or take one out. Setup, Git hooks and what new work starts from stand there under the name of each.
+- A scheduled task works in every repository of its project, on a branch in each. Its run counts the files of all, and names a repository it had to go without, as when its drive is away. A task you made for a folder without Git goes on working in that folder itself.
+
+### Changes, commits and pull requests of several
+
+- Changes shows each repository with its files, its counts, what is to be pushed and its pull request. One button takes the one that is chosen, “Commit 3 Files in web”, and its menu commits or pushes in all of them. The words you typed for one are there again when you come back to it.
+- The page of a diff says which repository it is of, and leads on to the next at its end: “Next: server, 1 file”. Files has each repository as a folder at its top. Find file, Search and @ find the files of all of them, and one that an answer names as ../server/src/draw.rs opens too.
+- What a turn changed is one button for all, “6 files in web and server”. Going back takes the files back in all of them or in none, and where one cannot go back you read which and why. In those beside the chat’s own, what you changed between turns, or another agent changed, stays.
+- What ran under an answer names its repository: “cargo test in web”.
+- Each repository has a pull request of its own, and its page leads to those it goes with. A row of the list shows the one that wants a look most, and a notification names its repository, as “server #8 Keep the login”.
+- The notes you write on lines in several repositories are one list and go to an agent in one message, each under the name of its repository.
+
+### Agents in several repositories
+
+- Claude Code, Codex, Antigravity, Gemini CLI and Qwen Code are given every folder as they start, in a chat and in a terminal, so that they do not ask about each file in the second one. Every agent is told which repositories there are, where each lies, and that each has its own branch and commits.
+- One card asks about trust for all folders of the project that you have not said yes to yet, and names them. Your yes is for those alone. An agent in a folder that holds the repositories asks about that folder, and about one you added from elsewhere.
+- A repository that you add while a conversation goes on is there from your next message on, and the chat says so above it.
+- An agent that sleeps wakes with every repository it had, and so it does after a restart of the computer.
+
+### On the command line
+
+- “moonship projects repositories FOLDER” lists a project’s repositories; “add PATH” and “remove PATH” change that. “projects ship ID --repositories” says what waits in each.
+- “projects create” takes “--repositories ID,ID” and “--from ID KEY”, and “projects join ID REPOSITORY” adds one to a workspace that is there.
+- “moonship review --repository NAME” and the agents’ tools read any repository of their project by its name.
+
+### In the window
+
+- Drag an agent in the sidebar to where you want it among the agents of its folder. Its tab goes there too, in every window and on your phones. A pinned one stays above the others.
+- A note on a line opens what it was written on, be it a commit, the whole branch or what is not committed. It led to the wrong lines while another diff was in front, and away from the files of a pull request.
+- Copy Terminal Number, in the menu of a tab or of an agent in the list, in File and in Search, copies the number by which one agent asks another: “moonship ask @20”. Nothing in the window said it.
+- A narrow diff has the list of your notes in its “…”. There was no way to it.
+- What you type after you closed a new tab that was still opening goes to the terminal in front. It was kept for the tab that was gone, and lost with it.
+- While a merge waits with files in conflict, a narrow panel cuts the names of the branches in “Take …” and leaves the file’s whole.
+- While Moonship connects another computer again, as after a change of the network, its rows stay for 20 seconds and a press on one counts: it opens as soon as that computer answers. So does a press on a notification from there. The press did nothing, and a second later the rows were gone.
+
+### Agents and chats
+
+- A repository inside another is no file of the outer one: Stage All, a commit and a discard there leave it as it is. Git took it as a link to a commit nobody could fetch.
+- Several workspaces begun at once in one repository all keep what Moonship notes of their branches. Now and then one lost it on a Mac: its pull request then went to the wrong branch, and its deletion left the branch.
+- A workspace whose making was cut off, as when the computer went off, can be deleted. It said it was locked in Git.
+- A workspace that could not be made says why, as “No space left on the disk.” It said that the result is uncertain.
+- New Branch works in a project whose folder is a worktree of a repository that is kept bare. It failed there and left the new worktree behind.
+- In a chat with Codex, Accept Edits and Auto leave the network access that your own settings give Codex’s sandbox. They took it away.
+- Going back in a chat with Codex, forking it or asking on the side keeps the folders you had given that conversation with “/add-dir”.
+- A fork or a side question from a chat leaves in front what you went to meanwhile: it opens behind, in the list, and is there also where you went to another computer. It took the front, and what you typed next went to it.
+- A project whose folder has no Git is asked about trust once, not at every New Branch.
+- An agent whose question stands only on its own screen shows in the list that it waits for you, as when Claude Code asks in its terminal whether you trust a folder, also as it wakes. It stood there as quiet.
+
 ## 0.41.1 · 2026-12-25
 
 - New Temp Project (⇧⌘N, Ctrl+Alt+N on Linux) always opens in your home folder. It took the folder of whatever was in front, so the same key opened a shell in another place each time. For another folder there is New Temp Project Here in Files.
