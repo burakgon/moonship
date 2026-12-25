@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use patience::{PATIENCE, comes, found, patience};
+use patience::{PATIENCE, comes, found, patience, rest};
 
 /// The user's shell in a test: bash, reading no startup file, the
 /// system's either. A login shell that read /etc/profile would put the
@@ -1024,12 +1024,13 @@ fn dropped(path: &std::path::Path) -> String {
 fn see(app: &mut App, what: &str) {
     let deadline = patience();
     loop {
+        let began = std::time::Instant::now();
         let scene = app.scene();
         if scene.contains(what) {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "missing {what} in {scene}");
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        rest(began);
     }
 }
 
@@ -2001,6 +2002,7 @@ impl App {
         }
         let (command, deadline) = (format!("click-on {what}"), patience());
         loop {
+            let began = std::time::Instant::now();
             let answer = self.answer(&command);
             if answer.starts_with("ok") {
                 // The card takes no press just as its rows move: again then.
@@ -2011,7 +2013,7 @@ impl App {
             }
             let waits = answer.starts_with("error missing ") && std::time::Instant::now() < deadline;
             assert!(waits, "{command}: {}", answer.replace("\\n", "\n"));
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            rest(began);
         }
     }
     /// Goes back to the tab a workspace was left at, by the number its row

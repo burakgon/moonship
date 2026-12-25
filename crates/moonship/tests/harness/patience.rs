@@ -21,12 +21,21 @@ pub fn patience() -> Instant {
     Instant::now() + PATIENCE
 }
 
+/// Leaves the computer to others before the next look, for as long as the
+/// one that `began` then took: it may have begun a program, or had a window
+/// lay out all it shows, and a test that waits is to have half of what it
+/// could take at the most.
+pub fn rest(began: Instant) {
+    std::thread::sleep(began.elapsed().clamp(Duration::from_millis(10), Duration::from_millis(250)));
+}
+
 /// What `look` finds, looked for until it is there; none if it never is.
 pub fn found<T>(mut look: impl FnMut() -> Option<T>) -> Option<T> {
     let deadline = patience();
     loop {
+        let began = Instant::now();
         match look() {
-            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            None if Instant::now() < deadline => rest(began),
             found => return found,
         }
     }

@@ -17,13 +17,14 @@ mod drive;
 /// what was seen last where none came.
 #[track_caller]
 fn until<T>(what: &str, mut ask: impl FnMut() -> Result<T, String>) -> T {
-    let began = Instant::now();
+    let deadline = patience();
     loop {
+        let began = Instant::now();
         match ask() {
             Ok(found) => return found,
-            Err(seen) => assert!(began.elapsed() < Duration::from_secs(60), "waited in vain for {what}: {seen}"),
+            Err(seen) => assert!(Instant::now() < deadline, "waited in vain for {what}: {seen}"),
         }
-        std::thread::sleep(Duration::from_millis(10));
+        rest(began);
     }
 }
 
@@ -455,7 +456,9 @@ fn is_a_shell(ms: &Moonship, id: &str) {
         let told: Vec<&str> = line.split('\t').collect();
         wanted([told[2], told[4], told[6]] == ["sh", "-", "-"], || line.clone())
     });
-    assert!(!Wire::new(ms).runs(id).1);
+    // What is asked before it closes looks for itself, and may see the agent
+    // end a moment longer.
+    until("nothing that would end", || { let told = Wire::new(ms).runs(id); wanted(!told.1, || format!("{told:?}")) });
 }
 
 /// A chat rests by itself. It is no agent to put to sleep, however it was

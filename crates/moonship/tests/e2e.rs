@@ -7,7 +7,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use patience::{PATIENCE, at_once, comes, patience};
+use patience::{PATIENCE, at_once, comes, patience, rest};
 
 const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
 /// Talking's lines, by default: on a Mac the Mac's own recognizer hears;
@@ -330,13 +330,14 @@ impl Moonship {
     fn wait_for_screen(&self, id: &str, mut wanted: impl FnMut(&[&str]) -> bool) {
         let deadline = patience();
         loop {
+            let began = Instant::now();
             let screen = self.ok(&["read", id]);
             let rows: Vec<&str> = screen.lines().collect();
             if wanted(&rows) {
                 return;
             }
             assert!(Instant::now() < deadline, "the screen never showed it:\n{screen}");
-            std::thread::sleep(Duration::from_millis(10));
+            rest(began);
         }
     }
 }
@@ -391,12 +392,13 @@ impl AppWindow {
     fn frame_until(&mut self, ms: &Moonship, wanted: impl Fn(&[u8]) -> bool) -> (usize, usize, Vec<u8>) {
         let deadline = patience();
         loop {
+            let began = Instant::now();
             let frame = self.frame(ms);
             if wanted(&frame.2) {
                 return frame;
             }
             assert!(Instant::now() < deadline, "the window never showed it");
-            std::thread::sleep(Duration::from_millis(20));
+            rest(began);
         }
     }
 }
@@ -452,12 +454,13 @@ impl AppWindow {
     fn describe_until(&mut self, wanted: impl Fn(&Described) -> bool) -> Described {
         let deadline = patience();
         loop {
+            let began = Instant::now();
             let described = self.describe();
             if wanted(&described) {
                 return described;
             }
             assert!(Instant::now() < deadline, "the App never described it: {:?}", described.0);
-            std::thread::sleep(Duration::from_millis(20));
+            rest(began);
         }
     }
 
