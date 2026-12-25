@@ -1,0 +1,311 @@
+"""Tries tools/release.py from the version's commit to its being public, with a GitHub of its own:
+
+    python3 -I tools/test-release.py
+
+Git, main, the tags and the commit are real, in clones of this repository; GitHub's releases are a stand-in
+that keeps them in a file. What takes minutes (compilers, Apple, the suites) leaves small files in its place.
+"""
+import json
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import release  # noqa: E402
+from land import content, git  # noqa: E402
+from road import Stop  # noqa: E402
+
+GH = '''#!/usr/bin/python3 -I
+import fcntl, hashlib, json, pathlib, sys
+one_at_a_time = open(__file__); fcntl.flock(one_at_a_time, fcntl.LOCK_EX)
+state = pathlib.Path(__file__).with_name("github.json"); all = json.loads(state.read_text()); words = sys.argv[1:]
+def after(name): return words[words.index(name) + 1] if name in words else None
+if words[0] == "api": print(json.dumps(all["may"])); sys.exit(0)
+kind, tag = words[1], words[2]; one = all["releases"].get(tag); all["said"].append(" ".join(words[:3]))
+if kind == "view":
+    state.write_text(json.dumps(all)); print(json.dumps(one)) if one else sys.exit("release not found"); sys.exit(0)
+if kind == "create":
+    assert one is None and "--draft" in words
+    one = all["releases"][tag] = {"isDraft": True, "assets": []}
+if kind in ("create", "edit"):
+    if after("--title"): one.update(name=after("--title"), body=pathlib.Path(after("--notes-file")).read_text(), target=after("--target"))
+    if "--draft=false" in words: one["isDraft"] = False
+if kind == "upload":
+    if all["hiccups"]: all["hiccups"] -= 1; state.write_text(json.dumps(all)); sys.exit("the connection was reset")
+    for path in map(pathlib.Path, words[3:words.index("--clobber")]):
+        whole = path.read_bytes()[: -1 if path.name == all["spoils"] else None]
+        one["assets"] = [a for a in one["assets"] if a["name"] != path.name] + [{"name": path.name, "size": len(whole), "digest": "sha256:" + hashlib.sha256(whole).hexdigest(), "state": "uploaded"}]
+state.write_text(json.dumps(all))
+'''
+
+
+class Quick(release.Release):
+    """A release whose long steps leave small files of the right names."""
+
+    def ask(self):
+        with (self.folder / "logs/before.txt").open("a") as log:
+            self.may_publish(release.Hand(self.road, release.Step("before", None), log))
+
+    def write(self, *names):
+        for name in names:
+            (self.files / name).write_text(f"{name} of {self.commit}\n")
+
+    def linux_programs(self, hand):
+        pass
+
+    mac_program = parts = make_app = app_tests = apple = linux_programs
+
+    def there(self, hand, *words, stdin=None):
+        hand.say("there", *words)
+
+    def helpers(self, hand):
+        return {}
+
+    def earlier(self, hand):
+        return ["/kept/Moonship-0.41.1.zip"]
+
+    def list_programs(self, hand):
+        names = ("linux-x86_64", "linux-aarch64", "macos-arm64")
+        self.write(*[f"moonship-server-{name}.gz" for name in names])
+        (self.made / "servers.txt").write_text("".join(f"{name} {(self.files / f'moonship-server-{name}.gz').stat().st_size} {release.sha(self.files / f'moonship-server-{name}.gz')}\n" for name in names))
+
+    def archives(self, hand):
+        self.write(f"Moonship-{self.version}.zip", f"Moonship-{self.version}.tar.xz")
+
+    def updates(self, hand):
+        delta = f"Moonship-0.41.1-to-{self.version}.delta"
+        self.write(delta)
+        said = lambda name: f"{(self.files / name).stat().st_size} {release.sha(self.files / name)} https://github.com/x/{name}"
+        (self.files / "update.txt").write_text(f"version {self.version}\nurl https://github.com/x/Moonship-{self.version}.zip\nxz {said(f'Moonship-{self.version}.tar.xz')}\ndelta 0.41.1 abc {said(delta)}\n")
+        return [delta]
+
+    def image(self, hand):
+        self.write("Moonship.dmg")
+
+    def linux_package(self, hand):
+        name = f"Moonship-{self.version}-linux-x86_64.tar.xz"
+        self.write(name, "linux-x86_64.txt.sig", "linux-release.pem")
+        (self.files / "linux-x86_64.txt").write_text(f"moonship-linux-x86_64-v1 {self.version} {(self.files / name).stat().st_size} {release.sha(self.files / name)}\n")
+
+
+class World:
+    """A home, everybody's main and GitHub's releases, in a folder that goes."""
+
+    def __init__(self, folder):
+        self.folder, self.home, self.public = folder, folder / "home", folder / "public.git"
+        git(release.ROOT, "clone", "-q", "--bare", "--shared", release.ROOT, self.public)
+        head = git(release.ROOT, "rev-parse", "HEAD")
+        git(self.public, "update-ref", "refs/heads/main", head)
+        # The tags of the real one that lead here, but none that would be this release's own.
+        git(release.ROOT, "clone", "-q", "--shared", "--branch", "main", self.public, self.home)
+        for key, value in (("user.name", "Ada"), ("user.email", "ada@example.com")):
+            git(self.home, "config", key, value)
+        self.version = re.search(r'^version = "(.*)"$', git(self.home, "show", "HEAD:Cargo.toml"), re.M)[1]
+        if f"v{self.version}" not in git(self.home, "tag", "--list").split("\n"):
+            git(self.home, "tag", "-a", f"v{self.version}", "-m", "the last one")
+        a, b, c = self.version.split(".")
+        self.next = f"{a}.{b}.{int(c) + 1}"
+        self.gh = folder / "gh"
+        self.gh.write_text(GH)
+        self.gh.chmod(0o755)
+        self.github = folder / "github.json"
+        self.github.write_text(json.dumps({"releases": {}, "said": [], "hiccups": 0, "spoils": None, "may": True}))
+        self.notes = folder / "notes.txt"
+        self.notes.write_text("Something new.\n\n- It is here.\n")
+        self.conf = {"home": str(self.home), "public": str(self.public), "build": str(folder / "build"), "place": str(folder / "place"), "gh": str(self.gh), "there": "/usr/bin/false", "here": str(folder / "here.json"),
+                     "range": ["/usr/bin/true"], "update-mac": ["/bin/echo", "from {old} to {new}, {how}"], "update-linux": ["/bin/echo", "well"], "computers": ["/bin/echo", "hello"], "own-mac": ["/bin/echo", "{how}: well"],
+                     "linux": ["/bin/echo", "     Running a (b)\ntest result: ok. 5000 passed; 0 failed"], "mac": ["/bin/echo", "     Running a (b)\ntest result: ok. 4800 passed; 0 failed"], "clippy-mac": ["/bin/echo", "    Finished well"]}
+        self.asked = {"version": self.next, "notes": str(self.notes), "trial": None, "until": "everywhere", "stands": {}, "base": None}
+        self.said = []
+
+    def go(self, **more):
+        (self.folder / "here.json").write_text(json.dumps(self.conf))
+        self.asked.update(more)
+        folder = self.home / "target/parity/releases" / (self.asked["trial"] or self.next)
+        folder.mkdir(parents=True, exist_ok=True)
+        one = Quick(self.conf, folder, self.asked)
+        self.said.clear()
+        one.road.tell = lambda *words: self.said.append(" ".join(map(str, words)))
+        try:
+            well = one.run()
+        except Stop as why:
+            self.said.append(f"STOPPED: {why}")
+            well = False
+        self.last = one
+        return well
+
+    def set(self, **more):
+        self.github.write_text(json.dumps({**json.loads(self.github.read_text()), **more}))
+
+    def told(self, words):
+        return any(words in line for line in self.said)
+
+    def began(self):
+        return [line.split()[1] for line in self.said if line.endswith(" begins")]
+
+    @property
+    def main(self):
+        return git(self.public, "rev-parse", "refs/heads/main")
+
+    @property
+    def tag(self):
+        return git(self.public, "rev-parse", "-q", "--verify", f"refs/tags/v{self.next}^{{commit}}", may_fail=True)
+
+    @property
+    def there(self):
+        return json.loads(self.github.read_text())["releases"].get(f"v{self.next}")
+
+    def land(self, name):
+        """Another brings a commit onto everybody's main."""
+        other = self.folder / name
+        git(self.folder, "clone", "-q", "--shared", "--branch", "main", self.public, other)
+        for key, value in (("user.name", "Grace"), ("user.email", "grace@example.com")):
+            git(other, "config", key, value)
+        (other / f"{name}.txt").write_text(name)
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", f"Add {name}")
+        git(other, "push", "-q", "origin", "HEAD:refs/heads/main")
+        return git(other, "rev-parse", "HEAD")
+
+
+def nothing_public(world):
+    return world.tag is None and (world.there is None or world.there["isDraft"])
+
+
+def whole(world):
+    """From main's head to everybody, once: main and the tag at the version's commit, every file, nothing done twice."""
+    before = world.main
+    assert world.go(), world.said
+    commit = world.last.commit
+    assert world.main == commit == world.tag and git(world.public, "rev-parse", f"{commit}^") == before
+    assert git(world.public, "cat-file", "-t", f"refs/tags/v{world.next}") == "tag" and git(world.public, "log", "-1", "--format=%an %s", commit) == f"Ada Make it {world.next}"
+    assert not world.there["isDraft"] and len(world.there["assets"]) == 14 and world.there["body"].startswith(f"## {world.next} · ") and world.told(f"PUBLIC: Moonship {world.next}")
+    assert world.told("update: well") and git(world.home, "rev-parse", "HEAD") == commit
+    said = json.loads(world.github.read_text())["said"]
+    assert world.go() and world.began() == [] and json.loads(world.github.read_text())["said"] == said, "a release that is out was touched again"
+
+
+def a_proof_falls(world):
+    world.conf["update-linux"] = ["/bin/sh", "-c", "echo it lost a Terminal; exit 1"]
+    assert not world.go() and world.told("FELL update-linux") and world.told("it lost a Terminal") and nothing_public(world), world.said
+    commit = world.last.commit
+    world.conf["update-linux"] = ["/bin/echo", "well"]
+    assert world.go() and world.tag == commit and "update-linux" in world.began() and not {"version", "linux-tests", "list", "linux-package"} & set(world.began()), world.said
+
+
+def a_test_falls(world):
+    fell = "     Running a (b)\ntest far::away ... FAILED\ntest result: FAILED. 4999 passed; 1 failed"
+    world.conf["linux"] = ["/bin/echo", fell]
+    assert not world.go() and world.told("fell: far::away") and nothing_public(world), world.said
+    world.conf["linux"] = ["/usr/bin/false"]
+    assert not world.go() and world.told("fell in ") and world.told("far::away") and nothing_public(world), world.said
+    assert not world.go(stands={"far::away again": "another name"}) and nothing_public(world)
+    assert world.go(stands={"far::away": "it wants a clock that this computer has not"}) and world.tag, world.said
+
+
+def known_from_below(world):
+    """What passed on the commit under the version's is not run again; where the version's changes more, it is."""
+    for part, passed in (("linux", 5001), ("mac", 4801)):
+        place = world.home / "target/parity/passed"
+        place.mkdir(parents=True, exist_ok=True)
+        (place / f"{content(world.home, world.main, part)}-{part}.json").write_text(json.dumps({"part": part, "commit": world.main, "passed": passed, "fell": {}, "stand": {}, "log": "x", "at": "today"}))
+    world.conf["linux"] = world.conf["mac"] = ["/usr/bin/false"]
+    assert world.go(until="proofs") and "5001 passed" in world.last.left("linux-tests") and world.main != world.last.commit and world.there is None, world.said
+
+
+def a_longer_proof(world):
+    """It is asked for only by what changes what it proves, and holds the release as every other."""
+    world.conf["long"] = {"boats": {"after": "app", "touches": "^boats/", "may": 60, "run": ["/usr/bin/false"]}, "notes": {"after": "linux-package", "touches": "^CHANGELOG", "may": 60, "run": ["/bin/sh", "-c", "echo {old} to {new}; exit 1"]}}
+    assert not world.go() and world.told("FELL notes") and not world.told("FELL boats") and nothing_public(world), world.said
+    world.conf["long"]["notes"]["run"] = ["/bin/echo", "from {old} to {new}"]
+    assert world.go() and world.tag and world.last.left("notes") == f"from {world.version} to {world.next}" and world.last.left("boats") == "nothing of what it proves has changed", world.said
+
+
+def main_moves_before(world):
+    """Another was quicker: the version is made anew on what main has now."""
+    assert world.go(until="proofs")
+    first, landed = world.last.commit, world.land("sails")
+    assert world.go(until="everywhere") and world.last.commit != first and git(world.public, "rev-parse", f"{world.tag}^") == landed, world.said
+
+
+def main_moves_after(world):
+    """Once the version is on main, others go on: the release stays the commit it was tried as."""
+    assert world.go(until="main") and world.main == world.last.commit, world.said
+    world.conf["update-mac"] = ["/usr/bin/false"]
+    assert not world.go(until="everywhere") and nothing_public(world), world.said
+    commit, landed = world.last.commit, world.land("oars")
+    world.conf["update-mac"] = ["/bin/echo", "well"]
+    assert world.go() and world.tag == commit and world.main == landed and "version" not in world.began(), world.said
+
+
+def files_go_wrong(world):
+    world.set(spoils="Moonship.dmg")
+    assert not world.go() and world.told("GitHub has other files: ['Moonship.dmg']") and nothing_public(world), world.said
+    world.set(spoils=None, hiccups=1)
+    world.last.road.forget("send-image")
+    assert world.go() and world.tag and world.told("send-image once more: "), world.said
+
+
+def a_file_too_many(world):
+    assert not world.go(until="send-programs") or True
+    there = json.loads(world.github.read_text())
+    there["releases"][f"v{world.next}"]["assets"].append({"name": "stray.txt", "size": 1, "digest": "sha256:0", "state": "uploaded"})
+    world.github.write_text(json.dumps(there))
+    assert not world.go(until="everywhere") and world.told("stray.txt") and nothing_public(world), world.said
+
+
+def it_is_out_already(world):
+    git(world.public, "tag", "-a", f"v{world.next}", "-m", "another's", "refs/heads/main")
+    before = world.main
+    assert not world.go() and world.told("is public already") and world.there is None and world.main == before, world.said
+
+
+def nobody_may_write(world):
+    """A login that is gone is said before anything is built."""
+    world.set(may=False)
+    assert not world.go() and world.told("STOPPED: gh may not write to the repository") and world.began() == [], world.said
+
+
+def another_key(world):
+    key = world.home / "tools/linux-release.pem"
+    key.write_text(key.read_text().replace("MCow", "MCox"))
+    git(world.home, "commit", "-q", "-am", "Another key")
+    git(world.home, "push", "-q", "origin", "main")
+    before = world.main
+    assert not world.go() and world.told("the key that signs the Linux packages is another") and nothing_public(world) and world.main == before, world.said
+
+
+def the_range_is_not_fit(world):
+    world.conf["range"] = ["/bin/sh", "-c", "echo a private name; exit 1"]
+    before = world.main
+    assert not world.go() and world.told("a private name") and world.main == before and world.there is None, world.said
+
+
+def something_is_missing(world):
+    Quick.image, was = lambda self, hand: None, Quick.image
+    try:
+        assert not world.go() and world.told("Moonship.dmg") and nothing_public(world), world.said
+    finally:
+        Quick.image = was
+
+
+def main():
+    cases = [whole, a_proof_falls, a_test_falls, known_from_below, a_longer_proof, main_moves_before, main_moves_after, files_go_wrong, a_file_too_many, it_is_out_already, nobody_may_write, another_key, the_range_is_not_fit, something_is_missing]
+    named = [case for case in cases if case.__name__ in sys.argv[1:]] or cases
+    for case in named:
+        began = time.time()
+        folder = pathlib.Path(tempfile.mkdtemp(prefix="release-")).resolve()
+        try:
+            case(World(folder))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        print(f"as it should: {case.__name__.replace('_', ' ')} ({time.time() - began:.1f} s)", flush=True)
+
+
+if __name__ == "__main__":
+    main()

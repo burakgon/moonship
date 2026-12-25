@@ -4,7 +4,8 @@
 #   tools/bundle.sh target/release/moonship target
 #
 # Every bundle includes Chromium. A release supplies the signing identity
-# for nested code as the third argument.
+# for nested code as the third argument, and the folders of the programs that
+# hear and that draw (tools/hear.sh, tools/draw.sh), built before, after it.
 # Signed ad hoc, by no one's identity: macOS runs it on the Mac that made
 # it. A release for others is signed with a Developer ID and notarized.
 #
@@ -135,8 +136,12 @@ sh "$(dirname "$0")/../mobile/Scripts/direct.sh" "$whole/Moonship.app" "${3:--}"
 # The program that hears speech with a Whisper model on this computer
 # (tools/hear.sh, ADR-0045) and the one that draws a chat's diagrams and
 # formulas (tools/draw.sh, ADR-0054), signed as the browser's helpers are.
-sh "$(dirname "$0")/hear.sh" "$whole/Moonship.app/Contents/Helpers" >/dev/null
-sh "$(dirname "$0")/draw.sh" "$whole/Moonship.app/Contents/Helpers" >/dev/null
+if [ $# -ge 5 ]; then
+	cp -p "$4"/* "$5"/* "$whole/Moonship.app/Contents/Helpers/"
+else
+	sh "$(dirname "$0")/hear.sh" "$whole/Moonship.app/Contents/Helpers" >/dev/null
+	sh "$(dirname "$0")/draw.sh" "$whole/Moonship.app/Contents/Helpers" >/dev/null
+fi
 mv "$whole/Moonship.app/Contents/Helpers"/LICENSE-*.txt "$whole/Moonship.app/Contents/Resources/"
 for helper in moonship-hear moonship-draw; do
 	if [ "${3:--}" = - ]; then

@@ -88,6 +88,23 @@ def main():
         at = time.time()
         _, well, said = walk(pathlib.Path(folder) / "falls", [Step("fall", fall), Step("hang", hang), Step("both", work("both"), ("fall", "hang"))], "both")
         assert not well and "exit 3: no room" in said and "did not end in time" in said and time.time() - at < 5, said
+        # A hiccup of the line is gone over, twice at most, and only by a step that speaks with others: a test that fell stays fallen.
+        tried = []
+
+        def once(name, why, falls):
+            def do(hand):
+                tried.append(name)
+                if tried.count(name) <= falls:
+                    raise Stop(why)
+            return do
+
+        _, well, said = walk(pathlib.Path(folder) / "line", [Step("sent", once("sent", "HTTP 502: Bad Gateway", 2), line=True)], "sent")
+        assert well and tried == ["sent"] * 3 and "sent once more: HTTP 502" in said, said
+        tried.clear()
+        for step in (Step("away", once("away", "the connection was reset", 9), line=True), Step("refused", once("refused", "Apple refuses it", 9), line=True), Step("test", once("test", "fell: it_timed_out", 9))):
+            _, well, said = walk(pathlib.Path(folder) / step.name, [step], step.name)
+            assert not well and f"FELL {step.name}" in said, said
+        assert [tried.count(name) for name in ("away", "refused", "test")] == [3, 1, 1], tried
     print("the road goes as it should")
 
 

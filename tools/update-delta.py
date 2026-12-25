@@ -4,6 +4,7 @@ A delta can update existing files only. The installer starts with a copy
 of the installed app, so the old download is never needed. Changes to the
 bundle layout, links or modes use the full archive.
 """
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -75,14 +76,6 @@ def version_number(text):
     raise ValueError(f"Invalid version {text}")
 
 
-def bases(version):
-    # The first reader shipped in 0.1.13. Older clients only know ZIP.
-    tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
-    versions = {tag[1:] for tag in tags if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)}
-    usable = [v for v in versions if (0, 1, 13) <= version_number(v) < version_number(version)]
-    return sorted(usable, key=version_number, reverse=True)[:3]
-
-
 def digest(path):
     h = hashlib.sha256()
     with path.open("rb") as file:
@@ -91,28 +84,21 @@ def digest(path):
     return h.hexdigest()
 
 
-def published(base, scratch, trust):
-    # A local build may have the right version but different signed bytes.
-    archive = f"Moonship-{base}.zip"
-    subprocess.run(["gh", "release", "download", f"v{base}", "--repo", "burakgon/moonship",
-                    "--pattern", archive, "--dir", scratch], check=True, timeout=300)
-    subprocess.run(["/usr/bin/ditto", "-x", "-k", scratch / archive, scratch], check=True)
+def unpacked(archive, base, scratch, trust):
+    """The app of an earlier release, as its archive has it: the signed bytes that people have."""
+    subprocess.run(["/usr/bin/ditto", "-x", "-k", archive, scratch], check=True)
     old = scratch / "Moonship.app"
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R=" + trust, old], check=True)
     with (old / "Contents/Info.plist").open("rb") as fp:
         if plistlib.load(fp)["CFBundleShortVersionString"] != base:
-            raise ValueError("Base version mismatch")
+            raise ValueError(f"{archive} is not {base}")
     return old
 
 
-def make_patch(base, app, trust, path, limit):
+def make_patch(archive, base, app, trust, verify, path, limit):
     with tempfile.TemporaryDirectory() as temp:
         scratch = Path(temp)
-        try:
-            old = published(base, scratch, trust)
-        except (OSError, subprocess.SubprocessError, ValueError) as error:
-            print(f"Skipping unavailable base {base}: {error}", file=sys.stderr)
-            return None
+        old = unpacked(archive, base, scratch, trust)
         # The installed version unpacks it, so its own limits count.
         packed = delta(old, app, *limits(subprocess.check_output(["git", "show", f"v{base}:{READER}"], text=True)))
         if not packed or len(packed) >= limit:
@@ -122,8 +108,7 @@ def make_patch(base, app, trust, path, limit):
         patch = scratch / "check.delta"
         patch.write_bytes(packed)
         output = scratch / "result"
-        subprocess.run(["cargo", "run", "--quiet", "-p", "moonship", "--example", "verify-delta",
-                        "--", old, patch, output], check=True)
+        subprocess.run([verify, old, patch, output], check=True)
         rebuilt = output / "Moonship.app"
         subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R=" + trust, rebuilt], check=True)
         subprocess.run(["/usr/bin/xcrun", "stapler", "validate", rebuilt], check=True)
@@ -135,21 +120,29 @@ def make_patch(base, app, trust, path, limit):
         return digest(old / "Contents/MacOS/moonship")
 
 
-def feed(version, trust):
+def feed(version, trust, app, out, verify, *archives):
+    """Writes OUT/update.txt, with a delta from each of the earlier ARCHIVES (Moonship-BASE.zip) that allows one."""
     version_number(version)
-    out = Path("target/release-" + version)
+    app, out = Path(app), Path(out)
     root = f"https://github.com/burakgon/moonship/releases/download/v{version}/"
     full = out / f"Moonship-{version}.tar.xz"
 
     def asset(path):
         return f"{path.stat().st_size} {digest(path)} {root}{path.name}"
 
-    lines = [f"version {version}", f"url {root}Moonship-{version}.zip", "xz " + asset(full)]
-    for base in bases(version):
+    def one(archive):
+        base = Path(archive).name[len("Moonship-"):-len(".zip")]
+        # The first reader shipped in 0.1.13. Older clients only know ZIP.
+        if not (0, 1, 13) <= version_number(base) < version_number(version):
+            raise ValueError(f"no update leads from {base} to {version}")
         path = out / f"Moonship-{base}-to-{version}.delta"
-        executable = make_patch(base, out / "Moonship.app", trust, path, full.stat().st_size)
-        if executable:
-            lines.append(f"delta {base} {executable} " + asset(path))
+        path.unlink(missing_ok=True)
+        executable = make_patch(archive, base, app, trust, verify, path, full.stat().st_size)
+        return f"delta {base} {executable} " + asset(path) if executable else None
+
+    with ThreadPoolExecutor(max(1, len(archives))) as pool:
+        deltas = list(pool.map(one, archives))
+    lines = [f"version {version}", f"url {root}Moonship-{version}.zip", "xz " + asset(full), *filter(None, deltas)]
     (out / "update.txt").write_text("\n".join(lines) + "\n")
 
 

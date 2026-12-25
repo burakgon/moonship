@@ -28,6 +28,7 @@ CODE = ("crates/", "Cargo", "mobile/Engine/")
 # What a result is made from, by the paths of the files: one that changes asks for a new one.
 PARTS = {
     "linux": lambda path: path.startswith("docs/cases/") or not path.startswith((*PHONES, *RELEASING, *TOLD, "android/", "tools/phone-words")),
+    "mac": lambda path: PARTS["linux"](path),
     "clippy-mac": lambda path: path.startswith(CODE),
     "android": lambda path: path.startswith((*CODE, "android/", "docs/cases/", "tools/phone-words")),
     "iphone": lambda path: path.startswith((*PHONES, "docs/cases/")),
@@ -98,7 +99,8 @@ class Land:
         return len(words)
 
     def wanted(self):
-        return [part for part, made_of in PARTS.items() if any(made_of(file) for file in self.files)]
+        """The Mac's own suite is tried by a release (tools/release.py): it takes the whole Mac."""
+        return [part for part, made_of in PARTS.items() if part != "mac" and any(made_of(file) for file in self.files)]
 
     def kept(self, part):
         return self.passed / f"{content(self.tree, self.head, part)}-{part}.json"
