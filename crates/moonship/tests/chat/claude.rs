@@ -174,7 +174,7 @@ fn an_approval_shows_the_command_and_claudes_standing_answer_in_words_for_this_c
     // A button's words, plain; the rule whole as Claude has it.
     assert!(card.contains(r#"{"id":"always","name":"Always allow cargo bench in this chat","about":"Bash(cargo bench:*)","standing":true}"#), "{card}");
     assert!(card.contains(r#""why":"Run the benchmark""#), "{card}");
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     let mut answered = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"always"}}"#));
     assert!(answered.last().unwrap().contains(r#""ok":true"#));
     let log = logged(&ms, "answer ");
@@ -203,10 +203,12 @@ fn a_removal_runs_with_no_card_where_the_profile_has_the_variable_and_else_the_c
         let id = ms.open(&["chat:claude"]);
         let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
         send(&mut client, "removes the build");
-        let mut said = client.until(|l| l.contains(r#""phase":"quiet""#) || l.contains(r#""kind":"ask""#));
-        let card = said.pop().filter(|l| l.contains(r#""kind":"ask""#));
+        // Not to the next quiet state: what Claude can may be told while the
+        // message still waits for its files to be kept, before the turn.
+        let said = client.until(|l| l.contains(r#""kind":"ask""#) || l.contains(r#""kind":"turn""#) && l.contains(r#""end":""#));
+        let card = said.last().filter(|l| l.contains(r#""kind":"ask""#)).cloned();
         if let Some(card) = &card {
-            client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, field(card, "id").unwrap()));
+            client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, card_id(card)));
         }
         (card, said.join("\n"), logged(&ms, "answer "))
     };
@@ -231,7 +233,7 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     let (ms, _, mut client) = claude_chat();
     send(&mut client, "approve");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     let said = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"deny","words":"use cargo test instead"}}"#));
     let log = logged(&ms, "answer ");
     assert!(log.contains(r#""behavior":"deny","message":"The user declined this tool call and said:\nuse cargo test instead""#), "{log}");
@@ -250,7 +252,7 @@ fn a_denial_with_words_tells_claude_what_to_do_instead_and_an_edit_shows_its_pat
     assert!(card.contains(r#""code":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n 3\n 4\n a\n-b\n+c\n+d\n 7\n 8\n 9\n""#), "{card}");
     assert!(card.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -3,7 +3,8 @@\n"#), "{card}");
     assert!(card.contains(r#""name":"Allow Edits for This Chat""#), "{card}");
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let turn = quiet(&mut client);
     assert!(turn.contains(r#""diff":"--- a/src/render.rs\n+++ b/src/render.rs\n@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n""#) && turn.contains(r#""add":2,"del":1"#), "{turn}");
@@ -262,14 +264,14 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
     send(&mut client, "question");
     let card = client.until(|l| l.contains(r#""of":"choose""#)).pop().unwrap();
     assert!(card.contains(r#"{"id":"q2","title":"Which sizes?","own":true,"choices":[{"id":"choice-1","name":"Small"},{"id":"choice-2","name":"Large"}],"many":true}"#), "{card}");
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","answers":{{"q1":["choice-2"],"q2":["choice-1","Medium, please"]}}}}"#));
     let turn = quiet(&mut client);
     assert!(turn.contains(r#"Answers: {\"Which color?\":\"Blue\",\"Which sizes?\":\"Small, Medium, please\"}"#), "{turn}");
     // A number is an answer of one's own as any other words are.
     send(&mut client, "question");
     let card = client.until(|l| l.contains(r#""of":"choose""#)).pop().unwrap();
-    client.ask(&format!(r#"{{"do":"answer","ask":"{}","answers":{{"q1":["1"]}}}}"#, field(&card, "id").unwrap()));
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","answers":{{"q1":["1"]}}}}"#, card_id(&card)));
     let turn = quiet(&mut client);
     assert!(turn.contains(r#"Answers: {\"Which color?\":\"1\"}"#), "{turn}");
     // Plan first, then an approved plan: Claude is told to leave plan mode.
@@ -284,7 +286,7 @@ fn questions_are_answered_in_claudes_own_words_and_an_approved_plan_leaves_plan_
     assert!(lines.iter().any(|l| l.contains(plan) && l.contains(r#""text":"1. Measure\n2. Compare","plan":true"#)), "{}", lines.join("\n"));
     // The card names it.
     assert!(card.contains(r#""plan":"planned-toolu_p""#), "{card}");
-    let ask = field(card, "id").unwrap();
+    let ask = card_id(card);
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let log = logged(&ms, r#""toolUseID":"toolu_p""#);
     let back = log.rfind(r#""mode":"default""#).expect("leaves plan mode");
@@ -661,7 +663,7 @@ fn a_request_still_open_when_the_turn_is_done_keeps_its_card_and_is_answered() {
     let lines = client.until(|l| l.contains(r#""end":"done""#));
     let all = lines.join("\n") + &client.until(|l| l.contains(r#""phase":"asking""#)).join("\n");
     let card = all.lines().find(|l| l.contains(r#""kind":"ask""#)).unwrap().to_owned();
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     // Done, and still asking: the row says what is asked.
     let row = format!("{terminal}\tblocked\tpermission\tclaude\tRun npm run lint?");
     let deadline = patience();

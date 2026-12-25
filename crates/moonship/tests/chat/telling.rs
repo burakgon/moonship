@@ -85,7 +85,7 @@ fn a_sub_agent_an_acp_agent_names_works_past_the_turn_and_asks_under_its_name() 
     assert!(!begun.contains(r#""context""#), "{begun}");
     let card = begun.lines().rfind(|l| l.contains(r#""kind":"ask""#)).unwrap();
     assert!(card.contains(&format!(r#""in":"{own}""#)) && card.contains(r#""why":"For a sub-agent: Bench runner""#) && card.contains(r#""code":"cargo bench""#), "{card}");
-    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"allow"}}"#, field(card, "id").unwrap()));
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"allow"}}"#, card_id(card)));
     let back = client.until(|l| l.contains("It is back.")).join("\n");
     assert!(ms.dir.join("home/acp.log").exists() && std::fs::read_to_string(ms.dir.join("home/acp.log")).unwrap().contains(r#"answer {"outcome":{"optionId":"allow","outcome":"selected"}}"#));
     let ended = item(&back, &own).unwrap();

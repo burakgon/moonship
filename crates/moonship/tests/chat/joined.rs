@@ -87,8 +87,7 @@ pub(super) fn turn(client: &mut Client, end: &str) -> String {
 
 pub(super) fn card(client: &mut Client) -> (String, String) {
     let card = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).pop().unwrap();
-    let id = card.split(r#"{"id":""#).find(|part| part.contains(r#""kind":"ask""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
-    (id, card)
+    (card_id(&card), card)
 }
 
 pub(super) fn answer(client: &mut Client, ask: &str, how: &str) -> String {

@@ -348,7 +348,7 @@ fn a_copy_of_a_chat_with_pi_has_nothing_of_what_went_as_its_answer_ended_or_came
     quiet(&mut client);
     send(&mut client, "ask first");
     let card = client.until(|l| l.contains("Run cargo bench?")).pop().unwrap();
-    let card = field(&card[card[..card.find(r#""kind":"ask""#).unwrap()].rfind(r#"{"id":""#).unwrap()..], "id").unwrap();
+    let card = card_id(&card);
     assert!(client.ask(r#"{"do":"send","text":"and next","when":"after"}"#).contains(r#""ok":true"#));
     let done = |client: &mut Client, request: &str, wanted: &str| {
         let taken = client.ask(request);

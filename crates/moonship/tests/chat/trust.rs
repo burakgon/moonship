@@ -452,8 +452,7 @@ fn one_that_joins_while_a_message_waits_is_asked_about_as_the_turn_ends() {
                 lines.extend(client.until(|line| line.contains(r#""phase":"asking""#)));
             }
             let told = lines.join("\n");
-            let (before, _) = told.rsplit_once(r#""kind":"ask""#).unwrap_or_else(|| panic!("{agent}: {told}"));
-            let bench = field(&before[before.rfind(r#"{"id":""#).unwrap()..], "id").unwrap();
+            let bench = card_id(&told);
             let words = format!("and on with {joined}");
             assert!(client.ask(&format!(r#"{{"do":"send","text":"{words}","when":"after"}}"#)).contains(r#""ok":true"#));
             let at = joins(&ms, &all, joined);

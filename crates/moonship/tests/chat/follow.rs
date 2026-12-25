@@ -132,7 +132,7 @@ fn a_conversation_in_a_terminal_is_followed_as_a_chat_and_stopped_with_one_esc()
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(card.contains(r#""of":"allow","title":"Claude Code asks something in the Terminal.""#) && !card.contains("notes.txt"), "{card}");
     assert!(card.contains(r#""choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#), "{card}");
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     let asking = client.until(|l| l.contains(r#""state":{"#)).pop().unwrap();
     assert!(asking.contains(r#""phase":"asking""#) && asking.contains(&format!(r#""asks":["{ask}"]"#)), "{asking}");
     let answer = client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
@@ -795,7 +795,7 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
     // The change is the dialog's own, line by line.
     let diff = r#""--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1,1 @@\n+y\n""#;
     assert!(card.contains(r#""title":"Write this file?""#) && card.contains(r#""what":"b.txt""#) && card.contains(&format!(r#""code":{diff}"#)) && card.contains(&format!(r#""diff":{diff}"#)), "{card}");
-    let first = field(&card, "id").unwrap();
+    let first = card_id(&card);
     // A message waits while it asks.
     let waiting = client.ask(r#"{"do":"send","text":"after the answer"}"#);
     let waiting = field(&waiting, "id").unwrap();
@@ -812,7 +812,7 @@ fn an_approval_is_answered_by_its_number_while_the_screen_still_asks_it_and_mess
     assert!(!lines.contains(r#""by":"Terminal"}"#), "{lines}");
     // The screen asks no more: the number is not pressed.
     ask(2);
-    let second = field(&client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap(), "id").unwrap();
+    let second = card_id(&client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap());
     ms.ok(&["write", &id, "3"]);
     logged_once(&ms, "chose 3");
     shows(&ms, &id, "❯ Press up to edit queued messages");
@@ -848,7 +848,7 @@ fn a_card_shows_what_its_dialog_asks_for_whatever_runs_meanwhile_and_no_answer_g
     dialog(&ms, &id, "approve Bash: touch unread.txt", &format!("{above}\n Bash command · from the general-purpose agent\n Make a file\n\n╌\n touch unread.txt\n{PROCEED}"));
     let card = asked(&mut client);
     assert!(card.contains(r#""code":"Bash command · from the general-purpose agent\nMake a file\n\ntouch unread.txt""#) && !card.contains("mine"), "{card}");
-    let first = field(&card, "id").unwrap();
+    let first = card_id(&card);
     // Answered there, it asks for the next: the first card's answer is none
     // to that, however late it comes.
     ms.ok(&["write", &id, "3"]);
@@ -859,7 +859,7 @@ fn a_card_shows_what_its_dialog_asks_for_whatever_runs_meanwhile_and_no_answer_g
     let late = client.ask(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#));
     assert!(late.contains("Terminal answered it already."), "{late}");
     assert!(!log(&ms).contains("chose 1"), "{}", log(&ms));
-    let answer = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(&card, "id").unwrap()));
+    let answer = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, card_id(&card)));
     assert!(answer.contains(r#""ok":true"#), "{answer}");
     logged_once(&ms, "chose 1");
     // A file of the same name elsewhere, while Claude writes its own.
@@ -921,7 +921,7 @@ fn what_a_dialog_does_not_show_whole_is_allowed_in_the_terminal_alone() {
         let card = read.lines().rfind(|l| l.contains(r#""kind":"ask""#)).unwrap();
         assert!(card.contains(r#""state":"open""#) && card.contains(r#""title":"Claude Code asks something in the Terminal.""#) && card.contains(&format!(r#""what":"{}""#, &says[8..])), "{card}");
         assert!(card.contains(r#""choices":[],"action":{"id":"terminal","name":"Show Terminal"}"#), "{card}");
-        let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(card, "id").unwrap()));
+        let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, card_id(card)));
         assert!(refused.contains("Answer it in the Terminal."), "{refused}");
         ms.ok(&["write", &id, "3"]);
         let done = format!(r#"{{"parentUuid":"before","isSidechain":false,"type":"user","message":{{"role":"user","content":[{{"tool_use_id":"toolu_{n}","type":"tool_result","content":"Done","is_error":false}}]}},"uuid":"r-{n}","timestamp":"2026-12-16T15:03:02.000Z"}}"#);
@@ -949,7 +949,7 @@ fn an_answer_that_claude_code_did_not_take_leaves_its_question_open_to_be_answer
     say(&ms, &id, "status blocked kind=permission", "told", 2);
     ms.ok(&["write", &id, "menu\r"]);
     let card = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""main":true"#)).pop().unwrap();
-    let allow = format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(&card, "id").unwrap());
+    let allow = format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, card_id(&card));
     let refused = client.ask_lines(&allow).join("\n");
     assert!(refused.contains("The Terminal did not take the answer.") && !refused.contains(r#""state":"answered""#), "{refused}");
     assert!(log(&ms).contains("dropped 1\n") && !log(&ms).contains("chose"), "{}", log(&ms));
@@ -1017,7 +1017,7 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     // Nothing of the tool is written down yet: the card is the dialog.
     assert!(first.contains(r#""title":"Run this command?""#) && first.contains(r#""code":"printf first""#) && first.contains(r#""why":"Run first""#) && first.contains(r#""drawn":true"#) && !first.contains(r#""what""#), "{first}");
     assert!(first.contains(r#"{"id":"2","name":"Yes, and don't ask again for printf first","standing":true}"#), "{first}");
-    let first = field(&first, "id").unwrap();
+    let first = card_id(&first);
     let answer = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{first}","choice":"1"}}"#));
     assert!(answer.join("\n").contains(r#""ok":true"#), "{answer:?}");
     all.extend(answer);
@@ -1025,7 +1025,7 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     // The next at once, with no report between.
     ms.ok(&["write", &id, "menu second\r"]);
     all.extend(client.until(|l| l.contains(r#""kind":"ask""#) && l.contains("printf second") && l.contains(r#""main":true"#)));
-    let second = field(all.last().unwrap(), "id").unwrap();
+    let second = card_id(all.last().unwrap());
     assert_ne!(first, second);
     let answer = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{second}","choice":"3","words":"do it another way"}}"#));
     assert!(answer.join("\n").contains(r#""words":"do it another way""#), "{answer:?}");
@@ -1047,7 +1047,7 @@ fn approvals_back_to_back_are_two_cards_shown_whole_and_words_with_a_no_go_next(
     ms.ok(&["write", &id, "menu folded\r"]);
     let folded = client.until(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).pop().unwrap();
     std::thread::sleep(Duration::from_millis(800));
-    let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, field(&folded, "id").unwrap()));
+    let refused = client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"1"}}"#, card_id(&folded)));
     assert!(folded.contains(r#""choices":[]"#) && refused.contains("Answer it in the Terminal."), "{folded}\n{refused}");
 }
 

@@ -239,7 +239,7 @@ fn a_sub_agent_of_antigravity_works_past_the_turn_until_its_own_conversation_say
     // What it asks is inside its step.
     let card = begun.lines().rfind(|l| l.contains(r#""kind":"ask""#)).unwrap();
     assert!(card.contains(&format!(r#""in":"{step}""#)), "{card}");
-    let ask = card.split(r#"{"id":""#).find(|part| part.contains(r#""kind":"ask""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
+    let ask = card_id(card);
     let types = client.ask(r#"{"do":"look","at":"agents"}"#);
     assert!(types.contains(r#""agents":[]"#) && types.contains(r#""new":false"#) && !types.contains("untold"), "{types}");
     let mut ended = client.ask_lines(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));

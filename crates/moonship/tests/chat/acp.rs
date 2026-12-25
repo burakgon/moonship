@@ -108,7 +108,7 @@ fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_l
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(card.contains(r#""code":"cargo bench""#) && card.contains(r#""why":"Measure it""#), "{card}");
     assert!(card.contains(r#"{"id":"allow","name":"Allow","main":true}"#) && card.contains(r#"{"id":"deny","name":"Deny","no":true}"#), "{card}");
-    let ask = field(&card, "id").unwrap();
+    let ask = card_id(&card);
     client.ask(&format!(r#"{{"do":"answer","ask":"{ask}","choice":"allow"}}"#));
     let turn = quiet(&mut client);
     assert!(log(&ms).contains(r#"answer {"outcome":{"optionId":"allow","outcome":"selected"}}"#), "{}", log(&ms));
@@ -120,14 +120,14 @@ fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_l
     send(&mut client, "titled");
     let titled = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(titled.contains(r#""code":"cargo bench --quick""#) && titled.contains(r#""partial":"The agent does not say more.""#), "{titled}");
-    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, field(&titled, "id").unwrap()));
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny"}}"#, card_id(&titled)));
     quiet(&mut client);
     send(&mut client, "edits");
     let edits = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();
     assert!(edits.contains(r#""code":"--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n""#) && !edits.contains("partial"), "{edits}");
     assert!(edits.contains(r#""diff":"--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n""#) && edits.contains(r#""step":"call_e""#), "{edits}");
     // It has no way to take words with an answer: they are the next message.
-    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny","words":"Leave a.rs alone"}}"#, field(&edits, "id").unwrap()));
+    client.ask(&format!(r#"{{"do":"answer","ask":"{}","choice":"deny","words":"Leave a.rs alone"}}"#, card_id(&edits)));
     client.until(|l| l.contains("You said: Leave a.rs alone"));
     quiet(&mut client);
     // A stop while a card waits: the card is answered cancelled, the turn

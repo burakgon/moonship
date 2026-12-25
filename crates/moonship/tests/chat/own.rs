@@ -397,8 +397,7 @@ fn a_chat_killed_in_the_middle_of_a_turn_opens_again_with_nothing_twice_and_noth
 /// The open card among `lines`: its id and line.
 fn card_in(lines: &[String]) -> (String, String) {
     let line = lines.iter().rev().find(|l| l.contains(r#""kind":"ask""#) && l.contains(r#""state":"open""#)).unwrap().clone();
-    let id = line.split(r#"{"id":""#).find(|part| part.contains(r#""kind":"ask""#) && part.contains(r#""state":"open""#)).and_then(|part| part.split('"').next()).unwrap().to_owned();
-    (id, line)
+    (card_id(&line), line)
 }
 
 #[test]

@@ -148,6 +148,17 @@ fn field(line: &str, name: &str) -> Option<String> {
     Some(line[at..].split('"').next()?.to_owned())
 }
 
+/// The id of the card in `lines`: the last one that is open, else the last.
+/// The first part of a chat has all its items in one line, where the message
+/// and the step that a card is for stand before it: the first id there is not
+/// the card's.
+fn card_id(lines: &str) -> String {
+    let at: Vec<usize> = lines.match_indices(r#"","kind":"ask""#).map(|(at, _)| at).collect();
+    let open = |n: &usize| lines[at[*n]..at.get(n + 1).copied().unwrap_or(lines.len())].contains(r#""state":"open""#);
+    let card = (0..at.len()).rev().find(open).or(at.len().checked_sub(1)).unwrap_or_else(|| panic!("no card in {lines}"));
+    lines[..at[card]].rsplit('"').next().unwrap().to_owned()
+}
+
 /// What lines tell of item `id`, the last time: its members up to the
 /// next item's.
 fn item<'a>(lines: &'a str, id: &str) -> Option<&'a str> {
