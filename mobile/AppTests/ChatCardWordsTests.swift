@@ -474,6 +474,23 @@ import Testing
         #expect(talk.asked("answer").first?["words"] as? String == "Run the tests first")
     }
 
+    /// Which ones it has is asked as the first "/" is written. One that is
+    /// sent before the answer came, or where none comes, is none either: a
+    /// busy computer, or one far away, is slower than a finger.
+    @Test(arguments: [false, true])
+    func aCommandSentBeforeTheAgentsOwnAreKnownIsNoAnswerToAnApproval(refused: Bool) async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        if refused { talk.refuses["commands"] = "It is busy." } else { talk.holds = ["commands"] }
+        try await talk.appear()
+        _ = try await talk.ask(approval())
+        try await write("/bench the idle one", in: talk)
+        try await talk.press("chat-send")
+        try await talk.until { talk.waiting == ["/bench the idle one"] }
+        #expect(talk.asked("answer").isEmpty && talk.feed.asked?.id == "a1" && talk.feed.draft.isEmpty)
+        #expect(talk.feed.fieldNote == waits)
+    }
+
     /// Nor does the no take one along, Moonship's or the agent's.
     @Test(arguments: ["/bench the idle one", "/compact the API notes"])
     func aCommandStaysInTheFieldAsWhatStandsOverItIsNotAllowed(command: String) async throws {

@@ -378,10 +378,12 @@ struct ChatSlash: Identifiable, Equatable {
     }
 
     /// Whether it is a command: one of Moonship's own, which is done at once,
-    /// or one the agent has by that name, which is a turn of its own.
+    /// or one the agent has by that name, which is a turn of its own. Until
+    /// the agent's own are known, whatever begins as one is.
     @MainActor static func names(_ text: String, feed: ChatFeed) -> Bool {
         let word = text.split(maxSplits: 1, whereSeparator: \.isWhitespace).first ?? ""
-        return word.hasPrefix("/") && (typed(text, feed: feed) != nil || feed.commands.contains { $0.name == word })
+        guard word.hasPrefix("/") else { return false }
+        return !feed.commandsRead || typed(text, feed: feed) != nil || feed.commands.contains { $0.name == word }
     }
 }
 
