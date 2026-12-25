@@ -569,6 +569,24 @@ fn codex_is_said_to_ask_until_it_was_told_of_the_hook_where_it_stands() {
     assert!(!asks());
 }
 
+/// A chat says of an account that Codex asks, once: a yes or a look after it
+/// leaves that as it is, and each account has its own.
+#[test]
+fn that_codex_asks_was_said_is_kept_of_each_account() {
+    let lab = Lab::new("codex-heard");
+    std::fs::create_dir_all(lab.at("codex-work")).unwrap();
+    let accounts = [("codex@work", "codex-work")];
+    let mut setup = lab.look(&[Agent::Codex], &accounts);
+    yes(&mut setup, true);
+    let heard = |setup: &Setup| setup.list().arr("profiles").iter().map(|row| (row.str("state").unwrap().to_owned(), row.flag("heard"))).collect::<Vec<_>>();
+    assert_eq!(heard(&setup), [("asks".to_owned(), false), ("asks".to_owned(), false)]);
+    say(&mut setup, &["heard", "codex@work"]);
+    say(&mut setup, &["heard", "codex@work"]);
+    assert_eq!(setup.note.heard, ["codex@work"]);
+    yes(&mut setup, true);
+    assert_eq!(heard(&lab.look(&[Agent::Codex], &accounts)), [("asks".to_owned(), false), ("asks".to_owned(), true)]);
+}
+
 #[test]
 fn what_an_agent_that_is_gone_left_is_kept_up_to_date_and_nothing_is_put_for_it() {
     let lab = Lab::new("left");

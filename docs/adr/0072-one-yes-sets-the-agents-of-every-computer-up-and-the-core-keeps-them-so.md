@@ -12,7 +12,7 @@ One yes is enough for every computer, every agent and every account, those that 
 - **One that is away is owed it.** This computer keeps what was said of a computer that did not answer, a yes, a no or that Moonship is to go, and a window says it there as that comes back, without a word unless it fails. A Core keeps no connections, so this waits for a window of this computer's.
 - **An older Moonship is updated first**, in the same press, as an update of Moonship on another computer is anywhere.
 - **What was said to an earlier Moonship still holds.** An agent that has something of Moonship's has it by the person's yes, with all its accounts. Not Now to the card about Claude Code's hook is a no for that computer, and a hook or a mod that was taken out since stays out.
-- **Codex asks for itself, and Moonship never answers for the person.** Codex runs a hook only once the person approved it, and keeps that by the place of the hook in its file. Until then the account's row says so, with **Approve in Codex…**, which opens Codex in a tab, where it asks as it starts.
+- **Codex asks for itself, and Moonship never answers for the person.** Codex runs a hook only once the person approved it, and keeps that by the place of the hook in its file. Until then the account's row says so, with **Approve in Codex…**, which opens Codex in a tab, where it asks as it starts. In a chat it asks nothing and leaves the hook out, so the first chat with that account says it, once.
 
 ## What it cannot see
 

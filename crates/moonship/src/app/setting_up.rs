@@ -63,6 +63,8 @@ pub struct Row {
     pub shown: String,
     pub anothers: bool,
     pub why: String,
+    /// That Codex asks was said in one of its chats.
+    pub heard: bool,
     /// It keeps its own where another profile does, which was told before.
     shares: bool,
 }
@@ -89,6 +91,7 @@ impl Told {
                 shown: word("shown"),
                 anothers: row.flag("anothers"),
                 why: word("why"),
+                heard: row.flag("heard"),
                 shares: row.flag("shares"),
             })
         };

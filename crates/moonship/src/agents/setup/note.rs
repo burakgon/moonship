@@ -21,6 +21,9 @@ pub(super) struct Note {
     /// an agent's, those that come later too.
     pub covers: Vec<String>,
     pub put: Vec<Put>,
+    /// The profiles of Codex whose chats said that Codex is still to be told
+    /// whether it may run the hook: they say it once.
+    pub heard: Vec<String>,
     pub others: Others,
 }
 
@@ -73,6 +76,7 @@ impl Note {
             later: note.flag("later"),
             covers: words(&note, "covers"),
             put: note.arr("put").iter().filter_map(put).collect(),
+            heard: words(&note, "heard"),
             others: Others { all: others.flag("all"), owed: owed.collect() },
         })
     }
@@ -90,6 +94,9 @@ impl Note {
             note = note.with("said", said);
         }
         let mut note = note.with("later", self.later).with("covers", self.covers.iter().map(J::from).collect::<Vec<_>>()).with("put", self.put.iter().map(put).collect::<Vec<_>>());
+        if !self.heard.is_empty() {
+            note.set("heard", self.heard.iter().map(J::from).collect::<Vec<_>>());
+        }
         if self.others != Others::default() {
             note.set("others", self.others.json());
         }
@@ -175,6 +182,7 @@ mod tests {
                 Put { part: Part::Hook, path: "/home/ada/.codex/hooks.json".into(), edition: 0, sum: String::new(), kept: false },
                 Put { part: Part::Extension, path: "/home/ada/.pi/agent/extensions/moonship.js".into(), edition: 2, sum: "cd".into(), kept: true },
             ],
+            heard: vec!["codex".into()],
             others: Others { all: true, owed: vec![("studio".into(), "yes".into()), ("loft".into(), "away".into())] },
         };
         assert_eq!(Note::parse(&note.text()), Some(note.clone()));

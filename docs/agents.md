@@ -307,7 +307,7 @@ moonship skill remove                   # takes it all away
 
 **What you changed stays yours.** Settings › Agents says of each account whether it is set up. Where you changed a file of Moonship’s, the row says so, and you choose **Keep Mine** or **Use Moonship’s**. What you took away stays away until you press **Put It Back**. **Take Moonship Out of These Agents…** in the page’s “…” menu takes all of it out, on one computer or on all.
 
-**Codex asks you once whether it may run Moonship’s hook.** Moonship never answers that for you. Until you did, the account’s row says so, and **Approve in Codex…** opens Codex, which asks.
+**Codex asks you once whether it may run Moonship’s hook.** Moonship never answers that for you. Until you did, the account’s row says so, and **Approve in Codex…** opens Codex, which asks. A chat has no place for that question, so the first one you open with Codex says it over its field, once.
 
 Claude Code loads **Moonship’s mod** as well, in Moonship’s terminals alone. With it the chat of a Claude Code in a terminal goes back, begins a new conversation and compacts without a key typed there, and **Context** shows how full the conversation is and what fills it. The mod stands in a folder of Moonship’s own, nothing of it is written into Claude Code’s settings, and Claude Code lists it under `/plugin`. A terminal that was open before has it once it is opened anew. Without the mod the chat does the same with Claude Code’s own keys, and Context opens only once Claude Code has compacted the conversation by itself, with how full it is and not what fills it.
 

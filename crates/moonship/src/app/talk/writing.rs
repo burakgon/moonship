@@ -447,6 +447,7 @@ impl Talk {
                 Press::Go => "go".to_owned(),
                 Press::Offer => "offer".to_owned(),
                 Press::Reach => "reach".to_owned(),
+                Press::Approve => "approve".to_owned(),
                 Press::Room => "room".to_owned(),
                 Press::Access => "access".to_owned(),
                 Press::Parked => "parked".to_owned(),
@@ -758,6 +759,9 @@ impl Talk {
     pub fn send(&mut self, after: bool) -> bool {
         let went = self.send_written(after);
         self.written_anew();
+        if went {
+            self.heard_of_hook();
+        }
         went
     }
 
@@ -2051,6 +2055,7 @@ impl Talk {
             }
             Press::Offer => self.take_offer(),
             Press::Reach => self.wants.push(Want::Reach),
+            Press::Approve => self.wants.push(Want::Approve(self.terminal)),
         }
     }
 

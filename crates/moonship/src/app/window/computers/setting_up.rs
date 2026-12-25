@@ -43,10 +43,11 @@ enum Heard {
     Noted(String, Result<(), String>),
 }
 
-/// Whether an answer says that Codex is still to be told of the hook.
+/// Whether an answer says that Codex is still to be told of the hook, and
+/// that no chat said so before.
 fn asks(answer: &str) -> bool {
     let told = J::parse(answer).and_then(|answer| Told::read(&answer.get(crate::agents::setup::LISTED)?.text()));
-    told.is_some_and(|told| told.rows.iter().any(|row| row.state == State::Asks))
+    told.is_some_and(|told| told.rows.iter().any(|row| row.state == State::Asks && !row.heard))
 }
 
 /// What an answer says of files that could not be put: a sentence.
@@ -435,6 +436,32 @@ impl Viewer {
         let Some(profile) = self.agents_card.as_ref().and_then(|card| card.section()).and_then(|section| section.profile(id)).cloned() else { return };
         self.close_agents_card(view);
         self.sign_in_there(view, computer, &profile);
+    }
+
+    /// The profile of Codex that the chat of a Terminal runs in, where Codex
+    /// is still to be told whether it may run Moonship's hook.
+    fn unapproved_there(&self, terminal: u32) -> Option<(&crate::app::new_tab::Profile, &crate::app::setting_up::Row)> {
+        let profile = self.bar.as_ref()?.profile_of(terminal)?;
+        let row = self.set_up_of(self.connection.name())?.row(&profile.id)?;
+        (row.state == State::Asks).then_some((profile, row))
+    }
+
+    /// Hands it to the chats, one of which says it, once.
+    pub(in crate::app::window) fn tell_chats_of_hook(&self) {
+        self.talks.unapproved(&self.connection, |terminal| self.unapproved_there(terminal).is_some_and(|(_, row)| !row.heard));
+    }
+
+    /// Codex beside its chat, where it asks.
+    pub(in crate::app::window) fn approve_there(&mut self, view: View, terminal: u32) {
+        let Some(profile) = self.unapproved_there(terminal).map(|(profile, _)| profile.clone()) else { return };
+        self.open_profile_in(view, None, &profile, false, (&profile.model, &profile.effort));
+    }
+
+    /// A chat said it, and its person went on.
+    pub(in crate::app::window) fn heard_of_hook(&mut self, view: View, terminal: u32) {
+        let Some(id) = self.unapproved_there(terminal).map(|(profile, _)| profile.id.clone()) else { return };
+        let name = self.connection.name().to_owned();
+        self.say_to(view, &name, &["heard", &id]);
     }
 
     /// The × of the Sidebar's line: a no for the computers it names, for

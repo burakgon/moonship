@@ -1203,6 +1203,14 @@ impl Talks {
         }
     }
 
+    /// Hands each chat on `route` whether Codex is still to be told of
+    /// Moonship's hook, as `asks` knows of its Terminal.
+    pub fn unapproved(&self, route: &Connection, asks: impl Fn(u32) -> bool) {
+        for talk in self.talks.borrow_mut().iter_mut() {
+            talk.unapproved = talk.route.same(route) && asks(talk.terminal);
+        }
+    }
+
     /// Whether a chat as it was drawn last said it.
     pub fn said_away(&self) -> bool {
         self.said_away.get()

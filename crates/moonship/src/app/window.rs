@@ -2141,6 +2141,8 @@ impl Viewer {
                 super::talk::Want::Takeback(ask) => self.takeback(view, ask),
                 super::talk::Want::SetUp(id) => self.set_up_there(view, id),
                 super::talk::Want::Reach => self.reach_again(view),
+                super::talk::Want::Approve(id) => self.approve_there(view, id),
+                super::talk::Want::Heard(id) => self.heard_of_hook(view, id),
                 super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 super::talk::Want::Text(path) => self.read_as_text(&path),
                 super::talk::Want::Message(id, item, over) => self.message_menu(view, id, item.as_deref(), over),
@@ -4333,6 +4335,7 @@ impl Viewer {
         }
         self.tell_chat_lines(hidden);
         self.tell_chats_of_link();
+        self.tell_chats_of_hook();
         let page = self.review_area();
         let reads = !self.panel_has_keys();
         let behind = self.behind();

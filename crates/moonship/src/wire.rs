@@ -362,7 +362,8 @@ pub enum Request {
     /// person says of it (ADR 0072), in words: `status`; `yes`, `yes later`
     /// and `no`; `joins`, a yes that was said for whichever computer comes;
     /// `put ID`; `keep PATH` and `use PATH` of a file that was changed;
-    /// `away`; `others …`, what this computer's windows are to say to the
+    /// `away`; `heard ID`, of an account of Codex whose chat said that it
+    /// asks; `others …`, what this computer's windows are to say to the
     /// others; and `look`, which only has it looked at anew. Answered
     /// `Text`, JSON, once it is done, or `Failed`. One of before does not
     /// read it and ends the talk.

@@ -679,8 +679,9 @@ impl Setup {
     /// What a window or a command asks or says: `status`; `yes [later]` and
     /// `no` of this computer; `joins`, where it came to those of a person who
     /// said yes for all; `put PROFILE`; `keep PATH` and `use PATH` of a file
-    /// that was changed; `others …` of what is to be said to other computers
-    /// (`Others::change`).
+    /// that was changed; `heard PROFILE`, where a chat said that Codex is
+    /// still to be told of the hook; `others …` of what is to be said to
+    /// other computers (`Others::change`).
     fn say(&mut self, words: &[&str]) -> Result<Vec<Step>, String> {
         Ok(match words {
             ["status"] => Vec::new(),
@@ -713,6 +714,12 @@ impl Setup {
                 Vec::new()
             }
             ["use", path] => self.act(Wish::Over(Path::new(path)), false),
+            ["heard", id] => {
+                if !self.note.heard.iter().any(|heard| heard == id) {
+                    self.note.heard.push((*id).to_owned());
+                }
+                Vec::new()
+            }
             ["others", rest @ ..] => {
                 self.note.others.change(rest)?;
                 Vec::new()
@@ -772,6 +779,9 @@ impl Setup {
                         // The same folder as the one before it: no other
                         // account.
                         row = row.with("shares", true);
+                    }
+                    if state == "asks" && self.note.heard.contains(id) {
+                        row = row.with("heard", true);
                     }
                     if let Some((piece, why)) = about {
                         row = row.with("part", piece.part.word()).with("path", piece.path.to_string_lossy().into_owned()).with("shown", shown(&piece.path));

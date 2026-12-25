@@ -10,7 +10,7 @@
 use super::asking::Pick;
 use super::composer::Press;
 use super::going_on;
-use super::view::Talk;
+use super::view::{Talk, Want};
 use crate::app::{
     card::Paint,
     glyphs::Style,
@@ -33,6 +33,7 @@ const LINES: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Of {
     SignIn,
+    Hook,
     Going,
     Held,
     Lost,
@@ -45,6 +46,7 @@ impl Of {
     fn name(self) -> &'static str {
         match self {
             Of::SignIn => "sign-in",
+            Of::Hook => "hook",
             Of::Going => "plan",
             Of::Held => "held",
             Of::Lost => "lost",
@@ -87,12 +89,32 @@ fn paint_lines(p: &mut Paint<'_, '_>, t: &Theme, one: (NoticeLaid, Vec<String>),
     laid
 }
 
+/// What a chat with Codex says once: Codex runs a hook only after it asked
+/// about it, which it does in a Terminal alone.
+const UNAPPROVED: &str = "Codex has not been told yet that it may run Moonship’s hook.";
+const APPROVE: &str = "Approve in Codex…";
+
+fn said_of_hook(r: Rect, scale: f64) -> (NoticeLaid, Vec<String>) {
+    in_lines(UNAPPROVED, Some(APPROVE), r, scale)
+}
+
 impl Talk {
+    /// A message went: who wrote it had what stood over the field before
+    /// them, and goes on without.
+    pub(super) fn heard_of_hook(&mut self) {
+        if self.notices_said.iter().any(|(name, ..)| *name == Of::Hook.name()) {
+            self.unapproved = false;
+            self.wants.push(Want::Heard(self.terminal));
+        }
+    }
+
     /// The notices that hold now, from the top.
     fn notices_of(&self) -> Vec<Of> {
         let mut of = vec![];
         if self.conv.state.flag("signin") {
             of.push(Of::SignIn);
+        } else if self.unapproved {
+            of.push(Of::Hook);
         }
         if self.going_shown() {
             of.push(Of::Going);
@@ -118,6 +140,7 @@ impl Talk {
         let of = self.notices_of();
         let r = Rect { width: (width * scale).round() as i32, ..Rect::default() };
         let more = |of: &Of| match of {
+            Of::Hook => said_of_hook(r, scale).1.len() - 1,
             Of::Warning => self.warned(r, scale).1.len() - 1,
             Of::Lost => self.said_lost(r, scale).1.len() - 1,
             _ => 0,
@@ -175,6 +198,14 @@ impl Talk {
                     page::notice(p, &laid, &n, lit, t, &mut page::quiet);
                     picks.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Pick::SignIn, b)));
                     said.push((of, r, words));
+                }
+                Of::Hook => {
+                    let n = Notice { tone: Tone::Plain, icon: Some(Icon::Info), words: UNAPPROVED, buttons: &[APPROVE], boxed: true };
+                    let lit = Lit::hover((self.dock_hover == Some(Press::Approve)).then_some(Part::NoticeButton(0)));
+                    let laid = paint_lines(p, t, said_of_hook(r, scale), &n, lit, |r| said_of_hook(r, scale));
+                    y = laid.rect.y;
+                    self.dock_hits.extend(laid.spots.rect(Part::NoticeButton(0)).map(|b| (Press::Approve, b)));
+                    said.push((of, laid.rect, UNAPPROVED.to_owned()));
                 }
                 Of::Going => {
                     let (long, short, mut controls) = self.going_forms();
@@ -264,5 +295,37 @@ impl Talk {
         for (name, r, words) in &self.notices_said {
             let _ = writeln!(out, "talk-notice {} {} {} {} {} {name} | {words}", self.terminal, r.x, r.y, r.width, r.height);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// It is said nowhere else: a narrow chat shows all of it, on more lines.
+    #[test]
+    fn what_is_said_of_codexs_hook_is_read_whole_in_a_narrow_chat_too() {
+        for (width, one) in [(340, false), (480, false), (860, true)] {
+            let (_, lines) = said_of_hook(Rect { x: 0, y: 500, width, height: 38 }, 1.);
+            assert_eq!(lines.join(" "), UNAPPROVED, "{width}");
+            assert_eq!(lines.len() == 1, one, "{width}: {lines:?}");
+        }
+    }
+
+    /// Who sends a message has read what stood over the field; signed out,
+    /// Codex runs no hook anyway, and the chat says that alone.
+    #[test]
+    fn a_message_sent_under_what_is_said_of_codexs_hook_puts_it_away() {
+        let mut talk = Talk::made(Default::default(), &Default::default(), 1, Some("a"), true);
+        talk.heard_of_hook();
+        assert!(talk.wants.is_empty());
+        talk.unapproved = true;
+        assert_eq!(talk.notices_of(), [Of::Hook]);
+        talk.conv.state = crate::chat::js::J::parse(r#"{"signin":true}"#).unwrap();
+        assert_eq!(talk.notices_of(), [Of::SignIn]);
+        talk.conv.state = Default::default();
+        talk.notices_said = vec![(Of::Hook.name(), Rect::default(), UNAPPROVED.to_owned())];
+        talk.heard_of_hook();
+        assert!(talk.notices_of().is_empty() && matches!(talk.wants.as_slice(), [Want::Heard(1)]));
     }
 }

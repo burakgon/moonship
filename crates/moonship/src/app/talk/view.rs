@@ -314,6 +314,9 @@ pub struct Talk {
     /// What the window says of the computer while it does not answer, and
     /// the button that leads back to it.
     pub(super) away: Option<(String, Option<&'static str>)>,
+    /// Codex is still to be told whether it may run Moonship's hook, and no
+    /// chat said so before.
+    pub(super) unapproved: bool,
     /// The notices over the field as they were drawn last: what each
     /// tells, where it stands and its words.
     pub(super) notices_said: Vec<(&'static str, Rect, String)>,
@@ -448,6 +451,10 @@ pub enum Want {
     SetUp(u32),
     /// The computer the chat is on, that does not answer, again.
     Reach,
+    /// Codex itself, which asks at its start whether it may run Moonship's
+    /// hook; and that this chat said that it does.
+    Approve(u32),
+    Heard(u32),
     /// A chat its plan stopped goes on now with another profile, chosen
     /// under a place where it names none, handed these words.
     Carry(u32, Rect, String),
@@ -527,6 +534,7 @@ impl Talk {
             page: None,
             lost: None,
             away: None,
+            unapproved: false,
             notices_said: vec![],
             hover: None,
             over: None,

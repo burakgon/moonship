@@ -5,7 +5,7 @@
 use super::accounts_elsewhere::furnish;
 use super::computers_card::line;
 use super::placing::{leads, program, reaches, servers};
-use super::talking::press;
+use super::talking::{open, press};
 use super::versions::{guarded, open_page};
 use super::*;
 use std::time::{Duration, Instant};
@@ -441,6 +441,87 @@ fn a_computer_is_added_with_its_agents_unless_the_tick_is_taken_off() {
     // Nor does the Sidebar speak of the one that was left out.
     std::thread::sleep(Duration::from_secs(4));
     assert_eq!(foot(&mut app), "");
+}
+
+/// A folder of a computer whose Codex is a stand-in, with a Terminal in it;
+/// and Codex set up there, which it is still to be told of.
+fn with_a_codex() -> (Client, App) {
+    let host = Client::new();
+    install_in(&host, "codex", include_str!("../chat/shared.pl"));
+    let folder = host.0.join("Orbit");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(host.0.join(".codex")).unwrap();
+    std::fs::create_dir_all(host.0.join("config")).unwrap();
+    std::fs::write(host.0.join("config/settings"), "agents-open-as = chat\n").unwrap();
+    let path = format!("{}:/usr/bin:/bin", host.0.display());
+    for words in [&["open", "--", "cat"][..], &["skill", "setup"]] {
+        let out = host.command(words).env("PATH", &path).current_dir(&folder).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let mut app = open(&host);
+    app.ask("focus in");
+    (host, app)
+}
+
+/// What the chat in front says over its field of Codex and the hook.
+fn hook_line(app: &mut App) -> Option<String> {
+    app.scene().lines().find(|line| line.starts_with("talk-notice ") && line.contains(" hook | ")).map(str::to_owned)
+}
+
+/// A chat with Codex in a tab of its own, and its Terminal.
+fn codex_chat(host: &Client, app: &mut App) -> String {
+    let chats = |host: &Client| host.ok(&["layout"]).lines().filter_map(|line| Some(line.strip_prefix("chat ")?.split(' ').next()?.to_owned())).collect::<Vec<_>>();
+    let before = chats(host);
+    until(|| app.new_tab().contains(&"Codex".to_owned()));
+    app.pick("Codex");
+    until(|| chats(host).len() > before.len());
+    see(app, "\ntalk-composer ");
+    chats(host).into_iter().find(|id| !before.contains(id)).unwrap()
+}
+
+/// Codex runs a hook only after it asked about it, and it asks in a Terminal
+/// alone: a chat says so, until its person goes on, and no other does after
+/// it.
+#[test]
+fn a_chat_with_codex_says_once_that_it_was_not_told_of_the_hook() {
+    let (host, mut app) = with_a_codex();
+    codex_chat(&host, &mut app);
+    until(|| hook_line(&mut app).is_some_and(|line| line.ends_with(" hook | Codex has not been told yet that it may run Moonship’s hook.")));
+    // Codex itself comes beside the chat, and the line stays: it may be left
+    // there without an answer.
+    app.click("talk-dock approve");
+    let screens = || host.ok(&["layout"]).lines().filter_map(|line| Some(host.ok(&["read", line.strip_prefix("tab ")?.split(' ').next()?]))).collect::<Vec<_>>();
+    let deadline = patience();
+    while !screens().iter().any(|screen| screen.contains("Stand-in Codex in a terminal")) {
+        assert!(Instant::now() < deadline, "Codex never came: {:?}", screens());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let chat = codex_chat(&host, &mut app);
+    until(|| hook_line(&mut app).is_some());
+    app.ask("commit hello");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &chat, "--json"]).contains("\"text\":\"hello\""));
+    until(|| hook_line(&mut app).is_none());
+    codex_chat(&host, &mut app);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(hook_line(&mut app), None);
+    // The page goes on saying it.
+    let note = std::fs::read_to_string(host.0.join("state/agent-setup")).unwrap();
+    assert!(note.contains("\"heard\": ["), "{note}");
+}
+
+/// Told that it may, Codex runs the hook as its next conversation begins,
+/// and the hook has Moonship look: the line goes by itself.
+#[test]
+fn the_line_of_codexs_hook_goes_as_soon_as_codex_was_told() {
+    let (host, mut app) = with_a_codex();
+    codex_chat(&host, &mut app);
+    until(|| hook_line(&mut app).is_some());
+    let hooks = host.0.join(".codex/hooks.json");
+    std::fs::write(host.0.join(".codex/config.toml"), format!("[hooks.state.\"{}:session_start:0:0\"]\ntrusted_hash = \"sha256:ab\"\n", hooks.display())).unwrap();
+    host.ok(&["hook", "codex"]);
+    until(|| hook_line(&mut app).is_none());
+    assert!(!std::fs::read_to_string(host.0.join("state/agent-setup")).unwrap().contains("\"heard\""));
 }
 
 #[test]
