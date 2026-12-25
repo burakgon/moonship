@@ -1085,6 +1085,31 @@ pub struct Spawned {
     pub pid: Pid,
 }
 
+/// Our side of a new pseudo-terminal. A Mac refuses one now and then though
+/// there is room: with ENXIO where another closes just as this one is to be
+/// the first of sixteen more, and with -6, which is no error of anyone else's,
+/// where two are opened at the same moment (`ptmx_get_ioctl` in XNU). It has
+/// one a moment later.
+fn new_master() -> io::Result<OwnedFd> {
+    once_more_where_refused(|| {
+        // SAFETY: posix_openpt takes no pointer; the fd it returns is ours alone.
+        Ok(unsafe { OwnedFd::from_raw_fd(check(posix_openpt(O_RDWR | O_NOCTTY))?) })
+    })
+}
+
+/// What `opens` says in the end: where all of them are taken it is refused
+/// ten times, too.
+fn once_more_where_refused<T>(mut opens: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut said = opens();
+    for _ in 1..10 {
+        if !said.as_ref().is_err_and(|why| matches!(why.raw_os_error(), Some(6 | -6))) {
+            break;
+        }
+        said = opens();
+    }
+    said
+}
+
 /// Starts `program` in a new pseudo-terminal of the given size.
 pub fn spawn_in_pty(
     program: &CStr,
@@ -1093,8 +1118,7 @@ pub fn spawn_in_pty(
     cwd: Option<&CStr>,
     size: Winsize,
 ) -> io::Result<Spawned> {
-    // SAFETY: posix_openpt takes no pointer; the fd it returns is ours alone.
-    let master = unsafe { OwnedFd::from_raw_fd(check(posix_openpt(O_RDWR | O_NOCTTY))?) };
+    let master = new_master()?;
     let m = master.as_raw_fd();
     set_cloexec(m, true)?;
     // SAFETY: grantpt and unlockpt take no pointer.
@@ -1351,6 +1375,23 @@ mod tests {
         let held = vec![1u8; 32 << 20];
         assert!(footprint(std::process::id() as Pid) >= held.len() as u64 / 2 + u64::from(held[7]));
         assert_eq!(footprint(Pid::MAX), 0);
+    }
+
+    #[test]
+    fn a_pseudo_terminal_that_is_refused_for_a_moment_is_asked_for_again() {
+        let asks = |refused: &[c_int]| {
+            let (mut refused, mut asked) = (refused.iter(), 0);
+            let said = once_more_where_refused(|| {
+                asked += 1;
+                refused.next().map_or(Ok(()), |code| Err(io::Error::from_raw_os_error(*code)))
+            });
+            (said.map_err(|why| why.raw_os_error()), asked)
+        };
+        assert_eq!(asks(&[]), (Ok(()), 1));
+        assert_eq!(asks(&[6, -6]), (Ok(()), 3));
+        // All are taken, or this program has no room for another file.
+        assert_eq!(asks(&[6; 20]), (Err(Some(6)), 10));
+        assert_eq!(asks(&[24]), (Err(Some(24)), 1));
     }
 
     #[test]
