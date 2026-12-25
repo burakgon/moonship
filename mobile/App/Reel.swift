@@ -286,10 +286,13 @@ struct ReelText<Ink> {
     var measured: Int { band.flatMap { band in oldest.map { band.lowerBound - $0 } } ?? place }
 
     /// The program shows `next`. It was asked to go in that direction, and where the
-    /// finger has `turned`, in the other one, too.
+    /// finger has `turned`, in the other one, too. A finger that `asked` for rows holds
+    /// the text: one that only rests on it lets that go on.
     ///
     /// Where it shows none of the rows that it showed, it `leapt` that way.
-    mutating func take(_ next: [Row], direction: Int, turned: Bool = false, leapt: Int? = nil) -> Change {
+    mutating func take(
+        _ next: [Row], direction: Int, turned: Bool = false, asked: Bool = false, leapt: Int? = nil
+    ) -> Change {
         guard next.count == grid.count else { return .torn }
         let before = grid.map(\.row.words)
         let after = next.map(\.row.words)
@@ -305,8 +308,11 @@ struct ReelText<Ink> {
             if there == nil ? knows(to) : there != to { return lose(next, leapt ?? direction) }
         }
         // The first answer goes the finger's way. Text that moves the other way
-        // before it is the program's own: new output at its end.
-        if let found, moves || turned || found.distance * direction > 0 {
+        // before it is the program's own: new output at its end. Claude Code is known
+        // to scroll, and where most of the grid goes that is its text: what the finger
+        // took hold of stays under it.
+        let written = found.map { leaps && asked && $0.rows.count * 2 > next.count } ?? false
+        if let found, moves || turned || written || found.distance * direction > 0 {
             // A part of the text that made room for something is no scroll of all of it.
             if moves, let old, found.most.count * 2 < old.count { return lose(next, leapt ?? direction) }
             let was = grid

@@ -415,6 +415,13 @@ struct ProgramScrollTests {
 
         func feed(_ piece: String) { session.screen.feed(Data(piece.utf8)) }
 
+        /// What stands on the display, row by row, where the text is at rest.
+        func shown(_ wheel: ProgramScroll) -> [String] {
+            let (grid, band) = wheel.text.face(at: wheel.place)
+            let place = Int(wheel.place.rounded())
+            return grid.indices.map { Self.words(band.contains($0) ? wheel.text[$0 - place] ?? grid[$0] : grid[$0]) }
+        }
+
         private static func words(_ row: DrawnRow) -> String {
             let (grid, number) = (row.ink.grid, row.ink.row)
             var line = ""
@@ -1008,6 +1015,27 @@ struct ProgramScrollTests {
         let seen = try drag(fling, stage, trip: 0.012, lifted: 15)
         #expect(seen.wrong == 0, "\(seen.first)")
         #expect(claude.top <= claude.count - claude.view - 12, "\(claude.top)")
+    }
+
+    /// Claude Code writes on while the finger's first answer is on its way: what that took
+    /// hold of stays under it.
+    @Test func whatIsWrittenBeforeTheFirstAnswerStaysUnderTheFinger() throws {
+        let claude = Claude(Self.conversation(900, seed: 7), view: 33, count: 700)
+        let stage = try Stage(claude)
+        defer { stage.session.fleet.shutdown() }
+        let wheel = try #require(stage.session.start(nil))
+        let before = stage.shown(wheel)
+        wheel.move(2 * Stage.row)
+        #expect(stage.session.display(wheel, at: 1.02))
+        for time in [1.06, 1.1] {
+            claude.count += 3
+            claude.top += 3
+            stage.feed(stage.pieces(claude.grid)[0])
+            wheel.frameEnded(now: time)
+            wheel.outputChanged(now: time)
+            #expect(stage.session.display(wheel, at: time + 0.01))
+            #expect(stage.shown(wheel) == before)
+        }
     }
 
     /// The first answer can come once the finger has turned: it is one all the same.

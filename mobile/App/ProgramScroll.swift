@@ -351,7 +351,7 @@ final class ProgramScroll {
         let late = asked ?? (claude ? wheel.heeded(at: now, long: ReelWheel.long) : nil)
         let leapt = now - slipped < 0.3 ? 1 : late
         let ahead = abs(wheel.ahead)
-        switch text.take(rows, direction: way, turned: wheel.asks(-way), leapt: leapt) {
+        switch text.take(rows, direction: way, turned: wheel.asks(-way), asked: asks, leapt: leapt) {
         case .none:
             // Its mark went on, and the text did not. A scroll bar that comes is no mark.
             if differs, asks, !trusted, !answered, zip(rows, was).contains(where: { changes($0.row, $1.row) }) {

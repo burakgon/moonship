@@ -92,6 +92,28 @@ struct ReelTests {
         rows((0..<12).map { "row \($0 + top)" } + ["", prompt])
     }
 
+    /// What Claude Code writes before the finger's first answer is there has its text go
+    /// to newer rows. What the finger took hold of stays under it all the same.
+    @Test func whatIsWrittenBeforeTheFirstAnswerIsKnownToBeText() {
+        // A finger that only rests there asked for nothing: the text goes on.
+        var rests = ReelText(page(20), leaps: true)
+        #expect(rests.take(page(26), direction: 1) == .none && rests.band == nil)
+        var text = ReelText(page(20), leaps: true)
+        #expect(text.take(page(26), direction: 1, asked: true) == .moved(-6))
+        #expect(text.place == -6 && text.band == 0..<12 && text.reach == -6...0)
+        for row in 0..<12 { #expect(text[row]?.row.words == words(["row \(row + 20)"])[0]) }
+        #expect(text.take(page(25), direction: 1) == .moved(1) && text.place == -5)
+        // Of another program it is not known yet that it scrolls.
+        var other = ReelText(page(20))
+        #expect(other.take(page(26), direction: 1, asked: true) == .none && other.band == nil)
+        // Some rows of a list below it are not the text.
+        func list(_ first: Int) -> [ReelText<Int>.Row] {
+            rows((0..<9).map { "row \($0)" } + (first..<(first + 4)).map { "to do \($0)" } + ["", "prompt"])
+        }
+        var few = ReelText(list(1), leaps: true)
+        #expect(few.take(list(2), direction: 1, asked: true) == .none && few.band == nil)
+    }
+
     /// Claude Code leaps over what it had only guessed the height of. The rows seen
     /// before stay where they are until those of the program meet them again.
     @Test func aTextThatLeaptIsPutTogetherOnTheWayBack() {
