@@ -666,7 +666,7 @@ sub line {
             tells({ id => $new });
             # Its title has the name once the server has it, which writes it down in a moment.
             my $has;
-            $has = sub { return after(0.02, $has) if !glob "$home/sessions/*/*/*/*-$new.jsonl"; titled(''); after(0.3, sub { name({ id => $new }, $line) }) };
+            $has = sub { return after(0.02, $has) if !glob "$home/sessions/*/*/*/*-$new.jsonl"; titled(''); after(told('codex-names', 0.3), sub { name({ id => $new }, $line) }) };
             $has->();
             return shown("typed: $line");
         }
@@ -711,7 +711,7 @@ sub line {
     if (!$thread) {
         # It is called as its first message at once, and written down so in a moment.
         my $t = $thread = begun(undef, called => $line);
-        after(0.3, sub { name($t, $line) if !defined $t->{name} });
+        after(told('codex-names', 0.3), sub { name($t, $line) if !defined $t->{name} });
     }
     begins($thread, [{ type => 'text', text => $line }], uuid());
 }

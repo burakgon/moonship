@@ -40,6 +40,11 @@ const BEGINS: Duration = Duration::from_secs(1);
 /// a new name does not come to both at once.
 const NAMING: Duration = Duration::from_secs(2);
 
+/// How long a conversation that its title names is looked for though nothing
+/// comes from its program any more: on a busy computer it is written down
+/// later.
+const LOOKED_FOR: Duration = Duration::from_secs(10);
+
 /// Whether `argv` resumes a Codex that speaks with the shared server: one
 /// begun without it says `--no-daemon`.
 pub fn resumes(argv: &[String]) -> bool {
@@ -268,6 +273,8 @@ pub struct Shown {
     /// when one is begun until something is said.
     said: String,
     since: Option<SystemTime>,
+    /// When it came to say that.
+    at: Option<SystemTime>,
     /// The one it showed last, its folder, and when.
     last: Option<(String, String, SystemTime)>,
     /// How the names were when that was found under what its title said.
@@ -298,7 +305,7 @@ impl Shown {
         let other = said != self.said;
         if other {
             said.clone_into(&mut self.said);
-            self.names = None;
+            (self.at, self.names) = (Some(now), None);
             if named(said).is_none() {
                 (self.since, self.last) = (Some(now), None);
                 self.shows_another(now);
@@ -310,6 +317,13 @@ impl Shown {
     /// Whether its title names a conversation: it shows one.
     pub fn names_one(&self) -> bool {
         named(&self.said).is_some()
+    }
+
+    /// Whether it has just named one that is not found yet, and may be in a
+    /// moment.
+    pub fn awaits(&self) -> bool {
+        let just = |at: SystemTime| at.elapsed().is_ok_and(|since| since < LOOKED_FOR);
+        self.names_one() && self.last.is_none() && self.opened.is_none() && self.at.is_some_and(just)
     }
 
     /// Its chat had the Codex in process `pid` open `session`: its title and

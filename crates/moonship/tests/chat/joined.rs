@@ -13,6 +13,20 @@ pub(super) fn codex_terminal(ms: &Moonship, arguments: &[&str]) -> String {
     id
 }
 
+/// Its title has the name before Codex writes that down. On a busy computer
+/// that comes late, and nothing from its program after it.
+#[test]
+fn a_conversation_is_found_by_its_name_though_that_is_written_down_late() {
+    let ms = agents();
+    // Started with options of its own it does not tell which one it shows,
+    // and of one begun so only the name does.
+    let id = codex_terminal(&ms, &["--yolo"]);
+    say(&ms, &id, "/new", "a new conversation", 1);
+    std::fs::write(ms.dir.join("home/codex-names"), "2.5").unwrap();
+    say(&ms, &id, "hello", "• You said: hello", 1);
+    talks(&ms, &id);
+}
+
 /// One that said something already, and a client of its chat.
 pub(super) fn joined(ms: &Moonship) -> (String, Client) {
     let id = codex_terminal(ms, &[]);

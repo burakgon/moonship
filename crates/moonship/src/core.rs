@@ -894,6 +894,13 @@ impl Core {
         !self.layout.gone(id) && self.terminals.get(&id).is_some_and(reports)
     }
 
+    /// Whether the Codex in Terminal `id` shows a conversation that is not
+    /// known yet, and may be in a moment: it is written down after the title
+    /// has its name, and nothing need come from its program by then.
+    fn awaits(&self, id: u32) -> bool {
+        self.codexes.get(&id).is_some_and(codex::Shown::awaits) && self.layout.conversation(id).is_none()
+    }
+
     /// Finds which conversation a Codex in Terminal `id` shows that does not
     /// tell how to resume it: none before its first message. One does not
     /// that was started with options of its own. And one takes back what it
@@ -2643,10 +2650,11 @@ impl Core {
         let mut busy = false;
         let ids: Vec<u32> = self.terminals.keys().copied().collect();
         for id in ids {
-            if self.terminals.get(&id).is_some_and(|t| t.received != t.ticked) {
+            if self.awaits(id) || self.terminals.get(&id).is_some_and(|t| t.received != t.ticked) {
                 self.find_typed(id);
                 self.find_untold(id);
             }
+            busy |= self.awaits(id);
             let Some(t) = self.terminals.get_mut(&id).filter(|t| t.asleep().is_none()) else { continue };
             let recent = t.received - t.ticked;
             t.ticked = t.received;
