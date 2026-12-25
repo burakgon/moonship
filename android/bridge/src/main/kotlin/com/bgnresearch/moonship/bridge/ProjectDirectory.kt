@@ -126,11 +126,14 @@ class ProjectListing(
     val ports: Boolean = false,
     /** A project can have several Git repositories there, and new work a branch in each. */
     val holdsRepositories: Boolean = false,
+    /** Another number than in its last answer says that something changed there about this phone, or about what it reaches through that computer ([NetworkAnswer]).
+     * None from a Moonship that cannot be asked yet. */
+    val network: Long? = null,
 ) {
     /** The same list with other rows or profiles: all else it told stays. */
     fun with(workspaces: List<WorkspaceInfo> = this.workspaces, profiles: List<AgentProfile>? = this.profiles) = ProjectListing(
         workspaces, agents, sharedWorkspaces, workspaceTasks, taskAgents, chatAgents, conversations, profiles, lastStart, actions, arranges, groups,
-        ports, holdsRepositories)
+        ports, holdsRepositories, network)
 
     val projects = workspaces.groupBy { it.root }
     private val membership = buildMap {
@@ -380,7 +383,7 @@ private fun JSONObject.rows(): ProjectListing {
         enabled("conversations"), if (has("profiles")) AgentProfile.list(optJSONArray("profiles")) else null,
         LastStart.of(opt("lastStart")), enabled("actions"), arranges,
         if (arranges) ProjectGroup.list(optJSONArray("groups"), workspaces.map { it.root }) else emptyList(), enabled("ports"),
-        opt("projectRepositories") == true)
+        opt("projectRepositories") == true, when (val told = opt("network")) { is Int -> told.toLong(); is Long -> told; else -> null }?.takeIf { it >= 0 })
 }
 
 private fun JSONObject.programs(field: String): List<String> {

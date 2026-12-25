@@ -40,20 +40,32 @@ class ForwardRoute internal constructor(
         port == other.port && ipv6 == other.ipv6 && identity == other.identity && server == other.server
 
     companion object {
-        fun ssh(ssh: SSH, remote: Int, ipv6: Boolean = false): ForwardRoute {
+        /** With [computer], the installation that proved itself there, a page that was opened over one way goes on over any other to the same one. */
+        private fun whose(computer: String?, way: List<String>) = if (computer != null) listOf("computer", computer) else way
+
+        fun ssh(ssh: SSH, remote: Int, ipv6: Boolean = false, computer: String? = null): ForwardRoute {
             verify(remote in 1..65535)
             val user = ssh.endpoint.user
-            return ForwardRoute(remote, ipv6, listOf("ssh", ssh.pin, user), null, { ssh.active }) {
+            return ForwardRoute(remote, ipv6, whose(computer, listOf("ssh", ssh.pin, user)), null, { ssh.active }) {
                 val channel = ssh.forward(if (ipv6) "::1" else "127.0.0.1", remote)
                 ForwardPipe(channel, channel::finishWriting)
             }
         }
 
-        fun direct(direct: Direct, server: DevelopmentServer): ForwardRoute {
+        /** The computer in between has it connected there. */
+        fun through(way: Through, remote: Int, ipv6: Boolean = false, computer: String? = null): ForwardRoute {
+            verify(remote in 1..65535)
+            return ForwardRoute(remote, ipv6, whose(computer, way.identity), null, { way.active }) {
+                val passage = way.web(remote)
+                ForwardPipe(passage, passage::finishWriting)
+            }
+        }
+
+        fun direct(direct: Direct, server: DevelopmentServer, computer: String? = null): ForwardRoute {
             verify(server.valid)
             val ticket = direct.ticket
             val serverPin = validated { ticket.json.getJSONObject("grant").text("server") }
-            return ForwardRoute(server.port, server.ipv6, listOf("direct", serverPin, ticket.fingerprint), server,
+            return ForwardRoute(server.port, server.ipv6, whose(computer, listOf("direct", serverPin, ticket.fingerprint)), server,
                 { ticket.valid }) {
                 val channel = direct.open(Capability.Browser, server.opening(), timeoutMillis = 6_000)
                 ForwardPipe(PreviewFrames(channel)) { channel.write(ByteArray(4)) }
@@ -182,7 +194,9 @@ class PortForward private constructor(
             if (current === route && active) return
             if (!recoverable || closed || current != null || expiry == null || !route.ready() ||
                 (System.nanoTime() - suspendedAt) / 1_000_000 >= graceMillis || remotePort != route.port ||
-                route.ipv6 != ipv6 || route.server != server || route.identity != identity
+                route.ipv6 != ipv6 || route.identity != identity ||
+                // Only Direct tells which program it is. Where both ways did it has to be the same one.
+                route.server != null && server != null && route.server != server
             ) {
                 close()
                 throw LinkException(Failure.Conflict)

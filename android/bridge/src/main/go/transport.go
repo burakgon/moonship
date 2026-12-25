@@ -33,6 +33,8 @@ const (
 	badKey         failure = "badKey"
 	badProxy       failure = "proxy"
 	channelClosed  failure = "channel"
+	ended          failure = "ended"
+	refused        failure = "refused"
 )
 
 func reason(err error) failure {
@@ -66,7 +68,11 @@ type request struct {
 	Ticket        *ticket
 	Channel       int
 	Opening       []byte
-	Invitation    *invitation
+	// The terminal bytes that come may be in compressed blocks.
+	Blocks     bool
+	Invitation *invitation
+	// The command says in a sentence for a person why it does nothing.
+	Told bool
 }
 
 type result struct {
@@ -79,6 +85,7 @@ type result struct {
 	Installation []byte  `json:"installation,omitempty"`
 	ALPN         string  `json:"alpn,omitempty"`
 	Status       int     `json:"status,omitempty"`
+	Why          string  `json:"why,omitempty"`
 }
 
 type transport struct {
@@ -87,6 +94,7 @@ type transport struct {
 	stop     func()
 	eof      func() error
 	wait     func() int
+	said     func() string
 	resize   func(rows, columns int) error
 	client   *ssh.Client
 	approval *pairing
@@ -201,6 +209,9 @@ func (h *handle) execute(r request, out *result) error {
 			return t.eof()
 		case r.Op == "wait" && t.wait != nil:
 			out.Status = t.wait()
+			if t.said != nil {
+				out.Why = t.said()
+			}
 			return nil
 		case r.Op == "resize" && t.resize != nil && validSize(r):
 			return t.resize(r.Rows, r.Columns)

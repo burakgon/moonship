@@ -192,7 +192,7 @@ func TestDirectInvitationAndTerminal(t *testing.T) {
 	if err = connection.approval.receive(&result{}); !errors.Is(err, invalid) {
 		t.Fatal("double receipt")
 	}
-	for _, channel := range []int{1, 2, 8, 11} {
+	for _, channel := range []int{1, 2, 8, 11, 12} {
 		t.Run(fmt.Sprint(channel), func(t *testing.T) {
 			readBack := make(chan error, 1)
 			go func() {
@@ -252,6 +252,141 @@ func TestDirectInvitationAndTerminal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What a computer let this device in with, without the pairing.
+func (a *testAuthority) admits(t *testing.T, l *quic.Listener) *ticket {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := issue(a, &key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := key.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &ticket{Key: raw, Grant: grant{Version: 1, Certificate: der, Server: a.pin, Port: listenPort(l),
+		Expires: time.Now().Unix() + 3600}}
+}
+
+func framed(text string) []byte {
+	return append(binary.BigEndian.AppendUint32(nil, uint32(len(text))), text...)
+}
+
+func TestAWayToAnotherComputerStandsOrSaysWhyNot(t *testing.T) {
+	a := authority(t)
+	l := a.listen(t, workspaceProtocol, terminalProtocol, directProtocol)
+	pass := a.admits(t, l)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	greeting := []byte("MOONBR01")
+	block := append([]byte{0, 0, 0, 8, 0, 0, 0, 8}, greeting...)
+	for _, c := range []struct {
+		name, opening string
+		blocks        bool
+		answer        []byte
+		why           string
+		err           error
+	}{
+		{"terminal", `{"computer":"studio","what":"terminal"}`, true, append([]byte{1}, block...), "", nil},
+		{"files", `{"computer":"studio","what":"files"}`, false, append([]byte{1}, greeting...), "", nil},
+		{"refused", `{"computer":"studio","what":"terminal"}`, true,
+			append([]byte{0}, framed(`{"why":"studio does not answer."}`)...), "studio does not answer.", refused},
+		{"refused without a word", `{"computer":"studio","what":"files"}`, false, []byte{0}, "", refused},
+		{"refused with too much", `{"computer":"studio","what":"files"}`, false, []byte{0, 0, 1, 0, 0}, "", refused},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opened := make(chan error, 1)
+			go func() {
+				conn, err := l.Accept(ctx)
+				if err != nil {
+					opened <- err
+					return
+				}
+				stream, err := conn.AcceptStream(ctx)
+				if err != nil {
+					opened <- err
+					return
+				}
+				want := append([]byte("MSDIRECT\x01\x0d"), framed(c.opening)...)
+				read := make([]byte, len(want))
+				if _, err = io.ReadFull(stream, read); err != nil || !bytes.Equal(read, want) {
+					opened <- invalid
+					return
+				}
+				_, err = stream.Write(c.answer)
+				_ = stream.Close()
+				opened <- err
+			}()
+			var info result
+			stream, err := direct(ctx, request{Host: "127.0.0.1", Channel: 13, Ticket: pass, Opening: framed(c.opening), Blocks: c.blocks}, &info)
+			if told := <-opened; told != nil {
+				t.Fatal(told)
+			}
+			if !errors.Is(err, c.err) || info.Why != c.why {
+				t.Fatalf("got %v %q", err, info.Why)
+			}
+			if err != nil {
+				return
+			}
+			defer stream.stop()
+			if (info.ALPN == workspaceProtocol) != c.blocks {
+				t.Fatalf("unexpected ALPN %s", info.ALPN)
+			}
+			bytesRead, err := io.ReadAll(stream.read)
+			if err != nil || !bytes.Equal(bytesRead, greeting) {
+				t.Fatalf("got %q %v", bytesRead, err)
+			}
+		})
+	}
+	if _, err := direct(ctx, request{Host: "127.0.0.1", Channel: 14, Ticket: pass}, &result{}); !errors.Is(err, invalid) {
+		t.Fatalf("opened a channel nobody has: %v", err)
+	}
+}
+
+// A computer that no longer knows this device takes the connection and ends
+// it without a word. Nobody being there is something else.
+func TestAnEndWithoutAnAnswerIsToldFromSilence(t *testing.T) {
+	a := authority(t)
+	l := a.listen(t, directProtocol)
+	pass := a.admits(t, l)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for name, end := range map[string]func(*quic.Conn, *quic.Stream){
+		"finished": func(_ *quic.Conn, s *quic.Stream) { _ = s.Close() },
+		"reset":    func(_ *quic.Conn, s *quic.Stream) { s.CancelWrite(0) },
+		"closed":   func(c *quic.Conn, _ *quic.Stream) { _ = c.CloseWithError(0, "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			go func() {
+				conn, err := l.Accept(ctx)
+				if err != nil {
+					return
+				}
+				stream, err := conn.AcceptStream(ctx)
+				if err != nil {
+					return
+				}
+				_, _ = io.ReadFull(stream, make([]byte, 10))
+				end(conn, stream)
+			}()
+			if _, err := direct(ctx, request{Host: "127.0.0.1", Channel: 2, Ticket: pass}, &result{}); reason(err) != ended {
+				t.Fatalf("got %v", err)
+			}
+		})
+	}
+	t.Run("silent", func(t *testing.T) {
+		short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+		defer cancel()
+		go func() { _, _ = l.Accept(ctx) }()
+		if _, err := direct(short, request{Host: "127.0.0.1", Channel: 2, Ticket: pass}, &result{}); reason(err) == ended {
+			t.Fatal("silence was taken for an end")
+		}
+	})
 }
 
 func TestDirectRejectsUnknownServerBeforeOffer(t *testing.T) {

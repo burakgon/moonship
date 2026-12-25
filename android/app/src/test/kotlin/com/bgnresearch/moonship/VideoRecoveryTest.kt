@@ -23,7 +23,7 @@ class VideoRecoveryTest {
     @Test fun onlyRetryConnectionFailuresWithoutExtendingOutage() {
         for (failure in Failure.entries) {
             val recovery = VideoRecovery()
-            assertEquals(failure in listOf(Failure.Offline, Failure.Ended, Failure.Timeout),
+            assertEquals(failure in listOf(Failure.Offline, Failure.Ended, Failure.Timeout, Failure.Refused),
                 recovery.next(failure) != null)
         }
         for (conserving in listOf(false, true)) {

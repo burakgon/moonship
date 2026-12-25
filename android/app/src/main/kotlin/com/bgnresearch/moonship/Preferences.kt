@@ -132,4 +132,6 @@ fun Failure.message(): Int = when (this) {
     Failure.CannotRead -> R.string.failure_read
     Failure.CannotWrite -> R.string.failure_write
     Failure.NotFound -> R.string.failure_not_found
+    Failure.Refused -> R.string.failure_refused
+    Failure.Forgotten -> R.string.failure_forgotten
 }

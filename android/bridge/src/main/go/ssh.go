@@ -281,7 +281,14 @@ func openSession(ctx context.Context, client *ssh.Client, r request) (*transport
 	}
 	// Commands return only their documented stdout. A remote banner, a
 	// process path or an SSH diagnostic never becomes a user-facing error.
+	// Only of a command that tells a person why it refuses the last words
+	// are kept.
+	var words *lastWords
 	s.Stderr = io.Discard
+	if r.Op == "exec" && r.Told {
+		words = &lastWords{}
+		s.Stderr = words
+	}
 	if r.Op == "pty" {
 		err = s.RequestPty("xterm-256color", r.Rows, r.Columns, ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400})
 		if err != nil {
@@ -322,7 +329,39 @@ func openSession(ctx context.Context, client *ssh.Client, r request) (*transport
 		return err
 	}
 	keep = true
-	return &transport{read: out, write: in, stop: closeSession, eof: finish, wait: wait, resize: s.WindowChange}, nil
+	t := &transport{read: out, write: in, stop: closeSession, eof: finish, wait: wait, resize: s.WindowChange}
+	if words != nil {
+		// Whole once wait has returned: it waits for what is still copied.
+		t.said = words.String
+	}
+	return t, nil
+}
+
+// The end of what a command wrote to its standard error.
+type lastWords struct {
+	mu   sync.Mutex
+	tail []byte
+}
+
+func (w *lastWords) Write(data []byte) (int, error) {
+	const most = 4096
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	fresh := data
+	if len(fresh) > most {
+		fresh = fresh[len(fresh)-most:]
+	}
+	if over := len(w.tail) + len(fresh) - most; over > 0 {
+		w.tail = slices.Delete(w.tail, 0, over)
+	}
+	w.tail = append(w.tail, fresh...)
+	return len(data), nil
+}
+
+func (w *lastWords) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.ToValidUTF8(string(w.tail), "")
 }
 
 // A subsystem does not start Session's stderr drain and exit-status

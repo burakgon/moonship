@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -159,8 +160,12 @@ func dialDirect(ctx context.Context, host string, port uint16, server []byte, pr
 	return l, nil
 }
 
+// The channel that leads through the computer to another one it is
+// connected with. Of the channels it alone says why it opens no way.
+const throughChannel = 13
+
 func direct(ctx context.Context, r request, out *result) (*transport, error) {
-	if r.Channel < 1 || r.Channel > 11 || len(r.Opening) > 4096 {
+	if r.Channel < 1 || r.Channel > throughChannel || len(r.Opening) > 4096 {
 		return nil, invalid
 	}
 	cert, err := r.Ticket.certificate()
@@ -168,13 +173,13 @@ func direct(ctx context.Context, r request, out *result) (*transport, error) {
 		return nil, err
 	}
 	protocols := []string{directProtocol}
-	if r.Channel == 1 || r.Channel == 8 {
+	if r.Channel == 1 || r.Channel == 8 || r.Blocks {
 		protocols = []string{workspaceProtocol, terminalProtocol, directProtocol}
 	}
 	grant := r.Ticket.Grant
 	l, err := dialDirect(ctx, r.Host, grant.Port, grant.Server, protocols, &cert)
 	if err != nil {
-		return nil, err
+		return nil, unanswered(err)
 	}
 	success := false
 	defer func() {
@@ -186,14 +191,20 @@ func direct(ctx context.Context, r request, out *result) (*transport, error) {
 	defer stop()
 	preface := append([]byte("MSDIRECT\x01"), byte(r.Channel))
 	if _, err = l.Write(append(preface, r.Opening...)); err != nil {
-		return nil, err
+		return nil, unanswered(err)
 	}
 	var reply [1]byte
 	if _, err = io.ReadFull(l, reply[:]); err != nil {
-		return nil, err
+		return nil, unanswered(err)
 	}
 	switch reply[0] {
 	case 1:
+	case 0:
+		if r.Channel == throughChannel {
+			out.Why = refusal(l)
+			return nil, refused
+		}
+		return nil, denied
 	case 2:
 		return nil, changedKeeper
 	case 3:
@@ -212,6 +223,44 @@ func direct(ctx context.Context, r request, out *result) (*transport, error) {
 	}
 	success = true
 	return t, nil
+}
+
+// The computer took the connection and ended it with no answer: it does not
+// know the channel, or no longer knows this device. A path that went silent
+// has a reason of its own.
+func unanswered(err error) error {
+	var stream *quic.StreamError
+	var application *quic.ApplicationError
+	var transport *quic.TransportError
+	if errors.Is(err, io.EOF) || (errors.As(err, &stream) && stream.Remote) ||
+		(errors.As(err, &application) && application.Remote) || (errors.As(err, &transport) && transport.Remote) {
+		return ended
+	}
+	return err
+}
+
+// Why the computer opened no way to another one, in its own sentence.
+// Nothing where that did not come: the refusal itself holds without it.
+func refusal(l *link) string {
+	var header [4]byte
+	if _, err := io.ReadFull(l, header[:]); err != nil {
+		return ""
+	}
+	count := binary.BigEndian.Uint32(header[:])
+	if count == 0 || count > 4096 {
+		return ""
+	}
+	body := make([]byte, count)
+	if _, err := io.ReadFull(l, body); err != nil {
+		return ""
+	}
+	var said struct {
+		Why string `json:"why"`
+	}
+	if json.Unmarshal(body, &said) != nil {
+		return ""
+	}
+	return said.Why
 }
 
 // host → Android only. Independent blocks let the first available bytes

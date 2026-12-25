@@ -15,6 +15,10 @@ enum class Failure {
     Invalid, Incompatible, Offline, Ended, Timeout, Overflow, Denied, Identity,
     Expired, Authentication, HostKey, Keeper, Installation, BadKey, Proxy, Channel,
     Unsupported, Remote, Conflict, FileChanged, CannotRead, CannotWrite, NotFound,
+    /** The computer in between opened no way to the one behind it: [LinkException.detail] is its sentence for a person. */
+    Refused,
+    /** The computer no longer knows this phone: it was removed there. */
+    Forgotten,
 }
 
 class LinkException(

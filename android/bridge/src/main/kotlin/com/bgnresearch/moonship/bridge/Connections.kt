@@ -15,6 +15,8 @@ class SSH private constructor(internal val handle: Handle, val endpoint: Endpoin
     val active get() = handle.active
     private val channels = AtomicInteger()
     val hasSingleChannel get() = active && channels.get() == 1
+    /** How many channels it carries now, with those that are being opened. */
+    val carries get() = channels.get()
 
     companion object {
         private fun login(
@@ -78,8 +80,9 @@ class SSH private constructor(internal val handle: Handle, val endpoint: Endpoin
         handle.timed(millis) { handle.call(operation("check")) }
     }
 
-    suspend fun exec(command: String, millis: Long = 10_000) =
-        open(operation("exec").put("command", command), millis)
+    /** With [told] the last that the command says on its standard error is kept: it is meant for a person. */
+    suspend fun exec(command: String, millis: Long = 10_000, told: Boolean = false) =
+        open(operation("exec").put("command", command).put("told", told), millis)
 
     suspend fun shell(columns: Int, rows: Int, command: String = "") =
         open(operation("pty").put("columns", columns).put("rows", rows).put("command", command))
@@ -127,7 +130,11 @@ class SSH private constructor(internal val handle: Handle, val endpoint: Endpoin
 
 enum class Capability(val code: Int) {
     Terminal(1), Latency(2), Directory(3), Displays(4), Video(5), Input(6),
-    Browser(7), Resume(8), Servers(9), OpenLink(10), Files(11)
+    Browser(7), Resume(8), Servers(9), OpenLink(10), Files(11),
+    /** Who this phone is, and what it reaches through the computer. */
+    Network(12),
+    /** The way to another computer that this one is connected with. */
+    Through(13),
 }
 
 class Direct(val host: String, val ticket: Ticket) {
@@ -135,10 +142,11 @@ class Direct(val host: String, val ticket: Ticket) {
         channel: Capability,
         opening: ByteArray = byteArrayOf(),
         timeoutMillis: Long = 3_000,
+        blocks: Boolean = false,
     ): Channel {
         verify(ticket.valid, Failure.Expired)
         val request = operation("direct").put("host", host.removeSurrounding("[", "]"))
-            .put("ticket", ticket.json).put("channel", channel.code).put("opening", opening.base64())
+            .put("ticket", ticket.json).put("channel", channel.code).put("opening", opening.base64()).put("blocks", blocks)
         return openHandle(request, timeoutMillis) { handle, reply -> Channel(handle, reply.getString("alpn")) }
     }
 
@@ -172,14 +180,17 @@ class Direct(val host: String, val ticket: Ticket) {
             }
         }
 
+        /** A key to be known by without SSH: the secret half in Base64, which only the phone's encrypted vault may hold, and the public one as a computer is told it. */
+        suspend fun generateKey(): Pair<String, String> = Handle().use { handle ->
+            handle.timed(4_000) { handle.call(operation("directKey")).let { it.getString("key") to it.getString("public") } }
+        }
+
         /** Only call after verifying the SSH identity, installation and account. */
         suspend fun enroll(ssh: SSH, automatic: Boolean): Ticket = Handle().use { handle ->
-            val key = handle.timed(4_000) { handle.call(operation("directKey")) }
+            val (secret, public) = generateKey()
             val action = if (automatic) "pair-if-running" else "authorize"
-            val raw = ssh.run("$HELPER$action '${key.getString("public")}'", limit = 16 shl 10, millis = 8_000)
-            val ticket = validated {
-                JSONObject().put("grant", JSONObject(String(raw, Charsets.UTF_8))).put("key", key.getString("key"))
-            }
+            val raw = ssh.run("$HELPER$action '$public'", limit = 16 shl 10, millis = 8_000)
+            val ticket = validated { JSONObject().put("grant", JSONObject(String(raw, Charsets.UTF_8))).put("key", secret) }
             handle.timed(2_000) { handle.call(operation("validate").put("ticket", ticket)) }
             Ticket.restored(ticket.toString())
         }

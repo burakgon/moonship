@@ -53,7 +53,7 @@ internal class Handle(private val released: (() -> Unit)? = null) : Closeable {
         if (result.has("error")) {
             val code = result.getString("error")
             val error = Failure.entries.firstOrNull { it.name.equals(code, ignoreCase = true) } ?: Failure.Invalid
-            throw LinkException(error, fingerprint = result.optString("fingerprint").takeIf(::validFingerprint))
+            throw LinkException(error, (result.opt("why") as? String)?.let(Through::sentence), result.optString("fingerprint").takeIf(::validFingerprint))
         }
         result
     }
@@ -130,7 +130,10 @@ class Channel internal constructor(
     }
 
     fun finishWriting() { handle.call(operation("eof")) }
-    fun exitCode() = handle.call(operation("wait")).optInt("status", 0)
+    fun exitCode() = ended().status
+    /** How the command ended, and the last it said for a person where that was asked for ([SSH.exec]). */
+    internal fun ended(): End = handle.call(operation("wait")).let { End(it.optInt("status", 0), it.optString("why")) }
+    internal class End(val status: Int, val why: String)
     fun resize(columns: Int, rows: Int) {
         handle.call(operation("resize").put("columns", columns).put("rows", rows))
     }

@@ -76,8 +76,12 @@ func sshFixture(t *testing.T) (request, *atomic.Int32) {
 							case "exec", "shell", "subsystem":
 								_ = r.Reply(true, nil)
 								var payload struct{ Text string }
-								if r.Type != "exec" || ssh.Unmarshal(r.Payload, &payload) != nil || payload.Text != "immediate" {
+								if r.Type != "exec" || ssh.Unmarshal(r.Payload, &payload) != nil ||
+									(payload.Text != "immediate" && payload.Text != "refuse") {
 									_, _ = io.Copy(channel, channel)
+								}
+								if payload.Text == "refuse" {
+									_, _ = channel.Stderr().Write(append(bytes.Repeat([]byte("x"), 5000), "\nstudio does not answer.\n"...))
 								}
 								_, _ = channel.SendRequest("exit-status", false, []byte{0, 0, 0, 7})
 								return
@@ -207,6 +211,35 @@ func TestFastCommandExitBeforeLocalEOF(t *testing.T) {
 	}
 	if err := channel.execute(request{Op: "eof"}, &result{}); err != nil {
 		t.Fatal("already closed stdin reported a link error", err)
+	}
+}
+
+// Only what a command says for a person is kept, and only where it is asked
+// for: a banner or a diagnostic of another command stays where it is.
+func TestTheLastWordsOfARefusalAreKeptWhereTheyAreAskedFor(t *testing.T) {
+	r, _ := sshFixture(t)
+	parent := reserve()
+	defer release(parent)
+	if err := lookup(parent).execute(r, &result{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, told := range []bool{true, false} {
+		id := reserve()
+		channel := lookup(id)
+		if err := channel.execute(request{Op: "exec", Command: "refuse", Told: told, Parent: parent, Timeout: 3000}, &result{}); err != nil {
+			t.Fatal(err)
+		}
+		if read(id, make([]byte, 10)) != 0 {
+			t.Fatal("expected end of command output")
+		}
+		var exit result
+		if err := channel.execute(request{Op: "wait"}, &exit); err != nil || exit.Status != 7 {
+			t.Fatal("lost remote status", err, exit.Status)
+		}
+		if told && (len(exit.Why) != 4096 || !strings.HasSuffix(exit.Why, "\nstudio does not answer.\n")) || !told && exit.Why != "" {
+			t.Fatalf("%v: kept %d bytes: %q", told, len(exit.Why), exit.Why[max(0, len(exit.Why)-40):])
+		}
+		release(id)
 	}
 }
 
