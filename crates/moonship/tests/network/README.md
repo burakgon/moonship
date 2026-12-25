@@ -47,6 +47,6 @@ person who compares them the phone says what it is, where both ends know how:
 The name is a claim until the digits are confirmed. `names` of `who.json` says
 what may be shown of one: letters that show nothing or turn the text around
 them are gone, spaces, tabs, line ends and control characters between words are
-one space, there is none at either end, and it is 60 characters at most. The
+one space, there is none at either end, and it is 64 characters at most. The
 phone does this before it says its name, and the Mac again with what it hears.
 Where nothing is left the Mac says "your phone".

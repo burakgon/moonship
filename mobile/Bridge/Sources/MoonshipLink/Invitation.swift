@@ -90,7 +90,7 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
                 kind: told.decodeIfPresent(String.self, forKey: .kind) ?? "phone")
         }
 
-        /// On one line, with one space between words, at most 60 letters, and
+        /// On one line, with one space between words, at most 64 letters, and
         /// none that show nothing or turn the text around them. The phone does
         /// this before it says its name, and the Mac again with what it hears
         /// (`network::message::said`, `tests/network/who.json`).
@@ -110,7 +110,7 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
                 apart = false
                 letters.append(letter)
             }
-            var kept = String(letters.prefix(60))
+            var kept = String(letters.prefix(64))
             if kept.last == " " { kept.removeLast() }
             return kept
         }
