@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Brings a finished branch onto main: sets it on what main has now, tries it, and moves main there.
+
+  tools/land.py [TREE]                  everything but the push; TREE is the branch's worktree (.)
+  tools/land.py [TREE] --push           and main is there for everybody
+  tools/land.py [TREE] --stands "NAME: why"    a test that fell and may stand, with the reason
+
+What is tried goes by what the branch changes: the whole suite and clippy where the Rust code or
+its tests do, the units and lint of a phone where its app does. All of it runs at the same time.
+A result counts for the content it was found for (target/parity/passed): the same tree is not
+tried twice, here or in a release. A test that fell is run again by its name; whether it may
+stand is for a person to say, and that is kept with the result.
+
+The commands that try are this computer's own: target/parity/release/here.json has them.
+"""
+import argparse, json, pathlib, re, subprocess, sys, time
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from road import Road, Step, Stop
+
+HERE = "target/parity/release/here.json"
+PARTS = {  # what a change to these is tried with
+    "linux": ("crates/", "mobile/Engine/", "Cargo", "vendor/", "docs/", "README", "CHANGELOG", "GLOSSARY", "tools/", "draw/"),
+    "clippy-mac": ("crates/", "Cargo", "mobile/Engine/"),
+    "android": ("android/", "mobile/Engine/", "tools/phone-words"),
+    "iphone": ("mobile/", "tools/phone-words"),
+}
+
+
+def git(tree, *words, may_fail=False):
+    done = subprocess.run(["git", "-C", str(tree), *words], capture_output=True, text=True)
+    if done.returncode and not may_fail:
+        raise Stop(f"git {' '.join(words[:2])}: {done.stderr.strip()[-400:]}")
+    return done.stdout.strip() if not done.returncode else None
+
+
+def read(said):
+    """What passed, what fell and what is broken, from the words of cargo and of Gradle's reports."""
+    fell = set(re.findall(r"^test (\S+)(?: - should panic)? \.\.\. FAILED$", said, re.M))
+    passed = sum(int(n) for n in re.findall(r"^test result: \w+\. (\d+) passed", said, re.M))
+    for tests, names in re.findall(r"^units: (\d+) tests, \d+ fell ?(.*)$", said, re.M):
+        fell |= set(names.split())
+        passed += int(tests) - len(names.split())
+    broken = re.findall(r"^(?:error(?:\[E\d+\])?: .*|e: .*|.*could not compile .*|NOT RUN.*|lint: .*'(?:Error|Fatal)'.*)$", said, re.M)
+    broken += [] if fell else re.findall(r"^BUILD FAILED.*$", said, re.M)
+    # "error: test failed" stands for each program with a fallen test: those have their names already.
+    return passed, sorted(fell), [line[:200] for line in broken if not re.match(r"error: (test failed|\d+ targets? failed)", line)]
+
+
+class Land:
+    def __init__(self, tree, stands):
+        self.tree = pathlib.Path(git(tree, "rev-parse", "--show-toplevel"))
+        # The first worktree is the repository's own checkout; main lives there.
+        self.home = pathlib.Path(re.search(r"^worktree (.*)$", git(self.tree, "worktree", "list", "--porcelain"), re.M).group(1))
+        self.conf = json.loads((self.home / HERE).read_text()) if (self.home / HERE).exists() else {}
+        self.home = pathlib.Path(self.conf.get("home", self.home))
+        self.passed = self.home / "target/parity/passed"
+        self.stands = dict(one.split(":", 1) for one in stands)
+
+    def onto_main(self):
+        if git(self.tree, "status", "--porcelain"):
+            raise Stop("the tree has changes that are not committed")
+        git(self.tree, "fetch", "-q", self.conf["public"], "+refs/heads/main:refs/land/main")
+        if git(self.tree, "merge-base", "--is-ancestor", "refs/land/main", "HEAD", may_fail=True) is None:
+            if git(self.tree, "rebase", "refs/land/main", may_fail=True) is None:
+                where = git(self.tree, "diff", "--name-only", "--diff-filter=U") or "it cannot be rebased"
+                git(self.tree, "rebase", "--abort", may_fail=True)
+                raise Stop("meets main in: " + where.replace("\n", ", "))
+        self.main, self.head = git(self.tree, "rev-parse", "refs/land/main"), git(self.tree, "rev-parse", "HEAD")
+        self.content = git(self.tree, "rev-parse", "HEAD^{tree}")
+        if self.main == self.head:
+            raise Stop("nothing is there that main has not")
+        words = git(self.tree, "log", "--format=%s", f"{self.main}..{self.head}").split("\n")
+        rough = [line for line in words if re.match(r"(?i)(fixup|squash)!|wip\b", line)]
+        if rough or git(self.tree, "rev-list", "--merges", f"{self.main}..{self.head}"):
+            raise Stop(f"the history is not ready for others: {rough[:3] or 'a merge'}")
+        self.files = git(self.tree, "diff", "--name-only", self.main, self.head).split("\n")
+        return len(words)
+
+    def wanted(self):
+        return [part for part, places in PARTS.items() if any(file.startswith(places) for file in self.files)]
+
+    def kept(self, part):
+        return self.passed / f"{self.content[:16]}-{part}.json"
+
+    def trial(self, part):
+        def work(hand):
+            kept = self.kept(part)
+            if kept.exists() and not (known := json.loads(kept.read_text()))["fell"]:
+                hand.say("known since", known["at"], known["log"])
+                return f"{known['passed']} passed, known since {known['at']}"
+            if part not in self.conf:
+                raise Stop(f"{HERE} does not say how {part} is tried")
+            words = [word.format(tree=self.tree, name=self.tree.name) for word in self.conf[part]]
+            try:
+                said = hand.run(*words)
+            except Stop as why:
+                said = f"{why}\n"
+            log = re.findall(r"log: (\S+)", said)
+            whole = pathlib.Path(log[-1]).read_text(errors="replace") if log and pathlib.Path(log[-1]).exists() else said
+            passed, fell, broken = read(whole)
+            if broken or not (passed or fell or re.search(r"^ *Finished |exit 0, 0 errors", whole, re.M)):
+                raise Stop("; ".join(broken[:4]) or f"no result in what it said: {said[-300:]}")
+            stand = {name: self.stands[name].strip() for name in fell if name in self.stands}
+            again = {name: self.again(hand, name) for name in fell[:12]} if part == "linux" else {}
+            self.passed.mkdir(parents=True, exist_ok=True)
+            left = [name for name in fell if name not in stand]
+            kept.write_text(json.dumps({"tree": self.content, "commit": self.head, "suite": part, "passed": passed, "fell": left, "stand": stand,
+                                        "again": again, "log": log[-1] if log else str(hand.log.name), "at": time.strftime("%Y-%m-%d %H:%M"), "where": part}, indent=1))
+            if left:
+                raise Stop(f"{passed} passed, fell: " + ", ".join(f"{name} ({again.get(name, 'not run again')})" for name in left))
+            return f"{passed} passed" + (f", {len(stand)} stand by a word" if stand else "")
+        return work
+
+    def again(self, hand, name):
+        """A fallen test five times by its name: whether it is the test, the load or the code is easier to say then."""
+        words = [word.format(tree=self.tree, name=self.tree.name, test=name) for word in self.conf.get("again", [])]
+        if not words:
+            return "not run again"
+        try:
+            return (re.findall(r"^\d+ of \d+ right.*$", hand.run(*words), re.M) or ["not run again"])[-1]
+        except Stop as why:
+            return f"not run again: {why}"[:160]
+
+    def range(self, hand):
+        if "range" in self.conf:
+            hand.run(*[word.format(tree=self.tree, main=self.main, head=self.head) for word in self.conf["range"]])
+        return "fit for everybody"
+
+    def words(self, hand):
+        hand.run(sys.executable, "-I", self.tree / "tools/phone-words.py", cwd=self.tree)
+
+    def push(self, hand):
+        hand.run("git", "-C", self.tree, "push", "-q", self.conf["public"], f"{self.head}:refs/heads/main")
+        # The checkout of main goes along where nothing is changed there.
+        if git(self.home, "branch", "--show-current") == "main" and not git(self.home, "status", "--porcelain", "--untracked-files=no"):
+            hand.run("git", "-C", self.home, "pull", "-q", "--ff-only")
+        return self.head
+
+
+def main():
+    asked = argparse.ArgumentParser(usage=__doc__)
+    asked.add_argument("tree", nargs="?", default=".")
+    asked.add_argument("--push", action="store_true")
+    asked.add_argument("--stands", action="append", default=[], metavar="NAME: WHY")
+    asked = asked.parse_args()
+    land = Land(asked.tree, asked.stands)
+    count = land.onto_main()
+    parts = land.wanted()
+    print(f"{count} commits, {len(land.files)} files, to be tried with: {', '.join(parts) or 'nothing'}", flush=True)
+    trials = [Step(part, land.trial(part), budget={"linux": 600, "clippy-mac": 120, "android": 420, "iphone": 180}[part]) for part in parts]
+    checks = [Step("range", land.range, budget=20), Step("words", land.words, budget=10)]
+    last = Step("push", land.push, needs=tuple(step.name for step in [*checks, *trials])) if asked.push else \
+        Step("ready", lambda hand: land.head, needs=tuple(step.name for step in [*checks, *trials]))
+    road = Road(land.home / "target/parity/land" / land.content[:16], [*checks, *trials, last], root=land.tree, tell=lambda *words: print(*words, flush=True))
+    there = road.walk(last.name)
+    print(f"{land.head} {'is on main' if asked.push else 'may go onto main'}" if there else f"{land.head} is not on main", flush=True)
+    sys.exit(0 if there else 1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Stop as why:
+        sys.exit(f"land.py: {why}")
