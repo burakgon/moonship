@@ -587,7 +587,7 @@ internal class ReelDrag<Ink>(
         if (notches == 0) {
             // A glide runs into the end of the text by itself.
             val runs = isGliding && wheel.ended != 0
-            if (lands && !runs && wheel.settled(now) && !wheel.rests(now)) {
+            if (lands && !runs && wheel.settled(now) && !wheel.rests(now, pace)) {
                 val one = if (abs(need) >= 1) wheel.tries(need, now) else 0
                 if (one != 0) return send(one)
                 motion.land(text.place.toDouble())

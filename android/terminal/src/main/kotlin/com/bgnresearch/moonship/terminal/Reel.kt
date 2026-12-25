@@ -1077,6 +1077,10 @@ internal class ReelWheel(private val claude: Boolean) {
         private set
     /** How long the program takes from one frame to the next as it goes. It reads what came only between two of them. */
     private var pause = 0.0
+    /**
+     * How much longer than the way there the last few answers took: each is for the first notches that still waited, or for more than those.
+     */
+    private var takes = emptyList<Double>()
     /** Since when notches wait for the first answer, and which way they went. */
     private var began: Began? = null
     /** What was sent and not answered yet, in turn. */
@@ -1158,6 +1162,7 @@ internal class ReelWheel(private val claude: Boolean) {
         wheel.least = least
         wheel.patience = patience
         wheel.pause = pause
+        wheel.takes = takes
         wheel.began = began
         wheel.sent = sent.mapTo(mutableListOf()) { Packet(it.time, it.notches, it.rows, it.gaits, it.apart, it.idle) }
         wheel.most = most
@@ -1225,13 +1230,17 @@ internal class ReelWheel(private val claude: Boolean) {
      *
      * Claude Code is not waited for where it draws what it never showed: there it goes a few rows at a time, however long the way to it is, and
      * what it leaps over because some came together is come back for. But no more is on its way than such a way takes: a narrow line would only
-     * bring all of it later and later.
+     * bring all of it later and later. And one that works long at a frame reads with the next all that came by then: it gets them as far apart
+     * as its frames are, or it would leap each time.
      */
     fun rests(now: Double, pace: Pace = Pace.EVEN) = if (gain == Gain.EVEN) now - last < 0.012
         else now - last < 0.045 || now - held < 0.045 - least || isSlow && sent.count { !it.isLate } >= least / 0.045 + 3 ||
+            pace == Pace.GENTLE && works > 0.04 && (now - last < works || sent.count { !it.isLate } >= 2 + (least / works).toInt()) ||
             sent.any { if (it.isLate) isDue(it, now) else isSlow && pace == Pace.EVEN }
     /** It takes so long that what comes one after the other is read in one go. */
     val isSlow get() = pause > 0.03 || latency - least > 0.06
+    /** How long the program itself works at a frame, and not the way to it is: an uneven line brings some of its answers at once. */
+    private val works get() = takes.minOrNull() ?: 0.0
     /** How long after one frame the next can come, with what the program lays over its text. */
     val moment get() = maxOf(0.25, if (isSlow) patience else 0.0)
     /** How long ago the last notches left, for older rows (1) or newer ones (-1). */
@@ -1428,7 +1437,9 @@ internal class ReelWheel(private val claude: Boolean) {
         val soon = now - least * 0.8
         fun answered(packet: Packet) = packet.rows * rows > 0 && packet.time <= soon
         val way = if (rows < 0) -1 else 1
-        val alone = sent.filter { !it.isLate || isDue(it, now) }.singleOrNull()?.takeIf { it.apart && rest == 0.0 && answered(it) }
+        val open = sent.filter { !it.isLate || isDue(it, now) }
+        val alone = open.singleOrNull()?.takeIf { it.apart && rest == 0.0 && answered(it) }
+        open.firstOrNull(::answered)?.let { takes = (takes + (now - it.time - least)).takeLast(3) }
         // What is long past its time never had an answer, or had one that was not understood: this one is for those after it.
         while (sent.size > 1 && sent[0].isLate && !isDue(sent[0], now) && answered(sent[1])) sent.removeAt(0)
         val went = abs(rows).toDouble()

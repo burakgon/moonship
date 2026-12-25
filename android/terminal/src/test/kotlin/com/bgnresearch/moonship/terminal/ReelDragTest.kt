@@ -317,13 +317,17 @@ class ReelDragTest {
     @Test fun aNarrowLineLosesNothing() {
         var anew = 0
         for (owed in listOf(12e3, 48e3)) for (narrow in listOf(30e3, 60e3, 120e3)) for (trip in listOf(0.04, 0.12, 0.25)) for (seed in 1..20) {
-            val trial = ReelTrial(trip, ReelTrial.anyFingers(ReelTrial.Dice(seed * 31L)), seed * 77L, claude = true, narrow = narrow, owed = owed, limit = 20.0) {
-                Claude(document(900, it), 33)
+            // What a finger asks for is drawn no faster than such a line brings it. What an agent writes meanwhile is.
+            val writes = seed % 2 == 0
+            val trial = ReelTrial(trip, ReelTrial.anyFingers(ReelTrial.Dice(seed * 31L)), seed * 77L, claude = true, narrow = narrow, owed = owed, limit = 20.0, lenient = writes) {
+                if (writes) Claude(document(900, it), 33, every = 0.05, begun = 700) else Claude(document(900, it), 33)
             }
             val all = trial.run()
             anew += trial.anew
-            stands("fingers $seed, $trip s, $narrow bytes a second", all)
-            if (all.unended > 0) wrong += "fingers $seed, $trip s, $narrow bytes a second: no end"
+            val name = "fingers $seed, $trip s, $narrow bytes a second"
+            // Text that is written on goes on under a finger that is at its end.
+            if (!writes) stands(name, all) else if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back while it is written on"
+            if (all.unended > 0) wrong += "$name: no end"
         }
         check()
         assertTrue("$anew whole screens", anew > 10)
@@ -567,6 +571,29 @@ class ReelDragTest {
             val all = ReelTrial(trip, fingers, seed, claude = true, limit = 60.0, lenient = true) { Claude(document(1000, it), 33, begun = 600, takes = 0.25, seed = it) }.run()
             note("$trip s, text $seed", all)
             stands("$trip s, text $seed", all)
+        }
+        check()
+    }
+
+    /**
+     * Claude Code reads with its next frame all that came while it worked at the last one, and leaps where that is more than four rows: a slow
+     * one is asked no more often than it draws. A short drag is over before it is asked again, and its text stays all the same.
+     */
+    @Test fun aSlowProgramIsAskedAsOftenAsItDraws() {
+        for (trip in listOf(0.012, 0.09)) {
+            var leaps = 0
+            for (seed in 1L..8) {
+                lateinit var program: Claude
+                val fingers = listOf(Finger("up", 10.0, 1.2), Finger("up", 25.0, 0.6), Finger("up", 15.0, 1.0), Finger("a little up", 18.0, 0.14))
+                val all = ReelTrial(trip, fingers, seed, claude = true, limit = 60.0, lenient = true) {
+                    program = Claude(document(900, it), 33, takes = 0.14, seed = it)
+                    program
+                }.run()
+                note("$trip s, text $seed", all)
+                stands("$trip s, text $seed", all)
+                leaps += program.leaps
+            }
+            if (leaps > 6) wrong += "$trip s: it leapt $leaps times"
         }
         check()
     }
