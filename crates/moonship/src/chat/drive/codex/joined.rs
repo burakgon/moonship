@@ -74,6 +74,9 @@ enum For {
     Message(String),
     /// Something they chose: told if it was not taken.
     Choice,
+    /// A model, or how much it thinks: told the same, and those they had
+    /// before hold again.
+    Model(String, String),
     /// A mode they chose, planning first or not: told if it was not taken,
     /// and then no longer what decides what a turn may do.
     Mode,
@@ -1560,7 +1563,11 @@ impl Joined {
                 self.note(&id, "bad", &format!("Codex did not take it: {why}"));
             }
             (Some(For::Joined), None) => self.workspace_told(message.get("result").unwrap_or(&J::Null)),
-            (Some(For::Choice | For::Joined), Some(why)) => {
+            (Some(what @ (For::Choice | For::Model(..) | For::Joined)), Some(why)) => {
+                if let For::Model(model, effort) = what {
+                    (self.model, self.effort) = (model, effort);
+                    self.tell_state();
+                }
                 self.notes += 1;
                 let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
                 self.note(&id, "bad", &format!("Codex did not take it: {why}"));
@@ -2311,18 +2318,19 @@ impl Driver for Joined {
             }
             _ => return Err("Codex has no such option.".into()),
         }
-        // Of one that nothing was said in yet the server tells this nothing.
-        if self.fresh != opening::Fresh::No {
-            for (what, kept) in [("model", &mut self.model), ("effort", &mut self.effort)] {
-                if let Some(chosen) = params.str(what) {
-                    *kept = chosen.to_owned();
-                }
+        // What was chosen holds from now: a mode names the model with how much
+        // it thinks, and one chosen before Codex told of these would take them
+        // back. Of a conversation that nothing was said in it tells nothing.
+        let had = For::Model(self.model.clone(), self.effort.clone());
+        for (what, kept) in [("model", &mut self.model), ("effort", &mut self.effort)] {
+            if let Some(chosen) = params.str(what) {
+                *kept = chosen.to_owned();
             }
-            self.tell_state();
         }
-        // A mode holds from now, for the next message too.
+        self.tell_state();
+        // So does a mode, for the next message too.
         let mode = id == "mode";
-        self.call("thread/settings/update", params, if mode { For::Mode } else { For::Choice });
+        self.call("thread/settings/update", params, if mode { For::Mode } else { had });
         if mode {
             self.changing += 1;
             self.tell_state();

@@ -168,6 +168,25 @@ fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conv
     logs(&ms, "model=gpt-6.3-astra");
 }
 
+/// A model holds from the moment it is chosen: planning first, chosen right
+/// after it, names that one, also where Codex is late to tell that it has it.
+#[test]
+fn a_model_chosen_right_before_planning_first_stays_the_one_chosen() {
+    let ms = agents();
+    stand_in(&ms);
+    let (_, mut client, _) = chat(&ms, &[]);
+    send(&mut client, "draw the frames");
+    turn(&mut client, "done");
+    std::fs::write(ms.dir.join("home/codex-settings-late"), "").unwrap();
+    let mut told = Vec::new();
+    for (option, value) in [("model", "gpt-6-mini"), ("mode", "plan")] {
+        told.extend(client.ask_lines(&format!(r#"{{"do":"option","id":"{option}","value":"{value}"}}"#)));
+        assert!(told.last().unwrap().contains(r#""ok":true"#), "{told:?}");
+    }
+    assert!(told.iter().any(|line| line.contains(r#""shown":"GPT-6-Mini""#)), "{told:?}");
+    logs(&ms, r#"collaborationMode={"mode":"plan","settings":{"developer_instructions":null,"model":"gpt-6-mini","reasoning_effort":"low"}}"#);
+}
+
 #[test]
 fn a_copy_of_a_chat_with_codex_begins_with_the_model_and_effort_chosen_there() {
     let ms = agents();
