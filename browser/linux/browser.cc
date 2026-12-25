@@ -16,6 +16,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "computers.h"
+#include "handler.h"
+
 #ifdef GDK_WINDOWING_X11
 #include <gdk/x11/gdkx.h>
 #endif
@@ -58,8 +61,6 @@ API(cef_string_list_alloc);
 API(cef_string_list_append);
 API(cef_string_list_free);
 
-// CEF passes one reference for each ref-counted argument to a callback.
-// Likewise, give it a reference when passing a structure back across the ABI.
 void retainCEF(void *p) {
   auto *base = (cef_base_ref_counted_t *)p;
   if (base)
@@ -71,16 +72,6 @@ void releaseCEF(void *p) {
     base->release(base);
 }
 namespace {
-struct Ref {
-  void *p;
-  ~Ref() { releaseCEF(p); }
-};
-
-// Each handler is shared across pages, anchored for the lifetime of the App.
-template <typename T> struct Handler {
-  T value;
-  std::atomic<int> count;
-};
 std::atomic<int> *refs(cef_base_ref_counted_t *b) {
   return (std::atomic<int> *)((char *)b + b->size);
 }
@@ -88,21 +79,14 @@ void CEF_CALLBACK add(cef_base_ref_counted_t *b) { refs(b)->fetch_add(1); }
 int CEF_CALLBACK drop(cef_base_ref_counted_t *b) { return refs(b)->fetch_sub(1) == 1; }
 int CEF_CALLBACK one(cef_base_ref_counted_t *b) { return refs(b)->load() == 1; }
 int CEF_CALLBACK any(cef_base_ref_counted_t *b) { return refs(b)->load() > 0; }
-template <typename T> void init(Handler<T> &h) {
-  static_assert(offsetof(Handler<T>, count) == sizeof(T), "the count follows the structure");
-  h.count = 1;
-  auto *base = (cef_base_ref_counted_t *)&h.value;
-  base->size = sizeof(T);
+} // namespace
+void countHandler(cef_base_ref_counted_t *base, size_t size) {
+  base->size = size;
   base->add_ref = add;
   base->release = drop;
   base->has_one_ref = one;
   base->has_at_least_one_ref = any;
 }
-template <typename T> T *lend(Handler<T> &h) {
-  retainCEF(&h.value);
-  return &h.value;
-}
-} // namespace
 
 static Handler<cef_client_t> client;
 static Handler<cef_life_span_handler_t> life;
@@ -223,7 +207,7 @@ static void detach(const P &page);
 static void present(const P &page);
 static void fitBrowser();
 static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
-                 bool internal, const std::string &origin);
+                 bool internal, const std::string &origin, const std::string &computer);
 static void enroll(const P &page);
 
 // Chromium's Linux loop dispatches GTK sources on the same GLib context.
@@ -593,6 +577,7 @@ static void CEF_CALLBACK afterCreated(cef_life_span_handler_t *, cef_browser_t *
   page->number = ++nextNumber;
   page->overlay = opener->overlay;
   page->opener = opener->opener;
+  page->computer = opener->computer;
   // A tab right after the page it came from: the window decides.
   page->origin = "page " + std::to_string(opener->number);
   page->tools = tools;
@@ -755,6 +740,18 @@ static void CEF_CALLBACK loadingChanged(cef_load_handler_t *, cef_browser_t *bro
   }
   syncToolbar(page);
 }
+// Another document is there: what was typed went with the one before it.
+static void CEF_CALLBACK loadStarted(cef_load_handler_t *, cef_browser_t *browser,
+                                     cef_frame_t *frame, cef_transition_type_t) {
+  Ref a{browser}, b{frame};
+  P page = frame->is_main(frame) ? pageFor(browser) : nullptr;
+  if (!page)
+    return;
+  bool typed = page->typed;
+  page->typed = page->unloaded = false;
+  if (typed)
+    tell(page, PageState);
+}
 // Off-screen pages have no built-in error screen. Say why nothing loaded.
 static void CEF_CALLBACK loadFailed(cef_load_handler_t *, cef_browser_t *browser,
                                     cef_frame_t *frame, cef_errorcode_t code,
@@ -765,7 +762,12 @@ static void CEF_CALLBACK loadFailed(cef_load_handler_t *, cef_browser_t *browser
     forgetSignIns(page);
   if (!page || !frame->is_main(frame) || code == ERR_ABORTED)
     return;
+  page->unloaded = true;
   std::string why = text(reason);
+  // Its computer said so by the door: nobody listens there, or nothing is.
+  if (!page->computer.empty() &&
+      (code == ERR_SOCKS_CONNECTION_FAILED || code == ERR_SOCKS_CONNECTION_HOST_UNREACHABLE))
+    why = "Nothing answers there on " + page->computer + ".";
   page->status = "This page could not be loaded\n" + text(url).substr(0, 256) + "\n" +
                  (why.empty() ? "Error " + std::to_string((int)code) : why.substr(0, 256));
   redrawPage(page);
@@ -810,7 +812,7 @@ static int CEF_CALLBACK openFromTab(cef_request_handler_t *, cef_browser_t *brow
       return;
     std::string error;
     if (!newPage(source->overlay, source->opener, url, error, false,
-                 "page " + std::to_string(source->number)))
+                 "page " + std::to_string(source->number), source->computer))
       browserNotice(source, error);
   });
   return 1;
@@ -974,7 +976,7 @@ static int CEF_CALLBACK menuCommand(cef_context_menu_handler_t *, cef_browser_t 
       std::string error;
       if (page->host)
         newPage(page->overlay, page->opener, link, error, false,
-                "page " + std::to_string(page->number));
+                "page " + std::to_string(page->number), page->computer);
     });
     return 1;
   }
@@ -1109,7 +1111,8 @@ static void CEF_CALLBACK devToolsEvent(cef_dev_tools_message_observer_t *, cef_b
   std::string event = text(method);
   if (event != "Overlay.inspectNodeRequested" && event != "Overlay.inspectModeCanceled" &&
       event != "Runtime.consoleAPICalled" && event != "Runtime.exceptionThrown" &&
-      event != "Network.responseReceived" && event != "Network.loadingFailed")
+      event != "Network.responseReceived" && event != "Network.loadingFailed" &&
+      event != "Runtime.bindingCalled")
     return;
   Json info;
   if (Json::parse((const char *)bytes, length, info) && info.isObject())
@@ -1135,7 +1138,7 @@ static std::string variable(const char *name) {
   const char *value = g_getenv(name);
   return value && g_path_is_absolute(value) ? value : "";
 }
-std::string dataFolder() {
+static std::string dataFolder() {
   if (isolatedProfile)
     return variable("MOONSHIP_RUNTIME_DIR");
   std::string data = variable("XDG_DATA_HOME"), home = variable("HOME");
@@ -1143,6 +1146,11 @@ std::string dataFolder() {
     data = home + "/.local/share";
   return data.empty() ? "" : data + "/moonship";
 }
+std::string chromiumFolder(const std::string &name) {
+  std::string data = dataFolder();
+  return data.empty() ? "" : data + "/Chromium" + (name.empty() ? "" : "/" + name);
+}
+void *chromiumFunction(const char *name) { return dlsym(library, name); }
 // Chromium ends the whole App when its sandbox cannot start. Ask the
 // kernel first, the way Chromium will, and report a plain error instead.
 static bool namespaces() {
@@ -1259,10 +1267,9 @@ static std::string startChromium() {
   std::string folder = libraryFolder();
   if (folder.empty())
     return "Cannot locate the Chromium host";
-  std::string root = dataFolder();
+  std::string root = chromiumFolder("");
   if (root.empty())
     return isolatedProfile ? "Tests require a private runtime directory" : "Missing home directory";
-  root += "/Chromium";
   std::string helper = folder + "/moonship-helper";
   if (access(helper.c_str(), X_OK))
     return "The Chromium helper is missing. Reinstall Moonship.";
@@ -1294,6 +1301,9 @@ static std::string startChromium() {
   LOAD(cef_string_list_append);
   LOAD(cef_string_list_free);
 #undef LOAD
+  std::string why = loadComputers();
+  if (!why.empty())
+    return why;
 
   init(client);
   init(adminClient);
@@ -1331,6 +1341,7 @@ static std::string startChromium() {
   display.value.on_cursor_change = cursorChanged;
   display.value.on_tooltip = tooltipChanged;
   loads.value.on_loading_state_change = loadingChanged;
+  loads.value.on_load_start = loadStarted;
   loads.value.on_load_error = loadFailed;
   navigation.value.on_before_browse = beforeBrowse;
   navigation.value.on_open_urlfrom_tab = openFromTab;
@@ -1407,6 +1418,7 @@ static std::string startChromium() {
   options.log_file = log.s;
   options.locale = locale.s;
   options.accept_language_list = languages.s;
+  forgetComputers();
   started = fn_cef_initialize(&argv, &options, nullptr, nullptr);
   free(exe);
   if (started)
@@ -1420,18 +1432,95 @@ static void observePage(const P &page) {
   if (page->host && !page->observer)
     page->observer = page->host->add_dev_tools_message_observer(page->host, lend(observer));
 }
-static void enroll(const P &page) {
+// A page that Chromium has not made goes.
+static void unlist(const P &page) {
+  page->making = false;
+  pages.erase(std::remove(pages.begin(), pages.end(), page), pages.end());
+  removePane(page->number);
+  if (selected == page)
+    selected = nullptr;
+  tell(page, PageClosed);
+  checkTermination();
+}
+static void list(const P &page) {
   pages.push_back(page);
   // A page opened behind is nobody's current until it is shown.
   page->shown = page->origin.rfind("agent-background", 0) == 0 ? 0 : ++shows;
-  // A page starts asleep. Showing it or driving it wakes it.
+}
+// Chromium has it. A page starts asleep: showing it or driving it wakes it.
+static void begin(const P &page) {
   page->host->was_hidden(page->host, 1);
   page->ensureObserver();
   if (!page->tools)
     page->startObserving();
 }
+static void enroll(const P &page) {
+  list(page);
+  begin(page);
+}
+// Has Chromium make the page, in what a computer's pages are made in, or in
+// none of these for the person's own.
+static bool make(const P &page, cef_request_context_t *context) {
+  cef_window_info_t info = {};
+  info.size = sizeof(info);
+  windowless(&info, page->width, page->height);
+  cef_browser_settings_t settings = {};
+  settings.size = sizeof(settings);
+  settings.windowless_frame_rate = paneRefresh(browserOverlay(page));
+  settings.background_color = 0xffffffff;
+  P outer = adopting;
+  adopting = page;
+  cef_browser_t *browser = fn_cef_browser_host_create_browser_sync(
+      &info, lend(client), Wide(page->address), &settings, nullptr, context);
+  adopting = outer;
+  if (browser && !page->browser)
+    adopt(page, browser);
+  else
+    releaseCEF(browser);
+  return page->browser && page->host;
+}
+// In another computer's browser: with the first one there Chromium reads its
+// folder, which takes it some milliseconds. Until then the page has its number
+// and its tab, and nothing in it.
+static bool makeThere(const P &page, std::string &error) {
+  struct Asked {
+    bool over = false;
+    std::string why;
+  };
+  auto asked = std::make_shared<Asked>();
+  page->making = true;
+  page->number = ++nextNumber;
+  list(page);
+  withComputer(page->computer, [page, asked](cef_request_context_t *context,
+                                             const std::string &why) {
+    // It closed before, or the App does.
+    if (!page->making || browserQuitting) {
+      releaseCEF(context);
+      return;
+    }
+    page->making = false;
+    if (context && make(page, context)) {
+      begin(page);
+      present(page);
+      return;
+    }
+    asked->why = context ? "Cannot create a browser page" : why;
+    if (!asked->over)
+      return;
+    GtkWidget *overlay = browserOverlay(page);
+    unlist(page);
+    if (!testing)
+      noticeSheet(overlay, "Could not open the page", asked->why);
+  });
+  asked->over = true;
+  error = asked->why;
+  if (error.empty())
+    return true;
+  pages.erase(std::remove(pages.begin(), pages.end(), page), pages.end());
+  return false;
+}
 static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, std::string &error,
-                 bool internal, const std::string &origin) {
+                 bool internal, const std::string &origin, const std::string &computer) {
   if (browserQuitting) {
     error = "Moonship is closing";
     return nullptr;
@@ -1453,33 +1542,22 @@ static P newPage(GtkWidget *overlay, unsigned opener, const std::string &url, st
   page->address = url;
   page->internal = internal;
   page->overlay = overlay;
+  page->computer = computer;
   page->scale = paneScale(browserOverlay(page));
   if (selected) {
     page->width = selected->width;
     page->height = selected->height;
   }
-  cef_window_info_t info = {};
-  info.size = sizeof(info);
-  windowless(&info, page->width, page->height);
-  cef_browser_settings_t settings = {};
-  settings.size = sizeof(settings);
-  settings.windowless_frame_rate = paneRefresh(browserOverlay(page));
-  settings.background_color = 0xffffffff;
-  P outer = adopting;
-  adopting = page;
-  cef_browser_t *browser = fn_cef_browser_host_create_browser_sync(
-      &info, lend(client), Wide(url), &settings, nullptr, nullptr);
-  adopting = outer;
-  if (browser && !page->browser)
-    adopt(page, browser);
-  else
-    releaseCEF(browser);
-  if (!page->browser || !page->host) {
+  if (!computer.empty()) {
+    if (!makeThere(page, error))
+      return nullptr;
+  } else if (make(page, nullptr)) {
+    page->number = ++nextNumber;
+    enroll(page);
+  } else {
     error = "Cannot create a browser page";
     return nullptr;
   }
-  page->number = ++nextNumber;
-  enroll(page);
   tell(page, PageOpened);
   return page;
 }
@@ -1512,7 +1590,7 @@ void Page::settle() {
 bool Page::focusLocation() { return focusAddress(shared_from_this()); }
 // Takes the keys, now if it is shown or once it is.
 void Page::focus() {
-  if (!host)
+  if (!host && !making)
     return;
   selected = shared_from_this();
   focusWhenShown = true;
@@ -1522,6 +1600,8 @@ void Page::reveal() { tell(shared_from_this(), PageShow); }
 void Page::requestClose() {
   if (host)
     host->close_browser(host, 0);
+  else if (making)
+    unlist(shared_from_this());
 }
 // The address row accepts an address or a search, as Chrome's does.
 void Page::navigate(const std::string &typed) {
@@ -1681,9 +1761,10 @@ void pasteClipboard(const P &page) {
 
 // ---- Agents -------------------------------------------------------------
 
-// Identity comes from the authenticated Terminal. Names are display data
-// supplied by the Sidebar, never a field supplied in a browser request.
-static std::map<unsigned, std::string> agentNames;
+// Identity comes from the authenticated Terminal, which is a number on a
+// computer: the empty name is this one. Names are display data supplied by
+// the Sidebar, never a field supplied in a browser request.
+static std::map<std::string, std::map<unsigned, std::string>> agentNames;
 
 // Keep fast commands in sight for two seconds without telling the window
 // of each poll. A long-running wait stays until its reply or cancellation.
@@ -1737,10 +1818,17 @@ static std::shared_ptr<BrowserAccess> beginAccess(unsigned terminalID, const P &
     updateBrowserActivity(page);
   return a;
 }
-static std::string actor(unsigned terminalID) {
-  auto name = agentNames.find(terminalID);
-  return (name == agentNames.end() ? std::string("Terminal") : name->second) + " #" +
-         std::to_string(terminalID);
+// The Terminal that works with a page: one of the page's own computer.
+static std::string actor(const P &page) {
+  auto &names = agentNames[page->computer];
+  auto name = names.find(page->operatorID);
+  return (name == names.end() ? std::string("Terminal") : name->second) + " #" +
+         std::to_string(page->operatorID);
+}
+// An agent has the pages of its own computer's browser and no others: the
+// number of any other is no page to it.
+static bool reaches(const std::string &computer, const P &page) {
+  return page->host && page->computer == computer;
 }
 // The Terminals working with a page now, the one recording it first.
 static std::vector<unsigned> agentActivity(const P &page) {
@@ -1755,11 +1843,13 @@ static std::vector<unsigned> agentActivity(const P &page) {
 
 // The page a Terminal means by "current": the one it opened that was shown
 // last, or the only page shown, which it may only read.
-static P agentPage(unsigned caller) {
+static P agentPage(const std::string &computer, unsigned caller) {
   P own, only;
   int visible = 0;
   for (auto &p : pages) {
-    if (p->opener == caller && p->host && p->shown && (!own || p->shown > own->shown))
+    if (!reaches(computer, p))
+      continue;
+    if (p->opener == caller && p->shown && (!own || p->shown > own->shown))
       own = p;
     if (p->attached) {
       visible++;
@@ -1768,14 +1858,13 @@ static P agentPage(unsigned caller) {
   }
   return own ? own : visible == 1 ? only : nullptr;
 }
-static bool listed(const std::string &value, std::initializer_list<const char *> names) {
-  for (const char *name : names)
-    if (value == name)
-      return true;
-  return false;
+template <typename Names = std::initializer_list<const char *>>
+static bool listed(const std::string &value, const Names &names) {
+  return std::find(names.begin(), names.end(), value) != names.end();
 }
 
-static void agentRequest(unsigned caller, const std::vector<std::string> &args, Response reply) {
+static void agentRequest(const std::string &computer, unsigned caller,
+                         const std::vector<std::string> &args, Response reply) {
   const std::string cmd = args.empty() ? "" : args[0];
   if (browserQuitting || overlays.empty()) {
     reply("", "Moonship is closing");
@@ -1783,9 +1872,9 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
   }
   if (cmd == "list" && args.size() == 1) {
     Json rows = Json::array();
-    P active = agentPage(caller);
+    P active = agentPage(computer, caller);
     for (auto &p : pages) {
-      if (!p->host)
+      if (!reaches(computer, p))
         continue;
       Json row = Json::object();
       row.set("page", p->number);
@@ -1802,6 +1891,15 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
     reply(rows.dump(), "");
     return;
   }
+  // The profiles are the person's: another computer's browser is one alone.
+  if (!computer.empty() && cmd == "profiles" && args.size() == 1) {
+    reply("[]", "");
+    return;
+  }
+  if (!computer.empty() && cmd == "open" && listed("--profile", args)) {
+    reply("", "The profiles are on the person's own computer. Leave --profile out.");
+    return;
+  }
   bool background = args.size() == 3 && args[1] == "--background";
   if (cmd == "open" && (args.size() == 2 || background)) {
     if (!webURL(args.back())) {
@@ -1809,16 +1907,35 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
       return;
     }
     // Beside the agent's own Terminal, or a tab behind: never the keys.
-    std::string error;
-    std::string origin = (background ? "agent-background " : "agent ") + std::to_string(caller);
-    // The main window hears of it, and decides where it goes.
-    P p = newPage(browserOverlay(nullptr), caller, args.back(), error, false, origin);
-    if (!p) {
+    auto open = [computer, caller, args, background, reply] {
+      std::string error;
+      std::string origin = (background ? "agent-background " : "agent ") + std::to_string(caller);
+      // The main window hears of it, and decides where it goes.
+      P p = newPage(browserOverlay(nullptr), caller, args.back(), error, false, origin, computer);
+      if (!p) {
+        reply("", error);
+        return;
+      }
+      finishAccess(beginAccess(caller, p, "open"));
+      reply(std::to_string(p->number) + "\n", "");
+    };
+    if (computer.empty()) {
+      open();
+      return;
+    }
+    // Its number is told once there is a page to work with.
+    std::string error = startChromium();
+    if (!error.empty()) {
       reply("", error);
       return;
     }
-    finishAccess(beginAccess(caller, p, cmd));
-    reply(std::to_string(p->number) + "\n", "");
+    withComputer(computer, [open, reply](cef_request_context_t *context, const std::string &why) {
+      releaseCEF(context);
+      if (context)
+        open();
+      else
+        reply("", why);
+    });
     return;
   }
   if (args.size() < 2) {
@@ -1826,10 +1943,11 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
     return;
   }
   bool useCurrent = args[1] == "current";
-  P active = useCurrent ? agentPage(caller) : nullptr;
+  P active = useCurrent ? agentPage(computer, caller) : nullptr;
   std::vector<P> all = pages;
   for (auto &p : all) {
-    if (!p->host || (useCurrent ? active != p : args[1] != std::to_string(p->number)))
+    if (!reaches(computer, p) ||
+        (useCurrent ? active != p : args[1] != std::to_string(p->number)))
       continue;
     if (useCurrent && caller != p->opener &&
         !listed(cmd, {"feedback", "attachment", "snapshot", "text", "wait", "wait-text", "picked",
@@ -1843,7 +1961,7 @@ static void agentRequest(unsigned caller, const std::vector<std::string> &args, 
     std::string op = plain ? cmd : "request";
     bool capture = listed(cmd, {"feedback", "attachment", "record"});
     if (!capture && p->response) {
-      reply("", "Page is busy with " + actor(p->operatorID) + ". Retry after it finishes.");
+      reply("", "Page is busy with " + actor(p) + ". Retry after it finishes.");
       return;
     }
     auto access = beginAccess(caller, p, op);
@@ -1927,21 +2045,25 @@ static void answer(int fd, const std::string &data, const std::string &error) {
 }
 
 extern "C" {
-__attribute__((visibility("default"))) void moonship_browser_submit_v1(unsigned owner,
+__attribute__((visibility("default"))) void moonship_browser_submit_v2(const char *computer,
+                                                                       unsigned owner,
                                                                        const void *input,
                                                                        size_t length, int fd);
 __attribute__((visibility("default"))) const char *
 moonship_browser_action_v2(void *raw, const char *action, void (*callback)(void *, unsigned, unsigned));
 }
 
-// The bytes belong to Rust for the duration of the call only.
-void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length, int fd) {
+// An agent's command, from Terminal `owner` of `computer`: empty for this
+// one. The bytes belong to Rust for the duration of the call only.
+void moonship_browser_submit_v2(const char *computer, unsigned owner, const void *input,
+                                size_t length, int fd) {
   struct Request {
+    std::string computer;
     unsigned owner;
     int fd;
     std::string bytes;
   };
-  auto *request = new Request{owner, fd, std::string()};
+  auto *request = new Request{computer ? computer : "", owner, fd, std::string()};
   if (input && length <= 256 * 1024)
     request->bytes.assign((const char *)input, length);
   // Rust has already validated UTF-8. NUL separates arguments, including
@@ -1966,9 +2088,10 @@ void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length
           start = end + 1;
         }
         int fd = r->fd;
-        agentRequest(r->owner, args, [fd](const std::string &body, const std::string &error) {
-          answer(fd, body, error);
-        });
+        agentRequest(r->computer, r->owner, args,
+                     [fd](const std::string &body, const std::string &error) {
+                       answer(fd, body, error);
+                     });
         return G_SOURCE_REMOVE;
       },
       request, [](gpointer data) { delete (Request *)data; });
@@ -1988,6 +2111,8 @@ static void stopBrowserLoop() {
     page->cancel("Moonship is closing");
     if (page->host)
       page->host->close_browser(page->host, 1);
+    else if (page->making)
+      unlist(page);
   }
   checkTermination();
   // Keep shutdown bounded even if a renderer never acknowledges the close.
@@ -2007,6 +2132,7 @@ static void quitChromium() {
     g_usleep(2000);
   }
   started = false;
+  closeComputers();
   fn_cef_shutdown();
 }
 
@@ -2075,7 +2201,9 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       actionResult += " " + std::to_string(terminal);
     return actionResult.c_str();
   }
-  if (op == "agents") {
+  // The agents by their Terminals: "agents ID=NAME …" of this computer,
+  // "agents-on COMPUTER ID=NAME …" of another.
+  if (op == "agents" || (op == "agents-on" && tokens.size() > 1)) {
     std::map<unsigned, std::string> names;
     for (auto &pair : tokens) {
       size_t eq = pair.find('=');
@@ -2085,8 +2213,36 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       if (id > 0)
         names[(unsigned)id] = pair.substr(eq + 1);
     }
-    agentNames = names;
+    agentNames[op == "agents" ? "" : tokens[1]] = names;
     return "ok";
+  }
+  // What this host can do beside the rest, for the window to offer.
+  if (op == "features")
+    return "computers";
+  // The computers whose browsers are used here: their folders and doors.
+  if (op == "computers") {
+    actionResult = setComputers(request.substr(op.size()));
+    return actionResult.c_str();
+  }
+  if (op == "computer-of") {
+    actionResult = page ? page->computer : "";
+    return actionResult.c_str();
+  }
+  if (op == "typed")
+    return page && page->typed ? "1" : "";
+  // Its computer is there again: what could not be loaded is, once more.
+  if (op == "retry" && tokens.size() == 2) {
+    for (auto &p : std::vector<P>(pages))
+      if (p->unloaded && reaches(tokens[1], p))
+        p->browser->reload(p->browser);
+    return "ok";
+  }
+  if (op == "state" && page) {
+    Json state = Json::object();
+    state.set("profile", page->computer.empty() ? "default" : "@" + page->computer);
+    state.set("typed", page->typed);
+    actionResult = state.dump();
+    return actionResult.c_str();
   }
   if (op == "focus-terminal") {
     focusTerminal(overlay);
@@ -2129,6 +2285,16 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     page->requestClose();
     return "ok";
   }
+  // One that goes on in a window elsewhere closes here at once: its site is
+  // not asked, and it does not open again here.
+  if (op == "drop" && page) {
+    page->elsewhere = true;
+    if (page->host)
+      page->host->close_browser(page->host, 1);
+    else
+      page->requestClose();
+    return "ok";
+  }
   if (op == "focus" && page) {
     page->focus();
     return "ok";
@@ -2146,26 +2312,52 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       takeClosed((unsigned)strtoul(tokens[1].c_str(), nullptr, 10), overlay);
     return "ok";
   }
+  // Which browser is meant: "@NAME" is another computer's, and any other word
+  // this one's.
+  auto browserOf = [&](size_t at) {
+    return tokens.size() > at && prefixed(tokens[at], "@") ? tokens[at].substr(1) : "";
+  };
   if (op == "closed") {
-    actionResult = closedLast(overlay);
+    actionResult = closedLast(overlay, browserOf(1));
     return actionResult.c_str();
   }
-  // A page opened from a Terminal: its number.
-  if (op == "open" || op == "new" || op == "reopen") {
-    unsigned opener = tokens.size() > 1 ? (unsigned)strtoul(tokens[1].c_str(), nullptr, 10) : 0;
-    std::string url = "about:blank";
-    if (op == "open") {
-      if (tokens.size() < 3)
+  // "move PAGE BROWSER" answers the new page's number, and the old one closes.
+  // From one computer's browser into another's no Terminal there opened it.
+  if (op == "move" && page && tokens.size() == 3) {
+    const std::string to = browserOf(2);
+    std::string error;
+    P p = newPage(page->overlay, to == page->computer ? page->opener : 0,
+                  page->address.empty() ? "about:blank" : page->address, error, false, "", to);
+    if (!p)
+      return nullptr;
+    page->requestClose();
+    actionResult = std::to_string(p->number);
+    return actionResult.c_str();
+  }
+  // A page opened from a Terminal: its number. "open-in BROWSER FROM URL" and
+  // "new-in BROWSER FROM" say which browser it is in, else it is this one's.
+  bool named = op == "open-in" || op == "new-in", blank = op == "new" || op == "new-in";
+  if (op == "open" || blank || op == "reopen" || named) {
+    const size_t from = named ? 2 : 1;
+    unsigned opener =
+        tokens.size() > from ? (unsigned)strtoul(tokens[from].c_str(), nullptr, 10) : 0;
+    std::string url = "about:blank", computer = named ? browserOf(1) : "";
+    if (op == "open" || op == "open-in") {
+      if (tokens.size() < from + 2)
         return nullptr;
-      url = request.substr(op.size() + tokens[1].size() + 2);
+      size_t skip = op.size() + 1;
+      for (size_t i = 1; i <= from; i++)
+        skip += tokens[i].size() + 1;
+      url = request.substr(skip);
     }
     if (op == "reopen") {
-      url = reopenAddress(overlay);
+      computer = browserOf(2);
+      url = reopenAddress(overlay, computer);
       if (url.empty())
         return nullptr;
     }
     std::string error;
-    P p = newPage(overlay, opener, url, error, false, "");
+    P p = newPage(overlay, opener, url, error, false, "", computer);
     if (!p) {
       if (!testing)
         noticeSheet(overlay, "Could not open Chromium", error);
@@ -2174,13 +2366,13 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
       return nullptr;
     }
     // A blank page takes the keys in its address once it is shown.
-    p->focusWhenShown = op == "new";
+    p->focusWhenShown = blank;
     actionResult = std::to_string(p->number);
     return actionResult.c_str();
   }
   // What follows is the window's and Chromium's state for the tests: asked
-  // by "testing-state" (or "state", which is no page's own here), or with
-  // a click.
+  // by "testing-state", or with a click. "state" with a page in front is
+  // that page's own, above.
   bool clicked = false;
   if (testing && op.compare(0, 6, "click-") == 0) {
     selected = page;

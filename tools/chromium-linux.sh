@@ -50,7 +50,7 @@ source="$root/browser/linux"
 ${CC:-cc} $common -fPIE -pie -I "$sdk" "$source/helper.c" -L "$sdk/Release" -lcef \
     -Wl,-rpath,'$ORIGIN' $harden -o "$out/moonship-helper" &
 jobs=$!
-for unit in browser control view capture json; do
+for unit in browser computers control view capture json; do
     # shellcheck disable=SC2086
     ${CXX:-c++} -std=c++20 $common -fPIC -fvisibility=hidden -fvisibility-inlines-hidden -fno-plt \
         -I "$sdk" $gtk -c "$source/$unit.cc" -o "$stage/$unit.o" &

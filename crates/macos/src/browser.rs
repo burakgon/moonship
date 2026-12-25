@@ -8,7 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::OnceLock;
 
 type Action = unsafe extern "C" fn(Id, *const c_char, extern "C" fn(Id, u32, u32)) -> *const c_char;
-type Submit = unsafe extern "C" fn(u32, *const u8, usize, i32);
+type Submit = unsafe extern "C" fn(*const c_char, u32, *const u8, usize, i32);
 static ADAPTER: OnceLock<(Action, Submit)> = OnceLock::new();
 
 /// Before AppKit creates NSApp, so that it can conform to CefAppProtocol.
@@ -22,7 +22,7 @@ pub fn prepare() -> Result<(), String> {
     let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     let lib = crate::dl::open(&path)?;
     let action = crate::dl::symbol(lib, "moonship_browser_action_v2")?;
-    let submit = crate::dl::symbol(lib, "moonship_browser_submit_v1")?;
+    let submit = crate::dl::symbol(lib, "moonship_browser_submit_v2")?;
     // SAFETY: the adapter ships inside our app. Its two versioned entry
     // points have these signatures and its handle lives for the process.
     let api = unsafe { (std::mem::transmute::<*mut c_void, Action>(action), std::mem::transmute::<*mut c_void, Submit>(submit)) };
@@ -50,10 +50,13 @@ pub(crate) fn call(view: Id, command: &str) -> Result<String, String> {
     Ok(unsafe { CStr::from_ptr(answer) }.to_string_lossy().into_owned())
 }
 
-pub fn submit(owner: u32, command: &[u8], reply: UnixStream) -> Result<(), String> {
+/// Has a page do what Terminal `owner` of `computer` asked for: the empty name
+/// is this one. The answer goes to `reply`.
+pub fn submit(computer: &str, owner: u32, command: &[u8], reply: UnixStream) -> Result<(), String> {
     let (_, submit) = ADAPTER.get().ok_or("browser unavailable")?;
-    // SAFETY: the adapter copies the command before returning and takes
-    // ownership of the reply socket, closing it even on cancellation.
-    unsafe { submit(owner, command.as_ptr(), command.len(), reply.into_raw_fd()) };
+    let computer = CString::new(computer).map_err(|e| e.to_string())?;
+    // SAFETY: the adapter copies the name and the command before returning and
+    // takes ownership of the reply socket, closing it even on cancellation.
+    unsafe { submit(computer.as_ptr(), owner, command.as_ptr(), command.len(), reply.into_raw_fd()) };
     Ok(())
 }

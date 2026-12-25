@@ -96,6 +96,23 @@ static bool permitted(const std::string &method, const Json &params) {
   return methods.count(method) != 0;
 }
 
+// What would put this computer's clipboard into the page, for an agent of
+// another to read there: an editing command, the keys that paste, and the
+// middle button, which gives what was selected last.
+static bool pastes(const std::string &method, const Json &params) {
+  if (method == "Input.dispatchMouseEvent")
+    return params["button"].str() == "middle";
+  if (method != "Input.dispatchKeyEvent")
+    return false;
+  if (params.has("commands"))
+    return true;
+  const int held = (int)params["modifiers"].num(), code = (int)params["windowsVirtualKeyCode"].num();
+  const std::string &key = params["key"].str(), &place = params["code"].str();
+  const bool v = code == 86 || key == "v" || key == "V" || place == "KeyV";
+  const bool insert = code == 45 || key == "Insert" || place == "Insert" || place == "Numpad0";
+  return ((held & (2 | 4)) && v) || ((held & 8) && insert);
+}
+
 static void append(std::deque<Json> &records, Json record) {
   if (records.size() >= 100)
     records.pop_front();
@@ -204,9 +221,27 @@ bool Page::send(const char *method, const Json &params) {
     cancel("Chromium rejected the command");
   return sent;
 }
+// Tells once in each document that something was typed there. A page of
+// another computer can go on in another window, where it loads anew: what was
+// typed does not go along.
+static const char typedScript[] =
+    "(() => { const send = window.__moonshipTyped;"
+    "if (typeof send !== 'function' || window.__moonshipTyping) return;"
+    "window.__moonshipTyping = 1;"
+    "const heard = e => { if (!e.isTrusted) return; removeEventListener('input', heard, true);"
+    "try { send('1'); } catch (x) {} };"
+    "addEventListener('input', heard, true); })()";
+
 void Page::startObserving() {
   send("Runtime.enable", Json::object());
   send("Network.enable", Json::object());
+  if (computer.empty())
+    return;
+  // The script of a new document runs only while its page is observed.
+  send("Page.enable", Json::object());
+  send("Runtime.addBinding", obj({{"name", "__moonshipTyped"}}));
+  send("Page.addScriptToEvaluateOnNewDocument",
+       obj({{"source", typedScript}, {"runImmediately", true}}));
 }
 void Page::call(const char *method, const Json &params, Completion completion) {
   if (!response || !host)
@@ -276,6 +311,9 @@ void Page::observe(const std::string &event, const Json &info) {
   } else if (event == "Network.loadingFailed") {
     append(network, obj({{"requestId", info["requestId"].isString() ? info["requestId"] : Json("")},
                          {"error", shortText(info["errorText"])}}));
+  } else if (event == "Runtime.bindingCalled" && info["name"].str() == "__moonshipTyped" && !typed) {
+    typed = true;
+    tell(shared_from_this(), PageState);
   }
 }
 
@@ -838,6 +876,10 @@ void Page::act(const std::vector<std::string> &args) {
     }
     if (!permitted(args[2], params)) {
       cancel("Method unavailable on this page");
+      return;
+    }
+    if (!computer.empty() && pastes(args[2], params)) {
+      cancel("The clipboard is the person's, on their own computer. Use type for text.");
       return;
     }
     simple(args[2].c_str(), params);

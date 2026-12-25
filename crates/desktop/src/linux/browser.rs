@@ -6,7 +6,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::OnceLock;
 
 type Action = unsafe extern "C" fn(Ptr, *const c_char, extern "C" fn(Ptr, u32, u32)) -> *const c_char;
-type Submit = unsafe extern "C" fn(u32, *const u8, usize, i32);
+type Submit = unsafe extern "C" fn(*const c_char, u32, *const u8, usize, i32);
 static API: OnceLock<(Action, Submit)> = OnceLock::new();
 
 pub fn prepare() -> Result<(), String> {
@@ -30,7 +30,7 @@ pub fn prepare() -> Result<(), String> {
     // macOS adapter. The library stays loaded for the App's lifetime.
     let api = unsafe {
         let action = dlsym(handle, c"moonship_browser_action_v2".as_ptr());
-        let submit = dlsym(handle, c"moonship_browser_submit_v1".as_ptr());
+        let submit = dlsym(handle, c"moonship_browser_submit_v2".as_ptr());
         if action.is_null() || submit.is_null() {
             return Err("incompatible Chromium host".into());
         }
@@ -58,10 +58,13 @@ pub(super) fn quit(view: Ptr) {
     let _ = call(view, "quit");
 }
 
-pub fn submit(owner: u32, command: &[u8], reply: UnixStream) -> Result<(), String> {
+/// Has a page do what Terminal `owner` of `computer` asked for: the empty name
+/// is this one. The answer goes to `reply`.
+pub fn submit(computer: &str, owner: u32, command: &[u8], reply: UnixStream) -> Result<(), String> {
     let api = API.get().ok_or("Chromium host unavailable")?;
-    unsafe {
-        api.1(owner, command.as_ptr(), command.len(), reply.into_raw_fd());
-    }
+    let computer = CString::new(computer).map_err(|e| e.to_string())?;
+    // SAFETY: a name that ends with a zero and as many bytes as are said, both
+    // copied before it returns, and a socket that is the host's from then on.
+    unsafe { api.1(computer.as_ptr(), owner, command.as_ptr(), command.len(), reply.into_raw_fd()) };
     Ok(())
 }
