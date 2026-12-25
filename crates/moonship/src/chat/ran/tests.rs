@@ -1304,7 +1304,8 @@ fn a_run_of_another_folder_says_which() {
 
 #[test]
 fn a_run_says_of_which_repository_it_was_where_the_project_has_several() {
-    let place = |id: &str, name: &str, folder: &str| Repository { id: id.into(), name: name.into(), folder: folder.into() };
+    // As the disk names them: /home is a link on a Mac.
+    let place = |id: &str, name: &str, folder: &str| Repository { id: id.into(), name: name.into(), folder: real(std::path::Path::new(folder)) };
     let three = [place("a1", "orbit", FOLDER), place("b2", "server", "/home/ada/server"), place("c3", "engine", "/home/ada/orbit/engine")];
     let own = || vec![("Test".to_owned(), "make test && npm test".to_owned(), Kind::Tests), ("All".to_owned(), "npm test; cd ../server; npm test".to_owned(), Kind::Tests), ("Both".to_owned(), "npm test && make -C ../server test".to_owned(), Kind::Tests)];
     let turn = |line: &str, of: &[Repository]| Turn::new().ran(line, 0, "").with(|turn| (turn.own, turn.repositories) = (own(), of.to_vec()));
@@ -1375,7 +1376,7 @@ fn a_run_says_of_which_repository_it_was_where_the_project_has_several() {
 #[test]
 fn the_runs_of_several_repositories_are_told_as_the_examples_have_them() {
     let example = include_str!("../../../tests/chat/several.json").split_once("\n  \"ran\": ").unwrap().1.lines().next().unwrap().trim_end_matches(',');
-    let place = |id: u8, name: &str, folder: &str| Repository { id: format!("{id:032}"), name: name.into(), folder: folder.into() };
+    let place = |id: u8, name: &str, folder: &str| Repository { id: format!("{id:032}"), name: name.into(), folder: real(std::path::Path::new(folder)) };
     let turn = Turn::new().ran("cargo test", 0, &passes(42)).ran("cd '/home/dev/Acme Work/server' && cargo test", 0, &passes(17)).ran("cd /home/dev && npm run build", 0, "");
     let told = turn.with(|turn| turn.repositories = vec![place(1, "web", FOLDER), place(2, "server", "/home/dev/Acme Work/server")]).record().unwrap();
     assert_eq!(told.text(), example);

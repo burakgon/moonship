@@ -198,6 +198,32 @@ fn a_run_names_its_repository_in_a_chat_and_in_a_terminal() {
     }
 }
 
+/// So does each run where the project lies behind a link, as all of /tmp does
+/// on a Mac: whoever added it, began the chat or went into the other one said
+/// the link's name. The command stays as it was typed.
+#[test]
+fn a_run_names_its_repository_where_the_project_lies_behind_a_link() {
+    let ms = Moonship::with_agents();
+    write_program(&ms.dir.join("bin/claude"), super::claude::STAND_IN.as_bytes());
+    let link = ms.dir.join("short");
+    std::os::unix::fs::symlink(ms.dir.join("folder"), &link).unwrap();
+    let real = ["web", "server"].map(|name| super::repository(&ms.dir.join("folder").join(name)));
+    let [web, server] = ["web", "server"].map(|name| link.join(name));
+    project(&ms, &web, &[&server]);
+    super::folders::trusts(&ms, &[&real[0], &real[1]]);
+    super::doors::told(&ms, "repositories", "2");
+    prints(&ms, PASSED);
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent claude", web.display(), exe.display())]);
+    let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    for (what, name) in [("cargo test".to_owned(), "web"), (format!("cd {} && cargo test", server.display()), "server"), (format!("cd {} && cargo test", real[1].display()), "server"), (format!("cd {} && cargo test", web.display()), "web")] {
+        let words = format!("checks 0 {what}");
+        let mut lines = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"when":"now"}}"#)).join("\n");
+        let told = ran(&recorded_of(&mut client, &mut lines, &words));
+        assert!(told.contains(&format!(r#""what":"{what}","at":{{"id":""#)) && told.contains(&format!(r#""name":"{name}","what":"cargo test"}}"#)), "{what}: {told}");
+    }
+}
+
 /// The line of a step names the way from the chat's folder where its command
 /// goes into another repository of the project by its whole path, and the
 /// command stays whole in the step: in a chat of its own and in a Terminal.
