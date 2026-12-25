@@ -62,9 +62,6 @@ pub enum Change {
     /// The phone has all computers, also one that is added later. Or no
     /// longer all: it keeps those that are here now.
     All(Id, bool),
-    /// Every phone has all computers, and every computer that a person
-    /// disconnected is connected.
-    Everything,
     /// A person's name for a phone. An empty one: what it calls itself.
     Rename(Id, String),
     /// The phone is not known here any more, and reaches nothing here.
@@ -232,7 +229,6 @@ pub fn change(change: Change) -> Result<(), String> {
                 Ok(())
             })
         }
-        Change::Everything => everything(),
         Change::Rename(Id::Phone(id), name) => of(&id, |record| {
             record.named = message::said(&name, message::NAME);
             Ok(())
@@ -295,26 +291,6 @@ fn stays_away(name: &str) -> String {
 /// The names of the computers that are saved here.
 fn saved() -> Result<Vec<String>, String> {
     Ok(known::all()?.into_iter().map(|computer| computer.name).collect())
-}
-
-/// Every phone that can has all computers, and each computer that a person
-/// disconnected is connected again. What does not answer is no reason to
-/// leave out the others, nor to say that it was not done: Moonship goes on
-/// trying.
-fn everything() -> Result<(), String> {
-    let computers = known::all()?;
-    changing(|kept| {
-        for phone in kept.phones.iter_mut().filter(|phone| phone.removed.is_none() && phone.told()) {
-            phone.computers = Some(Which::All);
-        }
-        Ok(())
-    })?;
-    std::thread::scope(|scope| {
-        for computer in computers.iter().filter(|computer| computer.link == Link::Off) {
-            scope.spawn(|| bridge::change("connect", &computer.name, ""));
-        }
-    });
-    Ok(())
 }
 
 /// Changes what is kept of a phone, also of one that has no record yet

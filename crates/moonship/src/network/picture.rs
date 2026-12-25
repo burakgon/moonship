@@ -134,15 +134,6 @@ impl Line {
         (a, b) == (one, other) || (a, b) == (other, one)
     }
 
-    /// The other end of it, where `id` is one.
-    pub fn other(&self, id: &Id) -> Option<&Id> {
-        match &self.ends {
-            [one, other] if one == id => Some(other),
-            [one, other] if other == id => Some(one),
-            _ => None,
-        }
-    }
-
     /// Whether the two are connected, and not only asked for.
     pub fn connected(&self) -> bool {
         !matches!(self.how, How::Asked(_))
@@ -343,8 +334,7 @@ impl Picture {
         self.devices.iter().filter(|other| fits(device, other) && !self.line(id, &other.id).is_some_and(Line::connected)).collect()
     }
 
-    /// Everything that is not connected and could be: what
-    /// `Change::Everything` connects.
+    /// Everything that is not connected and could be.
     pub fn missing(&self) -> Vec<[&Id; 2]> {
         let mut missing = Vec::new();
         for (at, one) in self.devices.iter().enumerate() {

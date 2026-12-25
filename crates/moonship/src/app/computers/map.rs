@@ -371,8 +371,8 @@ fn made(picture: &mut Picture, change: &Change) {
         }
         picture.lines.push(Line { ends, how });
     };
-    let missing = |picture: &mut Picture, of: Option<&Id>| {
-        let missing: Vec<[Id; 2]> = picture.missing().into_iter().map(|[one, other]| [one.clone(), other.clone()]).filter(|ends| of.is_none_or(|id| ends.contains(id))).collect();
+    let missing = |picture: &mut Picture, of: &Id| {
+        let missing: Vec<[Id; 2]> = picture.missing().into_iter().map(|[one, other]| [one.clone(), other.clone()]).filter(|ends| ends.contains(of)).collect();
         for [one, other] in &missing {
             join(picture, one, other);
         }
@@ -397,16 +397,10 @@ fn made(picture: &mut Picture, change: &Change) {
         }
         Change::All(id, all) => {
             if *all {
-                missing(picture, Some(id));
+                missing(picture, id);
             }
             for device in picture.devices.iter_mut().filter(|device| device.id == *id) {
                 (device.all, device.undecided) = (*all, false);
-            }
-        }
-        Change::Everything => {
-            missing(picture, None);
-            for device in picture.devices.iter_mut().filter(|device| device.kind.held() && !device.older) {
-                (device.all, device.undecided) = (true, false);
             }
         }
         Change::Rename(id, name) => {
@@ -529,7 +523,7 @@ impl Map {
             match change {
                 Change::Connect(one, other) | Change::Disconnect(one, other) => ids.extend([one, other]),
                 Change::All(id, _) | Change::Rename(id, _) | Change::Remove(id) => ids.push(id),
-                Change::Everything | Change::Answer(..) => {}
+                Change::Answer(..) => {}
             }
         }
         for id in ids {

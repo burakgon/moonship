@@ -302,7 +302,7 @@ mod tests {
     use super::*;
 
     fn device(id: Id, name: &str, kind: Kind, stands: Stands) -> Device {
-        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false, ssh: false }
+        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false, ssh: false, undecided: false }
     }
 
     fn phone(id: &str, name: &str) -> Device {
