@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import MoonshipLink
 import Network
-import Observation
 
 extension LinkInvitation {
     /// What the code holds that Moonship's window draws, in bytes.
@@ -42,8 +41,8 @@ extension String {
 
 /// Short-lived pairing socket. Never shares the terminal listener, even
 /// during start-up. Only a local confirmation of a specific pending key
-/// can mutate the access list. Closing the window invalidates its nonce.
-@MainActor @Observable
+/// can mutate the access list. Closing the card invalidates its nonce.
+@MainActor
 final class HostPairing {
     enum Phase: Equatable {
         case idle, preparing
@@ -59,14 +58,14 @@ final class HostPairing {
     private(set) var phone: Data?
     private let store: HostStore
     private let installation: Data
-    @ObservationIgnored private var invitation: LinkInvitation?
-    @ObservationIgnored private var listener: NWListener?
-    @ObservationIgnored private var attempts = [ObjectIdentifier: DirectStream]()
-    @ObservationIgnored private var pending: (DirectStream, LinkInvitation.Request)?
-    @ObservationIgnored private var provisional: LinkGrant?
-    @ObservationIgnored private var timer: Task<Void, Never>?
-    @ObservationIgnored private var delivery: Task<Void, Never>?
-    @ObservationIgnored private var generation = UUID()
+    private var invitation: LinkInvitation?
+    private var listener: NWListener?
+    private var attempts = [ObjectIdentifier: DirectStream]()
+    private var pending: (DirectStream, LinkInvitation.Request)?
+    private var provisional: LinkGrant?
+    private var timer: Task<Void, Never>?
+    private var delivery: Task<Void, Never>?
+    private var generation = UUID()
 
     init(store: HostStore, installation: Data) {
         self.store = store
@@ -188,7 +187,7 @@ final class HostPairing {
 
     private func complete(_ token: UUID, _ stream: DirectStream) async {
         // Retain the approved key even if the final confirmation packet
-        // is lost. It can be revoked from the same window.
+        // is lost. The phone can be removed on the page it stands on.
         try? await stream.reply(Data([1]))
         if token == generation { finish(.paired) }
     }

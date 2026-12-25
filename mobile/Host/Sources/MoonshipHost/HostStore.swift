@@ -139,6 +139,14 @@ struct HostStore: Sendable {
         }
     }
 
+    /// A person turns it on. What was kept and cannot be read any more is begun
+    /// anew by that, with nothing allowed but to come in: by itself it never
+    /// turns on again.
+    func turnOn() throws {
+        if (try? settings()) == nil { try configure(.initial) }
+        try setEnabled(true)
+    }
+
     func configure(_ settings: Settings, ifAbsent: Bool = false, replacing expected: Settings? = nil) throws {
         try settings.validate()
         guard geteuid() != 0 else { throw LinkFailure.rejected }

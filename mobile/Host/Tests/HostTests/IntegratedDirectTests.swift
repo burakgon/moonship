@@ -216,23 +216,26 @@ struct IntegratedDirectTests {
         for name in sample.names { #expect(LinkInvitation.Who(name: name.said, kind: "phone").name == name.shown) }
     }
 
+    /// What Moonship's window reads of the settings.
+    private struct Settings: Decodable {
+        struct Network: Decodable { let address: String; let on, here: Bool }
+        let on, elsewhere, screens, input, links, tailscale_list: Bool
+        let port: UInt16
+        let networks: [Network]
+        let failed: String?
+        var chosen: [String] { networks.filter(\.on).map(\.address) }
+    }
+
     @Test func aSettingIsKeptAsItIsPressedAndTheOthersStay() throws {
-        struct Reply: Decodable {
-            struct Network: Decodable { let address: String; let on, here: Bool }
-            let on, elsewhere, screens, input, links, tailscale_list: Bool
-            let port: UInt16
-            let networks: [Network]
-            let failed: String?
-        }
         let fixture = try Fixture()
         defer { fixture.clean() }
         let window = DirectInterface(HostConsole(preview: fixture.store, interfaces: []))
-        func ask(_ said: String) throws -> Reply {
-            try JSONDecoder().decode(Reply.self, from: try #require(window.answer(Data(said.utf8))))
+        func ask(_ said: String) throws -> Settings {
+            try JSONDecoder().decode(Settings.self, from: try #require(window.answer(Data(said.utf8))))
         }
         let first = try ask(#"{"do":"settings"}"#)
         #expect(!first.on && !first.elsewhere && first.port == 47761 && !first.links && first.failed == nil)
-        #expect(first.networks.filter(\.on).map(\.address) == ["127.0.0.1"])
+        #expect(first.chosen == ["127.0.0.1"])
         #expect(first.networks.prefix(2).map(\.address) == ["local", "tailscale"])
         #expect(try ask(#"{"do":"set","links":true}"#).links)
         #expect(try ask(#"{"do":"set","tailscale_list":true}"#).tailscale_list)
@@ -248,9 +251,64 @@ struct IntegratedDirectTests {
         // system's own: it stays as it was, and that is said.
         _ = try ask(#"{"do":"set","network":"local","yes":false}"#)
         let last = try ask(#"{"do":"set","network":"127.0.0.1","yes":false}"#)
-        #expect(last.failed == "networks" && last.networks.filter(\.on).map(\.address) == ["127.0.0.1"])
+        #expect(last.failed == "networks" && last.chosen == ["127.0.0.1"])
         let port = try ask(#"{"do":"set","port":80}"#)
         #expect(port.failed == "port" && port.port == 47761)
+        // The command line changes them as well.
+        var other = try fixture.store.settings()
+        other.links = false
+        try fixture.store.configure(other)
+        #expect(try !ask(#"{"do":"settings"}"#).links)
+    }
+
+    @Test func theNetworksAtHomeAreChosenTogetherOrOneByOne() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let networks = [
+            HostInterface(name: "en0", address: "192.168.1.12", loopback: false),
+            HostInterface(name: "utun9", address: "100.96.1.7", loopback: false),
+            HostInterface(name: "lo0", address: "127.0.0.1", loopback: true),
+            HostInterface(name: "lo0", address: "::1", loopback: true),
+        ]
+        let window = DirectInterface(HostConsole(preview: fixture.store, interfaces: networks))
+        func chosen(_ network: String, _ yes: Bool = true) throws -> [String] {
+            let said = #"{"do":"set","network":"\#(network)","yes":\#(yes)}"#
+            let reply = try JSONDecoder().decode(Settings.self, from: try #require(window.answer(Data(said.utf8))))
+            #expect(reply.failed == nil && reply.networks.allSatisfy(\.here))
+            #expect(
+                reply.networks.map(\.address) == ["local", "tailscale", "192.168.1.12", "127.0.0.1", "100.96.1.7"])
+            return reply.chosen
+        }
+        #expect(try chosen("192.168.1.12") == ["192.168.1.12", "127.0.0.1"])
+        #expect(try chosen("local") == ["local", "127.0.0.1"])
+        #expect(try chosen("tailscale") == ["local", "tailscale", "127.0.0.1"])
+        #expect(try chosen("127.0.0.1", false) == ["local", "tailscale"])
+        #expect(try chosen("192.168.1.12") == ["tailscale", "192.168.1.12"])
+    }
+
+    @Test func whatCannotBeReadIsBegunAnewByAPersonAlone() throws {
+        let fixture = try Fixture()
+        defer { fixture.clean() }
+        let all = HostStore.Settings(
+            addresses: ["127.0.0.1"], port: 50321, advertise: true, screens: true, input: true, directory: true,
+            web: true, links: true, enabled: false)
+        try fixture.store.configure(all)
+        let mac = try fixture.store.identity().pin
+        // Turned on again it is as it was.
+        try fixture.store.turnOn()
+        #expect(try fixture.store.settings().screens && fixture.store.settings().enabled == true)
+        try Data("{".utf8).write(to: fixture.store.home.appending(path: "settings.json"))
+        #expect(throws: (any Error).self) { try fixture.store.prepare() }
+        let window = DirectInterface(HostConsole(preview: fixture.store, interfaces: []))
+        let told = try #require(window.answer(Data(#"{"do":"set","links":true}"#.utf8)))
+        let settings = try JSONDecoder().decode(Settings.self, from: told)
+        #expect(settings.failed == "kept" && !settings.on && !settings.links && !settings.screens)
+        #expect(throws: (any Error).self) { try fixture.store.settings() }
+        // Nobody sees or controls anything by it, and the phones that were
+        // connected are those that get in.
+        try fixture.store.turnOn()
+        #expect(try fixture.store.settings() == .initial)
+        #expect(try fixture.store.members().count == 1 && fixture.store.identity().pin == mac)
     }
 
     @Test func thatMacOSWasAskedIsRememberedAsItNeverSaysSo() throws {

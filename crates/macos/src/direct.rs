@@ -1,5 +1,6 @@
-//! The Direct listener and its settings window live in the desktop
-//! process. Only the installed local App can load the signed adapter.
+//! The Direct listener lives in the desktop process, which asks it for all
+//! that the window shows of it. Only the installed local App can load the
+//! signed adapter.
 use std::ffi::{CString, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::sync::OnceLock;
@@ -46,13 +47,11 @@ pub fn ask(said: &str) -> Option<String> {
     String::from_utf8(answer).ok()
 }
 
-fn perform(action: i32) -> bool {
-    ADAPTER.get().is_some_and(|(call, _)| {
-        // SAFETY: all commands except launch take a null pointer. The
-        // adapter checks for the AppKit thread before accessing SwiftUI.
-        unsafe { call(action, std::ptr::null()) == 1 }
-    })
+/// Lets go of every phone, as Moonship ends.
+pub fn shutdown() {
+    if let Some((perform, _)) = ADAPTER.get() {
+        // SAFETY: only the launch takes more than a null pointer. The library
+        // checks for the AppKit thread first.
+        unsafe { perform(3, std::ptr::null()) };
+    }
 }
-
-pub fn pair() -> bool { perform(2) }
-pub fn shutdown() { perform(3); }

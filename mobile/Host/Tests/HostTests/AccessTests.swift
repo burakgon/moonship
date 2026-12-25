@@ -1,8 +1,7 @@
-import AppKit
+import CoreGraphics
 import CryptoKit
 import Foundation
 import MoonshipLink
-import SwiftUI
 import Testing
 
 @testable import MoonshipHost
@@ -99,63 +98,4 @@ import Testing
         item[kCGWindowAlpha as String] = NSNumber(value: 0.0)
         #expect(MacControl.Window(item) == nil)
     }
-
-    #if DEBUG
-        @MainActor @Test func externalPermissionsAndStagedLocalEditsStaySeparate() throws {
-            let fixture = try Fixture()
-            defer { fixture.clean() }
-            let console = HostConsole(preview: fixture.store, interfaces: [])
-            var saved = try fixture.store.settings()
-            console.apply(saved)
-            #expect(!console.links)
-            saved.links = true
-            console.apply(saved)
-            #expect(console.links && !console.web && !console.screens && !console.input)
-            saved.links = false
-            console.apply(saved)
-            #expect(!console.links)
-            console.web = true
-            console.refresh()
-            #expect(console.web && !console.links)
-        }
-
-        @MainActor @Test func localSettingsViewUsesOnlyTheSelectedAddresses() throws {
-            let fixture = try Fixture()
-            defer { fixture.clean() }
-            let manager = HostConsole(
-                preview: fixture.store,
-                interfaces: [
-                    .init(name: "en0", address: "192.168.1.12", loopback: false),
-                    .init(name: "utun9", address: "100.96.1.7", loopback: false),
-                    .init(name: "lo0", address: "127.0.0.1", loopback: true),
-                ])
-            #expect(!manager.canStart)
-            manager.set("tailscale", true)
-            #expect(manager.canStart && !manager.localSelected)
-            manager.set("192.168.1.12", true)
-            manager.web = true
-            manager.directory = true
-            #expect(manager.localSelected && manager.options.count == 2 && manager.other.count == 1)
-            #expect(manager.extraAddresses.isEmpty && manager.members.count == 1)
-            manager.port = 65536
-            #expect(!manager.canStart)
-            manager.port = 47761
-            guard let directory = ProcessInfo.processInfo.environment["MS_HOST_VIEW_DIR"] else { return }
-            _ = NSApplication.shared
-            let view = NSHostingView(rootView: HostSettings(console: manager))
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 512, height: 668), styleMask: [.titled, .closable, .resizable],
-                backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            window.appearance = NSAppearance(named: .darkAqua)
-            view.layoutSubtreeIfNeeded()
-            view.display()
-            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            try bitmap.representation(using: .png, properties: [:])?.write(
-                to: URL(filePath: directory).appending(path: "settings-mac.png"))
-            window.close()
-        }
-    #endif
 }

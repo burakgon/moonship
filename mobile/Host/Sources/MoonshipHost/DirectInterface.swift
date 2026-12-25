@@ -193,7 +193,7 @@ final class DirectInterface {
 
     func joining() -> JoiningReply {
         guard let wanted else { return JoiningReply(stage: .none) }
-        guard console.running else { return JoiningReply(stage: console.anotherWindow ? .elsewhere : .off) }
+        guard console.running else { return JoiningReply(stage: console.elsewhere ? .elsewhere : .off) }
         let networks = console.networks.map { host in
             NetworkReply(
                 address: host, kind: console.kind(of: host),
@@ -263,7 +263,7 @@ final class DirectInterface {
         let tail = NetworkReply(
             address: "tailscale", kind: .tailscale, on: chosen("tailscale"),
             here: console.local.contains { TailComputer.isTailAddress($0.address) })
-        let there = (console.options + console.other).map { item in
+        let there = console.addresses.map { item in
             NetworkReply(
                 address: item.address, kind: item.loopback ? .mac : .other, interface: item.name,
                 on: chosen(item.address))
@@ -272,7 +272,7 @@ final class DirectInterface {
             !["local", "tailscale"].contains(address) && !there.contains { $0.address == address }
         }.sorted().map { NetworkReply(address: $0, kind: .other, here: false) }
         return SettingsReply(
-            on: console.running, elsewhere: console.anotherWindow, screens: saved.screens, input: saved.input,
+            on: console.running, elsewhere: console.elsewhere, screens: saved.screens, input: saved.input,
             links: saved.links == true, web: saved.web == true, directory: saved.directory,
             screensAllowed: console.allowed(.screens), inputAllowed: console.allowed(.input),
             networks: [local, tail] + there + gone, port: saved.port, announce: saved.advertise, failed: failed)
