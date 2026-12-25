@@ -2179,18 +2179,16 @@ fn a_message_on_its_way_as_the_program_went_is_there_once_though_claude_code_wri
     // One Return does nothing yet.
     say(&ms, &id, "deaf", "deaf", 1);
     send(&mut client, "in the balance");
-    assert!(crate::patience::comes(|| unsent(&ms).concat().contains(r#""state":"unsure""#)), "{:?}", unsent(&ms));
+    // That it goes is on the disk by the time Return comes.
+    logged_once(&ms, "unheard");
+    assert!(unsent(&ms).concat().contains(r#""state":"unsure""#), "{:?}", unsent(&ms));
     first.0.kill().unwrap();
     first.0.wait().unwrap();
     let (_, lines) = Client::reach(&ms, &id);
     let shown = told_of(&lines, "in the balance");
     assert!(shown.len() == 1 && shown[0].contains(r#""state":"unsure""#) && shown[0].contains(r#""why":"It may have arrived.""#), "{shown:?}");
-    // The program may have been gone before its Return, too.
-    assert!(crate::patience::comes(|| {
-        ms.ok(&["write", &id, "\r"]);
-        std::thread::sleep(Duration::from_millis(300));
-        written_down(&ms).contains("Terminal answer to: in the balance")
-    }));
+    ms.ok(&["write", &id, "\r"]);
+    assert!(crate::patience::comes(|| written_down(&ms).contains("Terminal answer to: in the balance")));
     let once = |lines: &[String]| one_sent(&told_of(lines, "in the balance"));
     assert!(crate::patience::comes(|| once(&Client::reach(&ms, &id).1)), "{:?}", Client::reach(&ms, &id).1);
     assert!(unsent(&ms).is_empty(), "{:?}", unsent(&ms));

@@ -713,7 +713,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # As on a busy computer: a letter shows that long after it was typed.
         if ($key !~ /[\r\n]/) { $typed .= $key; if (open my $from, '<', "$ENV{HOME}/draws-late") { select undef, undef, undef, <$from> } $draw->(); next }
         # Told `deaf`, one Return does nothing: the words stay.
-        if ($deaf) { $deaf = 0; next }
+        if ($deaf) { $deaf = 0; logged('unheard'); next }
         my $line = defined $pasted ? $typed =~ s/\[Pasted text #\d+ \+\d+ lines\]/$pasted/r : $typed;
         $line =~ s/ $// if @pictures;
         my @with = map { { type => 'image', source => { type => 'base64', media_type => /^\x89/ ? 'image/png' : 'image/jpeg', data => MIME::Base64::encode_base64($_, '') } } } @pictures;
