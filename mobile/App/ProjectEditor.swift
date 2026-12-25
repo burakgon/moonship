@@ -397,7 +397,7 @@ struct ProjectEditor: View {
 
     private func copyReference() {
         do {
-            let reference = try selection().reference(draft.file.path)
+            let reference = try selection().reference(host.near(draft, in: terminal))
             UIPasteboard.general.string = reference
             draft.notice = nil
             copied = (reference as NSString).lastPathComponent
@@ -408,7 +408,7 @@ struct ProjectEditor: View {
         do {
             editor?.unmarkText()
             guard host.has(terminal) else { throw ProjectFileIssue.offline }
-            let quote = try selection().quote(draft.file.path, unsaved: draft.changed)
+            let quote = try selection().quote(host.near(draft, in: terminal), unsaved: draft.changed)
             try terminal.agent.appendReview(quote)
             if inTab && terminal.supportsChat {
                 terminal.showChat(true)

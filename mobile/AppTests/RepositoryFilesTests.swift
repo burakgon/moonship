@@ -159,6 +159,9 @@ import Testing
         let paths = there.terminal.projectDrafts.reversed().map { there.host.path(of: $0, in: there.terminal) }
         #expect(paths == ["server/src/server.rs", "server/README.md", "src/web.rs", "README.md"])
         #expect(TabStrip.names(paths) == ["server.rs", "server/README.md", "web.rs", "README.md"])
+        // Copied, and told to the agent, each has the way there from where it works.
+        let told = there.terminal.projectDrafts.reversed().map { there.host.near($0, in: there.terminal) }
+        #expect(told == ["../server/src/server.rs", "../server/README.md", "src/web.rs", "README.md"])
     }
 
     /// A tab has the name of its file, and no more of its folders than tell it
@@ -187,6 +190,8 @@ import Testing
         // What lies beside them is of the folder itself.
         #expect(try await opens("notes.md", from: fix, there) == fix + " notes.md 1")
         #expect(there.terminal.projectDrafts.count == 3)
+        let told = there.terminal.projectDrafts.reversed().map { there.host.near($0, in: there.terminal) }
+        #expect(told == ["web/README.md", "api/src/api.rs", "notes.md"])
         #expect(try await opens("../other/README.md", from: fix, there) == nil)
     }
 

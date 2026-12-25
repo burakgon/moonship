@@ -7807,16 +7807,24 @@ final class Flows: XCTestCase {
             answer.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 150, dy: 0)).tap()
         }
         answered("../server/src/db.py:2")
-        let position = element("project-position")
-        XCTAssertTrue(position.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(position.label.hasPrefix("Line 2, "), app.debugDescription)
+        let actions = element("project-editor-actions")
+        XCTAssertTrue(actions.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(button("workspace-file-server/src/db.py").exists, app.debugDescription)
+        actions.tap()
+        menuButton("Copy Path and Lines").tap()
+        XCTAssertTrue(app.staticTexts["Copied db.py:2"].waitForExistence(timeout: 4), app.debugDescription)
         capture("The file of the second one", fold: false)
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).firstMatch.tap()
         answered("../server/src/gone.py")
         let refused = app.staticTexts["This file is not in the project."]
         XCTAssertTrue(refused.waitForExistence(timeout: 10), app.debugDescription)
         button("OK").tap()
+        // Asked about it, the agent is told the way there from where it works.
+        button("workspace-file-server/src/db.py").tap()
+        actions.tap()
+        menuButton("Ask Agent").tap()
+        XCTAssertTrue(said("Source · ../server/src/db.py:2").waitForExistence(timeout: 10), app.debugDescription)
+        button("Discard").tap()
     }
 
     /// New work in a project with several repositories: each that is ticked
