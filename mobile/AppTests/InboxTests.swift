@@ -303,6 +303,27 @@ extension Refusal {
         #expect(waiting.count == (one.waits ? 1 : 0) && happened.count == (one.waits ? 0 : 1))
     }
 
+    /// Why its agent was not told stands beside what came, and that it was
+    /// not is said once.
+    @Test func aPullRequestsRowSaysWhyItsAgentWasNotTold() throws {
+        func line(_ title: String, _ body: String) throws -> String {
+            let mac = try computer(
+                notice(
+                    7, "checks", title,
+                    #""workspace":"w1","body":"\#(body)","link":"https://github.com/a/b/pull/7""#))
+            return try #require(mac.rows().first).line
+        }
+        let none = "The agent was not told: no agent runs in a Terminal of this workspace."
+        #expect(try line("Checks failed, and the agent was not told", none) == "Checks failed · \(none)")
+        let refused = "The agent was not told. Terminal 17 holds no chat."
+        #expect(try line("Comments came, and the agent was not told", refused) == "Comments came · \(refused)")
+        #expect(
+            try line("Checks failed, and the agent was not told", "No agent runs there.")
+                == "Checks failed, and the agent was not told · No agent runs there.")
+        #expect(
+            try line("Checks failed, and the agent was not told", "") == "Checks failed, and the agent was not told")
+    }
+
     /// A task an agent made waits for the person's switch, and one that
     /// switched itself off for a look, until that is done.
     @Test func aTasksNewsWaitsUntilItIsLookedAt() throws {

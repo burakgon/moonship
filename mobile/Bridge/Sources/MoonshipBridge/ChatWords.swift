@@ -256,7 +256,8 @@ public struct ChatWords: Sendable {
     /// A note of the engine's, made of several sentences ("Went back to
     /// before “Fix it”. The files were taken back too."): as the table says
     /// it whole where it can, else each sentence on its own, where a key of
-    /// one sentence never takes in the next. One of several lines ("Claude
+    /// one sentence never takes in the next, and what follows one as a whole
+    /// again where the table has that. One of several lines ("Claude
     /// Code did not start (exit 1).", under it "Send Again to try once
     /// more.") is said line by line, or as one where no line of it is known
     /// by itself. What the table does not know stays as it came. As Android's
@@ -270,10 +271,17 @@ public struct ChatWords: Sendable {
         let parts = Self.sentences(of: english)
         guard parts.count > 1 else { return local(english) }
         if let local = placed(english, in: across) { return local }
-        return parts.map { part in
+        var told = ""
+        for (at, part) in parts.enumerated() {
             let lead = part.prefix { $0 == " " }
-            return String(lead) + local(String(part.dropFirst(lead.count)))
-        }.joined()
+            told += lead
+            if at > 0, at < parts.count - 1 {
+                let rest = String(english[lead.endIndex...])
+                if let local = whole[rest] ?? placed(rest, in: across) { return told + local }
+            }
+            told += local(String(part[lead.endIndex...]))
+        }
+        return told
     }
 
     /// Where one sentence ends and the next begins: after its stop, before

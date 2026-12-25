@@ -283,6 +283,10 @@ import Testing
                 "O kontrol noktasında bu klasörün içinde olan bir depo, %@, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.",
             "%@ was not started. Its folder is not trusted.": "%@ başlatılmadı. Klasörüne güvenilmiyor.",
             "%@ reached its 5-hour limit": "%@ 5 saatlik sınırına ulaştı",
+            "Terminal %@ holds no chat. Open its agent as a chat.":
+                "Terminal %@ içinde sohbet yok. Ajanını sohbet olarak açın.",
+            "Send Again to try once more. Nothing was lost.":
+                "Yeniden denemek için Tekrar Gönder. Hiçbir şey kaybolmadı."
         ])
         #expect(
             words.sentences(
@@ -296,6 +300,15 @@ import Testing
                 == "Mesajınızın öncesine dönüldü. Two of them had never been kept at all.")
         // A key of more than one sentence is taken whole, and one sentence as the table says it.
         #expect(words.sentences("Codex was not started. Its folder is not trusted.") == "Codex başlatılmadı. Klasörüne güvenilmiyor.")
+        // So it is behind another sentence, with a place in it and without one.
+        #expect(
+            words.sentences("The files were taken back too. Terminal 3 holds no chat. Open its agent as a chat.")
+                == "Dosyalar da geri alındı. Terminal 3 içinde sohbet yok. Ajanını sohbet olarak açın.")
+        #expect(
+            words.sentences(
+                "Two of them were kept. The files were taken back too. Send Again to try once more. Nothing was lost.")
+                == "Two of them were kept. Dosyalar da geri alındı. Yeniden denemek için Tekrar Gönder. Hiçbir şey kaybolmadı."
+        )
         #expect(words.sentences("Claude Code reached its 5-hour limit") == "Claude Code 5 saatlik sınırına ulaştı")
         #expect(words.sentences("Measure the frames. Then stop.") == "Measure the frames. Then stop.")
         #expect(ChatWords.sentences(of: "One. Two!  “Three” 4 four. e.g. five").map(String.init) == ["One.", " Two!", "  “Three” 4 four. e.g. five"])

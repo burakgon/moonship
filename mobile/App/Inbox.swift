@@ -499,8 +499,12 @@ struct InboxComputer {
         let merged = notice.title == "Merged"
         let waits = !merged && note?.waits == true
         let asks = notice.title == "A review came" || notice.title.hasPrefix("Comments came")
-        // Why its agent was not told stands under that it was not.
-        let untold = notice.title.hasSuffix("the agent was not told") && !notice.body.isEmpty
+        // Why its agent was not told stands beside what came. A reason that
+        // begins with it says it alone.
+        let untold = ", and the agent was not told"
+        let why = notice.title.hasSuffix(untold) && !notice.body.isEmpty
+        let says = notice.body.hasPrefix("The agent was not told")
+        let came = says ? String(notice.title.dropLast(untold.count)) : notice.title
         let workspace = workspaces[notice.workspace]
         let title = ReviewSource.visible(note?.title ?? "")
         let called = title.isEmpty ? workspace?.name ?? notice.about : title
@@ -511,7 +515,7 @@ struct InboxComputer {
             name.isEmpty ? words.local(notice.title) : name.joined(separator: " "),
             // The project's own folder is called as the project is: that once.
             place: project == called ? "" : project,
-            line: untold ? "\(words.local(notice.title)) · \(said(notice))" : said(notice),
+            line: why ? "\(words.local(came)) · \(said(notice))" : said(notice),
             merged ? .done : asks ? .question : .failed, past: !merged && !waits, waits: waits,
             workspace == nil
                 ? notice.page.map(InboxRow.Goes.page) ?? .gone : .pull(workspace: notice.workspace, page: notice.page))
