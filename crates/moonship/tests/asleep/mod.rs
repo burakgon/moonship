@@ -291,14 +291,22 @@ impl<'a> Claude<'a> {
         self.ms.ok(&["read", &self.id])
     }
 
-    /// Types a line for the stand-in, which shows `said` as it did that, and
-    /// then its field, where it has one, empty again.
+    /// Types a line for the stand-in, which shows `said` once it did that.
+    /// An older `said` may stand there still, and the line come in letter by
+    /// letter: it did it once its field, where it has one, has nothing of the
+    /// line and something new stands over that.
     #[track_caller]
     fn does(&self, line: &str, said: &str) {
+        let over = |screen: &str| {
+            let rows: Vec<_> = screen.lines().collect();
+            rows[..rows.iter().rposition(|row| row.starts_with('❯')).unwrap_or(rows.len())].join("\n")
+        };
+        let typed = |row: &str| row.strip_prefix('❯').map(str::trim).is_some_and(|typed| !typed.is_empty() && line.starts_with(typed));
+        let before = over(&self.screen());
         self.types(&format!("{line}\r"));
         until(said, || {
             let screen = self.screen();
-            wanted(screen.contains(said) && !screen.lines().any(|row| row.starts_with('❯') && row.contains(line)), || screen)
+            wanted(screen.contains(said) && over(&screen) != before && !screen.lines().any(typed), || screen)
         });
     }
 
