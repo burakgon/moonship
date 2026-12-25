@@ -424,8 +424,15 @@ fn a_chat_that_went_in_the_middle_of_its_second_setup_asks_about_that_one_alone(
     assert!(second.contains(r#""state":"failed""#) && second.contains("It may have run: the chat ended in the middle of it."), "{first}");
     assert!(first.contains(r#""text":"Setup of server may have run.""#) && first.contains(r#""name":"Start Anyway""#), "{first}");
     std::thread::sleep(Duration::from_millis(500));
+    // What hung is ended by the guard of the chat that went, which looks
+    // through all that runs on the computer first: on a Mac beside a few
+    // simulators, that alone takes longer than half a second.
+    let deadline = patience();
+    while process("sleep 6097").is_some() {
+        assert!(Instant::now() < deadline, "the setup that hung is ended");
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(set_up(&ms), ["folder", "server"]);
-    assert!(process("sleep 6097").is_none());
     std::fs::remove_file(&hangs).unwrap();
     let done = client.ask_lines(r#"{"do":"act","id":"setup-note-2","action":"again"}"#);
     client.told(&done, |l| item(l, "setup-2").is_some_and(|step| step.contains(r#""state":"done""#)));

@@ -389,6 +389,7 @@ impl AppWindow {
 
     /// The first frame whose pixels are as `wanted`: the window shows the
     /// screen's changes as they come.
+    #[track_caller]
     fn frame_until(&mut self, ms: &Moonship, wanted: impl Fn(&[u8]) -> bool) -> (usize, usize, Vec<u8>) {
         let deadline = patience();
         loop {
