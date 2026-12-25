@@ -799,16 +799,13 @@ impl Computers {
     }
 
     pub fn select_all(&mut self) {
-        if let Some(field) = self.map.field() {
+        if let Face::Form(form) = &self.face
+            && !(self.focus == Some(Spot::Name) && form.editing.is_none())
+        {
+            self.focus = Some(Spot::Address);
+        }
+        if let Some(field) = self.field() {
             field.select_all();
-        } else if let Face::Form(form) = &mut self.face {
-            match self.focus {
-                Some(Spot::Name) if form.editing.is_none() => form.name.select_all(),
-                _ => {
-                    self.focus = Some(Spot::Address);
-                    form.address.select_all();
-                }
-            }
         }
     }
 

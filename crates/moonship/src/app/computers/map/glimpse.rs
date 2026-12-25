@@ -2,7 +2,7 @@
 //! computers over it and what is to change between them. It only shows; what
 //! can be pressed is beside it.
 
-use super::{FADED, PALE, blend, draw_strand, middle, places, sign};
+use super::{FADED, NAME_LINE, PALE, blend, draw_strand, in_two, places, sign};
 use crate::app::{
     card::{Paint, tint},
     curve::Curve,
@@ -40,18 +40,28 @@ pub struct Glimpse {
     pub computers: Vec<(Shown, Tie)>,
 }
 
-/// A tile and what parts it from the next, and the room to the frame, in
-/// points.
-const WIDE: f64 = 84.;
+/// A tile, with a name in one line, and what parts it from the next, in
+/// points: two of them are as wide as a card's picture.
+const WIDE: f64 = 95.;
 const HIGH: f64 = 60.;
 const GAP: f64 = 8.;
-const EDGE: f64 = 12.;
+/// The room for a tile's name.
+const NAME: f64 = WIDE - 8.;
 
 /// One tile of the upper row: a computer, or how many more there are.
 #[derive(Debug, PartialEq)]
 enum Over<'a> {
     One(&'a Shown, Tie),
     More(usize, Tie),
+}
+
+impl Over<'_> {
+    fn name(&self) -> String {
+        match self {
+            Over::One(shown, _) => shown.name.clone(),
+            Over::More(count, _) => format!("{count} more"),
+        }
+    }
 }
 
 impl Glimpse {
@@ -68,24 +78,25 @@ impl Glimpse {
         all.take(shown).chain([Over::More(rest.len(), tie)]).collect()
     }
 
-    /// The tiles in `frame`: the upper row, and the phone under it.
+    /// The tiles in `frame`: the upper row, and the phone under it. All are
+    /// as high as the longest name wants it.
     fn lay_out(&self, frame: Rect, scale: f64) -> (Vec<(Over<'_>, Rect)>, Rect) {
         let px = |points: f64| (points * scale).round() as i32;
-        let (wide, high, gap, edge) = (px(WIDE), px(HIGH), px(GAP), px(EDGE));
-        let fit = ((frame.width - 2 * edge + gap) / (wide + gap)).max(1) as usize;
+        let (wide, gap) = (px(WIDE), px(GAP));
+        let fit = ((frame.width + gap) / (wide + gap)).max(1) as usize;
         let over = self.over(fit);
+        let two = over.iter().map(Over::name).chain([self.phone.name.clone()]).any(|name| in_two(&name, Style::Section, NAME).len() > 1);
+        let high = px(if two { HIGH + NAME_LINE } else { HIGH });
         let whole = over.len() as i32 * (wide + gap) - gap;
         let left = frame.x + (frame.width - whole) / 2;
         let tile = |x: i32, y: i32| Rect { x, y, width: wide, height: high };
-        let row = over.into_iter().enumerate().map(|(n, one)| (one, tile(left + n as i32 * (wide + gap), frame.y + edge))).collect();
-        (row, tile(frame.x + (frame.width - wide) / 2, frame.y + frame.height - edge - high))
+        let row = over.into_iter().enumerate().map(|(n, one)| (one, tile(left + n as i32 * (wide + gap), frame.y))).collect();
+        (row, tile(frame.x + (frame.width - wide) / 2, frame.y + frame.height - high))
     }
 
     pub fn draw(&self, p: &mut Paint<'_, '_>, frame: Rect, theme: &Theme) {
         let c = &theme.chrome;
-        let ground = theme.plane(0);
-        p.fill(frame, 12., tint(ground, 0xff));
-        look::edge(p, frame, 12., theme.edge());
+        let ground = theme.plane(2);
         let (row, phone) = self.lay_out(frame, p.scale);
         let pen = places::pen(p.scale);
         let centre = |r: Rect| f64::from(r.x) + f64::from(r.width / 2);
@@ -105,18 +116,20 @@ impl Glimpse {
             draw_strand(p, &way, 1., dashed, pen, tint(ink, 0xff));
         }
         let mut tile = |r: Rect, icon: Icon, name: &str, faded: bool| {
-            p.fill(r, 11., tint(theme.plane(2), 0xff));
+            p.fill(r, 11., tint(ground, 0xff));
             look::edge(p, r, 11., theme.edge());
-            let ink = if faded { blend(theme.plane(2), c.label, FADED + 0.2) } else { c.label };
+            let ink = if faded { blend(ground, c.label, FADED + 0.2) } else { c.label };
             p.sized(Rect { height: p.px(36.), ..r }, icon, 22., ink);
-            let name = middle(name, Style::Section, f64::from(r.width) / p.scale - 10.);
-            p.text(Rect { x: r.x + p.px(3.), y: r.y + p.px(36.), width: r.width - 2 * p.px(3.), height: p.px(16.) }, &name, Style::Section, Align::Center, ink);
+            for (n, line) in in_two(name, Style::Section, NAME).iter().enumerate() {
+                p.text(Rect { x: r.x + p.px(3.), y: r.y + p.px(36. + NAME_LINE * n as f64), width: r.width - 2 * p.px(3.), height: p.px(16.) }, line, Style::Section, Align::Center, ink);
+            }
         };
         for (over, r) in &row {
-            match over {
-                Over::One(shown, tie) => tile(*r, sign(shown.kind), &shown.name, *tie == Tie::Gone),
-                Over::More(count, tie) => tile(*r, Icon::Desktop, &format!("{count} more"), *tie == Tie::Gone),
-            }
+            let (icon, tie) = match over {
+                Over::One(shown, tie) => (sign(shown.kind), tie),
+                Over::More(_, tie) => (Icon::Desktop, tie),
+            };
+            tile(*r, icon, &over.name(), *tie == Tie::Gone);
         }
         tile(phone, sign(self.phone.kind), &self.phone.name, false);
     }
@@ -127,16 +140,13 @@ impl Glimpse {
         let (row, phone) = self.lay_out(frame, scale);
         let mut text = format!("glimpse {frame}\nglimpse-phone {phone} {} | {}\n", self.phone.kind.word(), self.phone.name);
         for (over, r) in &row {
-            let (name, tie) = match over {
-                Over::One(shown, tie) => (shown.name.clone(), tie),
-                Over::More(count, tie) => (format!("{count} more"), tie),
-            };
+            let (Over::One(_, tie) | Over::More(_, tie)) = over;
             let tie = match tie {
                 Tie::New => "new",
                 Tie::Kept => "kept",
                 Tie::Gone => "gone",
             };
-            let _ = writeln!(text, "glimpse-computer {r} {tie} | {name}");
+            let _ = writeln!(text, "glimpse-computer {r} {tie} | {}", over.name());
         }
         text
     }
@@ -169,6 +179,16 @@ mod tests {
                 assert!(phone.y + phone.height <= frame.y + frame.height);
             }
         }
+        // A long name takes a second line, and all tiles are as high then.
+        let mut long = glimpse(2);
+        long.phone.name = "A phone with a rather long name".into();
+        let frame = Rect { x: 0, y: 0, width: 400, height: 400 };
+        let high = |glimpse: &Glimpse| {
+            let (row, phone) = glimpse.lay_out(frame, 2.);
+            assert!(row.iter().all(|(_, r)| r.height == phone.height && r.y + r.height + 60 < phone.y));
+            phone.height
+        };
+        assert!(high(&long) > high(&glimpse(2)));
         // What changes is told also of those that are only counted.
         let last = |glimpse: &Glimpse| match glimpse.over(4).pop() {
             Some(Over::More(_, tie)) => Some(tie),

@@ -195,6 +195,9 @@ pub struct Picture {
     /// Why what is kept of the phones could not be read, all or some of it,
     /// as a sentence: then those are missing here, and that has to be said.
     pub unread: Option<String>,
+    /// The same where it is all of the phones, which are said to be none
+    /// nowhere then: `devices` has none, though there may be some.
+    pub phones_unread: Option<String>,
 }
 
 const WEEKDAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -361,12 +364,6 @@ impl Picture {
             Chosen::Device(id) => self.device(id).map_or_else(|| self.whole(), |device| self.one(device)),
             Chosen::Line(one, other) => self.line(one, other).map_or_else(|| self.whole(), |line| self.between(line)),
         }
-    }
-
-    /// Whether it is the phones of which something could not be read: their
-    /// list says it, where they would stand.
-    pub fn phones_unread(&self) -> bool {
-        self.unread.is_some() && (self.phones().next().is_none() || self.phones().any(Device::garbled))
     }
 
     /// The phones that lack a computer and of which nobody has said yet that
@@ -638,14 +635,6 @@ mod tests {
         // no phone would say that there is none.
         picture.unread = Some("What this Mac knows of its phones could not be read.".into());
         assert_eq!(picture.says(Chosen::Nothing), "What this Mac knows of its phones could not be read.");
-        // Their list says it only where it is one of them, or none is known.
-        assert!(!picture.phones_unread());
-        (picture.devices[3].stands, picture.devices[3].why) = (Stands::Since(0), "It could not be read.".into());
-        assert!(picture.phones_unread());
-        picture.devices.pop();
-        assert!(picture.phones_unread());
-        picture.unread = None;
-        assert!(!picture.phones_unread());
     }
 
     #[test]

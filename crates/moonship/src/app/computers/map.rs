@@ -663,7 +663,7 @@ impl Map {
         }
         let chosen = match &self.chosen {
             // The list of the phones says it right under this.
-            None if self.picture.phones_unread() => return (String::new(), false),
+            None if self.picture.unread.is_some() && self.picture.unread == self.picture.phones_unread => return (String::new(), false),
             None => picture::Chosen::Nothing,
             Some(Chosen::Device(id)) => picture::Chosen::Device(id),
             Some(Chosen::Line([one, other])) => picture::Chosen::Line(one, other),
@@ -2011,12 +2011,16 @@ mod tests {
 
         // One that cannot be read can only be taken away.
         let mut map = self::map("garbled");
-        assert_eq!(at_rest(&map), (String::new(), vec![]));
-        assert!(!laid(&map).wrong && laid(&map).says.is_empty(), "their list says it");
+        assert_eq!(at_rest(&map), ("What this Mac knows of one of its phones could not be read.".into(), vec![]));
+        assert!(laid(&map).wrong);
         let garbled = map.picture.phones().find(|phone| phone.garbled()).unwrap().id.clone();
         assert_eq!(stands(&map, &garbled), Some(("Not known".into(), true)));
         map.choose(garbled);
         assert_eq!(at_rest(&map).1, ["Remove…"]);
+        // Where it is all of them, their list alone says it.
+        let map = self::map("unread");
+        assert_eq!(at_rest(&map), (String::new(), vec![]));
+        assert!(!laid(&map).wrong && laid(&map).says.is_empty());
     }
 
     #[test]

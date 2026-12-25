@@ -194,7 +194,7 @@ impl Viewer {
         };
         let mut lines = vec![(Tone::Plain, reaches)];
         if phone.stands == Stands::Present {
-            lines.push((Tone::Busy, "It is here now, and is disconnected.".to_owned()));
+            lines.push((Tone::Busy, "It is online now, and will be disconnected.".to_owned()));
         }
         lines.push((Tone::Plain, "To use it here again, connect it again.".to_owned()));
         if phone.ssh {

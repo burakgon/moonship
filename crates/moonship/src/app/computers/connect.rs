@@ -135,6 +135,9 @@ pub struct Connect {
     held: Option<Spot>,
 }
 
+/// Has the other computers stand there one by one.
+const CHOOSE: &str = "Choose…";
+
 /// Sizes, in points.
 const PAD: f64 = 22.;
 const TOP: f64 = 56.;
@@ -150,14 +153,18 @@ const NUMBER: f64 = 22.;
 const DIGIT: (f64, f64) = (36., 46.);
 const DIGIT_GAP: f64 = 5.;
 const DIGITS_GAP: f64 = 16.;
-/// A computer to tick.
-const ONE: (f64, f64) = (170., 28.);
+/// A computer to tick, at least so wide.
+const ONE: (f64, f64) = (120., 28.);
+/// Under the steps, the way the phone comes by: the room over what is said of
+/// it, that and the room to the way, and from there to its words.
+const WAY: (f64, f64, f64) = (14., 18., 6.);
 
 struct Laid {
     card: Rect,
     title: Rect,
-    /// The code and how large a module of it is; none where the window has
-    /// no room for one that a camera can read.
+    /// The white plate that has the code in its middle, and how large a
+    /// module of that is; none where the window has no room for one that a
+    /// camera can read.
     code: Option<(Rect, i32)>,
     /// Where the code will be, or was.
     plate: Option<Rect>,
@@ -248,7 +255,7 @@ impl Connect {
     fn steps(&self) -> [&'static str; 3] {
         [
             "Open Moonship on your phone.",
-            "Choose Scan a Code, and hold the phone up to this one.",
+            "Choose Scan a Code, and point the phone here.",
             match self.door {
                 Door::Digits => "Compare the digits that both show then.",
                 Door::Password if cfg!(target_os = "macos") => "Enter your password for this Mac, once.",
@@ -284,8 +291,8 @@ impl Connect {
         let mut laid = Laid { card: Rect::default(), title: Rect::default(), code: None, plate: None, glimpse: None, steps: vec![], says: vec![], digits: vec![], way: None, spots: vec![] };
 
         // The words' column first, from its own top on; it is moved to its
-        // place after.
-        let mut y = 0;
+        // place after. How much of it the computers to tick take.
+        let (mut y, mut list) = (0, 0);
         match &self.step {
             Step::Making | Step::Scan(_) => {
                 for words in self.steps() {
@@ -298,24 +305,28 @@ impl Connect {
                     laid.steps.push((number, lines));
                 }
                 y -= px(8.);
-                if let Step::Scan(code) = &self.step
+                let takes = |way: &str| phone::line(way).map(|line| wrap(&line, Style::Message, points(column))).unwrap_or_default();
+                if self.step == Step::Making {
+                    // It has its place before it is known.
+                    y += px(WAY.0) + px(WAY.1) + px(BUTTON) + px(WAY.2) + px(16.) * takes(phone::WAYS[0]).len() as i32;
+                } else if let Step::Scan(code) = &self.step
                     && let Some(way) = code.ways.get(code.way)
                 {
-                    y += px(14.);
+                    y += px(WAY.0);
                     let caption = Rect { x: 0, y, width: column, height: px(14.) };
-                    y += px(18.);
+                    y += px(WAY.1);
                     let name = if code.ways.len() > 1 {
                         let wide = look::select_wide(way, scale).min(column);
                         laid.spots.push((Spot::Way, Rect { x: 0, y, width: wide, height: px(BUTTON) }));
                         y += px(BUTTON);
                         None
                     } else {
-                        y += px(LINE);
-                        Some(Rect { x: 0, y: y - px(LINE), width: column, height: px(LINE) })
+                        y += px(BUTTON);
+                        Some(Rect { x: 0, y: y - px(BUTTON), width: column, height: px(BUTTON) })
                     };
                     laid.way = Some((caption, name));
-                    y += px(6.);
-                    for line in phone::line(way).map(|line| wrap(&line, Style::Message, points(column))).unwrap_or_default() {
+                    y += px(WAY.2);
+                    for line in takes(way) {
                         laid.says.push((line, Rect { x: 0, y, width: column, height: px(16.) }, Style::Message, true));
                         y += px(16.);
                     }
@@ -344,13 +355,30 @@ impl Connect {
                 }
                 if !self.others.is_empty() {
                     y += px(12.);
-                    let choose = if self.others.len() > 1 { look::small_wide(self.choose_words(), scale) } else { 0 };
+                    // Once they stand there one by one, nothing is left to ask for.
+                    let choose = if self.others.len() > 1 && !self.choosing { look::small_wide(CHOOSE, scale) + px(8.) } else { 0 };
                     let words = px(24.) + (Style::Quiet.wide(&self.also_words()) * scale).ceil() as i32 + px(4.);
-                    laid.spots.push((Spot::Also, Rect { x: 0, y, width: words.min(column - choose - px(8.)), height: px(24.) }));
+                    let words = words.min(column - choose);
+                    laid.spots.push((Spot::Also, Rect { x: 0, y, width: words, height: px(24.) }));
                     if choose > 0 {
-                        laid.spots.push((Spot::Choose, Rect { x: words.min(column - choose - px(8.)) + px(8.), y, width: choose, height: px(24.) }));
+                        laid.spots.push((Spot::Choose, Rect { x: words + px(8.), y, width: choose - px(8.), height: px(24.) }));
                     }
                     y += px(24.);
+                    if self.choosing {
+                        // Under the tick that is for all of them, a step in.
+                        // A name is cut only where the window is too low for
+                        // the whole ones.
+                        let (left, high, count) = (px(24.), px(ONE.1), self.others.len() as i32);
+                        let longest = self.others.iter().map(|(other, _)| Style::Quiet.wide(&visible(&other.name)) + 36.).fold(ONE.0, f64::max);
+                        let across = |wide: f64| ((column - left) / px(wide)).max(1);
+                        let takes = |across: i32| px(4.) + (count + across - 1) / across * high;
+                        let across = if y + takes(across(longest)) <= most - fixed { across(longest) } else { across(ONE.0) };
+                        let wide = (column - left) / across;
+                        let cell = |n: i32| Rect { x: left + n % across * wide, y: y + px(4.) + n / across * high, width: wide - px(8.), height: high };
+                        laid.spots.extend((0..count).map(|n| (Spot::One(n as usize), cell(n))));
+                        list = takes(across);
+                        y += list;
+                    }
                 }
             }
             Step::Failed { why, .. } => {
@@ -370,27 +398,22 @@ impl Connect {
         let side = px(PLATE).min(room).min(inner);
         let code = match &self.step {
             Step::Scan(code) => {
-                let modules = code.code.side as i32 + 8;
-                let unit = (side / modules).min(px(4.));
-                (unit >= 2.max(px(1.5))).then_some((modules * unit, unit))
+                let unit = (side / (code.code.side as i32 + 8)).min(px(4.));
+                (unit >= 2.max(px(1.5))).then_some(unit)
             }
             _ => None,
         };
         // What is known only as it is scanned has its place from the start.
         let shows = picture && side >= px(120.) && (beside || !compares) && (code.is_some() || !matches!(self.step, Step::Scan(_)));
-        let plate = shows.then(|| code.map_or(side, |(side, _)| side));
-        let body = match plate {
-            Some(side) if beside => side.max(words).max(px(PLATE).min(room)),
+        let plate = shows.then_some(side);
+        let body = |words: i32| match plate {
+            Some(side) if beside => side.max(words),
             Some(side) => side + px(16.) + words,
             None => words,
         };
-        let lists = compares && self.choosing;
-        let across = (inner / px(ONE.0)).max(1);
-        let rows = if lists { (self.others.len() as i32 + across - 1) / across } else { 0 };
-        let list = if rows > 0 { px(12.) + rows * px(ONE.1) } else { 0 };
-        let height = (fixed + body + list).min(most);
+        let height = (fixed + body(words)).min(most);
         // The card stands where it would without the list: it grows down.
-        let without = picker::place(size, scale, (fixed + body).min(most));
+        let without = picker::place(size, scale, (fixed + body(words - list)).min(most));
         let card = Rect { y: without.y.min(size.1 as i32 - px(8.) - height).max(px(8.)), height, ..without };
         laid.card = card;
         laid.title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
@@ -399,7 +422,7 @@ impl Connect {
             Some(side) => {
                 let r = Rect { x: if beside { x } else { x + (inner - side) / 2 }, y: top, width: side, height: side };
                 match (code, compares) {
-                    (Some((_, unit)), _) => laid.code = Some((r, unit)),
+                    (Some(unit), _) => laid.code = Some((r, unit)),
                     (None, true) => laid.glimpse = Some(r),
                     (None, false) => laid.plate = Some(r),
                 }
@@ -418,12 +441,6 @@ impl Connect {
         if let Some((caption, name)) = &mut laid.way {
             place(caption);
             name.iter_mut().for_each(place);
-        }
-        if rows > 0 {
-            let (wide, high) = (inner / across, px(ONE.1));
-            let top = top + body + px(12.);
-            let cell = |n: usize| Rect { x: x + n as i32 % across * wide, y: top + n as i32 / across * high, width: wide - px(8.), height: high };
-            laid.spots.extend((0..self.others.len()).map(|n| (Spot::One(n), cell(n))));
         }
 
         // The answers at the card's end, the one it is for last.
@@ -450,10 +467,6 @@ impl Connect {
 
     fn copy_words(&self) -> &'static str {
         if self.copied { "Copied" } else { "Copy Code" }
-    }
-
-    fn choose_words(&self) -> &'static str {
-        if self.choosing { "Done Choosing" } else { "Choose…" }
     }
 
     /// The answer the card is for now, and whether it can be given.
@@ -491,7 +504,9 @@ impl Connect {
                 Act::Stay
             }
             Spot::Choose => {
-                self.choosing = !self.choosing;
+                self.choosing = true;
+                // Who came with the keys goes on with the first of them.
+                self.focus = self.focus.map(|_| Spot::One(0));
                 Act::Stay
             }
             Spot::One(n) => {
@@ -645,7 +660,7 @@ impl Connect {
                 Spot::Way => {}
                 Spot::Also => tick(p, *r, &self.also_words(), self.ticked() > 0, (1..self.others.len()).contains(&self.ticked()), *spot),
                 Spot::One(n) => tick(p, *r, &visible(&self.others[*n].0.name), self.others[*n].1, false, *spot),
-                Spot::Choose => look::small(p, *r, self.choose_words(), state(*spot, joining), theme),
+                Spot::Choose => look::small(p, *r, CHOOSE, state(*spot, joining), theme),
                 Spot::Copy => look::button(p, *r, self.copy_words(), None, Face::Plain, state(*spot, false), theme),
                 Spot::Cancel => look::button(p, *r, self.leaves().unwrap_or_default(), None, Face::Plain, state(*spot, false), theme),
                 Spot::Main => {
@@ -694,7 +709,7 @@ impl Connect {
                 Spot::Way => writeln!(text, "computers-network {r}{focus} {}", if let Step::Scan(code) = &self.step { code.name() } else { "" }),
                 Spot::Copy => writeln!(text, "computers-copy {r}{focus} {}", self.copy_words()),
                 Spot::Also => writeln!(text, "computers-also {r}{focus} {} | {}", self.ticked(), self.also_words()),
-                Spot::Choose => writeln!(text, "computers-choose {r}{focus} {}", self.choose_words()),
+                Spot::Choose => writeln!(text, "computers-choose {r}{focus} {CHOOSE}"),
                 Spot::One(n) => writeln!(text, "computers-one {r}{focus} {} {}", if self.others[*n].1 { "on" } else { "off" }, visible(&self.others[*n].0.name)),
                 Spot::Cancel => writeln!(text, "computers-cancel {r}{focus} {}", self.leaves().unwrap_or_default()),
                 Spot::Main => writeln!(text, "computers-main {r}{focus}{} {}", if self.main().is_some_and(|(_, on)| on) { "" } else { " off" }, self.main().map_or("", |(words, _)| words)),
@@ -714,6 +729,7 @@ fn way_caption() -> String {
 /// reads them best.
 fn draw_code(p: &mut Paint<'_, '_>, code: &qr::Code, square: Rect, unit: i32) {
     p.fill(square, 6., [255; 4]);
+    let edge = (square.width - code.side as i32 * unit) / 2;
     for (y, row) in code.modules.chunks_exact(code.side).enumerate() {
         let mut x = 0;
         while x < row.len() {
@@ -725,7 +741,7 @@ fn draw_code(p: &mut Paint<'_, '_>, code: &qr::Code, square: Rect, unit: i32) {
             while x < row.len() && row[x] {
                 x += 1;
             }
-            let run = Rect { x: square.x + (start as i32 + 4) * unit, y: square.y + (y as i32 + 4) * unit, width: (x - start) as i32 * unit, height: unit };
+            let run = Rect { x: square.x + edge + start as i32 * unit, y: square.y + edge + y as i32 * unit, width: (x - start) as i32 * unit, height: unit };
             p.fill(run, 0., [0, 0, 0, 255]);
         }
     }
@@ -796,19 +812,30 @@ mod tests {
     }
 
     #[test]
-    fn the_card_is_as_large_when_the_digits_come_as_with_the_code() {
-        let mut card = card(Door::Digits, 3);
+    fn nothing_of_the_card_moves_as_it_goes_on() {
+        // The code comes to where its plate is, also in a narrow window.
+        for size in [WINDOW, (960, 1720)] {
+            for ways in [1, 3] {
+                let mut card = card(Door::Digits, 3);
+                let making = card.lay_out(size, 2.);
+                card.comes(scan(ways));
+                let shows = card.lay_out(size, 2.);
+                assert_eq!((shows.card, shows.code.map(|(r, _)| r)), (making.card, making.plate), "{ways} at {size:?}");
+            }
+        }
+        let mut card = card(Door::Digits, 8);
         let making = card.card(WINDOW, 2.);
-        card.comes(scan(1));
-        assert_eq!(card.card(WINDOW, 2.), making);
         card.comes(compare());
         assert_eq!(card.card(WINDOW, 2.), making);
-        // The list makes it longer, and no part of it moves.
+        // Many to choose from make it longer, and nothing else.
         let before = card.lay_out(WINDOW, 2.);
-        card.choosing = true;
+        card.press(Spot::Choose, &before);
         let after = card.lay_out(WINDOW, 2.);
         assert!(after.card.height > before.card.height && after.card.y == before.card.y);
-        assert_eq!(after.rect(Spot::Also).map(|r| (r.x, r.y)), before.rect(Spot::Also).map(|r| (r.x, r.y)));
+        assert_eq!((after.rect(Spot::Also), after.rect(Spot::Choose)), (before.rect(Spot::Also), None));
+        // They stand under the tick that is for all of them.
+        let also = after.rect(Spot::Also).unwrap();
+        assert!((0..8).all(|n| after.rect(Spot::One(n)).is_some_and(|r| r.x > also.x && r.y >= also.y + also.height)));
     }
 
     #[test]

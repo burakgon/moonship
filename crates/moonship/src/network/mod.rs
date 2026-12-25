@@ -103,7 +103,8 @@ pub fn picture() -> Picture {
         }
     }
     lines.extend(phones.garbled.iter().map(|id| Line { ends: [Id::Phone(id.clone()), Id::Here], how: How::Idle }));
-    let mut picture = Picture { revision, devices, lines, asks: Vec::new(), unread };
+    let phones_unread = phones.missing.then(|| not_read("its phones"));
+    let mut picture = Picture { revision, devices, lines, asks: Vec::new(), unread, phones_unread };
     for question in asks::waiting() {
         asks_for(&mut picture, question);
     }
@@ -139,15 +140,18 @@ fn how(link: &Link) -> Option<How> {
     }
 }
 
+fn not_read(what: &str) -> String {
+    format!("What {} knows of {what} could not be read.", picture::this())
+}
+
 /// What the page says where some of it cannot be read, in place of a map
 /// that would say that there is none.
 fn unread(computers: bool, phones: &phones::Phones) -> Option<String> {
-    let of = |what: &str| Some(format!("What {} knows of {what} could not be read.", picture::this()));
     match (computers, phones.missing, phones.garbled.len()) {
-        (true, ..) => of("the other computers"),
-        (_, true, _) => of("its phones"),
-        (_, _, 1) => of("one of its phones"),
-        (_, _, 2..) => of("some of its phones"),
+        (true, ..) => Some(not_read("the other computers")),
+        (_, true, _) => Some(not_read("its phones")),
+        (_, _, 1) => Some(not_read("one of its phones")),
+        (_, _, 2..) => Some(not_read("some of its phones")),
         _ => None,
     }
 }

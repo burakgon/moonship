@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 
 /// The narrowest column whose rows have their two buttons: in a narrower one
 /// the row is for the name, and leads to the map, which has them too.
-const BUTTONS: f64 = 460.;
+const BUTTONS: f64 = 400.;
 
 /// Where the phones are, scrolled with the computers.
 #[derive(Default)]
@@ -81,10 +81,10 @@ impl Block {
             y += px(ROW);
         }
         // Those that could not be read are never taken for none.
-        let (said, wrong) = match &picture.unread {
-            Some(why) if picture.phones_unread() => (why.as_str(), true),
-            _ if block.rows.is_empty() && read => ("No phone is connected yet. Connect a Phone… shows a code for it to scan.", false),
-            _ => ("", false),
+        let (said, wrong) = match &picture.phones_unread {
+            Some(why) => (why.as_str(), true),
+            None if block.rows.is_empty() && read => ("No phone is connected yet. Connect a Phone… shows a code for it to scan.", false),
+            None => ("", false),
         };
         block.wrong = wrong;
         if block.rows.is_empty() || wrong {

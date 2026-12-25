@@ -144,7 +144,8 @@ pub fn named(word: &str) -> Option<Picture> {
         }
         "unread" => {
             let mut unread = everything(4, 0);
-            unread.unread = Some("What this Mac knows of its phones could not be read.".into());
+            unread.phones_unread = Some("What this Mac knows of its phones could not be read.".into());
+            unread.unread.clone_from(&unread.phones_unread);
             unread
         }
         "garbled" => {

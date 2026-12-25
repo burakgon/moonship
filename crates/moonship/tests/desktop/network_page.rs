@@ -40,7 +40,8 @@ fn page_with(host: &Client, word: &str, more: impl FnOnce(&mut std::process::Com
     app
 }
 
-/// Scrolls the page until what has this name can be pressed.
+/// Scrolls the page until what has this name can be pressed. A row that is
+/// out of sight is not told of: it is looked for further down.
 #[track_caller]
 pub(super) fn reach(app: &mut App, name: &str) {
     until(|| {
@@ -50,8 +51,9 @@ pub(super) fn reach(app: &mut App, name: &str) {
             let n: Vec<i32> = line.split(' ').map_while(|n| n.parse().ok()).collect();
             n.first_chunk::<4>().copied()
         };
-        let (Some([_, y, _, height]), Some([left, top, width, tall])) = (place(name), place("computers card")) else { return false };
-        let (middle, center) = (y + height / 2, top + tall / 2);
+        let Some([left, top, width, tall]) = place("computers card") else { return false };
+        let center = top + tall / 2;
+        let middle = place(name).map_or(i32::MAX, |[_, y, _, height]| y + height / 2);
         // The page's head stays over what goes by under it.
         let seen = (top + tall / 6..top + tall - 12).contains(&middle);
         if !seen {
