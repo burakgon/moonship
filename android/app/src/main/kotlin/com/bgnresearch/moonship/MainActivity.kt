@@ -89,15 +89,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** Ctrl, Alt and Meta with an arrow move what the lit row of the list is of, as in the window. No Terminal hears of that. */
     @SuppressLint("RestrictedApi")
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val up = event.keyCode == KeyEvent.KEYCODE_DPAD_UP
-        val moves = (up || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) && event.isCtrlPressed && event.isAltPressed && event.isMetaPressed && !event.isShiftPressed
-        val step = fleet.stepInFront?.takeIf { moves && !fleet.locked } ?: return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) step(up)
-        return true
-    }
+    override fun dispatchKeyEvent(event: KeyEvent) = fleet.steps(event) || super.dispatchKeyEvent(event)
 
     @Suppress("DEPRECATION")
     private fun authenticate() {

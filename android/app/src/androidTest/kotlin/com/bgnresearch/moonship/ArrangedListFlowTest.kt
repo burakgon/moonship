@@ -1,5 +1,7 @@
 package com.bgnresearch.moonship
 
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -270,6 +272,38 @@ internal class ArrangedListFlowTest : Tour() {
         assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
         take("agent-row-$id", over = "agent-row-${before[before.lastIndex - 1]}", share = 1f)
         waitFor("the agent after the others") { tabs() == before }
+    }
+
+    /** Beside the work the keys move what is in front one step, Control, Alt and Shift with Up and Down, also once its Terminal has the keys. */
+    @Test fun theKeysMoveWhatIsInFront() {
+        scene()
+        unfold(951, 669)
+        fun rows() = ui.runOnUiThread<List<AgentRow>> { putAway(host.rows(fleet, { "" }, "", host.folded), host.board.marks, 0).filterIsInstance<AgentRow>() }
+        val last = rows().last { it.steps?.up != null && it.steps?.down == null }
+        val id = last.agent.terminal
+        val before = rows().filter { it.among == last.among }.map { it.agent.terminal }
+        fun tabs() = ui.runOnUiThread<List<Int>> { host.sidebar.rows.flatMap { it.ids }.filter { it in before } }
+        fun press(code: Int) {
+            val held = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) instrumentation.sendKeySync(KeyEvent(now, SystemClock.uptimeMillis(), action, code, 0, held))
+            ui.waitForIdle()
+        }
+        see("agent-row-$id")
+        tap("agent-row-$id")
+        waitFor("it beside the list") { fleet.selected === host && host.selectedSession?.id == id }
+        waitFor("the keys at its Terminal") { ui.activity.currentFocus != null }
+        Thread.sleep(1_000)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        val up = before.dropLast(2) + id + before[before.lastIndex - 1]
+        waitFor("one step up") { tabs() == up }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        waitFor("one step down") { tabs() == before }
+        // Below the last there is nothing: it stays, and nothing is said.
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        Thread.sleep(1_000)
+        assertEquals(before, tabs())
+        assertEquals(null, ui.runOnUiThread<Any?> { ListFoot.note?.takeIf { it.failed } })
     }
 
     /** What another group is called is refused as it is written. A name that the computer did not take is asked for again, with why. */

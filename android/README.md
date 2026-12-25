@@ -48,7 +48,7 @@ The row under the Terminal has Escape, Tab, Shift-Tab, Control and Control-C, an
 
 **Find**, in the **…** menu, takes the row's place too: it begins at the newest match, and the arrows go to the older and the newer ones. Tap a link in a Terminal to choose where it opens: in Moonship, on the phone or on the computer.
 
-With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size. Ctrl+Alt+Meta with ↑ or ↓ moves the row you are in, while the list stands beside it.
+With a hardware keyboard, Ctrl+Shift (or Meta) with a key: T for a new tab, W to close it, N for a new workspace, P to search the list, J for the next agent that waits, F to find, L for the browser, + and − for the text size. Ctrl+Alt+Shift with ↑ or ↓ moves the row you are in, while the list stands beside it.
 
 ## Answer an agent
 
