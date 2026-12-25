@@ -23,7 +23,7 @@ use super::{Claude, Event, told_mode};
 use crate::agents::Skill;
 use crate::chat::js::J;
 use crate::claude::mods;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -80,7 +80,8 @@ enum Says {
 impl Claude {
     /// Its program begins with `command`.
     pub(super) fn begins_asking(&mut self, command: &Command) {
-        self.asking = Asking { given: given(command), ..Asking::default() };
+        let hindered = inside(command).then(|| "another Claude Code started this one".to_owned());
+        self.asking = Asking { given: given(command), hindered, ..Asking::default() };
     }
 
     /// What its `system/init` says of the mode and the plugins.
@@ -116,7 +117,7 @@ impl Claude {
     /// Asks it what stands there, for the request that `waits` or because it
     /// begins.
     pub(super) fn looks(&mut self, waits: Option<(String, J)>) {
-        if !self.asking.given {
+        if !self.asking.given || self.asking.hindered.is_some() {
             return;
         }
         let mut open = Vec::with_capacity(LOOK.len());
@@ -209,16 +210,22 @@ impl Claude {
     }
 }
 
-/// Whether the program of `command` has the variable with a value that
-/// Claude Code reads as a yes. One that runs inside another Claude Code
-/// leaves it out of account.
+/// What the program of `command` has as the variable `name`.
+fn variable(command: &Command, name: &str) -> Option<OsString> {
+    let set = command.get_envs().find(|(key, _)| *key == OsStr::new(name));
+    set.map_or_else(|| std::env::var_os(name), |(_, value)| value.map(OsStr::to_owned))
+}
+
+/// Whether it has the one that lets it remove, with a value that Claude Code
+/// reads as a yes.
 fn given(command: &Command) -> bool {
-    let has = |name: &str| match command.get_envs().find(|(key, _)| *key == OsStr::new(name)) {
-        Some((_, value)) => value.map(OsStr::to_owned),
-        None => std::env::var_os(name),
-    };
-    let yes = has(VARIABLE).is_some_and(|value| matches!(value.to_string_lossy().trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"));
-    yes && has("CLAUDE_CODE_CHILD_SESSION").is_none_or(|value| value.is_empty())
+    variable(command, VARIABLE).is_some_and(|value| matches!(value.to_string_lossy().trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+/// Whether it runs inside another Claude Code, whose command began it: there
+/// that variable is left out of account.
+fn inside(command: &Command) -> bool {
+    variable(command, "CLAUDE_CODE_CHILD_SESSION").is_some_and(|value| !value.is_empty())
 }
 
 /// Whether `request` is Claude Code's question about a dangerous removal and

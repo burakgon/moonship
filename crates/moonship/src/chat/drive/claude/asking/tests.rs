@@ -353,6 +353,10 @@ fn a_card_says_why_it_is_asked() {
             String::new(),
         ]
     );
+    // One that an agent's command began asks where a person's own does not.
+    let mut claude = begun(&[(VARIABLE, "1"), ("CLAUDE_CODE_CHILD_SESSION", "1")], r#","plugins":[]"#);
+    asks(&mut claude, REMOVALS[0]);
+    assert_eq!(goes(&mut claude).unwrap_err().str("why").unwrap(), format!("The lab's command\n{EMPTY}\n{VARIABLE} has no effect here: another Claude Code started this one."));
     // A plain question of a mode that asks has no reason but itself; its
     // signs for a terminal and what goes on without end are left out.
     let plain = |reason: &str| card(&format!(r#"{{"subtype":"can_use_tool","tool_name":"Bash","input":{{"command":"git push"}},"decision_reason":"{reason}","decision_reason_type":"other"}}"#));

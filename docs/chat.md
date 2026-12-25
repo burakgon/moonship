@@ -638,7 +638,7 @@ has no `turn`; a message sent into a running turn has it.
             sub-agent of Codex's, and one over ACP that its agent lets be cancelled). One of Codex's that had ended
             unheard is told then as it ended, and `stopped` where its server does not know it. Claude Code's command in
             the background tells its `out` as it grows, once a second, from the file it writes to.
-            `why` (0.42) is what let a step run that is asked about otherwise: "Allowed without asking, by
+            `why` (0.42.1) is what let a step run that is asked about otherwise: "Allowed without asking, by
             CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS." Claude Code itself leaves that variable out of account in a
             chat, so the chat says yes to a dangerous removal by it, with no card, where Claude Code's own terminal would
             have asked nothing: only under Full Access (`bypassPermissions`), and only where nothing else asks for it.
@@ -720,7 +720,7 @@ has no `turn`; a message sent into a running turn has it.
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. Of Claude Code `why`
-            ends with the reason it asks for (0.42), in its own words ("Dangerous rm operation on critical path: /usr"), or
+            ends with the reason it asks for (0.42.1), in its own words ("Dangerous rm operation on critical path: /usr"), or
             that a hook or one of its ask rules wants it asked. An "always" answer
             names every rule and folder it adds in a button's plain, short words ("Always allow npm test and rm in
             this chat"), the rules whole in the choice's `about`; more than three are not offered as one.
