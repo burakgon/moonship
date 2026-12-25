@@ -1,5 +1,28 @@
 # Moonship release notes
 
+## 0.42.1 · 2026-12-25
+
+- Your other computers stay connected until you press Disconnect. Whatever ended the connection, a Force Quit, a restart or a night without a network, Moonship connects them again by itself. You had to press Connect for each.
+
+### Your computers
+
+- Until a computer answers again it says Retrying… and why the last try failed, with Try Again beside it.
+- A Force Quit from the Dock ends the window alone. macOS ended every terminal and agent with it. This holds once your terminals have begun anew, as after the next restart of your Mac.
+- What waits in the chat for an agent in its terminal is there again after a power cut or a restart, not sent, with its words. It was gone without a word.
+
+### What Claude Code asks
+
+- Say yes to a folder once, and Claude Code asks about it in none of your profiles on that computer. Each of them asked anew.
+- A chat with Full Access removes files without asking where your profile sets “CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS”, as Claude Code does in its own terminal. It leaves that variable out of account in a chat, so the chat asked each time. The step says what let it run.
+- A question says why it is asked, in Claude Code’s own words, or which rule or hook wants it.
+- What you open in a window that an agent’s command had started runs as your own. Claude Code took it for a part of that agent and left your profile’s variable out of account.
+- An agent that a shell starts right after “cd”, on one line, has its project’s review tools. They were refused for up to a second, and it did not ask again.
+
+### In the window
+
+- A file that you move while it is being saved is saved where it goes. The window took its own words for somebody else’s change and asked which ones to keep.
+- A page that you open just as another window comes to one of its terminals stays in front. The terminal behind it came in front instead.
+
 ## 0.42.0 · 2026-12-25
 
 - A project can have several Git repositories, such as a website and its server. Every agent in it works in all of them, New Branch makes a branch in each at once, and Changes shows each under its name with its commits and its pull request. Each was a project of its own, and an agent in one knew nothing of the other.
