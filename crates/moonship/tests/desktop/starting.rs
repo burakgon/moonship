@@ -1164,8 +1164,10 @@ fn a_computer_that_cannot_tell_who_is_signed_in_starts_its_agent_as_before() {
             until(|| chip(&mut app, "agent") == "Claude Code | Sign in");
             told_in = chosen.elapsed().max(std::time::Duration::from_millis(300));
             app.ask(RETURN);
-            until(|| pair.there.ok(&["layout"]).matches("tab ").count() == tabs + 1 && !app.scene().contains("new-workspace page "));
+            // Its sign-in opens here, in a card, and nothing begins there.
+            until(|| app.scene().contains("\nagents-elsewhere ") && !app.scene().contains("new-workspace page "));
             assert!(app.row("studio.Look_at_it_there").is_none(), "{}", app.scene());
+            assert_eq!(pair.there.ok(&["layout"]).matches("tab ").count(), tabs);
         }
     }
 }
