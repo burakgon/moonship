@@ -181,8 +181,8 @@ internal class InboxComputer(
     val workspaces: Map<String, Place> = emptyMap(),
     /** Each project's name, by its folder. */
     val projects: Map<String, String> = emptyMap(),
-    /** How each workspace's pull request stood; null before that was read. */
-    val pulls: Read<Map<String, PullNote>>? = null,
+    /** How each workspace's pull request stood as that was read last. */
+    val pulls: Map<String, PullNote> = emptyMap(),
     val tasks: Read<List<JSONObject>>? = null,
     val mutes: (Notice) -> Boolean = { false },
 ) {
@@ -283,22 +283,23 @@ internal class InboxComputer(
             again = !open || terminal in unseen)
     }
 
-    /** It waits while its checks fail, it conflicts or changes are asked for, as the computer last saw it. Where that was not read since the
-     * notification came, the notification's word holds until it is seen. */
+    /** It goes by its own title where its computer's note of it is known, else by its workspace; and it waits only while that note says that somebody
+     * has to see to it. */
     private fun pull(link: String, item: InboxNews.Item): InboxRow {
         val notice = item.newest
         val number = link.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/').toLongOrNull()
+        val note = pulls[notice.workspace]?.takeIf { it.number == number }
         val merged = notice.title == "Merged"
-        val waits = if (pulls != null && pulls.at >= notice.second) {
-            val note = pulls.of[notice.workspace]?.takeIf { it.number == number }
-            note != null && (note.state == "open" || note.state == "draft") && (note.checks == "failing" || note.conflict || note.review == "changes")
-        } else !merged && item.unread.isNotEmpty()
+        val waits = !merged && note?.waits == true
         val asks = notice.title == "A review came" || notice.title.startsWith("Comments came")
         // Why its agent was not told stands under that it was not.
         val untold = notice.title.endsWith("the agent was not told") && notice.body.isNotEmpty()
         val workspace = workspaces[notice.workspace]
-        val name = listOf(number?.let { "#$it" }.orEmpty(), workspace?.name ?: notice.about).filter { it.isNotEmpty() }.joinToString(" ")
-        return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) }, workspace?.project.orEmpty(),
+        val called = note?.title?.let(::visibleText).orEmpty().ifEmpty { workspace?.name ?: notice.about }
+        val name = listOf(number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
+        return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
+            // The project's own folder is called as the project is: that once.
+            workspace?.project?.takeIf { it != called }.orEmpty(),
             if (untold) joined(title(notice), said(notice)) else said(notice), if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
             if (workspace == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(notice.workspace, number, link), past = !merged && !waits, waits = waits)
     }

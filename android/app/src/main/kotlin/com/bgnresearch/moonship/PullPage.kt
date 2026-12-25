@@ -11,8 +11,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** A workspace's pull request on the phone (part `pr`, 0.29): `pull-page` reads it, `pull-log` a failed check's log,
- * `pull-ask` what goes to the agent, `pull-do` reruns, resolves a thread and merges, `pull-watch` opens or closes the eye. */
-internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val number: Long? = null) : TaskPanel() {
+ * `pull-ask` what goes to the agent, `pull-do` reruns, resolves a thread and merges, `pull-watch` opens or closes the eye. [link]: where it is on
+ * GitHub, as far as whatever led here knew. */
+internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val number: Long? = null, private val link: String = "") : TaskPanel() {
     var pull by mutableStateOf<JSONObject?>(null)
         private set
     var read by mutableStateOf(false)
@@ -55,6 +56,9 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     private val api = ProjectDirectory(host::request)
     private val id get() = ws.id
     val shown get() = pull?.whole("number")?.takeIf { it > 0 }
+    /** What is known of it without its page: what the computer noted, else what led here. */
+    val known: PullNote? get() = host.board.pull(id)?.takeIf { number == null || it.number == number }
+        ?: number?.let { PullNote(it, "", "", conflict = false, link = link) }
 
     fun load() = act { refresh() }
 

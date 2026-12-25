@@ -33,7 +33,7 @@ class InboxTest {
 
     private fun computer(news: InboxNews, agents: List<InboxComputer.Agent> = emptyList(), tabs: Set<Int> = emptySet(), unseen: Set<Int> = emptySet(),
         workspaces: Map<String, InboxComputer.Place> = emptyMap(), projects: Map<String, String> = emptyMap(),
-        pulls: InboxComputer.Read<Map<String, PullNote>>? = null, tasks: InboxComputer.Read<List<JSONObject>>? = null, ahead: Long = 0,
+        pulls: Map<String, PullNote> = emptyMap(), tasks: InboxComputer.Read<List<JSONObject>>? = null, ahead: Long = 0,
         muted: Set<String> = emptySet()) =
         InboxComputer("mac", InboxWords({ id, _ -> said[id] ?: "?" }), now = 2000, ahead, news, agents, tabs, unseen, workspaces, projects, pulls, tasks,
             mutes = { it.workspace in muted }).rows()
@@ -138,28 +138,48 @@ class InboxTest {
         assertEquals(mapOf("Header" to true, "Notes" to false, "Fix the header" to true, "Nightly" to false), rows.associate { it.title to it.apart })
     }
 
-    @Test fun aPullRequestWaitsUntilWhatItAsksIsDone() {
-        val failed = news(notice(7, "checks", "Checks failed", """"workspace":"w1","link":"$pull7"""", at = 1500))
-        fun row(checks: String? = null, state: String = "open", number: Long = 7, at: Long = 1600, conflict: Boolean = false, review: String = "") =
-            computer(failed, pulls = checks?.let { InboxComputer.Read(mapOf("w1" to PullNote(number, state, it, conflict, review)), at) }).single()
-        assertTrue(row().waits && !row().past)
-        // Read before the notification came: it says nothing of it yet.
-        assertTrue(row("passing", at = 1400).waits)
-        assertTrue(!row("passing").waits && row("passing").past)
-        assertTrue(row("failing").waits)
-        assertTrue(row("passing", conflict = true).waits && row("passing", review = "changes").waits)
-        assertFalse(row("failing", state = "merged").waits)
-        // The workspace has another pull request by now.
-        assertFalse(row("failing", number = 9).waits)
+    /** What its row says and whether it waits, by the note that the computer has of it: the same cases by name as on the iPhone. */
+    @Test fun aPullRequestIsCalledByItsTitleAndWaitsByWhatIsNotedOfIt() {
+        val body = "It conflicts with main and cannot be merged."
+        fun row(note: PullNote?, workspace: String = "Fix the header", title: String = "Merge conflict") =
+            computer(news(notice(7, "checks", title, """"workspace":"w1","link":"$pull7","body":"$body"""", at = 1500)),
+                workspaces = mapOf("w1" to InboxComputer.Place("orbit", workspace)), pulls = if (note == null) emptyMap() else mapOf("w1" to note)).single()
+        fun note(title: String = "Keep the header on one line", number: Long = 7, state: String = "open", checks: String = "passing", conflict: Boolean = true, review: String = "") =
+            PullNote(number, state, checks, conflict, review, title)
+        val called = "#7 Keep the header on one line"
+        val cases = listOf(
+            Triple("its title is held", row(note()), listOf(called, "orbit", true)),
+            Triple("its title is not held", row(note(title = "")), listOf("#7 Fix the header", "orbit", true)),
+            Triple("nothing is noted", row(null), listOf("#7 Fix the header", "orbit", false)),
+            Triple("another one is noted", row(note(number = 9)), listOf("#7 Fix the header", "orbit", false)),
+            Triple("the workspace is named as the project", row(note(title = ""), workspace = "orbit"), listOf("#7 orbit", "", true)),
+            Triple("the same, and its title is held", row(note(), workspace = "orbit"), listOf(called, "orbit", true)),
+            Triple("its checks fail", row(note(checks = "failing", conflict = false)), listOf(called, "orbit", true)),
+            Triple("changes are asked for", row(note(conflict = false, review = "changes")), listOf(called, "orbit", true)),
+            Triple("a draft conflicts", row(note(state = "draft")), listOf(called, "orbit", true)),
+            Triple("it was mended since", row(note(conflict = false)), listOf(called, "orbit", false)),
+            Triple("it was merged since", row(note(state = "merged")), listOf(called, "orbit", false)),
+            Triple("it was closed since", row(note(state = "closed")), listOf(called, "orbit", false)),
+            Triple("it is told that it was merged, and the note is still an old one", row(note(), title = "Merged"), listOf(called, "orbit", false)),
+        )
+        for ((name, row, said) in cases) {
+            assertEquals(name, said, listOf(row.title, row.place, row.waits))
+            assertEquals(name, body, row.line.text)
+            assertEquals(name, !row.waits && row.sign != Signal.Done, row.past)
+        }
+    }
+
+    @Test fun aPullRequestsRowSaysWhatCameOfIt() {
         // Why its agent was not told stands under that it was not; a review asks, a merge is done.
-        val others = computer(news(
+        val rows = computer(news(
             notice(3, "checks", "Checks failed, and the agent was not told", """"link":"$pull7","body":"No agent runs there."""", at = 1500),
             notice(2, "checks", "A review came", """"link":"https://github.com/a/b/pull/8"""", at = 1500),
             notice(1, "checks", "Merged", """"link":"https://github.com/a/b/pull/9?from=mail"""", at = 1500)))
-        assertEquals(listOf("Checks failed, and the agent was not told · No agent runs there.", "A review came", "Merged"), others.map { it.line.text })
-        assertEquals(listOf(Signal.Failed, Signal.Waiting, Signal.Done), others.map { it.sign })
-        assertEquals(listOf("#7", "#8", "#9"), others.map { it.title })
-        assertEquals(listOf(true, true, false), others.map { it.waits })
+        assertEquals(listOf("Checks failed, and the agent was not told · No agent runs there.", "A review came", "Merged"), rows.map { it.line.text })
+        assertEquals(listOf(Signal.Failed, Signal.Waiting, Signal.Done), rows.map { it.sign })
+        assertEquals(listOf("#7", "#8", "#9"), rows.map { it.title })
+        // Of none of them anything is noted.
+        assertTrue(rows.none { it.waits })
     }
 
     @Test fun aTasksNewsWaitsUntilItIsLookedAt() {

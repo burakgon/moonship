@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -49,6 +51,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bgnresearch.moonship.kit.PlaceState
+import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.foot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -70,6 +74,11 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
         // 0.31: GitHub answers through the computer, and slowly at times: after four seconds the page says it still reads.
         if (slow(page.busy)) Text(t(R.string.pull_still_reading), Modifier.padding(horizontal = 18.dp, vertical = 6.dp).testTag("pull-still-reading"),
             color = ink.muted, fontSize = 14.sp)
+        val why = page.words
+        if (pull == null && why != null) {
+            PullUnread(page, why)
+            return@Column
+        }
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("pull-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp)) {
             page.words?.let { words -> item("words") { Text(said(words), Modifier.padding(vertical = 8.dp), color = ink.warning, fontSize = 15.sp, lineHeight = 20.sp) } }
             page.told?.let { told -> item("told") { Text(told, Modifier.padding(vertical = 8.dp).testTag("pull-told"), color = ink.muted, fontSize = 15.sp, lineHeight = 20.sp) } }
@@ -93,20 +102,45 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
     if (pull != null) PullSheets(page, pull)
 }
 
+/** How a pull request stands, in a word and its colour. */
+@StringRes
+private fun pullState(state: String) = when (state) {
+    "merged" -> R.string.ship_merged
+    "closed" -> R.string.ship_closed
+    "draft" -> R.string.ship_draft
+    else -> R.string.ship_open_state
+}
+
+@Composable
+private fun pullTone(state: String) = when (state) {
+    "merged" -> Color(0xFFA371F7)
+    "closed" -> ink.danger
+    "draft" -> ink.muted
+    else -> ink.good
+}
+
+/** One whose page could not be read: what is known of it all the same, [why] its page is not there, and the two ways on. */
+@Composable
+private fun PullUnread(page: PullPage, why: String) {
+    val context = LocalContext.current
+    // Its computer has this by itself, and GitHub is not asked.
+    LaunchedEffect(page) { page.host.board.readPulls(force = true) }
+    val known = page.known
+    if (known == null) return PlaceState(PlaceState.Failed, "", tag = "pull-unread", retry = page::load, failed = saidSentences(why), empty = PlaceWords(""))
+    val state = known.state.ifEmpty { null }
+    PlaceState(PlaceState.Empty, "", tag = "pull-unread", failed = "", empty = PlaceWords(listOf("#${known.number}", visibleText(known.title)).filter { it.isNotEmpty() }.joinToString(" "),
+        state?.let { t(pullState(it)) }, t(R.string.kit_try_again), if (state == "merged") G.GitMerge else G.GitPullRequest, tint = state?.let { pullTone(it) },
+        second = if (known.link.isEmpty()) null else t(R.string.pull_github), onSecond = { context.openOut(known.link) }, more = listOf(saidSentences(why)), run = page::load))
+}
+
 @Composable
 private fun PullHead(pull: JSONObject) {
     val state = pull.text("state")
-    val tone = when (state) {
-        "merged" -> androidx.compose.ui.graphics.Color(0xFFA371F7)
-        "closed" -> ink.danger
-        "draft" -> ink.muted
-        else -> ink.good
-    }
+    val tone = pullTone(state)
     Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(visibleText(pull.text("title", 600)), color = ink.text, fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t(when (state) { "merged" -> R.string.ship_merged; "closed" -> R.string.ship_closed; "draft" -> R.string.ship_draft
-                else -> R.string.ship_open_state }), Modifier.clip(CircleShape).background(tone.copy(alpha = .16f)).padding(horizontal = 9.dp, vertical = 2.dp),
+            Text(t(pullState(state)), Modifier.clip(CircleShape).background(tone.copy(alpha = .16f)).padding(horizontal = 9.dp, vertical = 2.dp),
                 color = tone, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Text(visibleText(pull.text("branch", 200)) + " → " + visibleText(pull.text("base", 200)), Modifier.weight(1f, false), color = ink.muted,
                 fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)

@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -73,9 +74,10 @@ internal enum class PlaceState {
 }
 
 /** What a page says where it has nothing else to show: a sentence, a line under it and [more] of those, and what can be done about it. Where
- * that is a choice, [menu] has it, and stands at the button once [run] has been done. */
+ * that is a choice, [menu] has it, and stands at the button once [run] has been done. A [tint] is of how it stands: its sign and the line under
+ * the sentence have it, which says that then. */
 internal class PlaceWords(val title: String, val line: String? = null, val action: String? = null, val icon: G? = null, val second: String? = null,
-    val onSecond: () -> Unit = {}, val menu: (MenuRows.() -> Unit)? = null, val more: List<String> = emptyList(), val run: () -> Unit = {})
+    val onSecond: () -> Unit = {}, val menu: (MenuRows.() -> Unit)? = null, val more: List<String> = emptyList(), val tint: Color? = null, val run: () -> Unit = {})
 
 /** The whole of a page that has nothing to show yet, each reason in its own words. A page that just came says nothing for the first
  * 400 ms, so a quick answer brings no flicker, and then shows a ring; one that has said something before has it at once, for there the
@@ -112,14 +114,15 @@ internal fun PlaceState(place: PlaceState, computer: String, modifier: Modifier 
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 24.dp).widthIn(max = 420.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (place == PlaceState.Failed) StatusGlyph(Status.Failed, Modifier.padding(bottom = 12.dp), size = 32.dp, silent = true)
-            else if (said.icon != null) Glyph(said.icon, Modifier.padding(bottom = 12.dp), tint = ink.muted, size = 32.dp)
+            else if (said.icon != null) Glyph(said.icon, Modifier.padding(bottom = 12.dp), tint = said.tint ?: ink.muted, size = 32.dp)
             Column(Modifier.semantics(mergeDescendants = true) {
                 heading()
             }.tells((listOfNotNull(said.title, said.line) + said.more).joinToString(" "), voice = voice), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 // Lines of like length, no word left alone in the last.
                 NameText(said.title, style = Type.title.copy(lineBreak = LineBreak.Heading), align = TextAlign.Center)
-                for (line in listOfNotNull(said.line) + said.more) NameText(line, color = ink.muted, style = Type.row.copy(lineBreak = LineBreak.Heading), align = TextAlign.Center)
+                if (said.line != null) NameText(said.line, color = said.tint ?: ink.muted, style = Type.row.copy(lineBreak = LineBreak.Heading), align = TextAlign.Center)
+                for (line in said.more) NameText(line, color = ink.muted, style = Type.row.copy(lineBreak = LineBreak.Heading), align = TextAlign.Center)
             }
             if (said.action != null) Box(Modifier.padding(top = 18.dp)) {
                 var open by remember(said.menu == null) { mutableStateOf(false) }

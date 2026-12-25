@@ -3,6 +3,7 @@ package com.bgnresearch.moonship
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -11,6 +12,7 @@ import com.bgnresearch.moonship.bridge.ListBook
 import com.bgnresearch.moonship.bridge.Notice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -239,6 +241,54 @@ internal class InboxFlowTest : SceneTour() {
         val own = Failure.entries.map { words(it.message()) }
         waitFor("what its computer says of it", 40_000) { (fleet.below as? PullPage)?.let { it.read && it.words !in own } == true }
         waitFor("read") { host.board.noticeBook.news?.items?.first { it.subject is InboxNews.Subject.Pull }?.unread?.isEmpty() == true }
+    }
+
+    /** A pull request goes by its own title, and waits only while its computer notes that somebody has to see to it. Where GitHub does not give its page, what is known of it stands
+     * there with the reason and the two ways on, and never a reason alone. Run with `sample`, whose GitHub answers nothing. */
+    @Test fun aPullRequestGoesByItsTitleAndItsPageIsNeverAReasonAlone() {
+        begin()
+        val atlas = workspace("atlas")
+        waitFor("what was told", 30_000) { host.board.noticeBook.news?.items?.any { it.subject is InboxNews.Subject.Pull } == true }
+        val title = "Keep the header on one line"
+        var notes = 0
+        /** As its computer's watcher writes down what it saw. */
+        fun noted(state: String) {
+            main { fleet.home() }
+            open("atlas")
+            freshShell()
+            val note = JSONObject().put("version", 1).put("number", 128).put("title", title).put("url", "https://github.com/team/atlas/pull/128").put("state", state).put("conflict", true)
+            notes++
+            run("umask 077; printf '%s' '$note' >~/state.projects.$atlas.pull; echo note=$(($notes))", "note=$notes")
+            main { host.board.readPulls(force = true) }
+            waitFor("the note") { host.board.pull(atlas)?.state == state }
+            main { fleet.home() }
+            wait(HomeTab.Inbox.tag)
+            tap(HomeTab.Inbox.tag)
+            wait("inbox-list")
+            ui.waitForIdle()
+        }
+        /** It stands over the heading of what has happened, among what waits for the person. */
+        fun waits(row: String) = place(row).y < ui.onAllNodesWithText(words(R.string.inbox_happened)).fetchSemanticsNodes().first().positionInRoot.y
+        noted("open")
+        val row = tag("inbox-row-pull-")
+        assertTrue(told(row), "#128 $title, atlas, " in told(row))
+        assertTrue(waits(row))
+        shot("inbox-pull", 600)
+        tap(row)
+        waitFor("its page") { (fleet.below as? PullPage)?.read == true }
+        wait("pull-unread")
+        val page = ui.runOnUiThread<PullPage> { fleet.below as PullPage }
+        val why = ui.runOnUiThread<String> { checkNotNull(page.words) }
+        assertTrue(why, why.isNotBlank())
+        for (said in listOf("#128 $title", words(R.string.ship_open_state), words(R.string.kit_try_again), words(R.string.pull_github))) waitForWords(said)
+        shot("pull-unread", 600)
+        // It is read once more, and stands there the same where GitHub still says nothing.
+        tap("pull-unread-action")
+        waitFor("it was asked again") { page.read }
+        wait("pull-unread-second")
+        noted("merged")
+        assertFalse(waits(row))
+        shot("inbox-pull-merged", 600)
     }
 
     /** Nothing was told yet, and then the computer is away: each says so in its own words. Run with `empty`. */

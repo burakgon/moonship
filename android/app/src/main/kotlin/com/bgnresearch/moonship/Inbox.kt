@@ -293,7 +293,7 @@ private class InboxWays(private val fleet: Fleet, private val context: Context, 
         when (goes) {
             is InboxRow.Goes.Tab -> fleet.show(host, goes.terminal)
             is InboxRow.Goes.Workspace -> host.workspace(goes.id)?.let { host.projects.activate(fleet, it) } ?: say(R.string.inbox_gone)
-            is InboxRow.Goes.Pull -> host.workspace(goes.workspace)?.let { fleet.openRow(PullPage(host, it, goes.number)) } ?: context.openOut(goes.link)
+            is InboxRow.Goes.Pull -> host.workspace(goes.workspace)?.let { fleet.openRow(PullPage(host, it, goes.number, link = goes.link)) } ?: context.openOut(goes.link)
             is InboxRow.Goes.Page -> context.openOut(goes.link)
             is InboxRow.Goes.Task -> if (goes.id != null) fleet.openRow(TaskPage(host, goes.id)) else find(host, goes.name)
             InboxRow.Goes.Usage -> {
@@ -351,6 +351,6 @@ private fun Computer.inboxRows(fleet: Fleet, words: InboxWords): List<InboxRow> 
         tabs = sessions.values.filterNot { it.closing }.map { it.id }.toSet(), unseen = sidebar.unseen,
         workspaces = listing.associate { it.id to InboxComputer.Place(visibleText(it.project), visibleText(it.displayName), it.apart) },
         projects = listing.associate { it.root to visibleText(it.project) },
-        pulls = board.pullsAt.takeIf { it > 0 }?.let { at -> InboxComputer.Read(board.pulls.keys.mapNotNull { of -> board.pull(of)?.let { of to it } }.toMap(), at) },
+        pulls = board.pulls.keys.mapNotNull { of -> board.pull(of)?.let { of to it } }.toMap(),
         tasks = schedule.tasks?.let { InboxComputer.Read(it, schedule.clock.now) }, mutes = board.noticeBook::mutes).rows()
 }

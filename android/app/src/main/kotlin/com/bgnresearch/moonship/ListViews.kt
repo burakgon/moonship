@@ -40,12 +40,18 @@ import java.util.Calendar
 import kotlinx.coroutines.delay
 
 /** How a workspace's pull request stands, as its watcher last saw it. */
-internal class PullNote(val number: Long, val state: String, val checks: String, val conflict: Boolean, val review: String = "")
+internal class PullNote(val number: Long, val state: String, val checks: String, val conflict: Boolean, val review: String = "",
+    /** What it is called, and its page on GitHub; empty where the computer does not say. */
+    val title: String = "", val link: String = "") {
+    /** It cannot go on without somebody: it is open, and its checks fail, it conflicts with its base or changes are asked for. */
+    val waits get() = (state == "open" || state == "draft") && (checks == "failing" || conflict || review == "changes")
+}
 
 internal fun ListBoard.pull(workspace: String): PullNote? {
     val pull = pulls[workspace] ?: return null
     val number = (pull.opt("number") as? Number)?.toLong() ?: return null
-    return PullNote(number, pull.optString("state").lowercase(), pull.optString("checks"), pull.optBoolean("conflict"), pull.optString("review"))
+    return PullNote(number, pull.optString("state").lowercase(), pull.optString("checks"), pull.optBoolean("conflict"), pull.optString("review"),
+        pull.text("title", 600), pull.text("url", 2000))
 }
 
 /** A pull request before the sign of its row: its number, in the colour of how it stands. Red where its checks fail or it conflicts with its base, amber

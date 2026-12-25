@@ -115,7 +115,7 @@ internal abstract class Tour : ProjectClient() {
     }
 
     /** Runs [line] in the shell in front; what it is to say once it is through is [said]. */
-    private fun run(line: String, said: String) {
+    protected fun run(line: String, said: String) {
         main { session.write("$line\r".toByteArray()) }
         waitFor(said, 20_000) { session.screen?.text?.contains(said) == true }
         main { session.write("clear\r".toByteArray()) }
