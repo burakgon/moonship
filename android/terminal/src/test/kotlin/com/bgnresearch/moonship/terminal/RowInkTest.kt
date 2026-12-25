@@ -60,6 +60,24 @@ class RowInkTest {
         assertNotEquals(wide.words, frame(1, Run(0, 0, "日", width = 2), Run(0, 3, "x")).rows()[0].row.words)
     }
 
+    /** A scroll bar comes, goes and moves beside a text that stands: the rows say what they said. */
+    @Test fun aScrollBarAtTheEdgeIsNothingThatARowSays() {
+        val plain = frame(2, Run(0, 0, "let it be"), Run(1, 0, "")).rows().map { it.row }
+        for (piece in listOf("│", "┃", "█", "|")) {
+            val barred = frame(2, Run(0, 0, "let it be"), Run(0, 9, " ".repeat(30)), Run(0, 39, piece, fg = GRAY), Run(1, 0, " ".repeat(39) + piece)).rows().map { it.row }
+            assertEquals(piece, plain.map { it.words }, barred.map { it.words })
+            assertTrue(piece, barred.all { it.bar != 0L })
+            assertNotEquals("it is seen", plain[0].look, barred[0].look)
+        }
+        assertTrue(plain.all { it.bar == 0L })
+        // Anywhere else it is a part of a table, and a letter at the edge is one of a word.
+        for (other in listOf(Run(0, 38, "│"), Run(0, 39, "x"))) {
+            val row = frame(2, Run(0, 0, "let it be"), other).rows()[0].row
+            assertNotEquals("$other", plain[0].words, row.words)
+            assertEquals("$other", 0L, row.bar)
+        }
+    }
+
     /** What a program lays over its text has a ground of its own: by that it is told. */
     @Test fun theGroundIsOnePieceForNeighborsOfOneColor() {
         val laid = frame(1, Run(0, 0, "Jump", bg = GRAY), Run(0, 4, " to bottom", fg = RED, bg = GRAY)).rows()[0].row

@@ -62,20 +62,27 @@ internal class RowPictures {
 
     /**
      * The rows of [grid], and within [band] those of the [text]: row n of it stands [down] rows below row n of the grid. It is moved by whole
-     * pixels of the display, of which [scale] go to one of the painter's: between them the words would blur, and their lines shake.
+     * pixels of the display, of which [scale] go to one of the painter's: between them the words would blur, and their lines shake. A scroll bar
+     * in the columns from [bar] on stands still beside it, as the grid has it.
      */
-    fun show(canvas: Canvas, grid: List<DrawnRow>, band: IntRange, down: Double, scale: Float, text: (Int) -> DrawnRow?) {
+    fun show(canvas: Canvas, grid: List<DrawnRow>, band: IntRange, down: Double, scale: Float, bar: Int? = null, text: (Int) -> DrawnRow?) {
         val height = painter?.cellHeight ?: return
         for (row in grid.indices) if (row !in band) draw(canvas, grid[row], (row * height).toFloat())
         if (band.isEmpty() || !down.isFinite()) return
         val shift = pixels(down * height, scale).toFloat()
         val top = (band.first * height).toFloat()
         val bottom = ((band.last + 1) * height).toFloat()
+        val edge = if (bar == null) 1e6f else (bar * (painter?.cellWidth ?: return)).toFloat()
         val saved = canvas.save()
-        canvas.clipRect(-1e6f, top, 1e6f, bottom)
+        canvas.clipRect(-1e6f, top, edge, bottom)
         for (row in floor((top - shift) / height).toInt() until ceil((bottom - shift) / height).toInt())
             text(row)?.let { draw(canvas, it, row * height + shift) }
         canvas.restoreToCount(saved)
+        if (bar == null) return
+        val beside = canvas.save()
+        canvas.clipRect(edge, top, 1e6f, bottom)
+        for (row in band) draw(canvas, grid[row], (row * height).toFloat())
+        canvas.restoreToCount(beside)
     }
 
     private fun picture(painter: GridPainter, row: DrawnRow): Picture {

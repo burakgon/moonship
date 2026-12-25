@@ -148,12 +148,14 @@ class TerminalView @JvmOverloads constructor(
             // Where it is read on at in the new one, what was found there stands in the same row.
             val found = if (restore != null) match else null
             val goesOn = (awaitingScreen || resizing) && inputEnabled && !previewOnly && value != null
-            discardState(keepInput = goesOn)
+            val isSame = goesOn && resizing && touch.mayGoOn(value)
+            discardState(keepInput = goesOn, keepText = isSame)
             // The same rows in another height: they stay where they stand until they have come to rest.
             if (value != null && value.columns == field?.columns && isOwn(value)) stand.answered(value.rows, painter.cellHeight)
             else stand.forget()
             field = value
             if (!detached) value?.observe(observer, true)
+            if (isSame) touch.over(value)
             updateProjection()
             if (restore != null && !previewOnly) pages.seek(restore)
             match = found
@@ -167,8 +169,9 @@ class TerminalView @JvmOverloads constructor(
     private var resizing = false
 
     /**
-     * The [screen] of the same program once it has another size: the host sends a whole one for each. What is being typed goes on into it. Were
-     * the keyboard connected anew, the letter that it hands over in that moment would be lost, and the word that it has not handed over yet.
+     * The [screen] of the same program once it has another size: the host sends a whole one for each, and one of the same size where this phone
+     * came behind what the program draws. What is being typed goes on into it. Were the keyboard connected anew, the letter that it hands over
+     * in that moment would be lost, and the word that it has not handed over yet. So does a finger go on that has the text of the same size.
      */
     fun resized(value: TerminalScreen) {
         resizing = screen != null
@@ -662,7 +665,7 @@ class TerminalView @JvmOverloads constructor(
         canvas.restoreToCount(saved)
     }
 
-    private fun discardState(keepInput: Boolean = false) {
+    private fun discardState(keepInput: Boolean = false, keepText: Boolean = false) {
         if (!keepInput) {
             inputGeneration++
             input.cancel()
@@ -671,11 +674,13 @@ class TerminalView @JvmOverloads constructor(
             lockedModifiers = 0
         }
         pages.reset(notify = false)
-        touch.cancel()
+        if (!keepText) touch.cancel()
         clearSelection()
         match = null
-        forgetRows()
-        painter.clear()
+        if (!keepText) {
+            forgetRows()
+            painter.clear()
+        }
         access.detach()
         removeCallbacks(blinkTick)
         blinkScheduled = false

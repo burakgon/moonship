@@ -30,6 +30,7 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
     val look = LongArray(rows)
     val words = LongArray(rows)
     val ground = LongArray(rows)
+    val bar = LongArray(rows)
     var run = 0
     for (row in 0 until rows) {
         grid.starts[row] = run
@@ -55,11 +56,13 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
             seen = mix(seen, col.toLong() or (width.toLong() shl 16) or (length.toLong() shl 32))
             val start = r[i + TerminalFrame.OFFSET]
             val single = length == width
+            val atEdge = col + width == columns
             for (n in 0 until length) {
                 val char = chars[start + n].code.toLong()
                 seen = mix(seen, char)
+                if (atEdge && n == length - 1 && isBar(char.toInt())) bar[row] = mix(char, r[i + TerminalFrame.FG].toLong())
                 // The same words are the same however they are colored, and wherever that divides them.
-                if (char != 0x20L && flags and TerminalFrame.HIDDEN == 0) said = mix(said, char or ((col + (if (single) n else 0) + 1L) shl 16))
+                else if (char != 0x20L && flags and TerminalFrame.HIDDEN == 0) said = mix(said, char or ((col + (if (single) n else 0) + 1L) shl 16))
             }
             val own = if (flags and TerminalFrame.INVERSE != 0) r[i + TerminalFrame.FG].inv() else r[i + TerminalFrame.BG]
             if (own == color && end == col) end = col + width else {
@@ -86,7 +89,14 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
             for (field in 5 until TerminalFrame.IMAGE - 1) look[row] = mix(look[row], kept.images[at + field])
         }
     }
-    return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it]), RowInk(grid, it)) }
+    return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it], bar[it]), RowInk(grid, it)) }
+}
+
+/** What programs draw a scroll bar at the edge with: lines from top to bottom, blocks, and the arrows at its ends. */
+private fun isBar(char: Int) = when (char) {
+    '|'.code, 0x2502, 0x2503, 0x2506, 0x2507, 0x250a, 0x250b, 0x254e, 0x254f, 0x2551, 0x2575, 0x2577, 0x2579, 0x257b, 0x257d, 0x257f,
+    0x25ae, 0x25af, 0x25b2, 0x25bc -> true
+    else -> char in 0x2580..0x259f
 }
 
 /** Over which rows the image that is told of [at] this place lies. */

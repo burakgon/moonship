@@ -6,11 +6,14 @@ import kotlin.math.floor
 
 /** A drag over the program on the screen that scrolls its text by itself: what a [ReelDrag] reads of that screen, and how it is shown. */
 internal class ProgramScroll(
-    private val view: TerminalView, private val screen: TerminalScreen, private var point: GridHit,
+    private val view: TerminalView, private var screen: TerminalScreen, private var point: GridHit,
     memory: Memory? = null, private val clock: () -> Double = { SystemClock.uptimeMillis() / 1000.0 },
 ) : ReelProgram<RowInk> {
     /** What a drag has seen, kept for the next one over the same screen. */
-    class Memory(val screen: TerminalScreen, val columns: Int, val rows: Int, val drag: ReelDrag.Memory<RowInk>)
+    class Memory(val screen: TerminalScreen, val columns: Int, val rows: Int, val drag: ReelDrag.Memory<RowInk>) {
+        /** The [next] screen is the same one, sent anew. */
+        fun over(next: TerminalScreen) = Memory(next, columns, rows, drag)
+    }
 
     private val alternate = screen.alternate
     private val columns = screen.columns
@@ -21,6 +24,8 @@ internal class ProgramScroll(
     private val rowHeight = projection?.rowHeight?.takeIf { it > 0 } ?: painter.cellHeight.toFloat()
     /** Whether the first grid was read. */
     private var begun = false
+    /** How much had come before this [screen], where the computer sent it anew. */
+    private var before = 0L
     private val drag = ReelDrag(
         this, point.row, alternate && view.callbacks.showsClaudeCode(), view.friction / rowHeight.toDouble(), view.callbacks.latency(),
         memory?.takeIf { it.screen === screen && it.columns == columns && it.rows == rows }?.drag,
@@ -33,12 +38,25 @@ internal class ProgramScroll(
 
     init {
         begun = true
+        listen()
+    }
+
+    private fun listen() {
         screen.onFrame = { drag.frameEnded(clock()) }
     }
 
     fun end() { screen.onFrame = null }
 
-    override val fed get() = screen.fed
+    /** The computer sent the same screen anew, as it does where this phone came behind what the program draws. The drag goes on over the [next] one. */
+    fun over(next: TerminalScreen) {
+        end()
+        before = fed + 1 - next.fed
+        screen = next
+        listen()
+        drag.anew(clock())
+    }
+
+    override val fed get() = before + screen.fed
     override val draws get() = screen.synchronizedOutput
     override val listens get() = screen.tracksMouse
     /** At first as the screen is seen: the program can be in the middle of its next frame. */
@@ -83,7 +101,7 @@ internal class ProgramScroll(
         val text = drag.text
         val face = text.face(drag.place)
         pictures.begin(painter)
-        pictures.show(canvas, face.grid, face.band, drag.place, projection?.scale ?: 1f) { text[it] }
+        pictures.show(canvas, face.grid, face.band, drag.place, projection?.scale ?: 1f, bar = if (text.hasBar) columns - 1 else null) { text[it] }
     }
 
     /** The rows that come next get their pictures in what is left of the frame, until [deadline]. */

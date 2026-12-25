@@ -19,10 +19,13 @@ import org.junit.runner.RunWith
 
 /**
  * Shows a part of a long text between a row above it and one below, and goes one row for each notch of the wheel. It can lay a [word]
- * over the last row of the text wherever that goes on.
+ * over the last row of the text wherever that goes on, and have a scroll [bar] beside it.
  */
-internal open class Pager(val screen: TerminalScreen) : Events() {
+internal open class Pager(screen: TerminalScreen) : Events() {
+    var screen = screen
+        private set
     var word = false
+    var bar = false
     var top = 0
         private set
     private var asked = 0
@@ -41,8 +44,15 @@ internal open class Pager(val screen: TerminalScreen) : Events() {
             line("row $n", 16 + 36 * (2 + n % 4) + 6 * (2 + n / 4 % 4) + 2 + n / 16 % 4)
         }
         if (word && row < LINES - VIEW) text[VIEW - 1] = "\u001b[0;41m Jump to bottom".padEnd(COLUMNS - 1) + "\u001b[0m\u001b[K"
+        if (bar) for (it in text.indices) text[it] += "\u001b[${COLUMNS}G" + if (it in (row * VIEW / LINES).let { top -> top..top + 1 }) "┃" else "│"
         screen.feed(("\u001b[?2026h\u001b[H" + (listOf(line("title", 46)) + text + line("> ", 51)).joinToString("\r\n") +
             "\u001b[?2026l").encodeToByteArray())
+    }
+
+    /** Some of what it draws never comes to the phone, whose computer sends the [next] screen in place of it: the text is at that [row] by then. */
+    fun over(next: TerminalScreen, row: Int = top) {
+        screen = next
+        show(row)
     }
 
     /** What it was asked for since, in one frame. */
@@ -232,6 +242,126 @@ class ProgramScrollTest {
             }
             assertTrue(came)
             assertTrue(stage.image(drag = true).sameAs(stage.image()))
+        }
+    }
+
+    /** Where the phone came behind what the program draws, that goes on in a screen that was sent anew: nothing is seen of it. */
+    @Test fun aScreenThatComesAnewLeavesTheTextWhereItIsSeen() = onMain {
+        TerminalScreen(COLUMNS, ROWS, initial = MODES).use { first ->
+            TerminalScreen(COLUMNS, ROWS, initial = MODES).use { next ->
+                val pager = Pager(first)
+                val stage = Stage(pager)
+                val height = stage.grid.cellHeight
+                stage.drag()
+                repeat(40) {
+                    stage.scroll.move(0.21f * height)
+                    assertTrue(stage.frame())
+                }
+                val seen = stage.image(drag = true)
+                // It has gone two rows further than was heard of.
+                pager.over(next, pager.top - 2)
+                stage.view.resized(next)
+                assertSame(next, stage.view.screen)
+                assertFalse("it is still that of the other screen", stage.scroll.valid)
+                stage.scroll.over(next)
+                assertTrue(stage.scroll.valid)
+                assertTrue(stage.frame(answers = false))
+                assertTrue("the text went on by itself", stage.image(drag = true).sameAs(seen))
+                val from = stage.rows(seen).first { it.first < TITLE }.first
+                for (step in 1..60) {
+                    stage.scroll.move(0.1f * height)
+                    assertTrue(stage.frame())
+                    val rows = stage.rows(stage.image(drag = true)).filter { it.first < TITLE }.map { it.first }
+                    assertEquals("step $step", (rows.first()..rows.last()).toList(), rows)
+                    assertTrue("step $step: $from, then ${rows.first()}", rows.first() in from - 1 - step / 10..from)
+                }
+                stage.scroll.release(0f)
+                var frames = 0
+                while (stage.frame()) assertTrue("it never came to rest", frames++ < 400)
+                assertTrue(stage.image(drag = true).sameAs(stage.image()))
+                stage.scroll.end()
+            }
+        }
+    }
+
+    /** The bar is the program's: it stands still beside text that goes with the finger, and no row takes a piece of it along. */
+    @Test fun aScrollBarStandsBesideTheTextThatGoes() = onMain {
+        TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->
+            val pager = Pager(screen)
+            val stage = Stage(pager)
+            val height = stage.grid.cellHeight
+            val x = ((COLUMNS - 0.5f) * stage.grid.colWidth).toInt()
+            fun bar(image: Bitmap) = (0 until image.height).map { image.getPixel(x, it) }
+            pager.bar = true
+            pager.show(pager.top)
+            stage.drag()
+            for (frame in 1..90) {
+                stage.scroll.move(0.13f * height)
+                assertTrue(stage.frame(answers = frame % 6 == 0))
+                if (frame > 12) assertEquals("frame $frame", bar(stage.image()), bar(stage.image(drag = true)))
+            }
+            // Once it rests the bar goes, and the rows are the same as before.
+            val text = stage.rows(stage.image(drag = true)).filter { it.first < TITLE }.map { it.first }
+            pager.bar = false
+            pager.show(pager.top)
+            stage.scroll.output()
+            assertTrue(stage.frame(answers = false))
+            assertEquals(text, stage.rows(stage.image(drag = true)).filter { it.first < TITLE }.map { it.first })
+            for (step in 1..40) {
+                stage.scroll.move(-0.13f * height)
+                assertTrue(stage.frame(answers = false))
+                assertEquals("step $step", setOf(stage.view.painter.background), bar(stage.image(drag = true)).toSet())
+            }
+            stage.scroll.end()
+        }
+    }
+
+    /** The same with the finger on the view: it is not let go of as the screen is another one, and a glide goes on. */
+    @Test fun aFingerIsNotLetGoOfByAScreenThatComesAnew() {
+        lateinit var pager: Pager
+        lateinit var view: TerminalView
+        val screens = ArrayList<TerminalScreen>()
+        var y = 300f
+        fun anew(columns: Int = COLUMNS) = TerminalScreen(columns, ROWS, initial = MODES).also { screens += it }
+        fun event(action: Int, further: Float = 0f): Boolean {
+            y += further
+            var takes = false
+            onMain {
+                val time = SystemClock.uptimeMillis()
+                val event = MotionEvent.obtain(time - 100, time, action, 200f, y, 0)
+                takes = view.onTouchEvent(event)
+                event.recycle()
+                pager.answer()
+            }
+            awaitFrames()
+            return takes
+        }
+        try {
+            onMain {
+                pager = Pager(anew())
+                pager.show(60)
+                view = terminalView(pager.screen, pager)
+                view.fit(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight)
+            }
+            // The screen comes before the finger went anywhere, and while it has the text.
+            assertTrue(event(MotionEvent.ACTION_DOWN))
+            onMain { pager.over(anew()); view.resized(pager.screen) }
+            assertTrue(event(MotionEvent.ACTION_MOVE, 60f))
+            assertTrue(event(MotionEvent.ACTION_MOVE, 60f))
+            val asked = pager.writes.size
+            assertTrue("$asked", asked > 0)
+            onMain { pager.over(anew()); view.resized(pager.screen) }
+            repeat(4) { assertTrue(event(MotionEvent.ACTION_MOVE, 60f)) }
+            assertTrue("${pager.writes.size} after $asked", pager.writes.size > asked)
+            assertTrue("${pager.top}", pager.top < 58)
+            // One of another width is not the same any more.
+            onMain { pager.over(anew(COLUMNS + 4)); view.resized(pager.screen) }
+            assertFalse(event(MotionEvent.ACTION_MOVE, 60f))
+        } finally {
+            onMain {
+                view.release()
+                screens.forEach { it.close() }
+            }
         }
     }
 

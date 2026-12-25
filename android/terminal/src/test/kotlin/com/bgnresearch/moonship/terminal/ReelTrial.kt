@@ -23,6 +23,15 @@ internal class ReelTrial(
     private val pieces: Double = 0.0,
     /** How many seconds the second of them comes after the first. */
     private val apart: ClosedFloatingPointRange<Double> = 0.0..0.012,
+    /**
+     * How many bytes a second go over the line. Where the computer owes more than it sends in advance, it lets go of what the program draws
+     * until all is there, and sends its screen anew as it is then.
+     */
+    private val narrow: Double = Double.POSITIVE_INFINITY,
+    /** So much is on its way to a phone before the computer waits for it. */
+    private val owed: Double = 48.0 * 1024,
+    /** Now and then nothing comes over it for so many seconds. */
+    private val pause: Double = 0.0,
     private val hertz: Double = 120.0,
     private val friction: Double = FRICTION,
     private val least: Double = 50 / ROW,
@@ -53,14 +62,14 @@ internal class ReelTrial(
     enum class Kind { TEXT, HEADER, PILL, FIXED }
 
     /** One row of a program: the [number]th of its text, or one that lies over it or stands beside it. */
-    data class Line(val kind: Kind, val number: Int, val text: String, val ground: Long = 0) {
+    data class Line(val kind: Kind, val number: Int, val text: String, val ground: Long = 0, val bar: Long = 0) {
         val pinned get() = kind != Kind.TEXT
         val blank = text.all { it == ' ' }
         val row = text.trimEnd(' ').let { words ->
             val mark = words.encodeToByteArray().fold(if (words.isEmpty()) 0L else -3750763034362895579) { hash, byte ->
                 (hash xor (byte.toLong() and 0xff)) * 1099511628211
             }
-            ReelRow(mark, mark * 31 + ground, ground)
+            ReelRow(mark, mark * 31 + ground + bar * 1009, ground, bar)
         }
     }
 
@@ -95,7 +104,8 @@ internal class ReelTrial(
         override var many = begun
             private set
         /** It is at its end, and that goes on. */
-        val follows get() = every != null && top == many - view
+        val follows get() = grows && top == many - view
+        val grows get() = every != null
         override val says = true
         override var top = from ?: (begun - view)
             private set
@@ -252,6 +262,34 @@ internal class ReelTrial(
             return grid()
         }
         override fun grid() = rows(text, top, view) { 0 } + FOOT
+    }
+
+    /** Three rows for each notch, as Pi: a scroll bar stands beside its text while the wheel is turned, and half a second longer. */
+    class Barred(private val text: List<String>, override val view: Int) : Program {
+        override val many = text.size
+        override var top = text.size - view
+            private set
+        private var goal = top
+        private var asked = Double.POSITIVE_INFINITY
+        private var bare = Double.POSITIVE_INFINITY
+        override val says = true
+        override fun wheel(notches: Int, at: Double) {
+            goal = (goal - notches * 3).coerceIn(0, many - view)
+            asked = min(asked, at + 0.006)
+        }
+        override val due get() = min(asked, bare)
+        override fun draw(): List<Line> {
+            bare = if (asked <= bare) asked + 0.5 else Double.POSITIVE_INFINITY
+            asked = Double.POSITIVE_INFINITY
+            top = goal
+            return grid()
+        }
+        override fun grid(): List<Line> {
+            val rows = rows(text, top, view) { 0 }
+            if (bare.isInfinite()) return rows + FOOT
+            val thumb = top * view / many
+            return rows.mapIndexed { row, line -> line.copy(bar = if (row in thumb..thumb + 2) 2 else 1) } + FOOT
+        }
     }
 
     /** Each notch moves its mark by a row, and the text stays. */
@@ -429,6 +467,12 @@ internal class ReelTrial(
     private val touched = min(6, program.view / 2)
     private val dice = Dice(seed + 7)
     private var now = 100.0
+    /** When the line has sent all that it was given, and whether the computer waits for that. */
+    private var clear = 0.0
+    private var isBehind = false
+    /** How often a whole screen was sent. */
+    var anew = 0
+        private set
     private val up = ArrayDeque<Pair<Double, Int>>()
     private val down = ArrayDeque<Packet>()
     private var lastUp = 0.0
@@ -448,7 +492,14 @@ internal class ReelTrial(
     private var memory: ReelDrag.Memory<Line>? = null
 
     /** What the program has drawn by then: a whole frame, or new rows above old ones. */
-    private class Packet(val at: Double, val grid: List<Line>, val isWhole: Boolean)
+    private class Packet(val at: Double, val grid: List<Line>, val isWhole: Boolean, val isAnew: Boolean = false)
+
+    /** Until when the line stands still, if it does [at] this time. */
+    private fun still(at: Double): Double {
+        if (pause == 0.0) return at
+        val begins = 100 + 0.6 + floor((at - 100) / 5) * 5
+        return if (at in begins..begins + pause) begins + pause else at
+    }
 
     /** The way there and the way back: half of the time each, and a little more by chance. */
     private fun trip(chance: Double) = latency / 2 + dice.next() * latency * 0.3 + if (dice.next() < chance) dice.next() * 0.2 else 0.0
@@ -460,7 +511,7 @@ internal class ReelTrial(
         override fun rows() = (if (begun) screen else whole).map { ReelText.Row(it.row, it) }
         override fun turn(notches: Int): Boolean {
             log?.invoke("    %.3f sends %d".format(Locale.ROOT, now - 100, notches))
-            lastUp = maxOf(lastUp, now + trip(stalls))
+            lastUp = still(maxOf(lastUp, now + trip(stalls)))
             up += lastUp to notches
             seen.notches += abs(notches)
             seen.older += maxOf(0, notches)
@@ -474,10 +525,21 @@ internal class ReelTrial(
         while (true) {
             val notch = up.firstOrNull()?.first ?: Double.POSITIVE_INFINITY
             val due = program.due
-            if (min(notch, due) > now) break
-            if (notch <= due) program.wheel(up.removeFirst().second, notch)
+            val sent = if (isBehind) clear else Double.POSITIVE_INFINITY
+            if (min(min(notch, due), sent) > now) break
+            if (sent <= min(notch, due)) {
+                isBehind = false
+                anew++
+                drawn = program.grid()
+                clear = sent + WHOLE / narrow
+                lastDown = still(maxOf(lastDown, clear + trip(stalls / 2)))
+                down += Packet(lastDown, drawn, isWhole = true, isAnew = true)
+            } else if (notch <= due) program.wheel(up.removeFirst().second, notch)
             else program.draw()?.let {
-                lastDown = maxOf(lastDown, due + trip(stalls / 2))
+                if (isBehind) return@let
+                clear = maxOf(clear, due) + (HEAD + it.indices.count { row -> it[row] != drawn[row] } * ROW_BYTES) / narrow
+                isBehind = (clear - due) * narrow > owed
+                lastDown = still(maxOf(lastDown, (if (narrow.isInfinite()) due else clear) + trip(stalls / 2)))
                 if (pieces > 0 && dice.next() < pieces) {
                     val upper = 1 + dice.next(it.size - 1.0)
                     down += Packet(lastDown, it.take(upper) + drawn.drop(upper), isWhole = false)
@@ -495,11 +557,14 @@ internal class ReelTrial(
             port.draws = !packet.isWhole
             port.fed++
             val was = drag?.text?.place
-            if (program.says && packet.isWhole) drag?.frameEnded(now)
-            drag?.outputChanged(now)
+            if (packet.isAnew) drag?.anew(now)
+            else {
+                if (program.says && packet.isWhole) drag?.frameEnded(now)
+                drag?.outputChanged(now)
+            }
             if (drag != null) log?.invoke("    %.3f %s from %s, text %d -> %d, shown %.2f, band %s".format(
-                Locale.ROOT, now - 100, if (packet.isWhole) "grid" else "half a grid", screen[4].takeIf { !it.pinned }?.let { it.number - 4 },
-                was, drag.text.place, drag.place, drag.text.band))
+                Locale.ROOT, now - 100, if (packet.isAnew) "whole screen" else if (packet.isWhole) "grid" else "half a grid",
+                screen[4].takeIf { !it.pinned }?.let { it.number - 4 }, was, drag.text.place, drag.place, drag.text.band))
         }
     }
 
@@ -524,6 +589,8 @@ internal class ReelTrial(
         var place: Double? = null
         begins(index)
         var first = Sight(drag, screen.size).judge().first
+        /** The first row of the program's screen at the end of its text, as the finger came down. */
+        var end = program.many - program.view
         var step = 0.0
         var moved: Double? = null
         var done = false
@@ -546,6 +613,7 @@ internal class ReelTrial(
                 travelled = 0.0
                 released = false
                 first = place
+                end = program.many - program.view
             }
             val time = now - start
             val heading = if (finger.speed < 0) -1 else 1
@@ -573,8 +641,14 @@ internal class ReelTrial(
                 val row = at.coerceIn(all)
                 // Where it was behind the finger it goes to where that had it, whichever way that went last.
                 val most = farthest ?: row.also { aim = ((first ?: at) - travelled).coerceIn(all).takeIf { (it - (place ?: at)) * last > 1 } }
-                if ((most - row) * last >= 0) farthest = row
-                else seen.slid = maxOf(seen.slid, min((row - most) * last, aim?.let { (row - it) * last } ?: Double.POSITIVE_INFINITY))
+                // A finger that came back a little, and still pulls at an end that goes on, leaves the text there.
+                val pulls = (program as? Claude)?.grows == true && ((first ?: at) - travelled > end - 1 || (farthest ?: row) > end - 1)
+                if ((most - row) * last >= 0 || pulls || drag.text.band == null) farthest = row
+                else {
+                    val slid = min((row - most) * last, aim?.let { (row - it) * last } ?: Double.POSITIVE_INFINITY)
+                    if (slid > maxOf(1.0, seen.slid)) log?.invoke("    wrong: goes back by %.2f".format(Locale.ROOT, slid))
+                    seen.slid = maxOf(seen.slid, slid)
+                }
             }
             if (!goesOn) {
                 done = true
@@ -647,6 +721,10 @@ internal class ReelTrial(
         /** How many pixels high a row is, and how many of the density's units. */
         private const val PIXELS = 51
         const val ROW = 17.0
+        /** What the frames of Claude Code take on a phone, as measured: one alone, each row that changed, and a whole screen. */
+        private const val HEAD = 150.0
+        private const val ROW_BYTES = 58.0
+        private const val WHOLE = 5000.0
         /** What holds the text of such rows back once it glides, as for every list. */
         const val FRICTION = 0.015 * 9.80665 * 39.37 * 160 * 0.84 / ROW
 

@@ -311,6 +311,69 @@ class ReelDragTest {
     }
 
     /**
+     * A line can be too narrow for all that the program draws. Then the computer lets go of some of it and sends its screen anew, wherever the
+     * program is by then: the text goes on under the finger, and never goes back by itself.
+     */
+    @Test fun aNarrowLineLosesNothing() {
+        var anew = 0
+        for (owed in listOf(12e3, 48e3)) for (narrow in listOf(30e3, 60e3, 120e3)) for (trip in listOf(0.04, 0.12, 0.25)) for (seed in 1..20) {
+            val trial = ReelTrial(trip, ReelTrial.anyFingers(ReelTrial.Dice(seed * 31L)), seed * 77L, claude = true, narrow = narrow, owed = owed, limit = 20.0) {
+                Claude(document(900, it), 33)
+            }
+            val all = trial.run()
+            anew += trial.anew
+            stands("fingers $seed, $trip s, $narrow bytes a second", all)
+            if (all.unended > 0) wrong += "fingers $seed, $trip s, $narrow bytes a second: no end"
+        }
+        check()
+        assertTrue("$anew whole screens", anew > 10)
+    }
+
+    /**
+     * Any fingers over the worst of lines: narrow, uneven, and still for seconds, with a program that is slow, goes up by itself or writes on.
+     * Now and then it cannot be told any more where in the text it is, and what it shows takes the place of the rows that were seen.
+     */
+    @Test fun theWorstLineHardlyEverTakesTheTextBack() {
+        var back = 0
+        val many = 800
+        for (seed in 1..many) {
+            val dice = ReelTrial.Dice(seed * 7919L)
+            fun <T> one(vararg of: T) = of[dice.next(of.size.toDouble())]
+            val fingers = ReelTrial.anyFingers(dice)
+            val owed = one(12e3, 48e3)
+            val narrow = one(30e3, 50e3, 100e3, 1e6)
+            val trip = one(0.04, 0.12, 0.25)
+            val stalls = one(0.0, 0.1, 0.3)
+            val pause = one(0.0, 0.0, 1.0, 2.5)
+            val slips = one(0.0, 0.0, 0.2)
+            val every = one(null, null, 0.3, 0.05)
+            val takes = one(0.0, 0.0, 0.05)
+            val view = one(33, 33, 20, 12)
+            val from = one(null, 300)
+            val all = ReelTrial(trip, fingers, seed * 77L, claude = true, stalls = stalls, narrow = narrow, owed = owed, pause = pause, limit = 70.0, lenient = true) {
+                Claude(document(900, it), view, if (every != null) null else from, every = every, begun = if (every != null) 700 else 900, takes = takes, seed = it, slips = slips)
+            }.run()
+            if (all.slid > 1.05) back++
+            if (all.unended > 0) wrong += "fingers $seed: no end"
+        }
+        check()
+        assertTrue("$back of $many", back <= many / 60)
+    }
+
+    /** Pi has a scroll bar beside its text while that goes, and for a moment longer. Its rows say the same with it and without. */
+    @Test fun aScrollBarIsNoPartOfTheText() {
+        for (trip in TRIPS) for (seed in 1..60) {
+            val all = ReelTrial(trip, ReelTrial.anyFingers(ReelTrial.Dice(seed * 9176L)), seed * 131L, claude = false, limit = 60.0, lenient = true) {
+                ReelTrial.Barred(document(600, it), 33)
+            }.run()
+            note("fingers $seed, $trip s", all)
+            // A notch goes three rows: the text comes to rest on one that the program can show.
+            stands("fingers $seed, $trip s", all, most = 1.55)
+        }
+        check()
+    }
+
+    /**
      * The display can fall between two pieces of a frame. The grid has new rows above old ones then, and is no answer yet: not in the first
      * such frame of a drag, and not in any later one either.
      */
@@ -377,8 +440,8 @@ class ReelDragTest {
     }
 
     /** Once the finger is gone the text goes on its way or stands, and so does the program's own screen once that is there. */
-    private fun stands(name: String, all: Seen) {
-        if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
+    private fun stands(name: String, all: Seen, most: Double = 1.05) {
+        if (all.slid > most) wrong += "$name: ${all.slid} rows back"
         if (all.restarted > 0) wrong += "$name: ${all.restarted} rows after the end"
     }
 

@@ -510,6 +510,23 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         if (program != null) wake() else view.hurry(false)
     }
 
+    /**
+     * Whether a finger, or text that glides after it, can go on over the [next] screen: it is the same one, sent anew by the computer because this
+     * phone came behind what the program draws. What is marked, and the history, are of the screen before it.
+     */
+    fun mayGoOn(next: TerminalScreen): Boolean {
+        val screen = view.screen ?: return false
+        return next.columns == screen.columns && next.rows == screen.rows && next.alternate == screen.alternate &&
+            next.tracksMouse == screen.tracksMouse && !view.readingHistory && mode != Mode.SELECT && mode != Mode.PAN && mode != Mode.ROWS
+    }
+
+    /** The [next] screen has taken the place of the one that all of this began on. */
+    fun over(next: TerminalScreen) {
+        bare = null
+        memory = memory?.over(next)
+        program?.let { it.over(next); wake() }
+    }
+
     /** The screen is another one: nothing that was seen of its text counts any more. */
     fun forget() {
         memory = null
