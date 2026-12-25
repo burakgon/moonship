@@ -75,7 +75,7 @@ pub fn picture() -> Picture {
     let here = {
         let (system, kind) = me::about();
         let moonship = crate::update::Version::current().to_string();
-        Device { id: Id::Here, former: None, name: me::name(), kind, stands: Stands::Here, why: String::new(), system: system.into(), moonship, all: false, older: false }
+        Device { id: Id::Here, former: None, name: me::name(), kind, stands: Stands::Here, why: String::new(), system: system.into(), moonship, all: false, older: false, ssh: false }
     };
     let name = here.name.clone();
     let mut devices = vec![here];
@@ -130,7 +130,7 @@ fn other(computer: &Known, here: &str) -> Device {
     };
     let (system, kind) = known::about(&computer.name).unwrap_or(("", Kind::Desktop));
     let moonship = computer.version.map(|version| version.to_string()).unwrap_or_default();
-    Device { id: Id::Computer(computer.name.clone()), former: None, name: computer.name.clone(), kind, stands, why, system: system.into(), moonship, all: false, older: false }
+    Device { id: Id::Computer(computer.name.clone()), former: None, name: computer.name.clone(), kind, stands, why, system: system.into(), moonship, all: false, older: false, ssh: false }
 }
 
 fn held(phone: &Phone, here: &str) -> Device {
@@ -152,13 +152,15 @@ fn held(phone: &Phone, here: &str) -> Device {
         moonship: record.app.clone(),
         all: record.computers == Some(Which::All),
         older: phone.older(),
+        ssh: record.ssh,
     }
 }
 
-/// One whose record cannot be read: a person can only take it away.
+/// One whose record cannot be read: a person can only take it away. Whether
+/// it ever signed in over SSH stood there too, so they hear that it may.
 fn garbled(id: &str, here: &str) -> Device {
     let why = format!("What {here} knows of it could not be read. Remove it, and connect it again.");
-    Device { id: Id::Phone(id.into()), former: None, name: "Phone".into(), kind: Kind::Phone, stands: Stands::Since(0), why, system: String::new(), moonship: String::new(), all: false, older: true }
+    Device { id: Id::Phone(id.into()), former: None, name: "Phone".into(), kind: Kind::Phone, stands: Stands::Since(0), why, system: String::new(), moonship: String::new(), all: false, older: true, ssh: true }
 }
 
 /// Makes a change, or says in a sentence why it could not be made. It writes

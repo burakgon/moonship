@@ -66,6 +66,9 @@ pub struct Record {
     /// The certificates it comes with over Direct, as `direct::Paired::pin`,
     /// in hexadecimal digits. None: it signs in over SSH.
     pub pins: Vec<String>,
+    /// It has signed in over SSH, be it once: with a key or the password of
+    /// this account, which are not Moonship's to take back.
+    pub ssh: bool,
     /// Its own public keys, as `message::Phone` has them.
     pub key: String,
     pub direct: String,
@@ -98,6 +101,7 @@ impl Record {
             added: now,
             seen: now,
             pins: Vec::new(),
+            ssh: false,
             key: String::new(),
             direct: String::new(),
             computers: None,
@@ -213,6 +217,7 @@ impl Record {
                 self.pins.insert(0, pin);
             }
         }
+        self.ssh |= other.ssh;
         if other.removed.is_some() {
             return;
         }
@@ -250,6 +255,7 @@ impl Record {
             .with("added", self.added)
             .with("seen", self.seen)
             .with("pins", J::Arr(self.pins.iter().map(J::from).collect()))
+            .with("ssh", J::Bool(self.ssh))
             .with("key", &self.key)
             .with("direct", &self.direct);
         let kept = match &self.computers {
@@ -298,6 +304,7 @@ impl Record {
             added: time("added")?,
             seen: time("seen")?,
             pins: names("pins")?,
+            ssh: told.flag("ssh"),
             key: word("key"),
             direct: word("direct"),
             computers,
@@ -536,7 +543,7 @@ mod tests {
         phone.came_with(&"ab".repeat(32));
         save(&records, phone.clone());
         assert_eq!(records.one(A), Ok(Some(phone.clone())));
-        phone.computers = Some(Which::All);
+        (phone.computers, phone.ssh) = (Some(Which::All), true);
         save(&records, phone.clone());
         save(&records, named(B, "iPhone 17 Pro", 1_797_000_000));
         let kept = records.all().unwrap();
@@ -701,8 +708,9 @@ mod tests {
         assert_eq!((phone.removed, &phone.computers, phone.added), (None, &these(&["studio"]), 7));
         // And nothing of one that was removed itself.
         let mut phone = Record::new(A, 5);
-        phone.takes(Record { computers: Some(Which::All), removed: Some(6), ..nameless });
-        assert_eq!(phone, Record { pins: vec!["a".into()], ..Record::new(A, 5) });
+        phone.takes(Record { computers: Some(Which::All), removed: Some(6), ssh: true, ..nameless });
+        // But for the ways by which it can come.
+        assert_eq!(phone, Record { pins: vec!["a".into()], ssh: true, ..Record::new(A, 5) });
     }
 
     #[test]

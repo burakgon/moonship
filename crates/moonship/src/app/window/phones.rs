@@ -34,6 +34,9 @@ impl Viewer {
             lines.push((Tone::Busy, "It is here now, and is disconnected.".to_owned()));
         }
         lines.push((Tone::Plain, "To use it here again, connect it again.".to_owned()));
+        if phone.ssh {
+            lines.push((Tone::Busy, picture::STILL_SIGNS_IN.to_owned()));
+        }
         let words = Words { card: "remove-phone card", cancel: "cancel", accept: "remove" };
         let which = if phone.older { "this phone" } else { &phone.name };
         let question = Question::new(words, format!("Remove {which}?"), lines, "Remove");

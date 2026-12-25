@@ -237,6 +237,7 @@ fn hear(kept: &mut Kept, told: &Told, came: Option<&Came>, saved: &[String], her
         outcome.goes = None;
         let seen = record.seen;
         record.hear(&told.phone, now);
+        record.ssh |= came.is_none();
         if (seen..seen + KEEPS).contains(&now) {
             record.seen = seen;
         }
@@ -431,6 +432,22 @@ mod tests {
         let outcome = heard(&mut kept, &says(A, &[]), Some(&"cd".repeat(32)), 3);
         assert!(matches!(outcome.phone, Heard::Known(_)));
         assert_eq!((kept.phones[0].removed, &kept.phones[0].computers), (None, &None));
+    }
+
+    /// Who removes a phone that they lost has to hear of it.
+    #[test]
+    fn that_a_phone_ever_signed_in_over_ssh_is_kept_however_it_comes_since() {
+        let pin = "ab".repeat(32);
+        let mut kept = Kept::default();
+        heard(&mut kept, &says(A, &[]), Some(&pin), 1);
+        assert!(!kept.phones[0].ssh);
+        heard(&mut kept, &says(A, &[]), None, 2);
+        heard(&mut kept, &says(A, &[]), Some(&pin), 3);
+        assert!(kept.phones[0].ssh);
+        // Nor does it end where the phone is removed and connected again.
+        heard(&mut kept, &says(A, &[Want::Forget]), Some(&pin), 4);
+        heard_since(&mut kept, &says(A, &[]), Some(Came { pin: &pin, since: 5 }), 5);
+        assert!(kept.phones[0].removed.is_none() && kept.phones[0].ssh);
     }
 
     #[test]

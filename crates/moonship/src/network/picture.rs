@@ -94,7 +94,14 @@ pub struct Device {
     pub all: bool,
     /// A phone whose app is too old to reach a computer through this one.
     pub older: bool,
+    /// A phone that has signed in over SSH, or may have: once it is removed it
+    /// still can (`STILL_SIGNS_IN`).
+    pub ssh: bool,
 }
+
+/// What a person is told last before such a phone is removed: whoever lost it
+/// has more to do than that.
+pub const STILL_SIGNS_IN: &str = "It can still sign in over SSH with your account’s password or key. If you lost it, change them too.";
 
 /// How a line stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -491,7 +498,7 @@ mod tests {
     use super::*;
 
     fn device(id: Id, name: &str, kind: Kind, stands: Stands) -> Device {
-        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false }
+        Device { id, former: None, name: name.into(), kind, stands, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false, ssh: false }
     }
 
     fn computer(name: &str, stands: Stands) -> Device {

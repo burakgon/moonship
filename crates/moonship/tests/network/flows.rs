@@ -75,7 +75,7 @@ impl<'a> Phone<'a> {
 }
 
 /// Has Direct let that certificate in here, or no longer.
-fn let_in(here: &Client, yes: bool) {
+pub(super) fn let_in(here: &Client, yes: bool) {
     use std::os::unix::fs::PermissionsExt;
     let folder = here.0.join("Library/Application Support/Moonship/Direct");
     std::fs::create_dir_all(&folder).unwrap();

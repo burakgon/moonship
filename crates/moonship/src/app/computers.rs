@@ -2057,7 +2057,7 @@ mod tests {
 
     fn phone(id: Id, name: &str) -> Device {
         let kind = crate::network::picture::Kind::Phone;
-        Device { id, former: None, name: name.into(), kind, stands: Stands::Present, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false }
+        Device { id, former: None, name: name.into(), kind, stands: Stands::Present, why: String::new(), system: String::new(), moonship: String::new(), all: false, older: false, ssh: false }
     }
 
     #[test]

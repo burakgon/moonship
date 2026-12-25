@@ -662,7 +662,11 @@ fn a_phone_stands_under_the_computers_by_its_name_and_is_removed_there() {
     let remove = format!("projects-phone-remove {}", 1 + rows.iter().position(|row| row.contains(" iPhone 17 Pro |")).unwrap());
     app.click(&remove);
     see(&mut app, "\nremove-phone card ");
-    assert!(app.scene().contains(", nor reach studio through it.\n"), "{}", app.scene());
+    let scene = app.scene();
+    assert!(scene.contains(", nor reach studio through it.\n"), "{scene}");
+    // Last, what removing it does not do: whoever lost it has more to do.
+    let last = scene.lines().rfind(|line| line.starts_with("remove-phone-says "));
+    assert_eq!(last, Some("remove-phone-says Busy It can still sign in over SSH with your account\u{2019}s password or key. If you lost it, change them too."));
     app.click("remove-phone cancel");
     assert!(phone(&here, one, "").contains(r#""you":"#));
     app.click(&remove);
@@ -673,6 +677,16 @@ fn a_phone_stands_under_the_computers_by_its_name_and_is_removed_there() {
     let told = phone(&here, one, "");
     assert!(!told.contains(r#""you":"#) && !told.contains("studio"), "{told}");
     assert!(phone(&here, spare, "").contains(r#""you":"#));
+
+    // One that only ever came over Direct has no other way in to hear of.
+    crate::network::let_in(&here, true);
+    says(&mut app, "projects-phone", " Phone | Connected today");
+    let scene = app.scene();
+    let at = scene.lines().filter(|line| line.starts_with("projects-phone ")).position(|row| row.contains(" Phone |")).unwrap();
+    app.click(&format!("projects-phone-remove {}", at + 1));
+    see(&mut app, "\nremove-phone card ");
+    let scene = app.scene();
+    assert!(scene.contains(" Remove this phone?\n") && !scene.contains("SSH"), "{scene}");
 }
 
 #[cfg(debug_assertions)]
