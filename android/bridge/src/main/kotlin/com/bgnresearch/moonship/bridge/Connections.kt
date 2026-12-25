@@ -166,8 +166,10 @@ class Direct(val host: String, val ticket: Ticket) {
         private const val HELPER =
             """exec "$(if [ -x /Applications/Moonship.app/Contents/Helpers/moonship-direct ]; then printf '%s' /Applications/Moonship.app/Contents/Helpers/moonship-direct; else printf '%s' "${ '$' }HOME/Applications/Moonship.app/Contents/Helpers/moonship-direct"; fi)" """
 
-        suspend fun pair(card: ConnectionCard.Direct, show: suspend (String) -> Unit): Pair<Ticket, String> {
-            val message = operation("pair").put("invitation", card.invitation)
+        /** Asks the computer of this [card] to let this phone in, by the secret half of the [key] that the phone has for all of them. A person compares the digits that
+         * both [show]. */
+        suspend fun pair(card: ConnectionCard.Direct, key: String, show: suspend (String) -> Unit): Pair<Ticket, String> {
+            val message = operation("pair").put("invitation", card.invitation).put("key", key)
             return openHandle(message, 7_000) { handle, response ->
                 handle.use {
                     show(response.getString("code"))
@@ -180,14 +182,14 @@ class Direct(val host: String, val ticket: Ticket) {
             }
         }
 
-        /** A key to be known by without SSH: the secret half in Base64, which only the phone's encrypted vault may hold, and the public one as a computer is told it. */
+        /** The key by which the phone is known to every computer that lets it in itself: the secret half in Base64, which only the phone's encrypted vault may hold, and
+         * the public one as a computer is told it. */
         suspend fun generateKey(): Pair<String, String> = Handle().use { handle ->
             handle.timed(4_000) { handle.call(operation("directKey")).let { it.getString("key") to it.getString("public") } }
         }
 
-        /** Only call after verifying the SSH identity, installation and account. */
-        suspend fun enroll(ssh: SSH, automatic: Boolean): Ticket = Handle().use { handle ->
-            val (secret, public) = generateKey()
+        /** Only call after verifying the SSH identity, installation and account. [secret] and [public] are the halves of the phone's key. */
+        suspend fun enroll(ssh: SSH, secret: String, public: String, automatic: Boolean): Ticket = Handle().use { handle ->
             val action = if (automatic) "pair-if-running" else "authorize"
             val raw = ssh.run("$HELPER$action '$public'", limit = 16 shl 10, millis = 8_000)
             val ticket = validated { JSONObject().put("grant", JSONObject(String(raw, Charsets.UTF_8))).put("key", secret) }

@@ -22,11 +22,11 @@ import org.json.JSONObject
 
 /** Whose file a draft is of: the computer as it was verified. Its name and its address alone bring no draft back. */
 internal data class FileOwner(val computer: String, val user: String, val installation: String?, val keys: List<String>) {
-    fun matches(profile: Profile) = computer == profile.id && user == profile.endpoint.user &&
+    fun matches(profile: Profile) = computer == profile.id && user == profile.account &&
         (installation != null && installation == profile.installation || keys.any { it in profile.endpoint.fingerprints })
 
     companion object {
-        fun of(profile: Profile): FileOwner? = FileOwner(profile.id, profile.endpoint.user, profile.installation, profile.endpoint.fingerprints)
+        fun of(profile: Profile): FileOwner? = FileOwner(profile.id, profile.account, profile.installation, profile.endpoint.fingerprints)
             .takeIf { it.installation != null || it.keys.isNotEmpty() }
     }
 }

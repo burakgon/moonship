@@ -11,10 +11,12 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,7 +88,8 @@ internal class Address(
     var session by mutableStateOf(original.session)
     var launch by mutableStateOf(original.automatic)
     var prefer by mutableStateOf(original.preferDirect)
-    var advanced by mutableStateOf(!original.simpleRoute || alternate.isNotEmpty())
+    /** What is set differently from how most computers are reached is in sight. */
+    val special = !original.simpleRoute || alternate.isNotEmpty() || mode != Mode.Moonship || original.endpoint.port != 22
     var method by mutableStateOf(
         if (original.jump != null) "jump" else original.proxy?.kind?.name ?: "none",
     )
@@ -101,14 +104,18 @@ internal class Address(
     fun candidate(): Profile? {
         val endpoint = Endpoint(address.trim(), user.trim(), port.toIntOrNull() ?: return null)
         val known = prior?.endpoint?.copy(fingerprints = emptyList()) == endpoint
+        // One that was only reached over another so far stays the computer it is: whatever answers at the address has to be that one.
+        val gains = prior != null && !prior.own
         val proxy = ProxyKind.entries.firstOrNull { it.name == method }?.let {
             NetworkProxy(it, proxyHost.trim(), proxyPort.toIntOrNull() ?: return null,
                 proxyUser, proxyPassword.text.toString())
         }
         val via = if (method == "jump") jump ?: return null else null
-        val keep = known && prior.mode == mode
+        val keep = (known || gains) && prior.mode == mode
         val changed = original.copy(
             endpoint = if (known) endpoint.copy(fingerprints = original.endpoint.fingerprints) else endpoint,
+            // What was written for it stays with it, but never with another user of it.
+            kept = if (gains) original.account else original.kept.takeIf { endpoint.user == original.endpoint.user },
             name = name.trim().ifBlank { endpoint.networkHost }, alternate = alternate.trim(),
             session = session.trim(), mode = mode, automatic = launch, preferDirect = prefer,
             proxy = proxy, jump = via, route = Route.Automatic,
@@ -124,7 +131,7 @@ internal class Address(
 
     fun check(fleet: Fleet, value: Profile) {
         run(onError = {
-            problem = if (it.failure() == Failure.Identity) R.string.key_mismatch else it.failure().message()
+            problem = it.failure().message()
         }) {
             originalIdentity.check(fleet, this)
             val jumpReview = value.jump?.let { id ->
@@ -214,7 +221,9 @@ internal class SignIn(
                 error.failure() in listOf(Failure.Incompatible, Failure.Ended, Failure.Channel)
             problem = when {
                 offerShell -> R.string.login_unsupported
-                error.failure() == Failure.Identity -> R.string.key_mismatch
+                error.failure() == Failure.Authentication -> R.string.net_refused_login
+                // The one that is wanted is known, and is reached over another so far: there is nothing to add again.
+                error.failure() == Failure.Installation && existing?.profile?.own == false -> R.string.alternate_untrusted
                 else -> error.failure().message()
             }
         }) {
@@ -248,20 +257,33 @@ internal class SignIn(
     }
 }
 
+/** What only some want to know or to choose, under a row that opens it. */
 @Composable
-internal fun Fingerprints(value: Profile) {
+internal fun Fold(tag: String, open: Boolean = false, content: @Composable () -> Unit) {
+    var shown by rememberSaveable { mutableStateOf(open) }
+    val state = t(if (shown) R.string.home_unfolded else R.string.home_folded)
     Group {
-        Detail(value.name, subtitle = value.endpoint.account, icon = G.Laptop)
-        Rule()
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(t(R.string.fingerprint), color = ink.muted, style = MaterialTheme.typography.labelLarge)
-            SelectionContainer {
-                Text(value.endpoint.fingerprints.joinToString("\n"), fontFamily = FontFamily.Monospace,
-                    fontSize = 15.sp, lineHeight = 23.sp)
-            }
+        Detail(t(R.string.net_details), Modifier.semantics { stateDescription = state }.testTag(tag), icon = G.SlidersHorizontal,
+            end = { Glyph(if (shown) G.ChevronUp else G.ChevronDown, tint = ink.quiet) }) { shown = !shown }
+    }
+    if (shown) content()
+}
+
+/** The key by which this phone knows the computer again, and how it is seen on the computer itself. It stands only where somebody opened the details. */
+@Composable
+internal fun Fingerprints(value: Profile) = Group {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Text(t(R.string.fingerprint), color = ink.muted, style = MaterialTheme.typography.labelLarge)
+        SelectionContainer {
+            Text(value.endpoint.fingerprints.joinToString("\n"), Modifier.testTag("host-key"), fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 23.sp)
         }
+        Text(t(R.string.fingerprint_hint), color = ink.muted, style = MaterialTheme.typography.labelLarge)
+        SelectionContainer { Text(SHOW_KEYS, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp) }
     }
 }
+
+/** Says the keys of the computer that it is typed on, each as it stands here. */
+private const val SHOW_KEYS = "for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"\$k\"; done"
 
 @Composable
 internal fun AddressForm(fleet: Fleet, form: Address) {
@@ -269,73 +291,81 @@ internal fun AddressForm(fleet: Fleet, form: Address) {
     val verified = form.review
     if (verified != null) {
         androidx.activity.compose.BackHandler { form.cancelReview() }
-        Page(t(R.string.fingerprint_title), form::cancelReview) {
-            Fingerprints(verified)
-            CopyText(t(R.string.fingerprint_hint))
-            Action(t(R.string.pair_trust), icon = G.ShieldCheck, modifier = Modifier.testTag("trust-host")) {
-                form.trust(fleet, verified)
-            }
-            Action(t(R.string.cancel), secondary = true) { form.cancelReview() }
-        }
+        UnknownComputer(verified, form::cancelReview) { form.trust(fleet, verified) }
         return
     }
     val item = form.candidate()
-    Page(t(R.string.connection_ssh), fleet::back) {
-        Field(form.address, t(R.string.hostname), Modifier.testTag("ssh-host"), G.Server,
+    val prior = form.existing?.profile
+    Page(t(if (prior == null) R.string.net_way_address else R.string.net_address), fleet::back, prior?.let { visibleText(it.name) }) {
+        Field(form.address, t(R.string.net_address), Modifier.testTag("ssh-host"), G.Server,
             keyboard = KeyboardType.Uri, enabled = !form.busy) { form.address = it }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Field(form.user, t(R.string.username), Modifier.weight(1f).testTag("ssh-user"),
-                enabled = !form.busy) { form.user = it }
-            Field(form.port, t(R.string.port), Modifier.width(if (largeText) 138.dp else 98.dp).testTag("ssh-port"),
-                keyboard = KeyboardType.Number, enabled = !form.busy) { form.port = it.filter(Char::isDigit).take(5) }
-        }
-        Field(form.name, t(R.string.server_name), enabled = !form.busy) { form.name = it }
-        Section(t(R.string.connection_type))
-        Group {
-            for (mode in Mode.entries) {
-                if (mode != Mode.Moonship) Rule()
-                val title = when (mode) {
-                    Mode.Moonship -> t(R.string.mode_moonship)
-                    Mode.Shell -> t(R.string.mode_shell)
-                    else -> mode.label
-                }
-                val hint = when (mode) {
-                    Mode.Moonship -> t(R.string.mode_moonship_hint)
-                    Mode.Shell -> t(R.string.mode_shell_hint)
-                    else -> if (form.mode == mode) t(R.string.mode_session_hint, mode.label) else null
-                }
-                Detail(title, subtitle = hint, icon = if (mode == Mode.Moonship) G.LayoutGrid else G.Terminal,
-                    hint = false, enabled = !form.busy, end = {
-                        if (form.mode == mode) Glyph(G.Check)
-                    }) { form.mode = mode }
-            }
-        }
-        if (form.mode.multiplexer) Field(form.session, t(R.string.session_name)) { form.session = it }
-        Group {
-            Detail(t(R.string.advanced), icon = G.SlidersHorizontal,
-                end = { Glyph(if (form.advanced) G.ChevronUp else G.ChevronDown, tint = ink.quiet) }) {
-                form.advanced = !form.advanced
-            }
-            if (form.advanced) {
-                Rule()
-                Toggle(t(R.string.connect_on_launch), form.launch, icon = G.Plug) { form.launch = it }
-                if (form.mode == Mode.Moonship && form.method == "none") {
-                    Rule()
-                    Toggle(t(R.string.route_prefer), form.prefer, subtitle = t(R.string.route_prefer_hint), icon = G.Radio) {
-                        form.prefer = it
-                    }
-                }
-            }
-        }
-        if (form.advanced) Routes(fleet, form)
+        Field(form.user, t(R.string.username), Modifier.testTag("ssh-user"), enabled = !form.busy) { form.user = it }
         ErrorNote(form.problem?.let { t(it) })
-        CopyText(t(R.string.fingerprint_preflight), Modifier.padding(horizontal = 4.dp))
-        Action(t(R.string.check_host), icon = G.FingerprintPattern, modifier = Modifier.testTag("probe-host"),
+        Action(t(R.string.continue_action), icon = G.ArrowRight, modifier = Modifier.testTag("probe-host"),
             enabled = item != null, busy = form.busy) {
             if (item != null) {
                 if (item.needsLan() || item.jump?.let(fleet::lookup)?.profile?.needsLan() == true) {
                     local { form.check(fleet, item) }
                 } else form.check(fleet, item)
+            }
+        }
+        Fold("ssh-details", form.special) { AddressDetails(fleet, form) }
+    }
+}
+
+/** Whether what answers at an address that is new to this phone is the person's own computer. What it proves itself with stands under Details. */
+@Composable
+internal fun UnknownComputer(found: Profile, cancel: () -> Unit, trust: () -> Unit) = Page(t(R.string.fingerprint_title), cancel) {
+    CopyText(t(here(R.string.net_unknown, R.string.net_unknown_tablet), found.endpoint.networkHost), Modifier.testTag("unknown-host"))
+    Action(t(R.string.connect), icon = G.LogIn, modifier = Modifier.testTag("trust-host"), onClick = trust)
+    Action(t(R.string.cancel), secondary = true, onClick = cancel)
+    Fold("unknown-details") { Fingerprints(found) }
+}
+
+/** How the computer is reached where that is not as with most: the port, what runs there, and the way to it. */
+@Composable
+private fun AddressDetails(fleet: Fleet, form: Address) {
+    // Of one that is reached over another so far it is known what it is called and what runs there.
+    val known = form.existing?.profile?.own == false
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!known) Field(form.name, t(R.string.server_name), Modifier.weight(1f), enabled = !form.busy) { form.name = it }
+        Field(form.port, t(R.string.port), (if (known) Modifier.weight(1f) else Modifier.width(if (largeText) 138.dp else 98.dp)).testTag("ssh-port"),
+            keyboard = KeyboardType.Number, enabled = !form.busy) { form.port = it.filter(Char::isDigit).take(5) }
+    }
+    if (!known) Kinds(form)
+    Routes(fleet, form)
+}
+
+/** What runs there. */
+@Composable
+private fun Kinds(form: Address) {
+    Section(t(R.string.connection_type))
+    Group {
+        for (mode in Mode.entries) {
+            if (mode != Mode.Moonship) Rule()
+            val title = when (mode) {
+                Mode.Moonship -> t(R.string.mode_moonship)
+                Mode.Shell -> t(R.string.mode_shell)
+                else -> mode.label
+            }
+            val hint = when (mode) {
+                Mode.Moonship -> t(R.string.mode_moonship_hint)
+                Mode.Shell -> t(R.string.mode_shell_hint)
+                else -> if (form.mode == mode) t(R.string.mode_session_hint, mode.label) else null
+            }
+            Detail(title, subtitle = hint, icon = if (mode == Mode.Moonship) G.LayoutGrid else G.Terminal,
+                hint = false, enabled = !form.busy, end = {
+                    if (form.mode == mode) Glyph(G.Check)
+                }) { form.mode = mode }
+        }
+    }
+    if (form.mode.multiplexer) Field(form.session, t(R.string.session_name)) { form.session = it }
+    Group {
+        Toggle(t(R.string.connect_on_launch), form.launch, icon = G.Plug) { form.launch = it }
+        if (form.mode == Mode.Moonship && form.method == "none") {
+            Rule()
+            Toggle(t(R.string.route_prefer), form.prefer, subtitle = t(R.string.route_prefer_hint), icon = G.Radio) {
+                form.prefer = it
             }
         }
     }
@@ -368,7 +398,7 @@ private fun Routes(fleet: Fleet, form: Address) {
             }
         }
         else -> {
-            Field(form.proxyHost, t(R.string.hostname), keyboard = KeyboardType.Uri) { form.proxyHost = it }
+            Field(form.proxyHost, t(R.string.net_address), keyboard = KeyboardType.Uri) { form.proxyHost = it }
             Field(form.proxyPort, t(R.string.port), keyboard = KeyboardType.Number) {
                 form.proxyPort = it.filter(Char::isDigit).take(5)
             }
@@ -381,44 +411,12 @@ private fun Routes(fleet: Fleet, form: Address) {
 
 @Composable
 internal fun LoginForm(fleet: Fleet, form: SignIn) {
-    val context = LocalContext.current
     val local = localNetwork()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        if (it != null) form.import(context.applicationContext, it)
-    }
     val value = form.profile
-    Page(t(R.string.sign_in_ssh), fleet::back, value.name) {
-        Group { Detail(value.endpoint.account, subtitle = value.mode.label, icon = G.ShieldCheck, tone = ink.good) }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (useKey in listOf(false, true)) FilterChip(
-                selected = useKey == form.usingKey,
-                onClick = { form.usingKey = useKey; form.problem = null },
-                label = { Text(t(if (useKey) R.string.private_key else R.string.password)) },
-                enabled = !form.busy,
-                leadingIcon = { Glyph(if (useKey) G.KeyRound else G.LockKeyhole, size = 18.dp) },
-            )
-        }
+    Page(t(R.string.sign_in), fleet::back, visibleText(value.name)) {
+        CopyText(value.endpoint.account, Modifier.testTag("login-account"))
         if (!form.usingKey) Secret(form.password, t(R.string.password), Modifier.testTag("ssh-password"), !form.busy)
-        else {
-            Group {
-                Detail(
-                    t(if (form.privateKey == null) R.string.private_key_file else R.string.private_key_loaded),
-                    subtitle = t(R.string.private_key_hint), icon = G.File, enabled = !form.busy,
-                ) { picker.launch(arrayOf("*/*")) }
-                Rule()
-                Detail(t(R.string.create_key), icon = G.KeyRound, enabled = !form.busy) { form.generate() }
-            }
-            if (form.privateKey != null) Secret(form.passphrase, t(R.string.passphrase))
-            form.publicKey?.let { key ->
-                Section(t(R.string.public_key))
-                CopyText(t(R.string.public_key_hint, value.endpoint.user))
-                SelectionContainer { Text(key, fontSize = 14.sp, fontFamily = FontFamily.Monospace) }
-                Action(t(R.string.copy_public_key), icon = G.Copy, secondary = true) {
-                    context.copy(key)
-                    fleet.notice = R.string.copied
-                }
-            }
-        }
+        else LoginKey(fleet, form)
         Group {
             Toggle(t(R.string.remember_login), form.remember, subtitle = t(R.string.remember_hint), icon = G.LockKeyhole,
                 enabled = !form.busy) { form.remember = it }
@@ -431,5 +429,35 @@ internal fun LoginForm(fleet: Fleet, form: SignIn) {
         if (form.offerShell && form.existing == null) Action(
             t(R.string.use_ssh_shell), icon = G.Terminal, enabled = !form.busy, secondary = true,
         ) { form.connect(fleet, shell = true) }
+        Fold("login-details", form.usingKey) {
+            Group {
+                Toggle(t(R.string.login_with_key), form.usingKey, Modifier.testTag("login-key"), subtitle = t(R.string.private_key_hint), icon = G.KeyRound,
+                    enabled = !form.busy) { form.usingKey = it; form.problem = null }
+            }
+        }
+    }
+}
+
+/** Signing in with a key of the person's own, or with one that is made here. */
+@Composable
+private fun LoginKey(fleet: Fleet, form: SignIn) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) form.import(context.applicationContext, it)
+    }
+    Group {
+        Detail(t(if (form.privateKey == null) R.string.private_key_file else R.string.private_key_loaded), icon = G.File, enabled = !form.busy) { picker.launch(arrayOf("*/*")) }
+        Rule()
+        Detail(t(R.string.create_key), icon = G.KeyRound, enabled = !form.busy) { form.generate() }
+    }
+    if (form.privateKey != null) Secret(form.passphrase, t(R.string.passphrase))
+    form.publicKey?.let { key ->
+        Section(t(R.string.public_key))
+        CopyText(t(R.string.public_key_hint, form.profile.endpoint.user))
+        SelectionContainer { Text(key, fontSize = 14.sp, fontFamily = FontFamily.Monospace) }
+        Action(t(R.string.copy_public_key), icon = G.Copy, secondary = true) {
+            context.copy(key)
+            fleet.notice = R.string.copied
+        }
     }
 }

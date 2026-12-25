@@ -136,7 +136,7 @@ internal fun DiscoveryScreen(page: DiscoveryPage) {
             item {
                 CopyText(t(R.string.discover_review))
                 Spacer(Modifier.height(12.dp))
-                Action(t(R.string.sign_in_ssh), Modifier.testTag("discover-manual"), G.KeyRound, secondary = true) {
+                Action(t(R.string.net_way_address), Modifier.testTag("discover-manual"), G.KeyRound, secondary = true) {
                     fleet.open(Address())
                 }
             }
@@ -183,7 +183,7 @@ private fun LazyListScope.computers(
     items(shown, key = { it.address }) { row ->
         val confirmed = page.confirm(row)
         val status = when {
-            confirmed != null -> t(R.string.discover_confirmed, confirmed.transport) +
+            confirmed != null -> t(R.string.discover_confirmed) +
                 (confirmed.latency?.let { " · " + t(R.string.time_ms, it.roundToLong()) } ?: "")
             !live -> t(R.string.discover_not_checked)
             row.publishedSSH -> t(R.string.discover_advertised)

@@ -26,6 +26,9 @@ class KitFitTest {
         // Nor are the words pressed into more lines than they need by themselves, beyond two.
         assertFalse(endBeside(longest = 40, lines = 3, alone = 2, room = 90))
         assertTrue(endBeside(longest = 40, lines = 3, alone = 3, room = 90))
+        // A row whose end is wanted in one place has room for one more.
+        assertTrue(endBeside(longest = 40, lines = 3, alone = 2, room = 90, most = 3))
+        assertFalse(endBeside(longest = 40, lines = 4, alone = 2, room = 90, most = 3))
     }
 
     @Test fun aStepKeepsItsRoomFirstAndTheTimeIsNeverCut() {

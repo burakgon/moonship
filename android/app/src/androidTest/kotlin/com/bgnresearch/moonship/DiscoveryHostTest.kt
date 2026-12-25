@@ -53,7 +53,6 @@ internal class DiscoveryHostTest : EmulatorClient() {
             val rows = page.rows!!
             assertEquals(listOf("Studio", "Gökyüzü"), rows.map { it.name })
             assertSame(owner, page.confirm(rows.first())?.host)
-            assertEquals(if (direct) "Direct" else "SSH", page.confirm(rows.first())?.transport)
             assertNull(page.confirm(rows.last()))
             rows.last()
         }

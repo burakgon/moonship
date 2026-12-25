@@ -17,7 +17,8 @@
     <string name="link_on">Open on %1$s</string>
     <string name="link_copy">Copy Link</string>
     <string name="link_opened">Opened on %1$s</string>
-    <string name="link_refused">To open links on %1$s, enable web links in Moonship Direct.</string>
+    <string name="link_refused">To open links on %1$s, allow that there in Moonship: Settings › Computers and Phones.</string>
+    <string name="link_refused_older">Update Moonship on %1$s. You then allow links there, in Settings › Computers and Phones.</string>
     <string name="link_unconfirmed">Opening was not confirmed. Check the computer before trying again.</string>
     <string name="link_changed">The connection to %1$s changed, and nothing was opened. Press the link again.</string>
 </resources>

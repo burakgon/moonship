@@ -2,11 +2,8 @@ package com.bgnresearch.moonship
 
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -23,77 +20,49 @@ internal fun Computer.status(): String = t(when (phase) {
     Phase.Verifying -> R.string.verifying
     Phase.Online -> R.string.connected
     Phase.Recovering -> R.string.reconnecting
-    Phase.Waiting -> R.string.wait_network
+    // One that waits for the computer in between has a network all the same.
+    Phase.Waiting -> if (awaits != null) R.string.not_connected else R.string.wait_network
     Phase.Stopped -> if (failure == Failure.Keeper) R.string.review_keeper else R.string.not_connected
 })
 
 @Composable
 internal fun Computer.indicator(): Color = when {
     online -> ink.good
-    connecting || phase == Phase.Stopped -> ink.warning
+    connecting && !silent || phase == Phase.Stopped -> ink.warning
     else -> ink.quiet
 }
 
-@Composable
-internal fun Computers(fleet: Fleet) {
-    val connect = connecting(fleet, fleet::connect)
-    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Top(t(R.string.computers), leading = {
-            Tool(G.ArrowLeft, t(R.string.back), onClick = fleet::back)
-        }) {
-        }
-        Column(
-            Modifier.weight(1f).widthIn(max = 650.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (fleet.saved.isEmpty()) CopyText(t(R.string.no_computers))
-            for (host in fleet.saved) key(host.id) {
-                val p = host.profile
-                val count = host.sidebar.ordered.size
-                val route = host.link?.label?.substringBefore(" · ")
-                val subtitle = listOfNotNull(
-                    host.status(),
-                    if (count == 0) route else androidx.compose.ui.res.pluralStringResource(R.plurals.terminal_count, count, count),
-                    p.endpoint.account.takeIf { fleet.saved.size > 1 || !host.online },
-                ).joinToString(" · ")
-                Group {
-                    Detail(
-                        p.name, Modifier.testTag("computer-${host.id}"), subtitle = subtitle,
-                        icon = G.Laptop, tone = host.indicator(),
-                        end = {
-                            Tool(G.Ellipsis, t(R.string.options), Modifier.testTag("options-${host.id}")) {
-                                fleet.open(Panel.Manage(host))
-                            }
-                        },
-                    ) {
-                        if (host.phase == Phase.Stopped && host.failure == Failure.Keeper) fleet.show(host)
-                        else connect(host)
-                    }
-                }
-            }
-            Action(t(R.string.add_computer), Modifier.testTag("add-computer"), G.Plus, secondary = true) { fleet.open(Panel.Add) }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
-}
-
+/** One computer: how it stands and the way to it, what it needs, and all that can be changed about it. What carries its connection stands on a page of its own. */
 @Composable
 internal fun Manage(fleet: Fleet, host: Computer) {
     val p = host.profile
+    val name = visibleText(p.name)
     var forget by remember { mutableStateOf(false) }
-    var revoke by remember(host, p.access, host.connectionId) { mutableStateOf(false) }
-    var removeDirect by remember(host, p.access) { mutableStateOf(false) }
-    var authorize by remember(host.connectionId, p.greeting, p.access) { mutableStateOf(false) }
     var label by remember(p.name) { mutableStateOf(p.name) }
     val connect = connecting(fleet, fleet::connect)
-    val open: () -> Unit = { connect(host) }
-    Page(p.name, fleet::back, p.endpoint.account) {
+    val back = waysBack(fleet)
+    Page(name, fleet::back) {
+        val (line, colour) = standing(fleet, host, way = false)
+        val matter = if (host.online && host.forgot) t(here(R.string.net_forgot, R.string.net_forgot_tablet), name) else if (!host.online && !host.connecting) why(host) else null
         Group {
-            Detail(host.status(), Modifier.testTag("manage-status"), subtitle = host.link?.label ?: p.mode.label, icon = G.Laptop,
-                tone = host.indicator()) { fleet.open(Panel.Diagnostics(host)) }
+            // What it waits for from the person stands under this in full.
+            val stands = host.standing()
+            Detail(stands, Modifier.testTag("manage-status"), subtitle = line.takeIf { it != stands && (matter == null || colour != ink.warning) }, icon = p.device.sign, tone = host.indicator())
+            if (p.isBridge) {
+                Rule()
+                Fact(t(R.string.connection), host.through() ?: t(R.string.net_directly), Modifier.testTag("manage-connection"), G.Network)
+            }
+            Rule()
+            Detail(t(R.string.net_details), Modifier.testTag("manage-details"), icon = G.Activity) { fleet.open(Panel.Details(host)) }
+            if (host.unreached) {
+                Rule()
+                Detail(t(R.string.net_why), Modifier.testTag("manage-why"), icon = G.CircleQuestionMark) { fleet.open(Panel.Why(host)) }
+            }
         }
-        if (host.failure != null && !host.connecting) ErrorNote(host.failure?.let { t(it.message()) })
+        ErrorNote(matter)
+        if (host.online && host.forgot) Action(t(R.string.net_again), Modifier.testTag("manage-again"), G.RefreshCw, busy = host.neighbours.joining) { fleet.network.again(host) }
+        if (host.hidesScreens) CopyText(t(here(R.string.net_screens, R.string.net_screens_tablet), name), Modifier.testTag("manage-screens"))
+        if (host.online && host.neighbours.older) CopyText(t(R.string.net_older, name), Modifier.testTag("manage-older"))
         // The name keeps what is typed when the field is left.
         fun keep() {
             val changed = p.copy(name = label.trim())
@@ -101,36 +70,61 @@ internal fun Manage(fleet: Fleet, host: Computer) {
         }
         Field(label, t(R.string.name), Modifier.testTag("manage-name").onFocusChanged { if (!it.isFocused) keep() },
             submit = ::keep) { label = it }
-        val latest by androidx.compose.runtime.rememberUpdatedState(::keep)
-        androidx.compose.runtime.DisposableEffect(host) { onDispose { latest() } }
-        Section(t(R.string.connection))
+        val latest by rememberUpdatedState(::keep)
+        DisposableEffect(host) { onDispose { latest() } }
         Group {
             Toggle(t(R.string.connect_on_launch), p.automatic, Modifier.testTag("manage-launch"), icon = G.Plug) { host.change(p.copy(automatic = it)) }
+            Rule()
+            // One that is reached over another computer gets an address of its own here, and stays the one it is.
+            Detail(t(if (p.own) R.string.net_address else R.string.net_address_enter), Modifier.testTag("manage-address"), subtitle = p.endpoint.account.takeIf { p.own }, icon = G.Server) {
+                fleet.open(Address(host))
+            }
+            if (p.own && (p.supportsAlternate || p.alternate.isNotEmpty())) {
+                Rule()
+                Detail(t(R.string.address_alt), Modifier.testTag("manage-alternate"), subtitle = p.alternate.ifEmpty { t(R.string.alternate_hint) }, icon = G.Network,
+                    onClick = if (p.supportsAlternate) ({ fleet.open(AlternateAddress(host)) }) else null)
+            }
             if (p.endpoint.fingerprints.isNotEmpty()) {
                 Rule()
                 Detail(t(R.string.sign_in_again), Modifier.testTag("manage-login"), icon = G.KeyRound) { fleet.signIn(host) }
             }
+        }
+        if (!host.wantsConnection || host.silent) {
+            // What there is to look at stands on this very page.
+            val way = host.wayBack.takeUnless { it == WayBack.Look && host.first === host } ?: WayBack.Connect
+            Action(t(way.words), Modifier.testTag("manage-connect"), G.LogIn) { if (way == WayBack.Connect) connect(host) else back(host) }
+        }
+        if (host.wantsConnection) Action(t(R.string.disconnect), Modifier.testTag("manage-disconnect"), G.LogOut, secondary = true) { host.disconnect() }
+        Action(t(R.string.remove_computer), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
+        if (forget) RemoveComputer(fleet, host) { forget = false }
+    }
+}
+
+/** What carries the connection, by its own name. */
+internal val Connected.carrier: String get() = if (direct != null) "Direct · QUIC" else "SSH"
+
+/** What carries a computer's connection, and what this phone may do there by itself: for whoever wants to know it exactly. */
+@Composable
+internal fun Details(fleet: Fleet, host: Computer) {
+    val p = host.profile
+    val here = (fleet.panel as? Panel.Details)?.host === host && !fleet.locked
+    var revoke by remember(host, p.access, host.connectionId) { mutableStateOf(false) }
+    var removeDirect by remember(host, p.access) { mutableStateOf(false) }
+    var authorize by remember(host.connectionId, p.greeting, p.access) { mutableStateOf(false) }
+    Page(t(R.string.net_details), fleet::back, visibleText(p.name)) {
+        val link = host.link
+        // Over another computer it goes as the connection with that one does.
+        val carries = if (link?.through == null) link else host.hop?.link
+        Group {
+            Detail(if (link == null) host.standing() else listOfNotNull(host.through(), carries?.carrier).joinToString(" · "), Modifier.testTag("details-carrier"),
+                subtitle = carries?.host ?: p.mode.label, icon = G.Network, tone = host.indicator())
             Rule()
-            Detail(t(R.string.connection_ssh), subtitle = p.endpoint.account, icon = G.Server) { fleet.open(Address(host)) }
-            if (p.supportsAlternate) {
-                Rule()
-                Detail(t(R.string.address_alt), Modifier.testTag("manage-alternate"),
-                    subtitle = p.alternate.ifEmpty { t(R.string.alternate_hint) }, icon = G.Network,
-                ) { fleet.open(AlternateAddress(host)) }
-            } else if (p.alternate.isNotEmpty()) {
-                Rule()
-                Detail(t(R.string.address_alt), subtitle = p.alternate, icon = G.Network)
-            }
-            if (p.isBridge && p.simpleRoute) {
-                Rule()
-                if (p.access != null) {
-                    DirectSummary(fleet, host)
-                } else if (p.canEnroll) {
-                    Detail(t(R.string.pair_direct), Modifier.testTag("manage-direct"), subtitle = t(R.string.route_enroll_note), icon = G.Radio,
-                        enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
-                    if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else Detail(t(R.string.route_direct), icon = G.Radio)
-                if (p.access != null && p.canEnroll) {
+            Detail(t(R.string.diagnostics), Modifier.testTag("details-diagnostics"), icon = G.Activity) { fleet.open(Panel.Diagnostics(host)) }
+        }
+        if (p.isBridge && p.own && p.simpleRoute && (p.access != null || p.canEnroll)) Group {
+            if (p.access != null) {
+                DirectSummary(fleet, host)
+                if (p.canEnroll) {
                     Rule()
                     Detail(t(R.string.revoke), Modifier.testTag("manage-revoke"), icon = G.LinkBroken, enabled = host.interactive && host.canUseSSH && !host.revoking,
                         danger = true) { revoke = true }
@@ -140,30 +134,27 @@ internal fun Manage(fleet: Fleet, host: Computer) {
                     Detail(t(R.string.forget_direct), Modifier.testTag("manage-forget-direct"),
                         icon = G.Trash, danger = true, enabled = !host.revoking) { removeDirect = true }
                 }
+            } else {
+                Detail("Moonship Direct", Modifier.testTag("manage-direct"), subtitle = t(R.string.route_enroll_note), icon = G.Radio,
+                    enabled = host.interactive && host.canUseSSH && !host.enrolling) { authorize = true }
+                if (host.enrolling) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
         if (p.endpoint.fingerprints.isNotEmpty()) Fingerprints(p)
-        if (host.wantsConnection) Action(t(R.string.disconnect), Modifier.testTag("manage-disconnect"), G.LogOut, secondary = true) { host.disconnect() }
-        else Action(t(R.string.connect), icon = G.LogIn, onClick = open)
-        Action(t(R.string.remove_computer), Modifier.testTag("manage-forget"), G.Trash, danger = true) { forget = true }
-        if (forget) Confirm(t(R.string.forget_title, p.name), t(R.string.forget_body),
-            t(R.string.remove), { forget = false }, danger = true) { fleet.forget(host) }
-        if (authorize) Confirm(t(R.string.pair_direct), t(R.string.route_enroll_review, p.endpoint.account),
-            t(R.string.pair_direct), { authorize = false }) {
+        if (authorize) Confirm("Moonship Direct", t(R.string.route_enroll_review, p.endpoint.account),
+            t(R.string.connect), { authorize = false }) {
             authorize = false
-            if ((fleet.panel as? Panel.Manage)?.host === host && host.interactive && !fleet.locked) host.enroll(false)
+            if (here && host.interactive) host.enroll(false)
         }
         if (revoke) Confirm(t(R.string.revoke_direct), p.endpoint.account,
             t(R.string.revoke), { revoke = false }, danger = true) {
             revoke = false
-            if (host.profile.access == p.access && (fleet.panel as? Panel.Manage)?.host === host &&
-                !fleet.locked && host.interactive) host.revoke(false)
+            if (host.profile.access == p.access && here && host.interactive) host.revoke(false)
         }
-        if (removeDirect) Confirm(t(R.string.forget_direct), t(R.string.direct_forget_note, p.name),
+        if (removeDirect) Confirm(t(R.string.forget_direct), t(R.string.direct_forget_note, visibleText(p.name)),
             t(R.string.remove), { removeDirect = false }, danger = true) {
             removeDirect = false
-            if (host.profile.access == p.access && (fleet.panel as? Panel.Manage)?.host === host &&
-                !fleet.locked) host.revoke(true)
+            if (host.profile.access == p.access && here) host.revoke(true)
         }
     }
 }
@@ -174,7 +165,7 @@ internal fun Diagnostics(fleet: Fleet, host: Computer) {
     val health = host.health
     Page(t(R.string.diagnostics), fleet::back, host.profile.name) {
         Group {
-            Detail(host.status(), subtitle = host.link?.label ?: host.profile.mode.label, icon = G.Activity, tone = host.indicator())
+            Detail(host.status(), subtitle = host.link?.let { listOfNotNull(host.through(), it.takeIf { link -> link.through == null }?.carrier).joinToString(" · ") } ?: host.profile.mode.label, icon = G.Activity, tone = host.indicator())
             host.keeperLoss?.let { (since, mac) ->
                 var late by remember(since) { mutableStateOf(false) }
                 LaunchedEffect(since) {

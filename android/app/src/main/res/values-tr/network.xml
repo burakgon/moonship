@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- This phone and its computers: the map, the line under a computer's name, what is offered. A tablet has words of its own. -->
+    <string name="net_this_phone">Bu telefon</string>
+    <string name="net_this_tablet">Bu tablet</string>
+    <string name="net_name_phone">Bu Telefonun Adı</string>
+    <string name="net_name_tablet">Bu Tabletin Adı</string>
+    <string name="net_name_about">Bilgisayarlarınız bu adı gösterir.</string>
+    <string name="net_add">Ekle</string>
+    <string name="net_add_all">Tümünü Ekle</string>
+    <string name="net_add_count">Tümünü Ekle (%1$d)</string>
+    <string name="net_add_one">%1$s Bilgisayarını Ekle</string>
+    <string name="net_has_it">%1$s bu bilgisayara bağlı</string>
+    <string name="net_has_one">%1$s bir bilgisayara daha bağlı: %2$s</string>
+    <string name="net_has_more">%1$s %2$d bilgisayara daha bağlı</string>
+    <string name="net_directly">Doğrudan</string>
+    <string name="net_through">%1$s üzerinden</string>
+    <string name="net_connecting">%1$d bilgisayarla bağlantı kuruluyor</string>
+    <!-- Of the computer over whose sessions it stands, and under its name. -->
+    <string name="net_behind">%1$s yanıt vermiyor; %2$s bilgisayarına onun üzerinden ulaşılıyor</string>
+    <string name="net_silent_one">Yanıt vermiyor · %1$s bilgisayarına onun üzerinden ulaşılıyor</string>
+    <string name="net_silent_more">Yanıt vermiyor · %1$d bilgisayara onun üzerinden ulaşılıyor</string>
+    <string name="net_older">%1$s bilgisayarındaki Moonship’i güncelleyin: öteki bilgisayarları da burada görünür.</string>
+    <string name="net_screens">Ekranları görmek için bu telefonun %1$s bilgisayarına doğrudan ulaşması gerekir.</string>
+    <string name="net_screens_tablet">Ekranları görmek için bu tabletin %1$s bilgisayarına doğrudan ulaşması gerekir.</string>
+    <string name="net_and">%1$s ve %2$s</string>
+    <!-- Why a computer is not reached. -->
+    <string name="net_why">Neden Bağlanamıyorum?</string>
+    <string name="net_why_tried">Denenen</string>
+    <string name="net_why_answered">Yanıt</string>
+    <string name="net_why_silent">Yanıt gelmedi: bilgisayara ulaşılamadı.</string>
+    <string name="net_why_look">Bilgisayarda bakın</string>
+    <string name="net_why_open">Moonship açık, bilgisayar uyanık</string>
+    <string name="net_why_awake">Bilgisayar uyanık</string>
+    <string name="net_why_near">Telefon ve bilgisayar aynı ağda ya da Tailscale’de</string>
+    <string name="net_why_near_tablet">Tablet ve bilgisayar aynı ağda ya da Tailscale’de</string>
+    <string name="net_why_listed">Settings › Computers and Phones bu telefonu listeliyor</string>
+    <string name="net_why_listed_tablet">Settings › Computers and Phones bu tableti listeliyor</string>
+    <string name="net_why_login">Mac’te: Uzaktan Oturum Açma açık</string>
+    <string name="net_why_direct">Ayrıntılardaki Adres</string>
+    <string name="net_why_sign_in">Giriş</string>
+    <string name="net_why_code">Kodla</string>
+    <!-- What changed. -->
+    <string name="net_count">Artık bu telefonda %1$d bilgisayar var</string>
+    <string name="net_count_tablet">Artık bu tablette %1$d bilgisayar var</string>
+    <string name="net_gone_one">%1$s artık bu telefonda değil</string>
+    <string name="net_gone_one_tablet">%1$s artık bu tablette değil</string>
+    <string name="net_gone_more">%1$s artık bu telefonda değil</string>
+    <string name="net_gone_more_tablet">%1$s artık bu tablette değil</string>
+    <string name="net_forgot">%1$s bu telefonu artık tanımıyor</string>
+    <string name="net_forgot_tablet">%1$s bu tableti artık tanımıyor</string>
+    <string name="net_other">%1$s adresinde başka bir bilgisayar yanıt veriyor ya da bilgisayar baştan kuruldu. Baştan siz kurduysanız onu buradan kaldırıp yeniden ekleyin.</string>
+    <string name="net_again">Yeniden Bağla</string>
+    <string name="net_restarted">Moonship yeniden başladı</string>
+    <string name="net_review">İncele…</string>
+    <!-- Removing a computer. -->
+    <string name="net_along_one">%1$s onun üzerinden bağlı; o da bu telefondan kalkar.</string>
+    <string name="net_along_one_tablet">%1$s onun üzerinden bağlı; o da bu tabletten kalkar.</string>
+    <string name="net_along_more">%1$s onun üzerinden bağlı; onlar da bu telefondan kalkar.</string>
+    <string name="net_along_more_tablet">%1$s onun üzerinden bağlı; onlar da bu tabletten kalkar.</string>
+    <string name="net_stays">%1$s ile bağlantısı sürer.</string>
+    <string name="net_forgets">%1$s bilgisayarı da bu telefonu unutur.</string>
+    <string name="net_forgets_tablet">%1$s bilgisayarı da bu tableti unutur.</string>
+    <string name="net_shows_on">%1$s şu an bağlı değil; bu telefonu oradan da kaldırana kadar göstermeyi sürdürür: Settings › Computers and Phones.</string>
+    <string name="net_shows_on_tablet">%1$s şu an bağlı değil; bu tableti oradan da kaldırana kadar göstermeyi sürdürür: Settings › Computers and Phones.</string>
+    <string name="net_goes_on">%1$s bu telefonu göstermeyi sürdürür: onu orada da kaldırın, Settings › Computers and Phones’da.</string>
+    <string name="net_goes_on_tablet">%1$s bu tableti göstermeyi sürdürür: onu orada da kaldırın, Settings › Computers and Phones’da.</string>
+    <!-- An agent asks for a change. -->
+    <string name="net_asks">%1$s soruyor</string>
+    <string name="net_asks_change">%1$s bir değişiklik istiyor</string>
+    <string name="net_an_agent">Bir ajan</string>
+    <string name="net_answer">Yanıtla…</string>
+    <string name="net_allow">İzin Ver</string>
+    <string name="net_dont_allow">İzin Verme</string>
+    <string name="net_later_too">Sonradan eklediğiniz bilgisayarlar da gelir.</string>
+    <string name="net_ask_all">Bu telefon bütün bilgisayarlara bağlansın</string>
+    <string name="net_ask_all_tablet">Bu tablet bütün bilgisayarlara bağlansın</string>
+    <string name="net_ask_all_other">%1$s bütün bilgisayarlara bağlansın</string>
+    <string name="net_ask_named">Bu telefon bütün bilgisayarlara bağlansın: %1$s</string>
+    <string name="net_ask_named_tablet">Bu tablet bütün bilgisayarlara bağlansın: %1$s</string>
+    <string name="net_ask_named_other">%1$s bütün bilgisayarlara bağlansın: %2$s</string>
+    <string name="net_ask_add">Bu telefon şu bilgisayara bağlansın: %1$s</string>
+    <string name="net_ask_add_tablet">Bu tablet şu bilgisayara bağlansın: %1$s</string>
+    <string name="net_ask_add_other">%1$s şu bilgisayara bağlansın: %2$s</string>
+    <string name="net_ask_add_more">Bu telefon şu bilgisayarlara bağlansın: %1$s ve %2$s</string>
+    <string name="net_ask_add_more_tablet">Bu tablet şu bilgisayarlara bağlansın: %1$s ve %2$s</string>
+    <string name="net_ask_add_more_other">%1$s şu bilgisayarlara bağlansın: %2$s ve %3$s</string>
+    <string name="net_ask_leave">Bu telefonun şu bilgisayarla bağlantısı kesilsin: %1$s</string>
+    <string name="net_ask_leave_tablet">Bu tabletin şu bilgisayarla bağlantısı kesilsin: %1$s</string>
+    <string name="net_ask_leave_other">%1$s ile şu bilgisayarın bağlantısı kesilsin: %2$s</string>
+    <string name="net_ask_leave_more">Bu telefonun şu bilgisayarlarla bağlantısı kesilsin: %1$s ve %2$s</string>
+    <string name="net_ask_leave_more_tablet">Bu tabletin şu bilgisayarlarla bağlantısı kesilsin: %1$s ve %2$s</string>
+    <string name="net_ask_leave_more_other">%1$s ile şu bilgisayarların bağlantısı kesilsin: %2$s ve %3$s</string>
+    <!-- What carries the connection of a computer, on a page of its own. -->
+    <string name="net_rename">%1$s Bilgisayarını Yeniden Adlandır</string>
+    <string name="net_address">Adres</string>
+    <string name="net_address_enter">Adresini Girin…</string>
+    <string name="net_way_address">Adres Gir</string>
+    <string name="net_way_address_hint">Adresiyle ve oradaki parolanızla</string>
+    <string name="net_unknown">Bu telefon %1$s adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. Telefon onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.</string>
+    <string name="net_unknown_tablet">Bu tablet %1$s adresine daha önce bağlanmadı. Bilgisayar sizinse devam edin. Tablet onu bundan sonra tanır; yerine başka bir bilgisayar yanıt verirse durur.</string>
+    <string name="net_refused_login">Bilgisayar bunu kabul etmedi. Kullanıcıyı ve parolayı denetleyin. Bazı bilgisayarlar yalnızca anahtar kabul eder.</string>
+    <string name="net_upload_to">%1$s bilgisayarına yükle</string>
+    <string name="net_details">Ayrıntılar</string>
+</resources>

@@ -162,7 +162,8 @@ internal fun NoTab(state: WorkspaceState, modifier: Modifier = Modifier) {
     val fleet = state.fleet
     val connect = connecting(fleet)
     val menu = newTabMenu(state)
-    val away = host.failure?.takeIf { !host.online && !host.connecting }
+    val first = host.first
+    val away = first.failure?.takeIf { !host.online && !host.connecting }
     var restarted by remember(host) { mutableStateOf(false) }
     val place = when {
         away != null -> PlaceState.Empty
@@ -173,12 +174,13 @@ internal fun NoTab(state: WorkspaceState, modifier: Modifier = Modifier) {
         null -> if (host.profile.isBridge) PlaceWords(t(R.string.session_no_tab), action = t(R.string.session_new_tab), menu = menu.rows, run = menu.opening)
             else PlaceWords(t(R.string.session_no_tab), action = t(R.string.session_new_terminal)) { state.stateNewTab() }
         Failure.Keeper -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_review)) { restarted = true }
-        Failure.Authentication, Failure.BadKey -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_sign_in)) { fleet.signIn(host) }
-        Failure.Expired, Failure.Installation, Failure.Identity -> PlaceWords(host.profile.name, t(away.message()), t(R.string.pair_scan)) { fleet.open(Pairing(true)) }
-        else -> PlaceWords(host.profile.name, t(away.message()), t(R.string.kit_try_again)) { connect(host) }
+        Failure.Authentication, Failure.BadKey -> PlaceWords(host.profile.name, t(away.message()), t(R.string.session_sign_in)) { fleet.signIn(first) }
+        Failure.Expired, Failure.Forgotten -> PlaceWords(host.profile.name, why(host), t(R.string.net_again)) { fleet.network.again(first) }
+        Failure.Installation, Failure.Identity, Failure.HostKey -> PlaceWords(host.profile.name, why(host), t(R.string.home_computer_settings)) { fleet.open(Panel.Manage(first)) }
+        else -> PlaceWords(host.profile.name, why(host), t(R.string.kit_try_again)) { connect(host) }
     }
     PlaceState(place, host.profile.name, modifier, "no-tab", connect = { connect(host) }, failed = "", empty = words)
-    if (restarted) AskBeside(t(R.string.session_review), listOf(Answer(t(R.string.continue_action), "no-tab-review", danger = false) { host.acceptKeeper() }),
+    if (restarted) AskBeside(t(R.string.session_review), listOf(Answer(t(R.string.continue_action), "no-tab-review", danger = false) { first.acceptKeeper() }),
         { restarted = false }, "no-tab-ask", listOf(t(R.string.keeper_warning)))
 }
 

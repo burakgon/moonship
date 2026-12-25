@@ -66,6 +66,7 @@ import com.bgnresearch.moonship.bridge.Conversation
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.ListMark
 import com.bgnresearch.moonship.bridge.ProjectListing
+import com.bgnresearch.moonship.kit.AtRest
 import com.bgnresearch.moonship.kit.Brand
 import com.bgnresearch.moonship.kit.FOOT_FADE
 import com.bgnresearch.moonship.kit.Hand
@@ -79,6 +80,7 @@ import com.bgnresearch.moonship.kit.PlaceState
 import com.bgnresearch.moonship.kit.PlaceWords
 import com.bgnresearch.moonship.kit.SectionTitle
 import com.bgnresearch.moonship.kit.Type
+import com.bgnresearch.moonship.kit.openMenus
 import com.bgnresearch.moonship.kit.rememberHand
 import com.bgnresearch.moonship.kit.roomIn
 import com.bgnresearch.moonship.kit.toEnd
@@ -96,7 +98,12 @@ internal fun Home(fleet: Fleet, beside: Boolean = false) {
         Welcome(fleet)
         return
     }
-    val hosts = fleet.listed()
+    val carry = rememberCarry(fleet, rememberHand(rememberLazyListState()))
+    val open = remember { OpenRow() }
+    val line = remember { AtRest(fleet.network.line) }.next(fleet.network.line) { carry.hand.rests && open.key == null && openMenus == 0 }
+    // What a person had added comes into the list of all as the line that tells of it goes: what stands under both moves once.
+    val brings = (line as? NetworkLine.Brings)?.these?.takeIf { fleet.listOnly == null }
+    val hosts = fleet.listed().filterNot { brings?.has(it.profile) == true }
     val away = buildSet { for (host in hosts) key(host.id) { if (isAway(host)) add(host.id) } }
     val reading = buildSet { for (host in hosts) key(host.id) { if (isReading(host)) add(host.id) } }
     val lone = hosts.singleOrNull()
@@ -104,7 +111,7 @@ internal fun Home(fleet: Fleet, beside: Boolean = false) {
     Column(Modifier.fillMaxSize()) {
         ListHead(fleet, lone, lone != null && lone.id in away, back)
         SearchRow(fleet, beside)
-        WorkspaceList(fleet, hosts, away, reading, beside, back, Modifier.weight(1f))
+        WorkspaceList(fleet, hosts, away, reading, beside, back, carry, open, line, Modifier.weight(1f))
     }
 }
 
@@ -115,8 +122,8 @@ internal class Listed(val host: Computer, val away: Boolean, val waits: Boolean,
 }
 
 @Composable
-private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>, reading: Set<String>, beside: Boolean, back: (Computer) -> Unit,
-    modifier: Modifier) {
+private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>, reading: Set<String>, beside: Boolean, back: (Computer) -> Unit, carry: ListCarry, open: OpenRow,
+    line: NetworkLine?, modifier: Modifier) {
     val query = fleet.search.trim()
     val prefs = prefs
     Reads(fleet, query)
@@ -125,12 +132,10 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
     LaunchedEffect(query) { refusals.clear() }
     val clock = minutes()
     val zone = planClock(clock / 1000)
-    val open = remember { OpenRow() }
     BackHandler(open.key != null) { open.close() }
     val filters = fleet.filters()
     val filter = if (filters) prefs.listFilter else "all"
-    val state = rememberLazyListState()
-    val carry = rememberCarry(fleet, rememberHand(state))
+    val state = carry.hand.list
     // What lies between two rows is not seen where some are left out: nothing is moved there.
     val page = ListPage(fleet, beside, clock, open, query.isNotEmpty(), { ResetWords.at(it, clock, zone.zone, zone.locale, ending = false) }, back,
         carry.takeIf { query.isEmpty() && filter == "all" })
@@ -173,14 +178,20 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
             keyboard?.hide()
         }
     }
-    val first = shown.firstOrNull()?.let { it.host.id + "/" + it.rows.firstOrNull()?.key }
+    val said = line?.takeIf { query.isEmpty() }
+    val first = if (said != null) NETWORK else shown.firstOrNull()?.let { it.host.id + "/" + it.rows.firstOrNull()?.key }
     Stays(state, query, of = filter + "/" + fleet.listOnly.orEmpty(), first)
     val foot = lone?.takeIf { it.away && !it.none && query.isEmpty() }
+    val bare = lone != null && lone.none || shown.isEmpty()
+    val still = query.isNotEmpty() || prefs.reduceMotion
     Column(modifier.fillMaxWidth()) {
+        // Over the words that stand in the place of rows, where there is none.
+        if (said != null && bare) NetworkRow(fleet.network, said)
         Box(Modifier.weight(1f).fillMaxWidth().then(carry.hand.touch)) {
             val end = if (foot != null) FOOT_FADE else 12.dp + LocalEnd.current
-            Rows(carry, shown, state, end, Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list")) { list ->
-                part(page, list, alone = lone != null, still = query.isNotEmpty() || prefs.reduceMotion, refusals, carry.hand)
+            Rows(carry, shown, state, end, Modifier.fillMaxSize().then(if (foot == null) Modifier.toEnd() else Modifier).testTag("workspace-list"),
+                if (said != null && !bare) ({ NetworkRow(fleet.network, said, if (still) Modifier else Modifier.animateItem()) }) else null) { list ->
+                part(page, list, alone = lone != null, still, refusals, carry.hand)
             }
             if (lone != null && lone.none) NoRow(page, lone, query, filter)
             else if (shown.isEmpty()) PlaceState(PlaceState.Empty, "", tag = "list-place", failed = "", empty = nothing(query, filter))
@@ -190,12 +201,16 @@ private fun WorkspaceList(fleet: Fleet, hosts: List<Computer>, away: Set<String>
     }
 }
 
-/** The rows of the list, with the one that is moved where it is for now: a step of that composes no more than this. */
+/** What the line of the computers goes by in the list. */
+private const val NETWORK = "network"
+
+/** The rows of the list under the line of the computers, [first], with the one that is moved where it is for now: a step of that composes no more than this. */
 @Composable
-private fun Rows(carry: ListCarry, told: List<Listed>, state: LazyListState, end: Dp, modifier: Modifier, part: LazyListScope.(Listed) -> Unit) {
+private fun Rows(carry: ListCarry, told: List<Listed>, state: LazyListState, end: Dp, modifier: Modifier, first: (@Composable LazyItemScope.() -> Unit)?, part: LazyListScope.(Listed) -> Unit) {
     val lists = carry.shown(told)
     SideEffect { carry.composed(lists) }
     LazyColumn(modifier, state, contentPadding = PaddingValues(bottom = end)) {
+        if (first != null) item(NETWORK, NETWORK) { first() }
         for (list in lists) part(list)
         if (carry.spare > 0) item(ListCarry.SPARE, "spare") { Spacer(Modifier.height(with(LocalDensity.current) { carry.spare.toDp() })) }
     }
@@ -307,7 +322,8 @@ private fun ComputerLine(page: ListPage, list: Listed) {
     val host = list.host
     var open by remember { mutableStateOf(false) }
     val name = visibleText(host.profile.name)
-    val state = t(if (!list.away) R.string.online else if (host.connecting) R.string.home_connecting else R.string.not_connected)
+    // Of one that waits for another only the way there is said. That one says what is the matter.
+    val state = if (!list.away) t(R.string.online) else host.takeIf { it.awaits != null }?.through() ?: t(if (host.connecting) R.string.home_connecting else R.string.not_connected)
     Column(Modifier.padding(top = 8.dp)) {
         Box {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -319,12 +335,12 @@ private fun ComputerLine(page: ListPage, list: Listed) {
                     if (!list.away) Box(Modifier.size(7.dp).background(ink.good, CircleShape).semantics { contentDescription = state })
                     else Text(state, color = ink.quiet, style = Type.row, maxLines = 1, softWrap = false)
                 }
-                if (list.away && !host.connecting) Word(t(wayBack(host.failure, host.needsLogin).words), "connect-" + host.id) { page.connect(host) }
+                if (list.away && !host.connecting) Word(t(host.wayBack.words), "connect-" + host.id) { page.connect(host) }
             }
             MenuPopup(open, { open = false }) { computerRows(page.fleet, host, page.connect) }
         }
         // That it cannot be reached is said by the line; what it asks of the person is not.
-        if (list.away && wayBack(host.failure, host.needsLogin) != WayBack.Connect) why(host)?.let {
+        if (list.away) (if (host.wayBack != WayBack.Connect) why(host) else page.fleet.behind(host))?.let {
             NameText(it, Modifier.padding(horizontal = Measure.margin).padding(bottom = 6.dp), color = ink.muted, style = Type.second)
         }
     }
@@ -357,10 +373,11 @@ private fun WaysIn(page: ListPage, host: Computer) = Column {
     }
 }
 
-/** A word that is pressed at the end of a line. */
+/** A word that is pressed at the end of a line. It is called [spoken] for whoever does not see the line. */
 @Composable
-private fun Word(words: String, tag: String, run: () -> Unit) =
-    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run).testTag(tag)
+internal fun Word(words: String, tag: String, spoken: String = words, run: () -> Unit) =
+    Box(Modifier.heightIn(min = Measure.target).clip(RoundedCornerShape(ListSize.corner)).clickable(role = Role.Button, onClick = run)
+        .semantics { if (spoken != words) contentDescription = spoken }.testTag(tag)
         .padding(horizontal = Measure.margin), contentAlignment = Alignment.Center) {
         Text(words, color = Brand.word, style = Type.heading, maxLines = 1, softWrap = false)
     }
@@ -403,15 +420,26 @@ private fun nothing(query: String, filter: String): PlaceWords {
 
 /** What a computer that is away needs before it is there again. Reaching for it once more helps only where nothing has to be settled first. */
 internal enum class WayBack(@param:StringRes val words: Int) {
-    Connect(R.string.connect), SignIn(R.string.home_sign_in), Scan(R.string.home_scan), Review(R.string.home_review)
+    Connect(R.string.connect), SignIn(R.string.home_sign_in), Review(R.string.home_review), Again(R.string.net_again), Look(R.string.line_review);
+
+    /** The same at the end of a row, whose words say already what there is to review. */
+    @get:StringRes val short get() = if (this == Review) R.string.net_review else words
 }
 
 internal fun wayBack(failure: Failure?, needsLogin: Boolean): WayBack = when (failure) {
     Failure.Keeper -> WayBack.Review
     Failure.Authentication, Failure.BadKey -> WayBack.SignIn
-    Failure.Expired, Failure.Installation, Failure.Identity -> WayBack.Scan
+    Failure.Expired, Failure.Forgotten -> WayBack.Again
+    // Its address, and taking it off this phone, stand on its page.
+    Failure.Installation, Failure.Identity, Failure.HostKey -> WayBack.Look
     else -> if (needsLogin) WayBack.SignIn else WayBack.Connect
 }
+
+/** The one that has to be there first: the computer in between, where nothing leads to this one but through it and it is away. */
+internal val Computer.first get() = takeUnless { online }?.gate ?: this
+
+/** What it needs, or the computer in between before it. */
+internal val Computer.wayBack get() = first.let { if (it.forgot) WayBack.Again else wayBack(it.failure, it.needsLogin) }
 
 /** The way back of a computer, the same from its button, its menu and any of its rows. */
 @Composable
@@ -425,10 +453,11 @@ internal fun waysBack(fleet: Fleet): (Computer) -> Unit {
         }
     }
     return { host ->
-        when (wayBack(host.failure, host.needsLogin).takeUnless { host.connecting } ?: WayBack.Connect) {
-            WayBack.Review -> review = host.id
-            WayBack.SignIn -> fleet.signIn(host)
-            WayBack.Scan -> fleet.open(Pairing(true))
+        when (host.wayBack.takeUnless { host.connecting } ?: WayBack.Connect) {
+            WayBack.Review -> review = host.first.id
+            WayBack.SignIn -> fleet.signIn(host.first)
+            WayBack.Again -> fleet.network.again(host.first)
+            WayBack.Look -> fleet.open(Panel.Manage(host.first))
             WayBack.Connect -> connect(host)
         }
     }
@@ -449,7 +478,7 @@ internal suspend fun Computer.arrives() { snapshotFlow { interactive || !connect
 /** The way back of the one computer a page is of, at the foot of what is still known of it. */
 @Composable
 internal fun WayBackFoot(host: Computer, back: (Computer) -> Unit) = PageFoot(line = why(host)) {
-    MainAction(t(if (host.connecting) R.string.home_connecting else wayBack(host.failure, host.needsLogin).words), tag = "connect-" + host.id, busy = host.connecting) {
+    MainAction(t(if (host.connecting) R.string.home_connecting else host.wayBack.words), tag = "connect-" + host.id, busy = host.connecting) {
         back(host)
     }
 }
@@ -457,11 +486,21 @@ internal fun WayBackFoot(host: Computer, back: (Computer) -> Unit) = PageFoot(li
 /** The whole of a page whose one computer is away, where nothing is known of it: why, and the way back. */
 @Composable
 internal fun awayWords(host: Computer, back: (Computer) -> Unit) = PlaceWords(t(R.string.kit_offline, visibleText(host.profile.name)), why(host),
-    t(wayBack(host.failure, host.needsLogin).words), G.WifiOff) { back(host) }
+    t(host.wayBack.words), G.WifiOff) { back(host) }
 
 /** Why a computer is away, where that is known. */
 @Composable
-internal fun why(host: Computer): String? = if (host.connecting) null else host.failure?.let { t(if (it == Failure.Keeper) R.string.home_anew else it.message()) }
+internal fun why(host: Computer): String? {
+    val first = host.first
+    val refusal = host.refusal
+    return when {
+        host.connecting -> null
+        first.forgot -> t(here(R.string.net_forgot, R.string.net_forgot_tablet), visibleText(first.profile.name))
+        host.failure == Failure.Refused && refusal != null -> saidSentences(refusal)
+        first.wayBack == WayBack.Look -> t(R.string.net_other, first.profile.endpoint.networkHost)
+        else -> first.failure?.let { t(if (it == Failure.Keeper) R.string.home_anew else it.message()) }
+    }
+}
 
 /** Whether [host] is away for the person: at once where nothing reaches for it, and only after a moment where the link is made anew, so that a short break changes
  * nothing in the list. */

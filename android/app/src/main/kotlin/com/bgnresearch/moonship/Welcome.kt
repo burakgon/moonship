@@ -78,7 +78,7 @@ private fun Brand(short: Boolean, compact: Boolean = false) {
 
 @Composable
 private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
-    // 0.31: two ways first, in words; SSH, keys and finding computers on the network under "Connect Another Way (SSH)…".
+    // The two ways that need no more than the computer's code come first.
     var other by remember { mutableStateOf(false) }
     Action(t(R.string.pair_scan), icon = G.ScanQrCode, modifier = Modifier.testTag("welcome-pair")) {
         fleet.open(Pairing(scanner = true))
@@ -92,7 +92,7 @@ private fun NewConnection(fleet: Fleet, compact: Boolean = false) {
             subtitle = if (compact) null else t(R.string.discover_hint), icon = G.Wifi,
         ) { fleet.open(DiscoveryPage(fleet)) }
         Rule()
-        Detail(t(R.string.sign_in_ssh), icon = G.KeyRound, modifier = Modifier.testTag("sign-in-ssh")) {
+        Detail(t(R.string.net_way_address), Modifier.testTag("sign-in-ssh"), subtitle = if (compact) null else t(R.string.net_way_address_hint), icon = G.LogIn) {
             fleet.open(Address())
         }
     }

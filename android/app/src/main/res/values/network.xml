@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- This phone and its computers: the map, the line under a computer's name, what is offered. A tablet has words of its own. -->
+    <string name="net_this_phone">This phone</string>
+    <string name="net_this_tablet">This tablet</string>
+    <string name="net_name_phone">Name of This Phone</string>
+    <string name="net_name_tablet">Name of This Tablet</string>
+    <string name="net_name_about">Your computers show this name.</string>
+    <string name="net_add">Add</string>
+    <string name="net_add_all">Add All</string>
+    <string name="net_add_count">Add All %1$d</string>
+    <string name="net_add_one">Add %1$s</string>
+    <string name="net_has_it">%1$s is connected with it</string>
+    <string name="net_has_one">%1$s has one more computer: %2$s</string>
+    <string name="net_has_more" tools:ignore="PluralsCandidate">%1$s has %2$d more computers</string>
+    <string name="net_directly">Directly</string>
+    <string name="net_through">Through %1$s</string>
+    <string name="net_connecting" tools:ignore="PluralsCandidate">Connecting to %1$d computers</string>
+    <!-- Of the computer over whose sessions it stands, and under its name. -->
+    <string name="net_behind">%1$s does not answer, and %2$s is reached through it</string>
+    <string name="net_silent_one">Does not answer · %1$s is reached through it</string>
+    <string name="net_silent_more" tools:ignore="PluralsCandidate">Does not answer · %1$d computers are reached through it</string>
+    <string name="net_older">Update Moonship on %1$s to have its other computers here.</string>
+    <string name="net_screens">Its screens can be seen once this phone reaches %1$s directly.</string>
+    <string name="net_screens_tablet">Its screens can be seen once this tablet reaches %1$s directly.</string>
+    <string name="net_and">%1$s and %2$s</string>
+    <!-- Why a computer is not reached. -->
+    <string name="net_why">Why Can’t I Connect?</string>
+    <string name="net_why_tried">What was tried</string>
+    <string name="net_why_answered">What answered</string>
+    <string name="net_why_silent">No answer: the computer was not reached.</string>
+    <string name="net_why_look">Look on the computer</string>
+    <string name="net_why_open">Moonship is open, the computer is awake</string>
+    <string name="net_why_awake">The computer is awake</string>
+    <string name="net_why_near">The phone and the computer are on one network, or both on Tailscale</string>
+    <string name="net_why_near_tablet">The tablet and the computer are on one network, or both on Tailscale</string>
+    <string name="net_why_listed">Settings › Computers and Phones lists this phone</string>
+    <string name="net_why_listed_tablet">Settings › Computers and Phones lists this tablet</string>
+    <string name="net_why_login">On a Mac: Remote Login is on</string>
+    <string name="net_why_direct">Address in Details</string>
+    <string name="net_why_sign_in">Sign-In</string>
+    <string name="net_why_code">By code</string>
+    <!-- What changed. -->
+    <string name="net_count" tools:ignore="PluralsCandidate">%1$d computers are on this phone now</string>
+    <string name="net_count_tablet" tools:ignore="PluralsCandidate">%1$d computers are on this tablet now</string>
+    <string name="net_gone_one">%1$s is no longer on this phone</string>
+    <string name="net_gone_one_tablet">%1$s is no longer on this tablet</string>
+    <string name="net_gone_more">%1$s are no longer on this phone</string>
+    <string name="net_gone_more_tablet">%1$s are no longer on this tablet</string>
+    <string name="net_forgot">%1$s no longer knows this phone</string>
+    <string name="net_forgot_tablet">%1$s no longer knows this tablet</string>
+    <string name="net_other">Another computer answers at %1$s, or it was set up anew. If you set it up anew, remove it here and add it again.</string>
+    <string name="net_again">Connect Again</string>
+    <string name="net_restarted">Moonship restarted</string>
+    <string name="net_review">Review…</string>
+    <!-- Removing a computer. -->
+    <string name="net_along_one">%1$s is reached through it and leaves this phone too.</string>
+    <string name="net_along_one_tablet">%1$s is reached through it and leaves this tablet too.</string>
+    <string name="net_along_more">%1$s are reached through it and leave this phone too.</string>
+    <string name="net_along_more_tablet">%1$s are reached through it and leave this tablet too.</string>
+    <string name="net_stays">It stays connected with %1$s.</string>
+    <string name="net_forgets">%1$s forgets this phone too.</string>
+    <string name="net_forgets_tablet">%1$s forgets this tablet too.</string>
+    <string name="net_shows_on">%1$s is not connected now, so it goes on showing this phone until you remove it there too, in Settings › Computers and Phones.</string>
+    <string name="net_shows_on_tablet">%1$s is not connected now, so it goes on showing this tablet until you remove it there too, in Settings › Computers and Phones.</string>
+    <string name="net_goes_on">%1$s goes on showing this phone: remove it there too, in Settings › Computers and Phones.</string>
+    <string name="net_goes_on_tablet">%1$s goes on showing this tablet: remove it there too, in Settings › Computers and Phones.</string>
+    <!-- An agent asks for a change. -->
+    <string name="net_asks">%1$s asks</string>
+    <string name="net_asks_change">%1$s asks for a change</string>
+    <string name="net_an_agent">An agent</string>
+    <string name="net_answer">Answer…</string>
+    <string name="net_allow">Allow</string>
+    <string name="net_dont_allow">Don’t Allow</string>
+    <string name="net_later_too">Computers you add later come too.</string>
+    <string name="net_ask_all">Connect this phone with all computers</string>
+    <string name="net_ask_all_tablet">Connect this tablet with all computers</string>
+    <string name="net_ask_all_other">Connect %1$s with all computers</string>
+    <string name="net_ask_named">Connect this phone with all computers: %1$s</string>
+    <string name="net_ask_named_tablet">Connect this tablet with all computers: %1$s</string>
+    <string name="net_ask_named_other">Connect %1$s with all computers: %2$s</string>
+    <string name="net_ask_add">Connect this phone with %1$s</string>
+    <string name="net_ask_add_tablet">Connect this tablet with %1$s</string>
+    <string name="net_ask_add_other">Connect %1$s with %2$s</string>
+    <string name="net_ask_add_more">Connect this phone with %1$s and %2$s</string>
+    <string name="net_ask_add_more_tablet">Connect this tablet with %1$s and %2$s</string>
+    <string name="net_ask_add_more_other">Connect %1$s with %2$s and %3$s</string>
+    <string name="net_ask_leave">Disconnect this phone from %1$s</string>
+    <string name="net_ask_leave_tablet">Disconnect this tablet from %1$s</string>
+    <string name="net_ask_leave_other">Disconnect %1$s from %2$s</string>
+    <string name="net_ask_leave_more">Disconnect this phone from %1$s and %2$s</string>
+    <string name="net_ask_leave_more_tablet">Disconnect this tablet from %1$s and %2$s</string>
+    <string name="net_ask_leave_more_other">Disconnect %1$s from %2$s and %3$s</string>
+    <!-- What carries the connection of a computer, on a page of its own. -->
+    <string name="net_rename">Rename %1$s</string>
+    <string name="net_address">Address</string>
+    <string name="net_address_enter">Enter Its Address…</string>
+    <string name="net_way_address">Enter an Address</string>
+    <string name="net_way_address_hint">With its address and your password there</string>
+    <string name="net_unknown">This phone has not been connected with %1$s before. Go on if the computer is yours. The phone knows it from then on, and stops if another one answers in its place.</string>
+    <string name="net_unknown_tablet">This tablet has not been connected with %1$s before. Go on if the computer is yours. The tablet knows it from then on, and stops if another one answers in its place.</string>
+    <string name="net_refused_login">The computer refused it. Check the user and the password. Some computers take only a key.</string>
+    <string name="net_upload_to">Upload to %1$s</string>
+    <string name="net_details">Details</string>
+</resources>

@@ -40,7 +40,6 @@ internal class DirectoryOrigin(
 ) {
     val valid get() = host.canReadServices && host.connectionId == token &&
         if (direct != null) host.allows(direct) else host.link?.login?.ssh === ssh && ssh?.active == true
-    val transport get() = if (direct != null) "Direct" else "SSH"
 }
 
 private suspend fun Computer.directory(): Pair<DirectoryOrigin, List<TailComputer>> {
@@ -52,7 +51,7 @@ private suspend fun Computer.directory(): Pair<DirectoryOrigin, List<TailCompute
     return DirectoryOrigin(this, token, direct = result.path) to result.value
 }
 
-internal class Confirmation(val host: Computer, val transport: String, val latency: Double? = null)
+internal class Confirmation(val host: Computer, val latency: Double? = null)
 
 internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
     var mode by mutableStateOf(DiscoveryMode.Local)
@@ -73,7 +72,7 @@ internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
 
     val active get() = fleet.panel === this && !fleet.locked
     val authorized get() = active && origin?.valid != false
-    val sources get() = fleet.saved.filter { it.canReadServices }
+    val sources get() = fleet.saved.filter { it.canReadServices && it.link?.through == null }
 
     fun selectMode(new: DiscoveryMode) {
         if (!active || new == mode) return
@@ -160,14 +159,14 @@ internal class DiscoveryPage(val fleet: Fleet) : TaskPanel(), PrivatePanel {
     fun confirm(row: TailComputer): Confirmation? {
         val from = origin ?: return null
         if (!from.valid) return null
-        if (row.source) return Confirmation(from.host, from.transport)
+        if (row.source) return Confirmation(from.host)
         for (host in sources) {
             val live = host.link
-            if (host.interactive && live != null && row.matches(live.host))
-                return Confirmation(host, if (live.direct == null) "SSH" else "Direct")
+            // Of one that is reached over another nobody knows here where it answers.
+            if (host.interactive && live != null && live.through == null && row.matches(live.host)) return Confirmation(host)
             val proof = checks[host]
             if (proof != null && proof.row === row && host.allows(proof.path))
-                return Confirmation(host, "Direct", proof.latency)
+                return Confirmation(host, proof.latency)
         }
         return null
     }

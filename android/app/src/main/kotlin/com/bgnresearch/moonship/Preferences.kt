@@ -39,6 +39,10 @@ class Preferences(context: Context) {
     var alerts by mutableStateOf(file.getBoolean("alerts", false))
         private set
 
+    /** The computers that a person took off this phone, or whose offer they put away, by their installation: no line offers one of these again. */
+    internal var passed by mutableStateOf(file.getStringSet("passed", null).orEmpty().toSet())
+        private set
+
     internal var unreadRelease by mutableStateOf(file.getInt("readRelease", 0) < BuildConfig.VERSION_CODE)
         private set
     /** How much of an agent's work a chat shows (0.29, as the window's "Chats show"): everything, hide (what worked folds
@@ -74,6 +78,14 @@ class Preferences(context: Context) {
     internal fun hideDone(value: Boolean) {
         hideDone = value
         file.edit { putBoolean("hideDone", value) }
+    }
+
+    /** [put] away, or wanted again. */
+    internal fun pass(computers: Collection<String>, put: Boolean) {
+        val next = if (put) passed + computers else passed - computers.toSet()
+        if (next == passed) return
+        passed = next
+        file.edit { putStringSet("passed", next) }
     }
 
     internal companion object {
@@ -116,12 +128,10 @@ fun Failure.message(): Int = when (this) {
     Failure.Timeout -> R.string.failure_timeout
     Failure.Overflow -> R.string.failure_overflow
     Failure.Denied -> R.string.failure_denied
-    Failure.Identity -> R.string.failure_identity
-    Failure.Expired -> R.string.failure_expired
+    Failure.Identity, Failure.HostKey, Failure.Installation -> R.string.failure_identity
+    Failure.Expired, Failure.Forgotten -> R.string.failure_forgotten
     Failure.Authentication -> R.string.failure_auth
-    Failure.HostKey -> R.string.failure_host_key
     Failure.Keeper -> R.string.failure_keeper
-    Failure.Installation -> R.string.failure_installation
     Failure.BadKey -> R.string.failure_key
     Failure.Proxy -> R.string.failure_proxy
     Failure.Channel -> R.string.failure_channel
@@ -133,5 +143,4 @@ fun Failure.message(): Int = when (this) {
     Failure.CannotWrite -> R.string.failure_write
     Failure.NotFound -> R.string.failure_not_found
     Failure.Refused -> R.string.failure_refused
-    Failure.Forgotten -> R.string.failure_forgotten
 }

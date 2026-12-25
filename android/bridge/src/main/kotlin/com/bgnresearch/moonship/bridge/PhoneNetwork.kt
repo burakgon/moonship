@@ -199,7 +199,7 @@ internal fun installationOf(digits: String): String? {
 /** Whether these are the 32 hexadecimal digits by which a phone or a computer tells itself from every other. */
 fun isDeviceId(text: String) = text.length == 32 && text.all { it in '0'..'9' || it in 'a'..'f' }
 
-/** What another device says, as it may be shown: on one line, at most [most] characters, with none that shows nothing or turns the text round it. The joiners
+/** What a device is called or says, as it may be shown: on one line, at most [most] characters, with none that shows nothing or turns the text round it. The joiners
  * stay: Persian words and many emoji are written with them. */
 fun oneLine(text: String, most: Int = 400): String {
     val line = buildString {
@@ -211,8 +211,8 @@ fun oneLine(text: String, most: Int = 400): String {
             }
         }
     }
-    val words = line.split(' ').filter(String::isNotEmpty).joinToString(" ").take(most)
-    return (if (words.lastOrNull()?.isHighSurrogate() == true) words.dropLast(1) else words).trimEnd()
+    val words = line.split(' ').filter(String::isNotEmpty).joinToString(" ")
+    return if (words.codePointCount(0, words.length) <= most) words else words.substring(0, words.offsetByCodePoints(0, most)).trimEnd()
 }
 
 internal fun networkQuestion(phone: PhoneCard, wishes: List<PhoneWish>): String {

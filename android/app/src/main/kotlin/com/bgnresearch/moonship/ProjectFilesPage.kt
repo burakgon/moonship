@@ -59,7 +59,7 @@ internal class ProjectFilesPage(
     /** A file as the list has it: "server/src/lib.rs". */
     fun shown(of: ProjectEditor): String = tab?.shown ?: (if (among.isEmpty()) null else repository(of))?.let { it.name + "/" + of.path } ?: of.path
     private val greeting = host.profile.greeting
-    private val account = host.profile.endpoint.user
+    private val account = host.profile.account
 
     /** What is written on this device and not open here: in files of this project first, then in all others of the computer. */
     val waiting: List<ProjectEditor> get() {
@@ -100,7 +100,7 @@ internal class ProjectFilesPage(
         private set
     var overflow by mutableStateOf(false)
     /** The Terminal is still the one that this page was opened from. */
-    private val stands get() = greeting != null && !terminal.raw && host.profile.greeting == greeting && host.profile.endpoint.user == account &&
+    private val stands get() = greeting != null && !terminal.raw && host.profile.greeting == greeting && host.profile.account == account &&
         host.sessions[terminal.id] === terminal && (terminal.active || single) && !terminal.closing && !terminal.ended && terminal.facts.exitStatus == null
     val sameTarget get() = stands && (home.repository != null || terminal.facts.folder == folder)
     val online get() = sameTarget && host.interactive

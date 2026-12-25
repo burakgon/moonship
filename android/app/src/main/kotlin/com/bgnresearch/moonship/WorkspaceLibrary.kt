@@ -49,6 +49,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
     private fun install(next: ProjectListing?) {
         snapshot = next
         read = true
+        host.neighbours.listed(next?.network)
         if (next == null) return
         told++
         host.app.starts.listed(host.id, next)

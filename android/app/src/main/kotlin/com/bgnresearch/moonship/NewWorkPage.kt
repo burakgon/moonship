@@ -107,7 +107,7 @@ internal fun NewWorkScreen(fleet: Fleet, page: NewWork) {
     LaunchedEffect(page.reaches, host) {
         if (!page.reaches || host == null) return@LaunchedEffect
         page.reaches = false
-        if (!host.online && !host.connecting && wayBack(host.failure, host.needsLogin) == WayBack.Connect) connect(host)
+        if (!host.online && !host.connecting && host.wayBack == WayBack.Connect) connect(host)
     }
     val rest: () -> Unit = {
         keyboard?.hide()

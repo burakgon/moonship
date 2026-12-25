@@ -6,7 +6,7 @@ import kotlin.math.roundToLong
 
 /** Measurements deliberately use a closed vocabulary. No profile, address,
  * terminal identifier, error message, key or wall-clock timestamp belongs here. */
-internal enum class LinkTransport { Direct, SSH }
+internal enum class LinkTransport { Direct, SSH, Through }
 
 internal enum class LinkEvent(@param:StringRes val title: Int) {
     Verifying(R.string.events_verifying),

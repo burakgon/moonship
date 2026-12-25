@@ -113,7 +113,7 @@ internal fun DirectSettings(fleet: Fleet, form: DirectPreferences) {
     Page("Moonship Direct", fleet::back, original.name, max = 560.dp) {
         Group {
             val path = host.link
-            Detail(host.status(), subtitle = path?.let { "${it.label} · ${it.host}" } ?: original.endpoint.account,
+            Detail(host.status(), subtitle = path?.takeIf { it.through == null }?.let { "${it.carrier} · ${it.host}" } ?: original.endpoint.account,
                 icon = G.Laptop, tone = host.indicator())
             Rule()
             val expires = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(access.ticket.expires * 1_000))

@@ -43,7 +43,7 @@
     <string name="file_replace">Değiştir</string>
     <string name="file_case">Büyük/Küçük Harf Duyarlı</string>
     <string name="file_unsupported_open">Dosyayı açabilecek uygulama yok.</string>
-    <string name="file_sftp_missing">Dosyalar için güncel bir Direct yardımcısı veya SSH oturumu gerekiyor.</string>
+    <string name="file_sftp_missing">Dosyalarını görmek için bu bilgisayardaki Moonship’i güncelleyin ya da oraya giriş yapın.</string>
     <string name="file_drop">İncelemek için bir dosya bırakın</string>
     <string name="picture_zoom_in">Yakınlaştır</string>
     <string name="picture_zoom_out">Uzaklaştır</string>

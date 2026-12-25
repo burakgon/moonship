@@ -1,8 +1,4 @@
 <resources>
-    <plurals name="terminal_count">
-        <item quantity="one">%1$d Terminal</item>
-        <item quantity="other">%1$d Terminal</item>
-    </plurals>
     <string name="terminal_access">Terminal %1$d, %2$s</string>
     <string name="terminal_end">Program %1$d durum koduyla sona erdi</string>
     <string name="terminal_find">Terminal’de Bul</string>

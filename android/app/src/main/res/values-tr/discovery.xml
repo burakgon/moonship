@@ -1,8 +1,8 @@
 <resources>
-    <string name="discover_title">Bilgisayar Bul</string>
-    <string name="discover_hint">Yerel ağ veya Tailscale</string>
+    <string name="discover_title">Yakındakini Bul</string>
+    <string name="discover_hint">Bu ağda ya da Tailscale’de</string>
     <string name="discover_local">Yakında</string>
-    <string name="discover_local_hint">Bu ağda Moonship veya SSH paylaşan bilgisayarları bulun. Bu ekrandan ayrılınca arama durur.</string>
+    <string name="discover_local_hint">Bu sayfa açık kaldığı sürece bu ağda kendini duyuran bilgisayarları bulur.</string>
     <string name="discover_start">Bu Ağda Ara</string>
     <string name="discover_stop">Aramayı Durdur</string>
     <string name="discover_wait">Bilgisayarlar aranıyor. Bilgisayarda Moonship’i açık tutun veya aşağıdan adresini girin.</string>
@@ -16,17 +16,17 @@
     <string name="discover_imported">Dosyadan alınan durum</string>
     <string name="discover_import_hint">%1$s çıktısını içeren bir dosya seçin. Moonship dosyayı bu cihazda okur ve kopyasını saklamaz.</string>
     <string name="discover_file_failed">En fazla 4 MB olan güncel bir Tailscale durum JSON dosyası seçin.</string>
-    <string name="discover_review">Adres seçimi bağlantı formunu doldurur. Giriş yapmadan önce bilgisayarı doğrularsınız.</string>
+    <string name="discover_review">Adresini doldurmak için bir bilgisayar seçin. Sonra oraya giriş yaparsınız.</string>
     <string name="discover_change">Kaynağı değiştir</string>
-    <string name="discover_verified_only">Yalnızca Doğrulananlar</string>
+    <string name="discover_verified_only">Yalnızca Yanıt Verenler</string>
     <string name="discover_online">Çevrimiçi bilgisayarlar</string>
     <string name="discover_export">Dosya alındığında çevrimiçi</string>
-    <string name="discover_tail_services">Çevrimiçi, Tailscale’e bağlı demektir. Otomatik kontrol yalnızca daha önce eşleştirdiğiniz bilgisayarlarda yapılır.</string>
+    <string name="discover_tail_services">Çevrimiçi, Tailscale’e bağlı demektir. Moonship yalnızca bu telefonun tanıdığı bilgisayarlara kendiliğinden bakar.</string>
     <string name="discover_offline">Bu adresler bir dosyadan alındı. Bağlantılar kontrol edilmedi.</string>
-    <string name="discover_not_checked">Hizmet doğrulanmadı</string>
-    <string name="discover_confirmed">Doğrulandı · %1$s</string>
-    <string name="discover_advertised">SSH anahtarı duyuruldu</string>
-    <string name="discover_direct_hint">Direct ile eşleştirmek için bu bilgisayardaki kodu tarayın veya adresi SSH bağlantısında kullanın.</string>
-    <string name="discover_use">Adresi SSH için Kullan</string>
+    <string name="discover_not_checked">Denetlenmedi</string>
+    <string name="discover_confirmed">Yanıt veriyor</string>
+    <string name="discover_advertised">Oraya giriş yapılabilir</string>
+    <string name="discover_direct_hint">Bu bilgisayarın gösterdiği kodu tarayın ya da adresiyle giriş yapın.</string>
+    <string name="discover_use">Bu Adresi Kullan</string>
     <string name="discover_open">%1$s Bilgisayarını Aç</string>
 </resources>

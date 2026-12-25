@@ -80,7 +80,7 @@ internal fun WebReview(link: WebInvitation, close: () -> Unit) {
     val ways = remember(link) { LinkWay.of(url, site, link.available) }
     val name = visibleText(link.name)
     val unsure = t(R.string.link_unconfirmed)
-    val told = mapOf(WebInvitation.Result.Opened to t(R.string.link_opened, name), WebInvitation.Result.Denied to t(R.string.link_refused, name),
+    val told = mapOf(WebInvitation.Result.Opened to t(R.string.link_opened, name), WebInvitation.Result.Denied to t(if (host.neighbours.older) R.string.link_refused_older else R.string.link_refused, name),
         WebInvitation.Result.Changed to t(R.string.link_changed, name))
     fun open(way: LinkWay) {
         when (way) {

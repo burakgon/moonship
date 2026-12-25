@@ -1,7 +1,9 @@
 package com.bgnresearch.moonship.kit
 
 import androidx.compose.ui.geometry.Offset
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,5 +32,26 @@ class SettledTest {
         assertFalse(button.now)
         now += 350
         assertTrue(button.now)
+    }
+
+    @Test fun aLineThatComesByItselfWaitsUntilNobodyTouchesTheList() {
+        var rests = false
+        val line = AtRest<String>(null)
+        assertNull(line.next("3 more") { rests })
+        rests = true
+        assertEquals("3 more", line.next("3 more") { rests })
+        // What it says changes in its place, under a finger as well.
+        rests = false
+        assertEquals("they come", line.next("they come") { rests })
+        assertEquals("they come", line.next(null) { rests })
+        rests = true
+        assertNull(line.next(null) { rests })
+    }
+
+    /** Each touch would have the whole list composed anew. */
+    @Test fun whetherTheListIsTouchedIsAskedOnlyWhereSomethingComesOrGoes() {
+        val asks = { throw AssertionError("nothing comes or goes") }
+        assertEquals("3 more", AtRest("3 more").next("3 more", asks))
+        assertNull(AtRest<String>(null).next(null, asks))
     }
 }

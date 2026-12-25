@@ -6,7 +6,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -73,8 +72,8 @@ internal abstract class EmulatorClient {
 
     /** A computer's own page: where its name, its address and its login are, and where it is removed. */
     protected fun manage(computer: Computer) {
-        fromMore("more-computer-menu-${computer.id}")
-        ui.onNodeWithText(context.getString(R.string.more_address)).performClick()
+        fromMore("more-computers")
+        click("more-computer-${computer.id}")
     }
 
     /** Moonship began anew on the computer, and the line over the keys says so: its new terminals are there after a yes, and nothing is reached before that. */
@@ -104,6 +103,7 @@ internal abstract class EmulatorClient {
         click("sign-in-ssh")
         ui.onNodeWithTag("ssh-host").performTextInput("10.0.2.2")
         ui.onNodeWithTag("ssh-user").performTextInput("guest")
+        click("ssh-details")
         ui.onNodeWithTag("ssh-port").performTextReplacement(auth.getInt("port").toString())
         click("probe-host")
         waitFor("review host key") { (fleet.panel as? Address)?.review != null }

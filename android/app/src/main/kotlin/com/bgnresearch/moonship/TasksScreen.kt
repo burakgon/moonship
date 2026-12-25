@@ -81,7 +81,7 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
         val open = remember { OpenRow() }
         // No row here is swiped, and none sleeps until a time.
         val list = ListPage(fleet, LocalFrame.current.panes, minutes(), open, searching = false, at = { "" }, connect = ways.back)
-        val parts = hosts.mapIndexed { at, host -> TaskPart(host, places[at], host.id in away, several = lone == null, listed) }
+        val parts = hosts.mapIndexed { at, host -> TaskPart(host, places[at], host.id in away, several = lone == null, listed, behind = host.awaits?.id in away) }
         var pulled by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         PullToRefreshBox(pulled, {
@@ -175,12 +175,12 @@ internal fun taskWays(fleet: Fleet, ofList: Boolean): TaskWays {
 }
 
 /** What the list has of one computer. [several]: it is one of more; [listed]: some task is in the list, else one sentence in the middle says for all of them that there
- * is none. */
-private class TaskPart(val host: Computer, val place: PlaceState, val away: Boolean, val several: Boolean, listed: Boolean) {
+ * is none; [behind]: it waits for another one that is away as well and has a line that says so. */
+private class TaskPart(val host: Computer, val place: PlaceState, val away: Boolean, val several: Boolean, listed: Boolean, behind: Boolean) {
     val book = host.schedule
     val tasks = book.tasks.orEmpty()
     /** It is away, or did not answer. Where it is the only one, the head and the foot say that it is away. */
-    val net = if (away) several else book.failed && (several || listed)
+    val net = if (away) several && !behind else book.failed && (several || listed)
     /** What it said instead of its tasks, or why it runs none of them. */
     val word = if (away || book.failed || !several && !listed) null else book.refused ?: book.warning
     /** What stands in the place of its tasks. */

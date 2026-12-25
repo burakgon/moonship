@@ -42,6 +42,15 @@ class DraftArchiveTest {
         assertEquals(destination, DraftScope.of(profile.copy(name = "Renamed"), 3, DraftKind.Command))
     }
 
+    @Test fun wordsStayWithAComputerWhicheverWayItIsReached() {
+        val through = Profile("Test", Profile.NOWHERE, installation = profile.installation, keeper = profile.keeper, through = listOf(Via("mac", "test")))
+        val scope = checkNotNull(DraftScope.of(through, 3, DraftKind.Command))
+        assertEquals("It got an address of its own", scope, DraftScope.of(through.copy(endpoint = endpoint, kept = through.account), 3, DraftKind.Command))
+        assertEquals("Another computer leads there too", scope, DraftScope.of(through.copy(through = through.through + Via("mini", "t")), 3, DraftKind.Command))
+        assertEquals("One with an address is reached over another", destination, DraftScope.of(profile.copy(through = through.through), 3, DraftKind.Command))
+        assertNotEquals("Another computer answers", scope, DraftScope.of(through.copy(installation = ByteArray(16).base64()), 3, DraftKind.Command))
+    }
+
     @Test fun anonymousShellHasNoBindingAndMultiplexerChecksProgramSessionAndPins() {
         val raw = Profile("Test", endpoint, mode = Mode.Shell)
         assertNull(DraftScope.of(raw, 1, DraftKind.Command))

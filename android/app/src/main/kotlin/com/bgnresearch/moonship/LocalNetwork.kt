@@ -28,10 +28,12 @@ internal fun Profile.localWay(over: (String) -> Profile?): LocalWay {
 internal fun connecting(fleet: Fleet, start: (Computer) -> Unit = { it.start() }): (Computer) -> Unit {
     val local = askingLocal()
     return { host ->
-        val way = host.profile.localWay { fleet.lookup(it)?.profile }
+        // Where nothing leads there now but another computer, that one is reached first: what it needs is asked for.
+        val first = host.takeUnless { it.online }?.gate ?: host
+        val way = first.profile.localWay { fleet.lookup(it)?.profile }
         when {
-            host.needsLogin && !host.online -> fleet.signIn(host)
-            way == LocalWay.No || host.online || host.connecting -> start(host)
+            first.needsLogin && !first.online -> fleet.signIn(first)
+            way == LocalWay.No || first.online || first.connecting -> start(host)
             else -> local(if (way == LocalWay.One) ({ start(host) }) else null) { start(host) }
         }
     }

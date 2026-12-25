@@ -47,19 +47,19 @@ import com.bgnresearch.moonship.ink
 import kotlin.math.ceil
 
 /** What stands at a line's end (a count, a time, the way on in words) keeps its width. Beside it the words have the rest, [room]. It
- * goes under them where that would break one of them ([longest] is their longest word), or press them into more lines than the two
- * they may always have and the lines they need [alone]. */
-internal fun endBeside(longest: Int, lines: Int, alone: Int, room: Int): Boolean = room >= longest && lines <= maxOf(2, alone)
+ * goes under them where that would break one of them ([longest] is their longest word), or press them into more lines than those
+ * they may always have, [most], and the lines they need [alone]. */
+internal fun endBeside(longest: Int, lines: Int, alone: Int, room: Int, most: Int = 2): Boolean = room >= longest && lines <= maxOf(most, alone)
 
 /** [words] with [end] at the end of their line, or under them where the line is too narrow for both ([endBeside]). It asks the pieces
  * how wide they want to be instead of composing in a measure pass, so it may stand round anything that holds the keyboard.
  *
- * Beside the words the end stands in their middle, or at their [first] line. [around] is what the words keep free over and under
- * themselves. An end that goes under them comes [below] them and [hang] further out: one that is pressed has room round its words,
+ * Beside the words the end stands in their middle, or at their [first] line; [most] lines of them it may always stand beside. [around]
+ * is what the words keep free over and under themselves. An end that goes under them comes [below] them and [hang] further out: one that is pressed has room round its words,
  * and these then begin where the words over them do, which keep that room free at the other side. */
 @Composable
 internal fun WordsAndEnd(style: TextStyle, modifier: Modifier = Modifier, gap: Dp = Measure.gap, around: Dp = 0.dp, below: Dp = 2.dp, hang: Dp = 0.dp,
-    first: Boolean = false, end: (@Composable () -> Unit)?, words: @Composable () -> Unit) {
+    first: Boolean = false, most: Int = 2, end: (@Composable () -> Unit)?, words: @Composable () -> Unit) {
     Layout(contents = listOf(words, end ?: {}), modifier = modifier) { (bodies, ends), constraints ->
         val room = constraints.maxWidth
         val body = bodies.first()
@@ -76,7 +76,7 @@ internal fun WordsAndEnd(style: TextStyle, modifier: Modifier = Modifier, gap: D
         fun lines(width: Int) = ceil((body.minIntrinsicHeight(width) - around.toPx() * 2) / line - .2f).toInt()
         // A line on its way in has no width yet.
         val alone = (room - hang.roundToPx()).coerceAtLeast(0)
-        val beside = !constraints.hasBoundedWidth || left > 0 && endBeside(body.minIntrinsicWidth(Constraints.Infinity), lines(left), lines(alone), left)
+        val beside = !constraints.hasBoundedWidth || left > 0 && endBeside(body.minIntrinsicWidth(Constraints.Infinity), lines(left), lines(alone), left, most)
         if (beside) {
             val last = tail.measure(loose)
             val said = body.measure(if (constraints.hasBoundedWidth) loose.copy(maxWidth = (room - last.width - space).coerceAtLeast(0)) else loose)

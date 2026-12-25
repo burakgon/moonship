@@ -18,3 +18,12 @@ internal class Settled(private val clock: () -> Long = SystemClock::uptimeMillis
 
     val now get() = clock() - since >= 350
 }
+
+/** What comes into a list by itself, over rows that a person may be about to press. It comes, and goes again, only while the list [rests]: no finger is on it, nothing of it is held and
+ * no menu is open. What it says may change at any time. */
+internal class AtRest<T : Any>(private var shown: T?) {
+    fun next(now: T?, rests: () -> Boolean): T? {
+        if ((now == null) == (shown == null) || rests()) shown = now
+        return shown
+    }
+}

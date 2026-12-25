@@ -48,6 +48,8 @@ internal sealed interface Panel : StackPage {
     data object KeyBar : Panel
     data object Terms : Panel
     class Manage(val host: Computer) : Panel { override val subject get() = host }
+    class Details(val host: Computer) : Panel
+    class Why(val host: Computer) : Panel
     class Diagnostics(val host: Computer) : Panel
 }
 
@@ -99,6 +101,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     val app = application as MoonshipApp
     val settings get() = app.settings
     val saved = mutableStateListOf<Computer>()
+    /** What this phone reaches through its computers. */
+    val network = FleetNetwork(this)
     private val stacks = PlaceStacks<Panel> { (it as? Closeable)?.close() }
     /** The list of Tasks, made when its place is first chosen and kept from then on. */
     var taskList by mutableStateOf<TasksPage?>(null)
@@ -203,6 +207,8 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     private var before: Bundle? = null
     /** The computer that was in front then, and was connected. */
     private var again: Computer? = null
+    /** Computers that another one put on this phone since, and that have yet to be connected. */
+    private val came = mutableListOf<Computer>()
 
     private fun refreshNetwork() {
         val next = connectivity?.activeNetwork
@@ -227,7 +233,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
                 }
                 for (item in values) {
                     val host = lookup(item.id)
-                    if (host != null) host.adopt(item) else add(item)
+                    if (host != null) host.adopt(item) else add(item).let { if (loaded) came += it }
                 }
                 // Without a computer there is one page, whatever place its last one was removed in.
                 if (old.isNotEmpty() && values.isEmpty()) home()
@@ -263,6 +269,7 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     private fun add(item: Profile): Computer {
         val value = Computer(app, item, ::lookup)
         value.onAttention = { alert() }
+        value.neighbours.onHeard = { answer, wishes, name -> network.heard(value, answer, wishes, name) }
         saved.add(value)
         value.network(connectivity?.activeNetwork != null, conserving, false)
         value.foreground(visible && !locked)
@@ -272,9 +279,11 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     fun lookup(id: String) = saved.firstOrNull { it.id == id }
 
     private fun automatic() {
-        if (!loaded || !visible || locked || !allowAutomatic) return
+        if (!loaded || !visible || locked) return
+        val new = came.filter { it in saved && it.phase == Phase.Idle }
+        came.clear()
+        (if (allowAutomatic) saved.toList() else new).filter { (it.profile.automatic || it === again) && !it.needsLogin }.forEach { it.start() }
         allowAutomatic = false
-        saved.filter { (it.profile.automatic || it === again) && !it.needsLogin }.forEach { it.start() }
         again = null
     }
 
@@ -493,12 +502,16 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
 
     fun connect(host: Computer) {
         if (host !in saved) return
-        if (host.needsLogin && !host.online) {
-            signIn(host)
-            return
+        // Where nothing else leads there, the one in between is the one to sign in to.
+        (host.takeUnless { it.online }?.gate ?: host).let {
+            if (it.needsLogin && !it.online) {
+                signIn(it)
+                return
+            }
         }
         arrive(host)
-        if (!host.online && !host.connecting) host.start()
+        // One that does not answer is tried again by itself, and for a person at once.
+        if (!host.online && (!host.connecting || host.silent)) host.start()
     }
 
     /** What a computer that is being connected leads to: its session where that is on screen or it has nothing else, else the list. */
@@ -519,8 +532,12 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     }
 
     fun forget(host: Computer) {
+        val before = host.profile
         gone(host)
+        host.part()
+        settings.pass(listOfNotNull(before.installation), put = true)
         app.forget(host.id) { notice = R.string.doc_left_behind }
+        network.left(before)
     }
 
     /** Nothing of a computer that is no more stays open, in no place. */
@@ -545,16 +562,19 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
             prepared?.close()
             throw LinkException(Failure.Offline)
         }
-        val known = lookup(value.id)
         val greeting = prepared?.bridge?.greeting
-        val profile = if (greeting != null) value.copy(installation = greeting.installation, keeper = greeting.keeper)
-            else value
+        // It may be one that is here already, reached through another.
+        val whole = if (greeting != null) app.joined(value.copy(installation = greeting.installation, keeper = greeting.keeper)) else value
+        // A person did this: the computer is to know the phone from now on, also where that was removed there once.
+        val profile = if (whole.isBridge) whole.copy(told = whole.told.copy(joins = true)) else whole
+        val known = lookup(profile.id)
         val host = known ?: add(profile)
         if (known != null) {
             known.disconnect()
             known.adopt(profile)
         }
         app.update(profile, adding = true)
+        settings.pass(listOfNotNull(profile.installation), put = false)
         arrive(host)
         host.start(credential, prepared)
     }

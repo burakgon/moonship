@@ -364,11 +364,13 @@ type pairing struct {
 	accepted atomic.Bool
 }
 
-func pair(ctx context.Context, i *invitation, out *result) (*transport, error) {
+// Asks to be let in with the phone's own key.
+func pair(ctx context.Context, r request, out *result) (*transport, error) {
+	i := r.Invitation
 	if err := i.validate(time.Now().Unix()); err != nil {
 		return nil, err
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), r.Key)
 	if err != nil {
 		return nil, badKey
 	}
@@ -396,13 +398,13 @@ func pair(ctx context.Context, i *invitation, out *result) (*transport, error) {
 		return nil, err
 	}
 	proof := i.proof(challenge[:], public)
-	r, s, err := ecdsa.Sign(rand.Reader, key, proof[:])
+	x, y, err := ecdsa.Sign(rand.Reader, key, proof[:])
 	if err != nil {
 		return nil, badKey
 	}
 	var signature [64]byte
-	r.FillBytes(signature[:32])
-	s.FillBytes(signature[32:])
+	x.FillBytes(signature[:32])
+	y.FillBytes(signature[32:])
 	if _, err = l.Write(signature[:]); err != nil {
 		return nil, err
 	}

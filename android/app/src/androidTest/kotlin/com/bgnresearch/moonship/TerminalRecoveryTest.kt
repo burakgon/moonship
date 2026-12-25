@@ -510,7 +510,7 @@ internal class TerminalRecoveryTest : EmulatorClient() {
     private fun grantDirect(viaSettings: Boolean) {
         waitFor("initial optional check completed") { !host.enrolling && host.profile.access == null }
         if (viaSettings) {
-            ui.runOnUiThread { fleet.open(Panel.Manage(host)) }
+            ui.runOnUiThread { fleet.open(Panel.Details(host)) }
             click("manage-direct")
             assertNull(ui.runOnUiThread { host.profile.access })
             capture("direct-enroll")

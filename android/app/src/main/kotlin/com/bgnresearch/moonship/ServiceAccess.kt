@@ -4,7 +4,9 @@ import androidx.compose.runtime.*
 import com.bgnresearch.moonship.bridge.DevelopmentServer
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Failure
+import com.bgnresearch.moonship.bridge.ForwardRoute
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.Through
 import com.bgnresearch.moonship.bridge.developmentServers
 import java.io.Closeable
 
@@ -17,7 +19,7 @@ internal val Computer.pairedPaths: List<Direct>
     }
 
 internal val Computer.canReadServices get() = !background &&
-    (interactive && (link?.login?.ssh?.active == true || link?.direct != null) ||
+    (interactive && (link?.login?.ssh?.active == true || link?.direct != null || link?.through != null) ||
         phase == Phase.Idle && pairedPaths.isNotEmpty())
 
 internal val Computer.canReadVideo get() = canReadServices && pairedPaths.isNotEmpty()
@@ -43,22 +45,34 @@ internal suspend fun <T> Computer.readPaired(block: suspend (Direct) -> T): Serv
     return result
 }
 
+/** What was found on a computer: with its certificate for this phone on [path], [through] another computer, or where it is signed in. */
 internal class ServerInventory(
-    val host: Computer, val link: Long, val values: List<DevelopmentServer>, val path: Direct?,
+    val host: Computer, val link: Long, val values: List<DevelopmentServer>, val path: Direct?, val through: Through? = null,
 ) {
-    val valid get() = host.canReadServices && host.connectionId == link &&
-        (if (path != null) host.allows(path) else host.link?.login?.ssh?.active == true)
+    val valid get() = host.canReadServices && host.connectionId == link && when {
+        path != null -> host.allows(path)
+        through != null -> host.link?.through === through
+        else -> host.link?.login?.ssh?.active == true
+    }
 }
 
 internal suspend fun Computer.inventory(): ServerInventory {
     if (!canReadServices) throw LinkException(Failure.Offline)
     val token = connectionId
     val active = link?.login?.ssh?.takeIf { it.active }
-    val report = if (active != null) ServerInventory(this, token, active.developmentServers(), null)
-    else readPaired { it.developmentServers() }.let { ServerInventory(this, token, it.value, it.path) }
+    val over = link?.through
+    val report = when {
+        over != null -> ServerInventory(this, token, over.servers(), null, over)
+        active != null -> ServerInventory(this, token, active.developmentServers(), null)
+        else -> readPaired { it.developmentServers() }.let { ServerInventory(this, token, it.value, it.path) }
+    }
     if (!report.valid) throw LinkException(Failure.Offline)
     return report
 }
+
+/** The way to a port of this computer as it is reached now, where that names no program: over another computer, or where it is signed in. */
+internal suspend fun Computer.portRoute(port: Int, ipv6: Boolean): ForwardRoute =
+    link?.through?.let { ForwardRoute.through(it, port, ipv6, profile.installation) } ?: ForwardRoute.ssh(service(), port, ipv6, profile.installation)
 
 internal data class ServerChoice(val source: ServerInventory, val service: DevelopmentServer, val tls: Boolean) {
     val valid get() = source.valid && service in source.values

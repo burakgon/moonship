@@ -14,6 +14,8 @@ internal fun PageScreen(fleet: Fleet, page: Panel) {
         Panel.KeyBar -> KeyBarSettings(fleet)
         Panel.Terms -> Terms(fleet)
         is Panel.Manage -> Manage(fleet, page.host)
+        is Panel.Details -> Details(fleet, page.host)
+        is Panel.Why -> Why(fleet, page.host)
         is Panel.Diagnostics -> Diagnostics(fleet, page.host)
         is ShareDraft -> ShareDraftScreen(fleet, page)
         is AddProject -> AddProjectScreen(fleet, page)
@@ -87,6 +89,8 @@ internal val Panel.secret: Boolean get() = when (this) {
 internal val Panel.computer: Computer? get() = when (this) {
     Panel.Computers, Panel.Add, Panel.Settings, Panel.KeyBar, Panel.Terms -> null
     is Panel.Manage -> host
+    is Panel.Details -> host
+    is Panel.Why -> host
     is Panel.Diagnostics -> host
     is ShareDraft -> target.host
     is AddProject -> host

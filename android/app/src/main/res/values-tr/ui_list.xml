@@ -18,7 +18,6 @@
     <!-- A computer that is away -->
     <string name="home_connecting">Bağlanıyor</string>
     <string name="home_sign_in">Giriş Yap…</string>
-    <string name="home_scan">Kodu Tara…</string>
     <string name="home_review">Yeni Terminalleri İncele…</string>
     <string name="home_anew">Moonship orada yeniden başlatıldı. Bu telefonun bildiği Terminaller artık yok.</string>
     <string name="home_continue">Sürdür</string>

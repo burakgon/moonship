@@ -116,7 +116,7 @@ internal class Pairing(val scanner: Boolean = false) : TaskPanel() {
             code = null
             problem = if (it.failure() == Failure.Expired) R.string.pair_expired else it.failure().message()
         }) {
-            val (ticket, device) = Direct.pair(value) { code = it }
+            val (ticket, device) = Direct.pair(value, fleet.app.phone.known().direct) { code = it }
             code = null
             val access = DirectAccess(ticket, value.endpoint.user, device)
             val candidate = Profile(value.name, value.endpoint, alternate = value.alternate,
@@ -164,7 +164,7 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
         }
         val back: () -> Unit = { if (form.busy) fleet.back() else form.reviewAnother() }
         BackHandler(onBack = back)
-        Page(t(if (code == null) R.string.pair_review else R.string.pair_code), back, max = 520.dp) {
+        Page(if (code == null) visibleText(value.name) else t(R.string.pair_code), back, max = 520.dp) {
             if (code != null) {
                 Text(
                     code.chunked(3).joinToString(" "), Modifier.fillMaxWidth().padding(vertical = 24.dp),
@@ -172,12 +172,15 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
                     fontWeight = FontWeight.Bold, color = ink.tint, textAlign = TextAlign.Center,
                 )
                 CopyText(t(R.string.pair_approve))
-            } else CopyText(t(R.string.pair_review_hint))
-            if (value is ConnectionCard.SSH) {
-                Fingerprints(Profile(value.name, value.endpoint))
-                if (value.alternate.isNotEmpty()) Group {
+            } else if (match?.saved == null) CopyText(t(R.string.pair_review_hint))
+            if (code == null) Group {
+                Detail(value.endpoint.account, icon = G.Laptop)
+                if (value.alternate.isNotEmpty()) {
+                    Rule()
                     Detail(t(R.string.address_alt), Modifier.testTag("pair-alternate"), subtitle = value.alternate, icon = G.Network)
                 }
+            }
+            if (value is ConnectionCard.SSH) {
                 when {
                     match?.conflict == true -> ErrorNote(t(R.string.pair_saved_mismatch, checkNotNull(match.saved).name))
                     match?.saved != null -> CopyText(t(R.string.pair_saved_as, match.saved.name))
@@ -191,15 +194,6 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
                     }
                 }
             } else if (value is ConnectionCard.Direct) {
-                Group {
-                    Detail(value.name, subtitle = value.endpoint.account, icon = G.Laptop)
-                    Rule()
-                    Detail("Moonship Direct", subtitle = "UDP · " + value.port, icon = G.Radio)
-                    if (value.alternate.isNotEmpty()) {
-                        Rule()
-                        Detail(t(R.string.address_alt), subtitle = value.alternate, icon = G.Network)
-                    }
-                }
                 CopyText(t(R.string.pair_time, seconds), color = if (seconds <= 20) ink.warning else ink.quiet)
             }
             val problem = form.problem ?: if (seconds == 0L) R.string.pair_expired else null
@@ -207,9 +201,9 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
             if (code == null) {
                 val previous = match?.saved?.let { saved -> fleet.saved.singleOrNull { it.id == saved.id } }
                 val title = when {
-                    value is ConnectionCard.Direct -> t(R.string.pair_begin, value.name)
-                    match?.conflict == true -> t(R.string.manage_computers)
-                    previous == null -> t(R.string.pair_trust)
+                    value is ConnectionCard.Direct -> t(R.string.connect)
+                    match?.conflict == true -> t(R.string.computers)
+                    previous == null -> t(R.string.continue_action)
                     previous.needsLogin && !previous.online -> t(R.string.sign_in)
                     else -> t(R.string.pair_open_known)
                 }
@@ -220,7 +214,7 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
                             fleet.open(Panel.Computers)
                         }
                     }
-                } else Action(title, Modifier.testTag("approve-pair"), G.ShieldCheck, enabled = seconds > 0, busy = form.busy) {
+                } else Action(title, Modifier.testTag("approve-pair"), G.ArrowRight, enabled = seconds > 0, busy = form.busy) {
                     val chosen = addAddress
                     val accept = { form.pair(fleet, value, match, chosen) }
                     val localAddress = likelyLocal(value.endpoint.networkHost) ||
@@ -229,6 +223,10 @@ internal fun PairForm(fleet: Fleet, form: Pairing) {
                 }
             }
             Action(t(R.string.cancel), secondary = true) { fleet.back() }
+            if (code == null) Fold("pair-details") {
+                if (value is ConnectionCard.Direct) Group { Detail("Moonship Direct", subtitle = "UDP · " + value.port, icon = G.Radio) }
+                else Fingerprints(Profile(value.name, value.endpoint))
+            }
         }
         return
     }

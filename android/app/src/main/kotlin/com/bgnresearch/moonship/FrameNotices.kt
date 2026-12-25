@@ -35,6 +35,7 @@ internal fun FrameNews(fleet: Fleet) {
         FallingAsleep(host, notices)
         Unsent(host, notices)
     }
+    NetworkTold(fleet, notices)
     val note = ListFoot.note
     val told = note?.let { said(it.words) }
     val undo = t(R.string.frame_undo)
@@ -44,6 +45,25 @@ internal fun FrameNews(fleet: Fleet) {
         val back = note.undo
         notices.say(Notice(told, if (back == null) null else undo, failed = note.failed, tag = "list-foot", actionTag = "list-undo", ofList = note.ofList, still = note.still,
             lasts = note.lasts, next = note.next) { back?.invoke() })
+    }
+}
+
+/** What changed among the computers of this phone because one of them said so, and what could not be changed. */
+@Composable
+private fun NetworkTold(fleet: Fleet, notices: Notices) {
+    val news = fleet.network.news
+    val words = when (news) {
+        null -> null
+        is NetworkNews.Count -> t(here(R.string.net_count, R.string.net_count_tablet), news.computers)
+        is NetworkNews.Gone -> t(if (news.names.size == 1) here(R.string.net_gone_one, R.string.net_gone_one_tablet) else here(R.string.net_gone_more, R.string.net_gone_more_tablet),
+            inWords(news.names))
+        is NetworkNews.Silent -> t(R.string.inbox_no_answer, news.computer)
+        is NetworkNews.Failed -> saidSentences(visibleText(news.why))
+    }
+    LaunchedEffect(news) {
+        if (news == null || words == null) return@LaunchedEffect
+        if (fleet.network.news === news) fleet.network.news = null
+        notices.say(Notice(words, failed = news is NetworkNews.Silent || news is NetworkNews.Failed))
     }
 }
 

@@ -142,7 +142,7 @@ internal fun AttachmentPicker(
                 Group {
                     Detail(item.name, subtitle = byteSize(item.size), icon = if (item.image == null) G.File else G.Image)
                     Rule()
-                    Detail(t(R.string.attach_destination, pin.computer, pin.user),
+                    Detail(if (pin.host.profile.own) t(R.string.attach_destination, pin.computer, pin.user) else t(R.string.net_upload_to, pin.computer),
                         subtitle = t(R.string.attach_where, pin.label), icon = G.LockKeyhole)
                 }
                 Action(t(R.string.attach_upload), Modifier.testTag("attachment-upload"), icon = G.Upload, enabled = available) {

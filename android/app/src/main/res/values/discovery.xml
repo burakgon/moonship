@@ -1,8 +1,8 @@
 <resources>
-    <string name="discover_title">Find Computers</string>
-    <string name="discover_hint">Local network or Tailscale</string>
+    <string name="discover_title">Find One Nearby</string>
+    <string name="discover_hint">On this network or Tailscale</string>
     <string name="discover_local">Nearby</string>
-    <string name="discover_local_hint">Find computers sharing Moonship or SSH on this network. Discovery stops when you leave this screen.</string>
+    <string name="discover_local_hint">Finds the computers that announce themselves on this network, for as long as this page is open.</string>
     <string name="discover_start">Search This Network</string>
     <string name="discover_stop">Stop Searching</string>
     <string name="discover_wait">Looking for computers. Keep Moonship open on the computer, or enter its address below.</string>
@@ -16,17 +16,17 @@
     <string name="discover_imported">Imported status</string>
     <string name="discover_import_hint">Use a file from %1$s. Moonship reads it on this device and doesn’t keep a copy.</string>
     <string name="discover_file_failed">Choose a current Tailscale status JSON file up to 4 MB.</string>
-    <string name="discover_review">Selecting an address fills the connection form. You’ll verify the computer before signing in.</string>
+    <string name="discover_review">Choose a computer to fill in its address. You then sign in there.</string>
     <string name="discover_change">Change source</string>
-    <string name="discover_verified_only">Verified Computers Only</string>
+    <string name="discover_verified_only">Only Those That Answer</string>
     <string name="discover_online">Online computers</string>
     <string name="discover_export">Online at export</string>
-    <string name="discover_tail_services">Online means connected to Tailscale. Only previously paired computers can be checked automatically.</string>
+    <string name="discover_tail_services">Online means connected to Tailscale. Moonship looks by itself only at the computers that this phone knows.</string>
     <string name="discover_offline">These addresses are from a file. No connections have been checked.</string>
-    <string name="discover_not_checked">Service unverified</string>
-    <string name="discover_confirmed">Verified · %1$s</string>
-    <string name="discover_advertised">SSH key advertised</string>
-    <string name="discover_direct_hint">Scan the code on this computer to pair with Direct, or use its address to connect with SSH.</string>
-    <string name="discover_use">Use Address for SSH</string>
+    <string name="discover_not_checked">Not checked</string>
+    <string name="discover_confirmed">It answers</string>
+    <string name="discover_advertised">You can sign in there</string>
+    <string name="discover_direct_hint">Scan the code that this computer shows, or sign in with its address.</string>
+    <string name="discover_use">Use This Address</string>
     <string name="discover_open">Open %1$s</string>
 </resources>

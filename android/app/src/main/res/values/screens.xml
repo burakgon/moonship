@@ -1,12 +1,13 @@
 <resources>
     <string name="live_control_allowed">Start in view only, then take control if permitted</string>
     <string name="live_view_only">View only</string>
-    <string name="live_need_direct">Pair with Moonship Direct</string>
-    <string name="live_need_direct_body">Pair this computer with Direct to view a shared screen or an individual window.</string>
+    <string name="live_need_direct">Scan its code to see its screens</string>
+    <string name="live_need_direct_body">Screens come only to a phone that was connected by the code this computer shows.</string>
     <string name="live_no_response">Couldn’t get the screen list</string>
-    <string name="live_no_response_body">Check Moonship Direct on the computer and refresh the list.</string>
+    <string name="live_no_response_body">Look on the computer whether Moonship is running, then refresh the list.</string>
     <string name="live_off">Screen sharing is off</string>
-    <string name="live_off_body">On the Mac, open Moonship Direct and turn on screen sharing.</string>
+    <string name="live_off_body">On the Mac, turn on screen sharing in Moonship: Settings › Computers and Phones.</string>
+    <string name="live_off_older">Update Moonship on %1$s. You then turn its screens on there, in Settings › Computers and Phones.</string>
     <string name="live_permission">Allow screen recording on the Mac</string>
     <string name="live_permission_body">In System Settings, open Privacy &amp; Security → Screen &amp; System Audio Recording and allow Moonship Direct. Moonship captures no audio.</string>
     <string name="live_loading">Looking for screens…</string>

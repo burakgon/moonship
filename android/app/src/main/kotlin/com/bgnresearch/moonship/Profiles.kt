@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Credential
+import com.bgnresearch.moonship.bridge.DeviceKind
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Greeting
 import com.bgnresearch.moonship.bridge.NetworkProxy
@@ -31,8 +32,25 @@ data class DirectAccess(
         .put("device", installation).put("address", address)
 }
 
+/** A way to a computer through another one of this phone: [by] is that one's id here, [name] what it calls the computer there, and [title] what it shows it as. */
+data class Via(val by: String, val name: String, val title: String = name) {
+    fun leads(by: String, name: String) = this.by == by && this.name == name
+}
+
+/** What this phone and one of its computers have told each other about the phone, and what that computer has yet to hear. */
+data class PhoneThere(
+    /** The name of the phone that a person gave it in this app and that this computer was told, and the one the computer had for it last. */
+    val name: String? = null,
+    val known: String? = null,
+    /** Computers behind it that were taken off this phone, by its own names for them, until it was told so. */
+    val leaves: Set<String> = emptySet(),
+    /** A person added it on this phone since they last spoke: it is to know the phone, also where that was removed there before. */
+    val joins: Boolean = false,
+)
+
 data class Profile(
     val name: String,
+    /** Its own address, or [NOWHERE] for one that this phone reaches only through others. */
     val endpoint: Endpoint,
     val id: String = UUID.randomUUID().toString(),
     val mode: Mode = Mode.Moonship,
@@ -51,8 +69,21 @@ data class Profile(
     val preferDirect: Boolean = true,
     val login: Credential? = null,
     val receipts: Map<Int, String> = emptyMap(),
+    /** The [account] of one that was reached over another before it had an address here. */
+    val kept: String? = null,
+    val through: List<Via> = emptyList(),
+    /** What it is drawn as, once a computer has said what it is. */
+    val kind: DeviceKind? = null,
+    val told: PhoneThere = PhoneThere(),
+    /** Since when it is not on this phone any more, in milliseconds, as the one it was reached through says. It is in no list then; what was written for it waits
+     * a while, should it come back. */
+    val rested: Long? = null,
 ) {
     val isBridge get() = mode == Mode.Moonship
+    /** This phone reaches it by itself. */
+    val own get() = endpoint != NOWHERE
+    /** Whose words and files are kept here for it: its user's, and for one that got its address later whose they were before. */
+    val account get() = kept ?: endpoint.user
     val simpleRoute get() = proxy == null && jump == null
     val canEnroll get() = isBridge && simpleRoute && endpoint.fingerprints.isNotEmpty()
     val supportsStandby get() = canEnroll && route != Route.Direct && (route == Route.SSH || access == null)
@@ -69,7 +100,8 @@ data class Profile(
         .filter(::validAddress).distinct()
     val directAddresses get() = access?.address?.takeIf(::validAddress)?.let { listOf(it) } ?: addresses
     val valid get() = name.isNotBlank() && name.toByteArray().size <= 128 && name.none(Char::isISOControl) &&
-        (endpoint.valid || (access != null && endpoint.directLabelValid && login == null)) &&
+        (if (own) endpoint.valid || (access != null && endpoint.directLabelValid && login == null)
+        else isBridge && simpleRoute && login == null && direct == null && through.isNotEmpty()) &&
         (alternate.isBlank() || validAddress(alternate)) && proxy?.valid != false &&
         (proxy == null || jump == null) && jump != id && (!mode.multiplexer || validSession(session))
 
@@ -78,7 +110,7 @@ data class Profile(
         mode == other.mode && installation == other.installation && keeper == other.keeper
 
     fun storage(): JSONObject {
-        val saved = JSONObject().put("id", id).put("name", name).put("endpoint", endpoint.toJson())
+        val saved = JSONObject().put("id", id).put("name", name).put("endpoint", if (own) endpoint.toJson() else null)
             .put("mode", mode.name).put("alternate", alternate).put("automatic", automatic)
             .put("jump", jump).put("session", session).put("standby", standby).put("mosh", mosh)
             .put("installation", installation).put("keeper", keeper).put("selected", selected)
@@ -91,18 +123,29 @@ data class Profile(
                     .put("user", it.username).put("password", it.password),
             )
         }
-        return saved
+        if (kept != null) saved.put("account", kept)
+        if (through.isNotEmpty()) saved.put("through", JSONArray(through.map { JSONObject().put("by", it.by).put("name", it.name).put("title", it.title) }))
+        if (told != PhoneThere()) saved.put("told", JSONObject().put("name", told.name).put("known", told.known)
+            .put("leaves", JSONArray(told.leaves.toList())).put("joins", told.joins))
+        return saved.put("kind", kind?.name).put("rested", rested)
     }
 
     override fun toString() = "Profile($id)"
 
     companion object {
+        /** The address of a computer that has none here. */
+        val NOWHERE = Endpoint("", "")
+
+        private fun JSONArray?.words() = this?.let { rows -> List(rows.length()) { rows.getString(it) } }.orEmpty()
+
         fun restored(item: JSONObject): Profile {
-            fun field(name: String): String? = if (item.isNull(name)) null else item.getString(name)
+            fun JSONObject.field(name: String): String? = if (isNull(name)) null else getString(name)
+            fun field(name: String) = item.field(name)
             val pending = item.optJSONObject("receipts") ?: JSONObject()
+            val endpoint = item.optJSONObject("endpoint")?.let { Endpoint.parse(it, directLabel = !item.isNull("direct")) } ?: NOWHERE
             return Profile(
                 name = item.getString("name"),
-                endpoint = Endpoint.parse(item.getJSONObject("endpoint"), directLabel = !item.isNull("direct")),
+                endpoint = endpoint,
                 id = UUID.fromString(item.getString("id")).toString(),
                 mode = Mode.valueOf(item.getString("mode")),
                 alternate = item.optString("alternate"),
@@ -127,6 +170,15 @@ data class Profile(
                 preferDirect = item.optBoolean("preferDirect", true),
                 login = field("login")?.let(Credential::restored),
                 receipts = pending.keys().asSequence().associate { it.toInt() to pending.getString(it) },
+                kept = field("account"),
+                through = item.optJSONArray("through")?.let { rows ->
+                    List(rows.length()) { at -> rows.getJSONObject(at).let { Via(it.getString("by"), it.getString("name"), it.getString("title")) } }
+                }.orEmpty(),
+                kind = DeviceKind.entries.firstOrNull { it.name == field("kind") },
+                told = item.optJSONObject("told")?.let {
+                    PhoneThere(it.field("name"), it.field("known"), it.optJSONArray("leaves").words().toSet(), it.optBoolean("joins"))
+                } ?: PhoneThere(),
+                rested = item.optLong("rested").takeIf { it > 0 },
             ).also {
                 require(it.valid && (it.keeper == null || it.keeper.fromBase64().size == 12))
                 require(it.installation == null || it.installation.fromBase64().size == 16)

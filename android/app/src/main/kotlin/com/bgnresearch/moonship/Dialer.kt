@@ -1,14 +1,15 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Bridge
+import com.bgnresearch.moonship.bridge.BytePipe
 import com.bgnresearch.moonship.bridge.Capability
-import com.bgnresearch.moonship.bridge.Channel
 import com.bgnresearch.moonship.bridge.Credential
 import com.bgnresearch.moonship.bridge.Desktop
 import com.bgnresearch.moonship.bridge.Direct
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.SSH
+import com.bgnresearch.moonship.bridge.Through
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel as Queue
@@ -68,7 +69,8 @@ internal suspend fun <T : Closeable> firstRoute(
     }
 }
 
-internal val Failure.retryable get() = this == Failure.Offline || this == Failure.Timeout || this == Failure.Ended
+/** It may pass by itself. So may what a computer in between says of the one behind it: that one is away, or was a moment ago. */
+internal val Failure.retryable get() = this == Failure.Offline || this == Failure.Timeout || this == Failure.Ended || this == Failure.Refused
 
 internal class Login(val ssh: SSH, private val jump: SSH?) : Closeable {
     override fun close() {
@@ -90,12 +92,30 @@ internal class Connected(
     val bridge: Bridge? = null,
     val resumed: Int? = null,
     val fileAccess: Boolean = false,
+    /** It is reached over another computer: how, and over which one. */
+    val through: Through? = null,
+    val via: Via? = null,
 ) : Closeable {
-    val label get() = if (direct != null) "Direct · QUIC" else "SSH"
     override fun close() {
         bridge?.close()
         login?.close()
+        through?.close()
     }
+}
+
+/** Whether the computer lets this phone in no more. A Mac ends whatever a phone that was removed there asks for without a word, and it does the same with something
+ * that it cannot do just now: only where nothing comes to what every phone may ask, twice, is this phone not known there. */
+private suspend fun Direct.forgets(): Boolean {
+    repeat(2) { again ->
+        if (again > 0) delay(400)
+        try {
+            ping()
+            return false
+        } catch (error: LinkException) {
+            if (error.failure != Failure.Ended) return false
+        }
+    }
+    return true
 }
 
 /** Dial from immutable snapshots. A network change is never authority to
@@ -105,6 +125,8 @@ internal class Dialer(
     private val credentials: Credential?,
     private val jumpHost: Profile?,
     private val jumpCredential: Credential?,
+    /** The ways over other computers that are here now. */
+    private val ways: List<WayOver> = emptyList(),
 ) {
     val hasSSH get() = credentials != null && profile.endpoint.fingerprints.isNotEmpty()
 
@@ -148,8 +170,8 @@ internal class Dialer(
         override fun close() = Unit
     }
 
-    private suspend fun prepare(pipe: Channel, resumed: Int? = null) =
-        Bridge.prepare(pipe, profile.installation, profile.keeper, resumed)
+    private suspend fun prepare(pipe: BytePipe, resumed: Int? = null, timeoutMillis: Long = 12_000) =
+        Bridge.prepare(pipe, profile.installation, profile.keeper, resumed, timeoutMillis)
 
     suspend fun overSSH(preferred: String? = null, exactPin: String? = null): Connected {
         val login = ssh(preferred, exactPin)
@@ -199,7 +221,10 @@ internal class Dialer(
         ) { host ->
             val service = Direct(host, access.ticket)
             val channel = if (selected != null) Capability.Resume else Capability.Terminal
-            val stream = service.open(channel, proof, remaining())
+            val stream = try { service.open(channel, proof, remaining()) } catch (error: LinkException) {
+                if (error.failure == Failure.Ended && service.forgets()) throw LinkException(Failure.Forgotten)
+                throw error
+            }
             val bridge = Bridge.prepare(stream, profile.installation, profile.keeper, selected,
                 timeoutMillis = if (replacingSilentPath || upgrade) remaining() else 12_000)
             if (upgrade) bridge.proveUpgrade(remaining())
@@ -208,13 +233,35 @@ internal class Dialer(
         }
     }
 
+    /** By itself where this phone can, or over another computer that is here. Its own address has a head start; the way that comes through first is taken. Whichever
+     * that is, the greeting on it says which computer answers. */
     suspend fun connect(preferred: String? = null): Connected {
+        val all = mutableListOf<suspend () -> Connected>()
+        if (profile.own && (ways.isEmpty() || hasSSH || profile.access != null)) all += { itself(preferred) }
+        for (way in ways) all += { over(way) }
+        return soonest(all)
+    }
+
+    private suspend fun over(way: WayOver): Connected {
+        // Nothing but its installation tells that it is the right one that answers there.
+        if (profile.installation == null) throw LinkException(Failure.Identity)
+        val through = way.open()
+        return try {
+            Connected("", bridge = prepare(through.terminal(), timeoutMillis = Through.LONGEST), fileAccess = true, through = through, via = way.via)
+        } catch (error: Throwable) {
+            through.close()
+            throw error
+        }
+    }
+
+    private suspend fun itself(preferred: String?): Connected {
         if (profile.route != Route.SSH && profile.access != null) {
             try {
                 val fastFallback = hasSSH && !profile.directOnly
                 return direct(if (fastFallback) 800 else 3_000, preferred)
             } catch (error: LinkException) {
-                if (profile.directOnly || !hasSSH || (!error.failure.retryable && error.failure != Failure.Expired)) throw error
+                // One that no longer knows this phone says so to whoever is signed in.
+                if (profile.directOnly || !hasSSH || !error.failure.retryable && error.failure != Failure.Expired && error.failure != Failure.Forgotten) throw error
             }
         }
         if (profile.route == Route.Direct) throw LinkException(Failure.Expired)

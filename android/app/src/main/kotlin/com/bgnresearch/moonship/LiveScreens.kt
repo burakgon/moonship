@@ -119,12 +119,14 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             when {
+                // It was connected by its code and is away now.
+                !ready && host.profile.access != null -> item { ErrorNote(why(host) ?: host.status()) }
                 !ready -> item {
-                    Status(G.Radio, R.string.live_need_direct, R.string.live_need_direct_body)
-                    if (host in fleet.saved) Action(t(R.string.settings), icon = G.Settings) { fleet.open(Panel.Manage(host)) }
+                    Status(G.ScanQrCode, R.string.live_need_direct, t(R.string.live_need_direct_body))
+                    if (host in fleet.saved) Action(t(R.string.pair_scan), Modifier.testTag("live-scan"), G.ScanQrCode) { fleet.open(Pairing(scanner = true)) }
                 }
                 page.issue != null -> item {
-                    Status(G.WifiOff, R.string.live_no_response, R.string.live_no_response_body)
+                    Status(G.WifiOff, R.string.live_no_response, t(R.string.live_no_response_body))
                     ErrorNote(page.issue?.let { t(it.message()) }) { page.refresh++ }
                 }
                 catalog == null -> item {
@@ -132,10 +134,11 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
                     CopyText(t(R.string.live_loading), Modifier.padding(vertical = 15.dp))
                 }
                 catalog.state == SharingState.Off -> item {
-                    Status(G.EyeOff, R.string.live_off, R.string.live_off_body)
+                    // An older Mac has the switch where nobody can be sent to.
+                    Status(G.EyeOff, R.string.live_off, if (host.neighbours.older) t(R.string.live_off_older, visibleText(host.profile.name)) else t(R.string.live_off_body))
                 }
                 catalog.state == SharingState.Permission -> item {
-                    Status(G.ShieldOff, R.string.live_permission, R.string.live_permission_body)
+                    Status(G.ShieldOff, R.string.live_permission, t(R.string.live_permission_body))
                 }
                 else -> {
                     item("access") {
@@ -170,9 +173,9 @@ internal fun LiveScreens(fleet: Fleet, page: LivePage) {
 }
 
 @Composable
-private fun Status(icon: G, title: Int, body: Int) {
+private fun Status(icon: G, title: Int, body: String) {
     Group(Modifier.padding(bottom = 10.dp)) {
-        Detail(t(title), subtitle = t(body), icon = icon)
+        Detail(t(title), subtitle = body, icon = icon)
     }
 }
 

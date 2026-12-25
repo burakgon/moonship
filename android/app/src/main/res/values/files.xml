@@ -43,7 +43,7 @@
     <string name="file_replace">Replace</string>
     <string name="file_case">Match Case</string>
     <string name="file_unsupported_open">No app available to open this file.</string>
-    <string name="file_sftp_missing">Files need an updated Direct helper or an SSH login.</string>
+    <string name="file_sftp_missing">To see its files, update Moonship on this computer, or sign in there.</string>
     <string name="file_drop">Drop a file to review it</string>
     <string name="picture_zoom_in">Zoom In</string>
     <string name="picture_zoom_out">Zoom Out</string>

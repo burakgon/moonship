@@ -80,7 +80,8 @@ internal fun InboxPage(fleet: Fleet) {
         val gone = lone?.takeIf { it.id in away }
         Head(hosts, shown, chosen, gone) { only = it }
         val foot = gone?.takeIf { rows.isNotEmpty() }
-        val lines = shown.filter { if (it.id in away) lone == null else it.board.noticeBook.fails && (lone == null || rows.isNotEmpty()) }
+        // Where one waits for another that is away as well, only that one has a line.
+        val lines = shown.filter { if (it.id in away) lone == null && it.awaits?.id !in away else it.board.noticeBook.fails && (lone == null || rows.isNotEmpty()) }
         val state = rememberLazyListState()
         val open = remember { OpenRow() }
         BackHandler(open.key != null) { open.close() }
@@ -191,7 +192,7 @@ private fun NoNews(shown: List<Computer>, lone: Computer?, away: Set<String>, aw
 internal fun ComputerNet(host: Computer, away: Boolean, place: String, back: (Computer) -> Unit, again: () -> Unit) {
     val name = visibleText(host.profile.name)
     val at = Modifier.padding(horizontal = Measure.margin, vertical = 4.dp)
-    val way = wayBack(host.failure, host.needsLogin)
+    val way = host.wayBack
     if (!away) NetLine(Net.Failed, t(R.string.inbox_no_answer, name), at, "$place-failed-" + host.id, t(R.string.kit_try_again), onAction = again)
     else if (host.connecting) NetLine(Net.Dialing, t(R.string.kit_dialing, name), at, "$place-away-" + host.id)
     else NetLine(if (way == WayBack.Connect) Net.Offline else Net.NeedsYou, t(R.string.kit_offline, name), at, "$place-away-" + host.id, t(way.words)) { back(host) }

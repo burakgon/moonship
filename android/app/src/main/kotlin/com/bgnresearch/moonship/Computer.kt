@@ -2,6 +2,7 @@ package com.bgnresearch.moonship
 
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,9 @@ internal class Computer(
         private set
     var failure by mutableStateOf<Failure?>(null)
         private set
+    /** Why the computer in between opened no way to this one, as it said it for a person. */
+    var refusal by mutableStateOf<String?>(null)
+        private set
     var link by mutableStateOf<Connected?>(null)
         private set
     var health by mutableStateOf(Health())
@@ -118,6 +122,7 @@ internal class Computer(
     val schedule = TaskBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)
+    val neighbours = Neighbourhood(this)
     val facts = mutableStateMapOf<Int, Facts>()
     var expanded by mutableStateOf(false)
         private set
@@ -297,9 +302,15 @@ internal class Computer(
     val inFront get() = visible && !background && !retired
     /** The computer can be told how large a Terminal is here: also while it has yet to say that the line still goes. */
     val takesSizes get() = inFront && bridge?.active == true
-    val connecting get() = phase in listOf(Phase.Connecting, Phase.Verifying, Phase.Recovering, Phase.Waiting)
+    /** How often it was tried in vain since it was here, or since somebody wanted it last: a person, or the computer in between that reaches it now. */
+    private var misses by mutableIntStateOf(0)
+    private val dials get() = reachedFor(phase, misses, failure, waits = gate != null)
+    /** It is reached for now. One that waits for the computer in between is so only while that is reached for itself. */
+    val connecting get() = dials && awaits?.dials != false
+    /** It was tried and does not answer. It is tried again all the same. */
+    val silent get() = !online && wantsConnection && misses > 0
     val canUseSSH get() = profile.endpoint.fingerprints.isNotEmpty() && hasLogin
-    val canUseFiles get() = canUseSSH || link?.fileAccess == true
+    val canUseFiles get() = link?.fileAccess == true || link?.through == null && canUseSSH
     val canUseDirect get() = profile.access?.ticket?.valid == true
     val group: Pane?
         get() {
@@ -308,11 +319,65 @@ internal class Computer(
             val tree = sidebar.rows.firstOrNull { id in it.ids } ?: return Pane.Terminal(id)
             return tree.groupFor(id)
         }
-    val needsLogin get() = !hasLogin && (profile.access == null || profile.route == Route.SSH)
+    /** This phone has what it takes to reach it by itself. */
+    private val reachable get() = profile.own && (hasLogin || profile.access != null && profile.route != Route.SSH)
+    val needsLogin get() = profile.own && !reachable && profile.through.isEmpty()
+
+    /** The computers in between, each with the way over it. */
+    private val hops get() = profile.through.mapNotNull { via -> lookup(via.by)?.takeIf { it !== this }?.let { via to it } }
+    /** It knows this phone no more: it was removed there, or its leave to come in without a sign-in is over. */
+    val forgot get() = if (online) link?.through == null && neighbours.forgot else failure == Failure.Forgotten || failure == Failure.Expired
+    /** Others can be reached over this one: it is here by itself, and knows this phone. */
+    val carries get() = interactive && profile.isBridge && link?.through == null && bridge != null && !neighbours.forgot
+    /** The computer that this one is reached over now, or would be where nothing else leads to it. */
+    val hop get() = (link?.via?.by ?: profile.through.firstOrNull()?.by?.takeIf { !profile.own })?.let(lookup)
+    /** The computer in between without which nothing leads here now. */
+    val gate get() = hops.firstOrNull()?.second?.takeIf { link == null && !reachable && hops.none { (_, hop) -> hop.carries } }
+    /** The same where this one is waited for: that one says what is the matter. */
+    val awaits get() = gate?.takeIf { wantsConnection }
+
+    private fun ways() = hops.filter { (_, hop) -> hop.carries }.mapNotNull { (via, hop) -> hop.way(via) }
+
+    /** The way over this computer to one that it is connected with. */
+    private fun way(to: Via): WayOver? {
+        val link = link ?: return null
+        return WayOver(to, link.direct, link.login?.ssh, { dialer().ssh(link.host) }, { app.phone.known().id })
+    }
+
+    /** The ways that are being tried now, or were last. */
+    private var tried = emptySet<Via>()
+
+    init {
+        // A computer in between came or went.
+        if (initial.isBridge) scope.launch {
+            snapshotFlow { hops.map { (via, hop) -> Triple(via, hop.carries, hop.wantsConnection || hop.phase != Phase.Idle) } }.collect { stand ->
+                tried = tried.filterTo(HashSet()) { via -> stand.any { (one, here, _) -> one == via && here } }
+                val over = link?.via
+                when {
+                    // A person disconnected the one that this one is reached over: that is no way any more.
+                    over != null -> if (stand.any { (via, _, wanted) -> via.leads(over.by, over.name) && !wanted }) failed(Failure.Ended)
+                    stand.any { (via, here, _) -> here && via !in tried } -> wake()
+                }
+            }
+        }
+    }
+
+    /** A computer in between is here again, or reaches this one now: it goes on without a press on Connect. Not where a person disconnected it, nor where they have
+     * to say first that they know it was started anew. */
+    fun wake() {
+        if (retired || background || link != null || ways().isEmpty()) return
+        when {
+            phase == Phase.Stopped -> if (failure != Failure.Keeper) start()
+            wantsConnection -> {
+                misses = 0
+                reconnect(0)
+            }
+        }
+    }
 
     private fun now() = SystemClock.elapsedRealtime()
     private fun elapsed() = now() - openedAt
-    private val transport get() = link?.let { if (it.direct != null) LinkTransport.Direct else LinkTransport.SSH }
+    private val transport get() = link?.let { if (it.through != null) LinkTransport.Through else if (it.direct != null) LinkTransport.Direct else LinkTransport.SSH }
 
     fun record(kind: LinkEvent, duration: Long? = null) {
         health = health.record(kind, transport ?: return, now(), duration)
@@ -323,9 +388,9 @@ internal class Computer(
     )
 
 
-    fun dialer(value: Profile = profile, key: Credential? = temporary ?: value.login): Dialer {
+    fun dialer(value: Profile = profile, key: Credential? = temporary ?: value.login, ways: List<WayOver> = emptyList()): Dialer {
         val jump = value.jump?.let(lookup)
-        return Dialer(value, key, jump?.profile, jump?.let { it.temporary ?: it.profile.login })
+        return Dialer(value, key, jump?.profile, jump?.let { it.temporary ?: it.profile.login }, ways)
     }
 
     fun adopt(saved: Profile) {
@@ -343,6 +408,7 @@ internal class Computer(
             selected = saved.selected
         }
         if (profile.access != saved.access) revocationUnconfirmed = false
+        val new = saved.through.any { it !in profile.through }
         profile = saved
         hasLogin = saved.login != null || temporary != null
         if (refreshStandby) {
@@ -350,6 +416,10 @@ internal class Computer(
             standby.reset()
             standby.update()
         }
+        // The way that it is reached over was taken back: it goes on over another one where there is one.
+        val over = link?.via
+        if (over != null && saved.through.none { it.leads(over.by, over.name) }) failed(Failure.Ended)
+        else if (new) wake()
     }
 
     fun change(value: Profile) {
@@ -373,7 +443,12 @@ internal class Computer(
         if (credential != null) temporary = credential
         hasLogin = profile.login != null || temporary != null
         retry.reset()
+        misses = 0
         wantsConnection = true
+        // Where nothing else leads there the one in between is wanted with it.
+        if (prepared == null && !reachable) hops.map { it.second }.let { all ->
+            if (all.none { it.wantsConnection }) all.firstOrNull { !it.needsLogin && it.failure != Failure.Keeper }?.start()
+        }
         if (visible) shouldFit = true
         if (prepared != null) {
             teardown()
@@ -386,11 +461,18 @@ internal class Computer(
         connection?.cancel()
         if (!wantsConnection || retired || background) return
         if (!pathReady) {
+            misses = 0
             phase = Phase.Waiting
             return
         }
         if (needsLogin) {
             stop(Failure.Authentication)
+            return
+        }
+        if (!reachable && ways().isEmpty()) {
+            tried = emptySet()
+            misses = 0
+            phase = Phase.Waiting
             return
         }
         phase = if (lostAt == null) Phase.Connecting else Phase.Recovering
@@ -399,7 +481,9 @@ internal class Computer(
             if (wait > 0) delay(wait)
             openedAt = now()
             try {
-                val value = dialer().connect(currentRoute)
+                val ways = ways()
+                tried = ways.mapTo(HashSet()) { it.via }
+                val value = dialer(ways = ways).connect(currentRoute)
                 if (retired || token != connectionId || background || !wantsConnection) value.close()
                 else install(value)
             } catch (cancelled: CancellationException) {
@@ -409,6 +493,8 @@ internal class Computer(
                     val code = (error as? LinkException)?.detail
                     keeperLoss = if (code == "keeper" || code == "keeper-mac")
                         (keeperLoss?.first ?: now()) to (code == "keeper-mac") else null
+                    refusal = code?.takeIf { error.failure() == Failure.Refused }
+                    misses++
                     failed(error.failure())
                 }
             }
@@ -445,7 +531,8 @@ internal class Computer(
         phase = Phase.Recovering
         if (background) return
         val outage = lostAt?.takeIf { visible }?.let { now() - it }
-        val wait = retry.next(prior, outage, constrained)
+        // The one in between says at once when it reaches this one: until then it is asked again only now and then.
+        val wait = retry.next(prior, outage, constrained).let { if (reason == Failure.Refused) maxOf(it, REFUSED) else it }
         if (prepared == null) reconnect(wait) else refreshStandby(prepared, wait)
     }
 
@@ -485,8 +572,10 @@ internal class Computer(
     private fun install(value: Connected) {
         connection = null
         link = value
-        currentRoute = value.host
+        if (value.through == null) currentRoute = value.host
         failure = null
+        refusal = null
+        misses = 0
         health = health.copy(authenticated = elapsed(), listed = null, firstGrid = null, latency = null)
         phase = Phase.Verifying
         val client = value.bridge
@@ -509,10 +598,8 @@ internal class Computer(
         client.onLatency = { ms ->
             if (bridge === client) {
                 health = health.measured(ms)
-                if (value.login != null) {
-                    standby.primaryAnswered()
-                    tryDirectUpgrade(value)
-                }
+                if (value.login != null) standby.primaryAnswered()
+                if (value.direct == null) tryDirectUpgrade(value)
             }
         }
         client.onReceiptTimeout = { hadKeys ->
@@ -598,8 +685,10 @@ internal class Computer(
      * A fresh ping alone cannot authorize that. Require the full replacement
      * grid and recheck all active input, IME and layout state after the dial. */
     private fun tryDirectUpgrade(source: Connected) {
-        if (applyingTransport || upgrade?.isActive == true || replacement?.isActive == true || profile.route != Route.Automatic ||
-            !canUseDirect || source.login == null
+        // Over another computer it is left for any way of its own that this phone may take.
+        val own = source.through == null
+        if (applyingTransport || upgrade?.isActive == true || replacement?.isActive == true || profile.route != Route.Automatic && (own || profile.route == Route.SSH) ||
+            !canUseDirect || source.login == null && own
         ) return
         val client = source.bridge ?: return
         val target = selectedSession ?: return
@@ -609,8 +698,8 @@ internal class Computer(
         val layout = sidebar.rows
         val active = visibleViews
         fun current() = link === source && client.allowsUpgrade && client.inputRevision == revision &&
-            wantsConnection && interactive && visible && pathReady && source.login.ssh.active &&
-            profile.route == Route.Automatic && expected.sameTarget(profile) && profile.greeting == client.greeting &&
+            wantsConnection && interactive && visible && pathReady && (source.login?.ssh?.active ?: source.through?.active) == true &&
+            profile.route == expected.route && expected.sameTarget(profile) && profile.greeting == client.greeting &&
             profile.access == expected.access && profile.directAddresses == expected.directAddresses &&
             target === selectedSession && target.inputEpoch == input && target.acceptsInput && target.view?.inputEnabled == true &&
             layout == sidebar.rows && active == visibleViews && target.id in active &&
@@ -653,7 +742,7 @@ internal class Computer(
         val inputEpoch = owner?.inputEpoch
         val layout = sidebar.rows
         val started = now()
-        fun current(): Boolean = !retired && !background && !connecting && token == connectionId &&
+        fun current(): Boolean = !retired && !background && !dials && token == connectionId &&
             source === link && !revoking && reviewed.sameConfiguration(profile) && approved() &&
             selectedId == selected && owner === selectedSession && pendingClose == null &&
             (mode != Route.Direct || browser.ports.none { !it.direct }) &&
@@ -729,13 +818,25 @@ internal class Computer(
         connectedBefore = true
         health = health.copy(listed = elapsed())
         liveSince = now()
-        val session = link?.login?.ssh
+    }
+
+    /** This phone is one of the computer's, or the computer is too old to say so: from now on it may let the phone in without a sign-in. A phone that a person removed
+     * there gets nothing of that kind by itself. */
+    fun known() {
         if (profile.canEnroll && profile.preferDirect && profile.direct == null &&
-            profile.route == Route.Automatic && session != null && !automaticAttempt
+            profile.route == Route.Automatic && link?.login?.ssh != null && !automaticAttempt
         ) {
             automaticAttempt = true
             enroll(automatic = true)
         }
+    }
+
+    /** A person had the computer know this phone again. What let it in there without a sign-in before is worth nothing any more. */
+    fun knownAgain() {
+        if (link?.direct != null) return
+        if (profile.canEnroll && profile.direct != null) persist(profile.copy(direct = null))
+        automaticAttempt = false
+        known()
     }
 
     fun rememberReceipt(turn: Turn) {
@@ -980,7 +1081,8 @@ internal class Computer(
         val current = link
         if (current == null) {
             comes()
-            if (wantsConnection) reconnect(0)
+            // It may have been given back meanwhile what was taken from it there.
+            if (wantsConnection) reconnect(0) else if (phase == Phase.Stopped && failure == Failure.Forgotten) start()
             return
         }
         if (liveSince != null) {
@@ -1035,7 +1137,10 @@ internal class Computer(
             upgrade?.cancel()
         }
         if (ready && (!wasReady || changed)) directRetry.pathChanged(now())
-        if (!wantsConnection || background) return
+        if (!wantsConnection || background) {
+            if (!background && ready && changed && phase == Phase.Stopped && failure == Failure.Forgotten) start()
+            return
+        }
         if (link != null) {
             if (ready && (changed || !wasReady) && phase == Phase.Online) bridge?.probe()
         } else if (ready && (!wasReady || changed || phase == Phase.Waiting)) reconnect(0)
@@ -1238,6 +1343,7 @@ internal class Computer(
     suspend fun service(): SSH = toolsLock.withLock {
         if (!interactive) throw LinkException(Failure.Offline)
         val current = link ?: throw LinkException(Failure.Offline)
+        if (current.through != null) throw LinkException(Failure.Unsupported)
         current.login?.ssh?.takeIf { it.active }?.let { return@withLock it }
         tools?.ssh?.takeIf { it.active }?.let { return@withLock it }
         val replacement = dialer().verifyServiceLogin()
@@ -1269,9 +1375,8 @@ internal class Computer(
     }
 
     val accountKey: String get() {
-        val endpoint = profile.endpoint
-        val verified = profile.installation ?: endpoint.fingerprints.sorted().joinToString(",")
-        return listOf(id, verified, endpoint.user).joinToString("\u0000")
+        val verified = profile.installation ?: profile.endpoint.fingerprints.sorted().joinToString(",")
+        return listOf(id, verified, profile.account).joinToString("\u0000")
     }
 
     fun files(): RemoteFiles {
@@ -1280,9 +1385,11 @@ internal class Computer(
         return RemoteFiles(key) {
             if (!interactive || token != connectionId || key != accountKey) throw LinkException(Failure.Offline)
             val current = link ?: throw LinkException(Failure.Offline)
-            val stream = if (current.direct != null && current.fileAccess) {
-                current.direct.open(Capability.Files, timeoutMillis = 5_000)
-            } else service().files()
+            val stream = when {
+                current.through != null -> current.through.files()
+                current.direct != null && current.fileAccess -> current.direct.open(Capability.Files, timeoutMillis = 5_000)
+                else -> service().files()
+            }
             bind(token, stream)
         }
     }
@@ -1291,7 +1398,7 @@ internal class Computer(
         if (!interactive) throw LinkException(Failure.Offline)
         val current = link ?: throw LinkException(Failure.Offline)
         current.direct?.let { return it }
-        val access = profile.access ?: throw LinkException(Failure.Unsupported)
+        val access = profile.access?.takeIf { current.through == null } ?: throw LinkException(Failure.Unsupported)
         return Direct(access.address.ifEmpty { current.host }, access.ticket)
     }
 
@@ -1303,7 +1410,8 @@ internal class Computer(
         enrolling = true
         enrollment = scope.launch {
             try {
-                val ticket = Direct.enroll(service(), automatic)
+                val own = app.phone.known()
+                val ticket = Direct.enroll(service(), own.direct, own.publicDirect, automatic)
                 if (link === current && profile.installation == device && profile.simpleRoute) {
                     val access = DirectAccess(ticket, profile.endpoint.user, device)
                     persist(profile.copy(direct = access, preferDirect = true, route = Route.Automatic))
@@ -1383,10 +1491,18 @@ internal class Computer(
         sessions.values.toList().forEach(Session::detach)
         val current = link
         link = null
-        current?.close()
+        val last = parting
+        parting = null
+        if (current != null && last != null) app.part(current, last) else current?.close()
         tools?.close()
         tools = null
     }
+
+    /** What the computer hears before this connection ends. */
+    private var parting: (suspend () -> Unit)? = null
+
+    /** A person removes it from this phone: it is told so once it goes. */
+    fun part() { parting = neighbours.goodbye() }
 
     private fun clearSessions() {
         sessions.values.toList().forEach(Session::close)
@@ -1409,6 +1525,7 @@ internal class Computer(
     fun disconnect() {
         wantsConnection = false
         failure = null
+        misses = 0
         phase = Phase.Idle
         browser.close()
         teardown()
@@ -1438,3 +1555,6 @@ internal class Looked {
 
 /** A moment without a name is no end of a chat: a computer's Terminals may only be starting anew. */
 private const val NAMED = 3_000L
+
+/** How long after a computer in between said that it does not reach this one it is asked again. */
+private const val REFUSED = 20_000L

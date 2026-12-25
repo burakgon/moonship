@@ -71,6 +71,9 @@ type request struct {
 	// The terminal bytes that come may be in compressed blocks.
 	Blocks     bool
 	Invitation *invitation
+	// The secret half of the one by which every computer that lets the phone
+	// in itself knows it.
+	Key []byte
 	// The command says in a sentence for a person why it does nothing.
 	Told bool
 }
@@ -232,7 +235,7 @@ func (h *handle) execute(r request, out *result) error {
 	h.once.Do(func() {
 		switch r.Op {
 		case "pair":
-			t, err = pair(ctx, r.Invitation, out)
+			t, err = pair(ctx, r, out)
 		case "direct":
 			t, err = direct(ctx, r, out)
 		case "ssh", "probe":

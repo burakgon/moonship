@@ -111,7 +111,8 @@ class PhoneNetworkTest {
     @Test fun whatAnotherDeviceSaysTurnsNothingRound() {
         assertEquals("Alex’s 📱 phone", oneLine(" Alex’s \u202e📱\u2066\n\tphone\u0000 "))
         assertEquals("👩‍💻", oneLine("👩‍💻"))
-        assertEquals("ab", oneLine("ab📱", 3))
+        assertEquals("ab📱", oneLine("ab📱c", 3))
+        assertEquals("ab", oneLine("ab c", 3))
         assertEquals("", oneLine("\u200b\u2028 "))
     }
 

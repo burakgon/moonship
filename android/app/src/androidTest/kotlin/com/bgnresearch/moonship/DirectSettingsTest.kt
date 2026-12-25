@@ -10,7 +10,7 @@ import org.junit.Test
 
 internal class DirectSettingsTest : EmulatorClient() {
     private fun settings(): DirectPreferences {
-        ui.runOnUiThread { fleet.open(Panel.Manage(host)) }
+        ui.runOnUiThread { fleet.open(Panel.Details(host)) }
         click("manage-route")
         waitFor("route preferences") { fleet.panel is DirectPreferences }
         return ui.runOnUiThread { fleet.panel as DirectPreferences }
@@ -80,7 +80,7 @@ internal class DirectSettingsTest : EmulatorClient() {
     @Test fun directRevocationRequiresConfirmationAndTheExactGrant() {
         grant()
         val original = ui.runOnUiThread {
-            fleet.open(Panel.Manage(host))
+            fleet.open(Panel.Details(host))
             host.profile.access
         }
         click("manage-forget-direct")
@@ -118,7 +118,7 @@ internal class DirectSettingsTest : EmulatorClient() {
         submit("touch /home/guest/refuse-revocation && printf 'decline %s\\n' once")
         waitFor("test helper configured to refuse one request") { "decline once" in owner.screen!!.text }
         val saved = ui.runOnUiThread {
-            fleet.open(Panel.Manage(host))
+            fleet.open(Panel.Details(host))
             host.profile.access
         }
         click("manage-revoke")

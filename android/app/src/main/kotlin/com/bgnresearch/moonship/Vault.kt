@@ -5,6 +5,8 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import com.bgnresearch.moonship.bridge.NetworkAnswer
+import com.bgnresearch.moonship.bridge.PhoneWish
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 
 /** The AES key cannot be exported. Bind each file name to its authentication
@@ -114,8 +117,12 @@ class MoonshipApp : Application() {
     internal val starts by lazy { StartDrafts(StartPreferences(this), java.io.File(filesDir, "new-work"), scope).also { it.follow() } }
     private val fileDrafts by lazy { FileArchive(vault) }
     private val shelves = HashMap<String, FileShelf>()
-    private val records = MutableStateFlow<List<Profile>?>(null)
-    val profiles = records.asStateFlow()
+    /** Who this phone is, as every computer is told. */
+    internal val phone by lazy { ThisPhone(vault, DeviceWords.of(this)) }
+    /** All that is kept, with the computers that are not on this phone any more and may come back. */
+    private var records: List<Profile>? = null
+    private val shown = MutableStateFlow<List<Profile>?>(null)
+    val profiles = shown.asStateFlow()
     val storageError = MutableStateFlow(false)
     private var canSave = false
 
@@ -140,8 +147,9 @@ class MoonshipApp : Application() {
                 }
                 canSave = true
                 storageError.value = false
-                records.value = saved
-                saved.forEach { shelf(it.id).open(it) }
+                show(saved)
+                saved.here().forEach { shelf(it.id).open(it) }
+                settle(saved)
             } catch (_: Exception) {
                 // Never overwrite a vault that could not be opened.
                 storageError.value = true
@@ -155,19 +163,60 @@ class MoonshipApp : Application() {
     /** The app leaves the screen: it may never come back to it. */
     internal fun keepFiles() = shelves.values.forEach(FileShelf::flush)
 
+    /** Keeps [profile] as it is now. What its computers said, how it is reached through others and what they were told of this phone, changes only here, by [heard],
+     * [note] and [forget]: a connection that knows an older state of that takes nothing of it back. */
     fun update(profile: Profile, adding: Boolean = false) {
-        val existing = records.value ?: return
-        if (!adding && existing.none { it.id == profile.id }) return
-        val changed = if (existing.any { it.id == profile.id }) {
-            existing.map { if (it.id == profile.id) profile else it }
-        } else existing + profile
+        val existing = records ?: return
+        val before = existing.firstOrNull { it.id == profile.id }
+        if (!adding && before == null) return
+        val next = if (adding || before == null) profile else profile.copy(through = before.through, told = before.told, kind = before.kind, rested = before.rested)
+        val changed = if (before != null) existing.map { if (it.id == next.id) next else it } else existing + next
         if (changed != existing) save(changed)
-        shelf(profile.id).open(profile)
+        shelf(next.id).open(next)
     }
 
-    /** Nothing of a computer stays on this phone. [left] is told where what was written in its files could not be deleted. */
+    /** What the computer [by] answered to these [wishes]: what it gives this phone is on it now, and what it gives no more is not. */
+    internal fun heard(by: String, answer: NetworkAnswer, wishes: List<PhoneWish>): Changed? {
+        val existing = records ?: return null
+        val asked = existing.firstOrNull { it.id == by } ?: return null
+        val settled = existing.map { if (it.id == by) asked.copy(told = asked.told.heard(answer, wishes), kind = answer.here.kind) else it }
+            .settled(by, answer, System.currentTimeMillis())
+        if (settled.computers != existing) save(settled.computers)
+        settled.came.forEach { shelf(it.id).open(it) }
+        return settled
+    }
+
+    /** What this phone and the computer [id] have told each other. */
+    internal fun told(id: String): PhoneThere = records?.firstOrNull { it.id == id }?.told ?: PhoneThere()
+
+    internal fun note(id: String, change: (PhoneThere) -> PhoneThere) {
+        val existing = records ?: return
+        val changed = existing.map { if (it.id == id) it.copy(told = change(it.told)) else it }
+        if (changed != existing) save(changed)
+    }
+
+    /** As [value] is to be kept, which is connected by itself now: where it was reached through another computer it stays the one it is. */
+    fun joined(value: Profile) = records.orEmpty().joined(value)
+
+    /** Nothing of a computer stays on this phone, nor of those that were reached through it alone. [left] is told where what was written in its files could not be
+     * deleted. */
     fun forget(id: String, left: () -> Unit = {}) {
-        val existing = records.value ?: return
+        val existing = records ?: return
+        val after = existing.without(id)
+        for (gone in existing) if (after.none { it.id == gone.id }) erase(gone.id, left)
+        save(after)
+    }
+
+    /** Says the [last] thing over [link], and ends it: a computer that is on this phone no more is told so. No window has to wait for it. */
+    internal fun part(link: Connected, last: suspend () -> Unit) {
+        scope.launch {
+            try { withTimeoutOrNull(5_000) { last() } } catch (_: Exception) {
+                // It goes on showing this phone, as one does that was away.
+            } finally { link.close() }
+        }
+    }
+
+    private fun erase(id: String, left: () -> Unit) {
         drafts.forget(id)
         WorkShelf.of(this).forget(id)
         ChatKeep.forget(ChatPreferences(this), id)
@@ -175,12 +224,25 @@ class MoonshipApp : Application() {
         scope.launch {
             try { fileDrafts.forget(id) } catch (_: Exception) { left() }
         }
-        save(existing.filter { it.id != id })
+    }
+
+    /** What waited long enough for a computer that did not come back goes. */
+    private fun settle(values: List<Profile>) {
+        val now = System.currentTimeMillis()
+        val over = values.filter { it.rested != null && now - it.rested > RESTS }
+        if (over.isEmpty()) return
+        over.forEach { erase(it.id) {} }
+        save(values - over.toSet())
+    }
+
+    private fun show(values: List<Profile>) {
+        records = values
+        shown.value = values.here()
     }
 
     private fun save(values: List<Profile>) {
         if (!canSave) return
-        records.value = values
+        show(values)
         scope.launch {
             try {
                 vault.write("computers", JSONArray(values.map(Profile::storage)).toString())

@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship
 
 import com.bgnresearch.moonship.bridge.Credential
+import com.bgnresearch.moonship.bridge.DeviceKind
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
@@ -47,6 +48,29 @@ class AppModelTest {
         assertFalse(direct.copy(direct = null).valid)
         assertFalse(direct.copy(login = Credential.password("secret")).valid)
         assertFalse(account.valid)
+    }
+
+    @Test fun oneThatIsOnlyReachedOverAnotherIsKeptWithItsWay() {
+        val profile = Profile("studio", Profile.NOWHERE, installation = device, through = listOf(Via("mac", "studio-1", "studio")), kind = DeviceKind.Desktop,
+            told = PhoneThere("Work", "Pixel 10", setOf("pc"), joins = true), rested = 5)
+        assertTrue(profile.valid && !profile.own && !profile.canEnroll && !profile.directOnly)
+        assertEquals("", profile.account)
+        val saved = profile.storage()
+        assertFalse("It has no address that somebody could take for one", saved.has("endpoint"))
+        assertEquals(profile, Profile.restored(saved))
+        // Nothing leads to it, or it holds what only one with an address can have.
+        assertFalse(profile.copy(through = emptyList()).valid)
+        assertFalse(profile.copy(login = Credential.password("fixture")).valid)
+        assertFalse(profile.copy(mode = Mode.Shell).valid)
+        assertFalse(profile.copy(jump = "other").valid)
+        // With an address of its own it goes on with what was written for it, and another user of it does not.
+        val own = profile.copy(endpoint = endpoint, kept = profile.account)
+        assertEquals("", Profile.restored(own.storage()).account)
+        assertEquals(endpoint.user, own.copy(kept = null).account)
+        // One that an earlier app kept has none of this.
+        val before = Profile("Build", endpoint, installation = device).storage()
+        for (field in listOf("through", "told", "kind", "rested", "account")) assertFalse(field, before.has(field))
+        assertEquals(PhoneThere(), Profile.restored(before).told)
     }
 
     @Test fun neverLogLoginOrGrantContents() {

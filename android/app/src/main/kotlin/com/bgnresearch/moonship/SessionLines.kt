@@ -127,31 +127,36 @@ internal fun ConnectionLine(fleet: Fleet, host: Computer, modifier: Modifier = M
     spoken: String? = null) {
     val connect = connecting(fleet)
     val name = visibleText(host.profile.name)
+    // Where only another computer leads to it and that one is away, that one is what is the matter.
+    val first = host.first
+    val between = visibleText(first.profile.name)
     var restarted by remember(host) { mutableStateOf(false) }
     @Composable fun line(state: Net, words: String, action: String?, run: () -> Unit = {}) =
         NetLine(if (instead == null) state else Net.Failed, instead ?: words, modifier, tag, action, spoken, onAction = run)
-    val reason = host.failure
+    val reason = first.failure
     // Beside words of the input it would seem to stop those.
     val stop = if (instead == null) t(R.string.stop) else null
     when {
         // The phone itself has no network: nothing is tried until it has one.
-        host.phase == Phase.Waiting -> line(Net.Offline, t(R.string.wait_network), stop) { host.disconnect() }
+        first.phase == Phase.Waiting -> line(Net.Offline, t(R.string.wait_network), stop) { host.disconnect() }
+        first !== host && first.silent -> line(Net.Offline, t(R.string.net_behind, between, name), t(R.string.kit_try_again)) { connect(first) }
         host.connecting -> line(Net.Dialing, t(R.string.line_connecting, name), stop) { host.disconnect() }
-        reason == Failure.Keeper -> line(Net.NeedsYou, t(R.string.line_restarted, name), t(R.string.line_review)) { restarted = true }
-        reason == Failure.Authentication || reason == Failure.BadKey || host.needsLogin ->
-            line(Net.NeedsYou, t(R.string.line_sign_in_needed), t(R.string.line_sign_in)) { fleet.signIn(host) }
-        reason == Failure.Expired || reason == Failure.Installation || reason == Failure.Identity ->
-            line(Net.NeedsYou, t(R.string.line_pair_again, name), t(R.string.line_scan)) { fleet.open(Pairing(true)) }
+        reason == Failure.Keeper -> line(Net.NeedsYou, t(R.string.line_restarted, between), t(R.string.line_review)) { restarted = true }
+        reason == Failure.Authentication || reason == Failure.BadKey || first.needsLogin ->
+            line(Net.NeedsYou, t(R.string.line_sign_in_needed), t(R.string.line_sign_in)) { fleet.signIn(first) }
+        first.forgot -> line(Net.NeedsYou, t(here(R.string.net_forgot, R.string.net_forgot_tablet), between), t(R.string.net_again)) { fleet.network.again(first) }
+        reason == Failure.Installation || reason == Failure.Identity || reason == Failure.HostKey ->
+            line(Net.NeedsYou, t(R.string.line_another, first.profile.endpoint.networkHost), t(R.string.line_review)) { fleet.open(Panel.Manage(first)) }
         reason == null || reason in UNREACHED -> line(Net.Offline, t(R.string.kit_offline, name), t(R.string.connect)) { connect(host) }
         else -> line(Net.Failed, t(reason.message()), t(R.string.connect)) { connect(host) }
     }
     if (restarted) AskBeside(t(R.string.line_review_question),
-        listOf(Answer(t(R.string.continue_action), "$tag-review", danger = false) { host.acceptKeeper() }), { restarted = false }, "$tag-ask",
+        listOf(Answer(t(R.string.continue_action), "$tag-review", danger = false) { first.acceptKeeper() }), { restarted = false }, "$tag-ask",
         listOf(t(R.string.keeper_warning)))
 }
 
 /** The computer did not answer, or no longer: that it is not connected says it all. */
-private val UNREACHED = setOf(Failure.Offline, Failure.Ended, Failure.Timeout, Failure.Channel)
+private val UNREACHED = setOf(Failure.Offline, Failure.Ended, Failure.Timeout, Failure.Channel, Failure.Refused)
 
 /** That it is [so], and has been for a moment while the app was in front: most of what is in the way passes before anyone could read of it, also
  * as one comes back to the app. [already] where it is nothing new for this one, as in a tab that is opened. */

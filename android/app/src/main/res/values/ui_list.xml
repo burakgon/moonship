@@ -18,7 +18,6 @@
     <!-- A computer that is away -->
     <string name="home_connecting">Connecting</string>
     <string name="home_sign_in">Sign In…</string>
-    <string name="home_scan">Scan the Code…</string>
     <string name="home_review">Review New Terminals…</string>
     <string name="home_anew">Moonship was started anew there. The Terminals this phone knew are gone.</string>
     <string name="home_continue">Continue</string>

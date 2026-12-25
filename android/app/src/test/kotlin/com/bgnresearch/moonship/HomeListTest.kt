@@ -322,6 +322,8 @@ class HomeListTest {
         // What it is: only the person can settle these, and reaching for it again fails the same way.
         assertEquals(WayBack.Review, wayBack(Failure.Keeper, needsLogin = true))
         assertEquals(WayBack.SignIn, wayBack(Failure.Authentication, needsLogin = false))
-        for (failure in listOf(Failure.Expired, Failure.Installation, Failure.Identity)) assertEquals(WayBack.Scan, wayBack(failure, needsLogin = false))
+        for (failure in listOf(Failure.Expired, Failure.Forgotten)) assertEquals("It no longer knows this phone", WayBack.Again, wayBack(failure, needsLogin = false))
+        for (failure in listOf(Failure.Installation, Failure.Identity, Failure.HostKey)) assertEquals("Another one answers there", WayBack.Look, wayBack(failure, needsLogin = true))
+        assertEquals("The one in between cannot reach it now", WayBack.Connect, wayBack(Failure.Refused, needsLogin = false))
     }
 }

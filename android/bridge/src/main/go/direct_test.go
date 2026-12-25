@@ -92,6 +92,16 @@ func testOffer(a *testAuthority, l *quic.Listener) *invitation {
 	}
 }
 
+// What a phone brings to a computer that is to let it in.
+func testArrival(t *testing.T, i *invitation) request {
+	t.Helper()
+	var own result
+	if err := makeDirectKey(&own); err != nil {
+		t.Fatal(err)
+	}
+	return request{Invitation: i, Key: own.Key}
+}
+
 func hostPair(ctx context.Context, a *testAuthority, l *quic.Listener, i *invitation, port uint16, show chan<- string) error {
 	return hostPairFor(ctx, a, l, i, port, show, bytes.Repeat([]byte{2}, 16))
 }
@@ -164,7 +174,7 @@ func TestDirectInvitationAndTerminal(t *testing.T) {
 	paired := make(chan error, 1)
 	go func() { paired <- hostPair(ctx, a, invite, i, listenPort(main), show) }()
 	var challenge result
-	connection, err := pair(ctx, i, &challenge)
+	connection, err := pair(ctx, testArrival(t, i), &challenge)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,6 +399,43 @@ func TestAnEndWithoutAnAnswerIsToldFromSilence(t *testing.T) {
 	})
 }
 
+func TestAPhoneIsLetInWithItsOwnKey(t *testing.T) {
+	a := authority(t)
+	l := a.listen(t, pairProtocol)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	arrival := testArrival(t, testOffer(a, l))
+	show, paired := make(chan string, 1), make(chan error, 1)
+	go func() { paired <- hostPair(ctx, a, l, arrival.Invitation, 1, show) }()
+	var asked, let result
+	connection, err := pair(ctx, arrival, &asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.stop()
+	select {
+	case code := <-show:
+		if code != asked.Code {
+			t.Fatalf("the computer shows %s, the phone %s", code, asked.Code)
+		}
+	case err := <-paired:
+		t.Fatal(err)
+	}
+	if err = connection.approval.receive(&let); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-paired; err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(let.Ticket.Key, arrival.Key) {
+		t.Fatal("let in with another key")
+	}
+	arrival.Key = nil
+	if _, err = pair(ctx, arrival, &result{}); !errors.Is(err, badKey) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestDirectRejectsUnknownServerBeforeOffer(t *testing.T) {
 	a := authority(t)
 	l := a.listen(t, pairProtocol)
@@ -396,11 +443,11 @@ func TestDirectRejectsUnknownServerBeforeOffer(t *testing.T) {
 	i.Server = make([]byte, 32)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := pair(ctx, i, &result{}); !errors.Is(err, identity) {
+	if _, err := pair(ctx, testArrival(t, i), &result{}); !errors.Is(err, identity) {
 		t.Fatalf("got %v", err)
 	}
 	i.Expires = time.Now().Unix()
-	if _, err := pair(ctx, i, &result{}); !errors.Is(err, expired) {
+	if _, err := pair(ctx, testArrival(t, i), &result{}); !errors.Is(err, expired) {
 		t.Fatalf("got %v", err)
 	}
 	i.Expires += 120

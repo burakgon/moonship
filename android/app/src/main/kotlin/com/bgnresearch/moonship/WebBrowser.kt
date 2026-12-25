@@ -28,12 +28,11 @@ internal class WebPort(val link: PortForward, private val host: Computer, val pr
         if (active || link.closed || !host.interactive) return
         val stamp = host.connectionId
         if (host.accountKey != account || host.profile.keeper != keeper) throw LinkException(Failure.Identity)
-        val app = link.server
-        val path = if (app != null) {
+        val path = if (host.link?.direct != null) {
             val snapshot = host.readPaired { it.developmentServers() }
-            if (app !in snapshot.value) throw LinkException(Failure.Conflict)
-            ForwardRoute.direct(snapshot.path, app)
-        } else ForwardRoute.ssh(host.service(), remote, link.ipv6)
+            val app = snapshot.value.firstOrNull { it.port == remote && it.ipv6 == link.ipv6 && it == (link.server ?: it) } ?: throw LinkException(Failure.Conflict)
+            ForwardRoute.direct(snapshot.path, app, host.profile.installation)
+        } else host.portRoute(remote, link.ipv6)
         if (stamp != host.connectionId || !host.interactive) return
         link.resume(path)
         usable = true
@@ -145,15 +144,15 @@ internal class WebBrowser(val host: Computer) : Closeable {
             for ((index, site) in visit.sites.withIndex()) {
                 checkRequest()
                 val port = if (site.local) {
-                    val source = if (inventory != null || host.link?.login?.ssh?.active == true) inventory
+                    val source = if (inventory != null || host.link?.login?.ssh?.active == true || host.link?.through != null) inventory
                     else host.inventory().also { inventory = it }
                     val direct = source?.path
                     val route = if (direct != null) {
                         val app = source.values.firstOrNull { it.port == site.port && it.ipv6 == site.ipv6 }
                             ?: throw LinkException(Failure.NotFound)
                         if (!source.valid || visit.choice?.service?.let { it != app } == true) throw LinkException(Failure.Conflict)
-                        ForwardRoute.direct(direct, app)
-                    } else ForwardRoute.ssh(host.service(), site.port, site.ipv6)
+                        ForwardRoute.direct(direct, app, host.profile.installation)
+                    } else host.portRoute(site.port, site.ipv6)
                     WebPort(PortForward.start(route, recoverable = true, privateHttp = !site.tls), host, preview = true)
                 } else {
                     if (!site.tls) throw LinkException(Failure.Denied)

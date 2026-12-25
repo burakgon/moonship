@@ -27,7 +27,6 @@
     <string name="line_restarted">%1$s üzerinde Moonship yeniden başladı</string>
     <string name="line_review">İncele</string>
     <string name="line_review_question">Yeni Terminalleri İncele</string>
-    <string name="line_pair_again">%1$s yeniden eşleştirilmeli</string>
-    <string name="line_scan">Kodu Tara</string>
+    <string name="line_another">%1$s adresinde başka bir bilgisayar yanıt veriyor</string>
     <string name="line_copy_offered">Bilgisayardaki metin kopyalansın mı?</string>
 </resources>

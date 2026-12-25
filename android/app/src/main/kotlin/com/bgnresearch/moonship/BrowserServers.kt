@@ -23,12 +23,7 @@ internal fun PreviewReview(visit: WebVisit, close: () -> Unit, approve: () -> Un
     val title = R.string.web_preview
     Sheet(t(R.string.web_review), close) {
         Group {
-            Detail(host.profile.name, subtitle = host.profile.endpoint.account, icon = G.Laptop)
-            if (hasPorts) {
-                Rule()
-                Detail(if (visit.choice?.source?.path != null || host.link?.direct != null) "Direct · QUIC" else "SSH",
-                    icon = G.ShieldCheck)
-            }
+            Detail(host.profile.name, subtitle = host.where().ifEmpty { null }, icon = host.profile.device.sign)
         }
         for (target in visit.sites) SelectionContainer {
             Text(target.url, color = ink.tint, fontFamily = FontFamily.Monospace)

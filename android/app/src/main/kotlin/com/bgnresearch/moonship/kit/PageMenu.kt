@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenuPopupPositionProvider
 import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,11 +85,19 @@ internal fun PageMenu(tag: String, modifier: Modifier = Modifier, name: String =
     }
 }
 
+/** So many menus are open. Each stands at what it is about: nothing comes by itself that would move that meanwhile. */
+internal var openMenus by mutableIntStateOf(0)
+    private set
+
 /** A menu at what it is about: put it into the same box as that control or row. A press on a row puts the menu away and then does
  * what the row says; the menu still holds the window's focus at that moment. It stands where it has room; the one of a page's [head]
  * stands under it whatever its length, and what has no room down to the system's bar or the keyboard scrolls. */
 @Composable
 internal fun MenuPopup(open: Boolean, dismiss: () -> Unit, modifier: Modifier = Modifier, head: Boolean = false, rows: MenuRows.() -> Unit) {
+    if (open) DisposableEffect(Unit) {
+        openMenus++
+        onDispose { openMenus-- }
+    }
     val whole = LocalWindowInfo.current
     val taken = WindowInsets.navigationBars.union(WindowInsets.ime)
     val edge = with(LocalDensity.current) { Measure.gap.roundToPx() }

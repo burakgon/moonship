@@ -23,8 +23,8 @@ internal fun PreviewDialogs(fleet: Fleet, page: PreviewPage, clip: @Composable (
         val title = if (upload) R.string.file_upload_private else R.string.media_confirm
         Sheet(t(title), page::dismiss) {
             if (upload) Group {
-                Detail(t(R.string.attach_destination, profile.name, profile.endpoint.user),
-                    subtitle = profile.endpoint.authority, icon = G.Laptop)
+                Detail(if (profile.own) t(R.string.attach_destination, profile.name, profile.endpoint.user) else t(R.string.net_upload_to, profile.name),
+                    subtitle = if (profile.own) profile.endpoint.authority else target.host.through(), icon = profile.device.sign)
             }
             CopyText(t(if (upload) R.string.media_upload_info else R.string.media_review_info))
             if (item.file.image != null) {
@@ -46,7 +46,7 @@ internal fun PreviewDialogs(fleet: Fleet, page: PreviewPage, clip: @Composable (
     }
     page.receipt?.let { result ->
         Sheet(t(R.string.media_upload_done), page::dismiss) {
-            CopyText(profile.endpoint.account)
+            CopyText(target.host.where())
             SelectionContainer { Text(result.reference.path) }
             page.problem?.let { ErrorNote(t(it)) }
             Group {

@@ -363,6 +363,7 @@ internal class TourList : Tour() {
         click("sign-in-ssh")
         node("ssh-host").performTextInput("10.0.2.2")
         node("ssh-user").performTextInput("guest")
+        click("ssh-details")
         node("ssh-port").performTextReplacement(auth.getInt("port").toString())
         click("probe-host")
         waitFor("its key to be read") { (fleet.panel as? Address)?.review != null }

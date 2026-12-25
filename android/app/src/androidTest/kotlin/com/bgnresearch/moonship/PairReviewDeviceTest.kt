@@ -235,7 +235,7 @@ internal class PairReviewDeviceTest : EmulatorClient() {
         ui.onNodeWithText(context.getString(R.string.cancel)).performClick()
         assertTrue(ui.runOnUiThread { owner in fleet.saved })
         click("manage-forget")
-        ui.pressOnceSettled("confirm-action")
+        ui.pressOnceSettled("computer-remove-now")
         waitFor("only the original profile removed") {
             fleet.saved.size == 2 && owner !in fleet.saved && !owner.online && fleet.saved.all { !it.wantsConnection }
         }

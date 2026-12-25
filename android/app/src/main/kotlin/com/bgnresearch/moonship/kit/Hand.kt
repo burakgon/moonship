@@ -95,7 +95,7 @@ internal class Hand(val list: LazyListState, private val scope: CoroutineScope, 
     /** A row at the list's end with nothing in it, into which the list is not scrolled. */
     var end: Any? = null
 
-    private var down = false
+    private var down by mutableStateOf(false)
     private var taken = false
     private var finger = Offset.Zero
     /** Where the finger was as it took it, and where the top of that was. */
@@ -108,6 +108,9 @@ internal class Hand(val list: LazyListState, private val scope: CoroutineScope, 
      * down has the list. */
     var holds = false
         private set
+
+    /** Nobody has a finger on the list, nothing of it is held or on its way, and it does not scroll. */
+    val rests get() = !down && load == null && !list.isScrollInProgress
 
     fun span(item: LazyListItemInfo): Span = list.layoutInfo.let { info ->
         val start = (item.offset - info.viewportStartOffset).toFloat()
