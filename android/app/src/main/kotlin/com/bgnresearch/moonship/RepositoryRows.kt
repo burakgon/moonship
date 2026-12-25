@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.RepositoryLook
+import com.bgnresearch.moonship.kit.AtFirstLine
 import com.bgnresearch.moonship.kit.Measure
 import com.bgnresearch.moonship.kit.NameText
 import com.bgnresearch.moonship.kit.TurningRing
@@ -192,13 +193,15 @@ private class Heading(val name: String, val short: String, val files: Int, val s
 
     // Its parts.
 
+    /** In the line each is cut in its middle where it has no room. Under the name it goes on in the next one. */
     @Composable
     fun Words(words: String, modifier: Modifier = Modifier, color: Color = ink.muted, style: TextStyle = Type.second) =
-        Text(words, modifier, color = color, style = style, overflow = TextOverflow.MiddleEllipsis, softWrap = false, maxLines = 1)
+        if (largeText) NameText(words, modifier, color, style)
+        else Text(words, modifier, color = color, style = style, overflow = TextOverflow.MiddleEllipsis, softWrap = false, maxLines = 1)
 
     @Composable
-    fun Branch(modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        Glyph(G.GitBranch, tint = ink.muted, size = 13.dp.grown())
+    fun Branch(modifier: Modifier = Modifier) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        AtFirstLine(Type.second, width = 13.dp) { Glyph(G.GitBranch, tint = ink.muted, size = 13.dp.grown()) }
         Words(branch.orEmpty())
     }
 
@@ -206,8 +209,8 @@ private class Heading(val name: String, val short: String, val files: Int, val s
     fun Waits(modifier: Modifier = Modifier) = waiting?.let { Words(said(it.words), modifier, it.tint(ink)) }
 
     @Composable
-    fun Doing(modifier: Modifier = Modifier) = Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        TurningRing(size = 14.dp.grown(), tint = ink.muted)
+    fun Doing(modifier: Modifier = Modifier) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AtFirstLine(Type.second, width = 14.dp) { TurningRing(size = 14.dp.grown(), tint = ink.muted) }
         Words(doing.orEmpty())
     }
 

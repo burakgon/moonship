@@ -56,6 +56,7 @@ import com.bgnresearch.moonship.bridge.ChatPipe
 import com.bgnresearch.moonship.bridge.Endpoint
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.kit.breaksWord
 import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
@@ -324,18 +325,25 @@ internal fun SemanticsNodeInteractionsProvider.answersOf(card: String): List<Str
     onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag(card))).fetchSemanticsNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
         .filter { tag -> listOf("allow-main-", "deny-", "standing-", "ask-terminal-", "question-", "chat-going-", "chat-signin-").any(tag::startsWith) }
 
-/** The words in what carries [tag] that are not whole there: shortened, or higher or wider than the place they have. */
-internal fun SemanticsNodeInteractionsProvider.cutIn(tag: String): List<String> =
+/** Every text in what carries [tag], as it is laid, and the size of its place. */
+private fun SemanticsNodeInteractionsProvider.laidIn(tag: String): List<Pair<TextLayoutResult, IntSize>> =
     onAllNodes((hasTestTag(tag) or hasAnyAncestor(hasTestTag(tag))) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
         .fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }.flatMap { node ->
             val laid = mutableListOf<TextLayoutResult>()
             val _ = node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
-            laid.filter { result ->
-                val lines = 0 until result.lineCount
-                result.multiParagraph.didExceedMaxLines || lines.any { result.isLineEllipsized(it) } || result.multiParagraph.height > node.size.height + 1 ||
-                    lines.any { result.getLineRight(it) - result.getLineLeft(it) > node.size.width + 1 }
-            }.map { it.layoutInput.text.text }
+            laid.map { it to node.size }
         }
+
+/** The words in what carries [tag] that are not whole there: shortened, or higher or wider than the place they have. */
+internal fun SemanticsNodeInteractionsProvider.cutIn(tag: String): List<String> = laidIn(tag).filter { (result, place) ->
+    val lines = 0 until result.lineCount
+    result.multiParagraph.didExceedMaxLines || lines.any { result.isLineEllipsized(it) } || result.multiParagraph.height > place.height + 1 ||
+        lines.any { result.getLineRight(it) - result.getLineLeft(it) > place.width + 1 }
+}.map { it.first.layoutInput.text.text }
+
+/** Those of them in which a line ends inside a word. */
+internal fun SemanticsNodeInteractionsProvider.brokenIn(tag: String): List<String> = laidIn(tag).map { it.first }
+    .filter { result -> breaksWord(result.layoutInput.text.text, (0 until result.lineCount - 1).map { result.getLineEnd(it) }) }.map { it.layoutInput.text.text }
 
 /** The first text that has [words] in it, by itself and not as a part of what stands around it; in what carries the tag [within], where that is named. */
 internal fun SemanticsNodeInteractionsProvider.textWith(words: String, within: String? = null): SemanticsNodeInteraction {
