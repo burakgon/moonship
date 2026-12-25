@@ -1,5 +1,34 @@
 # Moonship release notes
 
+## 0.42.3 · 2026-12-25
+
+- Use your accounts on another computer. The Agents page of a connected computer says which accounts of this Mac are missing there, and Add Them… sets them all up in one press, with their name, colour, model, arguments and variables. Then you sign in to each one there, once: its page opens in your browser, you press Authorize and paste the code. Logins stay on the computer they were made on, and a key goes along only if you tick it.
+
+### Your computers
+
+- One press brings Moonship up to date on all your computers. After an update here the list says “Update 3 Computers” at its foot, and each row in Settings › Computers and Phones tells how far its own has come. The connection is away for a second or two at the end; what you type there in that moment is lost, as before. You pressed Update beside each, after every release.
+- One that could not be updated says why on its row, with Try Again, and the others go on. A long reason was cut there; it has a second line now.
+- The Agents page updates an older Moonship where it says that a computer is left out, and its agents join the page by themselves. It sent you to Settings.
+- Cancel ends an update and leaves the computer connected. It disconnected it too.
+- Search finds “Update 3 Computers”, and “moonship bridge install --all” does it from a shell outside Moonship.
+- An agent cannot put Moonship on another computer or update it there. “moonship bridge install” in one of Moonship’s terminals did it without asking you. It is refused there now, to you too, as nobody can tell the two apart.
+- What you type once a computer is back arrives. “studio does not answer. Retrying…” went away a moment before its terminal took keys, and what you typed then was lost. Now it stays until the terminal does.
+
+### Agents
+
+- Sign In… for an account on another computer opens its page in the browser in front of you. Until now an address appeared in a terminal over there, for you to copy.
+- An account’s page says “Signed in until 24 January”, and its row says it in the last three days. The usage card says “Same plan as on this Mac” for an account you use on two computers.
+- An update of an agent that a restart of your Mac cut off says that the computer restarted. It said “Moonship ended”.
+- An update of an agent that ended while an older Moonship was put back says that nobody heard how it went. It said that the update was stopped, though it could have gone well.
+
+### Notifications
+
+- The notification that a limit renewed, and that a banked reset is about to end, comes as a banner with its sound, as Settings said. It stood in the bell’s list alone. A limit is told only where it was used up, and an account you use on several computers rings once.
+
+### On Linux
+
+- Paste in a menu pastes. It did nothing in any of them.
+
 ## 0.42.2 · 2026-12-25
 
 - One press updates every agent on every connected computer, and the Agents page tells how each goes. Update opened a terminal in front of you, once for each agent and computer.
