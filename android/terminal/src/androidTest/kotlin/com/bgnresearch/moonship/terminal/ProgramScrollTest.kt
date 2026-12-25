@@ -2,6 +2,8 @@ package com.bgnresearch.moonship.terminal
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -13,26 +15,32 @@ import com.bgnresearch.moonship.terminal.Pager.Companion.ROWS
 import com.bgnresearch.moonship.terminal.Pager.Companion.VIEW
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.sign
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
  * Shows a part of a long text between a row above it and one below, and goes one row for each notch of the wheel. It can lay a [word]
- * over the last row of the text wherever that goes on, and have a scroll [bar] beside it.
+ * over the last row of the text wherever that goes on, and have a scroll [bar] beside it. Where it [turns], the first notch the other way
+ * moves nothing, as with Claude Code.
  */
 internal open class Pager(screen: TerminalScreen) : Events() {
     var screen = screen
         private set
     var word = false
     var bar = false
+    var turns = false
     var top = 0
         private set
     private var asked = 0
+    private var way = 0
 
     override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
         val text = bytes.decodeToString()
-        asked += text.split("\u001b[<65;").size - text.split("\u001b[<64;").size
+        val notches = text.split("\u001b[<65;").size - text.split("\u001b[<64;").size
+        asked += if (turns && way * notches < 0) notches - notches.sign else notches
+        if (notches != 0) way = notches.sign
         return super.onWrite(bytes, wheel)
     }
 
@@ -412,11 +420,28 @@ class ProgramScrollTest {
         lateinit var screen: TerminalScreen
         lateinit var view: TerminalView
         var y = 200f
+        var reads = true
+        val main = Handler(Looper.getMainLooper())
         fun presses() = pager.writes.count { it.startsWith("\u001b[<0;") }
+        // Lifted as it goes, it would have the text glide, and the next finger only stops that.
+        fun liftAtRest() {
+            SystemClock.sleep(150)
+            onMain { view.event(MotionEvent.ACTION_UP, 200f, y) }
+            SystemClock.sleep(250)
+        }
         try {
             onMain {
                 screen = TerminalScreen(COLUMNS, ROWS, initial = MODES)
-                pager = object : Pager(screen) { override fun showsClaudeCode() = true }
+                pager = object : Pager(screen) {
+                    override fun showsClaudeCode() = true
+
+                    // No program answers in the same moment.
+                    override fun onWrite(bytes: ByteArray, wheel: Boolean): Boolean {
+                        if (reads) main.postDelayed({ answer() }, 10)
+                        return super.onWrite(bytes, wheel)
+                    }
+                }
+                pager.turns = true
                 pager.show(60)
                 view = terminalView(screen, pager)
                 view.fit(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight)
@@ -424,30 +449,25 @@ class ProgramScrollTest {
             }
             repeat(12) {
                 onMain {
+                    reads = it < 6
                     y += 40f
                     view.event(MotionEvent.ACTION_MOVE, 200f, y)
-                    if (it < 10) pager.answer()
                 }
                 awaitFrames(1)
             }
-            onMain {
-                view.event(MotionEvent.ACTION_MOVE, 200f, y)
-                view.event(MotionEvent.ACTION_UP, 200f, y)
-            }
-            SystemClock.sleep(250)
+            liftAtRest()
             onMain { view.event(MotionEvent.ACTION_DOWN, 200f, 200f); view.event(MotionEvent.ACTION_UP, 200f, 200f) }
             awaitFrames()
             assertEquals("the program is not there yet", 0, presses())
             // Now it answers all that it was asked for.
+            onMain { reads = true; pager.answer() }
             val end = SystemClock.uptimeMillis() + 2000
-            while (presses() == 0 && SystemClock.uptimeMillis() < end) {
-                onMain { pager.answer() }
-                awaitFrames(1)
-            }
+            while (presses() == 0 && SystemClock.uptimeMillis() < end) awaitFrames(1)
             assertEquals(pager.writes.toString(), 1, presses())
             assertTrue("${pager.writes}", pager.writes.last().startsWith("\u001b[<0;"))
             // Another finger takes such a tap back.
-            onMain { view.event(MotionEvent.ACTION_DOWN, 200f, y) }
+            y = 500f
+            onMain { reads = false; view.event(MotionEvent.ACTION_DOWN, 200f, y) }
             repeat(4) {
                 onMain {
                     y -= 40f
@@ -455,11 +475,8 @@ class ProgramScrollTest {
                 }
                 awaitFrames(1)
             }
-            onMain {
-                view.event(MotionEvent.ACTION_MOVE, 200f, y)
-                view.event(MotionEvent.ACTION_UP, 200f, y)
-            }
-            SystemClock.sleep(250)
+            liftAtRest()
+            assertTrue("${pager.writes}", pager.writes.last().startsWith("\u001b[<65;"))
             onMain {
                 view.event(MotionEvent.ACTION_DOWN, 200f, 200f)
                 view.event(MotionEvent.ACTION_UP, 200f, 200f)
@@ -467,10 +484,8 @@ class ProgramScrollTest {
                 view.event(MotionEvent.ACTION_MOVE, 200f, 420f)
                 view.event(MotionEvent.ACTION_UP, 200f, 420f)
             }
-            repeat(60) {
-                onMain { pager.answer() }
-                awaitFrames(1)
-            }
+            onMain { reads = true; pager.answer() }
+            awaitFrames(90)
             assertEquals(pager.writes.toString(), 1, presses())
         } finally {
             onMain {
