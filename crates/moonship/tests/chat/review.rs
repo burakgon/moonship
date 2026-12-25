@@ -30,8 +30,8 @@ fn first_part(ms: &Moonship, id: &str) -> Option<String> {
     }
 }
 
-fn renewed(ms: &Moonship, id: &str, epoch: &str, seconds: u64) -> String {
-    let deadline = Instant::now() + Duration::from_secs(seconds);
+fn renewed(ms: &Moonship, id: &str, epoch: &str) -> String {
+    let deadline = patience();
     loop {
         if let Some(again) = first_part(ms, id).filter(|again| field(again, "epoch").is_some_and(|e| e != epoch)) {
             return again;
@@ -76,7 +76,7 @@ fn an_update_waits_while_the_form_is_terminal_and_takes_over_once_back() {
     assert!(still.contains(r#""form":"terminal""#) && alive(&tui), "{still}");
     // Back to the chat: the Terminal's agent ends, the update takes over.
     ms.ok(&["chat", "form", &id, "chat"]);
-    let again = renewed(&ms, &id, &epoch, 20);
+    let again = renewed(&ms, &id, &epoch);
     assert!(again.contains(r#""form":"chat""#) && !alive(&tui), "{again}");
     let starts = argv_lines(&ms).len();
     let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
@@ -107,7 +107,7 @@ fn a_conversation_begun_anew_while_an_update_waits_is_the_chats_once_it_is_back(
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
     drop(client);
     ms.ok(&["chat", "form", &id, "chat"]);
-    renewed(&ms, &id, &epoch, 20);
+    renewed(&ms, &id, &epoch);
     let shown = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
     assert!(shown.contains("A new conversation began in the Terminal.") && shown.contains("Terminal answer to: said after the clear"), "{shown}");
 }
@@ -260,7 +260,7 @@ fn a_mode_chosen_in_the_chat_survives_the_programs_renewal() {
     // After an update, too.
     ms.install_update();
     drop(client);
-    renewed(&ms, &id, &epoch, 20);
+    renewed(&ms, &id, &epoch);
     let (mut window, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":0}"#);
     send(&mut window, "after the update");
     quiet(&mut window);
