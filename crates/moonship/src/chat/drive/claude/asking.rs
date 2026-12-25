@@ -46,7 +46,7 @@ const LONG: usize = 600;
 pub(super) struct Asking {
     /// This program was given the variable as a yes.
     given: bool,
-    /// What takes it its effect, once that was seen.
+    /// The sentence that says what takes it its effect, once that was seen.
     hindered: Option<String>,
     /// The mode it is in, as it said last.
     pub(super) mode: String,
@@ -80,7 +80,7 @@ enum Says {
 impl Claude {
     /// Its program begins with `command`.
     pub(super) fn begins_asking(&mut self, command: &Command) {
-        let hindered = inside(command).then(|| "another Claude Code started this one".to_owned());
+        let hindered = inside(command).then(|| format!("{VARIABLE} has no effect here: another Claude Code started this one."));
         self.asking = Asking { given: given(command), hindered, ..Asking::default() };
     }
 
@@ -110,7 +110,7 @@ impl Claude {
     fn hindered(&self) -> Option<String> {
         // Moonship's own, which this version put there word for word, takes none.
         let anothers = |folder: &Path| is_mod(folder) && mods::state(folder) != Skill::Current;
-        let of_a_mod = || self.asking.plugins.iter().flatten().find(|(_, folder)| anothers(folder)).map(|(name, _)| format!("the mod {name} may take its questions"));
+        let of_a_mod = || self.asking.plugins.iter().flatten().find(|(_, folder)| anothers(folder)).map(|(name, _)| format!("{VARIABLE} has no effect here: the mod {name} may take its questions."));
         self.asking.hindered.clone().or_else(of_a_mod)
     }
 
@@ -204,7 +204,7 @@ impl Claude {
             && removal(request)
             && let Some(why) = self.hindered()
         {
-            said.push(format!("{VARIABLE} has no effect here: {why}."));
+            said.push(why);
         }
         said
     }
@@ -274,9 +274,11 @@ fn hinders(what: &str, answer: &J) -> Says {
             let Some(state) = answer.get("state").filter(|state| !state.flag("withheld")) else { return Says::Unclear };
             let Some(rules) = list(state, "rules") else { return Says::Unclear };
             found(rules.iter().filter(|row| row.str("behavior") != Some("allow")).find_map(|row| {
-                let rule = row.str("rule").unwrap_or_default();
-                let does = if row.str("behavior") == Some("ask") { "asks about" } else { "denies" };
-                counts(rule).then(|| format!("a rule {does} {}", short(rule)))
+                let rule = row.str("rule").filter(|rule| counts(rule)).map(short)?;
+                Some(match row.str("behavior") {
+                    Some("ask") => format!("{VARIABLE} has no effect here: a rule asks about {rule}."),
+                    _ => format!("{VARIABLE} has no effect here: a rule denies {rule}."),
+                })
             }))
         }
         "get_hooks_listing" => {
@@ -285,12 +287,12 @@ fn hinders(what: &str, answer: &J) -> Says {
             if policy.flag("policyUnreadable") || policy.flag("managedOnly") || policy.num("policyHookCount") != Some(0.) {
                 return Says::Unclear;
             }
-            found(hooks.iter().any(|hook| hook.str("event") == Some("PermissionRequest") && !hook.flag("disabled")).then(|| "a PermissionRequest hook takes its questions".to_owned()))
+            found(hooks.iter().any(|hook| hook.str("event") == Some("PermissionRequest") && !hook.flag("disabled")).then(|| format!("{VARIABLE} has no effect here: a PermissionRequest hook takes its questions.")))
         }
         "get_settings" => {
             let (Some(settings), Some(applied)) = (answer.get("effective"), answer.get("applied")) else { return Says::Unclear };
             let kept = applied.flag("outsideFileToolReadsBlocked") || settings.get("permissions").is_some_and(|of| of.flag("blockReadsOutsideWorkingDirectories"));
-            found(kept.then(|| "blockReadsOutsideWorkingDirectories is on".to_owned()))
+            found(kept.then(|| format!("{VARIABLE} has no effect here: blockReadsOutsideWorkingDirectories is on.")))
         }
         _ => Says::Unclear,
     }
@@ -326,18 +328,20 @@ fn reasons(request: &J) -> Vec<String> {
     said
 }
 
-/// That an ask rule wants a person, and where it stands.
+/// That an ask rule wants a person, and where it stands. Each is a sentence
+/// of its own here: a phone has it whole in its language.
 fn ruled(source: Option<&str>, rule: Option<String>) -> String {
-    let place = match source {
-        Some("userSettings") => " in your Claude Code settings",
-        Some("projectSettings") => " in the project’s Claude Code settings",
-        Some("localSettings") => " in your Claude Code settings for this project",
-        Some("policySettings") => " of your organization",
-        _ => "",
-    };
-    match rule {
-        Some(rule) => format!("The rule {rule}{place} asks about it."),
-        None => format!("A rule{place} asks about it."),
+    match (source, rule) {
+        (Some("userSettings"), Some(rule)) => format!("The rule {rule} in your Claude Code settings asks about it."),
+        (Some("projectSettings"), Some(rule)) => format!("The rule {rule} in the project’s Claude Code settings asks about it."),
+        (Some("localSettings"), Some(rule)) => format!("The rule {rule} in your Claude Code settings for this project asks about it."),
+        (Some("policySettings"), Some(rule)) => format!("The rule {rule} of your organization asks about it."),
+        (_, Some(rule)) => format!("The rule {rule} asks about it."),
+        (Some("userSettings"), None) => "A rule in your Claude Code settings asks about it.".to_owned(),
+        (Some("projectSettings"), None) => "A rule in the project’s Claude Code settings asks about it.".to_owned(),
+        (Some("localSettings"), None) => "A rule in your Claude Code settings for this project asks about it.".to_owned(),
+        (Some("policySettings"), None) => "A rule of your organization asks about it.".to_owned(),
+        (_, None) => "A rule asks about it.".to_owned(),
     }
 }
 
