@@ -173,6 +173,21 @@ class EngineWordsTest {
         assertEquals("Web’de arıyor: ghostty font", words.say("Searching the web ghostty font"))
     }
 
+    /** Why a computer does not give this phone another one (`network`, `bridge::through`), with their names in it. */
+    @Test fun whyAnotherComputerIsNotReachedIsSaidInTurkish() {
+        for ((english, turkish) in listOf(
+            "MacBook Pro no longer knows this phone." to "MacBook Pro bu telefonu artık tanımıyor.",
+            "MacBook Pro has no computer called studio any more." to "MacBook Pro bilgisayarında artık studio adında bir bilgisayar yok.",
+            "MacBook Pro does not let this phone reach studio." to "MacBook Pro, bu telefonun studio bilgisayarına ulaşmasına izin vermiyor.",
+            "studio does not let MacBook Pro in any more." to "studio, MacBook Pro bilgisayarını artık kabul etmiyor.",
+            "studio is disconnected on MacBook Pro." to "MacBook Pro bilgisayarında studio bağlantısı kesilmiş.",
+            // Of the two rows that fit the first of these the one for a phone is said.
+            "What MacBook Pro knows of this phone could not be read. Remove the phone there, and connect it again." to
+                "MacBook Pro bilgisayarının bu telefon hakkında bildikleri okunamadı. Telefonu oradan kaldırıp yeniden bağlayın.",
+            "What MacBook Pro knows of studio could not be read." to "MacBook Pro bilgisayarının studio hakkında bildikleri okunamadı.",
+        )) assertEquals(turkish, words.sentences(english))
+    }
+
     @Test fun whyACardAsksIsSaidLineByLine() {
         assertEquals("Bir alt ajan için: Turing\nTo measure it\nArdından ağı kullanabilir.",
             words.lines("For a sub-agent: Turing\nTo measure it\nIt may then use the network."))

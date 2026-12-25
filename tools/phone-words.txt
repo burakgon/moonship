@@ -7,7 +7,18 @@ file agents/
 file app/
 file asleep/line.rs
 file begin.rs
-file bridge/
+file bridge/carry.rs
+file bridge/flight.rs
+file bridge/incoming.rs
+file bridge/listens.rs
+file bridge/measure.rs
+file bridge/mod.rs
+file bridge/mux.rs
+file bridge/pace.rs
+file bridge/place.rs
+file bridge/preview.rs
+file bridge/profile.rs
+file bridge/worker.rs
 file browser.rs
 file capabilities.rs
 file chat/brief.rs
@@ -52,6 +63,9 @@ file mcp_list/run.rs
 file mcp_list/signing
 file mcp_list/told.rs
 file models.rs
+file network/direct.rs
+file network/mod.rs
+file network/picture.rs
 file palette.rs
 file phones.rs
 file profiles.rs
@@ -75,6 +89,18 @@ file usage/
 file versions.rs
 file versions/
 file who.rs
+
+# Why a phone's question about the other computers had no answer. The phone asks again by itself and shows none of it.
+That is not what a phone of Moonship says.
+This account has no home folder.
+%s does not let this phone in any more.
+
+# A program is told it that asks for a way to another computer in the wrong words.
+moonship bridge through NAME [files | web PORT | servers] --phone ID is how a phone reaches another computer through this one.
+
+# ssh says it, or the shell of another computer, and Moonship only reads it.
+Authenticated to
+For Moonship:
 
 # An agent is told it, or an agent’s own program says it and Moonship only reads it.
 Moonship does not answer %s

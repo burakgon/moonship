@@ -1987,3 +1987,20 @@ What was said before this is left out while it sleeps.	Bundan önce söylenenler
 It is asleep. Wake it first.	Uykuda. Önce onu uyandırın.
 It fell asleep before that was done.	Bu yapılamadan uykuya alındı.
 Moonship could not be reached. Try again.	Moonship’e ulaşılamadı. Yeniden deneyin.
+Nobody waits for this answer any more.	Artık bu yanıtı bekleyen yok.
+What %s knows of this phone could not be read.	%s bilgisayarının bu telefon hakkında bildikleri okunamadı.
+Remove the phone there, and connect it again.	Telefonu oradan kaldırıp yeniden bağlayın.
+%1$s has no computer called %2$s any more.	%1$s bilgisayarında artık %2$s adında bir bilgisayar yok.
+%s no longer knows this phone.	%s bu telefonu artık tanımıyor.
+%1$s does not let this phone reach %2$s.	%1$s, bu telefonun %2$s bilgisayarına ulaşmasına izin vermiyor.
+%1$s is disconnected on %2$s.	%2$s bilgisayarında %1$s bağlantısı kesilmiş.
+%s does not answer.	%s yanıt vermiyor.
+%s did not answer.	%s yanıt vermedi.
+%1$s does not let %2$s in any more.	%1$s, %2$s bilgisayarını artık kabul etmiyor.
+Moonship is not on %s any more.	%s bilgisayarında artık Moonship yok.
+Another computer answers in the place of %s, or it was set up anew.	%s yerine başka bir bilgisayar yanıt veriyor ya da bilgisayar baştan kuruldu.
+What %1$s knows of %2$s could not be read.	%1$s bilgisayarının %2$s hakkında bildikleri okunamadı.
+Install lsof on %s to see what runs there.	Orada neyin çalıştığını görmek için %s bilgisayarına lsof kurun.
+Update Moonship on %s for this.	Bunun için %s bilgisayarındaki Moonship’i güncelleyin.
+The phone said nothing.	Telefon bir şey söylemedi.
+This account has no settings folder.	Bu hesabın ayarlar klasörü yok.
