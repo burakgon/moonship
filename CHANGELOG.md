@@ -1,5 +1,47 @@
 # Moonship release notes
 
+## 0.42.2 · 2026-12-25
+
+- One press updates every agent on every connected computer, and the Agents page tells how each goes. Update opened a terminal in front of you, once for each agent and computer.
+
+### Agents
+
+- An update that asks for something says what. Answer… opens its terminal, with everything it printed.
+- Where an update would replace the files of an agent at work, it waits until that agent is quiet. Update Now does not wait, Don’t Update takes it out.
+- One that failed says why and what to do. Show Output shows what it printed, Try Again starts it once more.
+- Updates go on when you leave the page, close the window or lose the connection. Nothing starts by itself after a restart: what was cut says so.
+- Installing an agent from Welcome goes the same way.
+- “moonship agents update --all --everywhere” does it from a shell.
+
+### In the chat
+
+- New Conversation and Edit from Here leave a Codex in its terminal running on a busy computer. They could end it, where it took the command a moment late.
+- A message to an agent in its terminal goes at once on a busy disk. One sent a moment after another could come too late for the turn it belonged to.
+- A message sent just as its chat begins anew after an update of Moonship reaches the agent. It could stay behind with “It may have arrived.”
+- Show Terminal says to wait for the moment in which a message is on its way. Pressed then, it could start a second agent on the same conversation.
+- A message that waited while a chat was shown as its terminal goes once you are back, also where Moonship was updated meanwhile. It was held until you pressed Resume.
+- Back from the terminal of a chat within a moment, you are no longer told that the agent does not say which conversation it holds. It is said only where you typed there.
+- A model you pick for Codex stays when you choose Plan First right after it. That took the choice back.
+- A diagram takes the colors of a new theme on a busy computer too. One drawn for a dark window could stay white on a light one.
+
+### Projects
+
+- A project whose folder you moved, with a link left in its place, is found where it is now. It had no branch and refused new work, and nothing said why.
+- With several repositories, Switch Branch names the piece of work that has a branch, as “in fix-login/server”. Every row said the same.
+
+### On a busy computer
+
+- An agent that asks another one gets its answer. Its question could stay unanswered.
+- A file that changed while its window was out of sight shows its new words.
+- A chat counts its project’s drafts from the start. It could say that there were none.
+
+### In the window
+
+- Typing no longer waits for the disk. While another program kept it busy, the window stood still at every letter in New Work and in a note on a line, and once a second in a file with changes that were not saved.
+- A terminal and its chat stay in sight where the connection to their computer breaks just as you change the window’s size. They were gone until the computer was back.
+- On a Mac, a new terminal opens also where others open or close at the same moment. Now and then it had said only “Device not configured”.
+- “moonship focus” brings in front what a window of its own had, once that window is closed. Nothing happened until you came to the main window.
+
 ## 0.42.1 · 2026-12-25
 
 - Your other computers stay connected until you press Disconnect. Whatever ended the connection, a Force Quit, a restart or a night without a network, Moonship connects them again by itself. You had to press Connect for each.
