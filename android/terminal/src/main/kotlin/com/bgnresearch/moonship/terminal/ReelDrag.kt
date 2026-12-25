@@ -114,6 +114,8 @@ internal class ReelDrag<Ink>(
      */
     var isStill = false
         private set
+    /** Nothing is seen to move, and no finger holds it. The program can be on its way there yet. */
+    val stands get() = motion.rests(0.005)
 
     /** How many rows the text is shown down from where it was at first. */
     val place get() = motion.place

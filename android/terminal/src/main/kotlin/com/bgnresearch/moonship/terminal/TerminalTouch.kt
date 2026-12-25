@@ -1,6 +1,7 @@
 package com.bgnresearch.moonship.terminal
 
 import android.os.Build
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
@@ -54,6 +55,13 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private var bare: List<DrawnRow>? = null
     private var contact: GridHit? = null
     private var contactRow = 0f
+    /** A tap on text to which its program is on its way yet: on its own screen another row stands there. */
+    private class Tap(val hit: GridHit?, val row: Float, val time: Long)
+    private var waiting: Tap? = null
+    /** The finger stays on such text, to mark some of it. */
+    private var presses = false
+    /** Where that text stands. */
+    private var stood = 0.0
     private var remainder = 0f
     private var genericRemainder = 0f
     private var precisionPan = false
@@ -73,13 +81,17 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private val sign get() = if (direction == TerminalDirection.LEFT || direction == TerminalDirection.UP) 1 else -1
     private val extent get() = max(1, if (horizontal) initialWidth else initialHeight).toFloat()
 
-    private val longPress = Runnable {
-        if (mode != Mode.TAP || stoppedByTouch || view.previewOnly || view.awaitingScreen || contact == null) return@Runnable
+    private val longPress = Runnable { press() }
+
+    private fun press() {
+        if (mode != Mode.TAP || stoppedByTouch || view.previewOnly || view.awaitingScreen || contact == null) return
+        handOver()
+        presses = program != null || pages.visible?.synchronizedDrawing == true
+        if (presses) return waits()
         if (!view.canSelect) {
             mode = Mode.IGNORE
-            return@Runnable
+            return
         }
-        handOver()
         mode = Mode.SELECT
         view.parent?.requestDisallowInterceptTouchEvent(true)
         if (view.style.haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -148,10 +160,12 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
     private fun down(e: MotionEvent): Boolean {
         if (view.width <= 0 || view.height <= 0) return false
         pages.cancelLink()
-        // Text that is at rest is not stopped, though its program is waited for yet.
-        stoppedByTouch = pages.moving || program?.isStill == false
+        // Text that stands is not stopped, though its program is on its way there yet.
+        stoppedByTouch = pages.moving || program?.stands == false
+        waiting = null
+        presses = false
         coast.hold(e.eventTime / 1000.0)
-        interrupt()?.hold()
+        interrupt()?.let { if (stoppedByTouch) it.hold() }
         startX = e.x
         startY = e.y
         rawStartX = e.rawX
@@ -313,14 +327,17 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         val vx = if (held || view.style.reduceMotion) 0f else tracker?.getXVelocity(pointer) ?: 0f
         val vy = if (held || view.style.reduceMotion) 0f else tracker?.getYVelocity(pointer) ?: 0f
         val finished = mode
+        val pressed = presses
         mode = Mode.IDLE
+        presses = false
         releaseTracker()
         // It only held the text.
         if (finished != Mode.PROGRAM) program?.letGo()
         when (finished) {
-            Mode.TAP -> if (!stoppedByTouch && hypot(x - startX, y - startY) <= config.scaledTouchSlop) {
+            Mode.TAP -> if (!stoppedByTouch && !pressed && hypot(x - startX, y - startY) <= config.scaledTouchSlop) {
                 handOver()
-                view.tap(contact, contactRow)
+                waiting = Tap(contact, contactRow, e.eventTime)
+                if (program == null) give() else waits()
             }
             Mode.SWIPE -> {
                 // VelocityTracker can estimate a negative derivative at the
@@ -497,12 +514,28 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
         program?.end()
         if (program != null) view.invalidate()
         program = null
+        waiting = null
+        presses = false
     }
 
     /** The same for text that is at rest, as the program shows it: what the finger does next is not for that text. */
     private fun handOver() {
-        memory = (program ?: return).memory
+        val still = program?.takeIf { it.isStill } ?: return
+        memory = still.memory
         drop()
+    }
+
+    private fun waits() {
+        stood = program?.place ?: 0.0
+        wake()
+    }
+
+    /** The screen shows what the finger touched: what it did there is the program's now, once it does not draw. */
+    private fun give() {
+        val tap = waiting
+        if (pages.visible?.synchronizedDrawing == true) return wake()
+        waiting = null
+        if (presses) press() else if (tap != null && SystemClock.uptimeMillis() - tap.time <= PATIENCE) view.tap(tap.hit, tap.row)
     }
 
     private fun halt() {
@@ -580,8 +613,15 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
                 program.warm(view.pictures, deadline)
                 wake()
             } else {
+                // Where another row came there meanwhile, or another screen, nothing is given to anybody.
+                val stays = program.isStill && program.valid && abs(program.place - stood) < 0.01
+                val (tap, holds) = waiting to presses
                 memory = program.memory
                 stop()
+                if (stays) {
+                    waiting = tap
+                    presses = holds
+                }
             }
         } else if (pages.moving) {
             val dragging = mode == Mode.PAN || precisionPan
@@ -595,12 +635,15 @@ internal class TerminalTouch(private val view: TerminalView) : Choreographer.Fra
             if (coast.goes || pages.recovering) wake()
             else if (!dragging && !pages.waiting) pages.finish()
         }
+        if (this.program == null && (waiting != null || presses)) give()
         bare?.let { rows ->
             if (view.pictures.warm(view.painter, rows.indices, deadline) { rows[it] }) bare = null else wake()
         }
     }
 
     private companion object {
+        /** So long a tap waits for the program, in milliseconds. After that nobody expects anything of it. */
+        const val PATIENCE = 3000L
         /** How long before each frame the platform takes the finger's place, in nanoseconds. */
         const val BEHIND = 5_000_000L
         /** So much of each frame goes into pictures of rows that come next. */

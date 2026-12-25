@@ -68,6 +68,10 @@ internal class ProgramScroll(
     val shows get() = drag.shows
     /** The text is at rest, and only what could come yet is waited for. */
     val isStill get() = drag.isStill
+    /** Nothing is seen to move, and no finger holds it. The program can be on its way there yet. */
+    val stands get() = drag.stands
+    /** How many rows the text is shown down from where it was at first. */
+    val place get() = drag.place
     /** The rows of the screen that show the text; the others stand. */
     val band: IntRange get() = drag.text.band ?: IntRange.EMPTY
     /** How far the finger pulls at an end of the text, in rows: more than 0 above the first one. */

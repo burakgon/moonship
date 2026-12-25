@@ -406,6 +406,80 @@ class ProgramScrollTest {
         }
     }
 
+    /** Text can stand where its program is not yet. A tap on it is not lost and hits no other row: it is given once the program is there. */
+    @Test fun aTapOnTextThatStandsWaitsForItsProgram() {
+        lateinit var pager: Pager
+        lateinit var screen: TerminalScreen
+        lateinit var view: TerminalView
+        var y = 200f
+        fun presses() = pager.writes.count { it.startsWith("\u001b[<0;") }
+        try {
+            onMain {
+                screen = TerminalScreen(COLUMNS, ROWS, initial = MODES)
+                pager = object : Pager(screen) { override fun showsClaudeCode() = true }
+                pager.show(60)
+                view = terminalView(screen, pager)
+                view.fit(COLUMNS * view.painter.cellWidth, ROWS * view.painter.cellHeight)
+                view.event(MotionEvent.ACTION_DOWN, 200f, y)
+            }
+            repeat(12) {
+                onMain {
+                    y += 40f
+                    view.event(MotionEvent.ACTION_MOVE, 200f, y)
+                    if (it < 10) pager.answer()
+                }
+                awaitFrames(1)
+            }
+            onMain {
+                view.event(MotionEvent.ACTION_MOVE, 200f, y)
+                view.event(MotionEvent.ACTION_UP, 200f, y)
+            }
+            SystemClock.sleep(250)
+            onMain { view.event(MotionEvent.ACTION_DOWN, 200f, 200f); view.event(MotionEvent.ACTION_UP, 200f, 200f) }
+            awaitFrames()
+            assertEquals("the program is not there yet", 0, presses())
+            // Now it answers all that it was asked for.
+            val end = SystemClock.uptimeMillis() + 2000
+            while (presses() == 0 && SystemClock.uptimeMillis() < end) {
+                onMain { pager.answer() }
+                awaitFrames(1)
+            }
+            assertEquals(pager.writes.toString(), 1, presses())
+            assertTrue("${pager.writes}", pager.writes.last().startsWith("\u001b[<0;"))
+            // Another finger takes such a tap back.
+            onMain { view.event(MotionEvent.ACTION_DOWN, 200f, y) }
+            repeat(4) {
+                onMain {
+                    y -= 40f
+                    view.event(MotionEvent.ACTION_MOVE, 200f, y)
+                }
+                awaitFrames(1)
+            }
+            onMain {
+                view.event(MotionEvent.ACTION_MOVE, 200f, y)
+                view.event(MotionEvent.ACTION_UP, 200f, y)
+            }
+            SystemClock.sleep(250)
+            onMain {
+                view.event(MotionEvent.ACTION_DOWN, 200f, 200f)
+                view.event(MotionEvent.ACTION_UP, 200f, 200f)
+                view.event(MotionEvent.ACTION_DOWN, 200f, 300f)
+                view.event(MotionEvent.ACTION_MOVE, 200f, 420f)
+                view.event(MotionEvent.ACTION_UP, 200f, 420f)
+            }
+            repeat(60) {
+                onMain { pager.answer() }
+                awaitFrames(1)
+            }
+            assertEquals(pager.writes.toString(), 1, presses())
+        } finally {
+            onMain {
+                view.release()
+                screen.close()
+            }
+        }
+    }
+
     /** Its mark goes where the finger does, a row for a row, and a flick is not for it. */
     @Test fun aQuestionGetsOneNotchForEachRowOfTheFinger() = onMain {
         TerminalScreen(COLUMNS, ROWS, initial = MODES).use { screen ->
