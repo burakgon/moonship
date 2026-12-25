@@ -6,12 +6,17 @@ python3 -I tools/bench/bridge-link.py target/release/moonship 80 100
 
 Change paths after the first 128 KiB from the server, without reconnecting:
 python3 -I tools/bench/bridge-link.py target/release/moonship 8 50 --switch 115 20
+
+A line that is uneven by itself: each block up to half of 60 ms sooner or later
+each way, and none overtakes another:
+python3 -I tools/bench/bridge-link.py target/release/moonship 120 8 --spread 60
 """
 import argparse
 import math
 import os
 from collections import deque
 from pathlib import Path
+import random
 import select
 import subprocess as sp
 import sys
@@ -33,14 +38,16 @@ class Pipe:
         os.set_blocking(dest, False)
         self.queue = deque()
         self.free = 0
+        self.last = 0
 
-    def receive(self, delay, rate):
+    def receive(self, delay, rate, spread):
         chunk = os.read(self.source, 16384)
         if not chunk:
             raise EOFError
         self.free = max(time.monotonic(), self.free) + len(chunk) / rate
         # Keep stream order even when switching to a shorter path.
-        self.queue.append((self.free + delay, chunk))
+        self.last = max(self.last, self.free + delay + random.uniform(-spread, spread) / 2)
+        self.queue.append((self.last, chunk))
         return len(chunk)
 
     def deliver(self):
@@ -54,9 +61,10 @@ class Pipe:
 
 def transport():
     env = os.environ
-    assert sys.argv[-1].endswith("bridge serve'") and "link-test" in sys.argv
+    assert "bridge serve" in sys.argv[-1] and "link-test" in sys.argv
     delay = float(env["LINK_MILLISECONDS"]) / 2000
     rate = float(env["LINK_MBPS"]) * 125000
+    spread = float(env["LINK_SPREAD"]) / 1000
     switch = env.get("LINK_SWITCH")
     received = 0
     with sp.Popen([env["LINK_EXE"], "bridge", "serve"], stdin=sp.PIPE, stdout=sp.PIPE,
@@ -76,7 +84,7 @@ def transport():
                 ready, writable, _ = select.select(readers, writers, [], timeout)
                 for p in pair:
                     if p.source in ready:
-                        n = p.receive(delay, rate)
+                        n = p.receive(delay, rate, spread)
                         if switch and p is pair[1]:
                             received += n
                             if received >= 128 * 1024:
@@ -95,6 +103,8 @@ def bench():
     parser.add_argument("rtt_ms", type=float)
     parser.add_argument("megabits", type=float)
     parser.add_argument("--samples", default=50, type=int)
+    parser.add_argument("--spread", default=0, type=float, metavar="MS",
+                        help="how much more or less than RTT_MS the line takes by itself")
     parser.add_argument("--switch", nargs=2, type=float, metavar=("RTT_MS", "MBPS"),
                         help="change both directions after 128 KiB of server traffic")
     args = parser.parse_args()
@@ -104,6 +114,8 @@ def bench():
     for rtt, mbps in links:
         if not (math.isfinite(rtt) and rtt >= 0 and math.isfinite(mbps * 125000) and mbps > 0):
             parser.error("use a finite nonnegative delay and positive bandwidth")
+    if not 0 <= args.spread <= args.rtt_ms:
+        parser.error("use a spread from 0 to the delay")
     if not 1 <= args.samples <= 10000:
         parser.error("use 1 to 10000 samples")
     exe = str(args.binary.resolve())
@@ -117,7 +129,7 @@ def bench():
         local.update(LINK_PYTHON=sys.executable, LINK_SCRIPT=str(Path(__file__).resolve()),
                      LINK_PEER=str(base / "b"), LINK_EXE=exe, PATH=str(base) + ":/usr/bin:/bin",
                      LINK_MILLISECONDS=str(args.rtt_ms), LINK_MBPS=str(args.megabits),
-                     LINK_SWITCH=" ".join(map(str, args.switch or [])))
+                     LINK_SPREAD=str(args.spread), LINK_SWITCH=" ".join(map(str, args.switch or [])))
 
         def bridge(*args):
             sp.run([exe, "bridge", *args], env=local, check=True, timeout=300)
