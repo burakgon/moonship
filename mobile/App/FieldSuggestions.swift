@@ -13,13 +13,52 @@ struct FieldSuggestions: View {
         var isFile = false
     }
 
+    /// What there is to say where it has nothing to offer: that what the word
+    /// may name is on its way, or did not come.
+    struct Note: Equatable {
+        let words: String
+        /// On its way.
+        var reads = false
+    }
+
     let rows: [Row]
+    var note: Note?
     /// No taller than this, however much there is to show.
     var most = CGFloat.infinity
     let choose: (Row) -> Void
     @ScaledMetric(relativeTo: .subheadline) private var high: CGFloat = 40
 
     var body: some View {
+        // Four rows and half of the next: the half says there are more.
+        let most = min(high * 4.5, self.most)
+        Group {
+            if rows.isEmpty, let note {
+                AtMost(height: most) { ScrollView { line(note) } }
+            } else {
+                list.frame(height: min(CGFloat(rows.count) * high, most))
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
+    }
+
+    /// In as many lines as its words take.
+    private func line(_ note: Note) -> some View {
+        HStack(spacing: 10) {
+            // It grows with the words, but leaves them their room, which say
+            // the same aloud.
+            if note.reads {
+                ProgressView().controlSize(.small).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: note.words).font(.subheadline).foregroundStyle(Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("suggest-note")
+        }
+        .padding(.horizontal, Measure.inset).padding(.vertical, 6).frame(minHeight: high)
+    }
+
+    private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rows, id: \.self) { row in
@@ -39,10 +78,6 @@ struct FieldSuggestions: View {
                 }
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // Four rows and half of the next: the half says there are more.
-        .frame(height: min(CGFloat(rows.count) * high, high * 4.5, most))
-        .background(Plane.raised, in: .rect(cornerRadius: Measure.corner))
     }
 
     @ViewBuilder private func file(_ path: String) -> some View {

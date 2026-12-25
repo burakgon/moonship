@@ -79,6 +79,37 @@ import Testing
         #expect(talk.feed.draft == "@plan.md ")
     }
 
+    /// Where none can be offered yet the field says that they are on their way,
+    /// and nothing more once they are here, also of a name that none has.
+    @Test func thatTheFilesAreOnTheirWayIsSaidUntilTheyAreHere() async throws {
+        let talk = try await chat(["ring.ml"])
+        defer { talk.end() }
+        talk.computer.holdsFiles = true
+        talk.feed.write("@")
+        try await talk.until { talk.shows("suggest-note") }
+        #expect(talk.reads(String(localized: "Reading the workspace’s files…")))
+        talk.computer.tellFiles()
+        try await talk.until { talk.shows("suggest-ring.ml") }
+        #expect(!talk.shows("suggest-note"))
+        talk.feed.write("@box")
+        try await talk.until { !talk.shows("suggest-ring.ml") }
+        #expect(!talk.shows("suggest-note"))
+    }
+
+    /// And that they did not come, until the next time they are asked for.
+    @Test func filesThatCannotBeReadAreSaid() async throws {
+        let talk = try await chat(nil)
+        defer { talk.end() }
+        talk.feed.write("@")
+        try await talk.until { talk.reads(String(localized: "The workspace’s files could not be read.")) }
+        talk.feed.write("Look")
+        try await talk.until { !talk.shows("suggest-note") }
+        talk.computer.files = ["ring.ml"]
+        talk.feed.write("Look @")
+        try await talk.until { talk.shows("suggest-ring.ml") }
+        #expect(!talk.shows("suggest-note"))
+    }
+
     /// The Terminal may go on with another agent's conversation.
     @Test func theCommandsOfferedAreThoseOfTheConversationThatIsThere() async throws {
         let talk = try await ScriptedChat(follows: true)
@@ -105,6 +136,9 @@ import Testing
         talk.computer.files = nil
         talk.helloAgain()
         try await talk.until { talk.computer.listings == 2 }
+        // They leave the plane, which says what became of the others.
+        let none = String(localized: "The workspace’s files could not be read.")
+        try await talk.until { !talk.shows("suggest-bench.ml") && talk.reads(none) }
         try await Task.sleep(for: .milliseconds(100))
         #expect(!talk.shows("suggest-bench.ml"))
     }

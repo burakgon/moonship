@@ -61,7 +61,16 @@ struct StartNames: ViewModifier {
     struct Told {
         let computer: UUID
         let of: [StartFiles]
-        let files: ChatFiles
+        /// None before the first are here, and where they did not come.
+        var files: ChatFiles?
+        /// They are on their way.
+        var reads = false
+
+        /// What there is to say of them where none can be offered.
+        var note: FieldSuggestions.Note? {
+            if reads { return .init(words: String(localized: "Reading the project’s files…"), reads: true) }
+            return files == nil ? .init(words: String(localized: "The project’s files could not be read.")) : nil
+        }
     }
 
     let now: StartNow
@@ -83,11 +92,15 @@ struct StartNames: ViewModifier {
                 asks: asks, able: computer?.canInteract == true, connection: computer?.connectionID, files: files)
         ) {
             guard let files, let computer, computer.canInteract, let bridge = computer.bridge else { return }
-            let keep = { told = Told(computer: computer.id, of: files, files: $0) }
-            let all = try? await files.named(over: bridge) { own in
-                if told?.of != files || told?.computer != computer.id { keep(own) }
+            let before = told?.of == files && told?.computer == computer.id ? told?.files : nil
+            @MainActor func keep(_ known: ChatFiles?, reads: Bool = false) {
+                told = Told(computer: computer.id, of: files, files: known, reads: reads)
             }
-            if let all, !Task.isCancelled { keep(all) }
+            keep(before, reads: true)
+            let all = try? await files.named(over: bridge) { own in
+                if before == nil, !Task.isCancelled { keep(own, reads: true) }
+            }
+            if !Task.isCancelled { keep(all ?? before) }
         }
     }
 }

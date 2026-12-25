@@ -114,6 +114,10 @@ final class ChatFeed {
     /// They were told: an agent may have none.
     @ObservationIgnored var commandsRead = false
     var paths: ChatFiles?
+    /// Who reads them now: each "@" has them read anew.
+    var pathsReader: UUID?
+    /// The last who did got no answer.
+    var pathsFailed = false
     @ObservationIgnored private var questionsKey: String?
     /// The conversation for which what this phone kept was sent again.
     @ObservationIgnored var resumed: String?
@@ -323,7 +327,7 @@ final class ChatFeed {
             shelf.clear()
             looked = PlansLooked()
             (commands, commandsRead) = ([], false)
-            paths = nil
+            (paths, pathsReader, pathsFailed) = (nil, nil, false)
         }
         if openSteps { opened.formUnion(session.items.filter { $0.kind == "step" }.map(\.id)) }
         items = session.items

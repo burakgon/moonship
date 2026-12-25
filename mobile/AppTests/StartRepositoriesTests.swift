@@ -493,6 +493,69 @@ extension NewWorkRules {
         await #expect(throws: BridgeFailure.self) { try await [all[4], all[0]].named(over: bridge) { _ in } }
     }
 
+    /// What a page keeps of the files that "@" names, and all it ever kept.
+    @MainActor @Observable fileprivate final class Naming {
+        var asks = true
+        @ObservationIgnored private(set) var seen = [String]()
+        var told: StartNames.Told? {
+            didSet {
+                let files = told?.files?.named("") ?? []
+                seen.append((told?.note?.words ?? "–") + " " + files.joined(separator: ", "))
+            }
+        }
+    }
+
+    private struct NamingPage: View {
+        let now: StartNow
+        @Bindable var it: Naming
+        var body: some View { Color.clear.modifier(StartNames(now: now, asks: it.asks, told: $it.told)) }
+    }
+
+    /// Before the first are here, and where they do not come, the page says so;
+    /// those it knows stay while they are read anew.
+    @Test func whileTheFilesOfTheProjectAreReadThatIsSaid() async throws {
+        var files: String?
+        let there = try await ToldRepositories(
+            "beside", row: 1, only: ["web"],
+            make: { answers in
+                try await ScriptedComputer(
+                    answers.merging(["files": { _ in files ?? "These files cannot be read." }]) { $1 })
+            })
+        defer { there.stop() }
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.computers = [there.host]
+        fleet.focused = there.host.id
+        fleet.openPage(at: try #require(there.host.projects.catalog?.workspaces.last), on: there.host)
+        let now = StartNow(fleet)
+        try #require(now.place == .row && now.files?.map(\.id.word) == [there.row])
+
+        let naming = Naming()
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: NamingPage(now: now, it: naming))
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let reads = String(localized: "Reading the project’s files…")
+        let none = String(localized: "The project’s files could not be read.")
+        try await there.computer.until { naming.seen.count == 2 }
+        #expect(naming.seen == [reads + " ", none + " "])
+
+        // The next "@" asks for them again, and has what is known meanwhile.
+        for (told, kept) in [("README.md\n", ""), ("README.md\nnext.md\n", "README.md")] {
+            files = told
+            naming.asks = false
+            try await Task.sleep(for: .milliseconds(50))
+            let before = naming.seen.count
+            naming.asks = true
+            try await there.computer.until { naming.seen.count >= before + 2 && naming.told?.reads == false }
+            #expect(naming.seen[before] == reads + " " + kept)
+            #expect(naming.seen.last == "– " + (kept.isEmpty ? "README.md" : "next.md, README.md"))
+        }
+    }
+
     @Test func whatIsAskedForSaysWhichOnlyWhereThatIsChosen() throws {
         let page = try page()
         // The next new branch of the project is made in the same ones, so its

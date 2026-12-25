@@ -30,6 +30,8 @@ import Testing
     /// can't be listed. And how often they were asked for.
     var files: [String]?
     private(set) var listings = 0
+    /// They are on their way, until `tellFiles()`.
+    var holdsFiles = false
     /// Which folder those are of, and whether Git keeps it.
     var root = (folder: "/shop", git: true)
     /// What stands in a file of the workspace, by its path; one that is not
@@ -116,6 +118,7 @@ import Testing
             self?.listings += 1
             return self?.files
         }
+        pipe.holds = { [weak self] in self?.holdsFiles == true }
         pipe.root = { [weak self] in self?.root ?? ("/shop", true) }
         pipe.kept = { [weak self] id in self?.kept[id] }
         pipe.text = { [weak self] path in self?.texts[path] }
@@ -167,6 +170,12 @@ import Testing
     func until(_ done: () -> Bool, _ place: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<2_000 where !done() { try await Task.sleep(for: .milliseconds(2)) }
         try #require(done(), sourceLocation: place)
+    }
+
+    /// The files that were asked for meanwhile are here now.
+    func tellFiles() {
+        holdsFiles = false
+        pipe.release()
     }
 
     /// The chat of a Terminal says a line by itself.
@@ -253,6 +262,9 @@ import Testing
         var typed: (@MainActor (UInt32, String) -> Void)?
         var tell: (@MainActor (String?) -> [Said])?
         var list: (@MainActor () -> [String]?)?
+        /// Whether their list is still on its way, and who asked for it then.
+        var holds: (@MainActor () -> Bool)?
+        private var held = [(id: UInt32, question: Data)]()
         var root: (@MainActor () -> (folder: String, git: Bool))?
         var kept: (@MainActor (String) -> Kept?)?
         var text: (@MainActor (String) -> String?)?
@@ -365,6 +377,9 @@ import Testing
                 }
                 return send(id, Data([2]) + words(path) + little(32) + Data(count: 32) + little(1) + words(text))
             }
+            if all.count >= 9, all[4] == 47, MainActor.assumeIsolated({ holds?() }) == true {
+                return held.append((id, all))
+            }
             // 47 alone asks for the files of a folder, told in the order of their bytes.
             if all.count >= 9, all[4] == 47, let files = MainActor.assumeIsolated({ list?() }) {
                 let (folder, git) = MainActor.assumeIsolated { root?() } ?? ("/shop", true)
@@ -383,6 +398,13 @@ import Testing
             guard all.count >= 9, all[4] == 56 || all[4] == 130 else { return reply(id, "malformed request") }
             let words = words(after: all.dropFirst(9), Int(number(all.dropFirst(5))))
             MainActor.assumeIsolated { receive?(id, words) }
+        }
+
+        /// Answers what was asked while they were on their way.
+        func release() {
+            let all = held
+            held = []
+            for one in all { take(one.question, of: one.id) }
         }
 
         private func list(_ files: [String], of folder: String, git: Bool, key: Data, to id: UInt32) {

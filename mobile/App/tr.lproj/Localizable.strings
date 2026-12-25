@@ -2050,6 +2050,12 @@
 "Tell its agents where it is: %@." = "Ajanlarına yerini söyleyin: %@.";
 "join.tell.several %@ %@" = "%@ ajanlarına yerini söyleyin: %@.";
 
+/* The files that "@" names, where a field has none of them to offer */
+"Reading the workspace’s files…" = "Çalışma alanının dosyaları okunuyor…";
+"The workspace’s files could not be read." = "Çalışma alanının dosyaları okunamadı.";
+"Reading the project’s files…" = "Projenin dosyaları okunuyor…";
+"The project’s files could not be read." = "Projenin dosyaları okunamadı.";
+
 /* What each repository loses as a work is deleted. In Turkish the words with whose it is come before the branch: loss.one.goes and loss.one.stays have it in their first place */
 "Lost for good, made or changed beside the repositories: %@." = "Depoların yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %@.";
 "Lost for good, made or changed beside the repository: %@." = "Deponun yanında eklenen ya da değişen şunlar kalıcı olarak kaybolur: %@.";

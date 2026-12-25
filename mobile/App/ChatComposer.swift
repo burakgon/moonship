@@ -161,12 +161,23 @@ struct ChatComposer<Over: View>: View {
         return (feed.paths?.named(asking.query) ?? []).map { .init(name: $0, isFile: true) }
     }
 
+    /// What there is to say of the files where none can be offered: they are on
+    /// their way, or did not come.
+    private var filesNote: FieldSuggestions.Note? {
+        guard asking?.mark == "@" else { return nil }
+        if feed.pathsReader != nil {
+            return .init(words: String(localized: "Reading the workspace’s files…"), reads: true)
+        }
+        return feed.pathsFailed && feed.paths == nil
+            ? .init(words: String(localized: "The workspace’s files could not be read.")) : nil
+    }
+
     /// What the plane shows now, the highest claim first.
     private enum Shown: Equatable { case chat(ChatPlaneLayer), suggestions, ways }
 
     private var shown: Shown? {
         if layer == .net { return .chat(.net) }
-        if !suggestions.isEmpty { return .suggestions }
+        if !suggestions.isEmpty || filesNote != nil { return .suggestions }
         if layer == .card { return .chat(.card) }
         // A waiting message that is changed only goes back to its place.
         if working && !empty && feed.editing == nil { return .ways }
@@ -184,7 +195,7 @@ struct ChatComposer<Over: View>: View {
         VStack(spacing: Measure.gap) {
             switch shown {
             case .chat: plane
-            case .suggestions: FieldSuggestions(rows: suggestions, choose: choose)
+            case .suggestions: FieldSuggestions(rows: suggestions, note: filesNote, choose: choose)
             case .ways: ways.disabled(waits)
             case nil: EmptyView()
             }
@@ -607,11 +618,16 @@ struct ChatComposer<Over: View>: View {
     private func load(_ mark: Character) async {
         if mark == "/" {
             await feed.readCommands()
-        } else if let bridge = host.bridge, let hello = feed.hello,
+        } else if let bridge = host.bridge, let hello = feed.hello {
+            let reader = UUID()
+            (feed.pathsReader, feed.pathsFailed) = (reader, false)
+            defer { if feed.pathsReader == reader { feed.pathsReader = nil } }
             // Anew for each: the agent makes files meanwhile. What is known
             // is offered until then, and where the list does not come.
-            let found = try? await bridge.projectFiles(terminal: terminal.id, in: hello.folder)
-        {
+            guard let found = try? await bridge.projectFiles(terminal: terminal.id, in: hello.folder) else {
+                if feed.pathsReader == reader { feed.pathsFailed = !Task.isCancelled }
+                return
+            }
             var paths = found.paths
             // Then those of the project's other repositories, each by its
             // path from the folder the agent works in. Until they are here

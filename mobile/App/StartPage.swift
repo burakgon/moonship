@@ -118,17 +118,19 @@ struct StartPage: View {
         return [what, place].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The files that the word being written may mean.
-    private func offered(_ now: StartNow) -> [FieldSuggestions.Row] {
+    /// The files that the word being written may mean, and what there is to
+    /// say where none are offered: that they are on their way, or did not come.
+    private func offered(_ now: StartNow) -> (rows: [FieldSuggestions.Row], note: FieldSuggestions.Note?) {
         guard typing, draft.sent == nil, let mention = draft.mention, let computer = now.computer, computer.online,
             let named, named.computer == computer.id, named.of == now.files
-        else { return [] }
-        return named.files.named(mention).map { .init(name: $0, isFile: true) }
+        else { return ([], nil) }
+        return ((named.files?.named(mention) ?? []).map { .init(name: $0, isFile: true) }, named.note)
     }
 
     private func foot(_ now: StartNow) -> some View {
         let claim = now.claim(slow: slow)
-        let files = offered(now)
+        let (files, note) = offered(now)
+        let offers = !files.isEmpty || note != nil
         let bottom = Measure.foot(below: below, column: fleet.sideBar)
         let low = height < 400
         let top: CGFloat = low ? 2 : 6
@@ -138,9 +140,9 @@ struct StartPage: View {
         let room = height - top - bottom - field
         let said = claim == nil ? 0 : Measure.line * (type.isAccessibilitySize ? 3 : 1.5) + Measure.gap
         return VStack(alignment: .leading, spacing: 0) {
-            if !files.isEmpty {
+            if offers {
                 // In the room of what else stands over the field.
-                FieldSuggestions(rows: files, most: max(room - Measure.gap, Measure.line)) {
+                FieldSuggestions(rows: files, note: note, most: max(room - Measure.gap, Measure.line)) {
                     draft.write(draft.words.completed(with: "@" + $0.name), for: draft.id)
                 }
                 .padding(.bottom, Measure.gap)
@@ -153,7 +155,7 @@ struct StartPage: View {
                 .onTapGesture { typing = false }
                 .padding(.bottom, Measure.gap)
             }
-            if draft.sent == nil, files.isEmpty {
+            if draft.sent == nil, !offers {
                 let left = max(room - said, 0)
                 AtMost(height: left) { StartChoose(gap: low ? Measure.gap : 12, room: left) }
                     .onGeometryChange(for: CGFloat.self) {
@@ -172,7 +174,7 @@ struct StartPage: View {
         .frame(maxWidth: measure)
         .padding(.horizontal, Measure.edge).padding(.top, top).padding(.bottom, bottom)
         .animation(.snappy(duration: 0.25), value: claim)
-        .animation(.snappy(duration: 0.25), value: files.isEmpty)
+        .animation(.snappy(duration: 0.25), value: offers)
         .animation(.snappy(duration: 0.25), value: choices == 0)
     }
 }
