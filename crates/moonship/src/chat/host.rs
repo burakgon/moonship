@@ -711,16 +711,7 @@ impl Host {
             self.ahead_of_next();
             self.talk.send_next(self.driver.as_mut());
         }
-        for _ in 0..64 {
-            let events = self.driver.events();
-            if events.is_empty() {
-                break;
-            }
-            self.stirred = true;
-            for event in events {
-                self.hear(event);
-            }
-        }
+        self.take_in();
         if self.driver.follows() {
             self.talk.take_unsent_anew();
         }
@@ -736,6 +727,13 @@ impl Host {
         }
         self.talk.rouse(self.driver.as_mut());
         self.checkpoints();
+        // A message that waited, and whose files are kept, may find that a
+        // repository joined the project: the person is asked about it first.
+        // Nothing else need come after that, so the card is taken in here,
+        // or it would be seen with whatever stirs the chat next.
+        if self.driver.waits_for_person() {
+            self.take_in();
+        }
         self.tell_session();
         let name = self.talk.head.str("name").unwrap_or_default().to_owned();
         self.show.title(self.talk.title().unwrap_or(&name));
@@ -777,6 +775,20 @@ impl Host {
             _ => None,
         };
         self.show.status(&state, end.as_deref(), ask.as_ref(), words.as_deref());
+    }
+
+    /// Takes in all that the driver told.
+    fn take_in(&mut self) {
+        for _ in 0..64 {
+            let events = self.driver.events();
+            if events.is_empty() {
+                break;
+            }
+            self.stirred = true;
+            for event in events {
+                self.hear(event);
+            }
+        }
     }
 
     /// Tells every client who has joined what changed.

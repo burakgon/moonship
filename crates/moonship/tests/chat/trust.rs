@@ -3,7 +3,7 @@
 //! interface, Claude does not ask, and a folder's settings, hooks and
 //! servers can run commands.
 use super::claude::{log, quiet, STAND_IN};
-use super::folders::{id_of, trusts, workspace};
+use super::folders::{id_of, joins, trusts, workspace};
 use super::several::{example, members, two};
 use super::*;
 
@@ -383,6 +383,46 @@ fn one_card_asks_for_every_folder_not_trusted() {
     let said = client.ask_lines(&answer(&one, "deny")).join("\n");
     assert!(said.contains("Claude Code did not get the message. The folder last is not trusted.") && said.contains(r#""state":"failed""#), "{said}");
     assert!(starts(&ms) == 1 && !log(&ms).contains("stdin ended") && !log(&ms).contains("turn third words"), "{}", log(&ms));
+}
+
+/// A repository that joins while a message waits behind a turn is asked about
+/// as that turn ends, though nothing else comes then: the message goes with
+/// the yes, and is not left to wait without a word.
+#[test]
+fn one_that_joins_while_a_message_waits_is_asked_about_as_the_turn_ends() {
+    for (agent, name, program) in [("claude", "Claude Code", STAND_IN), ("codex", "Codex", include_str!("shared.pl"))] {
+        let (ms, all) = two(agent, program);
+        let exe = ms.dir.join("moonship");
+        let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent {agent}", all[0].display(), exe.display())]);
+        let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+        // Each answer a key of its own: a stand-in begun anew counts its questions anew.
+        let answer = |ask: &str, choice: &str, of: &str| format!(r#"{{"key":"{ask}.{of}","do":"answer","ask":"{ask}","choice":"{choice}"}}"#);
+        for (joined, choice) in [("docs", "trust"), ("late", "deny")] {
+            // The turn waits for the person, and a message for the turn.
+            let mut lines = client.ask_lines(r#"{"do":"send","text":"approve cargo bench","when":"now"}"#);
+            if !lines.iter().any(|line| line.contains(r#""phase":"asking""#)) {
+                lines.extend(client.until(|line| line.contains(r#""phase":"asking""#)));
+            }
+            let told = lines.join("\n");
+            let (before, _) = told.rsplit_once(r#""kind":"ask""#).unwrap_or_else(|| panic!("{agent}: {told}"));
+            let bench = field(&before[before.rfind(r#"{"id":""#).unwrap()..], "id").unwrap();
+            let words = format!("and on with {joined}");
+            assert!(client.ask(&format!(r#"{{"do":"send","text":"{words}","when":"after"}}"#)).contains(r#""ok":true"#));
+            let at = joins(&ms, &all, joined);
+            client.say(&answer(&bench, "allow", joined));
+            let asks = asked(&mut client, &[], "Do you trust this folder?");
+            assert!(asks.contains(&format!(r#""what":"{}""#, at.display())), "{agent}: {asks}");
+            client.say(&answer(&field(&asks, "id").unwrap(), choice, joined));
+            if choice == "trust" {
+                let went = client.until(|line| line.contains(&format!(r#""text":"{words}""#)) && line.contains(r#""state":"sent""#)).join("\n");
+                assert!(!went.contains(r#""state":"failed""#), "{agent}: {went}");
+                quiet(&mut client);
+            } else {
+                let said = client.until(|line| line.contains(r#""state":"failed""#)).join("\n");
+                assert!(said.contains(&format!("{name} did not get the message. The folder late is not trusted.")), "{agent}: {said}");
+            }
+        }
+    }
 }
 
 /// What is asked of an agent beside a message, before a person said yes, is
