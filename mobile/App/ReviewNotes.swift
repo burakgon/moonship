@@ -63,7 +63,8 @@ struct ReviewSource: Hashable, Codable, Sendable {
 struct ReviewComment: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var source: ReviewSource
-    /// The commit it was read in; none for the folder as it is.
+    /// The commit or the turn of a chat it was read in; none for the folder as
+    /// it is.
     let commit: ReviewRevision?
     var range: ClosedRange<Int>
     var anchor: ReviewAnchor
@@ -101,7 +102,7 @@ struct ReviewComment: Identifiable, Codable, Equatable, Sendable {
         let lines = told.first.map { from in told.last.map { $0 == from ? from : from + "–" + $0 } ?? from }
         let version = commit.map { commit in
             let name = ReviewSource.visible(commit.name)
-            return commit.isBranch ? ", in \(name)" : ", in the commit “\(name)”"
+            return commit.isBranch || commit.trees != nil ? ", in \(name)" : ", in the commit “\(name)”"
         }
         return ReviewSource.visible(source.path) + (lines ?? "") + (version ?? "")
     }

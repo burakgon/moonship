@@ -1450,6 +1450,8 @@
 "There is nothing to show of this change." = "Bu değişikliğin gösterilecek bir şeyi yok.";
 "This check is no longer on the pull request." = "Bu denetim artık pull request’te yok.";
 "This commit changes no file" = "Bu commit hiçbir dosyayı değiştirmiyor";
+"This turn changed no file" = "Bu tur hiçbir dosyayı değiştirmedi";
+"Turn %lld of this chat" = "Bu sohbette tur %lld";
 "This conversation is no longer on the pull request" = "Bu konuşma artık pull request’te yok";
 "This file has no change any more" = "Bu dosyada artık değişiklik yok";
 "This file is no longer in the pull request" = "Bu dosya artık pull request’te yok";

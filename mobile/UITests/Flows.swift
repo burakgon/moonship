@@ -8490,7 +8490,11 @@ final class Flows: XCTestCase {
         toEnd()
         picture("turn")
         files.tap()
-        picture("turn-files", after: 4)
+        // That turn alone, the files of each repository under its name.
+        for one in ["web:notes.txt", "server:notes.txt"] {
+            XCTAssertTrue(element("commit-file-" + one).waitForExistence(timeout: 20), app.debugDescription)
+        }
+        picture("turn-files", after: 1)
         leavePages()
         toEnd()
         button("chat-edit-from-here").tap()

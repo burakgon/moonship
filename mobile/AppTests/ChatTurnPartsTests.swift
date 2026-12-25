@@ -1,6 +1,8 @@
 import Foundation
 import MoonshipBridge
+import SwiftUI
 import Testing
+import UIKit
 
 @testable import Moonship
 
@@ -67,6 +69,104 @@ import Testing
         // A project of one says its files as it did.
         let plain = try #require(ChatItem(json: ["id": "t", "kind": "turn", "files": 4, "add": 2, "del": 1]))
         #expect(["4 files", "4 dosya"].contains(button(plain)) && plain.changed.within.isEmpty)
+    }
+
+    /// A press on that button opens what the turn changed in each of them, by
+    /// the trees that were kept there.
+    @Test func whatATurnChangedIsLookedAtInEach() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let rows = there.host.repositories(of: there.terminal)
+        let talk = try await chat()
+        defer { talk.end() }
+        let turns = talk.feed.items.filter { $0.kind == "turn" }
+        let shown = try #require(talk.feed.shown(turns[0], in: rows))
+        #expect(shown.number == 1 && shown.files == button(turns[0]))
+        let changed = ["web", "server"].map { name in rows.first { $0.name == name }?.id.key }
+        #expect(shown.parts.map(\.repository) == changed)
+        let trees = shown.parts.map(\.version.trees)
+        #expect(trees.map { $0?.began.first } == [0x11, 0x22] && trees.map { $0?.ended.first } == [0x44, 0x55])
+        // One that is no more of the project, or whose end was not kept, cannot
+        // be shown: then all changes are opened, as ever.
+        #expect(talk.feed.shown(turns[0], in: Array(rows.prefix(1))) == nil)
+        #expect(talk.feed.shown(turns[1], in: rows) == nil)
+        // A note on its lines tells an agent which turn they are of.
+        let version = shown.parts[0].version
+        let source = ReviewSource("src/web.rs", staged: false, version: version.id)
+        let anchor = ReviewAnchor(rows: [], above: [], below: [], alone: true)
+        let note = ReviewComment(source: source, commit: version, range: 0...0, anchor: anchor, quote: "")
+        #expect(note.place == "src/web.rs, in turn 1 of the chat")
+    }
+
+    /// With one repository the button opens the turn alone too, which stands
+    /// over Changes where a wide screen's column has them.
+    @Test func theOnlyRepositorysTurnOpensAlone() async throws {
+        let (began, ended) = (String(repeating: "a", count: 40), String(repeating: "b", count: 40))
+        func told(_ id: String, _ after: String?) -> [String: Any] {
+            [
+                "id": id, "kind": "turn", "end": "done", "ms": 9000, "files": 2, "add": 3, "del": 1,
+                "checkpoint": ["before": began].merging(after.map { ["after": $0] } ?? [:]) { $1 },
+            ]
+        }
+        for (after, alone) in [(ended, true), (nil, false)] as [(String?, Bool)] {
+            let talk = try await chat(
+                in: "/shop",
+                with: [
+                    ["id": "i1", "kind": "user", "text": "Draw it", "state": "sent"],
+                    ["id": "i2", "kind": "text", "turn": "t1", "text": "Drawn.", "end": true], told("t1", after),
+                ])
+            defer { talk.end() }
+            try await talk.press("chat-turn-files")
+            let page = try #require(talk.fleet.openPages.last?.page)
+            guard case .turn(let shown) = page else {
+                #expect(!alone && page == .changes, "\(page)")
+                continue
+            }
+            #expect(alone && shown.number == 1 && shown.parts.map(\.repository) == [nil] && page.tool == .changes)
+        }
+    }
+
+    /// Its page has the files of each under its name. One that cannot be read
+    /// says why, beside the others, and is read again by a press.
+    @Test func thePageOfATurnHasTheFilesOfEachUnderItsName() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let fleet = Fleet(windows: ProfileWindows())
+        fleet.computers = [there.host]
+        let trees = [("web", "1", "4"), ("server", "2", "5")]
+        let parts = try trees.map { name, began, ended in
+            let (from, to) = (String(repeating: began, count: 40), String(repeating: ended, count: 40))
+            let key = there.host.repositories(of: there.terminal).first { $0.name == name }?.id.key
+            let version = try #require(ReviewRevision(began: from, ended: to, name: "turn 2 of the chat"))
+            return TurnShown.Part(repository: key, version: version)
+        }
+        let server = try #require(there.repositories.first { $0.name == "server" }).id
+        let told = there.computer.kept.removeValue(forKey: server)
+        var kept = try #require(told)
+        kept.changed = ["src/server.rs"]
+
+        ScriptedChat.heard
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let page = TurnPage(
+            host: there.host, terminal: there.terminal, turn: TurnShown(number: 2, files: "4 files", parts: parts))
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { page }.environment(fleet).environment(Preferences.shared))
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func element(_ meant: (NSObject) -> Bool) -> NSObject? { ScriptedChat.element(in: window, meant) }
+        func shows(_ id: String) -> Bool { element { ScriptedChat.name(of: $0) == id } != nil }
+        func says(_ words: String) -> NSObject? { element { $0.accessibilityLabel == words } }
+        let retry = String(localized: "Try Again")
+        try await there.computer.until { shows("commit-file-web:src/0.rs") && says(retry) != nil }
+        #expect(says("web") != nil && says("server") != nil && !shows("commit-file-server:src/server.rs"))
+        there.computer.kept[server] = kept
+        _ = try #require(says(retry)).accessibilityActivate()
+        try await there.computer.until { shows("commit-file-server:src/server.rs") }
+        #expect(shows("commit-file-web:src/0.rs") && says(retry) == nil)
     }
 
     /// A chat with a program of its own, whose project has three

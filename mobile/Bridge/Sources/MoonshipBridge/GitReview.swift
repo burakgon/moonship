@@ -2,32 +2,57 @@ import CryptoKit
 import Foundation
 
 public struct ReviewRevision: Sendable, Identifiable, Hashable, Codable {
+    /// What a turn of a chat found and what it left, as its checkpoints kept
+    /// them: Git's ids of the two trees.
+    public struct Trees: Sendable, Hashable, Codable {
+        public let began, ended: Data
+    }
+
     public let id: Data
     public let name: String
     public let detail: String
     public let short: String
     public let isBranch: Bool
+    /// It is no commit but one turn of a chat.
+    public let trees: Trees?
 
-    public init(id: Data, name: String, detail: String, short: String, isBranch: Bool) {
+    public init(id: Data, name: String, detail: String, short: String, isBranch: Bool, trees: Trees? = nil) {
         self.id = id
         self.name = name
         self.detail = detail
         self.short = short
         self.isBranch = isBranch
+        self.trees = trees
     }
 
     /// A revision a computer named by its key in 64 hex digits.
     init?(key: String, name: String) {
-        guard key.utf8.count == 64 else { return nil }
-        var bytes = Data()
-        var at = key.startIndex
-        while at < key.endIndex {
-            let next = key.index(at, offsetBy: 2)
-            guard let byte = UInt8(key[at..<next], radix: 16) else { return nil }
-            bytes.append(byte)
-            at = next
+        guard key.utf8.count == 64, let id = Self.bytes(key) else { return nil }
+        self.init(id: id, name: name, detail: "", short: "", isBranch: false)
+    }
+
+    /// What one turn of a chat changed, between two trees as Git writes their
+    /// ids: nothing where they are not such. It goes by an id of its own, so
+    /// that the notes on a turn's files stay with that turn.
+    public init?(began: String, ended: String, name: String) {
+        guard [40, 64].contains(began.utf8.count), began.utf8.count == ended.utf8.count, let from = Self.bytes(began),
+            let to = Self.bytes(ended)
+        else { return nil }
+        self.init(
+            id: GitReview.hash(Data("turn \(began) \(ended)".utf8)), name: name, detail: "", short: "", isBranch: false,
+            trees: Trees(began: from, ended: to))
+    }
+
+    private static func bytes(_ digits: String) -> Data? {
+        let signs = Array(digits.utf8)
+        guard signs.count.isMultiple(of: 2) else { return nil }
+        var bytes = Data(capacity: signs.count / 2)
+        for at in stride(from: 0, to: signs.count, by: 2) {
+            let pair = signs[at..<at + 2].map { Character(Unicode.Scalar($0)).hexDigitValue }
+            guard let high = pair[0], let low = pair[1] else { return nil }
+            bytes.append(UInt8(high << 4 | low))
         }
-        self.init(id: bytes, name: name, detail: "", short: "", isBranch: false)
+        return bytes
     }
 }
 
@@ -46,6 +71,10 @@ public struct GitReview: Sendable {
         case working
         case history
         case revision(Data)
+        /// One turn of a chat. A computer before 0.29 takes no such call.
+        case turn(ReviewRevision.Trees)
+
+        init(_ revision: ReviewRevision) { self = revision.trees.map(Source.turn) ?? .revision(revision.id) }
     }
     var source = Source.working
     var selection: Data?
@@ -79,6 +108,10 @@ public struct GitReview: Sendable {
         case .revision(let id):
             w.blob(Data([2]))
             w.blob(id)
+        case .turn(let trees):
+            w.blob(Data([3]))
+            w.blob(trees.began)
+            w.blob(trees.ended)
         }
         if let selection { w.blob(selection) }
         if source == .working, let digest { w.blob(digest) }
@@ -267,14 +300,14 @@ extension Bridge {
     {
         guard let greeting else { throw BridgeFailure.disconnected }
         var call = try GitReview(terminal, folder: folder, greeting: greeting)
-        call.source = .revision(revision.id)
+        call.source = .init(revision)
         return try await call.list(sendReview(call))
     }
 
     /// The same in a repository by its id.
     public func compare(_ revision: ReviewRevision, of id: ProjectID) async throws -> Repository {
         var call = try review(of: id)
-        call.source = .revision(revision.id)
+        call.source = .init(revision)
         return try await call.list(sendReview(call))
     }
 

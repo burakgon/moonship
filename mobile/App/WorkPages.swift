@@ -11,7 +11,9 @@ enum WorkPage: Hashable {
     case branches
     /// The files of one commit.
     case commit(ReviewRevision)
-    /// One file's changes: as the folder is now, or in a commit.
+    /// What one turn of a chat changed.
+    case turn(TurnShown)
+    /// One file's changes: as the folder is now, in a commit or in a turn.
     case diff(String, of: ReviewRevision?)
     /// The notes written on the changes, to send to the agent.
     case notes
@@ -37,7 +39,7 @@ enum WorkPage: Hashable {
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
         switch self {
-        case .changes, .diff: .changes
+        case .changes, .turn, .diff: .changes
         case .pull: .pull
         case .folder: .files
         case .about, .agents: .about
@@ -64,9 +66,9 @@ struct AboutAsked: Hashable {
     }
 }
 
-/// The changes of one file that were asked for where a wide screen's column
-/// shows Changes: they stand over those. Asked for once more, they are shown
-/// once more.
+/// The changes of one file or of one turn that were asked for where a wide
+/// screen's column shows Changes: they stand over those. Asked for once more,
+/// they are shown once more.
 struct DiffAsked: Hashable {
     /// Nothing where Changes themselves were asked for.
     var page: WorkRoute?
@@ -249,6 +251,7 @@ struct WorkPageView: View {
                 case .changes: ChangesView(host: host, terminal: terminal)
                 case .branches: BranchesPage(host: host, terminal: terminal, repository: one)
                 case .commit(let commit): CommitPage(host: host, terminal: terminal, repository: one, commit: commit)
+                case .turn(let turn): TurnPage(host: host, terminal: terminal, turn: turn)
                 case .diff(let path, let commit):
                     PatchView(host: host, terminal: terminal, repository: one, path: path, version: commit)
                 case .notes: ReviewNotes(host: host, terminal: terminal)

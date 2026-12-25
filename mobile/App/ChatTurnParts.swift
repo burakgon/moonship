@@ -2,9 +2,9 @@ import MoonshipBridge
 
 /// What a turn tells of one Git repository of its project (docs/chat.md).
 struct ChatTurnPart {
-    /// Its name in the project's list and its folder: empty where the
+    /// Its id, its name in the project's list and its folder: empty where the
     /// project had it alone as the turn began.
-    let name, folder: String
+    let id, name, folder: String
     /// How many files it changed there, as far as that was counted.
     let files: Int?
     let added, removed: Int
@@ -12,6 +12,9 @@ struct ChatTurnPart {
     let kept: Bool
     /// Why none is.
     let why: String?
+    /// The trees that its checkpoints kept as it began, which is its base
+    /// where one is told, and as it ended.
+    let began, ended: String?
 }
 
 /// What a turn changed in all repositories of its project together.
@@ -42,10 +45,12 @@ extension ChatItem {
     /// project's order.
     var parts: [ChatTurnPart] {
         func part(_ place: ChatValue?, _ counts: (String) -> ChatValue?) -> ChatTurnPart {
-            ChatTurnPart(
-                name: place?["name"]?.string ?? "", folder: place?["folder"]?.string ?? "",
+            func words(_ name: String) -> String? { place?[name]?.string.flatMap { $0.isEmpty ? nil : $0 } }
+            return ChatTurnPart(
+                id: words("id") ?? "", name: words("name") ?? "", folder: words("folder") ?? "",
                 files: counts("files")?.int, added: counts("add")?.int ?? 0, removed: counts("del")?.int ?? 0,
-                kept: place?["before"]?.string?.isEmpty == false, why: place?["why"]?.string)
+                kept: words("before") != nil, why: place?["why"]?.string,
+                began: words("base") ?? words("before"), ended: words("after"))
         }
         let first = self["checkpoint"]
         return [part(first) { self[$0] }] + (first?["others"]?.array ?? []).map { one in part(one) { one[$0] } }

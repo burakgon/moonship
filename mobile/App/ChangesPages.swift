@@ -271,15 +271,8 @@ struct CommitPage: View {
             if let repo, !repo.changes.isEmpty {
                 Section {
                     TitleRow(repo.changes.count == 1 ? "1 file" : "\(repo.changes.count) files")
-                    ForEach(repo.changes) { change in
-                        let file = ChangedFile([change], lines: nil)
-                        let diff = WorkRoute(.diff(file.path, of: commit), terminal, on: host, in: repository)
-                        NavigationLink(value: diff) { FileRow(file: file) }
-                        .navigationLinkIndicatorVisibility(.hidden)
-                        .listRowInsets(
-                            EdgeInsets(top: 0, leading: Measure.margin, bottom: 0, trailing: Measure.margin))
-                        .accessibilityIdentifier("commit-file-" + file.path)
-                    }
+                    VersionFiles(
+                        changes: repo.changes, version: commit, host: host, terminal: terminal, repository: repository)
                 }
             }
         }

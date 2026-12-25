@@ -255,6 +255,27 @@ private let hello = Data("MOONBR01".utf8) + Data(0..<28)
         #expect(try r.blob() == Data("abc".utf8))
         #expect(r.available == 0)
 
+        // One turn of a chat: the trees it began and ended with.
+        let (began, ended) = (String(repeating: "1a", count: 20), String(repeating: "f0", count: 20))
+        let turn = try #require(ReviewRevision(began: began, ended: ended, name: "turn 1 of the chat"))
+        review.source = .init(turn)
+        data = try Request.review(review).encode()
+        r = Reader(data)
+        #expect(try r.u32() == UInt32(data.count - 4))
+        #expect(try r.u8() == 45)
+        #expect(try r.u32() == 0)
+        #expect(try r.blob() == name)
+        #expect(try r.blob() == Data([3]))
+        #expect(try r.blob() == Data(repeating: 0x1a, count: 20))
+        #expect(try r.blob() == Data(repeating: 0xf0, count: 20))
+        #expect(r.available == 0)
+        // Its notes stay with it: another turn has another id.
+        #expect(turn.id.count == 32 && ReviewRevision(began: began, ended: began, name: turn.name)?.id != turn.id)
+        for wrong in ["", "1a", String(ended.dropLast(2)), "+" + ended.dropFirst()] {
+            #expect(ReviewRevision(began: began, ended: wrong, name: "") == nil, "\(wrong)")
+            #expect(ReviewRevision(began: wrong, ended: wrong, name: "") == nil, "\(wrong)")
+        }
+
         let files = try ProjectFileRequest(repo.id, greeting: greeting)
         data = try Request.document(files).encode()
         r = Reader(data)

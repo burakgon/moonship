@@ -606,7 +606,9 @@ private struct ChatAnswerFoot: View {
     private func changes(chevron: Bool, named: Bool?) -> some View {
         let change = turn.changed
         return Button {
-            fleet.open(.changes, of: terminal.id, on: host)
+            // One whose files were not kept is shown with all that changed.
+            let alone = feed.shown(turn, in: host.repositories(of: terminal)).map(WorkPage.turn)
+            fleet.open(alone ?? .changes, of: terminal.id, on: host)
         } label: {
             HStack(spacing: 6) {
                 Text(
@@ -629,6 +631,7 @@ private struct ChatAnswerFoot: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opens Changes")
+        .accessibilityIdentifier("chat-turn-files")
     }
 }
 
