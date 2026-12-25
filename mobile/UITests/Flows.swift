@@ -8046,6 +8046,8 @@ final class Flows: XCTestCase {
         let row = listed(name)
         if folder { openFolder(name) } else { row.tap() }
         XCTAssertTrue(app.buttons["workspace-new-tab"].firstMatch.waitForExistence(timeout: 20), app.debugDescription)
+        // Beside the list the one before stands there a moment longer.
+        if row.exists { sleep(2) }
     }
 
     /// Its Changes, once `first` has its heading there.
