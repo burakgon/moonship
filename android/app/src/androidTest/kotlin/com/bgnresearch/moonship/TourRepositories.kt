@@ -37,6 +37,16 @@ internal class TourRepositories : SceneTour() {
         wait("new-workspace-task")
         return ui.runOnUiThread { fleet.newWork!!.draft }
     }
+    /** A yes to the folders that the agent of [room] asks about: the first press on a card that is longer than the window shows its end. */
+    private fun trust(room: ChatRoom) {
+        waitFor("the question", 60_000) { room.asking != null }
+        settle(14)
+        val allow = "allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id }
+        tap(allow)
+        settle(14)
+        if (ui.runOnUiThread<Boolean> { room.asking != null } && exists(allow)) tap(allow)
+        waitFor("a yes", 30_000) { room.asking == null }
+    }
     private fun choose(name: String) {
         see("changes-repository-$name", "changes-list")
         tap("changes-repository-$name")
@@ -380,14 +390,7 @@ internal class TourRepositories : SceneTour() {
         }
         part("turn") {
             val room = chat("Ask for the password")
-            waitFor("the question", 60_000) { room.asking != null }
-            settle(14)
-            // The first press on a card that is longer than the window shows its end.
-            val allow = "allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id }
-            tap(allow)
-            settle(14)
-            if (ui.runOnUiThread<Boolean> { room.asking != null } && exists(allow)) tap(allow)
-            waitFor("both are trusted", 30_000) { room.asking == null }
+            trust(room)
             wait("chat-field")
             node("chat-field").performTextReplacement("writes notes.txt asks, src/app/password.tsx form, ../server/notes.txt asks, ../server/src/password.py check")
             hide()
@@ -430,13 +433,15 @@ internal class TourRepositories : SceneTour() {
             main { draft.choose("claude"); draft.choose(folder = false) }
             hide()
             tap("start-workspace")
-            waitFor("its chat", 60_000) { fleet.panel == null && host.selected?.let(host::chat)?.items?.any { it.id == "setup" } == true }
+            waitFor("its chat", 60_000) { fleet.panel == null && host.selected?.let(host::chat)?.asking != null }
             val id = ui.runOnUiThread { checkNotNull(host.selected) }
+            trust(ui.runOnUiThread<ChatRoom> { checkNotNull(host.chat(id)) })
+            waitFor("the first runs", 30_000) { host.chat(id)?.items?.any { it.id == "setup" } == true }
             shot("repos-setup", 700)
             main { fleet.home() }
             settle(14)
             shot("repos-setup-list", 500)
-            waitFor("the second failed", 60_000) { host.chat(id)?.items?.any { it.id == "setup-note-2" } == true }
+            waitFor("the second failed", 60_000) { host.facts[id]?.message?.contains("failed") == true }
             shot("repos-setup-failed-list", 900)
             main { fleet.show(host, id) }
             wait("chat-field")

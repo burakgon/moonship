@@ -8230,7 +8230,10 @@ final class Flows: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
         onANewBranch()
         startWork("Count the shelves twice a day", in: field)
-        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 60), app.debugDescription)
+        let allow = app.buttons["ask-allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 60), app.debugDescription)
+        press(allow)
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 20), app.debugDescription)
         keyboardDown()
         picture("setup")
         backToList()
