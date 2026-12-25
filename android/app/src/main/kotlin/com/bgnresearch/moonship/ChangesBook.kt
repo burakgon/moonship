@@ -480,7 +480,7 @@ internal class ChangesBook(private val desk: ChangesDesk, id: String, words: Wor
         ended()
         desk.failure(id)?.let { return Ended.Refused(it) }
         val ship = ship ?: return Ended.Refused(desk.words(LinkException(Failure.Offline)))
-        RepositoryWords.waiting(RepositoryLook.of(ship))?.takeIf { it.held }?.let { return Ended.Refused(it.words) }
+        RepositoryWords.waiting(RepositoryLook.of(ship))?.takeIf { it.held }?.let { return Ended.Refused(Say.all(it.words, ".")) }
         if (choice.taken.isEmpty()) return Ended.Nothing
         return part(Step.Committing) { item ->
             val own = message.text.takeIf { message.written && (common.isEmpty() || it.trim() == common) }

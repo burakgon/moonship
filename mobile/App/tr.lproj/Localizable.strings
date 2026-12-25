@@ -620,6 +620,8 @@
 "Push %@" = "%@: Gönder";
 "Push %@?" = "%@ gönderilsin mi?";
 "Pushed %@." = "%@ gönderildi.";
+"%@ was not pushed." = "%@ gönderilmedi.";
+"%@ were not pushed." = "%@ gönderilmedi.";
 "Hooks run on %@ before anything goes to a remote." = "Uzak depolara bir şey gitmeden önce %@ üzerinde kancalar çalışır.";
 "Repositories" = "Depolar";
 "%lld files in %lld repositories" = "%2$lld depoda %1$lld dosya";

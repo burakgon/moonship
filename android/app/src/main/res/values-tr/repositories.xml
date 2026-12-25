@@ -57,6 +57,8 @@
     <string name="repository_hooks">Uzak depolara bir şey gitmeden önce %1$s üzerinde kancalar çalışır.</string>
     <string name="repository_committed">%1$s commit edildi.</string>
     <string name="repository_pushed">%1$s gönderildi.</string>
+    <string name="repository_unpushed">%1$s gönderilmedi.</string>
+    <string name="repository_unpushed_all">%1$s gönderilmedi.</string>
     <!-- What is said of one of them, by its name. -->
     <string name="repository_says">%1$s: %2$s</string>
     <!-- On the page of a pull request: "Goes with server #8". -->

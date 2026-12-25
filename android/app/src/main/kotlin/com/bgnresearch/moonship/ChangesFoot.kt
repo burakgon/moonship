@@ -101,8 +101,20 @@ private fun OneFoot(book: ChangesBook, several: Repositories?, aside: Boolean, a
     }
 }
 
+/** The line over the field for one message to several repositories: which they are and how many files go in, as the button in the field has no name in
+ * sight. After one refused what was said of that stands over those that are left. */
+internal fun togetherLine(several: Repositories, step: Repositories.Together): Say {
+    val which = Say.all(RepositoryWords.together(step.names), " · ", Say.some(R.plurals.file_count, step.files))
+    val said = several.said
+    return when {
+        said != null -> Say.all(said, "\n", which)
+        several.message.text.isEmpty() -> Say.all(which, "\n", Say.of(R.string.repository_own_words))
+        else -> which
+    }
+}
+
 /** One message to several repositories. Left empty it is no less a step: each gets a message of its own. After one refused it stays for those that
- * are left, under what was said of that. */
+ * are left. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TogetherFoot(several: Repositories, step: Repositories.Together, aside: Boolean, away: (@Composable () -> Unit)?, focus: FocusRequester) {
@@ -110,9 +122,7 @@ private fun TogetherFoot(several: Repositories, step: Repositories.Together, asi
     val typing = focused && WindowInsets.isImeVisible
     BackHandler(!aside || focused) { several.stopWriting() }
     DisposableEffect(Unit) { onDispose { focused = false } }
-    val which = Say.all(RepositoryWords.together(step.names), " · ", Say.some(R.plurals.file_count, step.files))
-    val line = several.said ?: if (several.message.text.isEmpty()) Say.all(which, "\n", Say.of(R.string.repository_own_words)) else which
-    PageFoot(line = said(line), tag = "changes", holds = true) {
+    PageFoot(line = said(togetherLine(several, step)), tag = "changes", holds = true) {
         away?.invoke()
         FootField(several.message.field, t(R.string.foot_message), G.Check, said(Say.some(R.plurals.changes_commit_now, step.files).within(RepositoryWords.together(step.names, title = true))),
             { several.commit() }, Modifier.onFocusChanged { focused = it.hasFocus }, tag = "commit", ready = several.ready && several.isRead(step), focus = focus,

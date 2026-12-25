@@ -560,7 +560,7 @@ class RepositoriesTest {
         answerAll()
         until { several.round == null }
         assertEquals(listOf("commit web: Both") to "server", did to chosen)
-        assertEquals("Committed in web. server: Merging" to "web commit edildi. server: Birleştiriliyor", says(several.said))
+        assertEquals("Committed in web. server: Merging." to "web commit edildi. server: Birleştiriliyor.", says(several.said))
         assertEquals("Both", several.message.text)
     }
 
@@ -652,13 +652,18 @@ class RepositoriesTest {
         several.commit()
         until { several.round == null }
         assertEquals(listOf("commit web: All") to 1, did to this["docs"].files.size)
-        assertEquals("Committed in web. server: A hook stopped the commit.", says(several.said).first)
+        // Which ones the field is for from now on stands under that: the button in it has no name in sight.
+        val left = checkNotNull(several.field)
+        assertEquals("Committed in web. server: A hook stopped the commit.\nserver and docs · 2 files", says(togetherLine(several, left)).first)
+        assertTrue(checkNotNull(says(togetherLine(several, left)).second).endsWith("\nserver ve docs · 2 dosya"))
         idle()
         refuses["server"] = "The remote has other commits."
         several.push(checkNotNull(several.together(push = true)))
         until { several.round == null && did.size == 2 }
         assertEquals("push web" to 1, did.last() to this["docs"].ahead)
-        assertEquals("Pushed web. server: The remote has other commits." to "server", says(several.said).first to chosen)
+        assertEquals("Pushed web. server: The remote has other commits.\ndocs was not pushed." to "server", says(several.said).first to chosen)
+        assertTrue(checkNotNull(says(several.said).second).endsWith("\ndocs gönderilmedi."))
+        assertEquals("server and docs were not pushed." to "server ve docs gönderilmedi.", says(RepositoryWords.notPushed(listOf("server", "docs"))))
     }
 
     @Test fun aPushOfAllAsksOnceWhereHooksRun() = withRepositories("beside", 1, change = { it[0].ahead = 2 }) {

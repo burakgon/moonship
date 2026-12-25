@@ -773,12 +773,22 @@ import Testing
         try await there.computer.until { several.round == nil }
         #expect(there.did == ["commit web: All"] && there.repositories[2].files.count == 1)
         #expect(there.names([several.chosen]) == ["server"])
+        // Which ones the field is for from now on stands under that: the
+        // button in it has no name in sight.
+        let left = TogetherFoot.line(several, try #require(several.field))
+        #expect(left.contains("server: "))
+        #expect(either("\nserver and docs · 2 files", "\nserver ve docs · 2 dosya").contains { left.hasSuffix($0) })
         there.refuses["server"] = "The remote has other commits."
         try await there.computer.until { several.together(push: true) != nil && several.takesPress }
         several.push(try #require(several.together(push: true)))
         try await there.computer.until { several.round == nil && there.did.count == 2 }
         #expect(there.did.last == "push web" && there.repositories[2].ahead == 1)
         #expect(several.said?.contains("server: ") == true && there.names([several.chosen]) == ["server"])
+        #expect(
+            either("\ndocs was not pushed.", "\ndocs gönderilmedi.").contains { several.said?.hasSuffix($0) == true })
+        #expect(
+            either("server and docs were not pushed.", "server ve docs gönderilmedi.").contains(
+                RepositoryWords.notPushed(["server", "docs"])))
     }
 
     @Test func aPushOfAllAsksOnceWhereHooksRun() async throws {

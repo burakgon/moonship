@@ -576,7 +576,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             round = null
             writing = stop?.let { at -> step.ids.dropWhile { it != at.id } }
             if (stop == null) message.sent(common)
-            end(went, stop, pushed = false)
+            end(step, went, stop)
             val next = if (stop == null && looks[chosen]?.changed == false) after(chosen) else null
             if (next != null) go(next, said)
         }
@@ -600,16 +600,16 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
                 }
             }
             val refused = stop
-            if (plans.none { it.preview.hooks }) return@goes push(plans, refused)
+            if (plans.none { it.preview.hooks }) return@goes push(step, plans, refused)
             desk.book(chosen).question = ChangesQuestion(RepositoryWords.asksToPush(plans.map { name(it.id) }),
                 listOfNotNull(Say.of(R.string.repository_hooks, desk.computer), Say.of(R.string.changes_push_signed).takeIf { plans.any { it.preview.signed } }),
-                Say.of(R.string.changes_push_yes)) { if (round == null) goes(push = true) { push(plans, refused) } }
+                Say.of(R.string.changes_push_yes)) { if (round == null) goes(push = true) { push(step, plans, refused) } }
         }
     }
 
     private class Plan(val id: String, val book: ChangesBook, val preview: PushPreview)
 
-    private suspend fun push(plans: List<Plan>, refused: Stop?) {
+    private suspend fun push(step: Together, plans: List<Plan>, refused: Stop?) {
         val went = mutableListOf<String>()
         var stop: Stop? = null
         for (plan in plans) {
@@ -622,7 +622,7 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
             }
         }
         round = null
-        end(went, stop ?: refused, pushed = true)
+        end(step, went, stop ?: refused)
     }
 
     /** One such step at a time: nothing else begins until it is over. */
@@ -638,12 +638,15 @@ internal class Repositories(private val desk: ChangesDesk, val row: String, priv
         }
     }
 
-    /** Says how far it got. The one that refused is chosen. */
-    private fun end(went: List<String>, stop: Stop?, pushed: Boolean) {
+    /** Says how far it got: where it went, which refused, and which a push did not come to. Those that a commit did not come to are named over its
+     * field, which stays for them. The one that refused is chosen. */
+    private fun end(step: Together, went: List<String>, stop: Stop?) {
         if (stop != null) goTo(stop.id)
-        val first = if (went.isEmpty()) null else RepositoryWords.done(pushed, went)
+        val first = if (went.isEmpty()) null else RepositoryWords.done(step.push, went)
         val last = stop?.let { RepositoryWords.of(name(it.id), it.why) }
-        tell(if (first != null && last != null) Say.all(first, " ", last) else first ?: last)
+        val said = if (first != null && last != null) Say.all(first, " ", last) else first ?: last
+        val left = if (stop == null || !step.push) emptyList() else step.ids.dropWhile { it != stop.id }.drop(1).map(::name)
+        tell(if (said == null || left.isEmpty()) said else Say.all(said, "\n", RepositoryWords.notPushed(left)))
     }
 
     /** What such a step does in this one now, as its heading says it. */
@@ -780,6 +783,9 @@ internal object RepositoryWords {
 
     /** What a step did in some: "Committed in web and server." */
     fun done(pushed: Boolean, names: List<String>): Say = Say.of(if (pushed) R.string.repository_pushed else R.string.repository_committed, together(names))
+
+    /** What a push for several says of those it did not come to: "server and docs were not pushed." */
+    fun notPushed(names: List<String>): Say = Say.of(if (names.size > 1) R.string.repository_unpushed_all else R.string.repository_unpushed, listed(names))
 
     /** What a search says of those whose files it could not list: "The files of server and docs were not searched." */
     fun notSearched(names: List<String>): Say = Say.of(if (names.size > 1) R.string.repository_missed_all else R.string.repository_missed, listed(names))

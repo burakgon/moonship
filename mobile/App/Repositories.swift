@@ -609,7 +609,7 @@ final class Repositories {
             round = nil
             writing = stop.map { at in Array(step.keys.drop { $0 != at.key }) }
             if stop == nil { message = CommitWords(text: "", proposed: "") }
-            end(went, .committed, stop)
+            end(step, went, stop)
             if stop == nil, looks[chosen]?.changed == false, let next = after(chosen) { go(on: next, saying: said) }
         }
     }
@@ -636,7 +636,7 @@ final class Repositories {
                 case .failure(let refusal): stop = (key, refusal.words)
                 }
             }
-            guard plans.contains(where: \.preview.hooks) else { return await push(plans, stop) }
+            guard plans.contains(where: \.preview.hooks) else { return await push(step, plans, stop) }
             round = nil
             var words = String(localized: "Hooks run on \(computer) before anything goes to a remote.")
             if plans.contains(where: \.preview.signed) {
@@ -648,7 +648,7 @@ final class Repositories {
             ) { [self] in
                 guard round == nil else { return }
                 round = Round(push: true)
-                Task { await push(plans, stop) }
+                Task { await push(step, plans, stop) }
             }
         }
     }
@@ -659,7 +659,7 @@ final class Repositories {
         let preview: PushPreview
     }
 
-    private func push(_ plans: [Plan], _ refused: Stop?) async {
+    private func push(_ step: Together, _ plans: [Plan], _ refused: Stop?) async {
         var went = [String]()
         var stop: Stop?
         for plan in plans where stop == nil {
@@ -671,15 +671,22 @@ final class Repositories {
             }
         }
         round = nil
-        end(went, .pushed, stop ?? refused)
+        end(step, went, stop ?? refused)
     }
 
-    /// Says how far it got. The one that refused is chosen.
-    private func end(_ went: [String], _ done: RepositoryWords.Done, _ stop: Stop?) {
+    /// Says how far it got: where it went, which refused, and which a push did
+    /// not come to. Those that a commit did not come to are named over its
+    /// field, which stays for them. The one that refused is chosen.
+    private func end(_ step: Together, _ went: [String], _ stop: Stop?) {
         if let stop { go(to: stop.key) }
-        let first = went.isEmpty ? [] : [RepositoryWords.done(done, went)]
+        let first = went.isEmpty ? [] : [RepositoryWords.done(step.push ? .pushed : .committed, went)]
         let last = stop.map { [RepositoryWords.of(name(of: $0.key), ChatWords.sentences($0.why))] } ?? []
-        tell((first + last).joined(separator: " ").nilIfEmpty)
+        var said = (first + last).joined(separator: " ")
+        if step.push, let stop {
+            let left = step.keys.drop { $0 != stop.key }.dropFirst().map { name(of: $0) }
+            if !left.isEmpty { said += "\n" + RepositoryWords.notPushed(left) }
+        }
+        tell(said.nilIfEmpty)
     }
 
     /// What was thrown away in the others, with the way back: it is told
@@ -887,6 +894,14 @@ enum RepositoryWords {
         case .committed: String(localized: "Committed in \(names).")
         case .pushed: String(localized: "Pushed \(names).")
         }
+    }
+
+    /// What a push for several says of those it did not come to: "server and
+    /// docs were not pushed."
+    static func notPushed(_ names: [String]) -> String {
+        let listed = listed(names)
+        return names.count > 1
+            ? String(localized: "\(listed) were not pushed.") : String(localized: "\(listed) was not pushed.")
     }
 
     /// What a search says of those whose files it could not list: "The files

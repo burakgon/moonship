@@ -609,7 +609,7 @@ final class ChangesBook {
         if let why = host?.projects.troubles[key] { return .refused(why) }
         guard let ship, let item else { return .refused(Self.away.words) }
         if let waits = RepositoryWords.waiting(RepositoryLook(ship, of: item.id)), waits.held {
-            return .refused(waits.words)
+            return .refused(waits.words + ".")
         }
         guard !choice.taken.isEmpty else { return .nothing }
         return await part(.committing) { [self] item, host in

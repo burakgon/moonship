@@ -343,7 +343,7 @@ struct TogetherFoot: View {
         VStack(spacing: 0) {
             HostLine(host: host)
             if let step = several.field {
-                FootLine(text: about(step), id: "changes-result")
+                FootLine(text: Text(verbatim: Self.line(several, step)), id: "changes-result")
                 FootField(
                     Text("Message"), text: $several.message.text, selection: $selection, focused: $typing,
                     symbol: "checkmark", name: Text(verbatim: RepositoryWords.title(step).replacing("…", with: "")),
@@ -371,13 +371,14 @@ struct TogetherFoot: View {
         typing = true
     }
 
-    /// "web and server · 4 files", and what comes of a field left empty. After
-    /// one refused, what was said of that.
-    private func about(_ step: Repositories.Together) -> Text {
-        if let said = several.said { return Text(verbatim: said) }
+    /// "web and server · 4 files", as the button in the field has no name in
+    /// sight, and what comes of a field left empty. After one refused what was
+    /// said of that stands over those that are left.
+    static func line(_ several: Repositories, _ step: Repositories.Together) -> String {
         let which = RepositoryWords.together(step.names) + " · " + RepositoryWords.files(step.files)
-        guard several.message.text.isEmpty else { return Text(verbatim: which) }
-        return Text(verbatim: which + "\n" + String(localized: "Left empty, each gets a message of its own."))
+        if let said = several.said { return said + "\n" + which }
+        guard several.message.text.isEmpty else { return which }
+        return which + "\n" + String(localized: "Left empty, each gets a message of its own.")
     }
 }
 
