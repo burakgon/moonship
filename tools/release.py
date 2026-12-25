@@ -48,13 +48,16 @@ ME = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir)
 # All that a version's commit changes (tools/version.py). What was tried on the commit under it counts for it as well.
 NUMBERS = {"CHANGELOG.md", "Cargo.toml", "Cargo.lock", "android/app/build.gradle.kts", "mobile/project.yml", "docs/survives.md"}
 
-# The package's program, for the system's libraries, beside the static ones for whatever Linux there is.
+# The static programs, for whatever Linux there is: both packages have their list in them, and wait for it.
 PROGRAMS = """
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-cargo build --locked --release -p moonship & package=$!
 cargo build --locked --release -p moonship --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl --target-dir target/static
-wait $package
-for program in target/release/moonship target/static/x86_64-unknown-linux-musl/release/moonship; do test "$($program --version)" = "Moonship VERSION"; done
+test "$(target/static/x86_64-unknown-linux-musl/release/moonship --version)" = "Moonship VERSION"
+"""
+# The Linux package's own, for the system's libraries.
+OWN = """
+cargo build --locked --release -p moonship
+test "$(target/release/moonship --version)" = "Moonship VERSION"
 """
 CLIENT = """
 sh tools/bundle-linux.sh client
@@ -140,6 +143,7 @@ class Release:
             Step("mac-clippy", self.tests("clippy-mac"), ("version",), 120),
             Step("linux-room", lambda hand: self.there(hand, "new", self.tree, self.commit), ("version",), 15),
             Step("linux-programs", self.linux_programs, ("linux-room",), 240),
+            Step("linux-own", lambda hand: self.there(hand, "run", stdin=OWN), ("linux-room",), 240),
             Step("mac-program", self.mac_program, ("version",), 240),
             Step("helpers", self.helpers, ("version",), 5),
             Step("earlier", self.earlier, ("version",), 30, line=True),
@@ -151,7 +155,7 @@ class Release:
             Step("archives", self.archives, ("apple",), 40),
             Step("updates", self.updates, ("archives", "earlier", "mac-program"), 30),
             Step("image", self.image, ("apple",), 120, line=True),
-            Step("linux-package", self.linux_package, ("list", "helpers"), 120),
+            Step("linux-package", self.linux_package, ("list", "helpers", "linux-own"), 120),
             Step("packages", self.packages, ("app-tests", "archives", "updates", "image", "linux-package"), 5),
             # The last release takes this one, with a program at work in a Terminal, on each system; and other computers take their program from it.
             Step("update-mac", self.proof("update-mac", "local"), ("archives",), 40),
