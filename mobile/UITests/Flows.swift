@@ -8069,19 +8069,33 @@ final class Flows: XCTestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 8), app.debugDescription)
         message.typeText("Give back a hundred rows")
         picture("message")
-        button("commit-cancel").tap()
+        putMessageAway(message)
         sleep(1)
         pageMenu().tap()
         menuButton(either("Commit 4 Files in web and server…", "web ve server: 4 Dosyayı Commit Et…")).tap()
         XCTAssertTrue(message.waitForExistence(timeout: 20), app.debugDescription)
         picture("both")
-        button("commit-cancel").tap()
+        putMessageAway(message)
         sleep(1)
         for _ in 0..<3 { presentedContent().swipeDown() }
         further("changes-file-web:src/app/session.ts").tap()
         XCTAssertTrue(diffLine("lasts").waitForExistence(timeout: 10), app.debugDescription)
         picture("diff")
         leavePages()
+    }
+
+    /// The keyboard is pulled down with the list over it; then the way back
+    /// to the page's other steps is there.
+    private func putMessageAway(_ message: XCUIElement) {
+        let window = app.windows.firstMatch
+        let (field, foot) = (message.frame, window.frame.maxY)
+        window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.midX, dy: field.minY - 90))
+            .press(
+                forDuration: 0.05,
+                thenDragTo: window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: field.midX, dy: foot - 8)))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 4), app.debugDescription)
+        button("commit-cancel").tap()
     }
 
     /// Notes on lines of both stand under the names of their repositories.
