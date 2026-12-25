@@ -248,19 +248,25 @@ the way there takes, one run each.
 
 | Line (ms, KiB/s) | p50 (ms) | p95 (ms) | At most (ms) |
 | --- | ---: | ---: | ---: |
-| 120 ± 60, 1000 | 1053 → −6 | 2800 → 11 | 3118 → 19 |
-| 120 ± 60, 1000, a radio that sleeps | 1271 → 4 | 3174 → 665 | 3425 → 776 |
-| 250 ± 80, 1000 | 878 → 0 | 3859 → 422 | 4191 → 483 |
-| 120 ± 60, 300 | 1185 → −3 | 2615 → 15 | 2912 → 25 |
-| 60 ± 20, 100 | 720 → 508 | 1760 → 956 | 1944 → 1054 |
-| 120 ± 60, 100 | 1260 → 549 | 3279 → 996 | 3561 → 1122 |
-| 60, 100 | 548 → 513 | 974 → 925 | 1078 → 1050 |
-| 60, 30 | 1582 → 1560 | 2883 → 3706 | 3155 → 3991 |
+| 120 ± 60, 1000 | 1053 → −7 | 2800 → 11 | 3118 → 44 |
+| 120 ± 60, 1000, a radio that sleeps | 1271 → −13 | 3174 → 44 | 3425 → 71 |
+| 250 ± 80, 1000 | 878 → −9 | 3859 → 58 | 4191 → 180 |
+| 120 ± 60, 300 | 1185 → −2 | 2615 → 15 | 2912 → 24 |
+| 60 ± 20, 100 | 720 → 186 | 1760 → 365 | 1944 → 493 |
+| 120 ± 60, 100 | 1260 → 202 | 3279 → 499 | 3561 → 709 |
+| 60, 100 | 548 → 189 | 974 → 446 | 1078 → 584 |
+| 60, 30 | 1582 → 672 | 2883 → 2362 | 3155 → 2635 |
 
-The last four lines cannot carry the 150 KiB/s that are drawn. There the
-frame is as old as what waits in the Core, in its socket and in the
-Bridge takes to go out. On the other lines of the first table it was at
-most 32 ms old with either version.
+The last four lines cannot carry the 150 KiB/s that are drawn. Frames
+that have waited a tenth of a second are left out there for the whole
+screen as it is by then, so 5 to 13 whole screens came in seven seconds
+where 0.41.0 sent one or two. Before the Core has noticed such a line,
+the first frames are as old as they were. On the other lines of the first
+table the frame was at most 25 ms old with either version.
+
+This was measured on Linux. A Mac's socket takes more as soon as 2 KiB of
+it are free, so 48 KiB stay in it on a narrow line. The frames of a
+program on a Mac are older than these, by how much we have not measured.
 
 The controlled links and route changes from above, with 0.41.0 and with
 0.41.1 in turn on the same day. Each value is the mean of two to five

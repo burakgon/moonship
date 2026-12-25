@@ -134,3 +134,11 @@ by more than 100 ms in some runs. We accept that for ten times the rate.
 [The measurements](../benchmarks/bridges.md#uneven-lines) list both. The
 packets are the same as before, and the side that sends does the pacing,
 so an older phone or computer gets this from a newer one too.
+
+What comes should not be old either. What a program draws on the
+alternate screen is a picture and leaves no history. Once it has waited
+100 ms for a viewer, leave it out and send the screen as it is when that
+viewer has read what it is owed. For ten seconds after that, give its
+socket 8 KiB at a time, since a full one is half a second on a line of
+100 KiB/s. The output of a shell still waits up to 48 KiB, because its
+lines belong in the history.
