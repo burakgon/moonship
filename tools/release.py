@@ -121,7 +121,8 @@ class Release:
         self.lab = pathlib.Path(f"/private/tmp/ms-release-{os.getpid()}")
         path = f"{folder / 'bin'}:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         common = {"PATH": path, "LANG": "en_US.UTF-8", "SHELL": "/bin/zsh", "USER": ME.name, "LOGNAME": ME.name, "PYTHONDONTWRITEBYTECODE": "1",
-                  "CARGO_HOME": str(ME / ".cargo"), "RUSTUP_HOME": str(ME / ".rustup"), "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+                  "CARGO_HOME": str(ME / ".cargo"), "RUSTUP_HOME": str(ME / ".rustup"), "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1",
+                  "RELEASE_STEP": "1"}  # A computer that others use too may let these steps go first.
         # Whoever signs, asks Apple or GitHub or reaches the Linux computer does it with this account's logins; all else has a home of its own.
         self.login = {**common, "HOME": str(ME), **{key: os.environ[key] for key in ("SSH_AUTH_SOCK", "TMPDIR") if key in os.environ}}
         home = self.lab / "home"

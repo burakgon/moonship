@@ -15,7 +15,7 @@ stand is for a person to say, and that is kept with the result.
 The commands that try are this computer's own: target/parity/release/here.json has them, in the
 repository's own checkout or where --here says.
 """
-import argparse, hashlib, json, pathlib, re, subprocess, sys, time
+import argparse, hashlib, json, os, pathlib, re, subprocess, sys, time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from road import Road, Step, Stop
@@ -180,6 +180,8 @@ def main():
     count = land.onto_main()
     parts = land.wanted()
     print(f"{count} commits, {len(land.files)} files, to be tried with: {', '.join(parts) or 'nothing'}", flush=True)
+    if asked.push:
+        os.environ["RELEASE_STEP"] = "1"  # Something waits for this: a computer that others use too may let it go first.
     trials = [Step(part, land.trial(part), budget={"linux": 600, "clippy-mac": 120, "android": 420, "iphone": 180}[part]) for part in parts]
     checks = [Step("range", land.range, budget=20), Step("words", land.words, budget=10)]
     last = Step("push", land.push, needs=tuple(step.name for step in [*checks, *trials])) if asked.push else \
