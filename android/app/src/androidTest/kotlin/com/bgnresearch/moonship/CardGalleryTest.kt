@@ -67,6 +67,9 @@ internal class CardGalleryTest(private val look: Look) {
         "delete" to Shown { asks(approval("a", 1).put("title", "Edit docs/release notes.md?").put("what", "docs/release notes.md, docs/old.md").put("diff", GONE)) },
         "tool" to Shown { asks(approval("a", 1).put("title", "Allow github › create_pull_request?").put("code", JSONObject().put("repo", "orbit").put("head", "ms/release")
             .put("title", "Release").toString(2)).put("why", "Runs outside the sandbox.")) },
+        "rule" to Shown { asks(approval("a", 2).put("why", "The rule Bash(git push:*) in your Claude Code settings for this project asks about it.")) },
+        "without-effect" to Shown { asks(approval("a", 2).put("why", "A hook asks: The hook wants a person for this.\n" +
+            "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS has no effect here: a PermissionRequest hook takes its questions.")) },
         "missed" to Shown(comes = "allow-missed-a") {
             refuses["item"] = "There is no such item."
             asks(approval("a", 6).put("cut", true))

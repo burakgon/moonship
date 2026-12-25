@@ -175,7 +175,7 @@
 "A new conversation began in the Terminal." = "Terminal’de yeni bir konuşma başladı.";
 "Claude Code asks something in the Terminal." = "Claude Code Terminal’de bir şey soruyor.";
 "Claude Code asks you something." = "Claude Code size bir şey soruyor.";
-"Allowed without asking, by %@." = "%@ sayesinde sorulmadan izin verildi.";
+"Allowed without asking, by %@." = "%@ ile sorulmadan izin verildi.";
 "%1$@ has no effect here: a rule asks about %2$@." = "%1$@ burada etkisiz: bir kural %2$@ için soruyor.";
 "%1$@ has no effect here: a rule denies %2$@." = "%1$@ burada etkisiz: bir kural %2$@ için izin vermiyor.";
 "%1$@ has no effect here: the mod %2$@ may take its questions." = "%1$@ burada etkisiz: sorularını %2$@ eklentisi yanıtlayabilir.";

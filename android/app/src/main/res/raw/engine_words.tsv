@@ -174,7 +174,7 @@ Yes, manually approve edits	Evet, düzenlemeleri ben onaylayayım
 A new conversation began in the Terminal.	Terminal’de yeni bir konuşma başladı.
 Claude Code asks something in the Terminal.	Claude Code Terminal’de bir şey soruyor.
 Claude Code asks you something.	Claude Code size bir şey soruyor.
-Allowed without asking, by %s.	%s sayesinde sorulmadan izin verildi.
+Allowed without asking, by %s.	%s ile sorulmadan izin verildi.
 %1$s has no effect here: a rule asks about %2$s.	%1$s burada etkisiz: bir kural %2$s için soruyor.
 %1$s has no effect here: a rule denies %2$s.	%1$s burada etkisiz: bir kural %2$s için izin vermiyor.
 %1$s has no effect here: the mod %2$s may take its questions.	%1$s burada etkisiz: sorularını %2$s eklentisi yanıtlayabilir.
