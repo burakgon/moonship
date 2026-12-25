@@ -49,7 +49,24 @@
                 throw BridgeFailure.malformed
             }
             let id = UUID(uuid: hash.withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) })
-            let host = add(Profile(id: id, name: f.name, endpoint: endpoint, mode: f.mode ?? .moonship))
+            var profile = Profile(id: id, name: f.name, endpoint: endpoint, mode: f.mode ?? .moonship)
+            // -MoonshipTestKeepTab: it begins on the tab it was left on, as the app does.
+            let keepsTab = arguments.contains("-MoonshipTestKeepTab")
+            let left = URL.temporaryDirectory.appending(path: "TestTab.json")
+            if keepsTab, let kept = try? JSONDecoder().decode(Profile.self, from: Data(contentsOf: left)),
+                kept.id == id
+            {
+                profile.selected = kept.selected
+                profile.talkForm = kept.talkForm
+            }
+            let host = add(profile)
+            if keepsTab {
+                let changed = host.changed
+                host.changed = { [weak host] in
+                    changed?()
+                    if let host { try? JSONEncoder().encode(host.profile).write(to: left) }
+                }
+            }
             // -MoonshipTestKeepWords: what is written for new work comes back, as in the app.
             if arguments.contains("-MoonshipTestKeepWords") { restoreNewWork() }
             if ProcessInfo.processInfo.environment["MS_TEST_OFFLINE_ALTERNATE"] == "1" {

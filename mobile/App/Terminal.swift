@@ -227,6 +227,8 @@ final class Terminal: Identifiable {
     var talkShown = false
     /// The form its followed conversation was last shown in, kept while it lives.
     @ObservationIgnored var talkForm: ConversationForm?
+    /// It came into view since the app began, and took its form then.
+    @ObservationIgnored var talkEntered = false
     /// The chat feed, where one was opened here.
     var openChat: ChatFeed? { chat }
     func chatFeed() -> ChatFeed {

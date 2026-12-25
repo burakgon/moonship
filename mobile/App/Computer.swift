@@ -1283,7 +1283,7 @@ final class Computer: Identifiable {
             saveSelection()
         }
         // The panes the app opens on come into view with what the computer first says of them.
-        for id in group?.ids ?? [] where !inView.contains(id) { enterTalk(id) }
+        enterTalks(beside: inView)
         if newLink && showing && !background { waitingForGrid = selected }
         reconcile()
         if refreshProjects {
@@ -1357,6 +1357,13 @@ final class Computer: Identifiable {
         if documentID == draft.id { select(terminal.id) }
     }
 
+    /// What came into view `beside` what was in it takes its form. So does the
+    /// tab that the app opens on: it is in front before the computer has said
+    /// anything of it.
+    private func enterTalks(beside inView: Set<TerminalID>) {
+        for id in group?.ids ?? [] where !inView.contains(id) || terminals[id]?.talkEntered == false { enterTalk(id) }
+    }
+
     private func select(_ id: TerminalID, document: UUID?) {
         guard let terminal = terminals[id] else { return }
         // Tapping the active tab is also an explicit choice. The pending
@@ -1386,7 +1393,7 @@ final class Computer: Identifiable {
             }
             saveSelection()
         }
-        for shown in group?.ids ?? [] where !inView.contains(shown) { enterTalk(shown) }
+        enterTalks(beside: inView)
         // The sidebar may reveal a hidden workspace synchronously in
         // onSelect. Let the first visible reconciliation claim it once.
         fitOnShow = true

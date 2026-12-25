@@ -40,6 +40,30 @@ import Testing
         #expect(host.terminals[6]?.talkShown == false && host.terminals[6]?.talkSwitch == nil)
     }
 
+    @Test func theTabTheAppOpensOnTakesItsFormWithTheComputersFirstList() {
+        // The app began anew: the tab it was left on is in front before the computer has said anything of it.
+        func opened(as form: String?) -> Computer {
+            var left = Profile(name: "Office", endpoint: .init(host: "host.invalid", user: "test"))
+            left.selected = 4
+            left.talkForm = form
+            let host = Computer(left)
+            var list = Sidebar()
+            list.rows = [.terminal(4), .terminal(5), .terminal(6)]
+            list.talks = [4: "a", 5: "b"]
+            host.accept(list)
+            return host
+        }
+        let host = opened(as: nil)
+        #expect(host.selected == 4 && host.terminals[4]?.talkShown == true)
+        // Another list, or a tap on it in the list, turns nothing that one looks at.
+        host.showTalk(4, as: .terminal, choosing: false)
+        host.accept(host.layout)
+        host.select(4)
+        #expect(host.terminals[4]?.talkShown == false)
+        // Where Terminals were chosen last, it opens as one.
+        #expect(opened(as: "terminal").terminals[4]?.talkShown == false)
+    }
+
     @Test func theViewHoldsWhileTheTabIsInViewWhateverTheComputerNames() {
         let host = computer()
         host.select(4)

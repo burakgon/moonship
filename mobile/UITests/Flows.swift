@@ -6966,6 +6966,45 @@ final class Flows: XCTestCase {
         capture("Followed, written to here", fold: false)
     }
 
+    /// The app begins on the tab it was left on. A conversation that goes on in its Terminal is there
+    /// in the form it was left in: as a chat, and as its Terminal where that was chosen last.
+    func testAFollowedConversationIsInItsFormWhenTheAppBeginsAnew() throws {
+        guard ProcessInfo.processInfo.environment["MS_TEST_CHAT_PLAY"] == "follow" else {
+            throw XCTSkip("Play the followed conversation in the fixture (MS_TEST_CHAT_PLAY=follow).")
+        }
+        continueAfterFailure = false
+        app.launchArguments = [
+            "-MoonshipTestHost", "-MoonshipTestTalks", "-MoonshipTestKeepTab", "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+        ]
+        app.launch()
+        XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
+        openShellWorkspace()
+        openTab("Claude Code")
+        let feed = element("chat-feed")
+        XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
+        func again() {
+            sleep(1)
+            app.terminate()
+            app.launch()
+            XCTAssertTrue(element("workspace-tabs").waitForExistence(timeout: 12), app.debugDescription)
+        }
+        again()
+        XCTAssertTrue(feed.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(button("change-form").label, "Show Terminal")
+        capture("Begun anew, as a chat", fold: false)
+        button("change-form").tap()
+        let grid = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'terminal-canvas-'")
+        ).firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 5), app.debugDescription)
+        again()
+        XCTAssertTrue(grid.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(button("change-form").label, "Show as Chat")
+        XCTAssertFalse(feed.waitForExistence(timeout: 3), app.debugDescription)
+        capture("Begun anew, as its Terminal", fold: false)
+    }
+
     /// Opens the tab whose name holds these words. The last ones may lie past the edge of a narrow
     /// screen, under "+": the strip is moved until the whole of it is in sight.
     private func openTab(_ words: String) {

@@ -168,6 +168,7 @@ extension Computer {
     /// called again while it stays in view, so the view never turns by itself.
     func enterTalk(_ id: TerminalID) {
         guard let terminal = terminals[id] else { return }
+        terminal.talkEntered = true
         guard terminal.followed else {
             terminal.talkShown = false
             return
