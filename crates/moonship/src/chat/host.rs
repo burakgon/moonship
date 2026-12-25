@@ -47,6 +47,7 @@ const HELD_BACK: Duration = Duration::from_millis(100);
 /// Where a build for tests writes each time its guard held its loop back,
 /// in the runtime folder: a line with the time, the chat, the times that
 /// stayed in the past and how many turns were idle.
+#[cfg(debug_assertions)]
 pub const TRIPS: &str = "chat-guard.log";
 
 /// Writes down that the guard held the loop of `chat` back after `idle`
