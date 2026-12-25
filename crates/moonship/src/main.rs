@@ -55,8 +55,6 @@ mod login;
 mod mcp;
 mod mcp_list;
 mod models;
-// The window and the command use the rest of it as they come.
-#[allow(dead_code)]
 mod network;
 mod notifications;
 mod palette;
