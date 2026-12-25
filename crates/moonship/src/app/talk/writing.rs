@@ -884,10 +884,12 @@ impl Talk {
 
     /// Whether the field holds a command and no words: one of Moonship's or
     /// a line for the shell, which run at once, or one of the agent's own,
-    /// which waits for a turn of its own.
+    /// which waits for a turn of its own. Until the agent's own are known,
+    /// whatever begins as one does.
     pub(super) fn a_command(&self) -> bool {
         let text = self.composer.text();
-        super::panels::runs(&self.composer, &self.conv.state) || text.trim_start().starts_with('/') && (self.ours(text).is_some() || self.agents_command(text))
+        super::panels::runs(&self.composer, &self.conv.state)
+            || text.trim_start().starts_with('/') && (self.composer.commands.is_none() || self.ours(text).is_some() || self.agents_command(text))
     }
 
     /// Moonship's command that `text` runs here, with the words after it:

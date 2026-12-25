@@ -4821,6 +4821,29 @@ fn a_command_written_under_an_approval_is_no_answer_to_it() {
     }
 }
 
+/// Which commands an agent has, a window asks as the first "/" is typed. One
+/// that is sent before the answer came is no word of an approval's no either:
+/// a busy computer, or one far away, is slower to answer than Return.
+#[test]
+fn a_command_sent_before_the_agents_own_are_known_is_no_answer_to_an_approval() {
+    let host = Client::new();
+    let commands = r#"{"after":0,"commands":[{"name":"/bench","about":"Run the bench","hint":"which"}]}"#;
+    let id = play(&host, &approval(0).replacen('\n', &format!("\n{commands}\n"), 1));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask i3 0 0 0 0 allow");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    let slow = crate::pause_core(&host);
+    app.ask("commit /bench the idle one");
+    until(|| composer(&mut app) == "/bench the idle one");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| composer(&mut app).is_empty());
+    drop(slow);
+    until(|| answer_of(&host, &id, "i3").is_some() || host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""text":"/bench the idle one""#) && l.contains(r#""state":"waiting""#)));
+    assert_eq!(answer_of(&host, &id, "i3"), None, "the command was the no");
+    see(&mut app, "It waits its turn: it goes once the question above is answered.");
+}
+
 /// What an open panel takes answers no approval that asks over it: Return
 /// adds the line written in it, Esc leaves the line and then puts the panel
 /// away. Such an Esc refused what was asked, and such a Return was lost.
