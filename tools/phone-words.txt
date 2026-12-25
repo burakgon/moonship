@@ -27,6 +27,7 @@ file consult/console.rs
 file conversations/opencode.rs
 file cookies/
 file core/far.rs
+file core/updates.rs
 file crash.rs
 file directory.rs
 file forward.rs
@@ -64,6 +65,8 @@ file sys.rs
 file sys/
 file update.rs
 file update/
+file updates.rs
+file updates/
 file usage.rs
 file usage/
 file versions.rs
