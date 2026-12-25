@@ -329,11 +329,12 @@ is enough: so in a folder without Git that holds them all. One card asks for all
 above, and `what` names that one, which may be another than the chat's: then the no says "Claude Code was not started.
 The folder server is not trusted." For more it has `"title":"Do you trust these folders?"` and
 `"folders":["/…/web","/…/server"]`, each as `what` names one, and `what` has them all, one after the other with ", "
-between, for a client that knows of one. A client shows `folders` where the card has them. The yes is kept for exactly
-those the card named. Where the project got another repository meanwhile a card for that one follows, and so does one
-before the next message that begins a turn: a no there leaves the agent as it runs, and the note says "Claude Code did
-not get the message. The folder server is not trusted." Of a repository whose folder is gone nothing is asked, and it is
-not given to the agent.
+between, for a client that knows of one; `why` is "Claude Code can read, change and run files in these folders, and
+settings kept in them can run commands without asking." A client shows `folders` where the card has them. The yes is
+kept for exactly those the card named. Where the project got another repository meanwhile a card for that one follows,
+and so does one before the next message that begins a turn: a no there leaves the agent as it runs, and the note says
+"Claude Code did not get the message. The folder server is not trusted." Of a repository whose folder is gone nothing is
+asked, and it is not given to the agent.
 
 What it is given of them is read from the project each time its program starts, new, resumed, as a fork or a side
 question, and is kept nowhere else; one that wakes has those it had as it fell asleep, and one that joined the project

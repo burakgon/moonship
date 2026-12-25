@@ -2284,7 +2284,7 @@ fn trust_is_asked_for_each_folder_of_a_project_on_one_card() {
     let host = Client::new();
     let script = r#"{"agent":"claude","name":"Claude Code"}
 {"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}
-{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","trust":true,"title":"Do you trust these folders?","what":"FIRST, SECOND","folders":["FIRST","SECOND"],"why":"Claude Code can read, change and run files here, and settings kept in a folder can run commands without asking.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
+{"after":0,"hold":true,"set":[{"id":"trust-1","kind":"ask","of":"allow","trust":true,"title":"Do you trust these folders?","what":"FIRST, SECOND","folders":["FIRST","SECOND"],"why":"Claude Code can read, change and run files in these folders, and settings kept in them can run commands without asking.","choices":[{"id":"trust","name":"Trust and Go On","main":true},{"id":"deny","name":"Don’t Trust","no":true}],"state":"open"}]}
 {"after":0,"set":[{"id":"i4","kind":"text","text":"Here."}]}
 "#;
     let second = format!("/Users/ada/{}server", "customers/north/2026/".repeat(12));

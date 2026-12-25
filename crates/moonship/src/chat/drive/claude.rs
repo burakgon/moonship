@@ -353,7 +353,7 @@ impl Claude {
             return Ok(());
         }
         self.gate.look();
-        if self.gate.open() { Ok(()) } else { Err("Claude Code has not started here: its folder is not trusted yet.".into()) }
+        if self.gate.open() { Ok(()) } else { Err(self.gate.closed()) }
     }
 
     /// Its program has the folders it was started with. Where the project has

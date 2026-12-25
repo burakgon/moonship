@@ -3,8 +3,8 @@
 //! interface, Claude does not ask, and a folder's settings, hooks and
 //! servers can run commands.
 use super::claude::{log, quiet, STAND_IN};
-use super::folders::{id_of, workspace};
-use super::several::{example, members};
+use super::folders::{id_of, trusts, workspace};
+use super::several::{example, members, two};
 use super::*;
 
 fn untrusted() -> Moonship {
@@ -349,10 +349,10 @@ fn one_card_asks_for_every_folder_not_trusted() {
     let both = asked(&mut client, &first, "Do you trust these folders?");
     let (web, server, late, last) = (web.display(), server.display(), late.display(), last.display());
     assert!(both.contains(&format!(r#""trust":true,"what":"{web}, {server}","#)) && both.contains(&format!(r#""folders":["{web}","{server}"]"#)), "{both}");
-    assert!(both.contains("Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking."), "{both}");
+    assert!(both.contains("Claude Code can read, change and run files in these folders, and settings kept in them can run commands without asking."), "{both}");
     assert!(both.contains(r#"{"id":"trust","name":"Trust and Go On","main":true}"#) && both.contains(r#"{"id":"deny","name":"Don’t Trust","no":true}"#), "{both}");
     // In the form of the example the viewers' tests read.
-    assert_eq!(members(&both), members(example("trust")), "{both}");
+    assert_eq!((members(&both), field(&both, "why")), (members(example("trust")), field(example("trust"), "why")), "{both}");
     // The no starts nothing, keeps nothing and says for which.
     let answer = |card: &str, choice: &str| format!(r#"{{"do":"answer","ask":"{}","choice":"{choice}"}}"#, field(card, "id").unwrap());
     let said = client.ask_lines(&answer(&both, "deny")).join("\n");
@@ -367,6 +367,7 @@ fn one_card_asks_for_every_folder_not_trusted() {
     let lines = client.ask_lines(&answer(&both, "trust"));
     let one = asked(&mut client, &lines, "Do you trust this folder?");
     assert!(one.contains(&format!(r#""what":"{late}""#)) && !one.contains(r#""folders""#), "{one}");
+    assert!(one.contains("Claude Code can read, change and run files here, and settings kept in the folder can run commands without asking."), "{one}");
     assert_eq!(std::fs::read_to_string(&record).unwrap(), format!("{web}\n{server}\n"));
     assert_eq!(starts(&ms), 0, "{}", log(&ms));
     client.say(&format!(r#"{{"key":"yes",{}"#, &answer(&one, "trust")[1..]));
@@ -382,6 +383,23 @@ fn one_card_asks_for_every_folder_not_trusted() {
     let said = client.ask_lines(&answer(&one, "deny")).join("\n");
     assert!(said.contains("Claude Code did not get the message. The folder last is not trusted.") && said.contains(r#""state":"failed""#), "{said}");
     assert!(starts(&ms) == 1 && !log(&ms).contains("stdin ended") && !log(&ms).contains("turn third words"), "{}", log(&ms));
+}
+
+/// What is asked of an agent beside a message, before a person said yes, is
+/// answered with the folders that wait for that.
+#[test]
+fn what_is_asked_before_a_yes_names_every_folder_not_trusted() {
+    for (agent, name, program) in [("claude", "Claude Code", STAND_IN), ("codex", "Codex", include_str!("shared.pl"))] {
+        let (ms, all) = two(agent, program);
+        let exe = ms.dir.join("moonship");
+        for (yes, folders) in [(vec![], "the folders web and server are"), (vec![&all[0]], "the folder server is"), (vec![&all[1]], "its folder is")] {
+            trusts(&ms, &yes);
+            let id = ms.open(&["sh", "-c", &format!("cd '{}' && exec '{}' chat --agent {agent}", all[0].display(), exe.display())]);
+            let (mut client, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+            let answer = client.ask(r#"{"do":"look","at":"mcp"}"#);
+            assert!(answer.contains(&format!("{name} has not started here: {folders} not trusted yet.")), "{answer}");
+        }
+    }
 }
 
 /// A project whose folder has no Git is asked about once, as one that is a

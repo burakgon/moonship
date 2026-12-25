@@ -229,6 +229,11 @@ impl Gate {
         let folders: Vec<String> = self.untrusted.iter().map(|folder| folder.display().to_string()).collect();
         self.card = Some((id.clone(), self.untrusted.clone()));
         self.named.clone_from(&self.untrusted);
+        let why = if folders.len() > 1 {
+            format!("{} can read, change and run files in these folders, and settings kept in them can run commands without asking.", self.name)
+        } else {
+            format!("{} can read, change and run files here, and settings kept in the folder can run commands without asking.", self.name)
+        };
         let mut card = J::obj()
             .with("id", id)
             .with("kind", "ask")
@@ -236,7 +241,7 @@ impl Gate {
             .with("title", if folders.len() > 1 { "Do you trust these folders?" } else { "Do you trust this folder?" })
             .with("trust", true)
             .with("what", folders.join(", "))
-            .with("why", format!("{} can read, change and run files here, and settings kept in the folder can run commands without asking.", self.name))
+            .with("why", why)
             .with("choices", J::Arr(vec![J::obj().with("id", "trust").with("name", "Trust and Go On").with("main", true), J::obj().with("id", "deny").with("name", "Don’t Trust").with("no", true)]))
             .with("state", "open");
         // A reader of before has them all in `what`.
@@ -262,14 +267,29 @@ impl Gate {
         Some(yes)
     }
 
+    /// What these folders are called: none where they are the chat's own alone.
+    fn called(&self, folders: &[std::path::PathBuf]) -> Vec<String> {
+        let last = |folder: &std::path::PathBuf| folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
+        match folders {
+            [own] if *own == crate::chat::trust::shown(&self.folder) => Vec::new(),
+            folders => folders.iter().map(last).collect(),
+        }
+    }
+
+    /// Why nothing can be asked of the agent beside a message yet.
+    pub fn closed(&self) -> String {
+        match self.called(&self.untrusted).as_slice() {
+            [] => format!("{} has not started here: its folder is not trusted yet.", self.name),
+            [name] => format!("{} has not started here: the folder {name} is not trusted yet.", self.name),
+            names => format!("{} has not started here: the folders {} are not trusted yet.", self.name, crate::chat::several::named(names.iter().map(String::as_str))),
+        }
+    }
+
     /// What the chat says after a no: of an agent that `runs` already, which
     /// goes on without the folder, that the message did not go to it.
     pub fn refused(&self, runs: bool) -> J {
-        let own = crate::chat::trust::shown(&self.folder);
-        let last = |folder: &std::path::PathBuf| folder.file_name().map_or_else(|| folder.display().to_string(), |name| name.to_string_lossy().into_owned());
-        let names: Vec<String> = self.named.iter().map(last).collect();
-        let why = match names.as_slice() {
-            [_] if self.named[0] == own => "Its folder is not trusted.".to_owned(),
+        let why = match self.called(&self.named).as_slice() {
+            [] => "Its folder is not trusted.".to_owned(),
             [name] => format!("The folder {name} is not trusted."),
             names => format!("The folders {} are not trusted.", crate::chat::several::named(names.iter().map(String::as_str))),
         };

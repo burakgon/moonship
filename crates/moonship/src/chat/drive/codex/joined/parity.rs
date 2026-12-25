@@ -45,7 +45,7 @@ impl Joined {
             && let Some(own) = self.own_mut()
         {
             if !own.gate.open() {
-                return Err("Codex has not started here: its folder is not trusted yet.".into());
+                return Err(own.gate.closed());
             }
             own.find();
             if own.finding() {
