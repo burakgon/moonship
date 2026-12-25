@@ -121,9 +121,10 @@ the version. Its ✕ puts that away until the next version. The Agents page has
 **Update Moonship** beside the computers that an older one leaves out, and
 Search finds the command.
 
-It takes some seconds, and the connection is away for one or two of them. The
-programs in the terminals there run on. A package and the Mac’s app are updated
-by their own updater, which can take a few minutes; the row says so.
+It takes some seconds, and the connection is away for one or two of them: what
+you type there in that moment is lost. The programs in the terminals there run
+on. A package and the Mac’s app are updated by their own updater, which can take
+a few minutes; the row says so.
 
 Nothing is updated without a press, and no program in a terminal can do it. A
 newer Moonship is left alone, and one that somebody else installed for
