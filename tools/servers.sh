@@ -8,7 +8,7 @@
 #   SIGN="Developer ID Application: ..." tools/servers.sh target/servers
 #
 # servers.txt names each with its size and SHA-256. A release has that list
-# written into it (tools/stamp.py, in tools/release.sh and
+# written into it (tools/stamp.py, in tools/release.py and
 # tools/bundle-linux.sh), the files are published beside it, and Moonship
 # takes nothing that differs from its list.
 set -eu

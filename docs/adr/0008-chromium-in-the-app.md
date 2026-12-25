@@ -223,7 +223,7 @@ helper check the CEF API hash. Keep the archive, digest, API version and
 helper version together when updating Chromium. Ship a fresh Moonship
 release promptly for Chromium security fixes.
 
-`tools/release.sh` signs nested code with the same identity as the App
+`tools/release.py` signs nested code with the same identity as the App
 and exercises the signed app before notarization. Run
 `python3 -I tools/test-chromium.py target/Moonship.app` for the
 local build. It uses a private runtime, home, test keychain and loopback
