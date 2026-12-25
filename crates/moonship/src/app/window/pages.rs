@@ -9,9 +9,10 @@
 use super::*;
 use super::browser_more::news;
 use super::menu::{COMMAND, Menu, Offer, SHIFTED};
-use crate::app::browser_pane::{Dock, Place};
+use super::previews::Open;
+use crate::app::browser_pane::{Dock, Place, number_there};
 use crate::app::icons::Icon;
-use crate::app::sidebar::Opening;
+use crate::app::sidebar::{Opening, Tab};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -36,9 +37,9 @@ pub(super) mod told {
 }
 
 impl Viewer {
-    /// Whether pages can be opened here: on this computer, with Chromium.
+    /// Whether pages of the computer in front can be opened here.
     pub(super) fn has_browser(&self) -> bool {
-        !self.connection.remote() && self.browser_there()
+        self.has_browser_of(&self.connection)
     }
 
     /// Whether this window has Chromium, whichever computer is in front.
@@ -64,11 +65,8 @@ impl Viewer {
     /// was asked for, in front if it comes there.
     pub(super) fn open_page(&mut self, view: View, opener: u32, url: Option<&str>, opening: Opening) -> Result<u32, String> {
         let from = self.bar.as_ref().and_then(|bar| bar.browsers.opener(opener)).unwrap_or(opener);
-        let words = match url {
-            Some(url) => format!("open {from} {url}"),
-            None => format!("new {from}"),
-        };
-        self.sync_browser_profiles(view);
+        let computer = self.connection.name().to_owned();
+        let words = self.opens_on(view, &computer, from, url)?;
         let number = self.browser(view, &words)?.trim().parse::<u32>().map_err(|_| String::from("The browser did not open the page."))?;
         // One that comes by itself waits behind new work that is written.
         if !matches!(opening, Opening::Agent { .. }) {
@@ -108,11 +106,17 @@ impl Viewer {
     /// Takes in what a page is called, and the port of the development
     /// server it is of, which tells the pages of two workspaces apart.
     pub(super) fn read_title(&mut self, view: View, number: u32) {
+        // What another window shows its computer tells.
+        if number_there(number).is_some() {
+            return;
+        }
         let Ok(title) = self.browser(view, &format!("title {number}")) else { return };
         let address = self.browser(view, &format!("address {number}")).unwrap_or_default();
-        let port = self.server_port(&address);
-        if let Some(bar) = self.page_bar() {
+        let here = self.browser_with(view, number) == "local";
+        let port = self.server_port(&address, here);
+        if let Some(bar) = self.page_bar(number) {
             bar.browsers.set_title(number, &title, port);
+            bar.browsers.set_address(number, &address);
         }
     }
 
@@ -123,18 +127,12 @@ impl Viewer {
         let recording = words.next() == Some("1");
         let agents = words.filter_map(|id| id.parse().ok()).collect();
         let (size, scale) = (self.size, self.glyphs.scale);
-        if let Some(bar) = self.page_bar()
+        if let Some(bar) = self.page_bar(number)
             && bar.browsers.set_activity(number, agents, recording)
         {
             bar.lay_out(size, scale);
             view.request_frame();
         }
-    }
-
-    /// The list that has the pages: that of this computer, in front or not.
-    pub(super) fn page_bar(&mut self) -> Option<&mut Bar> {
-        let route = self.route_of("local")?;
-        self.bar_of(&route)
     }
 
     /// A page, or what was beside one, comes in front without a press: while
@@ -144,19 +142,21 @@ impl Viewer {
         self.select(view, key, keys);
     }
 
-    /// What the browser told of a page while another computer is in front.
-    /// The list of this one takes it in all the same, and nothing comes in
-    /// front: a page that an agent opens has its place at once, and goes
+    /// What the browser told of a page of `computer` while another one is in
+    /// front. The list of that one takes it in all the same, and nothing comes
+    /// in front: a page that an agent opens has its place at once, and goes
     /// wherever its workspace goes meanwhile.
-    pub(super) fn page_told_meanwhile(&mut self, view: View, number: u32, what: u32) {
-        let Some(browsers) = self.page_bar().map(|bar| &mut bar.browsers) else { return };
-        match what {
-            told::CLOSED => {
-                if let Some(was) = browsers.close(number, None) {
-                    browsers.remember(was);
+    pub(super) fn page_told_meanwhile(&mut self, view: View, computer: &str, number: u32, what: u32) {
+        match (self.page_bar(number), what) {
+            (None, told::CLOSED) => self.fleet.page_gone(number),
+            (Some(bar), told::CLOSED) => {
+                if !bar.browsers.gone(number)
+                    && let Some(was) = bar.browsers.close(number, None)
+                {
+                    bar.browsers.remember(was);
                 }
             }
-            _ if browsers.key(number).is_none() && !browsers.hides(number) => {
+            (None, _) => {
                 // One closed a moment ago may tell something yet.
                 if self.goes_to_its_agent(view, number) || what != told::OPENED {
                     return;
@@ -164,19 +164,22 @@ impl Viewer {
                 let Some((opener, opening)) = self.opened_by(view, number) else { return };
                 self.paint_pages(view);
                 let (size, scale) = (self.size, self.glyphs.scale);
-                if let Some(bar) = self.page_bar() {
+                if let Some(bar) = self.route_of(computer).and_then(|route| self.bar_of(&route)) {
                     // The window may have another size since this computer
                     // was in front, and a list that never was has none.
                     bar.lay_out(size, scale);
                     bar.open_page(number, opener, opening);
+                    bar.sync_browser_agents(view, computer);
                 }
                 self.read_title(view, number);
                 self.ask_page_state(view, number);
             }
-            told::TITLE => self.read_title(view, number),
-            told::ACTIVITY => self.read_activity(view, number),
-            news::STATE => self.ask_page_state(view, number),
-            _ => {}
+            (Some(_), what) => match what {
+                told::TITLE => self.read_title(view, number),
+                told::ACTIVITY => self.read_activity(view, number),
+                news::STATE => self.ask_page_state(view, number),
+                _ => {}
+            },
         }
     }
 
@@ -186,7 +189,10 @@ impl Viewer {
     fn goes_to_its_agent(&mut self, view: View, number: u32) -> bool {
         let origin = self.browser(view, &format!("origin {number}")).unwrap_or_default();
         let there = match origin.split(' ').collect::<Vec<_>>()[..] {
-            ["agent" | "agent-background", terminal] => terminal.parse().ok().and_then(|id| self.window_of_agent(id)),
+            ["agent" | "agent-background", terminal] => {
+                let computer = self.browser_with(view, number);
+                terminal.parse().ok().and_then(|id| self.window_of_agent(view, &computer, id))
+            }
             _ => None,
         };
         there.is_some_and(|there| windows::tell(there, windows::Word::Page(number)).is_ok())
@@ -200,7 +206,8 @@ impl Viewer {
             ["agent", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent { background: false })),
             ["agent-background", terminal] => Some((terminal.parse().unwrap_or(0), Opening::Agent { background: true })),
             ["page", page] => {
-                let from = self.page_bar()?.browsers.key(page.parse().ok()?)?;
+                let page = page.parse().ok()?;
+                let from = self.page_bar(page)?.browsers.key(page)?;
                 Some((from, Opening::After(from)))
             }
             _ => None,
@@ -209,6 +216,9 @@ impl Viewer {
 
     /// What the browser told of a page.
     pub(super) fn page_told(&mut self, view: View, number: u32, what: u32) {
+        if what == told::PRESSED {
+            self.tell_used();
+        }
         if self.browser_news(view, number, what) {
             return;
         }
@@ -253,12 +263,11 @@ impl Viewer {
         }
     }
 
-    /// The other window that has a Terminal of this computer, which an agent
+    /// The other window that has a Terminal of a computer, which an agent
     /// opens a page from.
-    fn window_of_agent(&self, terminal: u32) -> Option<View> {
-        let (route, bar) = self.local_bar()?;
-        let holds = bar.window_with(terminal)?;
-        if self.bar.as_ref().is_some_and(|own| own.window_holds() == holds) { None } else { windows::with(route.name(), holds) }
+    fn window_of_agent(&self, view: View, computer: &str, terminal: u32) -> Option<View> {
+        let holds = self.list_named(computer)?.window_with(terminal)?;
+        windows::with(computer, holds).filter(|there| *there != view)
     }
 
     /// A page closed. One closed here after its site asked is a press away,
@@ -299,7 +308,8 @@ impl Viewer {
         if front {
             let next = match dock {
                 Dock::Beside(terminal) => Some(terminal),
-                Dock::Tab(_) => at.and_then(|at| order.get(at + 1).or(at.checked_sub(1).and_then(|before| order.get(before))).copied()),
+                // One that another window shows would come over with that.
+                Dock::Tab(_) => at.and_then(|at| order[at + 1..].iter().chain(order[..at].iter().rev()).copied().find(|&id| !bar.is_elsewhere(id))),
             };
             match next.filter(|&id| bar.has_terminal(id)) {
                 Some(id) => self.comes_in_front(view, id),
@@ -317,9 +327,16 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The page the browser would open again: its number as it was.
+    /// The page that the browser of the computer in front would open again:
+    /// its number as it was.
     fn closed_last(&mut self, view: View) -> Option<u32> {
-        self.browser(view, "closed").ok()?.trim().parse().ok()
+        let words = format!("closed{}", self.of_browser());
+        self.browser(view, &words).ok()?.trim().parse().ok()
+    }
+
+    /// What such a word ends in, where the computer in front is another one.
+    fn of_browser(&self) -> String {
+        if self.connection.remote() { format!(" @{}", self.connection.name()) } else { String::new() }
     }
 
     /// The browser's commands of the menu bar.
@@ -351,7 +368,8 @@ impl Viewer {
                 let Some(closed) = self.closed_last(view) else { return self.does_not_fit(view, command) };
                 let was = self.bar.as_mut().and_then(|bar| bar.browsers.recall(closed));
                 let from = was.as_ref().map_or(from, |was| was.opener);
-                if let Ok(number) = self.browser(view, &format!("reopen {from}"))
+                let words = format!("reopen {from}{}", self.of_browser());
+                if let Ok(number) = self.browser(view, &words)
                     && let Ok(number) = number.trim().parse()
                 {
                     match was.and_then(|was| self.bar.as_mut()?.page_back(number, &was)) {
@@ -460,7 +478,16 @@ impl Viewer {
     /// The menu of a page's tab.
     pub(super) fn page_tab_menu(&self, key: u32) -> Menu {
         let mut menu = Menu::new();
-        let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return menu };
+        let Some(bar) = &self.bar else { return menu };
+        let Some(page) = bar.browsers.page(key) else { return menu };
+        if let Some(there) = bar.browsers.there(key) {
+            menu.caption(&format!("Open on {}", there.window));
+            menu.add("Open Here", Offer::Tab(Tab::Panes(vec![key])));
+            menu.add("Copy Address", Offer::Copy(there.url.clone()));
+            menu.rule();
+            menu.keyed("Close", Offer::Close(key), Command::CloseTerminal);
+            return menu;
+        }
         menu.add("Reload", Offer::Page(page, "reload"));
         self.reload_fresh_item(&mut menu, page);
         self.mute_item(&mut menu, page, key);
@@ -477,6 +504,12 @@ impl Viewer {
     /// Does what was chosen in a page's menu.
     pub(super) fn page_offer(&mut self, view: View, offer: Offer) {
         match offer {
+            // The person's own browser goes out from here: a server of another
+            // computer is brought here for it, as for a link there.
+            Offer::Page(page, "external") if !self.page_computer(page).is_empty() => {
+                let address = self.browser(view, &format!("address {page}")).unwrap_or_default();
+                self.open_link_in(view, None, &address, Open::Browser);
+            }
             Offer::Page(page, what) => {
                 let _ = self.browser(view, &format!("perform {page} {what}"));
             }
@@ -499,10 +532,15 @@ impl Viewer {
     }
 
     /// A line of the control channel for the stand-in: what an agent or a
-    /// page itself would do. Or for the other window.
+    /// page itself would do. Or for the other window, or whether the door of
+    /// another computer's pages lets a connection between two ports in.
     pub(super) fn obey_pages(&mut self, view: View, words: &[&str]) -> Result<String, String> {
         match words {
             ["elsewhere", words @ ..] => self.page_elsewhere(&words.join(" ")),
+            ["door-lets", from, at] => {
+                let [from, at] = [from, at].map(|port| port.parse().unwrap_or(0));
+                Ok(crate::app::door::lets(from, at).to_string())
+            }
             _ => stand_in(|browser| browser.obey(view, words)),
         }
     }
@@ -582,6 +620,14 @@ struct Fake {
     pointing: bool,
     /// Its site asks before it is left.
     asks: bool,
+    typed: bool,
+}
+
+impl Fake {
+    /// The computer whose browser it is in: empty for this one's.
+    fn computer(&self) -> &str {
+        self.profile.strip_prefix('@').unwrap_or_default()
+    }
 }
 
 thread_local! {
@@ -601,8 +647,8 @@ pub(super) struct StandIn {
     next: u32,
     pages: Vec<Fake>,
     /// The pages closed lately: the window each was in, the number it had,
-    /// and its address.
-    closed: Vec<(View, u32, String)>,
+    /// its address, and the other computer whose browser it was in.
+    closed: Vec<(View, u32, String, String)>,
     /// What it tells the windows next: each its own pages' news.
     told: VecDeque<(View, u32, u32)>,
     /// What it was told to do, and the pages it showed last.
@@ -614,6 +660,8 @@ pub(super) struct StandIn {
     terminals: Vec<(u32, String)>,
     /// The cookies given last, by their count.
     imported: usize,
+    /// What it was told of the computers last.
+    computers: String,
 }
 
 impl StandIn {
@@ -663,6 +711,7 @@ impl StandIn {
             elements: Vec::new(),
             pointing: false,
             asks: false,
+            typed: false,
         });
         self.tell_in(view, number, told::OPENED);
         number
@@ -671,20 +720,44 @@ impl StandIn {
     /// What `state N` answers of a page.
     fn state(page: &Fake) -> String {
         format!(
-            "{{\"profile\":{},\"muted\":{},\"sound\":{},\"errors\":{},\"elements\":{},\"pointing\":{}}}",
+            "{{\"profile\":{},\"muted\":{},\"sound\":{},\"errors\":{},\"elements\":{},\"pointing\":{},\"typed\":{}}}",
             crate::json::quoted(&page.profile),
             page.muted,
             page.sound,
             page.errors,
             page.elements.len(),
-            page.pointing
+            page.pointing,
+            page.typed
         )
     }
 
     /// The words of the browser's profiles and pages' marks.
     fn ask_more(&mut self, view: View, parts: &[&str], words: &str) -> Option<String> {
         Some(match parts {
-            ["features"] => "profiles import elements sound errors downloads find".into(),
+            ["features"] => "profiles import elements sound errors downloads find computers".into(),
+            ["computers", ..] => {
+                self.computers = words.get("computers ".len()..).unwrap_or_default().to_owned();
+                String::new()
+            }
+            ["computer-of", n] => self.page(n).map(|page| page.computer().to_owned()).unwrap_or_default(),
+            ["open-in", profile, from, url] => {
+                let number = self.add_in(view, url, String::new(), Some((*profile).to_owned()));
+                self.done.push(format!("open-in {profile} {from} {url}"));
+                number.to_string()
+            }
+            // At once, whatever its site has to say, and for good.
+            ["drop", n] => {
+                if let Some(at) = n.parse::<u32>().ok().and_then(|n| self.pages.iter().position(|page| page.number == n)) {
+                    let page = self.pages.remove(at);
+                    self.tell_in(page.view, page.number, told::CLOSED);
+                }
+                self.done.push(words.to_owned());
+                String::new()
+            }
+            ["retry", _] => {
+                self.done.push(words.to_owned());
+                String::new()
+            }
             ["profiles", ..] => {
                 let json = words.get("profiles ".len()..).unwrap_or_default();
                 if let Some(value) = crate::json::parse(json) {
@@ -719,7 +792,7 @@ impl StandIn {
                     page.view = view;
                 }
                 let number = n.parse().unwrap_or(0);
-                self.closed.iter_mut().filter(|(_, of, _)| *of == number).for_each(|(there, ..)| *there = view);
+                self.closed.iter_mut().filter(|(_, of, ..)| *of == number).for_each(|(there, ..)| *there = view);
                 self.done.push(words.to_owned());
                 String::new()
             }
@@ -749,6 +822,47 @@ impl StandIn {
         (self.on && !desktop::browser::available()).then(|| self.pages.iter().any(|page| page.number == number && page.asks))
     }
 
+    /// What an agent in Terminal `terminal` of `computer` asks of a page, by
+    /// way of its Core: of that one's browser it has every page, as from
+    /// Chromium. What it does with one is told back. None where a real browser
+    /// has the pages.
+    pub(super) fn agent(&mut self, computer: &str, terminal: u32, args: &[String]) -> Option<Result<Vec<u8>, String>> {
+        if !self.on || desktop::browser::available() {
+            return None;
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let page = |browser: &mut StandIn, n: &str| browser.page(n).map(|page| (page.number, page.computer() == computer)).filter(|(_, reached)| *reached).map(|(number, _)| number);
+        let missing = || Err("No such page. Use browser list for open pages.".to_owned());
+        Some(match args[..] {
+            ["list"] => {
+                let rows: Vec<String> = self.pages.iter().filter(|page| page.computer() == computer).map(|page| format!("{{\"page\":{},\"url\":{},\"title\":{}}}", page.number, crate::json::quoted(&page.address), crate::json::quoted(&page.title))).collect();
+                Ok(format!("[{}]\n", rows.join(",")).into_bytes())
+            }
+            ["open", ref options @ .., url] => {
+                let origin = if options.contains(&"--background") { "agent-background" } else { "agent" };
+                let first = windows::with("", &sidebar::Holds::Everything)?;
+                let profile = (!computer.is_empty()).then(|| format!("@{computer}"));
+                let number = match profile {
+                    Some(profile) => self.add_in(first, url, format!("{origin} {terminal}"), Some(profile)),
+                    None => self.add(first, url, format!("{origin} {terminal}")),
+                };
+                Ok(format!("{number}\n").into_bytes())
+            }
+            ["close", n] => match page(self, n) {
+                Some(number) => {
+                    let view = self.page(n)?.view;
+                    self.ask(view, &format!("close {number}"));
+                    Ok("closed\n".into())
+                }
+                None => missing(),
+            },
+            // As a picture, and as long as one.
+            ["screenshot", n] => page(self, n).map_or_else(missing, |_| Ok([&b"\x89PNG\r\n\x1a\n"[..], &[7; 300_000]].concat())),
+            [_, n, ..] => page(self, n).map_or_else(missing, |_| Ok(format!("{terminal} {}\n", args.join(" ")).into_bytes())),
+            _ => Err("browser help lists the commands".into()),
+        })
+    }
+
     fn page(&mut self, number: &str) -> Option<&mut Fake> {
         let number: u32 = number.parse().ok()?;
         self.pages.iter_mut().find(|page| page.number == number)
@@ -762,11 +876,18 @@ impl StandIn {
         let answer = match parts[..] {
             ["open", _, url] => self.add(view, url, String::new()).to_string(),
             ["new", _] => self.add(view, "about:blank", String::new()).to_string(),
-            ["closed"] => self.closed.iter().rfind(|(there, ..)| *there == view).map(|(_, number, _)| number.to_string()).unwrap_or_default(),
-            ["reopen", _] => match self.closed.iter().rposition(|(there, ..)| *there == view).map(|at| self.closed.remove(at)) {
-                Some((.., address)) => self.add(view, &address, String::new()).to_string(),
-                None => String::new(),
-            },
+            ["closed", ref of @ ..] => {
+                let of = of.first().and_then(|of| of.strip_prefix('@')).unwrap_or_default();
+                self.closed.iter().rfind(|(there, _, _, computer)| *there == view && computer == of).map(|(_, number, ..)| number.to_string()).unwrap_or_default()
+            }
+            ["reopen", _, ref of @ ..] => {
+                let of = of.first().and_then(|of| of.strip_prefix('@')).unwrap_or_default();
+                match self.closed.iter().rposition(|(there, _, _, computer)| *there == view && computer == of).map(|at| self.closed.remove(at)) {
+                    Some((.., address, computer)) if !computer.is_empty() => self.add_in(view, &address, String::new(), Some(format!("@{computer}"))).to_string(),
+                    Some((.., address, _)) => self.add(view, &address, String::new()).to_string(),
+                    None => String::new(),
+                }
+            }
             ["title", n] => self.page(n).map(|page| page.title.clone()).unwrap_or_default(),
             ["address", n] => self.page(n).map(|page| page.address.clone()).unwrap_or_default(),
             ["origin", n] => self.page(n).map(|page| page.origin.clone()).unwrap_or_default(),
@@ -796,7 +917,8 @@ impl StandIn {
                         }
                     }
                     if page.address.starts_with("http") && page.profile != crate::app::browser_profiles::PRIVATE {
-                        self.closed.push((page.view, page.number, page.address));
+                        let computer = page.computer().to_owned();
+                        self.closed.push((page.view, page.number, page.address, computer));
                     }
                     self.tell_in(page.view, page.number, told::CLOSED);
                 }
@@ -842,7 +964,7 @@ impl StandIn {
             }
             _ => String::new(),
         };
-        if !matches!(parts[0], "layout" | "title" | "origin" | "activity" | "menu" | "perform" | "drag-on" | "drag-off" | "color" | "agents") {
+        if !matches!(parts[0], "layout" | "title" | "address" | "origin" | "activity" | "menu" | "perform" | "drag-on" | "drag-off" | "color" | "agents" | "agents-on") {
             self.done.push(words.to_owned());
         }
         answer
@@ -851,7 +973,8 @@ impl StandIn {
     /// `page sound|errors|point …` below; `page on`, `page agent TERMINAL URL`, `page background TERMINAL URL`, `page
     /// popup PAGE URL`, `page title PAGE WORDS`, `page agents PAGE IDS`,
     /// `page closes PAGE`, `page asks PAGE` (its site, before it is left),
-    /// `page key-close PAGE`, `page done`, `page shown`.
+    /// `page typed PAGE`, `page pressed PAGE`, `page key-close PAGE`, `page
+    /// done`, `page shown`, `page computers`.
     fn obey(&mut self, view: View, words: &[&str]) -> Result<String, String> {
         // An agent's page comes to the first window, and one that a page
         // opens to that page's.
@@ -908,6 +1031,19 @@ impl StandIn {
                 self.page(n).ok_or("no such page")?.asks = true;
                 Ok(String::new())
             }
+            ["typed", n] => {
+                let page = self.page(n).ok_or("no such page")?;
+                page.typed = true;
+                let number = page.number;
+                self.tell(number, super::browser_more::news::STATE);
+                Ok(String::new())
+            }
+            ["pressed", n] => {
+                let number = self.page(n).map(|page| page.number).ok_or("no such page")?;
+                self.tell(number, told::PRESSED);
+                Ok(String::new())
+            }
+            ["computers"] => Ok(self.computers.clone()),
             ["key-close", n] => {
                 let number = self.page(n).map(|page| page.number).ok_or("no such page")?;
                 self.tell(number, told::CLOSE);

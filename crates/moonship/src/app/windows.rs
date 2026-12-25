@@ -518,7 +518,8 @@ fn views() -> Vec<View> {
     REGISTER.with_borrow(|register| register.open.iter().map(|known| known.view).collect())
 }
 
-fn wake_all() {
+/// Wakes each window, as something they all show is other than before.
+pub fn wake_all() {
     views().into_iter().for_each(|view| view.waker().wake());
 }
 

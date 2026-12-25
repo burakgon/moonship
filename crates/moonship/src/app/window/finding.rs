@@ -104,7 +104,7 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let listed = Listed::new(self.searched(), &self.beyond.places, self.connection.remote(), &self.windows_unfit()).with_computers(self.search_computers()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs());
+        let listed = Listed::new(self.searched(), &self.beyond.places, !self.has_browser(), &self.windows_unfit()).with_computers(self.search_computers()).with_updates(self.search_updates()).with_elsewhere(self.search_elsewhere()).with_agents(&agents).with_actions(self.action_runs());
         Some(listed.with_temps(bar.projects.temps).with_repositories_of(self.repositories_go_to()))
     }
 

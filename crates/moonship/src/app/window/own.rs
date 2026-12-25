@@ -113,7 +113,7 @@ impl Viewer {
                 Word::Hush => self.voice_hushed(view),
                 Word::Page(number) => {
                     self.take_page(view, number);
-                    self.page_told(view, number, pages::told::OPENED);
+                    self.page_event(view, number, pages::told::OPENED);
                 }
                 Word::Do(press) => press(self, view),
                 Word::Connect(computer, from) => self.connect(view, computer, Some(from)),

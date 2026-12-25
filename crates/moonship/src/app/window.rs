@@ -55,6 +55,7 @@ mod notes;
 mod typing;
 mod setting_card;
 mod pages;
+mod computer_pages;
 mod floating;
 mod reading;
 mod actions;
@@ -1592,6 +1593,9 @@ impl Handler for Viewer {
         if claim_before && !navigating {
             self.claim_size();
         }
+        if (claim_before || claim_after) && !matches!(event, Event::Focus(_) | Event::Resized { .. }) {
+            self.tell_used();
+        }
         let passive = matches!(&event, Event::Frame | Event::Scroll(_) | Event::Left | Event::Copy)
             || matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Moved);
         let press = matches!(&event, Event::Mouse(m) if m.kind == MouseKind::Down);
@@ -1674,6 +1678,7 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
+        self.tend_page_lists(view);
         self.settle_allowing(view);
         let (covered, card) = (self.pages_covered(view), self.allowing_place());
         if let Some(bar) = &mut self.bar {
@@ -2313,10 +2318,8 @@ impl Viewer {
                 self.pressed = None;
             }
         }
-        if self.connection.remote()
-            && let Event::Browser { id, action } = event
-        {
-            return self.page_told_meanwhile(view, id, action);
+        if let Event::Browser { id, action } = event {
+            return self.page_event(view, id, action);
         }
         if self.connection.stale() {
             // A lost connection must not keep the user here: Search and the
@@ -2367,7 +2370,8 @@ impl Viewer {
                 self.tend_actions(view);
                 self.search_follows(view);
             }
-            Event::Browser { id, action } => self.page_told(view, id, action),
+            // Taken before a computer that does not answer keeps the rest.
+            Event::Browser { .. } => {}
             Event::Appearance => self.apply(view, self.settings.clone()),
             // Off the window, the pointer shows no card's or row's buttons,
             // and no link.
@@ -3129,6 +3133,7 @@ impl Viewer {
             self.refresh_machines(view);
         }
         self.tend_ways(view);
+        self.tend_shown(view);
         self.follow_link(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
@@ -3227,7 +3232,7 @@ impl Viewer {
             updater.inspect();
         }
         if let Some(bar) = &mut self.bar {
-            bar.sync_browser_agents(view);
+            bar.sync_browser_agents(view, self.connection.name());
         }
         if let Some(bar) = &self.bar {
             self.notebooks.prune(&self.connection, |id| bar.keeps(id));
@@ -3809,7 +3814,8 @@ impl Viewer {
     /// Step through the active workspace, wrapping at either end.
     fn step_terminal(&mut self, view: View, by: isize) {
         let Some(bar) = &self.bar else { return };
-        let ids = bar.tab_order();
+        // A step takes no page from another window: a press does.
+        let ids: Vec<u32> = bar.tab_order().into_iter().filter(|&id| !bar.is_elsewhere(id)).collect();
         let Some(at) = bar.selection().and_then(|focus| ids.iter().position(|&id| id == focus)) else { return };
         let id = ids[(at as isize + by).rem_euclid(ids.len() as isize) as usize];
         self.look_at(view, id);
@@ -3873,6 +3879,9 @@ impl Viewer {
     }
 
     fn select(&mut self, view: View, key: u32, focus_browser: bool) {
+        if self.page_wanted(view, key) {
+            return;
+        }
         self.leave_document();
         let Some(bar) = &mut self.bar else { return };
         let leaving_browser = bar.browsers.active.is_some();
@@ -4697,6 +4706,7 @@ impl Viewer {
         // for an update, closes its lists (0.29).
         super::talk::let_go_pending();
         super::line_notes::flush_waiting();
+        super::shown::leaves();
         self.app.terminate();
     }
 

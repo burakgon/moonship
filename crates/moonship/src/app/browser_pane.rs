@@ -2,7 +2,12 @@
 //! strip like a Terminal, or stands beside a Terminal as a Pane of its
 //! Split. A page stays until it is closed: the Terminal that opened it can
 //! go first. It belongs to the workspace it was opened in.
-use super::browser_profiles::DEFAULT;
+//!
+//! Each list has the pages of its computer's browser (ADR-0073), also those
+//! that another window shows: they are quiet tabs here, and come over with a
+//! press.
+use super::browser_profiles::{DEFAULT, PRIVATE};
+use super::shown::{Row, There};
 use super::sidebar::Rect;
 use crate::layout::Side;
 use desktop::window::View;
@@ -50,6 +55,22 @@ struct Page {
     /// When it was last in front.
     used: u64,
     state: PageState,
+    address: String,
+    /// Another window shows it: where, and what that told of it. Its number is
+    /// none of this App's browser then.
+    there: Option<There>,
+}
+
+/// The number of a page that another window shows, by the one its Core has for
+/// it: none that the browser here gives.
+pub const fn elsewhere(number: u32) -> u32 {
+    number | 1 << 31
+}
+
+/// The number that the Core has for a page, by that of one that another window
+/// shows: none for a page that is here.
+pub const fn number_there(number: u32) -> Option<u32> {
+    if number >> 31 == 1 { Some(number & !(1 << 31)) } else { None }
 }
 
 /// What the browser tells of a page beside its title: its profile, its
@@ -65,19 +86,24 @@ pub struct PageState {
     pub dropped: usize,
     /// Elements are being pointed at in it now.
     pub pointing: bool,
+    /// Something was typed in it since it loaded.
+    pub typed: bool,
 }
 
 impl PageState {
     /// As `state N` answers: `{"profile","muted","sound","errors",
-    /// "elements","dropped","pointing"}`; what it leaves out stays as it
-    /// was.
+    /// "elements","dropped","pointing","typed"}`; what it leaves out stays as
+    /// it was.
     pub fn read(&mut self, words: &str) -> bool {
         let Some(value) = crate::json::parse(words) else { return false };
         let before = self.clone();
         let flag = |name: &str| value.get(name).map(|v| &words[v.start..v.end] == "true");
         let count = |name: &str| value.get(name).and_then(|v| words[v.start..v.end].parse::<usize>().ok());
         if let Some(profile) = value.get("profile").and_then(crate::json::Value::as_str) {
-            self.profile = profile.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
+            self.profile = match profile.strip_prefix('@') {
+                Some(computer) => format!("@{}", clean(computer)),
+                None => profile.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect(),
+            };
         }
         self.muted = flag("muted").unwrap_or(self.muted);
         self.sound = flag("sound").unwrap_or(self.sound);
@@ -85,7 +111,15 @@ impl PageState {
         self.elements = count("elements").unwrap_or(self.elements);
         self.dropped = count("dropped").unwrap_or(self.dropped);
         self.pointing = flag("pointing").unwrap_or(self.pointing);
+        self.typed = flag("typed").unwrap_or(self.typed);
         *self != before
+    }
+}
+
+impl PageState {
+    /// The other computer whose browser the page is in.
+    pub fn computer(&self) -> Option<&str> {
+        self.profile.strip_prefix('@')
     }
 }
 
@@ -145,6 +179,10 @@ pub struct Browsers {
     sent: Vec<Slot>,
     scale: f64,
     dragging: bool,
+    /// Something of them is other than the Core of their computer was told.
+    news: bool,
+    /// What it told last of those that other windows show.
+    theirs: Vec<There>,
     /// The profiles pages are in, by their ids: a name each, and the
     /// colour of their marks.
     pub profiles: Vec<(String, String, Option<[u8; 3]>)>,
@@ -166,6 +204,12 @@ impl Part {
     pub fn numbers(&self) -> Vec<u32> {
         let hidden = self.hidden.iter().map(|hidden| hidden.page.number);
         self.pages.iter().map(|page| page.number).chain(hidden).chain(self.closed.iter().map(|was| was.number)).collect()
+    }
+
+    /// One of them closed.
+    pub fn gone(&mut self, number: u32) {
+        self.pages.retain(|page| page.number != number);
+        self.hidden.retain(|hidden| hidden.page.number != number);
     }
 
     /// The Terminals they stood beside are gone.
@@ -317,9 +361,84 @@ impl Browsers {
             recording: false,
             used: 0,
             state: PageState::default(),
+            address: String::new(),
+            there: None,
         });
+        self.news = true;
         self.dock(number, dock);
         key
+    }
+
+    /// What there is of the pages this window shows, for the Cores of their
+    /// computers, where something of it is new since this was asked last. The
+    /// list is `computer`'s: to any other, as after a person took a page into
+    /// a profile of their own, its Terminals and workspaces are none.
+    pub fn news(&mut self, computer: &str) -> Option<Vec<Row>> {
+        std::mem::take(&mut self.news).then(|| {
+            // Of one just opened it is not known yet whose browser it is in.
+            let own = self.pages.iter().chain(self.hidden.iter().map(|hidden| &hidden.page)).filter(|page| page.there.is_none() && !page.state.profile.is_empty());
+            let port = |page: &Page| page.port.map(|port| format!(" · {port}")).unwrap_or_default();
+            own.map(|page| {
+                let of = page.state.computer().unwrap_or("local");
+                let known = of == computer;
+                Row {
+                    number: page.number,
+                    title: page.title.strip_suffix(&port(page)).unwrap_or(&page.title).to_owned(),
+                    url: page.address.clone(),
+                    terminal: if known { page.opener } else { 0 },
+                    workspace: page.workspace.clone().filter(|_| known).unwrap_or_default(),
+                    private: page.state.profile == PRIVATE,
+                    typed: page.state.typed,
+                    computer: of.to_owned(),
+                }
+            }).collect()
+        })
+    }
+
+    /// The pages of this list's computer that other windows show, all of them:
+    /// each is a tab right after the ones of the Terminal it was opened from.
+    /// Whether anything here is other than before.
+    pub fn set_there(&mut self, theirs: &[There], used: impl Fn(u32) -> bool) -> bool {
+        if self.theirs == theirs {
+            return false;
+        }
+        self.theirs = theirs.to_vec();
+        let gone: Vec<u32> = self.pages.iter().filter(|page| page.there.is_some() && theirs.iter().all(|one| elsewhere(one.number) != page.number)).map(|page| page.number).collect();
+        for number in gone {
+            self.take(number, None);
+        }
+        for one in theirs {
+            let number = elsewhere(one.number);
+            // One closed here a moment ago is still there until that goes.
+            if self.hides(number) {
+                continue;
+            }
+            if self.key(number).is_none() {
+                let place = if used(one.terminal) { Place::After(one.terminal) } else { Place::Last };
+                self.open(number, one.terminal, Some(one.workspace.clone()).filter(|id| !id.is_empty()), Dock::Tab(place), &used);
+            }
+            if let Some(page) = self.get_mut(number) {
+                page.title = clean(if one.title.is_empty() { &one.url } else { &one.title });
+                page.address.clone_from(&one.url);
+                page.there = Some(one.clone());
+            }
+        }
+        true
+    }
+
+    /// The other window that shows a page of this list, and what it told of
+    /// it: none where this App shows it.
+    pub fn there(&self, key: u32) -> Option<&There> {
+        self.by_key(key)?.there.as_ref()
+    }
+
+    pub fn set_address(&mut self, number: u32, address: &str) {
+        if let Some(page) = self.get_mut(number)
+            && page.address != address
+        {
+            page.address = address.to_owned();
+            self.news = true;
+        }
     }
 
     /// Takes a page that closed away: where it was. As a tab it opens again
@@ -428,6 +547,10 @@ impl Browsers {
     /// comes away to a tab right after it.
     pub fn dock(&mut self, number: u32, dock: Dock) {
         let Some(key) = self.key(number) else { return };
+        // There is nothing here yet of one that another window shows.
+        if matches!(dock, Dock::Beside(_)) && self.there(key).is_some() {
+            return;
+        }
         if let Dock::Beside(terminal) = dock {
             for other in self.pages.iter_mut().filter(|p| p.key != key && p.dock == dock) {
                 other.dock = Dock::Tab(Place::After(terminal));
@@ -474,6 +597,7 @@ impl Browsers {
     /// A page's title: of a development server it says the port too, unless
     /// it does so itself, as one that goes by its address.
     pub fn set_title(&mut self, number: u32, title: &str, port: Option<u16>) {
+        self.news = true;
         if let Some(page) = self.get_mut(number) {
             page.title = clean(title);
             page.port = port.filter(|port| !page.title.split(|c: char| !c.is_ascii_digit()).any(|said| said.parse() == Ok(*port)));
@@ -495,7 +619,9 @@ impl Browsers {
     /// What the browser told of a page beside its title, by its number:
     /// whether that changed.
     pub fn set_state(&mut self, number: u32, words: &str) -> bool {
-        self.get_mut(number).is_some_and(|page| page.state.read(words))
+        let changed = self.get_mut(number).is_some_and(|page| page.state.read(words));
+        self.news |= changed;
+        changed
     }
 
     /// By its row key.
@@ -505,7 +631,7 @@ impl Browsers {
 
     /// Every page, and the profile it is in, by its id.
     pub fn in_profiles(&self) -> impl Iterator<Item = (u32, &str)> + '_ {
-        self.pages.iter().map(|page| (page.number, if page.state.profile.is_empty() { DEFAULT } else { page.state.profile.as_str() }))
+        self.pages.iter().filter(|page| page.there.is_none()).map(|page| (page.number, if page.state.profile.is_empty() { DEFAULT } else { page.state.profile.as_str() }))
     }
 
     pub fn profile_name(&self, id: &str) -> Option<&str> {
@@ -525,7 +651,9 @@ impl Browsers {
         if let Some(page) = self.get_mut(old) {
             page.number = new;
             page.state = PageState::default();
+            page.there = None;
         }
+        self.news = true;
         if self.active == Some(old) {
             self.active = Some(new);
         }
@@ -558,10 +686,11 @@ impl Browsers {
     pub fn settle(&mut self, listed: impl Fn(&str) -> bool, workspace: impl Fn(u32, Option<&str>) -> Option<String>) -> Vec<(String, String)> {
         let mut turned = Vec::new();
         for page in self.pages.iter_mut().filter(|p| !p.workspace.as_deref().is_some_and(&listed)) {
-            if let Some(now) = workspace(page.opener, page.workspace.as_deref())
-                && let Some(was) = page.workspace.replace(now.clone())
-            {
-                turned.push((was, now));
+            if let Some(now) = workspace(page.opener, page.workspace.as_deref()) {
+                self.news |= page.workspace.as_ref() != Some(&now);
+                if let Some(was) = page.workspace.replace(now.clone()) {
+                    turned.push((was, now));
+                }
             }
         }
         turned
@@ -601,7 +730,7 @@ impl Browsers {
 
     /// The page used last of those `keep` keeps, by its row key.
     pub fn last_used(&self, keep: impl Fn(u32) -> bool) -> Option<u32> {
-        self.pages.iter().filter(|p| keep(p.key)).max_by_key(|p| (p.used, p.number)).map(|p| p.key)
+        self.pages.iter().filter(|p| p.there.is_none() && keep(p.key)).max_by_key(|p| (p.used, p.number)).map(|p| p.key)
     }
 
     /// Every page's row key.
@@ -679,11 +808,12 @@ impl Browsers {
     }
 
     /// Each page that elements are pointed at in has a line `high` over it
-    /// that says so, where it is more than three such lines high.
-    pub fn pointing_lines(&mut self, high: i32) {
+    /// that says so, where it is more than three such lines high; and so has
+    /// each of another computer that is `lost`.
+    pub fn notice_lines(&mut self, high: i32, lost: bool) {
         for slot in &mut self.slots {
-            let pointing = self.pages.iter().any(|page| page.key == slot.key && page.state.pointing);
-            slot.notice = if pointing && slot.frame.height - slot.line > 3 * high { high } else { 0 };
+            let says = self.pages.iter().any(|page| page.key == slot.key && (page.state.pointing || lost && page.state.computer().is_some()));
+            slot.notice = if says && slot.frame.height - slot.line > 3 * high { high } else { 0 };
         }
     }
 
@@ -718,6 +848,9 @@ impl Browsers {
 
     /// Takes out the pages that go to another window.
     pub fn part(&mut self, goes: &super::sidebar::Goes) -> Part {
+        // Each list has those that other windows show by itself.
+        self.pages.retain(|page| page.there.is_none() || !goes.has(page.key));
+        self.theirs.clear();
         let part = Part {
             pages: self.pages.extract_if(.., |page| goes.has(page.key)).collect(),
             hidden: self.hidden.extract_if(.., |hidden| goes.has(hidden.page.key)).collect(),
@@ -759,6 +892,7 @@ impl Browsers {
         self.clock = pages.iter().map(|page| page.used).fold(self.clock, u64::max);
         self.pages.extend(pages);
         self.hidden.extend(hidden);
+        self.news = true;
         closed.into_iter().for_each(|was| self.remember(was));
         self.closing = closing.or(self.closing);
         turned

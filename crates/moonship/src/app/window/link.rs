@@ -69,7 +69,7 @@ impl Viewer {
 
     /// What is said of the computer in front while it does not answer, and
     /// the button that leads back to it, at once where that goes on by itself.
-    fn lost_word(&self) -> Option<(String, Option<&'static str>)> {
+    pub(super) fn lost_word(&self) -> Option<(String, Option<&'static str>)> {
         if !self.is_lost() {
             return None;
         }
@@ -116,8 +116,9 @@ impl Viewer {
 
     fn link_word(&self) -> Option<Word> {
         // The card of the computers says it too, and is enough. So is a chat
-        // that says it.
-        if self.opening_told() || self.computers.is_some() || self.chats_in_sight() && self.talks.said_away() {
+        // that says it, or a page, which would lie over the word.
+        let told = self.chats_in_sight() && self.talks.said_away() || self.bar.as_ref().is_some_and(Bar::says_away);
+        if self.opening_told() || self.computers.is_some() || told {
             return None;
         }
         let (says, label) = self.lost_word()?;

@@ -206,7 +206,7 @@ impl Viewer {
     pub(super) fn ask_page(&self, view: View, page: u32, near: u32, script: &str, wait: Duration) -> Result<mpsc::Receiver<Result<Vec<u8>, String>>, String> {
         let command = format!("eval\0{page}\0{script}");
         let (mine, theirs) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
-        desktop::browser::submit(near, command.as_bytes(), theirs)?;
+        desktop::browser::submit(self.page_computer(page), near, command.as_bytes(), theirs)?;
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let _ = std::thread::Builder::new().name("page-quote".into()).spawn(move || {

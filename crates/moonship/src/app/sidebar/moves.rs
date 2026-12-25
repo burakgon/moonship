@@ -77,6 +77,8 @@ impl Bar {
         let page_alone = self.browsers.page(id).is_some() && self.other_tabs(id).iter().flatten().all(|&other| self.browsers.page(other).is_some());
         let why = if alone {
             Err(ALONE)
+        } else if self.is_elsewhere(id) {
+            Err("This page is open in another window")
         } else if page_alone {
             Err("A page stands beside a Terminal, and this workspace has none")
         } else {

@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use crate::app::browser_elements::{self, Destination, ElementsCard};
 use crate::app::browser_page::{self, BrowserPage, Facts, Step};
+use crate::app::browser_pane::number_there;
 use crate::app::browser_profiles::{DEFAULT, PRIVATE, Profiles};
 use crate::app::question::{Question, Tone, Words};
 use crate::app::sidebar::{Button, Opening};
@@ -138,7 +139,7 @@ impl Viewer {
     }
 
     /// The same, whichever computer is in front.
-    fn browser_knows(&mut self, view: View, word: &str) -> bool {
+    pub(super) fn browser_knows(&mut self, view: View, word: &str) -> bool {
         if !self.browser_there() {
             return false;
         }
@@ -149,7 +150,7 @@ impl Viewer {
         self.browser_more.features.as_deref().is_some_and(|said| said.split(' ').any(|w| w == word))
     }
 
-    fn browser_profiles(&mut self) -> &mut Profiles {
+    pub(super) fn browser_profiles(&mut self) -> &mut Profiles {
         if let Some(kept) = Profiles::kept_since(&mut self.browser_more.kept) {
             self.browser_more.profiles = Some(kept);
         }
@@ -174,7 +175,7 @@ impl Viewer {
     /// is one browser for all windows: one without this computer's list
     /// leaves that to those that have it.
     pub(super) fn sync_browser_profiles(&mut self, view: View) {
-        if !self.browser_can(view, "profiles") {
+        if !self.browser_knows(view, "profiles") {
             return;
         }
         let here = self.here();
@@ -213,7 +214,7 @@ impl Viewer {
     }
 
     /// Folders removed from disk are no longer to remove.
-    fn forget_removed(&mut self, left: &str) {
+    pub(super) fn forget_removed(&mut self, left: &str) {
         let left: Vec<&str> = left.lines().collect();
         let profiles = self.browser_profiles();
         let before = profiles.gone.len();
@@ -237,12 +238,12 @@ impl Viewer {
 
     /// Asks what holds of a page beside its title.
     pub(super) fn ask_page_state(&mut self, view: View, number: u32) {
-        if !self.browser_knows(view, "profiles") {
+        if number_there(number).is_some() || !["profiles", "computers"].iter().any(|word| self.browser_knows(view, word)) {
             return;
         }
         let Ok(words) = self.browser(view, &format!("state {number}")) else { return };
         let (size, scale) = (self.size, self.glyphs.scale);
-        if let Some(bar) = self.page_bar()
+        if let Some(bar) = self.page_bar(number)
             && bar.browsers.set_state(number, &words)
         {
             bar.lay_out(size, scale);
@@ -301,6 +302,11 @@ impl Viewer {
                 self.open_browser_page(view, profile, true);
             }
             Command::PrivateBrowser => {
+                // It would go out from here, and not from the computer whose
+                // workspace it is in.
+                if self.browses_there() {
+                    return self.does_not_fit(view, command);
+                }
                 if !self.browser_can(view, "profiles") {
                     return;
                 }
@@ -355,7 +361,7 @@ impl Viewer {
         if !self.main() {
             return self.have_main(view, false, move |main, view| main.open_browser_page(view, profile, import));
         }
-        if !self.browser_can(view, "profiles") {
+        if !self.browser_knows(view, "profiles") {
             return;
         }
         self.sync_browser_profiles(view);
@@ -481,9 +487,7 @@ impl Viewer {
             self.browser_more.swept = true;
             let _ = std::thread::Builder::new().name("handed pictures".into()).spawn(|| browser_elements::forget_old_handed(&std::env::temp_dir()));
         }
-        if self.has_browser() {
-            self.sync_browser_profiles(view);
-        }
+        self.sync_browser_profiles(view);
         self.open_waiting_elements(view);
         let scale = self.glyphs.scale;
         if let Some(card) = &mut self.browser_more.elements
@@ -748,10 +752,10 @@ impl Viewer {
                     self.browser_page_chose(view, Some(spot));
                 }
             }
-            Do::Move(page, profile) => {
-                self.sync_browser_profiles(view);
-                self.move_page(view, page, &profile);
-            }
+            Do::Move(page, profile) => match self.browser_of(view, profile.strip_prefix('@').unwrap_or("local")) {
+                Ok(()) => self.move_page(view, page, &profile),
+                Err(why) => self.toast_failed(view, format!("The page could not be moved: {why}")),
+            },
             Do::Project(root, profile, on) => {
                 let here = self.here();
                 let profiles = self.browser_profiles();
@@ -805,21 +809,36 @@ impl Viewer {
 
     /// The profile a page is in, as a row of its menu that opens the
     /// profiles it can move to, each by its name and the one it is in
-    /// ticked, and has that one's name at its end.
+    /// ticked, and has that one's name at its end. In a workspace of another
+    /// computer that one's browser is the first of them: in any other the page
+    /// is one of this computer.
     pub(super) fn profile_sub(&mut self, view: View, menu: &mut Menu, page: u32, key: u32) {
-        if !self.browser_can(view, "profiles") {
+        let own = self.browser_can(view, "profiles");
+        let there = self.browses_there().then(|| self.connection.name().to_owned());
+        if !own && there.is_none() {
             return;
         }
         let state = self.bar.as_ref().and_then(|bar| bar.browsers.state(key).cloned()).unwrap_or_default();
         let profiles = self.browser_profiles();
         let now = if state.profile.is_empty() { DEFAULT.to_owned() } else { state.profile.clone() };
+        let mut name = profiles.name(&now);
         let mut sub = Menu::new();
-        for id in profiles.ids() {
+        if let Some(computer) = &there {
+            let id = format!("@{computer}");
+            if id == now {
+                name.clone_from(computer);
+            }
+            sub.choose(computer, id == now, Offer::Browser(Do::Move(page, id)));
+            sub.rule();
+            sub.heading(format!("Goes out from here, and {computer}’s agents do not see it"));
+        }
+        for id in profiles.ids().into_iter().filter(|id| own || id == DEFAULT) {
             sub.choose(profiles.name(&id), id == now, Offer::Browser(Do::Move(page, id)));
         }
-        let name = profiles.name(&now);
-        sub.rule();
-        sub.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
+        if own {
+            sub.rule();
+            sub.add("Browser Profiles…", Offer::Command(Command::BrowserProfiles));
+        }
         menu.sub("Profile", sub);
         menu.key(&name);
     }
@@ -1068,9 +1087,7 @@ impl Viewer {
             return;
         }
         let mut waiting = std::mem::take(&mut self.browser_more.waiting);
-        if let Some((_, bar)) = self.local_bar() {
-            waiting.retain(|card| bar.browsers.key(card.page).is_some());
-        }
+        waiting.retain(|card| self.page_bar(card.page).is_some());
         self.browser_more.waiting = waiting;
         let covered = self.starting.writing() || self.tool_in_front() || self.page_in_front() || self.files.is_some() || self.changes.is_some();
         if covered || self.browser_card_open() {
@@ -1212,8 +1229,9 @@ impl Viewer {
             view.request_frame();
             return;
         }
-        // A Terminal reads the pictures' paths in the words.
-        let text = browser_elements::message(&elements, &notes, true);
+        // A Terminal of this computer reads the pictures' paths in the words;
+        // on another one there are no such files.
+        let text = browser_elements::message(&elements, &notes, !self.connection.remote());
         // One that sleeps wakes for them.
         if self.bar.as_ref().is_some_and(|bar| bar.sleeps(to.terminal)) {
             return self.hand(view, to.terminal, super::handing::Words { text, notes: None, files: Vec::new() });

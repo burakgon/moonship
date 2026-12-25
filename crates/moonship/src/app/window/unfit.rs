@@ -25,6 +25,7 @@ impl Viewer {
             Command::MoveUp | Command::MoveDown | Command::OpenInNewWindow | Command::OpenInMainWindow => "Choose a project or a workspace in the list first.",
             Command::ShowWaitingAgent => "No agent waits.",
             Command::ReopenTab => "There is no closed tab to bring back.",
+            Command::PrivateBrowser => "A private page goes out from this computer: open one in a workspace of it.",
             Command::NavigateBack => "There is nothing to go back to.",
             Command::NavigateForward => "There is nothing to go forward to.",
             Command::SwitchForm => self.one_form(),

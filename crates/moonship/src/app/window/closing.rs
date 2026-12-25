@@ -7,7 +7,7 @@
 use super::*;
 use super::floating::Shown;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::{icons::Icon, sidebar::{Goes, Stood}, talk::{self, Written}};
+use crate::app::{browser_pane::number_there, icons::Icon, shown, sidebar::{Goes, Stood}, talk::{self, Written}};
 
 /// How long a closed tab can be brought back.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(8);
@@ -260,6 +260,11 @@ impl Viewer {
             Some(asked) => self.leave_site(view, asked.number, false),
             None => {}
         }
+        // One that another window shows has no site here to ask.
+        if number_there(number).is_some() {
+            self.leave_site(view, number, false);
+            return true;
+        }
         if let Some(asks) = super::pages::stand_in(|browser| browser.asks(number)) {
             self.leave_site(view, number, asks);
             return true;
@@ -289,7 +294,7 @@ impl Viewer {
         }
         let Some(bar) = &self.bar else { return };
         let (name, stood) = (bar.name(key).into_owned(), bar.stood(&[key]));
-        let hushed = bar.browsers.state(key).is_none_or(|state| !state.muted);
+        let hushed = number_there(number).is_none() && bar.browsers.state(key).is_none_or(|state| !state.muted);
         self.page_leaves(view, number, true);
         if hushed {
             let _ = self.browser(view, &format!("perform {number} mute"));
@@ -371,6 +376,13 @@ impl Viewer {
     fn end(&mut self, view: View, mut held: Held) {
         let here = self.connection.same(&held.route);
         match &mut held.what {
+            // That is there again if nobody could be told.
+            What::Page { number, .. } if let Some(there) = number_there(*number) => {
+                shown::close(held.route.name(), there);
+                if let Some(bar) = self.bar_of(&held.route) {
+                    bar.browsers.gone(*number);
+                }
+            }
             What::Page { number, .. } => {
                 let _ = self.browser(view, &format!("close {number}"));
                 if here {

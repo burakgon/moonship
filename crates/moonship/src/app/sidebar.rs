@@ -27,6 +27,7 @@ mod others;
 pub mod parts;
 pub use parts::Goes;
 mod page_marks;
+mod pages_there;
 mod pulls;
 mod zoomed;
 mod frame;
@@ -125,6 +126,8 @@ pub enum Button {
     /// pointed at goes to an agent, or pointing ends.
     PageSend(u32),
     PageDone(u32),
+    /// The page's computer does not answer: it is looked for at once.
+    PageReach(u32),
     /// Shows all Panes of a split again, one of which is zoomed.
     Unzoom,
     /// Where the strip is the window's top (Linux): the primary menu's
@@ -155,6 +158,7 @@ impl Button {
             Button::PageErrors(_) => Icon::Warn,
             // Buttons of words.
             Button::OwnName | Button::PageSend(_) | Button::PageDone(_) | Button::Unzoom => Icon::Check,
+            Button::PageReach(_) => Icon::Computers,
             Button::MainMenu => Icon::Menu,
             Button::Window(Control::Minimize) => Icon::Minimize,
             Button::Window(Control::Maximize) => Icon::Maximize,
@@ -187,6 +191,7 @@ impl Button {
             Button::PageErrors(id) => format!("{id}.page-errors"),
             Button::PageSend(id) => format!("{id}.pointing-send"),
             Button::PageDone(id) => format!("{id}.pointing-done"),
+            Button::PageReach(id) => format!("{id}.reach"),
             Button::Unzoom => "unzoom".into(),
             Button::MainMenu => "main-menu".into(),
             Button::Window(Control::Minimize) => "minimize".into(),
@@ -223,6 +228,7 @@ impl Button {
             Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
             Button::PageSend(_) => "Stop pointing, and send what was pointed at to an agent",
             Button::PageDone(_) => "Stop pointing at elements",
+            Button::PageReach(_) => "Connect to the page’s computer again",
             Button::Unzoom => return hint("Show all of its panes again", Command::ZoomPane).into(),
             Button::MainMenu => "Main menu (F10)",
             Button::Window(Control::Minimize) => "Minimize",
@@ -597,6 +603,8 @@ pub struct Bar {
     /// What the Main area shows, and the dividers between them.
     pub browsers: super::browser_pane::Browsers,
     browser_agents: String,
+    /// What the pages of this computer say while it does not answer.
+    lost: Option<(String, Option<&'static str>)>,
     /// The page that was in front of each workspace as another came in
     /// front: it comes back with its workspace.
     left_on: HashMap<String, u32>,
@@ -719,6 +727,7 @@ impl Bar {
             looked: None,
             browsers: Default::default(),
             browser_agents: String::new(),
+            lost: None,
             left_on: HashMap::new(),
             in_front: None,
             shown: Vec::new(),
@@ -1395,7 +1404,7 @@ impl Bar {
         // A page stands beside a Terminal, never beside another page.
         let page = self.browsers.page(drag.id).is_some();
         self.drop_on_pane(drag.id, (x, y)).filter(|drop| {
-            matches!(*drop, Drop::Pane { target, .. } if self.same_workspace(drag.id, target) && !(page && self.browsers.page(target).is_some()))
+            matches!(*drop, Drop::Pane { target, .. } if self.same_workspace(drag.id, target) && !(page && self.browsers.page(target).is_some()) && !self.is_elsewhere(drag.id))
         })
     }
 
@@ -1709,9 +1718,9 @@ impl Bar {
 
     // Use reported agent names, never web titles or arbitrary terminal output.
     // Keep the actual caller's number even when a Helper inherits its agent.
-    fn browser_agents(&self) -> String {
+    fn browser_agents(&self, computer: &str) -> String {
         use std::fmt::Write;
-        let mut names = String::from("agents");
+        let mut names = if computer == "local" { "agents".to_owned() } else { format!("agents-on {computer}") };
         for (&id, facts) in &self.facts {
             let mut app = facts.app();
             let mut at = id;
@@ -1735,12 +1744,14 @@ impl Bar {
         names
     }
 
-    pub fn sync_browser_agents(&mut self, view: desktop::window::View) {
+    /// Tells the browser which agent each Terminal of `computer` has, which
+    /// this list is of.
+    pub fn sync_browser_agents(&mut self, view: desktop::window::View, computer: &str) {
         if self.browsers.is_empty() {
             self.browser_agents.clear();
             return;
         }
-        let names = self.browser_agents();
+        let names = self.browser_agents(computer);
         if names != self.browser_agents && view.browser(&names).is_ok() {
             self.browser_agents = names;
         }
@@ -2105,7 +2116,7 @@ impl Bar {
                 self.browsers.split(*id, rect, scale, line, px(size::HEADER));
             }
         }
-        self.browsers.pointing_lines(px(super::page::NOTICE));
+        self.browsers.notice_lines(px(super::page::NOTICE), self.lost.is_some());
         self.browsers.round(area);
         let several = parts.len() + self.browsers.slots.len() > 1;
         self.shown = parts
@@ -2592,7 +2603,11 @@ impl Bar {
                 self.page_line_marks(slot.key, line, theme, &mut marks);
             }
             if let Some(line) = slot.notice_line() {
-                self.pointing_marks(slot.key, line, theme, &mut marks);
+                if self.lost.is_some() {
+                    self.away_marks(slot.key, line, theme, &mut marks);
+                } else {
+                    self.pointing_marks(slot.key, line, theme, &mut marks);
+                }
             }
         }
         let line = |rect: Rect, across: bool, over: bool, marks: &mut Vec<Mark<'_>>| {
@@ -2643,6 +2658,8 @@ impl Bar {
             let side = p.px(8.);
             let dot = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
             p.fill(dot, 4., tint(theme.chrome.status[4], 255));
+        } else if self.is_elsewhere(key) {
+            p.sized(r, Icon::Browser, points, theme.chrome.tertiary);
         } else if !self.browsers.agents(key).is_empty() {
             p.sized(r, Icon::Agent, points - 1., theme.accent());
         } else if !self.page_profile_mark(key, r, points, theme, p.marks) {
@@ -2650,8 +2667,12 @@ impl Bar {
         }
     }
 
-    /// The agents working with a page, by the names their programs have.
+    /// The agents working with a page, by the names their programs have; of
+    /// one that another window shows, where that is.
     pub(super) fn page_agents(&self, key: u32) -> String {
+        if let Some(place) = self.page_place(key) {
+            return place;
+        }
         let name = |id: u32| {
             let mut at = id;
             loop {
@@ -2859,6 +2880,9 @@ impl Bar {
             let mark = if self.browsers.recording(key) { " recording" } else { "" };
             let who = self.page_agents(key);
             let _ = writeln!(text, "page {key} {page} {place}{mark} |{}{who}", if who.is_empty() { "" } else { " " });
+            if let Some(tip) = self.page_there_tip(key) {
+                let _ = writeln!(text, "page-elsewhere {key} {tip}");
+            }
         }
         self.describe_zoom(&mut text);
         for shown in self.shown.iter().filter(|shown| shown.header.height > 0) {

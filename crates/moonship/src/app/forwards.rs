@@ -50,15 +50,18 @@ impl Port {
     }
 }
 
-#[derive(Default)]
 struct Resources {
     closed: bool,
+    /// How many programs it has at once.
+    most: usize,
     next: u64,
     peers: Vec<(u64, TcpStream)>,
 }
-#[derive(Default)]
 struct Sockets(Mutex<Resources>);
 impl Sockets {
+    fn of(most: usize) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Resources { closed: false, most, next: 0, peers: Vec::new() })))
+    }
     fn lock(&self) -> MutexGuard<'_, Resources> {
         self.0
             .lock()
@@ -66,7 +69,7 @@ impl Sockets {
     }
     fn add(self: &Arc<Self>, client: &TcpStream) -> Option<Lease> {
         let mut s = self.lock();
-        if s.closed || s.peers.len() >= MAX_SOCKETS {
+        if s.closed || s.peers.len() >= s.most {
             return None;
         }
         s.next = s.next.wrapping_add(1);
@@ -85,9 +88,16 @@ impl Sockets {
         }
     }
 }
-struct Lease {
+/// A place among the programs that a listener has.
+pub(super) struct Lease {
     pool: Arc<Sockets>,
     id: u64,
+}
+impl Lease {
+    /// Whether the listener is gone, and with it all that it had.
+    pub fn over(&self) -> bool {
+        self.pool.lock().closed
+    }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -95,55 +105,50 @@ impl Drop for Lease {
     }
 }
 
-struct Tunnel {
-    port: Port,
+/// A port of this computer's own address, for as long as this is kept. Each
+/// program that connects is served on a thread of its own.
+pub(super) struct Listener {
+    port: u16,
     stop: UnixStream,
     pool: Arc<Sockets>,
     listens: Option<std::thread::JoinHandle<()>>,
 }
-impl Drop for Tunnel {
+impl Drop for Listener {
     fn drop(&mut self) {
         self.pool.close();
         let _ = self.stop.shutdown(Shutdown::Both);
     }
 }
 
-impl Tunnel {
-    /// At `at` here, at any free port where that says 0; until `until`, where
-    /// that is said.
-    fn bind(route: Connection, server: Server, secure: bool, at: SocketAddr, until: Option<Instant>) -> io::Result<Self> {
+impl Listener {
+    /// At `at`, at any free port where that says 0, for `most` programs at
+    /// once; until `until`, where that is said.
+    pub fn bind(at: SocketAddr, most: usize, until: Option<Instant>, serve: impl Fn(TcpStream, &Lease) + Send + Sync + 'static) -> io::Result<Self> {
         let listener = TcpListener::bind(at)?;
         listener.set_nonblocking(true)?;
-        let port = Port {
-            route,
-            server,
-            secure,
-            local: listener.local_addr()?.port(),
-        };
+        let port = listener.local_addr()?.port();
         let (stop, signal) = UnixStream::pair()?;
         let queue = sys::Kqueue::new()?;
         for fd in [listener.as_raw_fd(), signal.as_raw_fd()] {
             queue.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0)?;
         }
-        let pool = Arc::new(Sockets::default());
-        let mut forward = Self {
-            port: port.clone(),
-            stop,
-            pool: pool.clone(),
-            listens: None,
-        };
-        forward.listens = Some(std::thread::Builder::new()
+        let pool = Sockets::of(most);
+        let mut own = Self { port, stop, pool: pool.clone(), listens: None };
+        own.listens = Some(std::thread::Builder::new()
             .name("preview-listener".into())
             .spawn(move || {
-                let _ = accept(queue, listener, signal, &pool, &port, until);
+                let _ = accept(queue, listener, signal, &pool, until, Arc::new(serve));
                 pool.close();
             })?);
-        Ok(forward)
+        Ok(own)
     }
 
-    /// Whether it leads anywhere still.
-    fn leads(&self) -> bool {
-        !self.port.route.stale() && !self.pool.lock().closed
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn closed(&self) -> bool {
+        self.pool.lock().closed
     }
 
     /// Ends it, and comes back once its port here is free.
@@ -156,13 +161,51 @@ impl Tunnel {
     }
 }
 
+struct Tunnel {
+    port: Port,
+    listener: Listener,
+}
+
+impl Tunnel {
+    fn bind(route: Connection, server: Server, secure: bool, at: SocketAddr, until: Option<Instant>) -> io::Result<Self> {
+        let leads = route.clone();
+        let listener = Listener::bind(at, MAX_SOCKETS, until, move |client, lease| lead_on(client, lease, &leads, server))?;
+        let local = listener.port();
+        Ok(Self { port: Port { route, server, local, secure }, listener })
+    }
+
+    /// Whether it leads anywhere still.
+    fn leads(&self) -> bool {
+        !self.port.route.stale() && !self.listener.closed()
+    }
+}
+
+/// Leads a program here to `server` on the computer of `route`.
+fn lead_on(mut client: TcpStream, lease: &Lease, route: &Connection, server: Server) {
+    let connect = || {
+        if !route.remote() || route.stale() || lease.over() {
+            return Err(OFFLINE);
+        }
+        let stream = route.stream(false).map_err(|_| OFFLINE)?;
+        preview::connect(stream, &server)
+    };
+    match connect() {
+        Ok(stream) if !lease.over() && !route.stale() => {
+            let _ = preview::relay(client, stream, preview::HOLDS_BACK);
+        }
+        Err(_) if server.is_sign_in() => unavailable(&mut client, SIGN_IN),
+        Err(reason) => unavailable(&mut client, if reason == OFFLINE { "This computer is not connected. Connect it in Moonship and reload." } else { "Preview unavailable. Refresh Development Servers in Moonship and select the server again." }),
+        _ => {}
+    }
+}
+
 fn accept(
     queue: sys::Kqueue,
     listener: TcpListener,
     signal: UnixStream,
     pool: &Arc<Sockets>,
-    port: &Port,
     until: Option<Instant>,
+    serve: Arc<impl Fn(TcpStream, &Lease) + Send + Sync + 'static>,
 ) -> io::Result<()> {
     let mut events = [sys::Kevent {
         ident: 0,
@@ -185,7 +228,7 @@ fn accept(
         {
             return Ok(());
         }
-        let (mut client, address) = match listener.accept() {
+        let (client, address) = match listener.accept() {
             Ok(pair) => pair,
             Err(e)
                 if matches!(
@@ -204,28 +247,10 @@ fn accept(
         let Some(lease) = pool.add(&client) else {
             continue;
         };
-        let port = port.clone();
+        let serve = serve.clone();
         let _ = std::thread::Builder::new()
             .name("preview-client".into())
-            .spawn(move || {
-                let route = &port.route;
-                let connect = || {
-                    if !route.remote() || route.stale() || lease.pool.lock().closed {
-                        return Err(OFFLINE);
-                    }
-                    let stream = route.stream(false).map_err(|_| OFFLINE)?;
-                    preview::connect(stream, &port.server)
-                };
-                match connect() {
-                    Ok(stream) if !lease.pool.lock().closed && !route.stale() => {
-                        let _ = preview::relay(client, stream);
-                    }
-                    Err(_) if port.server.is_sign_in() => unavailable(&mut client, SIGN_IN),
-                    Err(reason) => unavailable(&mut client, if reason == OFFLINE { "This computer is not connected. Connect it in Moonship and reload." } else { "Preview unavailable. Refresh Development Servers in Moonship and select the server again." }),
-                    _ => {}
-                }
-                drop(lease);
-            });
+            .spawn(move || serve(client, &lease));
     }
 }
 
@@ -298,7 +323,7 @@ impl Forwards {
             return true;
         }
         for over in self.sign_ins.extract_if(.., |tunnel| tunnel.port.local == port || !tunnel.leads()) {
-            over.end();
+            over.listener.end();
         }
         let until = Some(Instant::now() + LEADS);
         let mut tunnels = Vec::new();
@@ -319,7 +344,7 @@ impl Forwards {
     pub fn retain_live(&mut self) -> bool {
         let count = self.ports.len();
         self.ports
-            .retain(|t| !t.port.route.retired() && !t.pool.lock().closed);
+            .retain(|t| !t.port.route.retired() && !t.listener.closed());
         count != self.ports.len()
     }
     pub fn stop_route(&mut self, route: &Connection) {
@@ -373,7 +398,7 @@ mod tests {
     use std::io::Read;
     #[test]
     fn preview_stopping_a_listener_closes_idle_sockets_and_limits_concurrent_work() {
-        let pool = Arc::new(Sockets::default());
+        let pool = Sockets::of(MAX_SOCKETS);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let mut c = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         c.set_read_timeout(Some(crate::patience::PATIENCE))

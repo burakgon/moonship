@@ -194,9 +194,10 @@ def check_first_pages(ask, run, url):
 
 class Door:
     """The way out of another computer's browser, SOCKS as Moonship's own:
-    what it was asked for, and one server there, at localhost:3000."""
+    what it was asked for, and one server there, at localhost:3000. Who comes
+    waits at it until it is `open`."""
     def __init__(self, server):
-        self.asked, self.server = [], server
+        self.asked, self.came, self.open, self.server = [], [], threading.Event(), server
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.port = self.listener.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -212,6 +213,8 @@ class Door:
     def one(self, client):
         with client:
             try:
+                self.came.append(client.getpeername()[1])
+                self.open.wait(60)
                 client.recv(client.recv(2)[1])
                 client.sendall(b"\x05\x00")
                 kind = client.recv(4)[3]
@@ -255,6 +258,14 @@ def check_elsewhere(ask, run, server):
 
     by(first)
     there = opened("http://localhost:3000/input")
+    # Moonship's own lets in whoever the kernel says is this Chromium: it is
+    # asked of the one who waits here, and of another program.
+    chromium = retry(lambda: first.came)[0]
+    with socket.create_connection(("127.0.0.1", first.port)) as other:
+        lets = [ask(f"page door-lets {port} {first.port}") for port in (chromium, other.getsockname()[1])]
+    assert lets == ["true", "false"], lets
+    first.open.set()
+    second.open.set()
     retry(lambda: ask(f"page elsewhere title {there}") == "Mouse input")
     assert ask(f"page elsewhere computer-of {there}") == "studio"
     here = opened("http://%s:%d/input" % server)
@@ -327,6 +338,8 @@ def check_moves(ask, run, page, other, type_z):
     # One that closes there would open again there, whatever closes here.
     address = run("eval", page, "location.href")
     gone = ask(f"page elsewhere open 0 {address}")
+    # An agent knows a page of a person's from the list.
+    assert int(gone) in {p["page"] for p in run("list")}
     run("close", gone)
     run("close", str(run("open", "--background", address)))
     retry(lambda: ask("page elsewhere closed") == gone)

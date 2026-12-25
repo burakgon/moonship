@@ -702,7 +702,8 @@ impl Viewer {
     /// A server said its address: its page comes in front where its Terminal
     /// is in front still. Who went on to something else until then is left
     /// alone, and what they type goes where it went: the page waits beside
-    /// its Terminal, and one of another computer in the action's menu.
+    /// its Terminal, and one of a computer whose browser is not used here in
+    /// the action's menu.
     fn address_said(&mut self, view: View, terminal: u32, url: &str) {
         let there = self.bar.as_ref().is_some_and(|bar| bar.selection() == Some(terminal)) && !self.has_dialog() && !self.page_in_front();
         if there || !self.connection.remote() && !self.has_browser() {

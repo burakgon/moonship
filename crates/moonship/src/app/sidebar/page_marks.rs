@@ -57,6 +57,12 @@ impl Bar {
         r.x + r.width - self.px(26.)
     }
 
+    /// The buttons of the line over a page: of a computer that does not
+    /// answer the one that leads back to it, else those of pointing.
+    fn notice_buttons(&self, key: u32, line: Rect) -> Vec<(Button, Rect)> {
+        if self.lost.is_some() { self.away_button(key, line).into_iter().collect() } else { self.pointing_buttons(key, line) }
+    }
+
     /// The buttons of the line that says elements are pointed at in a
     /// page: Send, where some are kept, then Done Pointing at its end.
     pub(super) fn pointing_buttons(&self, key: u32, line: Rect) -> Vec<(Button, Rect)> {
@@ -109,7 +115,7 @@ impl Bar {
     pub(super) fn page_mark_at(&self, x: f64, y: f64) -> Option<Button> {
         let pointing = self.pages_in_sight().iter().filter_map(|slot| Some((slot.key, slot.notice_line()?))).find(|(_, line)| line.contains(x, y));
         if let Some((key, line)) = pointing {
-            return self.pointing_buttons(key, line).into_iter().find(|(_, r)| r.contains(x, y)).map(|(button, _)| button);
+            return self.notice_buttons(key, line).into_iter().find(|(_, r)| r.contains(x, y)).map(|(button, _)| button);
         }
         self.marks_shown().into_iter().find(|(_, at)| at.contains(x, y)).map(|(button, _)| button)
     }
@@ -217,9 +223,13 @@ impl Bar {
         for slot in &self.browsers.slots {
             // `pointing KEY RECT N kept`, and its buttons.
             if let Some(line) = slot.notice_line() {
-                let elements = self.browsers.state(slot.key).map_or(0, |state| state.elements);
-                let _ = writeln!(text, "pointing {} {line} {elements} kept", slot.key);
-                for (button, r) in self.pointing_buttons(slot.key, line) {
+                if let Some((says, _)) = &self.lost {
+                    let _ = writeln!(text, "page-away {} {line} {says}", slot.key);
+                } else {
+                    let elements = self.browsers.state(slot.key).map_or(0, |state| state.elements);
+                    let _ = writeln!(text, "pointing {} {line} {elements} kept", slot.key);
+                }
+                for (button, r) in self.notice_buttons(slot.key, line) {
                     let _ = writeln!(text, "button {} {r}", button.name());
                 }
             }

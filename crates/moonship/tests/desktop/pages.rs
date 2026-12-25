@@ -5,7 +5,10 @@ use super::*;
 
 /// The page a `page` line of the scene names: its row key and its number.
 pub(super) fn pages(app: &mut App) -> Vec<(String, String, String)> {
-    let scene = app.scene();
+    pages_in(&app.scene())
+}
+
+pub(super) fn pages_in(scene: &str) -> Vec<(String, String, String)> {
     scene
         .lines()
         .filter_map(|line| line.strip_prefix("page "))

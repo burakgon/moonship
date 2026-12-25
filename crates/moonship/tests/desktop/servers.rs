@@ -232,11 +232,12 @@ fn a_link_to_a_server_of_another_computer_opens_though_its_terminal_went_on() {
     until(|| app.ask("links").trim().starts_with("ok http://127.0.0.1:"));
 }
 
-/// A page is of this computer: a server of another one opens in Moonship
-/// beside a Terminal here, and in the default browser with Shift, each
-/// through a port of this computer, never as this computer's own localhost.
+/// A server of another computer opens in that one's browser, in Moonship
+/// beside the Terminal it was pressed in and by the address it has there; and
+/// in the default browser with Shift, through a port of this computer, never
+/// as this computer's own localhost.
 #[test]
-fn a_server_of_another_computer_opens_in_moonships_browser_and_with_shift_in_the_default_one() {
+fn a_server_of_another_computer_opens_in_that_ones_browser_and_with_shift_in_the_default_one() {
     if !can_look() {
         return;
     }
@@ -257,7 +258,7 @@ fn a_server_of_another_computer_opens_in_moonships_browser_and_with_shift_in_the
     let port: u16 = opened.strip_prefix("ok http://127.0.0.1:").and_then(|rest| rest.strip_suffix("/today")).unwrap_or_else(|| panic!("{opened}")).parse().unwrap();
     assert_ne!(port, server.port, "it is this computer's own port");
     assert!(app.scene().contains("active-computer studio "), "{}", app.scene());
-    assert_eq!(app.ask("page done").trim(), "ok");
+    assert!(!app.ask("page done").contains("open"), "{}", app.ask("page done"));
     // Its menu in Search offers both.
     find(&mut app, server.port);
     assert_eq!(menu(&mut app)[..2], ["Open in Moonship", "Open in Default Browser"]);
@@ -266,8 +267,8 @@ fn a_server_of_another_computer_opens_in_moonships_browser_and_with_shift_in_the
     }
     until(|| !app.scene().contains("\nsearch "));
     app.ask(&format!("click {} {} 0 command", x + 28, y + 8));
-    see(&mut app, "active-computer local ");
-    until(|| app.ask("page done").contains(&format!("open 1 http://127.0.0.1:{port}/today")));
+    until(|| app.ask("page done").contains(&format!("open-in @studio 1 {link}")));
+    assert!(app.scene().contains("active-computer studio "), "{}", app.scene());
     assert_eq!(app.ask("links").trim(), opened, "it opened in the default browser too");
 }
 

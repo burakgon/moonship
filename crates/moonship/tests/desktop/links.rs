@@ -261,8 +261,9 @@ fn a_link_of_a_markdown_file_opens_where_every_other_does() {
 }
 
 /// The servers of another computer are that computer's from a chat as from
-/// a Terminal: they open in Moonship's browser, here, through a port of this
-/// computer, and every other page in the person's own.
+/// a Terminal: they open in its browser, here, by their own address, and in
+/// the person's own browser through a port of this computer, as every other
+/// page does by its address.
 #[test]
 fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_terminals_does() {
     if !can_look() {
@@ -285,25 +286,27 @@ fn a_page_pressed_in_a_chat_of_another_computer_opens_here_as_one_of_its_termina
     };
     press(&mut app, "talk-text i2", "");
     opened(&mut app, &[], &[NOTES]);
-    // Its port 80 is not reached from here, and this computer's own would
-    // be another server: neither is opened.
-    press(&mut app, "talk-text i4", "");
+    // No port of this computer leads to its port 80, and this computer's own
+    // would be another server: the person's own browser opens neither. The
+    // browser of studio has it.
+    press(&mut app, "talk-text i4", " shift");
     see(&mut app, " Cannot open the link: only studio itself reaches http://localhost/.\n");
     opened(&mut app, &[], &[NOTES]);
-    // Its server, through a port of this computer: with Shift in the
-    // person's own browser, else in Moonship's.
+    let there = |app: &mut App, url: &str| until(|| app.ask("page done").contains(&format!("open-in @studio 2 {url}")));
+    press(&mut app, "talk-text i4", "");
+    there(&mut app, "http://localhost/");
     press(&mut app, "talk-text i3", " shift");
     until(|| app.ask("links").contains("127.0.0.1"));
     let said = app.ask("links");
     let here = said.trim().rsplit("\\n").next().unwrap_or_default().to_owned();
     assert!(here.starts_with("http://127.0.0.1:") && here.ends_with("/today") && !here.contains(&format!(":{}/", server.port)), "{said}");
     press(&mut app, "talk-text i3", "");
-    see(&mut app, "active-computer local ");
-    opened(&mut app, &[&here], &[NOTES, &here]);
-    // A page of the web, which this computer shows as well.
+    there(&mut app, &format!("http://localhost:{}/today", server.port));
+    // A page of the web that opens in its workspace is of its browser too.
     press(&mut app, "talk-text i2", " shift");
-    see(&mut app, "active-computer local ");
-    opened(&mut app, &[&here, NOTES], &[NOTES, &here]);
+    there(&mut app, NOTES);
+    see(&mut app, "active-computer studio ");
+    opened(&mut app, &[], &[NOTES, &here]);
 }
 
 /// A file beside the Terminal makes way for the page too: it waits in its

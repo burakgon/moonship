@@ -1,12 +1,15 @@
-//! A development server opens where the user looks at pages. One of another
-//! computer is forwarded to this one first, and only once it is asked for.
-//! A remote Terminal's number must never be passed to a local browser.
+//! A development server opens where the user looks at pages: in the browser of
+//! its own computer, which reaches it as it is. For the person's own browser,
+//! and where that of another computer is not used here, one there is forwarded
+//! to this one first, and only once it is asked for. A remote Terminal's
+//! number must never be passed to the browser of this computer.
 use super::*;
 use crate::app::{forwards::{self, Port}, servers::Servers};
 use crate::bridge::preview::Server;
 use std::rc::Rc;
 
-/// A local Terminal a page can open beside.
+/// A Terminal a page can open beside: of the computer in front, or of this one
+/// where the browser of that is not used here.
 #[derive(Clone)]
 struct Local {
     route: Connection,
@@ -91,11 +94,13 @@ impl Viewer {
         Servers::new(self.connection.clone(), unavailable, move || waker.wake()).among(tens)
     }
 
-    /// The port of the development server an address is of: of one on
-    /// another computer the port it has there, not its forward's here.
-    pub(super) fn server_port(&self, address: &str) -> Option<u16> {
+    /// The port of the development server an address is of: in the browser of
+    /// this computer, `here`, the one that a server of another has there, not
+    /// its forward's.
+    pub(super) fn server_port(&self, address: &str, here: bool) -> Option<u16> {
         let (_, port, _) = development_link(address)?;
-        Some(forwards::with(|open| open.behind(port)).unwrap_or(port))
+        let behind = if here { forwards::with(|open| open.behind(port)) } else { None };
+        Some(behind.unwrap_or(port))
     }
 
     /// A link to a server of another computer in front opens here: in
@@ -161,20 +166,21 @@ impl Viewer {
         (Rc::new(preview), items)
     }
 
-    /// Where Moonship's browser opens a server, also one of another computer
-    /// that is in front: beside a Terminal of this one.
+    /// Where Moonship's browser opens a server: beside a Terminal of the
+    /// computer in front, or where that one's browser is not used here beside
+    /// one of this computer.
     fn local_preview(&self) -> Option<Local> {
         if !self.browser_there() {
             return None;
         }
-        let (route, bar) = self.local_bar()?;
+        let (route, bar) = if self.has_browser() { (&self.connection, self.bar.as_ref()?) } else { self.local_bar()? };
         let anchor = bar.selection().and_then(|id| if bar.browsers.page(id).is_some() { bar.terminal_for(id) } else { Some(id) })?;
-        (!route.stale() && !route.remote()).then(|| Local { route: route.clone(), anchor })
+        (!route.stale()).then(|| Local { route: route.clone(), anchor })
     }
 
     /// Opens a page in Moonship's browser beside Terminal `beside`, or
-    /// beside what is in front: with another computer in front that is on
-    /// this one, which comes in front.
+    /// beside what is in front: where the browser of the computer in front is
+    /// not used here that is on this one, which comes in front.
     pub(super) fn open_page_here(&mut self, view: View, beside: Option<u32>, url: &str) -> Result<(), &'static str> {
         let mut local = self.local_preview().ok_or(MISSING)?;
         if self.connection.same(&local.route)
@@ -185,14 +191,14 @@ impl Viewer {
         self.open_page_at(view, &local, url)
     }
 
-    /// Opens a page beside a Terminal of this computer, in front: what lay
-    /// over the card goes, and a file waits in its tab, one beside the
-    /// Terminal too, so that the page has its room.
+    /// Opens a page beside a Terminal, in front: what lay over the card goes,
+    /// and a file waits in its tab, one beside the Terminal too, so that the
+    /// page has its room.
     fn open_page_at(&mut self, view: View, local: &Local, url: &str) -> Result<(), &'static str> {
         if !self.connection.same(&local.route) {
             self.visit_terminal(view, &local.route, local.anchor);
         }
-        if !self.connection.same(&local.route) || self.connection.remote() {
+        if !self.connection.same(&local.route) || !self.has_browser() {
             return Err(MISSING);
         }
         self.unveil();
@@ -225,7 +231,9 @@ impl Viewer {
         if preview.route.stale() {
             return Err("This computer is not connected.");
         }
-        let mut url = if preview.route.remote() {
+        // Its own computer's browser reaches it as it is.
+        let there = how == Open::Moonship && preview.local.as_ref().is_some_and(|local| local.route.same(&preview.route));
+        let mut url = if preview.route.remote() && !there {
             if preview.port.as_ref().is_some_and(|port| forwards::with(|open| open.find(&preview.route, &preview.server)).is_none_or(|live| live.local != port.local)) {
                 return Err("This port was closed. Look for the server again.");
             }

@@ -476,6 +476,10 @@ _Avoid_: onboarding, wizard
 A set of browser pages that share cookies, storage and cache with each other and with no other, on a Mac. Always called by both words: a **Profile** is an Agent's.
 _Avoid_: profile (alone), container, session
 
+**Browser of a computer**:
+The pages of that computer's workspaces, in whichever window they are drawn: they go out from it, its agents reach them, and on another computer their sign-ins are kept apart from the person's **Browser profiles** (ADR-0073).
+_Avoid_: remote browser
+
 **Private page**:
 A page of the built-in Private **Browser profile**, which keeps nothing once its last page closes.
 _Avoid_: incognito

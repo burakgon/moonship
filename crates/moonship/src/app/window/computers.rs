@@ -21,6 +21,8 @@ const VISIT: Duration = Duration::from_secs(20);
 #[derive(Default)]
 pub(super) struct Fleet {
     hosts: Vec<Computer>,
+    /// Whether the list of them was read yet.
+    read: bool,
     /// Other computers' Moonship, working on this one over SSH.
     incoming: Vec<Computer>,
     others: HashMap<String, Parked>,
@@ -282,6 +284,16 @@ impl Fleet {
         self.after = None;
     }
 
+    /// The ways to the computers that are not in front and answer.
+    pub(super) fn answering(&self) -> impl Iterator<Item = &Connection> {
+        self.others.values().filter(|parked| parked.ready()).map(|parked| &parked.connection)
+    }
+
+    /// Which Moonship the way to a computer ends at, as was seen last.
+    pub(super) fn ends_at(&self, name: &str) -> Option<crate::update::Version> {
+        self.hosts.iter().find(|host| host.name == name)?.version
+    }
+
     /// The way to this computer, where another is in front.
     pub(super) fn local(&self) -> Option<&Connection> {
         self.others.get("local").map(|parked| &parked.connection)
@@ -341,6 +353,23 @@ impl Fleet {
             }
             None => self.left.entry(name.to_owned()).or_default().push(part),
         }
+    }
+
+    /// The lists of the other computers, each by the name of that.
+    pub(super) fn bars_mut(&mut self) -> impl Iterator<Item = (&str, &mut Bar)> {
+        self.others.iter_mut().map(|(name, parked)| (name.as_str(), &mut parked.bar))
+    }
+
+    /// The browser told that a page is gone, which no list has: one of a
+    /// computer that has none now.
+    pub(super) fn page_gone(&mut self, number: u32) {
+        self.left.values_mut().flatten().for_each(|part| part.page_gone(number));
+    }
+
+    /// Nothing is kept any more for the next list of a computer: the pages of
+    /// the browser that were.
+    pub(super) fn leave_behind(&mut self, name: &str) -> Vec<u32> {
+        self.left.remove(name).into_iter().flatten().flat_map(|part| part.pages()).collect()
     }
 
     /// Where one has been on another computer, by the way to it.
@@ -405,6 +434,11 @@ impl Fleet {
 
     fn ready(&self, name: &str) -> bool {
         self.others.get(name).is_some_and(Parked::ready)
+    }
+
+    /// Whether a computer is saved here no more.
+    pub(super) fn removed(&self, name: &str) -> bool {
+        self.read && !self.jobs.contains_key(name) && !self.hosts.iter().any(|host| host.name == name)
     }
 
     /// Whether a saved computer is one to connect to, or to disconnect.
@@ -693,6 +727,7 @@ impl Fleet {
             match job.try_recv() {
                 Ok(Some(scan)) => {
                     self.scan = None;
+                    self.read = true;
                     self.hosts = scan.hosts;
                     self.incoming = scan.incoming;
                     // One connected since is no longer failed.
@@ -1106,6 +1141,9 @@ impl Viewer {
                 let mut lines = vec![(Tone::Plain, "Its terminals keep running there.".to_owned())];
                 if machine.link.connected() {
                     lines.push((Tone::Plain, "It disconnects first.".to_owned()));
+                }
+                if self.browser_keeps(&name) {
+                    lines.push((Tone::Lost, "Its pages here close, and its browser is signed out of every site.".to_owned()));
                 }
                 let words = Words { card: "remove-computer card", cancel: "cancel", accept: "remove" };
                 let question = Question::new(words, format!("Remove “{name}”?"), lines, "Remove");

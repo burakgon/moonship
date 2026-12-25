@@ -107,6 +107,11 @@ impl Part {
         self.pages.numbers()
     }
 
+    /// One of them closed.
+    pub fn page_gone(&mut self, number: u32) {
+        self.pages.gone(number);
+    }
+
     /// Whether there is nothing in it.
     pub fn is_empty(&self) -> bool {
         self.pages.numbers().is_empty() && self.out.is_empty()

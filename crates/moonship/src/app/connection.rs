@@ -382,10 +382,14 @@ impl Connection {
     pub fn shell(&self, settings: &Settings) -> (Vec<String>, String, Vec<String>) {
         if self.remote() { Default::default() } else { cli::local_shell(settings) }
     }
+    /// The Moonship there that the connection ends at.
+    pub fn ends_at(&self) -> Option<crate::update::Version> {
+        self.host().and_then(bridge::Destination::version)
+    }
     /// Whether the computer's Moonship was updated while it was connected: the
     /// connection, which still ends at the one before, begins anew by itself.
     pub fn goes_over(&self) -> bool {
-        let Some(ends_at) = self.host().and_then(bridge::Destination::version) else { return false };
+        let Some(ends_at) = self.ends_at() else { return false };
         let core = || {
             let mut stream = self.stream(false).ok()?;
             stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;

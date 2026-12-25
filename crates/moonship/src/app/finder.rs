@@ -425,14 +425,14 @@ pub struct Listed {
 impl Listed {
     /// `bars` are the computers that answer, the one in front first, and
     /// `beyond` the [`Listed::places`] of those the window does not know;
-    /// `remote` is whether the first is another than this; `unfit` are
-    /// commands that would do nothing now.
-    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, beyond: &[Entry], remote: bool, unfit: &[Command]) -> Self {
+    /// `browserless` is whether no pages of the first are opened here; `unfit`
+    /// are commands that would do nothing now.
+    pub fn new<'a>(bars: impl Iterator<Item = (&'a str, &'a Bar)>, beyond: &[Entry], browserless: bool, unfit: &[Command]) -> Self {
         let bars: Vec<_> = bars.collect();
         let several = bars.len() > 1 || !beyond.is_empty();
         let mut places: Vec<_> = bars.into_iter().enumerate().flat_map(|(at, (computer, bar))| found_on(computer, bar, several, at == 0)).collect();
         places.extend_from_slice(beyond);
-        Self { places, commands: commands(remote, unfit) }
+        Self { places, commands: commands(browserless, unfit) }
     }
 
     /// The workspaces of some computers and their tabs, for the Search of a
@@ -1865,9 +1865,9 @@ fn pulls_of(bar: &Bar) -> Vec<Entry> {
     found
 }
 
-/// What the menus can do, with their keys. A computer elsewhere has no
-/// browser here.
-fn commands(remote: bool, unfit: &[Command]) -> Vec<Entry> {
+/// What the menus can do, with their keys: where no pages of the computer in
+/// front are opened here, none of what one does.
+fn commands(browserless: bool, unfit: &[Command]) -> Vec<Entry> {
     let mut seen = Vec::new();
     let mut all: Vec<_> = menus::APP.into_iter().flat_map(|menu| menu.items.iter().map(move |item| (menu.title, item))).filter_map(|(menu, item)| {
         let &desktop::window::MenuItem::Command(mut title, tag, ..) = item else { return None };
@@ -1879,7 +1879,7 @@ fn commands(remote: bool, unfit: &[Command]) -> Vec<Entry> {
         seen.push(command);
         match command {
             Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
-            command if command.browser() && (remote || !desktop::browser::available()) || unfit.contains(&command) => return None,
+            command if command.browser() && (browserless || !desktop::browser::available()) || unfit.contains(&command) => return None,
             Command::ToggleSidebar => title = "Toggle Sidebar",
             _ => {}
         }

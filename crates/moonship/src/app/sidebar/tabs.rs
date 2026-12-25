@@ -471,7 +471,7 @@ impl Bar {
                 let title = self.tab_title(&item.tab);
                 // The profile it runs in, where the title does not say it.
                 let profile = self.profile_title(ids[0]).or_else(|| self.page_profile_name(ids[0])).filter(|profile| !title.contains(profile)).unwrap_or_default();
-                let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).unwrap_or_default();
+                let asleep = self.speaks(ids).and_then(|id| self.asleep_since(id)).or_else(|| self.page_there_tip(ids[0])).unwrap_or_default();
                 if folder.is_empty() && profile.is_empty() && asleep.is_empty() {
                     return Some(title);
                 }

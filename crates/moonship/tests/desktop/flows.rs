@@ -89,6 +89,8 @@ mod over_settings;
 mod own_window;
 #[path = "pages.rs"]
 mod pages;
+#[path = "pages_elsewhere.rs"]
+mod pages_elsewhere;
 #[path = "ports.rs"]
 mod ports;
 #[path = "page_keys.rs"]

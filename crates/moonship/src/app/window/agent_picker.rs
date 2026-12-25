@@ -137,7 +137,7 @@ impl Viewer {
             resume: !agents.is_empty() && projects.conversations,
             agents,
             chats: projects.chat_agents.clone(),
-            browser: self.has_browser(),
+            browser: self.has_browser_of(connection),
             defaults: projects.last_start.as_ref().is_some_and(|last| last.usual.is_some()),
         }
     }
