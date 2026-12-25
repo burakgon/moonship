@@ -745,14 +745,15 @@ fn a_step_the_repositorys_own_programs_stopped_says_nothing_of_them_once_they_ch
 }
 
 /// A merge that stopped at conflicts, as its computer tells it: README.md
-/// deleted on the other side, draw.rs changed on both, orbit.rs settled.
+/// deleted on the other side, draw_frames.rs changed on both, orbit.rs
+/// settled.
 fn paused(done: bool) -> State {
     let files = if done {
-        files_of(&[file("README.md", 'M', true, false), file("src/orbit.rs", 'M', true, false), file("src/render/draw.rs", 'M', true, false)])
+        files_of(&[file("README.md", 'M', true, false), file("src/orbit.rs", 'M', true, false), file("src/render/draw_frames.rs", 'M', true, false)])
     } else {
-        files_of(&[file("README.md", 'U', false, true), file("src/orbit.rs", 'M', true, false), file("src/render/draw.rs", 'U', false, true)])
+        files_of(&[file("README.md", 'U', false, true), file("src/orbit.rs", 'M', true, false), file("src/render/draw_frames.rs", 'U', false, true)])
     };
-    let (conflicts, kinds) = if done { ("[]", "[]") } else { (r#"["README.md","src/render/draw.rs"]"#, r#"["deleted-by-them","both-modified"]"#) };
+    let (conflicts, kinds) = if done { ("[]", "[]") } else { (r#"["README.md","src/render/draw_frames.rs"]"#, r#"["deleted-by-them","both-modified"]"#) };
     let held = format!(r#"{{"operation":"merge","onto":"origin/main","branch":"ms/retry-backoff","conflicts":{conflicts},"unresolved":{conflicts},"kinds":{kinds},"settled":[{{"path":"src/orbit.rs","took":"theirs","kind":"both-modified"}}]}}"#);
     let next = if done { "\"continue\"" } else { "\"none\"" };
     state(&[("next", next), ("branch", "\"ms/retry-backoff\""), ("changes", &files), ("paused", &held)])
@@ -918,7 +919,7 @@ fn a_file_in_conflict_keeps_its_name_while_those_of_the_branches_are_cut() {
     assert!(whole && cut);
     // The tip has the branch whole.
     let state = paused(false);
-    assert_eq!(super::scene::taking(&state, state.paused.as_ref().unwrap(), "src/render/draw.rs", "theirs"), "Takes origin/main’s whole file; ms/retry-backoff’s changes to it are dropped");
+    assert_eq!(super::scene::taking(&state, state.paused.as_ref().unwrap(), "src/render/draw_frames.rs", "theirs"), "Takes origin/main’s whole file; ms/retry-backoff’s changes to it are dropped");
 }
 
 #[test]
