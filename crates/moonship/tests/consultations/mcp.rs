@@ -474,3 +474,44 @@ END
     );
     assert!(lines[4].contains("-32602") || lines[4].contains(r#""isError":true"#));
 }
+
+/// The Core looks where a shell works as it writes after a line. Here it
+/// wrote nothing since it went to the project.
+#[test]
+fn an_agent_that_a_shell_starts_right_after_it_went_to_the_project_has_its_review_tools() {
+    let ms = Moonship::with_agents();
+    let project = ms.dir.join("home/project");
+    std::fs::create_dir_all(&project).unwrap();
+    open_client(
+        &ms,
+        &format!(
+            r#"
+        cd "$HOME/project"
+        git init -q
+        touch original
+        "$MOONSHIP_EXE" mcp --review > "$HOME/out" <<'END'
+{INIT}
+{TOOLS}
+{}
+END"#,
+            request(2, "changes", "{}")
+        ),
+    );
+    let output = std::fs::read_to_string(ms.dir.join("home/out")).unwrap();
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(lines.len(), 3, "{output}");
+    assert!(lines[1].contains("moonship_changes"), "it has no review tools: {}", lines[1]);
+    assert!(lines[2].contains("original"), "it does not name the file: {}", lines[2]);
+    // The Terminal is kept in that folder too, not its tools alone.
+    let kept = || std::fs::read(ms.dir.join("state/restore")).is_ok_and(|bytes| bytes.windows(13).any(|at| at == b"/home/project"));
+    assert!(comes(kept), "its Terminal is kept in another folder");
+    // A program that is no shell stays where it was opened.
+    let other = ms.open(&[
+        "perl",
+        "-e",
+        r#"chdir "$ENV{HOME}/project" or die; system "\"\$MOONSHIP_EXE\" review changes > ../other 2>&1"; print "READY\n"; <STDIN>"#,
+    ]);
+    ms.wait_for_screen(&other, |s| s.contains(&"READY"));
+    let other = std::fs::read_to_string(ms.dir.join("home/other")).unwrap();
+    assert!(other.contains("The project or review changed."), "{other}");
+}

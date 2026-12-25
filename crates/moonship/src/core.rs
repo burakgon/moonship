@@ -1282,15 +1282,7 @@ impl Core {
         self.flusher = self.restore_path.clone().and_then(|path| restore::Flusher::start(path, sleeper::flusher()));
         while !self.stopping {
             for id in std::mem::take(&mut self.following) {
-                if let Some(t) = self.terminals.get(&id)
-                    && let Some(folder) = sys::folder(t.pid)
-                    && self.layout.set_folder(id, folder)
-                {
-                    self.memory_changed = true;
-                    self.restore_changed = true;
-                    // Its followers are told where it works now.
-                    self.changed.insert(id);
-                }
+                self.follow_folder(id);
             }
             self.stamp();
             self.tell_files();
@@ -2599,6 +2591,19 @@ impl Core {
             self.keep_layout();
         } else if std::mem::take(&mut self.memory_changed) && self.keeper_current {
             self.send_keeper(&ToKeeper::Layout { bytes: self.layout_held() });
+        }
+    }
+
+    /// Has Terminal `id` stand in the folder its program works in now.
+    fn follow_folder(&mut self, id: u32) {
+        if let Some(t) = self.terminals.get(&id)
+            && let Some(folder) = sys::folder(t.pid)
+            && self.layout.set_folder(id, folder)
+        {
+            self.memory_changed = true;
+            self.restore_changed = true;
+            // Its followers are told where it works now.
+            self.changed.insert(id);
         }
     }
 

@@ -91,17 +91,21 @@ impl Core {
     /// Project tools do not accept a path or trust MOONSHIP_TERMINAL.
     /// Bind them to the process that owns this socket and its live turn.
     /// Never substitute the foreground selection or a folder from OSC 7.
-    pub(super) fn tool_folder(&self, fd: RawFd, terminal: u32, turn: &str) -> Result<String, &'static str> {
+    pub(super) fn tool_folder(&mut self, fd: RawFd, terminal: u32, turn: &str) -> Result<String, &'static str> {
         sys::peer_pid(fd).ok_or("cannot verify the calling process")?;
-        let book = &self.layout.consultations;
-        if self.who_asks(fd).terminal() != Some(terminal) || !self.live(terminal) || !book.matches_turn(terminal, turn) {
+        if self.who_asks(fd).terminal() != Some(terminal) || !self.live(terminal) || !self.layout.consultations.matches_turn(terminal, turn) {
             return Err("open the review from your own active Terminal");
+        }
+        // A shell is followed as it writes, a moment later: an agent that it
+        // starts right after `cd` would find no project, and look no more.
+        if SHELLS.contains(&self.layout.program(terminal)) {
+            self.follow_folder(terminal);
         }
         let changed = "the project folder changed. Start the review again from the current project";
         let folder = sys::folder(self.terminals[&terminal].pid).ok_or(changed)?;
         if !folder.starts_with('/') || folder.len() > 16_384 || folder.chars().any(char::is_control)
             || self.layout.folder(terminal) != Some(folder.as_str())
-            || book.current(terminal).is_some_and(|t| t.question.cwd != folder) {
+            || self.layout.consultations.current(terminal).is_some_and(|t| t.question.cwd != folder) {
             return Err(changed);
         }
         Ok(folder)

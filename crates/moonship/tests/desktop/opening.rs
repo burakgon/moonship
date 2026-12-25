@@ -243,7 +243,9 @@ fn studio(pair: &Pair) -> App {
     }
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 820 620");
-    until(|| app.row("studio.Atlas").is_some() && app.scene().contains("\ntab 1 "));
+    // This computer's rows come in over the other's: a press on one of those
+    // would land on another row meanwhile.
+    until(|| ["local.Atlas", "studio.Atlas"].iter().all(|row| app.row(row).is_some()) && app.scene().contains("\ntab 1 "));
     app.ask("commit old-draft");
     until(|| pair.there.ok(&["read", "1"]).contains("old-draft"));
     app

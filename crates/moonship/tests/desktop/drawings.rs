@@ -54,6 +54,17 @@ fn answers(texts: &[&str]) -> String {
     format!("{{\"agent\":\"claude\",\"name\":\"Claude Code\"}}\n{{\"after\":0,\"set\":[{}]}}\n", items.join(","))
 }
 
+/// Whether the diagram of `id` waits for the helper still, or is drawn.
+/// Moonship gives it two seconds and says so under the text: where a busy
+/// computer had it held for longer, it is tried again, as is offered there.
+fn on_its_way(app: &mut App, id: &str) -> bool {
+    let over = app.scene().contains(&format!("\ntalk-drawing-button {id}/try-again "));
+    if over {
+        app.click(&format!("talk-drawing-button {id}/try-again"));
+    }
+    !over
+}
+
 /// What the helper was asked, a line for each.
 fn asked(host: &Client) -> Vec<String> {
     std::fs::read_to_string(host.0.join("asked")).unwrap_or_default().lines().map(str::to_owned).collect()
@@ -283,10 +294,15 @@ fn the_words_before_a_diagram_stay_as_it_is_drawn() {
         at(&mut app, "x1").is_some_and(|at| at >= y - h / 3)
     });
     until(|| !asked(&host).is_empty());
-    let (before, after) = (at(&mut app, "x1").unwrap(), at(&mut app, "x2").unwrap());
+    let places = found(|| {
+        let scene = Some(app.scene()).filter(|scene| !scene.contains("\ntalk-drawing-not x1 "));
+        on_its_way(&mut app, "x1");
+        scene.map(|scene| ["x1", "x2"].map(|id| rect_of(&scene, &format!("talk-text {id} "))[1]))
+    });
+    let [before, after] = places.unwrap();
     assert!(before < y, "{}", app.scene());
     std::fs::remove_file(host.0.join("hold")).unwrap();
-    see(&mut app, " flowchart painted Core");
+    until(|| on_its_way(&mut app, "x1") && app.scene().contains(" flowchart painted Core"));
     assert_eq!(at(&mut app, "x1"), Some(before), "{}", app.scene());
     assert!(at(&mut app, "x2").is_none_or(|now| now > after + 100), "{}", app.scene());
     // Its text again, and it again: they stay so too.

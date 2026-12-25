@@ -347,7 +347,8 @@ fn a_new_conversation_from_the_chat_keeps_what_stands_in_the_field() {
     assert!(there.app.scene().contains("You said: one"), "{}", there.app.scene());
     assert_eq!(composer(&mut there.app), "first of the new one");
     press(&mut there.app, 0x24, 0, ["\r"; 3]);
-    see(&mut there.app, "You said: first of the new one");
+    let said = comes(|| there.app.scene().contains("You said: first of the new one"));
+    assert!(said, "{}\n--- its Terminal ---\n{}", there.app.scene(), there.screen());
     assert_eq!(composer(&mut there.app), "");
     until(|| there.shows("• You said: first of the new one"));
 }
