@@ -3605,9 +3605,10 @@ impl Terminal {
     }
 }
 
-/// As Claude Code, Codex, Antigravity and Gemini put it.
+/// As Claude Code, Codex, Antigravity and Gemini put it; and Claude Code of
+/// each repository beside its folder that it is given, at every start.
 pub fn asks_for_trust(screen: &vt::Screen) -> bool {
-    const WORDS: [&str; 3] = ["trust this folder", "trust the contents of this ", "trust the files in this "];
+    const WORDS: [&str; 4] = ["trust this folder", "trust the contents of this ", "trust the files in this ", "adding a new directory:"];
     screen.rows().iter().any(|row| {
         let row = row.to_lowercase();
         WORDS.iter().any(|words| row.contains(words))

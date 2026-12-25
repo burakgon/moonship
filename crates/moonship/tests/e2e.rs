@@ -9544,7 +9544,7 @@ fn an_agent_that_asks_whether_to_trust_its_folder_waits_for_you() {
     let ms = Moonship::new();
     // As Claude Code, Codex and Antigravity ask: on their screen alone,
     // before they report anything or take their first message.
-    for asks in ["  Yes, I trust this folder", "  Trust this folder? Codex can read it", "Do you trust the contents of this project?"] {
+    for asks in ["  Yes, I trust this folder", "  Trust this folder? Codex can read it", "Do you trust the contents of this project?", " Adding a new directory:"] {
         let agent = ms.open(&["sh", "-c", &format!("echo 'Accessing workspace:'; echo '{asks}'; read x; echo began; read x")]);
         wait_until_status_is(&ms, &format!("{agent}\tblocked\t-\t-\tAsks whether you trust this folder\tinferred\n"));
         wait_for_layout(&ms, |l| l.contains(&format!("unseen {agent}\n")));
