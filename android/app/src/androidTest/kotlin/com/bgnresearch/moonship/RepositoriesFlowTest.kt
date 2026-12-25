@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import com.bgnresearch.moonship.bridge.ProjectDirectory
+import com.bgnresearch.moonship.bridge.ProjectRepository
 import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -334,6 +335,31 @@ internal class RepositoriesFlowTest : Tour() {
         ui.waitUntil(20_000) { ui.onAllNodesWithText(refused).fetchSemanticsNodes().isNotEmpty() }
         settle(14)
         shot("repos-names-nowhere", 500)
+    }
+
+    /** The Terminal can be elsewhere by the time a file is pressed: it opens as ever, in the repository it is of, and is saved there. */
+    @Test fun aFileOpensWhereverTheTerminalIs() {
+        begin(workspaces = 5)
+        open("Keep the login")
+        val (web, server) = ui.runOnUiThread<List<ProjectRepository>> { session.repositories }
+        holds("cd /", "elsewhere now")
+        waitFor("that it is", 20_000) { session.facts.folder == "/" }
+        fun opens(path: String, of: ProjectRepository, shown: String) {
+            main { assertTrue(session.openFileTab(path, line = 1, repository = of)) }
+            waitFor("the tab of $shown", 20_000) { session.document?.shown == shown }
+            ui.waitUntil(20_000) { ui.onAllNodesWithText("1:1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        opens("src/app/session.ts", web, "src/app/session.ts")
+        opens("src/db.py", server, "server/src/db.py")
+        writeInFile("# elsewhere\n")
+        hide()
+        tap("project-save")
+        wait("project-confirm-save")
+        tap("project-confirm-save")
+        waitFor("that it is saved", 20_000) { session.document?.let { !it.dirty && !it.saving } == true }
+        assertEquals(listOf("src/app/session.ts", "server/src/db.py"), ui.runOnUiThread<List<String>> { session.documents.map { it.shown } })
+        main { session.document = null }
+        holds("head -1 '${server.folder}/src/db.py' | grep -q '^# elsewhere'", "WRITTEN there")
     }
 
     /** What was told of the request of the second one names it, and a press leads to its page. */

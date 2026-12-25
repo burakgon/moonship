@@ -164,6 +164,76 @@ import Testing
         #expect(told == ["../server/src/server.rs", "../server/README.md", "src/web.rs", "README.md"])
     }
 
+    /// The terminal of a conversation can be elsewhere by now, also where no
+    /// file can be listed: what the agent names opens as ever.
+    @Test func aFileOpensWhereverTheTerminalIs() async throws {
+        let work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        for folder in ["/", work + "/web/src", work + "/server", "/home/dev/other"] {
+            there.host.facts[1]?.folder = folder
+            // Only in the folder of the other repository are they the terminal's.
+            let texts = folder == work + "/server" ? ["src/server.rs": "// server\n"] : [:]
+            there.computer.root = (folder, true)
+            (there.computer.files, there.computer.texts) = (texts.isEmpty ? nil : Array(texts.keys), texts)
+            let (own, other) = ("src/web.rs", "../server/src/server.rs")
+            #expect(try await opens(own, from: work + "/web", there) == work + "/web src/web.rs 1", "\(folder)")
+            #expect(try await opens(other, from: work + "/web", there) == work + "/server src/server.rs 1", "\(folder)")
+        }
+        let paths = there.terminal.projectDrafts.map { there.host.path(of: $0, in: there.terminal) }
+        #expect(paths.sorted() == ["server/src/server.rs", "src/web.rs"])
+        // One of none of its folders does not, though the Terminal is in one that can be listed.
+        there.computer.files = ["notes.md"]
+        #expect(try await opens("../../secret.txt", from: work + "/web", there) == nil)
+    }
+
+    /// So it is in a project of one repository, by its workspace.
+    @Test func aFileOfTheOnlyRepositoryOpensWhereverTheTerminalIs() async throws {
+        let there = try await ToldRepositories("beside", row: 1, only: [])
+        defer { there.stop() }
+        let own = there.terminal.workspaceFolder
+        #expect(there.host.repositories(of: there.terminal).isEmpty)
+        let texts = ["src/web.rs": "// web\n"]
+        there.computer.kept[there.row] = .init(folder: own, branch: "main", texts: texts)
+        (there.computer.files, there.computer.texts) = (Array(texts.keys), texts)
+        #expect(try await opens("src/web.rs", from: own, there) == own + " src/web.rs 1")
+        there.host.facts[1]?.folder = own + "/src"
+        there.computer.root = (own + "/src", true)
+        there.computer.files = nil
+        #expect(try await opens("src/web.rs", from: own, there) == own + " src/web.rs 1")
+        #expect(try await opens("web.rs", from: own + "/src", there) == own + " src/web.rs 1")
+        #expect(try await opens("../web/src/web.rs:2", from: own, there) == own + " src/web.rs 2")
+        #expect(there.terminal.projectDrafts.count == 1)
+    }
+
+    /// All that a step changed in its file is on the page of that file, in the
+    /// repository it is of. Of several files, it is in Changes.
+    @Test func aStepLeadsToTheChangesOfItsFile() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let web = there.terminal.workspaceFolder
+        func page(_ what: String, _ files: [String], from folder: String) throws -> WorkRoute {
+            let diff = files.map { "--- a/\($0)\n+++ b/\($0)\n@@ -1 +1 @@\n-a\n+b\n" }.joined()
+            let json: [String: Any] = ["id": "1", "kind": "step", "verb": "edit", "what": what, "diff": diff]
+            let step = try #require(ChatItem(json: json))
+            return there.host.changes(by: step, from: folder, in: there.terminal)
+        }
+        func key(_ name: String) throws -> Data {
+            try #require(there.host.repositories(of: there.terminal).first { $0.name == name }).id.key
+        }
+        for (what, path, name) in [
+            ("src/web.rs", "src/web.rs", "web"), ("../server/src/My Notes", "src/My Notes", "server"),
+            (web + "/README.md", "README.md", "web"),
+        ] {
+            let page = try page(what, [what], from: web)
+            #expect(try page.page == .diff(path, of: nil) && page.repository == key(name), "\(what)")
+        }
+        #expect(try page("web.rs", ["web.rs"], from: web + "/src").page == .diff("src/web.rs", of: nil))
+        // One that says nothing of a file in its lines names it all the same.
+        #expect(try page("src/web.rs", [], from: web).page == .diff("src/web.rs", of: nil))
+        #expect(try page("a.rs, b.rs", ["a.rs", "b.rs"], from: web).page == .changes)
+    }
+
     /// A tab has the name of its file, and no more of its folders than tell it
     /// from the others.
     @Test func filesOfOneNameAreToldApartInTheirTabs() {

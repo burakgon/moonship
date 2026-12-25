@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.bridge.ProjectCatalog
 import com.bgnresearch.moonship.bridge.ProjectRepository
+import com.bgnresearch.moonship.bridge.WorkspaceInfo
 import com.bgnresearch.moonship.kit.grown
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -46,6 +47,26 @@ internal fun List<ProjectRepository>.holding(path: String, from: String): Pair<P
  * neither, and so in no project. */
 internal fun List<ProjectRepository>.place(path: String, folder: String, from: String): Pair<ProjectRepository?, String>? =
     holding(path, from) ?: ChatLink(path, null).inside(folder, from)?.let { null to it }
+
+/** By whose id a file is asked for from a Terminal of this workspace that is in the folder [at]: that of the [repository] it is in or, in none, the workspace's
+ * own, where the computer takes those ([ids]). None while the Terminal is in that very folder: then it is one of the Terminal's files, as ever. */
+internal fun WorkspaceInfo.asks(repository: ProjectRepository?, at: String, ids: Boolean): ProjectRepository? {
+    val one = repository ?: if (ids && id.isNotEmpty()) ProjectRepository(id, project, ".", folder, root, branch) else null
+    return one?.takeIf { it.folder != folder || it.folder != at }
+}
+
+internal fun Session.asks(repository: ProjectRepository?): ProjectRepository? =
+    host.projects.listing.let { it.workspace(id)?.asks(repository, facts.folder, it.holdsRepositories) }
+
+/** A [path] in it as it stands by itself: after its name where it is another one than the workspace's own. */
+internal fun ProjectRepository?.named(path: String) = if (this == null || at == ".") path else "$name/$path"
+
+/** Whether what is asked for by the id of this one is of the [workspace]: it is one of its repositories, or the workspace itself. */
+internal fun ProjectRepository.isOf(workspace: WorkspaceInfo?) = workspace != null && (id == workspace.id || workspace.repositories.any { it.id == id })
+
+/** Whether the files of this [repository] can be asked for from here still. */
+internal fun Session.reaches(repository: ProjectRepository) =
+    host.projects.listing.workspace(id)?.id == repository.id || repositories.any { it.id == repository.id }
 
 /** This one where the Terminal [at] is elsewhere: then its files are asked for by its id. In its own folder they are the Terminal's files as ever, and one
  * that is being written there is found again. */

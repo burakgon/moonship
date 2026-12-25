@@ -102,7 +102,12 @@ struct WidePanel: View {
             // As high as its words: the largest text is higher than a finger's room.
             .scrollIndicators(.hidden).fixedSize(horizontal: false, vertical: true)
             switch shown {
-            case .changes: ColumnStack { ChangesView(host: host, terminal: terminal) }.id(terminal.id)
+            case .changes:
+                let asked = host.diffAsked
+                ColumnStack(open: asked.over(terminal.id).map { [$0] } ?? []) {
+                    ChangesView(host: host, terminal: terminal)
+                }
+                .id([AnyHashable(terminal.id), AnyHashable(asked)])
             case .pull:
                 let asked = host.pullAsked
                 let over = asked.over(terminal.id, showing: request?.repository)
@@ -135,6 +140,7 @@ struct WidePanel: View {
         let on = shown == tool
         return Button {
             // Chosen here it is the tool itself, not what was asked for last.
+            if tool == .changes, !on { host.diffAsked = DiffAsked() }
             if tool == .about, !on { host.aboutAsked = AboutAsked() }
             if tool == .pull, !on { host.pullAsked = PullAsked() }
             host.inspectorTool = tool

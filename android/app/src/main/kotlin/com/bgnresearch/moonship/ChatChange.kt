@@ -92,6 +92,9 @@ private val HUNK = Regex("^@@ -\\d+(?:,(\\d+))? \\+\\d+(?:,(\\d+))? @@")
 /** What a step shows of its change: its own line names the file. */
 internal fun stepLines(diff: String) = changeLines(diff).filterNot { it.tone == Tone.File || it.tone == Tone.Gone }
 
+/** Over how many files a change goes, as far as it names them. */
+internal fun changedFiles(diff: String) = changeLines(diff).count { it.tone == Tone.File || it.tone == Tone.Gone }
+
 /** A change as text, its added lines green, its removed ones red, and quiet what is not of a file. */
 internal fun changeText(diff: String, added: Color, removed: Color, quiet: Color) = buildAnnotatedString {
     for ((index, line) in changeLines(diff).withIndex()) {

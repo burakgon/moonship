@@ -37,7 +37,7 @@ enum WorkPage: Hashable {
     /// The tool of a wide screen's column that shows the same.
     var tool: InspectorTool? {
         switch self {
-        case .changes: .changes
+        case .changes, .diff: .changes
         case .pull: .pull
         case .folder: .files
         case .about, .agents: .about
@@ -62,6 +62,19 @@ struct AboutAsked: Hashable {
     func over(_ terminal: TerminalID) -> WorkPage? {
         if self.terminal == terminal, case .agents = page { page } else { nil }
     }
+}
+
+/// The changes of one file that were asked for where a wide screen's column
+/// shows Changes: they stand over those. Asked for once more, they are shown
+/// once more.
+struct DiffAsked: Hashable {
+    /// Nothing where Changes themselves were asked for.
+    var page: WorkRoute?
+    private let id = UUID()
+
+    init(_ page: WorkRoute? = nil) { self.page = page }
+
+    func over(_ terminal: TerminalID) -> WorkRoute? { page?.terminal == terminal ? page : nil }
 }
 
 /// Of which repository the pull request was asked for where a wide screen's
@@ -142,6 +155,10 @@ extension Fleet {
         guard host.selected == terminal else { return }
         if pagesInColumn, let tool = page.tool {
             host.inspectorTool = tool
+            if tool == .changes {
+                let route = WorkRoute(page, terminal, on: host, in: repository)
+                host.diffAsked = DiffAsked(page == .changes ? nil : route)
+            }
             if tool == .about { host.aboutAsked = AboutAsked(terminal: terminal, page: page) }
             if tool == .pull { host.pullAsked = PullAsked(terminal: terminal, repository: repository) }
             Preferences.shared.column = true

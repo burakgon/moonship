@@ -143,7 +143,7 @@ internal class WorkspaceLibrary(private val host: Computer) {
     val documents by derivedStateOf {
         val workspace = active
         workspace?.terminals.orEmpty().flatMap { id -> host.sessions[id]?.documents.orEmpty() }
-            .filter { tab -> if (tab.repository == null) tab.root == workspace?.folder else workspace?.repositories?.any { it.id == tab.repository.id } == true }
+            .filter { tab -> if (tab.repository == null) tab.root == workspace?.folder else tab.repository.isOf(workspace) }
     }
 
     fun matchingTabs(row: WorkspaceInfo, query: String) =

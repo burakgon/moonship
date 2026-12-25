@@ -46,6 +46,15 @@ class ChatChangeTest {
         assertEquals("one that is moved has two names", "a.rs → b.rs", changeOf("--- a/a.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-a\n+b\n").file)
     }
 
+    /** A step can go over several files: what is not shown of it is then in Changes, and no page of one file has it. */
+    @Test fun aChangeOfSeveralFilesIsToldFromThatOfOne() {
+        fun of(vararg files: String) = files.joinToString("") { "--- a/$it\n+++ b/$it\n@@ -1 +1 @@\n-a\n+b\n" }
+        assertEquals(listOf(1, 2), listOf(changedFiles(of("a.rs")), changedFiles(of("a.rs", "b.rs"))))
+        // One that was taken away counts too, and one that says nothing of a file is none.
+        assertEquals(2, changedFiles(of("a.rs") + "--- a/b.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-b\n"))
+        assertEquals(0, changedFiles("@@ -1 +1 @@\n-a\n+b\n"))
+    }
+
     /** An edit that an agent was refused can come without numbers, or without any place: only the two lines at its very start are a head. */
     @Test fun aChangeWithoutNumbersIsShownWhole() {
         assertEquals(listOf("-old", "+new", "--- DROP TABLE x;", "+++ y"), step("--- a/x\n+++ b/x\n-old\n+new\n--- DROP TABLE x;\n+++ y\n"))

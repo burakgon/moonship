@@ -129,6 +129,16 @@ import Testing
         #expect(host.pullAsked != first)
         fleet.open(.pull, of: ids[0], on: host)
         #expect(host.pullAsked.over(ids[0], showing: web) == nil)
+        // One file's changes stand over all of them, until those are asked for.
+        fleet.open(.diff("src/db.py", of: nil), of: ids[0], on: host, in: server)
+        #expect(fleet.openPages.isEmpty && host.inspectorTool == .changes)
+        #expect(host.diffAsked.over(ids[0]) == WorkRoute(.diff("src/db.py", of: nil), ids[0], on: host, in: server))
+        #expect(host.diffAsked.over(ids[1]) == nil)
+        let diff = host.diffAsked
+        fleet.open(.diff("src/db.py", of: nil), of: ids[0], on: host, in: server)
+        #expect(host.diffAsked != diff)
+        fleet.open(.changes, of: ids[0], on: host)
+        #expect(host.inspectorTool == .changes && host.diffAsked.over(ids[0]) == nil)
         // A chat's About too, at the part asked for; no other session's.
         fleet.open(.about(.context), of: ids[0], on: host)
         #expect(fleet.openPages.isEmpty && host.inspectorTool == .about)

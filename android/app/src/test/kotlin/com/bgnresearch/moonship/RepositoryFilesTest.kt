@@ -130,8 +130,32 @@ class RepositoryFilesTest {
             // That of the one it works in has no way before it.
             "src/web.rs" to "web src/web.rs 1", "README.md" to "web README.md 1",
         )) assertEquals(named, "$work/$opened", row.opens(named, "$work/web"))
+        // A conversation that began in a folder of it names them from there.
+        assertEquals("$work/web src/web.rs 1", row.opens("web.rs", "$work/web/src"))
         // One of none of them, as in the project's own folder: this work has a copy.
         for (named in listOf("../notes/README.md", "/home/dev/server/README.md", "../../../secret.txt", "src/server.rs")) assertNull(named, row.opens(named, "$work/web"))
+    }
+
+    /** While the Terminal is elsewhere a file is asked for by the id of its repository, or of the workspace itself: that opens as well. In its very folder it is one of
+     * the Terminal's files, as with an older computer, which takes no such id. */
+    @Test fun aFileIsAskedForByAnIdWhileTheTerminalIsElsewhere() {
+        val row = row("beside", 1)
+        val (web, server) = row.repositories
+        assertNull(row.asks(web, row.folder, ids = true))
+        assertNull(row.asks(null, row.folder, ids = true))
+        for (at in listOf("/", row.folder + "/src", server.folder)) {
+            assertEquals(at, web, row.asks(web, at, ids = true))
+            assertEquals(at, row.id to row.folder, row.asks(null, at, ids = true)?.let { it.id to it.folder })
+            assertNull(at, row.asks(null, at, ids = false))
+        }
+        for (at in listOf("/", row.folder, server.folder)) assertEquals(at, server, row.asks(server, at, ids = true))
+        // What was opened so is one of its files still, and none of another row's.
+        val alone = row.copy(repositories = emptyList())
+        val own = checkNotNull(alone.asks(null, "/", ids = true))
+        assertTrue(own.isOf(alone) && server.isOf(row))
+        assertFalse(server.isOf(alone) || own.isOf(row.copy(id = "another", repositories = emptyList())) || own.isOf(null))
+        // Only another one than the workspace's own is named before the path.
+        assertEquals(listOf("src/a.rs", "src/a.rs", "server/src/a.rs", "src/a.rs"), listOf(own, web, server, null).map { it.named("src/a.rs") })
     }
 
     /** An agent that works in the folder above them names each file by its repository: that is the one Files opens from its tree. */

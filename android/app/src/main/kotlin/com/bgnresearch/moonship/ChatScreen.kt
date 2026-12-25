@@ -180,7 +180,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                 val place = session.repositories.place(file.path, session.workspaceFolder, room.folder(session))
                 when {
                     place == null -> host.notice = R.string.chat_file_elsewhere
-                    session.canFindFiles -> session.openFileTab(place.second, line = file.line, repository = place.first)
+                    session.openFileTab(place.second, line = file.line, repository = place.first) -> Unit
                     else -> state.fleet.open(ReviewPage(session, focus = place.second, repository = place.first))
                 }
             }

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -398,6 +399,30 @@ internal class SessionTopTest : Tour() {
         tap("undo-close-$other")
         waitFor("kept") { !owner.closing }
         assertEquals("notes.md", ui.runOnUiThread { owner.document?.path })
+    }
+
+    /** The Terminal went elsewhere before the file was pressed, or after: it opens as ever, and in one tab. */
+    @Test fun aFileOpensWhereverItsTerminalIs() {
+        begin()
+        open("notes")
+        freshShell()
+        val owner = open()
+        val folder = ui.runOnUiThread<String> { owner.facts.folder }
+        fun opens() {
+            main { assertTrue(owner.openFileTab("notes.md", line = 1)) }
+            ui.waitUntil(20_000) { ui.onAllNodesWithText("1:1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(listOf("notes.md"), ui.runOnUiThread<List<String>> { owner.documents.map { it.shown } })
+            main { owner.document = null }
+        }
+        opens()
+        assertNull(ui.runOnUiThread { owner.documents.single().repository })
+        run("cd / && echo else''where", "elsewhere")
+        waitFor("that it is", 20_000) { owner.facts.folder == "/" }
+        opens()
+        assertNotNull(ui.runOnUiThread { owner.documents.single().repository })
+        run("cd '$folder' && echo ba''ck", "back")
+        waitFor("that it is back", 20_000) { owner.facts.folder == folder }
+        opens()
     }
 
     @Test fun fullScreenLeavesTheWorkAloneAndItsWayOut() {

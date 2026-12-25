@@ -396,9 +396,11 @@ private fun StepBody(room: ChatRoom, session: Session, state: WorkspaceState, it
                 }
                 val rest = lines.size - DIFF
                 if (rest > 0) WordButton(pluralStringResource(R.plurals.chat_more_lines, rest, rest), "more-lines-${item.id}", Modifier.padding(horizontal = 12.dp)) {
-                    val what = json.optString("what")
-                    val of = session.repositories.holding(what, room.folder(session))
-                    state.fleet.open(if (of == null) ReviewPage(session, focus = what) else ReviewPage(session, focus = of.second, repository = of.first))
+                    val what = json.optString("what").lineSequence().first()
+                    val of = session.repositories.place(what, session.workspaceFolder, room.folder(session))
+                    // Of several files it is in Changes.
+                    if (changedFiles(diff) > 1) state.openChanges()
+                    else state.fleet.open(ReviewPage(session, focus = of?.second ?: what, repository = of?.first))
                 }
             }
         }

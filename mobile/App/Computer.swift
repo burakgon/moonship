@@ -120,6 +120,8 @@ final class Computer: Identifiable {
         get { Preferences.shared.tool }
         set { Preferences.shared.tool = newValue }
     }
+    /// The file whose changes were asked for, where the column shows them.
+    var diffAsked = DiffAsked()
     /// What of About was asked for, where the column shows it.
     var aboutAsked = AboutAsked()
     /// And of which repository the pull request.

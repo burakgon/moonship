@@ -317,10 +317,10 @@ extension Computer {
     }
 
     /// The path of an open file among those of all repositories: after the
-    /// name of its own, where that is another than the terminal is in.
+    /// name of its own, where that is another than the workspace's.
     func path(of draft: ProjectDraft, in terminal: Terminal) -> String {
         let one = repositories(of: terminal).first { SourceFile.same($0.folder, draft.root) }
-        guard let one, !SourceFile.same(one.folder, terminal.facts.folder) else { return draft.file.path }
+        guard let one, !SourceFile.same(one.folder, terminal.workspaceFolder) else { return draft.file.path }
         return one.name + "/" + draft.file.path
     }
 
@@ -332,7 +332,7 @@ extension Computer {
     }
 
     /// What files of a terminal's project are on: its own branch, or that of
-    /// the repository they were read in by its id.
+    /// the workspace or the repository they were read in by its id.
     struct Stand: Equatable { let branch: Data? }
 
     /// Nothing once they are no longer the terminal's.
@@ -341,8 +341,11 @@ extension Computer {
         if read.matches(greeting, terminal: terminal.id, folder: terminal.facts.folder) {
             return Stand(branch: terminal.workspaceBranch)
         }
-        let all = projects.row(for: terminal.id)?.workspace?.repos ?? []
-        return all.first { read.matches(greeting, of: $0.id) }.map { Stand(branch: Data($0.branch.utf8)) }
+        guard let row = projects.row(for: terminal.id)?.workspace else { return nil }
+        if let one = row.repos.first(where: { read.matches(greeting, of: $0.id) }) {
+            return Stand(branch: Data(one.branch.utf8))
+        }
+        return read.matches(greeting, of: row.id) ? Stand(branch: Data(row.branch.utf8)) : nil
     }
 
     /// Throws when a project's files are no longer those of the terminal.

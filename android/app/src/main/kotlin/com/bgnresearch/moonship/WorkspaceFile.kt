@@ -12,7 +12,7 @@ import com.bgnresearch.moonship.bridge.ProjectCatalog
 import com.bgnresearch.moonship.bridge.ProjectRepository
 
 /** Open tabs keep paths only. What is written in a file is a draft of its computer's, the same for every tab and page that shows it.
- * [repository]: another one of the project than that of the workspace's own folder, which the file is in. */
+ * [repository]: the one it is asked for by, as one of the project that is not in the workspace's own folder; none for a file of its Terminal's folder. */
 internal class WorkspaceFile(val owner: Session, val root: String, val path: String, val repository: ProjectRepository? = null) {
     val name = path.substringAfterLast('/')
     val absolute = root.trimEnd('/') + "/" + path
@@ -29,17 +29,20 @@ internal class WorkspaceFile(val owner: Session, val root: String, val path: Str
     }
 
     /** Its path after the name of its repository, where that is another one. */
-    val shown = if (repository == null) path else repository.name + "/" + path
+    val shown = repository.named(path)
 
     fun title(tabs: List<WorkspaceFile>): String = shortest(shown, tabs.filter { it !== this }.map { it.shown })
 
     /** It is still a file of its Terminal's workspace. */
-    private val stands get() = if (repository == null) owner.workspaceFolder == root else owner.repositories.any { it.id == repository.id }
+    private val stands get() = if (repository == null) owner.workspaceFolder == root else owner.reaches(repository)
+
+    /** The way it was opened leads to it still: by an id always does, by its Terminal only while that is in its folder. */
+    val leads get() = repository != null || owner.facts.folder == root
 
     fun takeCatalog(): ProjectCatalog? {
         val entry = catalog
         catalog = null
-        return entry?.takeIf { owner.host.connectionId == link && (repository != null || owner.facts.folder == root) }
+        return entry?.takeIf { owner.host.connectionId == link && leads }
     }
 
     fun select(listing: ProjectCatalog? = null, at: Int? = null) {
@@ -74,18 +77,26 @@ internal fun shortest(path: String, others: List<String>): String {
     return path.substring(at)
 }
 
-internal val Session.canFindFiles get() = !raw && active && !closing && !ended && host.interactive &&
-    host.sessions[id] === this && facts.folder.startsWith('/') && facts.folder == workspaceFolder
+private val Session.opensFiles get() = !raw && active && !closing && !ended && host.interactive && host.sessions[id] === this
 
-/** Opens a file of the workspace's folder in a tab of its own, or one of another [repository] of its project. */
-internal fun Session.openFileTab(path: String, listing: ProjectCatalog? = null, line: Int? = null, repository: ProjectRepository? = null) {
-    if (!canFindFiles || path.isBlank() || path.startsWith('/') || ".." in path.split('/')) return
-    val other = repository?.takeIf { it.folder != workspaceFolder }
-    val root = other?.folder ?: workspaceFolder
+internal val Session.canFindFiles get() = opensFiles && facts.folder.startsWith('/') && facts.folder == workspaceFolder
+
+/** Opens a file of the workspace's folder in a tab of its own, or one of another [repository] of its project; also while the Terminal is elsewhere, where the
+ * computer takes the id of either. Says whether it did. */
+internal fun Session.openFileTab(path: String, listing: ProjectCatalog? = null, line: Int? = null, repository: ProjectRepository? = null): Boolean {
+    if (!opensFiles || path.isBlank() || path.startsWith('/') || ".." in path.split('/')) return false
+    val root = repository?.folder ?: workspaceFolder
+    val open = host.projects.documents.firstOrNull { it.path == path && it.root == root }
+    val tab = open?.takeIf { it.dirty || it.leads } ?: run {
+        val by = asks(repository)
+        if (by == null && !canFindFiles) return false
+        val at = documents.indexOf(open)
+        open?.close()
+        WorkspaceFile(this, root, path, by).also { documents.add(if (at < 0) documents.size else at, it) }
+    }
     if (listing != null && listing.root == root && path in listing) host.projects.inspector(workspaceFolder).reveal(path, repositories.firstOrNull { it.folder == root })
-    val existing = host.projects.documents.firstOrNull { it.path == path && it.root == root }
-    val tab = existing ?: WorkspaceFile(this, root, path, other).also { documents.add(it) }
     tab.select(listing?.takeIf { tab.owner === this }, line)
+    return true
 }
 
 @Composable

@@ -9,6 +9,9 @@ struct ChatLink: Equatable {
     let path: String
     let line: Int?
 
+    /// A path as a step of the work names it, whatever it reads like.
+    init(path: String) { (self.path, line) = (path, nil) }
+
     init?(_ target: String) {
         var place = target[...]
         var line: Int?
@@ -118,17 +121,53 @@ extension EnvironmentValues {
 }
 
 extension Computer {
+    /// Of several repositories of the project the inner one that holds a file
+    /// a conversation names, with the file's path there. `folder`: where the
+    /// conversation is.
+    private func repository(
+        holding file: ChatLink, from folder: String, of terminal: Terminal
+    ) -> (one: ProjectRepository, path: String)? {
+        repositories(of: terminal).filter { !$0.isMissing }
+            .compactMap { one in file.inside(one.folder, from: folder).map { (one, $0) } }
+            .max { $0.0.folder.utf8.count < $1.0.folder.utf8.count }
+    }
+
+    /// The page with all that a step of a conversation changed: that of its
+    /// file, and Changes where it went over several. `folder`: where the
+    /// conversation is.
+    func changes(by step: ChatItem, from folder: String, in terminal: Terminal) -> WorkRoute {
+        let files = ChatChange.lines(step["diff"]?.string ?? "").count { $0.kind == .file || $0.kind == .gone }
+        guard files < 2, let path = step["what"]?.string?.split(whereSeparator: \.isNewline).first.map(String.init)
+        else { return WorkRoute(.changes, terminal, on: self) }
+        let file = ChatLink(path: path)
+        if let (one, path) = repository(holding: file, from: folder, of: terminal) {
+            return WorkRoute(.diff(path, of: nil), terminal, on: self, in: one.id.key)
+        }
+        let own = file.inside(terminal.workspaceFolder, from: folder)
+        return WorkRoute(.diff(own ?? path, of: nil), terminal, on: self)
+    }
+
+    /// The files among which a conversation names one: those of the inner
+    /// repository that holds it, else of the workspace's own folder, wherever
+    /// the terminal is by now. In that very folder they are the terminal's.
+    private func files(
+        with file: ChatLink, from folder: String, for terminal: Terminal, over bridge: Bridge
+    ) async throws -> ProjectFiles {
+        let row = projects.catalog?.holdsRepositories == true ? projects.row(for: terminal.id)?.workspace : nil
+        let place =
+            repository(holding: file, from: folder, of: terminal).map { (id: $0.one.id, folder: $0.one.folder) }
+            ?? row.flatMap { file.inside($0.folder, from: folder) == nil ? nil : (id: $0.id, folder: $0.folder) }
+        guard let place, !SourceFile.same(place.folder, terminal.facts.folder) else {
+            return try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
+        }
+        return try await bridge.projectFiles(of: place.id)
+    }
+
     /// Opens the file a link in an answer leads to as a tab of its own, at its
     /// line. `folder`: where the conversation is.
     func open(_ link: ChatLink, from folder: String, in terminal: Terminal) async throws {
         guard has(terminal), let bridge else { throw ProjectFileIssue.offline }
-        // Of several repositories of the project it is in the inner one.
-        let around = repositories(of: terminal).filter { !$0.isMissing && link.inside($0.folder, from: folder) != nil }
-            .max { $0.folder.utf8.count < $1.folder.utf8.count }
-        var files = try await bridge.projectFiles(terminal: terminal.id, in: terminal.facts.folder)
-        if let around, !SourceFile.same(around.folder, files.root) {
-            files = try await bridge.projectFiles(of: around.id)
-        }
+        let files = try await files(with: link, from: folder, for: terminal, over: bridge)
         try check(files, of: terminal)
         guard let path = link.inside(files.root, from: folder) else { throw ChatLinkElsewhere() }
         let file: ProjectDraft

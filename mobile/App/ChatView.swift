@@ -1018,8 +1018,8 @@ struct ChatStep: View {
         let ran = item["verb"]?.string == "run" ? item.copied : ""
         let printed = item["out"]?.string ?? ""
         let out = printed.lastIndex { !$0.isNewline }.map { String(printed[...$0]) } ?? ""
-        if let diff = item["diff"]?.string, !diff.isEmpty {
-            ChatDiff(diff: diff, host: host, terminal: terminal)
+        if item["diff"]?.string?.isEmpty == false {
+            ChatDiff(item: item, host: host, terminal: terminal)
         } else if !ran.isEmpty || !out.isEmpty {
             VStack(alignment: .leading, spacing: 9) {
                 if !ran.isEmpty {
@@ -1047,16 +1047,16 @@ struct ChatStep: View {
     }
 }
 
-/// A change as a step shows it: its first lines, coloured, and the rest in
-/// Changes.
+/// A change as a step shows it: its first lines, coloured, and the rest on
+/// the page of its file.
 struct ChatDiff: View {
-    let diff: String
+    let item: ChatItem
     let host: Computer
     let terminal: Terminal
     @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let lines = ChatChange.lines(diff).filter { !$0.heads }
+        let lines = ChatChange.lines(item["diff"]?.string ?? "").filter { !$0.heads }
         let shown = VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.prefix(12).enumerated()), id: \.offset) { _, line in
                 let ink = line.kind == .added ? Ink.added : line.kind == .removed ? Ink.removed : nil
@@ -1074,8 +1074,12 @@ struct ChatDiff: View {
                 ScrollView(.horizontal, showsIndicators: false) { shown.fixedSize(horizontal: true, vertical: false) }
             }
             if lines.count > 12 {
-                Button(ChatAsk.moreLines(lines.count - 12)) { fleet.open(.changes, of: terminal.id, on: host) }
-                    .chatFont(size: 13).padding(.top, 6)
+                Button(ChatAsk.moreLines(lines.count - 12)) {
+                    let all = host.changes(by: item, from: terminal.folder(of: terminal.chatFeed()), in: terminal)
+                    fleet.open(all.page, of: terminal.id, on: host, in: all.repository)
+                }
+                .chatFont(size: 13).padding(.top, 6)
+                .accessibilityIdentifier("chat-more-lines-" + item.id)
             }
         }
         .padding(12).background(Plane.raised, in: .rect(cornerRadius: 12))
@@ -1218,8 +1222,8 @@ struct ChatAskLine: View {
             VStack(alignment: .leading, spacing: 0) {
                 line
                 // An edit's answer opens to its change, as the step shows it.
-                if whole, let diff = item["diff"]?.string, !diff.isEmpty {
-                    ChatDiff(diff: diff, host: host, terminal: terminal).padding(.top, 4).padding(.bottom, ChatType.gap)
+                if whole, item["diff"]?.string?.isEmpty == false {
+                    ChatDiff(item: item, host: host, terminal: terminal).padding(.top, 4).padding(.bottom, ChatType.gap)
                 }
             }
         }
