@@ -213,6 +213,8 @@
             script.older = stand == "older"
             host.profile.name = script.name
             host.neighbours.script = script
+            // The computer itself has the same number before its first change.
+            host.neighbours.stop()
             host.neighbours.listed(script.number, on: host)
             if stand == "coming" {
                 Task {
