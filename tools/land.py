@@ -22,13 +22,14 @@ from road import Road, Step, Stop
 
 HERE = "target/parity/release/here.json"
 PHONES = tuple(f"mobile/{part}" for part in ("App", "Bridge", "Host", "Pictures", "Scripts", "Screens", "Shared", "UITests", "Info", "project", "README", "KULLANIM"))
-RELEASING = ("tools/land.py", "tools/release.py", "tools/road.py", "tools/test-road.py", "tools/version.py", "docs/releasing.md", ".github/")
+RELEASING = ("tools/land.py", "tools/release.py", "tools/road.py", "tools/test-land.py", "tools/test-release.py", "tools/test-road.py", "tools/test-suite.py", "tools/version.py", "docs/releasing.md", ".github/")
 TOLD = ("README.md", "CONTRIBUTING.md", "docs/")
 CODE = ("crates/", "Cargo", "mobile/Engine/")
 # What a result is made from, by the paths of the files: one that changes asks for a new one.
 PARTS = {
     "linux": lambda path: path.startswith("docs/cases/") or not path.startswith((*PHONES, *RELEASING, *TOLD, "android/", "tools/phone-words")),
     "mac": lambda path: PARTS["linux"](path),
+    "mac-units": lambda path: PARTS["linux"](path),
     "clippy-mac": lambda path: path.startswith(CODE),
     "android": lambda path: path.startswith((*CODE, "android/", "docs/cases/", "tools/phone-words")),
     # The tables of its words are read whole by the check of the words, and no type is made from them.
@@ -79,6 +80,7 @@ class Land:
         self.home = pathlib.Path(self.conf.get("home", first))
         self.passed = self.home / "target/parity/passed"
         self.stands = dict(one.split(": ", 1) for one in stands)
+        self.untried = {}
 
     def onto_main(self):
         if git(self.tree, "status", "--porcelain"):
@@ -100,7 +102,7 @@ class Land:
         return len(words)
 
     def wanted(self):
-        """The Mac's own suite is tried by a release (tools/release.py): it takes the whole Mac."""
+        """The Mac's whole suite is tried by a release (tools/release.py): it takes the Mac to itself. What of it opens no window is tried here too, as mac-units."""
         return [part for part, made_of in PARTS.items() if part != "mac" and any(made_of(file) for file in self.files)]
 
     def kept(self, part):
@@ -119,6 +121,9 @@ class Land:
                 said = hand.run(*words)
             except Stop as why:
                 said = f"{why}\n"
+            if why := re.search(r"^NOT TRIED: (.*)$", said, re.M):
+                self.untried[part] = why.group(1)
+                return f"NOT TRIED: {why.group(1)}"
             log = re.findall(r"log: (\S+)", said)
             whole = pathlib.Path(log[-1]).read_text(errors="replace") if log and pathlib.Path(log[-1]).exists() else said
             passed, left, stand = self.keep(part, self.head, whole, log[-1] if log else str(hand.log.name), lambda name: self.again(hand, part, name))
@@ -183,12 +188,14 @@ def main():
     print(f"{count} commits, {len(land.files)} files, to be tried with: {', '.join(parts) or 'nothing'}", flush=True)
     if asked.push:
         os.environ["RELEASE_STEP"] = "1"  # Something waits for this: a computer that others use too may let it go first.
-    trials = [Step(part, land.trial(part), budget={"linux": 600, "clippy-mac": 120, "android": 420, "iphone": 180}[part]) for part in parts]
+    trials = [Step(part, land.trial(part), budget={"linux": 600, "mac-units": 480, "clippy-mac": 120, "android": 420, "iphone": 180}[part]) for part in parts]
     checks = [Step("range", land.range, budget=20), Step("words", land.words, budget=10)]
     last = Step("push", land.push, needs=tuple(step.name for step in [*checks, *trials])) if asked.push else \
         Step("ready", lambda hand: land.head, needs=tuple(step.name for step in [*checks, *trials]))
     road = Road(land.home / "target/parity/land" / land.head[:12], [*checks, *trials, last], root=land.tree, tell=lambda *words: print(*words, flush=True))
     there = road.walk(last.name)
+    for part, why in land.untried.items():
+        print(f"{part} NOT TRIED: {why}. Only the next release tries it.", flush=True)
     print(f"{land.head} {'is on main' if asked.push else 'may go onto main'}" if there else f"{land.head} is not on main", flush=True)
     sys.exit(0 if there else 1)
 

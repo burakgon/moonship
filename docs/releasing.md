@@ -25,13 +25,17 @@ A test that fell is run five times more by its name, so that you see at once whe
 
 A suite's result belongs to the content of the files it is made from, not to the commit. What passed when a branch was brought onto main (`tools/land.py`) is not run again, and neither is what passed on the commit under the version's own, as long as that changes nothing but numbers and notes.
 
+Within a suite the same goes for each test program (`tools/suite.py`). What it said counts again where the program itself, the `moonship` it starts, the files it may read and the system are the same to the byte, so a change to one unit test does not run the window tests again. What fell then has fallen still.
+
+As a branch lands, this Mac runs those of its tests that open no window. The others wait for a release, since they take the whole Mac. Where another has it at that moment, `land.py` says that they were not tried.
+
 The version's commit goes onto main first. Others may land on top of it while the release is still being made: it stays the commit that was tried. The files lie in a draft that nobody sees until the last step. That step compares every size and sum with GitHub's, sets the tag and opens the release.
 
 ## To try it
 
     tools/release.py 0.42.0 --trial look --notes notes.txt
 
-makes the packages of the commit you are on, with a key of their own that no installed Moonship trusts, and ends there. `python3 -I tools/test-release.py` goes the whole way to a public release against a GitHub of its own, and `python3 -I tools/test-road.py` tries what runs the steps.
+makes the packages of the commit you are on, with a key of their own that no installed Moonship trusts, and ends there. `python3 -I tools/test-release.py` goes the whole way to a public release against a GitHub of its own, `python3 -I tools/test-road.py` tries what runs the steps, and `tools/test-land.py` and `tools/test-suite.py` the two tools above.
 
 ## What it needs
 
@@ -42,7 +46,7 @@ An Apple silicon Mac with the Developer ID in its keychain, `notarytool`'s login
 | `home`, `build`, `public` | the checkout of main, the tree that releases are built in, and everybody's repository |
 | `there` | a program that runs the building steps on the Linux computer |
 | `place` | a file that is locked while something compiles or measures time on this Mac |
-| `linux`, `mac`, `clippy-mac`, `again` | what runs a suite, clippy for Macs, or one test five times |
+| `linux`, `mac`, `mac-units`, `clippy-mac`, `again` | what runs a suite, those tests of the Mac's that open no window, clippy for Macs, or one test five times |
 | `range` | what looks over the version's commit before others see it |
 | `update-mac`, `update-linux`, `computers` | the proofs: the last release takes this one, and other computers take their program from it |
 | `long` | the longer proofs, such as two versions side by side: each with the paths it is about, and a release runs it only where it changes one of them |
