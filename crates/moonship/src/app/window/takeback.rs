@@ -48,6 +48,11 @@ struct Checking {
     way: Way,
     asked: Option<String>,
     since: Instant,
+    /// Where the person was as they asked: only there it comes in front.
+    from: Standing,
+    /// It opens behind what they went to since: its Terminal, or why it has
+    /// none.
+    opens: Option<mpsc::Receiver<Result<u32, String>>>,
 }
 
 /// How long an answer to whether a copy can begin is waited for: one that
@@ -346,7 +351,8 @@ impl Viewer {
             if self.takeback.checking.len() >= 8 {
                 self.takeback.checking.remove(0);
             }
-            self.takeback.checking.push(Checking { route: self.connection.clone(), terminal, at: from.at, argv, way, asked, since: Instant::now() });
+            let (route, from, at) = (self.connection.clone(), self.standing(), from.at);
+            self.takeback.checking.push(Checking { route, terminal, at, argv, way, asked, since: Instant::now(), from, opens: None });
             return;
         }
         self.open_from(view, terminal, argv, way);
@@ -359,13 +365,16 @@ impl Viewer {
         for (route, terminal, answered) in self.talks.take_answered() {
             match answered {
                 Answered::Fork { at, result } => {
-                    let Some(place) = self.takeback.checking.iter().position(|c| c.route.same(&route) && c.terminal == terminal && c.at == at) else { continue };
+                    let Some(place) = self.takeback.checking.iter().position(|c| c.opens.is_none() && c.route.same(&route) && c.terminal == terminal && c.at == at) else { continue };
                     let checking = self.takeback.checking.remove(place);
                     let why = match result {
-                        Ok(()) if !route.same(&self.connection) => "Another computer came in front before it could begin: ask again.".to_owned(),
                         Ok(()) if checking.since.elapsed() > CHECKED => "The chat took too long to say whether it can go on from there: ask again.".to_owned(),
                         Ok(()) => {
-                            self.open_from(view, terminal, checking.argv, checking.way);
+                            if route.same(&self.connection) && self.stands_still(view, checking.from) {
+                                self.open_from(view, terminal, checking.argv, checking.way);
+                            } else {
+                                self.open_behind(checking);
+                            }
                             view.request_frame();
                             continue;
                         }
@@ -383,22 +392,64 @@ impl Viewer {
                 }
             }
         }
+        // Those that open behind: one that does not is told of in the chat
+        // it was asked in.
+        let mut failed = Vec::new();
+        self.takeback.checking.retain_mut(|one| {
+            let Some(opens) = &one.opens else { return true };
+            let why = match opens.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(Ok(_)) => return false,
+                Ok(Err(why)) => why,
+                Err(mpsc::TryRecvError::Disconnected) => "Could not confirm terminal.".to_owned(),
+            };
+            failed.push((one.route.clone(), one.terminal, one.asked.take(), why));
+            false
+        });
+        for (route, terminal, asked, why) in failed {
+            self.not_begun(&route, terminal, asked.as_deref(), &why);
+            view.request_frame();
+        }
     }
 
-    /// Starts `argv`, a copy of the chat of `terminal`, in its workspace: a
-    /// side question in a Split to its right.
-    fn open_from(&mut self, view: View, terminal: u32, argv: Vec<String>, way: Way) {
-        let Some(bar) = &self.bar else { return };
-        let (_, start, env) = self.connection.shell(&self.settings);
+    /// What starts `argv`, a copy of the chat of `terminal`, in its
+    /// workspace: a side question in a Split to its right. Its computer is
+    /// not asked to look at it.
+    fn copy_request(&self, route: &Connection, terminal: u32, argv: Vec<String>, way: Way) -> Option<Request> {
+        let bar = self.bar_at(route)?;
+        let (_, start, env) = route.shell(&self.settings);
+        let cwd = bar.works_in(terminal).or_else(|| bar.held_folder()).map_or(start, str::to_owned);
         if way == Way::Side {
-            let cwd = bar.works_in(terminal).map(str::to_owned).unwrap_or(start);
-            self.start_terminal(view, Request::Beside { id: terminal, side: 1, argv, cwd, env }, Some("side question"));
-            return;
+            return Some(Request::Beside { id: terminal, side: 1, argv, cwd, env, focus: false });
         }
         let workspace = bar.projects.workspace(terminal).filter(|_| bar.projects.ready).cloned();
-        let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
-        self.set_aside();
-        self.start_terminal(view, request, Some(if way == Way::Fork { "fork" } else { "continuation" }));
+        Some(Self::request_in(bar, route, workspace, argv, cwd, env))
+    }
+
+    /// Starts it, and goes there.
+    fn open_from(&mut self, view: View, terminal: u32, argv: Vec<String>, way: Way) {
+        let Some(request) = self.copy_request(&self.connection, terminal, argv, way) else { return };
+        if way != Way::Side {
+            self.set_aside();
+        }
+        self.start_terminal(view, request, Some(match way {
+            Way::Fork => "fork",
+            Way::Side => "side question",
+            Way::Continue => "continuation",
+        }));
+    }
+
+    /// Starts one the person did not wait for: it is in the list, and what
+    /// they went to stays in front.
+    fn open_behind(&mut self, mut one: Checking) {
+        let request = self.copy_request(&one.route, one.terminal, std::mem::take(&mut one.argv), one.way);
+        let to = if one.route.same(&self.connection) { Some(self.requests.clone()) } else { self.fleet.requests(&one.route) };
+        let (tell, opens) = mpsc::channel();
+        if let (Some(request), Some(to)) = (request, to) {
+            let _ = to.send((request, Some(Asker::Opened(tell))));
+        }
+        one.opens = Some(opens);
+        self.takeback.checking.push(one);
     }
 }
 

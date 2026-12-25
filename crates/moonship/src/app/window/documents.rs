@@ -158,6 +158,12 @@ impl Viewer {
             .or_else(|| self.pull_in_front().filter(|_| self.pull_focus))
     }
 
+    /// The same, also while a card is over it that gives it back.
+    pub(super) fn document_here(&self) -> Option<u64> {
+        let aside = self.editors.behind.filter(|behind| !behind.terminal_focus);
+        self.active_document().or(aside.map(|behind| behind.key))
+    }
+
     pub(super) fn resume_review(&mut self, view: View, workspace: &str) -> bool {
         let here = |review: &Changes| review.connection.same(&self.connection) && review.home.workspace == workspace;
         let Some(i) = self.editors.reviews.iter().position(here) else { return false };

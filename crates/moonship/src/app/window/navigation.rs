@@ -10,6 +10,17 @@ pub(super) struct Spot {
     pub document: Option<u64>,
 }
 
+/// Where the person is in a window: what is in front of it, and what over
+/// or beside that has the keys. A card goes away again, and is no place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Standing {
+    front: Option<u32>,
+    document: Option<u64>,
+    /// New work, Scheduled Tasks, Pull Requests, a project's actions.
+    pages: [bool; 4],
+    panel: bool,
+}
+
 /// What in the list or the strip is pressed, until it is let go of there.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Held {
@@ -31,6 +42,21 @@ impl Viewer {
         {
             self.trail.visit(Spot { terminal, document });
         }
+    }
+
+    pub(super) fn standing(&self) -> Standing {
+        Standing {
+            front: self.bar.as_ref().and_then(Bar::selection),
+            document: self.document_here(),
+            pages: [self.starting.writing(), self.tasks_page.is_some(), self.pulls_page.is_some(), self.desk.page.is_some()],
+            panel: self.panel_has_keys(),
+        }
+    }
+
+    /// Whether the person is still where they were, and on the way nowhere
+    /// else: only then may what was asked for there take the front.
+    pub(super) fn stands_still(&self, view: View, at: Standing) -> bool {
+        self.standing() == at && !self.front_on_its_way() && windows::in_front().is_none_or(|front| front == view)
     }
 
     pub(super) fn restore_workspace(&mut self, view: View, id: u32) {

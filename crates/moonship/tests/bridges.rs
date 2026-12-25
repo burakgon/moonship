@@ -442,6 +442,9 @@ while (1) {
     }
     # Before 0.40 the list knows no answer that was seen.
     elsif ($data =~ /^.{4}\x82/s) { $data =~ s/^(.{9}\x04\0\0\0)seen/$1-een/s; $data =~ s/(\x05\0\0\0)kinds/$1-inds/g if $before31 }
+    # Before 0.42 it looks at every Pane it opens beside another: four more
+    # than a side's number are none.
+    elsif ($data =~ /^.{4}\x1b.{4}[\x04-\x07]\0\0\0/s) { substr($data, 9, 1) = "\x09" }
     # An earlier computer does not tell what goes with a project it removes.
     elsif ($data =~ /^.{4}\x38\x03\0\0\0\x06\0\0\0remove/s) { substr($data, 13, 1) = "-" }
     elsif ($data =~ /^.{4}\x38/s) { for my $word (@asks) { my $n = pack "V", length $word; $data =~ s/^(.{9}\Q$n\E)$word/$1 . "-" . substr($word, 1)/se } }

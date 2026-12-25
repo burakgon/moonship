@@ -131,6 +131,23 @@ fn splitting_a_pane_on_another_computer_uses_the_saved_workspace_after_cd() {
     until(|| there.ok(&["read", "2"]).contains(folder.to_str().unwrap()));
 }
 
+/// Four more than a side's number opens a Pane there and looks at nothing:
+/// what was in front stays. No number above those is a side.
+#[test]
+fn a_pane_opened_beside_another_can_leave_the_front_where_it_is() {
+    let (there, here) = (Host::new(), Host::new());
+    here.bridge_to(&there);
+    assert_eq!(there.ok(&["open", "--", "cat"]), "1");
+    assert_eq!(there.ok(&["open", "--", "cat"]), "2");
+    there.ok(&["focus", "2"]);
+    assert_eq!(here.client(27, &[1, 5, 0, 0, 0]).read(), [1, 3, 0, 0, 0]);
+    assert_eq!(there.ok(&["layout"]), "split row(1:1,3:1)\ntab 2\nfocus 2");
+    assert_eq!(here.client(27, &[1, 1, 0, 0, 0]).read(), [1, 4, 0, 0, 0]);
+    assert_eq!(there.ok(&["layout"]), "split row(1:1,4:1,3:2)\ntab 2\nfocus 4");
+    let refused = here.client(27, &[1, 8, 0, 0, 0]).read();
+    assert!(String::from_utf8_lossy(&refused).ends_with("no terminal 1, or no such side"), "{refused:?}");
+}
+
 #[test]
 fn a_shell_can_still_split_if_projects_became_unreadable_during_handoff() {
     let (there, here) = (Host::new(), Host::new());

@@ -478,6 +478,30 @@ fn a_pi_in_a_terminal_is_given_what_it_needs_from_the_pencil_on_and_goes_back() 
     until(|| host.ok(&["read", &id]).contains("back again"));
 }
 
+/// What the first line of a fork says, and that of a side question.
+const FORKED: &str = "Forked from a conversation with Pi after this answer. What is said here does not go there.";
+const ASIDE: &str = "A side question: what is said here does not go into the conversation beside it.";
+
+/// The pointer over the answer that says `words`, once Fork is under it: its
+/// id.
+#[track_caller]
+fn answered(app: &mut App, words: &str) -> String {
+    let said = |scene: &str| Some(scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(&format!(" {words}")))?.split(' ').nth(1)?.to_owned());
+    until(|| said(&app.scene()).is_some());
+    let scene = app.scene();
+    let answer = said(&scene).unwrap();
+    let [x, y, w, h] = rect_of(&scene, &format!("talk-text {answer} "));
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    see(app, &format!("\ntalk-under {answer}/fork "));
+    answer
+}
+
+/// Types `words` in the field of the chat in front, and sends them.
+fn send(app: &mut App, words: &str) {
+    app.ask(&format!("commit {words}"));
+    press(app, 0x24, 0, ["\r"; 3]);
+}
+
 /// Fork stands under the answers of a Pi in its Terminal as in every chat
 /// that has it, and a question is asked beside it: each goes on with a Pi of
 /// its own, from what was said up to there. Nothing is typed in the Terminal
@@ -495,25 +519,12 @@ fn the_answers_of_a_pi_in_a_terminal_are_forked_and_asked_beside() {
     let mut app = open(&host);
     app.ask("focus in");
     show_chat(&mut app, "You said: two");
-    let first = |app: &mut App| {
-        let scene = app.scene();
-        let line = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(" You said: one")).unwrap_or_else(|| panic!("no answer: {scene}"));
-        let answer = line.split(' ').nth(1).unwrap().to_owned();
-        let [x, y, w, h] = rect_of(&scene, &format!("talk-text {answer} "));
-        app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
-        answer
-    };
-    let answer = first(&mut app);
-    see(&mut app, &format!("\ntalk-under {answer}/fork "));
-    pictures(&mut app, "pi-answer", |app| drop(first(app)));
-    first(&mut app);
+    answered(&mut app, "You said: one");
+    pictures(&mut app, "pi-answer", |app| drop(answered(app, "You said: one")));
+    let answer = answered(&mut app, "You said: one");
     app.click(&format!("talk-under {answer}/fork"));
-    see(&mut app, "Forked from a conversation with Pi after this answer. What is said here does not go there.");
+    see(&mut app, FORKED);
     assert!(app.scene().contains("You said: one") && !app.scene().contains("You said: two"), "{}", app.scene());
-    let send = |app: &mut App, words: &str| {
-        app.ask(&format!("commit {words}"));
-        press(app, 0x24, 0, ["\r"; 3]);
-    };
     send(&mut app, "on from there");
     see(&mut app, "You said: on from there");
     pictures(&mut app, "pi-forked", |_| {});
@@ -521,7 +532,7 @@ fn the_answers_of_a_pi_in_a_terminal_are_forked_and_asked_beside() {
     see(&mut app, "You said: two");
     send(&mut app, "/btw is it safe?");
     see(&mut app, "You said: is it safe?");
-    assert!(app.scene().replace('⏎', " ").contains("A side question: what is said here does not go into the conversation beside it."), "{}", app.scene());
+    assert!(app.scene().replace('⏎', " ").contains(ASIDE), "{}", app.scene());
     pictures(&mut app, "pi-beside", |_| {});
     let said = std::fs::read_to_string(host.0.join("pi.log")).unwrap();
     let copied: Vec<&str> = said.lines().filter_map(|line| line.strip_prefix("copied ")).collect();
@@ -547,10 +558,6 @@ fn a_chat_with_pi_goes_back_and_begins_anew_as_every_chat_does() {
     let mut app = open(&host);
     app.ask("focus in");
     see(&mut app, "\ntalk-composer ");
-    let send = |app: &mut App, words: &str| {
-        app.ask(&format!("commit {words}"));
-        press(app, 0x24, 0, ["\r"; 3]);
-    };
     for words in ["one", "two"] {
         send(&mut app, words);
         see(&mut app, &format!("You said: {words}"));
@@ -591,4 +598,212 @@ fn a_chat_with_pi_goes_back_and_begins_anew_as_every_chat_does() {
     pictures(&mut app, "pi-own-new", |_| {});
     // The one that went back alone began with something said, all of it.
     assert_eq!(told("holds"), [r#"["one","You said: one","two","You said: two"]"#]);
+}
+
+/// The chat of a Pi in a Terminal of another computer, in front of a window
+/// with both, and a way there that can be made to wait: what the chat's
+/// program is asked it answers late then, as with a long conversation to
+/// read first.
+struct Far {
+    pair: Pair,
+    app: App,
+    /// Its Terminal, and that of the other workspace there.
+    id: String,
+    atlas: String,
+}
+
+impl Far {
+    fn new() -> Self {
+        // What this end says goes through a program that can be stopped.
+        Self::over(Pair::through("/bin/sh -c 'echo $$ >> \"$HOME/said\"; exec cat' | ", ""))
+    }
+
+    fn over(pair: Pair) -> Self {
+        for name in ["pi", ".local/bin/pi"] {
+            install_in(&pair.there, name, include_str!("../chat/pi-tui.pl"));
+            install_in(&pair.there, &format!("{name}-rpc"), include_str!("../chat/pi.pl"));
+        }
+        let (id, say) = typed(&pair.there, "pi", include_str!("../chat/pi-tui.pl"));
+        say("pi", "pi stand-in");
+        for words in ["one", "two"] {
+            say(words, &format!("You said: {words}"));
+        }
+        drop(say);
+        let mut app = super::computers::both(&pair);
+        let atlas = app.row("studio.Atlas").unwrap().terminal;
+        // The other end tells of itself meanwhile, as one does that is slow
+        // and not gone.
+        pair.there.ok(&["open", "--tab", "--", "sh", "-c", r"while :; do printf '\033]0;%s\007' $((i=i+1)); sleep 0.2; done"]);
+        pair.there.ok(&["focus", &id]);
+        app.back_to("studio.Orbit");
+        see(&mut app, &format!("\npane {id} "));
+        app.ask("focus in");
+        show_chat(&mut app, "You said: two");
+        Self { pair, app, id, atlas }
+    }
+
+    /// Has the way there wait, or go on.
+    fn waits(&self, waits: bool) {
+        let says = std::fs::read_to_string(self.pair.here.0.join("said")).unwrap().lines().last().unwrap().to_owned();
+        assert!(Command::new("/bin/kill").args([if waits { "-STOP" } else { "-CONT" }, &says]).status().unwrap().success());
+    }
+
+    fn layout(&self) -> String {
+        self.pair.there.ok(&["layout"])
+    }
+
+    /// Waits until this is in front of all that is there.
+    #[track_caller]
+    fn comes_in_front(&self, id: &str) {
+        until(|| self.layout().contains(&format!("\nfocus {id}\n")));
+    }
+
+    /// Forks the chat from its first answer, and does `meanwhile` before its
+    /// program can say that it may: the fork's Terminal.
+    fn forks(&mut self, meanwhile: impl FnOnce(&mut App)) -> String {
+        let tabs = |far: &Self| far.layout().lines().filter_map(|line| line.strip_prefix("tab ").map(str::to_owned)).collect::<Vec<_>>();
+        let (answer, before) = (answered(&mut self.app, "You said: one"), tabs(self));
+        self.waits(true);
+        self.app.click(&format!("talk-under {answer}/fork"));
+        meanwhile(&mut self.app);
+        self.waits(false);
+        let mut fork = None;
+        until(|| {
+            fork = tabs(self).into_iter().find(|id| !before.contains(id));
+            fork.is_some()
+        });
+        fork.unwrap()
+    }
+
+    /// Asks `question` beside the chat in the same way: its Terminal.
+    fn asks_beside(&mut self, question: &str, meanwhile: impl FnOnce(&mut App)) -> String {
+        let beside = |far: &Self| Some(far.layout().split_once(&format!("split row({}:1,", far.id))?.1.split(':').next()?.to_owned());
+        let before = beside(self);
+        self.waits(true);
+        send(&mut self.app, &format!("/btw {question}"));
+        meanwhile(&mut self.app);
+        self.waits(false);
+        until(|| beside(self) != before);
+        beside(self).unwrap()
+    }
+
+    /// Asserts that the other workspace there is in front and stays there,
+    /// with what is typed.
+    #[track_caller]
+    fn stays_in_atlas(&mut self) {
+        super::computers::works_in(&mut self.app, &self.pair, "studio.Atlas", &self.atlas, "mine");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let (layout, scene) = (self.layout(), self.app.scene());
+        assert!(layout.contains(&format!("\nfocus {}\n", self.atlas)) && scene.contains(&format!("\npane {} ", self.atlas)), "{layout}{scene}");
+    }
+}
+
+/// Before a fork begins, its chat's program reads what the agent wrote down,
+/// which takes its time with a long conversation or on another computer. Who
+/// goes to another Terminal meanwhile stays there, and the fork is in the
+/// list.
+#[test]
+fn a_fork_that_takes_its_time_leaves_in_front_what_one_went_to() {
+    let mut far = Far::new();
+    let fork = far.forks(|app| app.back_to("studio.Atlas"));
+    far.stays_in_atlas();
+    see(&mut far.app, &format!("\nagent studio.{fork} "));
+    // Who stays goes to it.
+    far.app.back_to("studio.Orbit");
+    let fork = far.forks(|_| ());
+    far.comes_in_front(&fork);
+    see(&mut far.app, FORKED);
+}
+
+/// Who went to another computer, to the page new work is written on or to
+/// another window stays there as well.
+#[test]
+fn a_fork_leaves_in_front_another_computer_a_page_and_another_window() {
+    use super::own_window::{keys_to, open, project};
+    let mut far = Far::new();
+    let own = open(&mut far.app, &project(&far.pair.there, "Atlas"));
+    keys_to(&mut far.app, Some(1));
+    let chat = format!("\npane {} ", far.id);
+    for (to, stays) in [("computer", "\npane 2 "), ("page", "\nnew-workspace page "), ("window", chat.as_str())] {
+        far.app.back_to("studio.Orbit");
+        see(&mut far.app, &chat);
+        far.forks(|app| match to {
+            "computer" => app.back_to("local.Atlas"),
+            "page" => drop(app.ask("command 81")),
+            _ => keys_to(app, Some(own)),
+        });
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let scene = far.app.scene();
+        assert!(scene.contains(stays) && scene.contains("active-computer local ") == (to == "computer"), "{to}: {scene}");
+    }
+    let layout = far.layout();
+    assert!(layout.contains(&format!("\nfocus {}\n", far.id)), "{layout}");
+}
+
+/// One that is asked for over a file comes in front as well, and so does a
+/// side question: the card it is chosen in gives the file back before the
+/// chat's program answers.
+#[test]
+fn what_goes_on_from_a_chat_under_a_file_comes_in_front() {
+    let mut far = Far::new();
+    std::fs::write(far.pair.there.0.join("Orbit/notes.txt"), "Notes\n").unwrap();
+    super::along::open_file(&mut far.app, "notes.txt");
+    for (words, command, says) in [("fork from", "Fork from the Last Answer", FORKED), ("ask on", "Ask on the Side", ASIDE)] {
+        far.waits(true);
+        far.app.search(words);
+        far.app.pick(command);
+        see(&mut far.app, "\nfiles-lines ");
+        far.waits(false);
+        until(|| far.app.scene().replace('⏎', " ").contains(says));
+        // Back to the chat, and to the file over it.
+        far.pair.there.ok(&["focus", &far.id]);
+        see(&mut far.app, &format!("\npane {} ", far.id));
+        far.app.click("file-tab notes.txt");
+        see(&mut far.app, "\nfiles-lines ");
+    }
+}
+
+/// The same of a side question, which opens beside its chat.
+#[test]
+fn a_side_question_that_takes_its_time_leaves_in_front_what_one_went_to() {
+    let mut far = Far::new();
+    far.asks_beside("is it safe?", |app| app.back_to("studio.Atlas"));
+    far.stays_in_atlas();
+    see(&mut far.app, " Side question | You said: is it safe?\n");
+    far.app.back_to("studio.Orbit");
+    until(|| far.app.scene().replace('⏎', " ").contains(ASIDE));
+    let side = far.asks_beside("and is this?", |_| ());
+    far.comes_in_front(&side);
+    see(&mut far.app, " Side question | You said: and is this?\n");
+}
+
+/// One that could not begin there is told of in its chat, with the question
+/// in the field again.
+#[test]
+fn a_side_question_that_did_not_begin_behind_says_so_in_its_chat() {
+    let mut far = Far::new();
+    for name in ["pi", ".local/bin/pi"] {
+        std::fs::remove_file(far.pair.there.0.join(name)).unwrap();
+    }
+    far.waits(true);
+    send(&mut far.app, "/btw is it safe?");
+    until(|| composer(&mut far.app).is_empty());
+    far.app.back_to("studio.Atlas");
+    far.waits(false);
+    far.stays_in_atlas();
+    far.app.back_to("studio.Orbit");
+    see(&mut far.app, "Pi is not installed on this computer, so it cannot start as a chat.");
+    assert_eq!(composer(&mut far.app), "/btw is it safe?");
+}
+
+/// A computer of before looks at each Split it opens, and knows no word not
+/// to: a side question begins there as it did.
+#[test]
+fn a_side_question_begins_on_a_computer_of_before_too() {
+    let mut far = Far::over(Pair::through(&Pair::as_of("0.37")[0], ""));
+    send(&mut far.app, "/btw is it safe?");
+    see(&mut far.app, " Side question | You said: is it safe?\n");
+    let layout = far.layout();
+    let side = layout.split_once(&format!("split row({}:1,", far.id)).and_then(|(_, rest)| rest.split(':').next());
+    far.comes_in_front(side.unwrap_or_else(|| panic!("{layout}")));
 }

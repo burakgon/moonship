@@ -1293,6 +1293,9 @@ line with the files it changed, at most 48 KB, and the files as they are now); `
 effort chosen in that chat, unless its start says others; its mode is that of every new chat (rule 7), not that chat's.
 `--draft TEXT` puts words in its field, unsent; `--first TEXT` sends them. Its hello has
 `"from":{"chat","at","as","agent","name"}`, and `draft` until a message is sent in it.
+A window goes to a copy only while the person is still where they asked for it as the answer to `fork-check` comes. Who
+went to another tab, page, computer or window meanwhile stays there: the copy opens all the same and is in the list, a side
+question beside its chat (0.42).
 Since 0.38 CHAT may be the chat of a conversation that goes on in its Terminal, for each of these. Its id, in the hello,
 is one for as long as the agent's program there runs, whichever follower serves it. The new chat's program asks that one
 what was said, `{"key","do":"copy","at":ITEM,"from":N}` → `{"re","items":[…],"copy"?:{…}}`: the items from the `from`th on,

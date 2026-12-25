@@ -314,8 +314,10 @@ pub enum Request {
     Clear { id: u32 },
     /// Open a Terminal running `argv` in the folder Terminal `id`'s program
     /// works in, or in `cwd` if that is not known, as a Pane on a side of
-    /// it (as `Join` numbers sides), and look at it: answered `Opened`.
-    Beside { id: u32, side: u32, argv: Vec<String>, cwd: String, env: Vec<String> },
+    /// it (as `Join` numbers sides), and look at it if `focus` is set:
+    /// answered `Opened`. One not looked at has its side's number and 4,
+    /// which a Core of before 0.42 refuses as no side.
+    Beside { id: u32, side: u32, argv: Vec<String>, cwd: String, env: Vec<String>, focus: bool },
     /// The text of Terminal `id`'s history and screen, as Select All copies
     /// it (`vt::Screen::all_text`): answered `Text`.
     Text { id: u32 },
@@ -711,7 +713,7 @@ impl Request {
                 &mut w
             }
             Request::Clear { id } => w.tag(26).u32(*id),
-            Request::Beside { id, side, argv, cwd, env } => w.tag(27).u32(*id).u32(*side).strs(argv).str(cwd).strs(env),
+            Request::Beside { id, side, argv, cwd, env, focus } => w.tag(27).u32(*id).u32(side + if *focus { 0 } else { 4 }).strs(argv).str(cwd).strs(env),
             Request::Text { id } => w.tag(28).u32(*id),
             Request::Rename { id, name } => w.tag(29).u32(*id).str(name),
             Request::Balance { id } => w.tag(30).u32(*id),
@@ -779,7 +781,11 @@ impl Request {
                 count: r.u32().is_some_and(|count| count != 0),
             },
             26 => Request::Clear { id: r.u32()? },
-            27 => Request::Beside { id: r.u32()?, side: r.u32()?, argv: r.strs()?, cwd: r.str()?, env: r.strs()? },
+            27 => {
+                let (id, side) = (r.u32()?, r.u32()?);
+                let focus = !(4..8).contains(&side);
+                Request::Beside { id, side: if focus { side } else { side - 4 }, argv: r.strs()?, cwd: r.str()?, env: r.strs()?, focus }
+            }
             28 => Request::Text { id: r.u32()? },
             29 => Request::Rename { id: r.u32()?, name: r.str()? },
             30 => Request::Balance { id: r.u32()? },

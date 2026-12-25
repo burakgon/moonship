@@ -434,10 +434,13 @@ impl Viewer {
         if self.blocking_dialog() || self.starting.writing() {
             return false;
         }
-        self.project_actions.opening.is_some()
-            || self.project_actions.failure.is_some()
-            || self.fleet.connecting_to().is_some()
-            || self.given.coming()
+        self.front_on_its_way() || self.project_actions.failure.is_some()
+    }
+
+    /// Whether something else is to come in front in a moment: a Terminal,
+    /// another computer, the page of a folder.
+    pub(in super::super) fn front_on_its_way(&self) -> bool {
+        self.project_actions.opening.is_some() || self.fleet.connecting_to().is_some() || self.given.coming()
     }
 
     // A shortcut can arrive before the first restored layout. Resolving

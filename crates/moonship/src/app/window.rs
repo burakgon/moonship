@@ -112,7 +112,7 @@ use super::find_bar::FindBar;
 use super::naming::{Field, Named, Prompt};
 use super::changes::{Changes, Home, Notebooks, Outcome};
 use super::trail::Trail;
-use navigation::Spot;
+use navigation::{Spot, Standing};
 use super::connection::Connection;
 use super::hook_card::HookCard;
 use super::icons;
@@ -911,6 +911,13 @@ fn write(
             continue;
         }
         let reply = match request {
+            // One of before 0.42 looks at every Pane it opens beside another.
+            Request::Beside { id, side, argv, cwd, env, focus: false }
+                if matches!(Reply::decode(&reply), Some(Reply::Failed { reason }) if reason.ends_with("no such side")) =>
+            {
+                waiting.push_front((Request::Beside { id, side, argv, cwd, env, focus: true }, asker));
+                continue;
+            }
             // A Core of before Panes opened beside opens a Terminal of its own.
             Request::Beside { argv, cwd, env, .. } | Request::Helper { argv, cwd, env, .. } if refused(&reply) => {
                 waiting.push_front((Request::Open { argv, cwd, env }, asker));
@@ -3679,17 +3686,23 @@ impl Viewer {
     /// `start`.
     fn agent_request(&self, workspace: Option<super::projects::Workspace>, argv: Vec<String>, start: String, env: Vec<String>) -> Option<Request> {
         let bar = self.bar.as_ref()?;
-        let here = bar.focus().and_then(|id| bar.works_in(id)).or_else(|| bar.held_folder()).unwrap_or_default().to_owned();
+        let here = bar.focus().and_then(|id| bar.works_in(id)).or_else(|| bar.held_folder()).map_or(start, str::to_owned);
+        Some(Self::request_in(bar, &self.connection, workspace, argv, here, env))
+    }
+
+    /// The same on the computer whose list is `bar`: with no workspace in
+    /// the folder `here`.
+    fn request_in(bar: &Bar, route: &Connection, workspace: Option<super::projects::Workspace>, argv: Vec<String>, here: String, env: Vec<String>) -> Request {
         // Another computer of before 0.17 looks for an agent outside its
         // PATH only when it is asked by folder.
         let shared = |ws: &super::projects::Workspace| bar.projects.workspaces.iter().filter(|other| other.folder == ws.folder).count() > 1;
-        let named = bar.projects.named_workspaces && (bar.projects.tasks || !self.connection.remote() || workspace.as_ref().is_some_and(shared));
-        Some(match workspace {
+        let named = bar.projects.named_workspaces && (bar.projects.tasks || !route.remote() || workspace.as_ref().is_some_and(shared));
+        match workspace {
             Some(ws) if named => Request::WorkspaceProgram { workspace: ws.id, argv, cwd: ws.folder, env },
             // The workspace is found by its folder.
             Some(ws) if !ws.folder.is_empty() => Request::Open { argv, cwd: ws.folder, env },
-            _ => Request::Open { argv, cwd: if here.is_empty() { start } else { here }, env },
-        })
+            _ => Request::Open { argv, cwd: here, env },
+        }
     }
 
     /// Opens a shell beside the Terminal keys go to, on a side as `Join`
@@ -3721,7 +3734,7 @@ impl Viewer {
     /// `id`, in its folder, on a side as `Join` numbers them, and shows it.
     fn open_beside(&mut self, view: View, id: u32, side: u32) {
         let (argv, cwd, env) = self.connection.shell(&self.settings);
-        self.start_terminal(view, Request::Beside { id, side, argv, cwd, env }, None);
+        self.start_terminal(view, Request::Beside { id, side, argv, cwd, env, focus: true }, None);
     }
 
     /// Step through the active workspace, wrapping at either end.
