@@ -462,7 +462,7 @@ pub(super) fn join(mut core: UnixStream, row: &str, id: &str, from: Option<Key>)
     // One that an earlier joining made, of which the Core was not told: the
     // power went then, or the window that made it. It goes on from there.
     let left = making::left(&point.sought(&within, path.clone(), &branch), |folder| in_place(work, folder));
-    let there = making::branches(Path::new(&one.folder)).map_err(&named)?;
+    let there = making::branches(Path::new(&one.folder)).map_err(named)?;
     if let Some(known) = making::clash(&there, &branch).filter(|_| left.is_none()) {
         return Err(format!("{} has a branch {known} already. Rename or delete it there first.", one.name));
     }
