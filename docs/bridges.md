@@ -27,7 +27,9 @@ follows it, and you can write another. Moonship signs in with your own SSH;
 your keys stay where they are. If the connection fails, the card tells you
 why and keeps what you typed. The address also takes `--port`, `--identity`,
 `--host-key-alias` and `--bin`, for a Moonship that is not where its
-installer puts it.
+installer puts it. With **Set up its agents too** the agents over there know
+Moonship from the start; it is ticked where
+[yours here](agents.md#set-your-agents-up) do.
 
 A computer without Moonship is no obstacle. The card says so, and
 **Install and Connect** puts it there and goes on: one program of 26 MB, in

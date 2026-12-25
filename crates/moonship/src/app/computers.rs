@@ -227,6 +227,8 @@ enum Spot {
     Phone,
     Address,
     Name,
+    /// The tick that a computer's agents are set up as it is added.
+    SetUp,
     Back,
     Main,
     Network,
@@ -256,12 +258,15 @@ pub struct Form {
     tried: Option<(String, String)>,
     /// The saved computer was connected: saving connects it again.
     reconnect: bool,
+    /// Whether its agents are set up too, as the person ticked it; none
+    /// where they left it as it stood.
+    pub set_up: Option<bool>,
 }
 
 impl Form {
     fn adding() -> Self {
         let field = || TextField::new(String::new(), false);
-        Self { editing: None, address: field(), name: field(), named: false, says: None, sent: None, tried: None, reconnect: false }
+        Self { editing: None, address: field(), name: field(), named: false, says: None, sent: None, tried: None, reconnect: false, set_up: None }
     }
 
     fn editing(machine: &Machine) -> Self {
@@ -274,6 +279,7 @@ impl Form {
             sent: None,
             tried: None,
             reconnect: machine.link.connected(),
+            set_up: None,
         }
     }
 
@@ -486,6 +492,9 @@ pub struct Computers {
     top: f64,
     /// How Moonship on the computers stands, as the Sidebar tells it.
     pub others: Option<Others>,
+    /// Whether the agents of a computer that is added are set up unless its
+    /// tick is taken off: as this computer's are.
+    pub sets_up: bool,
     /// The paired phones, under the computers.
     pub phones: Phones,
     /// The phones being read, or one's access being taken back: what was
@@ -510,6 +519,7 @@ const CAPTION: f64 = 18.;
 const ADDRESS: &str = "SSH address";
 const NAME: &str = "Name in the list";
 const ADDRESS_EXAMPLE: &str = "dev@studio.local, or a name from ~/.ssh/config";
+const SET_UP: &str = "Set up its agents too";
 
 struct Layout {
     card: Rect,
@@ -652,7 +662,7 @@ impl Computers {
     }
 
     pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
-        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0., others: None, phones: Phones::default(), phones_job: None, phones_read: None }
+        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0., others: None, sets_up: false, phones: Phones::default(), phones_job: None, phones_read: None }
     }
 
     /// Back from a form or a phone's code to the list, keeping what was
@@ -1012,20 +1022,26 @@ impl Computers {
         let (mut title, mut gap) = (px(38.), px(16.));
         // The captions over the fields give way last.
         let mut caption = px(CAPTION);
-        let room = |title: i32, gap: i32, lines: usize, caption: i32| px(18. + 40. + 10. + 40. + 44. + 18.) + 2 * caption + gap + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
-        if room(title, gap, all, caption) > most {
+        // Of one that is added, whether its agents are set up, under its
+        // name; in the lowest window it goes as it stands, unseen.
+        let mut tick = if form.editing.is_none() { px(12. + 22.) } else { 0 };
+        let room = |title: i32, gap: i32, lines: usize, caption: i32, tick: i32| px(18. + 40. + 10. + 40. + 44. + 18.) + tick + 2 * caption + gap + title + if lines > 0 { px(10.) + px(LINE) * lines as i32 } else { 0 };
+        if room(title, gap, all, caption, tick) > most {
             gap = px(10.);
         }
-        while room(title, gap, lines.len(), caption) > most && lines.len() > usize::from(form.says.is_some()) {
+        while room(title, gap, lines.len(), caption, tick) > most && lines.len() > usize::from(form.says.is_some()) {
             lines.pop();
         }
-        if room(title, gap, lines.len(), caption) > most {
+        if room(title, gap, lines.len(), caption, tick) > most {
             title = 0;
             lines = wrap(&hint, Style::Message, f64::from(inner - px(4.)) / scale);
-            if room(title, gap, usize::from(form.says.is_some()), caption) > most {
+            if room(title, gap, usize::from(form.says.is_some()), caption, tick) > most {
                 caption = 0;
             }
-            while room(title, gap, lines.len(), caption) > most && !lines.is_empty() {
+            if room(title, gap, usize::from(form.says.is_some()), caption, tick) > most {
+                tick = 0;
+            }
+            while room(title, gap, lines.len(), caption, tick) > most && !lines.is_empty() {
                 lines.pop();
             }
         }
@@ -1036,7 +1052,7 @@ impl Computers {
             let rest: Vec<_> = hint.split_whitespace().skip(before).collect();
             *lines.last_mut().unwrap() = rest.join(" ");
         }
-        let height = room(title, gap, lines.len(), caption).min(most);
+        let height = room(title, gap, lines.len(), caption, tick).min(most);
         let card = picker::place(size, scale, height);
         let mut y = card.y + px(18.);
         let title = (title > 0).then(|| Rect { x, y, width: inner, height: px(24.) });
@@ -1044,6 +1060,8 @@ impl Computers {
         let address = Rect { x, y: y + caption, width: inner, height: px(FIELD) };
         let name = Rect { y: address.y + px(FIELD + 10.) + caption, ..address };
         y = name.y + name.height;
+        let set_up = (tick > 0).then(|| Rect { x: x + px(2.), y: y + tick - px(22.), width: px(24.) + wide(Style::Quiet, SET_UP, scale) + px(4.), height: px(22.) });
+        y += tick;
         let mut said = vec![];
         if !lines.is_empty() {
             y += px(10.);
@@ -1062,7 +1080,8 @@ impl Computers {
         let main = width(Style::Heading, &label).max(px(76.));
         let main = Rect { x: x + inner - main, y: buttons, width: main, height: px(30.) };
         let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
-        let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
+        let mut spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
+        spots.extend(set_up.map(|r| (Spot::SetUp, r)));
         Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale, captions: caption > 0, way: None, phones: None, head: None, groups: vec![], boxes: vec![] }
     }
 
@@ -1172,9 +1191,10 @@ impl Computers {
             Face::Form(form) => {
                 let mut spots = vec![Spot::Address];
                 if form.editing.is_none() {
-                    spots.push(Spot::Name);
+                    spots.extend([Spot::Name, Spot::SetUp]);
                 }
                 spots.extend([Spot::Back, Spot::Main]);
+                spots.retain(|spot| layout.rect(spot).is_some());
                 spots
             }
             Face::Phone(_) => layout.spots.iter().map(|(spot, _)| spot.clone()).collect(),
@@ -1446,6 +1466,12 @@ impl Computers {
             Spot::Back => self.back(machines),
             Spot::Main => self.main(machines),
             Spot::Address | Spot::Name => Outcome::Stay,
+            Spot::SetUp => {
+                if let Face::Form(form) = &mut self.face {
+                    form.set_up = Some(!form.set_up.unwrap_or(self.sets_up));
+                }
+                Outcome::Stay
+            }
             Spot::Revoke(key) => match &self.phones {
                 Phones::Paired(phones) => phones.iter().find(|phone| &phone.key() == key).map_or(Outcome::Stay, |phone| Outcome::Revoke(phone.clone())),
                 _ => Outcome::Stay,
@@ -1793,6 +1819,11 @@ impl Computers {
                 caret = Some(at);
             }
         }
+        if let Some(r) = layout.rect(&Spot::SetUp) {
+            let state = super::look::State::hover(self.lit(&Spot::SetUp)).focused(self.focus == Some(Spot::SetUp));
+            super::look::check(p, Rect { y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.), ..r }, form.set_up.unwrap_or(self.sets_up), state, theme);
+            p.text(Rect { x: r.x + p.px(24.), width: r.width - p.px(24.), ..r }, SET_UP, Style::Quiet, Align::Start, c.label);
+        }
         let (_, wrong) = form.hint();
         for (line, r) in &layout.lines {
             p.text(*r, line, Style::Message, Align::Start, if wrong { theme.status_label("error") } else { c.secondary });
@@ -1912,6 +1943,9 @@ impl Computers {
                     if spot == Spot::Address && field.value.is_empty() && field.composing.is_empty() {
                         let _ = writeln!(out, "computers-example address {} {ADDRESS_EXAMPLE}", self.text_room(&spot, r, scale));
                     }
+                }
+                if let Some(r) = layout.rect(&Spot::SetUp) {
+                    let _ = writeln!(out, "computers-set-up {r} {}{} {SET_UP}", if form.set_up.unwrap_or(self.sets_up) { "on" } else { "off" }, focus(&Spot::SetUp));
                 }
                 // Where its lines are drawn, if any, and all it says.
                 let (said, wrong) = form.hint();
@@ -2175,12 +2209,36 @@ mod tests {
         let described = card.describe(&machines, (1280, 800), 1.);
         assert!(described.contains(&format!("\ncomputers-caption address {over_address} SSH address\n")) && described.contains(&format!("\ncomputers-caption name {over_name} Name in the list\n")), "{described}");
         assert!(described.contains(" dev@studio.local, or a name from ~/.ssh/config\n"), "{described}");
-        // Edit keeps that saving connects it again.
+        assert!(described.contains(" off Set up its agents too\n"), "{described}");
+        // Edit keeps that saving connects it again, and asks nothing of its
+        // agents.
         card.edit(&machines[0]);
         let described = card.describe(&machines, (1280, 800), 1.);
+        assert!(!described.contains("computers-set-up "), "{described}");
         let hint = described.lines().find(|line| line.starts_with("computers-hint plain ")).unwrap();
         assert!(hint.ends_with(" 17 Moonship signs in with your own SSH; your keys stay where they are. Saving connects it again."), "{hint}");
         assert!(described.contains("\ncomputers-caption name ") && described.contains(" fixed "), "{described}");
+    }
+
+    #[test]
+    fn the_agents_of_a_new_computer_are_set_up_as_these_are_unless_the_tick_is_turned() {
+        let machines = [machine("studio", Link::Online)];
+        for by_itself in [false, true] {
+            let mut card = Computers::open(None, None);
+            card.sets_up = by_itself;
+            card.add();
+            let layout = card.lay_out(&machines, (1280, 800), 1.);
+            let set_up = |card: &Computers| if let Face::Form(form) = &card.face { form.set_up } else { None };
+            let says = |card: &Computers| card.describe(&machines, (1280, 800), 1.).lines().find_map(|line| line.strip_prefix("computers-set-up ").map(|line| line.contains(" on "))).unwrap();
+            // Left as it stands, it says nothing of its own.
+            assert_eq!((says(&card), set_up(&card)), (by_itself, None));
+            card.press(&Spot::SetUp, &layout, &machines, &machines);
+            assert_eq!((says(&card), set_up(&card)), (!by_itself, Some(!by_itself)));
+            // Tab goes to it after the name, and Return there connects.
+            card.focus = Some(Spot::SetUp);
+            let order = card.order_of(&machines, &layout);
+            assert!(order.windows(2).any(|two| two == [Spot::Name, Spot::SetUp]) && card.returns() == Spot::Main);
+        }
     }
 
     #[test]
@@ -2251,6 +2309,12 @@ mod tests {
                 for spot in [Spot::Address, Spot::Name, Spot::Back, Spot::Main] {
                     assert!(inside(layout.card, layout.rect(&spot).unwrap()), "{spot:?} {w}x{h}");
                 }
+                // The tick of its agents stands under its name, but in the
+                // lowest window.
+                let tick = layout.rect(&Spot::SetUp);
+                assert_eq!(tick.is_some(), h > 240., "{w}x{h}");
+                let name = layout.rect(&Spot::Name).unwrap();
+                assert!(tick.is_none_or(|tick| inside(layout.card, tick) && tick.y >= name.y + name.height && layout.lines.iter().all(|(_, r)| r.y >= tick.y + tick.height)), "{tick:?} {w}x{h}");
                 assert!(!layout.lines.is_empty(), "what went wrong is said at {w}x{h}");
                 let (name, main) = (layout.rect(&Spot::Name).unwrap(), layout.rect(&Spot::Main).unwrap());
                 assert!(name.y + name.height <= main.y && layout.lines.iter().all(|(_, r)| r.y + r.height <= main.y), "{w}x{h}");

@@ -413,6 +413,36 @@ fn a_shell_sets_the_agents_of_every_computer_up_and_an_agent_does_not() {
     assert!(told.contains("\"computer\":\"studio\"") && told.contains("\"computer\":\"attic\"") && !told.contains("\"never\""), "{told}");
 }
 
+/// The form of a new computer has a tick for its agents, on where this
+/// computer's are set up.
+#[test]
+fn a_computer_is_added_with_its_agents_unless_the_tick_is_taken_off() {
+    let mut lab = Computers::new(&[]);
+    lab.here.ok(&["skill", "setup"]);
+    lab.stands("shed", Has::This);
+    lab.stands("studio", Has::This);
+    let mut app = lab.window();
+    for (name, on) in [("studio", false), ("shed", true)] {
+        app.ask("computers");
+        app.click("computers-add");
+        until(|| line(&mut app, "computers-set-up").contains(" on "));
+        if !on {
+            app.click("computers-set-up");
+            until(|| line(&mut app, "computers-set-up").contains(" off "));
+        }
+        app.click("computers-field address");
+        app.ask(&format!("commit ada@{name}"));
+        app.click("computers-main");
+        until(|| app.scene().contains(&format!("active-computer {name} ")));
+        until(|| said(lab.there(name)) == Some(on));
+    }
+    has(lab.there("shed"), ALL_THERE);
+    assert_eq!(put_on(lab.there("studio")), Vec::<&str>::new());
+    // Nor does the Sidebar speak of the one that was left out.
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(foot(&mut app), "");
+}
+
 #[test]
 fn an_update_of_moonship_renews_it_in_every_folder_and_leaves_what_the_person_changed_or_took_away() {
     let host = Client::new();

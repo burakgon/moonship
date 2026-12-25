@@ -417,6 +417,11 @@ impl Fleet {
         self.hosts.iter().any(|host| host.name == name && host.state == "retrying")
     }
 
+    /// Whether it is just being added to the list.
+    fn adding(&self, name: &str) -> bool {
+        self.jobs.get(name).is_some_and(|job| matches!(job.doing, Doing::Add(..)))
+    }
+
     /// Whether a way to a computer that breaks is renewed by itself: it is
     /// connected, and nobody has that ended just now.
     fn renews(&self, name: &str) -> bool {
@@ -1095,12 +1100,20 @@ impl Viewer {
     /// hears, and a computer just added is shown.
     fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), Trouble>) {
         let asked = if doing == Doing::Connect { self.fleet.asked.remove(&name) } else { None };
-        if let (Doing::Remove, Ok(())) = (&doing, &result) {
-            self.not_owed(view, &name);
+        match (&doing, &result) {
+            (Doing::Add(..), Ok(())) => {
+                let form = self.computers.as_mut().and_then(|card| card.form_for(&name)).or(self.computer_draft.as_mut().filter(|draft| draft.sent() == Some(&name)));
+                let ticked = form.and_then(|form| form.set_up);
+                self.set_up_with(view, &name, ticked);
+            }
+            (Doing::Remove, Ok(())) => self.not_owed(view, &name),
+            _ => {}
         }
         match (doing, result) {
             (Doing::Add(..), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
                 self.leave_computers(view);
+                // There is nothing left to write for it.
+                self.computer_draft = None;
                 self.go_to_computer(view, name, Then::Show);
             }
             (Doing::Add(..), Ok(())) => {

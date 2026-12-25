@@ -20,6 +20,9 @@ pub(super) struct SetUps {
     offered: Vec<String>,
     /// Those that answer, and were told what they are owed.
     told: HashSet<String>,
+    /// Those of which it is being noted what the person ticked as they added
+    /// them: they are told after that.
+    noting: HashSet<String>,
     /// Those of the card that something else is under way for before they
     /// are asked: a newer Moonship, or a note that they are owed it.
     under_way: HashSet<String>,
@@ -36,6 +39,8 @@ enum Heard {
     Went(String, Result<String, String>),
     /// Something the card does not tell of did not go.
     Failed(String, String),
+    /// What the person ticked as they added it is noted.
+    Noted(String, Result<(), String>),
 }
 
 /// Whether an answer says that Codex is still to be told of the hook.
@@ -257,8 +262,19 @@ impl Viewer {
                 (Heard::Went(name, Err(why)) | Heard::Failed(name, why), _) => {
                     self.toast_failed(view, format!("The agents on {} were not set up. {why}", Self::set_up_place(&name)));
                 }
+                (Heard::Noted(name, went), _) => {
+                    self.fleet.set_ups.noting.remove(&name);
+                    if let Err(why) = went {
+                        self.toast_failed(view, format!("The agents on {} were not set up. {why}", Self::set_up_place(&name)));
+                    }
+                }
                 _ => {}
             }
+        }
+        // A computer that is added has its agents set up as these are.
+        let holds = self.set_up_holds();
+        if let Some(card) = &mut self.computers {
+            card.sets_up = holds;
         }
         if self.setting_up.is_some() || self.screen.is_some() {
             let machines = self.set_up_machines();
@@ -316,6 +332,27 @@ impl Viewer {
         }
     }
 
+    /// Whether the person said yes of this computer's agents.
+    fn set_up_holds(&self) -> bool {
+        self.set_up_of("local").is_some_and(|told| told.said == Some(true))
+    }
+
+    /// The person added a computer: whether its agents are set up too, as
+    /// they `ticked` it; none where they left it as it stood. It is told as
+    /// soon as that is noted, or as it comes back.
+    pub(in crate::app::window) fn set_up_with(&mut self, view: View, name: &str, ticked: Option<bool>) {
+        let holds = self.set_up_holds();
+        let yes = ticked.unwrap_or(holds);
+        // Left out where none is set up, it says nothing of that computer.
+        let Some((here, ..)) = self.heard_of("local").filter(|_| yes || holds) else { return };
+        let (here, name) = (here.clone(), name.to_owned());
+        self.fleet.set_ups.noting.insert(name.clone());
+        self.beside(view, move || {
+            let went = here.set_up(&["others", if yes { "yes" } else { "no" }, &name]).map(drop);
+            Some(Heard::Noted(name, went))
+        });
+    }
+
     /// A computer that was removed is owed nothing.
     pub(in crate::app::window) fn not_owed(&mut self, view: View, name: &str) {
         self.say_to(view, "local", &["others", "told", name]);
@@ -330,7 +367,8 @@ impl Viewer {
         let Some((here, ..)) = self.heard_of("local") else { return };
         let here = here.clone();
         for name in there {
-            if self.fleet.set_ups.told.contains(&name) {
+            // One that is just being added is told once its tick is noted.
+            if self.fleet.set_ups.told.contains(&name) || self.fleet.set_ups.noting.contains(&name) || self.fleet.adding(&name) {
                 continue;
             }
             let Some((there, ..)) = self.heard_of(&name) else { continue };
