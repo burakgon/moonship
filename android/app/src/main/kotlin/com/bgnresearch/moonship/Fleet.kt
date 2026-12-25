@@ -185,6 +185,10 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
         override fun onAvailable(network: Network) = changed()
         override fun onLost(network: Network) = changed()
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = changed()
+        /** Android keeps the network from an app that is out of sight, and gives it back a moment after the app is in front again. */
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            if (!blocked) changed()
+        }
         private fun changed() {
             viewModelScope.launch { refreshNetwork() }
         }
