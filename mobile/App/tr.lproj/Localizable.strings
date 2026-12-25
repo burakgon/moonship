@@ -1199,6 +1199,7 @@
 "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays." = "Ajan şu an bunu sormuyor. Yeniden sorunca yanıtlayın; seçtikleriniz ve yazdıklarınız kalır.";
 /* The shared kit (App/Kit): the words its pieces carry themselves. */
 "Rename Tab…" = "Yeniden Adlandır…";
+"Copy Terminal Number" = "Terminal Numarasını Kopyala";
 "Close Tab" = "Sekmeyi Kapat";
 /* The frame: what a place shows beside its list before a row is chosen. */
 "Choose a task" = "Bir görev seçin";

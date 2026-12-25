@@ -16,6 +16,7 @@
     <string name="session_rename">Rename…</string>
     <string name="session_rename_title">Rename Tab</string>
     <string name="session_rename_now">Rename</string>
+    <string name="session_copy_number">Copy Terminal Number</string>
     <string name="session_close_tab">Close Tab</string>
     <string name="session_close_file">Close File</string>
     <string name="session_close_title">Close “%1$s”?</string>

@@ -16,7 +16,7 @@ import com.bgnresearch.moonship.kit.PageMenu
 
 /** What a row of the session's menu does. */
 internal enum class SessionAct {
-    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Rename, Sleep, Close,
+    Changes, Files, Pull, Find, About, Browser, Screens, Full, AsChat, Rename, Number, Sleep, Close,
 }
 
 /** What the tab in front, its workspace and its computer can do now, and what stands beside a word of the menu. */
@@ -56,15 +56,22 @@ internal fun MenuRows.sessionRows(can: SessionOffers, actions: (MenuRows.() -> U
         if (actions != null) more(t(R.string.actions_title), G.Zap, "workspace-actions", rows = actions)
     }
     if (can.file) fileRows(!can.saving) { act(SessionAct.Close) }
-    else tabRows(can.named, { act(SessionAct.Rename) }, { sleepRow(it, can.sleep, can.say) { act(SessionAct.Sleep) } }) { act(SessionAct.Close) }
+    else tabRows(can.named, { act(SessionAct.Rename) }, { act(SessionAct.Number) }, { sleepRow(it, can.sleep, can.say) { act(SessionAct.Sleep) } }) { act(SessionAct.Close) }
 }
 
-/** What belongs to a tab itself, in "…" and at a long press on it: its name, whether its agent sleeps ([asleep]), its end. */
-internal fun MenuRows.tabRows(named: Boolean, rename: () -> Unit, asleep: MenuRows.(MenuGroup) -> Unit = {}, close: () -> Unit) = group {
-    if (named) item(t(R.string.session_rename), G.Pencil, "tab-rename", onClick = rename)
+/** What belongs to a tab itself, in "…" and at a long press on it: its name and its [number], which a Terminal over plain SSH has neither of, whether its agent
+ * sleeps ([asleep]), its end. */
+internal fun MenuRows.tabRows(named: Boolean, rename: () -> Unit, number: () -> Unit, asleep: MenuRows.(MenuGroup) -> Unit = {}, close: () -> Unit) = group {
+    if (named) {
+        item(t(R.string.session_rename), G.Pencil, "tab-rename", onClick = rename)
+        item(t(R.string.session_copy_number), G.Copy, "tab-number", onClick = number)
+    }
     asleep(this)
     item(t(R.string.session_close_tab), G.X, "tab-close", danger = true, onClick = close)
 }
+
+/** The number of this Terminal, which an agent is told to ask or to read it by. */
+internal fun Session.copyNumber() = host.app.copy(id.toString())
 
 /** The same for a file's tab. While the file is being saved it stays. */
 internal fun MenuRows.fileRows(enabled: Boolean, close: () -> Unit) = group {
@@ -163,6 +170,10 @@ private fun WorkspaceState.act(act: SessionAct, target: Target, room: ChatRoom?,
         SessionAct.Full -> host.full()
         SessionAct.AsChat -> continueAsChat(target)
         SessionAct.Rename -> rename = target
+        SessionAct.Number -> {
+            session.copyNumber()
+            host.notice = R.string.copied
+        }
         SessionAct.Sleep -> if (sleep != null) host.sleeping.act(fleet, sleep, ofList = false)
         SessionAct.Close -> if (document != null) document.close() else close(session)
     }

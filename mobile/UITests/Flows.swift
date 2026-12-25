@@ -4898,6 +4898,7 @@ final class Flows: XCTestCase {
         let restingID = resting.identifier
         resting.press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Rename Tab…"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Copy Terminal Number"].exists, app.debugDescription)
         XCTAssertTrue(app.buttons["Close Tab"].exists, app.debugDescription)
         capture("An agent's menu", fold: false)
         // Renamed from there, the row is called so.
@@ -5195,7 +5196,10 @@ final class Flows: XCTestCase {
             NSPredicate(format: "identifier IN %@", ["BottomOverflowBarButtonItem", "TopOverflowBarButtonItem"]))
         XCTAssertEqual(mores.allElementsBoundByIndex.filter(\.isHittable).count, 1, app.debugDescription)
         sessionMenu().tap()
-        for item in ["Changes", "Files", "Find", "Browser", "Screens", "Full Screen", "Rename Tab…", "Close Tab"] {
+        for item in [
+            "Changes", "Files", "Find", "Browser", "Screens", "Full Screen", "Rename Tab…", "Copy Terminal Number",
+            "Close Tab",
+        ] {
             XCTAssertTrue(app.buttons[item].firstMatch.waitForExistence(timeout: 3), item)
         }
         XCTAssertFalse(app.buttons["About"].exists)

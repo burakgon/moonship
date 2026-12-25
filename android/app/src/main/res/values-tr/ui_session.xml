@@ -16,6 +16,7 @@
     <string name="session_rename">Yeniden Adlandır…</string>
     <string name="session_rename_title">Sekmeyi Yeniden Adlandır</string>
     <string name="session_rename_now">Adlandır</string>
+    <string name="session_copy_number">Terminal Numarasını Kopyala</string>
     <string name="session_close_tab">Sekmeyi Kapat</string>
     <string name="session_close_file">Dosyayı Kapat</string>
     <string name="session_close_title">“%1$s” kapatılsın mı?</string>

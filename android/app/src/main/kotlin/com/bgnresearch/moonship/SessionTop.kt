@@ -71,7 +71,7 @@ internal fun SessionTop(state: WorkspaceState) = OneRow {
             val session = session(id)
             if (session != null) {
                 val sleeping = host.sleeping
-                tabRows(!session.raw, { state.rename = Target(session) }, { sleepRow(it, sleeping.offer(listOf(session.id)), sleeping::say) { offer ->
+                tabRows(!session.raw, { state.rename = Target(session) }, { session.copyNumber(); host.notice = R.string.copied }, { sleepRow(it, sleeping.offer(listOf(session.id)), sleeping::say) { offer ->
                     sleeping.act(state.fleet, offer, ofList = false)
                 } }) { state.close(session) }
             }

@@ -175,6 +175,10 @@ internal fun tabRows(page: ListPage, host: Computer, terminal: Int, mark: ListRo
         if (mark != null) markRows(page, host, mark, put)
         group {
             item(t(R.string.home_rename_tab), G.Pencil, "tab-rename") { ListFoot.renaming = Renaming(fleet.spot, host, tab = target) }
+            item(t(R.string.session_copy_number), G.Copy, "tab-number") {
+                session.copyNumber()
+                ListFoot.say(fleet.app.getString(R.string.copied), undo = null)
+            }
             if (mark != null) muteRow(this, host, mark)
             sleepRow(this, page, host, listOf(terminal))
         }

@@ -35,7 +35,7 @@ class SessionRowsTest {
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
             listOf("terminal-find", "workspace-browser", "workspace-screens", "workspace-full", "workspace-actions"),
-            listOf("tab-rename", "tab-close"),
+            listOf("tab-rename", "tab-number", "tab-close"),
         ), tags(rows))
         assertTrue(rows.groups.first().beside)
         assertEquals("+4 −1", rows.row("workspace-changes").note)
@@ -51,7 +51,7 @@ class SessionRowsTest {
         assertEquals(listOf(
             listOf("workspace-changes", "workspace-files", "workspace-pull"),
             listOf("chat-status", "workspace-browser", "workspace-screens", "workspace-full", "workspace-actions"),
-            listOf("tab-rename", "tab-close"),
+            listOf("tab-rename", "tab-number", "tab-close"),
         ), tags(rows))
         assertEquals(listOf(listOf("action-run-bench")), tags(rows.at(listOf("workspace-actions")).second))
         assertFalse("terminal-find" in everything(rows))
@@ -88,22 +88,22 @@ class SessionRowsTest {
     }
 
     @Test fun aLongPressOffersWhatTheMenuHasForTheTab() {
-        assertEquals(tags(session(SessionOffers())).last(), tags(menu { tabRows(true, {}) {} }).single())
-        assertEquals(tags(session(SessionOffers(named = false))).last(), tags(menu { tabRows(false, {}) {} }).single())
+        assertEquals(tags(session(SessionOffers())).last(), tags(menu { tabRows(true, {}, {}) {} }).single())
+        assertEquals(tags(session(SessionOffers(named = false))).last(), tags(menu { tabRows(false, {}, {}) {} }).single())
         assertEquals(tags(session(SessionOffers(file = true))).last(), tags(menu { fileRows(true) {} }).single())
     }
 
     /** Whether its agent sleeps comes last over what closes it, off with why under it where it cannot be put to sleep now. */
     @Test fun anAgentIsPutToSleepAndWokenLastBeforeItsTabCloses() {
         val rows = session(SessionOffers(sleep = SleepOffer.Put(listOf(7), alone = true)))
-        assertEquals(listOf("tab-rename", "agent-sleep", "tab-close"), tags(rows).last())
+        assertEquals(listOf("tab-rename", "tab-number", "agent-sleep", "tab-close"), tags(rows).last())
         rows.row("agent-sleep").run()
         assertEquals(listOf("Sleep"), ran)
-        assertEquals(listOf("tab-rename", "agent-wake", "tab-close"), tags(session(SessionOffers(chat = true, sleep = SleepOffer.Wake(listOf(7))))).last())
+        assertEquals(listOf("tab-rename", "tab-number", "agent-wake", "tab-close"), tags(session(SessionOffers(chat = true, sleep = SleepOffer.Wake(listOf(7))))).last())
         val works = session(SessionOffers(sleep = SleepOffer.Not("Working"), say = { "said $it" })).row("agent-sleep")
         assertEquals("said Working" to false, works.note to works.enabled)
         // At a long press on its tab as in the menu.
-        assertEquals(tags(rows).last(), tags(menu { tabRows(true, {}, { sleepRow(it, SleepOffer.Put(listOf(7), alone = true), { "" }) {} }) {} }).single())
+        assertEquals(tags(rows).last(), tags(menu { tabRows(true, {}, {}, { sleepRow(it, SleepOffer.Put(listOf(7), alone = true), { "" }) {} }) {} }).single())
     }
 
     // A project's actions

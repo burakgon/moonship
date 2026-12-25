@@ -1477,6 +1477,7 @@ struct WorkspaceList: View {
             if host.terminals[id] != nil {
                 Section {
                     Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
+                    CopyNumberItem(host: host, id: id, say: marking.say)
                     if let mark, host.keepsList { MuteItem(host: host, row: mark, marking: marking) }
                     SleepItem(host: host, terminals: [id], flat: !grouped, say: marking.say)
                 }

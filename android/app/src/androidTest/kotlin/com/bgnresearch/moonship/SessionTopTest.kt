@@ -1,5 +1,6 @@
 package com.bgnresearch.moonship
 
+import android.content.ClipboardManager
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -169,7 +170,7 @@ internal class SessionTopTest : Tour() {
         val (_, _, shell) = three()
         val talk = menu()
         assertFalse("terminal-find" in talk)
-        for (tag in listOf("workspace-changes", "workspace-files", "workspace-actions", "workspace-browser", "workspace-full", "tab-rename", "tab-close"))
+        for (tag in listOf("workspace-changes", "workspace-files", "workspace-actions", "workspace-browser", "workspace-full", "tab-rename", "tab-number", "tab-close"))
             assertTrue("$tag in $talk", tag in talk)
         // Its other form is changed at its foot, and nowhere else.
         assertFalse("as-chat" in talk)
@@ -184,6 +185,28 @@ internal class SessionTopTest : Tour() {
         gone("workspace-browser")
         // What is looked for is written in the row of this Terminal's keys.
         wait("terminal-find-field")
+    }
+
+    /** What an agent is told to ask or to read a Terminal by: from "…", from a long press on its tab, and on its agent's row in the list. */
+    @Test fun theNumberOfATerminalIsCopied() {
+        begin()
+        val (talk, _, shell) = three()
+        fun copies(id: Int) {
+            wait("tab-number")
+            tap("tab-number")
+            waitFor("the number of $id") { context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString() == "$id" }
+            fun said() = ui.onAllNodesWithText(context.getString(R.string.copied)).fetchSemanticsNodes().isNotEmpty()
+            ui.waitUntil(5_000) { said() }
+            ui.waitUntil(12_000) { !said() }
+        }
+        menu()
+        copies(ui.runOnUiThread<Int> { checkNotNull(host.selected) })
+        holdTab(shell)
+        copies(shell)
+        main { fleet.home() }
+        node("workspace-list").performScrollToNode(hasTestTag("agent-row-$talk"))
+        hold("agent-row-$talk")
+        copies(talk)
     }
 
     @Test fun aNameThatIsBeingTypedIsThereAfterAFold() {

@@ -95,11 +95,31 @@ struct TerminalMenu: View {
         }
         Button("Rename Tab…", systemImage: "pencil") { fleet.rename(id, on: host) }
         if let terminal = host.terminals[id] {
+            CopyNumberItem(host: host, id: id, say: fleet.sleepVoice(in: terminal))
             SleepItem(host: host, terminals: [id], say: fleet.sleepVoice(in: terminal))
         }
         Button("Close Tab", systemImage: "xmark", role: .destructive) {
             fleet.closeTab(host, id: id, file: false)
         }
+    }
+}
+
+/// Under a tab's name in its menu: the number of its Terminal, which an agent
+/// is told to ask or to read it by. Over plain SSH it has none.
+struct CopyNumberItem: View {
+    let host: Computer
+    let id: TerminalID
+    let say: SleepVoice
+
+    var body: some View {
+        if host.profile.mode == .moonship {
+            Button("Copy Terminal Number", systemImage: "doc.on.doc") { copy() }.accessibilityIdentifier("tab-number")
+        }
+    }
+
+    func copy(to board: UIPasteboard = .general) {
+        board.string = String(id)
+        _ = say(String(localized: "Copied"), false, nil)
     }
 }
 

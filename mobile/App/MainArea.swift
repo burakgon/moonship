@@ -408,6 +408,7 @@ struct SessionMenu: View, Equatable {
         }
         Section {
             Button("Rename Tab…", systemImage: "pencil") { fleet.rename(terminal.id, on: host) }
+            CopyNumberItem(host: host, id: terminal.id, say: fleet.sleepVoice(in: terminal))
             SleepItem(host: host, terminals: [terminal.id], say: fleet.sleepVoice(in: terminal))
             Button("Close Tab", systemImage: "xmark", role: .destructive) { fleet.closeTab(host, id: terminal.id) }
         }
