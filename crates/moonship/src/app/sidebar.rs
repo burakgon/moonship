@@ -37,6 +37,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::alerts::Heard;
 use super::card::{Paint, filled, tint};
@@ -233,6 +234,10 @@ impl Button {
 /// How many requests to look at a Terminal the Bar keeps waiting for: the
 /// oldest goes first.
 const ASKED: usize = 64;
+
+/// For how long the Core may tell a Terminal back that it was asked for while
+/// it had it in front already, as far as this window knew.
+const TOLD_BACK: Duration = Duration::from_secs(5);
 
 /// A divider between two parts of a row or a column the Main area shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -576,8 +581,10 @@ pub struct Bar {
     /// The Terminals the App asked the Core to look at, oldest first, that
     /// it has not told back yet. One told back is no news, and neither is
     /// one asked for before it: keys went on from there, to what is still
-    /// to come back.
-    asked: VecDeque<u32>,
+    /// to come back. One it had in front already, as far as this window knew,
+    /// comes back only if another window asked for its own just before: that
+    /// is waited for until then, or until another of its own comes in front.
+    asked: VecDeque<(u32, Option<Instant>)>,
     /// The Terminal keys go to, the Core told it or not yet.
     focus: Option<u32>,
     /// Where the one stands that is to be in front, until the Keeper that
@@ -1406,8 +1413,10 @@ impl Bar {
         // it was in front before.
         for front in std::mem::take(&mut told.fronts).into_iter().filter(|front| *front != told.sidebar.focus) {
             self.told_focus = front;
-            if let Some(at) = front.and_then(|id| self.asked.iter().position(|&asked| asked == id)) {
-                self.asked.drain(..=at);
+            match front.and_then(|id| self.asked_for(id)) {
+                Some(at) => drop(self.asked.drain(..=at)),
+                None if front.is_some_and(|id| self.has_here(id) == Some(true)) => self.asked.retain(|(_, until)| until.is_none()),
+                None => {}
             }
         }
         self.closing.follow(&told.sidebar);
@@ -1420,7 +1429,7 @@ impl Bar {
         let front = self.selection().and_then(|id| self.workspace_id(id).or_else(|| was(id))).map(str::to_owned);
         let following = now.focus != before
             && before.is_some_and(|id| now.contains(id))
-            && now.focus.is_some_and(|id| self.sidebar.contains(id) && !self.asked.contains(&id));
+            && now.focus.is_some_and(|id| self.sidebar.contains(id) && self.asked_for(id).is_none());
         let projects_changed = self.sidebar.projects_revision != now.projects_revision;
         match now {
             Cow::Owned(now) => self.sidebar = now,
@@ -1451,7 +1460,7 @@ impl Bar {
         // The Core may coalesce a focus and a close into one report.
         // A vanished choice must not swallow the return to its opener.
         if self.focus.is_some_and(|id| !self.sidebar.contains(id)) {
-            self.asked.retain(|&id| self.sidebar.contains(id));
+            self.asked.retain(|&(id, _)| self.sidebar.contains(id));
             self.focus = next;
         }
         let mut moved = false;
@@ -1461,10 +1470,10 @@ impl Bar {
         if self.sidebar.focus != self.told_focus && place.is_some() {
             self.told_focus = self.sidebar.focus;
             if let Some(id) = self.told_focus {
-                match self.asked.iter().position(|&asked| asked == id) {
+                match self.asked_for(id) {
                     Some(at) => {
                         self.asked.drain(..=at);
-                        if self.asked.is_empty() && place == Some(true) {
+                        if self.asked.iter().all(|(_, until)| until.is_some()) && place == Some(true) {
                             self.focus = Some(id);
                         }
                     }
@@ -1472,6 +1481,7 @@ impl Bar {
                     // as it is.
                     None if place == Some(false) || handed_on => {}
                     None => {
+                        self.asked.retain(|(_, until)| until.is_none());
                         self.focus = Some(id);
                         moved = true;
                     }
@@ -1917,16 +1927,22 @@ impl Bar {
 
     /// The Core is asked to look at Terminal `id`: it telling so is no news.
     pub(super) fn wants_focus(&mut self, id: u32) {
-        // It tells nothing back of the one it looks at already. Waited for
-        // all the same, that one would be no news either once a program asks
-        // for it, as often as its tab was pressed before.
-        if self.asked.back().copied().or_else(|| lock(&self.told).sidebar.focus) == Some(id) {
-            return;
-        }
+        // It tells nothing back of the one it looks at already, unless
+        // another window asked for its own meanwhile, which is soon known.
+        // Waited for on and on, that one would be no news either once a
+        // program asks for it, as often as its tab was pressed before.
+        let last = self.asked.iter().rev().find(|(_, until)| until.is_none()).map(|&(asked, _)| asked);
+        let looks = last.or_else(|| lock(&self.told).sidebar.focus) == Some(id);
+        self.asked.pop_back_if(|(asked, until)| *asked == id && until.is_some());
         if self.asked.len() == ASKED {
             self.asked.pop_front();
         }
-        self.asked.push_back(id);
+        self.asked.push_back((id, looks.then(|| Instant::now() + TOLD_BACK)));
+    }
+
+    /// Where Terminal `id` stands among those the Core still tells back.
+    fn asked_for(&self, id: u32) -> Option<usize> {
+        self.asked.iter().position(|&(asked, until)| asked == id && until.is_none_or(|until| Instant::now() < until))
     }
 
     /// The Terminals the Main area shows, the focused one's row, and where.

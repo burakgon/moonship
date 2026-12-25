@@ -429,6 +429,51 @@ mod tests {
         assert_eq!((bar.focus(), bar.told_focus), (Some(5), Some(2)));
     }
 
+    /// The main window shows a page right after another window asked for its
+    /// own Terminal, which this one has not heard of yet: the Core tells of
+    /// both, and nobody asked for the second one but this window.
+    #[test]
+    fn a_page_shown_here_stays_where_another_window_asked_for_its_own_just_before() {
+        let mut core = core();
+        let mut main = window(&core, MAIN, &[project("atlas")]);
+        let (page, _) = main.open_page(700, 1, Opening::Tab);
+        main.look_at(page);
+        for front in [5, 1] {
+            core.focus(front).unwrap();
+            assert_eq!(tell(&core, &mut main), Some(Update::Refresh));
+            assert_eq!((main.selection(), main.focus()), (Some(page), Some(1)), "{front}");
+        }
+        // Heard of at once, too.
+        main.look_at(page);
+        core.focus(5).unwrap();
+        lock(&main.told).hears(core.sidebar());
+        core.focus(1).unwrap();
+        tell(&core, &mut main);
+        assert_eq!(main.selection(), Some(page));
+        // Another tab pressed right after it stays in front meanwhile.
+        main.look_at(page);
+        main.look_at(2);
+        for front in [5, 1, 2] {
+            core.focus(front).unwrap();
+            assert_eq!((tell(&core, &mut main), main.selection()), (Some(Update::Refresh), Some(2)), "{front}");
+        }
+        // A program brings the Terminal in front of it: after another one of
+        // this window, or later.
+        core.focus(1).unwrap();
+        tell(&core, &mut main);
+        for (other, later) in [(2, false), (5, true)] {
+            main.look_at(page);
+            if later {
+                main.asked.back_mut().unwrap().1 = Some(Instant::now());
+            }
+            for front in [other, 1] {
+                core.focus(front).unwrap();
+                tell(&core, &mut main);
+            }
+            assert_eq!(main.selection(), Some(1), "{other}");
+        }
+    }
+
     #[test]
     fn a_workspace_is_in_its_own_window_else_in_its_projects_else_in_the_main_one() {
         let (orbit, atlas) = (project("orbit"), project("atlas"));
@@ -694,7 +739,7 @@ mod tests {
         assert_eq!(other.workspace_tabs().0, [vec![3], vec![9]]);
         // Looking at what is in another window is no way to have it here.
         main.look_at(9);
-        assert_eq!((main.focus(), main.asked.contains(&9)), (Some(8), false));
+        assert_eq!((main.focus(), main.asked_for(9)), (Some(8), None));
     }
 
     #[test]
