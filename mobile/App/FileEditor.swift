@@ -56,8 +56,7 @@ struct SourceEditor: UIViewRepresentable {
         editor.textContainer.lineFragmentPadding = 0
         editor.textContainerInset = .init(top: 8, left: Measure.margin, bottom: 16, right: Measure.margin)
         style(editor)
-        context.coordinator.show(text, in: editor)
-        if Range(selection, in: text) != nil { editor.selectedRange = selection }
+        context.coordinator.show(text, in: editor, at: selection)
         editor.delegate = context.coordinator
         editor.settle = { [top, begins, weak coordinator = context.coordinator] editor in
             coordinator?.arrive(editor, top: top)
@@ -121,10 +120,12 @@ struct SourceEditor: UIViewRepresentable {
 
         /// Puts a text in place of the one shown; what is read, and the
         /// caret, stay as near to where they were as the new text allows.
-        func show(_ text: String, in editor: SourceTextView) {
+        /// `place`: where the caret goes in a view that is only being made; of
+        /// itself it goes to the end of what is put in.
+        func show(_ text: String, in editor: SourceTextView, at place: NSRange? = nil) {
             shown = text
             guard !SourceFile.same(editor.text ?? "", text) else { return }
-            let caret = editor.selectedRange
+            let caret = place ?? editor.selectedRange
             let offset = editor.contentOffset
             replacing = true
             defer {
@@ -134,11 +135,11 @@ struct SourceEditor: UIViewRepresentable {
             editor.text = text
             editor.dress()
             editor.undoManager?.removeAllActions()
-            guard editor.window != nil else { return }
             let end = text.utf16.count
-            let place = min(caret.location, end)
-            let range = NSRange(location: place, length: min(caret.length, end - place))
+            let start = min(caret.location, end)
+            let range = NSRange(location: start, length: min(caret.length, end - start))
             editor.selectedRange = Range(range, in: text) == nil ? NSRange(location: 0, length: 0) : range
+            guard editor.window != nil else { return }
             editor.layoutIfNeeded()
             let last = editor.contentSize.height + editor.contentInset.bottom - editor.bounds.height
             editor.contentOffset.y = min(offset.y, max(-editor.contentInset.top, last))

@@ -1,5 +1,6 @@
 import Foundation
 import MoonshipBridge
+import SwiftUI
 import Testing
 
 @testable import Moonship
@@ -78,6 +79,9 @@ import Testing
         return try file(draft.file.path, at: draft.whole)
     }
 }
+
+/// The view that a page made of a file's text.
+@MainActor private final class Made { var editor: UITextView? }
 
 /// Waits until it holds, up to two seconds.
 @MainActor private func until(_ holds: () -> Bool) async {
@@ -675,6 +679,45 @@ struct FilesTests {
         #expect(await FoundFiles.match(rows, ProjectQuery("ilk sat").term).map(\.name) == ["İlk satır.txt"])
         #expect(await FoundFiles.match(rows, ProjectQuery("row.rs:12").term).map(\.name) == ["Row.rs", "arrow.rs"])
         #expect(await FoundFiles.match(rows, "").count == 5)
+    }
+
+    /// The page of an open file is made anew each time its tab is come back
+    /// to: the file stands where it was opened, or where its person went.
+    @Test func aFileStandsWhereItWasLeftWhenItIsComeBackTo() async throws {
+        let desk = Desk()
+        desk.put((1...200).map { "line \($0)\n" }.joined(), at: "/orbit/a.txt")
+        let draft = try desk.start("a.txt")
+        let scene = try #require(UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func comeBack() async throws -> UITextView {
+            let made = Made()
+            let page = SourceEditor(
+                text: Bindable(draft).text, generation: draft.generation, name: draft.name, insets: .init(),
+                selection: draft.selection, top: draft.top, remember: { draft.moved(to: $0) },
+                scrolled: { draft.top = $0 }, view: Binding(get: { made.editor }, set: { made.editor = $0 }),
+                position: .constant(.init()), typing: .constant(false))
+            window.rootViewController = UIHostingController(rootView: page.environment(Preferences.shared))
+            await until { made.editor != nil }
+            return try #require(made.editor)
+        }
+        func line(_ editor: UITextView) throws -> Int {
+            #expect(editor.selectedRange == draft.selection)
+            return try SourceSelection(draft.text, range: editor.selectedRange).first
+        }
+        #expect(try line(try await comeBack()) == 1)
+        #expect(try line(try await comeBack()) == 1)
+        draft.go(to: 120)
+        #expect(try line(try await comeBack()) == 120)
+        let editor = try await comeBack()
+        #expect(try line(editor) == 120)
+        editor.selectedRange = NSRange(location: SourceSelection.offset(40, in: draft.text), length: 0)
+        #expect(try line(try await comeBack()) == 40)
     }
 
     @Test func aLongFolderKeepsItsLastParts() {
