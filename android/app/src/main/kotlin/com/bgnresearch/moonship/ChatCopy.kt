@@ -26,9 +26,14 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
-/** What is copied of it: its words as they were written, or what a step ran or looked at, as its line shows it. */
+/** What is copied of it: its words as they were written, or what a step ran or looked at. A command leaves out the way into the chat's own folder, as its
+ * line does; one whose line has the way into another repository is copied as it ran. */
 internal val ChatItem.copied: String
-    get() = if (kind == "step") json.optString("short").ifEmpty { json.optString("what") } else text
+    get() {
+        if (kind != "step") return text
+        val (what, short) = json.optString("what") to json.optString("short")
+        return if (short.isNotEmpty() && (what.isEmpty() || what.endsWith(short))) short else what
+    }
 
 /** Copies what stands beside it, and says so for a moment: as large as a finger, in the room of its sign. [named]: the button of an answer, with its word
  * beside the sign. */

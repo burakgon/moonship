@@ -47,10 +47,15 @@ import Testing
         #expect(feet([turn(["ms": 900, "end": "stopped", "files": 1]), runs]) == ["files alone"])
     }
 
-    @Test func aStepIsCopiedAsItsLineNamesIt() {
+    @Test func aStepIsCopiedAsItRanButForTheWayIntoItsOwnFolder() {
         let step = ["id": "s", "kind": "step", "verb": "run", "what": "cd /w && make\nmake test"]
         #expect(item(step).copied == "cd /w && make\nmake test")
         #expect(item(step.merging(["short": "make\nmake test"]) { $1 }).copied == "make\nmake test")
+        // One that has the way to another repository in its line opens, and is copied, as it ran.
+        let there = ["what": #"cd "/w/acme/server" && npm test"#, "short": "cd ../server && npm test"]
+        #expect(item(step.merging(there) { $1 }).copied == #"cd "/w/acme/server" && npm test"#)
+        // Told by its line alone.
+        #expect(item(["id": "s", "kind": "step", "verb": "run", "short": "make"]).copied == "make")
     }
 
     @Test func howFullAConversationIsStandsInWords() {

@@ -146,10 +146,14 @@ class ChatRowsTest {
         assertEquals("foot", rows(turn(""","ms":900,"end":"stopped","files":1""") + "," + runs).last())
     }
 
-    @Test fun aStepIsCopiedAsItsLineNamesIt() {
+    @Test fun aStepIsCopiedAsItRanButForTheWayIntoItsOwnFolder() {
         val steps = items("""{"id":"a","kind":"step","at":1,"verb":"run","what":"cd /w && make\nmake test"},""" +
-            """{"id":"b","kind":"step","at":2,"verb":"run","what":"cd /w && make\nmake test","short":"make\nmake test"}""")
-        assertEquals(listOf("cd /w && make\nmake test", "make\nmake test"), steps.map { it.copied })
+            """{"id":"b","kind":"step","at":2,"verb":"run","what":"cd /w && make\nmake test","short":"make\nmake test"},""" +
+            // One that has the way to another repository in its line opens, and is copied, as it ran.
+            """{"id":"c","kind":"step","at":3,"verb":"run","what":"cd \"/w/acme/server\" && npm test","short":"cd ../server && npm test"},""" +
+            // Told by its line alone.
+            """{"id":"d","kind":"step","at":4,"verb":"run","short":"make"}""")
+        assertEquals(listOf("cd /w && make\nmake test", "make\nmake test", "cd \"/w/acme/server\" && npm test", "make"), steps.map { it.copied })
     }
 
     @Test fun howFullAConversationIsStandsInNumbers() {

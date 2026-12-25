@@ -42,10 +42,12 @@ struct ChatCopyButton: View {
 
 extension ChatItem {
     /// What is copied of it: its words as they were written, or what a step
-    /// ran or looked at, as its line shows it.
+    /// ran or looked at. A command leaves out the way into the chat's own
+    /// folder, as its line does; one whose line has the way into another
+    /// repository is copied as it ran.
     var copied: String {
         guard kind == "step" else { return text }
-        let short = self["short"]?.string ?? ""
-        return short.isEmpty ? self["what"]?.string ?? "" : short
+        let (what, short) = (self["what"]?.string ?? "", self["short"]?.string ?? "")
+        return !short.isEmpty && (what.isEmpty || what.hasSuffix(short)) ? short : what
     }
 }
