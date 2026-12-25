@@ -467,7 +467,54 @@ impl Files {
         self.opening_yields() && self.dialog == Dialog::None && self.pressed.is_none()
     }
     pub fn can_switch(&self) -> bool {
-        self.alongside_tree() && (self.opening.is_some() || (!self.busy() || self.checking()) && self.path().is_some())
+        // A save holds up nobody: its file waits for the answer behind its
+        // tab. Only to quit is what nothing comes between.
+        let stays = match self.pending.as_ref().map(|p| p.job) {
+            None | Some(Job::Check) => false,
+            Some(Job::Save(next)) => matches!(next, Some(Goal::Command(_))),
+            Some(_) => true,
+        };
+        self.alongside_tree() && (self.opening.is_some() || !stays && self.path().is_some())
+    }
+    pub fn saving(&self) -> bool {
+        matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)))
+    }
+    /// Whether an answer comes that it hears behind its tab too: of a save,
+    /// or of a look at the disk.
+    pub fn listens(&self) -> bool {
+        self.saving() || self.checking()
+    }
+    /// It is closed once it is saved, if it is being saved.
+    pub fn closes_once_saved(&mut self) -> bool {
+        let Some(Pending { job: Job::Save(next), .. }) = &mut self.pending else { return false };
+        next.get_or_insert(Goal::Close);
+        true
+    }
+    /// Whether it asks what is to become of what was typed in it.
+    pub fn asks(&self) -> bool {
+        self.dialog != Dialog::None
+    }
+    /// Hears what came for it behind its tab, and what there is to say of
+    /// words that could not be saved: of a conflict once the file is there
+    /// as it is on disk.
+    pub fn hear(&mut self, view: View, recent: &mut Recent) -> (Outcome, Option<String>) {
+        let outcome = self.wake(view, recent);
+        (outcome, self.not_saved().filter(|_| !self.listens()))
+    }
+    fn not_saved(&self) -> Option<String> {
+        let path = self.editor_path().filter(|_| self.dirty())?;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let why = match self.issue {
+            _ if self.outside.is_some() => "It changed on disk.",
+            None => return None,
+            Some(Issue::Conflict) => "It changed on disk.",
+            Some(Issue::Unknown) => return Some(format!("{name} may not be saved. Look at it before you save again.")),
+            Some(Issue::Offline) => "Its computer is not connected.",
+            Some(Issue::Protected) => "It could not be replaced safely.",
+            Some(Issue::Access) => "Check its permissions.",
+            Some(other) => other.message(),
+        };
+        Some(format!("{name} is not saved. {why}"))
     }
     /// A look for changes on disk, which nobody waits for.
     fn checking(&self) -> bool {
@@ -522,7 +569,11 @@ impl Files {
         if self.opening_yields() {
             self.give_up();
         }
-        self.stop_checking();
+        // Of what is typed in it a look at the disk is waited for: whether
+        // it can be saved.
+        if !self.dirty() {
+            self.stop_checking();
+        }
         self.relisted = false;
         self.terminal_focus=false;
         self.hover = None;
@@ -538,6 +589,20 @@ impl Files {
     pub fn in_window(&mut self, view: View) {
         if let Some(big) = self.big_mut() {
             big.wakes(view.waker());
+        }
+        // What was asked for wakes the window it was asked in.
+        if let Some(Pending { job, rx }) = self.pending.take() {
+            let (tx, next) = mpsc::channel();
+            let waker = view.waker();
+            let told = std::thread::Builder::new().name("file-moved".into()).spawn(move || {
+                if let Ok(answer) = rx.recv() {
+                    let _ = tx.send(answer);
+                }
+                waker.wake();
+            });
+            if told.is_ok() {
+                self.pending = Some(Pending { job, rx: next });
+            }
         }
     }
 
@@ -805,14 +870,19 @@ impl Files {
             return Outcome::Stay;
         }
         self.give_up();
-        if matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_))) {
-            return Outcome::Stay;
-        }
         if self.dialog != Dialog::None {
             return Outcome::Stay;
         }
+        let quits = Command::numbered(n) == Some(Command::Quit);
+        if let Some(Pending { job: Job::Save(next), .. }) = &mut self.pending {
+            // It is saved first. For anything else its tab keeps it.
+            if quits {
+                *next = Some(Goal::Command(n));
+            }
+            return if matches!(next, Some(Goal::Command(_))) { Outcome::Stay } else { Outcome::Command(n) };
+        }
         self.pending = None;
-        if Command::numbered(n) == Some(Command::Quit) {
+        if quits {
             self.leave(Goal::Command(n))
         } else {
             Outcome::Command(n)
@@ -956,7 +1026,8 @@ impl Files {
                     e.saved(d);
                     if e.dirty() {
                         self.say("New edits since saving");
-                        return Outcome::Stay;
+                        // Who closes it is asked about those too.
+                        return next.map_or(Outcome::Stay, |next| self.leave(next));
                     }
                     self.notice = None;
                     self.keep_edits(None, true);
@@ -1252,10 +1323,16 @@ impl Files {
         if a != Check {
             self.stop_checking();
         }
-        if self.busy() {
-            if matches!(self.pending.as_ref().map(|j| j.job), Some(Job::Save(_))) {
+        if self.saving() {
+            // One thing at a time is saved or read, and Close waits for it.
+            // To look at the file and to go on with it does not.
+            if a == Close {
+                self.closes_once_saved();
+            }
+            if matches!(a, Close | Save | SaveThen | Discard | Check | Refresh) {
                 return Outcome::Stay;
             }
+        } else if self.busy() {
             if a != Close && a != Cancel {
                 return Outcome::Stay;
             }

@@ -54,7 +54,8 @@ impl Viewer {
         let Some(bar) = &self.bar else { return };
         let tree = self.explorer.catalog(&self.connection, bar, at.terminal);
         if let Some(f) = &mut self.files {
-            if f.stand() == at && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) {
+            // One that is being saved goes on with that behind its tab.
+            if f.stand() == at && f.connection.same(&self.connection) && f.attached && f.is_within(within.as_ref()) && !f.saving() {
                 match tree {
                     Some(catalog) => f.select(view, catalog, &path, line),
                     None => f.select_own(view, path, line),
@@ -79,6 +80,16 @@ impl Viewer {
         )));
         self.pressed = None;
         view.request_frame();
+    }
+
+    /// A file there has something else in it now.
+    pub(super) fn file_saved(&mut self, view: View, connection: &Connection, at: &sidebar::Stand) {
+        self.explorer.refresh_changes(view, connection, &at.folder);
+        // The panel is read again with it: the last of Git's markers may
+        // have gone.
+        if let Some(ws) = self.bar.as_ref().filter(|_| connection.same(&self.connection)).and_then(|bar| bar.workspace_of(at.terminal)) {
+            self.shipping.files_changed(connection, &ws.id);
+        }
     }
 
     // A project card owns all text and composition until dismissed. Losing
@@ -135,13 +146,10 @@ impl Viewer {
             _ => return false,
         };
         if std::mem::take(&mut f.saved) {
-            self.explorer.refresh_changes(view, &f.connection, &f.folder);
-            // The panel is read again with it: the last of Git's markers may
-            // have gone.
-            if let Some(ws) = self.bar.as_ref().and_then(|bar| bar.workspace_of(f.id)) {
-                self.shipping.files_changed(&f.connection, &ws.id);
-            }
+            let (connection, at) = (f.connection.clone(), f.stand());
+            self.file_saved(view, &connection, &at);
         }
+        let Some(f) = &mut self.files else { return handled };
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
             reply_text(&view.pasteboard_text().unwrap_or_default())
         }

@@ -1190,6 +1190,148 @@ fn a_delayed_keyboard_open_stops_searching_at_return_and_reuses_the_parked_tab()
     assert!(pair.there.ok(&["read", &id]).trim().is_empty());
 }
 
+/// What the strip says of a file's tab: whether it is in front, and
+/// whether it holds something that is not saved.
+fn tab_of(app: &mut App, path: &str) -> Option<(bool, bool)> {
+    let row = format!("file-tab {path} ");
+    let scene = app.scene();
+    let words = scene.lines().find(|line| line.starts_with(&row))?.split(' ').rev().take(2).collect::<Vec<_>>();
+    Some((words[1] == "true", words[0] == "true"))
+}
+
+/// While a file is on its way to the disk of a computer that answers late,
+/// the window goes on: another tab, another file of the tree, a Terminal,
+/// the panel. The file waits behind its tab, which says when it is saved,
+/// and one that was closed meanwhile goes then.
+#[test]
+fn a_press_while_a_file_is_saved_on_a_slow_line_is_done_at_once() {
+    const NAVIGATION: &str = "Sources/Navigation.swift";
+    let pair = Pair::new();
+    let (id, doc) = fixture(&pair.there);
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1400 875");
+    app.show_files("folder Sources");
+    app.click("explorer-folder Sources");
+    app.show_files("file Sources/Navigation.swift");
+    app.click("explorer-file README.md");
+    ready(&mut app, "file-tab README.md ");
+    // Saves the file with these words alone, over a line that is held up
+    // until what this returns is let go: a few seconds, or it is taken for
+    // broken and begun anew.
+    let save = |app: &mut App, words: &str| {
+        if tab_of(app, NAVIGATION).is_none() {
+            app.click("explorer-file Sources/Navigation.swift");
+        } else {
+            app.click(&format!("file-tab {NAVIGATION}"));
+        }
+        until(|| tab_of(app, NAVIGATION) == Some((true, false)));
+        app.ask("select-all");
+        app.ask(&format!("commit {words}"));
+        let slow = pause_bridge(&pair);
+        key(app, 1, b's');
+        assert!(app.scene().contains("files-busy"));
+        slow
+    };
+    let saved = |words: &str| until(|| fs::read_to_string(&doc).unwrap() == words);
+
+    // Another tab comes at once, and the one being saved says so.
+    let slow = save(&mut app, "// One");
+    app.click("file-tab README.md");
+    assert_eq!((tab_of(&mut app, "README.md"), tab_of(&mut app, NAVIGATION)), (Some((true, false)), Some((false, true))));
+    drop(slow);
+    until(|| tab_of(&mut app, NAVIGATION) == Some((false, false)));
+    saved("// One");
+
+    // So does a file of the tree.
+    let slow = save(&mut app, "// Two");
+    app.click("explorer-file Package.swift");
+    assert!(app.scene().contains("file-opening Package.swift "));
+    assert_eq!(tab_of(&mut app, NAVIGATION), Some((false, true)));
+    drop(slow);
+    until(|| (tab_of(&mut app, "Package.swift"), tab_of(&mut app, NAVIGATION)) == (Some((true, false)), Some((false, false))));
+    saved("// Two");
+
+    // And a Terminal, from which one goes back to it, and the panel.
+    let slow = save(&mut app, "// Three");
+    app.click(&format!("tab {id}"));
+    assert_eq!(tab_of(&mut app, NAVIGATION), Some((false, true)));
+    app.click(&format!("file-tab {NAVIGATION}"));
+    assert_eq!(tab_of(&mut app, NAVIGATION), Some((true, true)));
+    app.click("button changes");
+    assert!(!app.scene().contains("\nexplorer "));
+    drop(slow);
+    until(|| tab_of(&mut app, NAVIGATION) == Some((true, false)));
+    saved("// Three");
+    app.show_files("file Sources/Navigation.swift");
+
+    // Closed while it is saved, from the front and from behind, it goes
+    // once it is: with nothing asked, and nothing lost.
+    for (behind, words) in [(false, "// Four"), (true, "// Five")] {
+        let slow = save(&mut app, words);
+        if behind {
+            app.click("file-tab README.md");
+        }
+        app.click(&format!("file-tab-close {NAVIGATION}"));
+        assert!(!app.scene().contains("file discard "));
+        assert_eq!(tab_of(&mut app, NAVIGATION), Some((!behind, true)));
+        drop(slow);
+        until(|| tab_of(&mut app, NAVIGATION).is_none());
+        saved(words);
+    }
+
+    // What was typed since it was saved is asked about, in front.
+    let slow = save(&mut app, "// Six");
+    app.ask("commit , seven");
+    app.click("file-tab README.md");
+    app.click(&format!("file-tab-close {NAVIGATION}"));
+    drop(slow);
+    ready(&mut app, "file discard ");
+    saved("// Six");
+    assert_eq!(tab_of(&mut app, NAVIGATION), Some((true, true)));
+    app.click("file savethen");
+    until(|| tab_of(&mut app, NAVIGATION).is_none());
+    saved("// Six, seven");
+    assert!(pair.there.ok(&["read", &id]).trim().is_empty());
+}
+
+/// One that could not be saved says so wherever one looks by then, and both
+/// versions stand in its tab. To quit waits until what is being saved is.
+#[test]
+fn a_file_that_could_not_be_saved_behind_its_tab_says_so_and_to_quit_waits_for_a_save() {
+    let pair = Pair::new();
+    let (_, doc) = fixture(&pair.there);
+    let readme = doc.parent().unwrap().parent().unwrap().join("README.md");
+    let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
+    app.ask("resize 1400 875");
+    app.show_files("file README.md");
+    app.click("explorer-file Package.swift");
+    ready(&mut app, "file-tab Package.swift ");
+    app.click("explorer-file README.md");
+    ready(&mut app, "file-tab README.md ");
+    app.ask("commit Mine ");
+    let slow = pause_bridge(&pair);
+    fs::write(&readme, "someone else's work").unwrap();
+    key(&mut app, 1, b's');
+    app.click("file-tab Package.swift");
+    drop(slow);
+    until(|| app.scene().lines().any(|line| line.starts_with("toast ") && line.ends_with(" README.md is not saved. It changed on disk.")));
+    assert_eq!((tab_of(&mut app, "Package.swift"), tab_of(&mut app, "README.md")), (Some((true, false)), Some((false, true))));
+    app.click("file-tab README.md");
+    ready(&mut app, "file usedisk ");
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "someone else's work");
+    app.click("file keep");
+    ready(&mut app, "file save ");
+
+    let slow = pause_bridge(&pair);
+    key(&mut app, 1, b's');
+    app.ask("command 23");
+    assert!(app.scene().contains("files-busy"), "The window goes before its file is saved.");
+    drop(slow);
+    // Not `wait`, which first closes what it is told by, and so ends it.
+    until(|| app.child.try_wait().unwrap().is_some_and(|how| how.success()));
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "Mine # Orbit");
+}
+
 /// The search over the files takes a press, words and Return while the
 /// folder is still being read, and answers once it has been.
 #[test]

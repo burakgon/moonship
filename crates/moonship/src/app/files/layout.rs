@@ -1,6 +1,6 @@
 //! Layout is the shared source of truth for drawing, pointer input, IME,
 //! scrolling and the UI tests. Rectangles are always in backing pixels.
-use super::{Action, Dialog, Files, Job};
+use super::{Action, Dialog, Files};
 use crate::app::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -358,7 +358,7 @@ impl Files {
         // A note just deleted, a press away from coming back; and what is
         // written but not saved.
         let undo = (self.note_undo() && head.width >= p(420.)).then(|| wide("Undo") + p(24.));
-        let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
+        let saving = self.saving();
         let edited = (self.outside.is_none() && e.doc.editable && (e.dirty() || saving)).then_some(if saving { "Saving…" } else { "Edited" });
         let save = (edited.is_some() && e.dirty() && !self.busy() && self.attached).then(|| wide("Save") + p(24.));
         *self.notes_parts.borrow_mut() = Vec::new();

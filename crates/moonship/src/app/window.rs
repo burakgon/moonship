@@ -1579,6 +1579,7 @@ impl Handler for Viewer {
         if wake {
             self.check_paste_target(view);
             self.settle_stopping(view);
+            self.hear_behind(view);
         }
         if !passive {
             if !press {

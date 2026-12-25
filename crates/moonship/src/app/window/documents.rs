@@ -610,23 +610,63 @@ impl Viewer {
         }
     }
 
+    /// What came for files that are behind their tabs by now: one that was
+    /// saved shows so, one that was to close then does, and of one that
+    /// could not be saved the window says why, wherever one looks.
+    pub(super) fn hear_behind(&mut self, view: View) {
+        let mut i = 0;
+        while let Some(file) = self.editors.parked.get_mut(i) {
+            if !file.listens() {
+                i += 1;
+                continue;
+            }
+            let (key, (outcome, trouble)) = (file.tab, file.hear(view, &mut self.recent_files));
+            let saved = std::mem::take(&mut file.saved).then(|| (file.connection.clone(), file.stand()));
+            let asks = file.asks();
+            if let Some((connection, at)) = saved {
+                self.file_saved(view, &connection, &at);
+            }
+            if let Some(words) = trouble {
+                self.toast_failed(view, words);
+            }
+            match outcome {
+                Outcome::Close => {
+                    self.editors.parked.remove(i);
+                    self.behind_closed(key);
+                }
+                Outcome::Command(n) => return self.handle(view, Event::Command(n)),
+                // Of what was typed since it was saved it asks in front.
+                _ if asks => self.show_document(view, key),
+                _ => i += 1,
+            }
+        }
+    }
+
+    fn behind_closed(&mut self, key: u64) {
+        if self.behind() == Some(key) && self.active_document() != Some(key) {
+            self.editors.set_behind(None);
+        }
+    }
+
     /// Closes a document in the back. One with changes that are not saved
-    /// comes to the front, to ask about them.
+    /// comes to the front, to ask about them; one that is being saved goes
+    /// once it is.
     fn close_behind(&mut self, view: View, key: u64) {
         if let Some(i) = self.editors.reviews.iter().position(|review| review.tab == key)
             && let Some(review) = self.editors.reviews.remove(i)
         {
             self.notebooks.store(review);
         } else if let Some(i) = self.editors.parked.iter().position(|file| file.tab == key) {
+            if self.editors.parked[i].closes_once_saved() {
+                return;
+            }
             if self.editors.parked[i].unsaved() {
                 self.show_document(view, key);
             } else {
                 self.editors.parked.remove(i);
             }
         }
-        if self.behind() == Some(key) && self.active_document() != Some(key) {
-            self.editors.set_behind(None);
-        }
+        self.behind_closed(key);
     }
 
     pub(super) fn document_action(&mut self, view: View, a: Action) {
