@@ -31,15 +31,18 @@ fn same(app: &mut App, before: &[String]) {
     }
 }
 
-/// What a window shows once nothing moves in it any more.
+/// What a window shows once nothing moves in it any more. The panel at its
+/// right says nothing of its folder until it has read that, on another
+/// computer after a while, and then that it reads.
 #[track_caller]
 fn at_rest(app: &mut App) -> Vec<String> {
+    let read = |now: &[String]| now.iter().filter(|line| line.starts_with("ship")).count() != 1 && !now.iter().any(|line| line.ends_with(" Reading changes…"));
     let mut before = shows(app);
     until(|| {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let now = shows(app);
         // The bar one scrolled goes by itself a moment later.
-        let rests = now == before && !now.iter().any(|line| line.starts_with("scroller "));
+        let rests = now == before && read(&now) && !now.iter().any(|line| line.starts_with("scroller "));
         before = now;
         rests
     });
