@@ -58,6 +58,9 @@ import UIKit
         let wide = ChatTiles([picture(0, 3000, 400), picture(1)], room: 200, folded: false)
         #expect(wide.shown.map(\.size.width) == [128])
         #expect(wide.more == 1)
+        // One is told as one, there as under the messages that wait.
+        #expect([1, 2].map { ChatTiles.said($0).key } == ["1 more picture", "%lld more pictures"])
+        #expect([1, 2].map { ChatQueue.more($0).key } == ["1 more waits · Show All", "%lld more wait · Show All"])
         // A small one is as large as it is, but never too small to press.
         #expect(ChatTiles([picture(0, 60, 20)], room: 329, folded: false).shown[0].size == CGSize(width: 60, height: 28))
         #expect(ChatTiles([picture(0, 4, 4000)], room: 329, folded: false).shown[0].size == CGSize(width: 48, height: 120))

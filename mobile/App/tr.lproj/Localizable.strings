@@ -459,6 +459,7 @@
 "Not drawn: it is too large." = "Çizilmedi: çok büyük.";
 "Not drawn: this formula could not be read." = "Çizilmedi: bu formül okunamadı.";
 "Not drawn." = "Çizilmedi.";
+"1 more picture" = "1 resim daha";
 "%lld more pictures" = "%lld resim daha";
 "Loaded" = "Yüklendi";
 "Account" = "Hesap";
@@ -798,6 +799,7 @@
 "%lld waiting" = "%lld bekliyor";
 "Send All Now" = "Hepsini Şimdi Gönder";
 "Show Fewer" = "Daha Azını Göster";
+"1 more waits · Show All" = "1 tane daha bekliyor · Tümünü Göster";
 "%lld more wait · Show All" = "%lld tane daha bekliyor · Tümünü Göster";
 "Clear All" = "Tümünü Temizle";
 "Resume" = "Sürdür";

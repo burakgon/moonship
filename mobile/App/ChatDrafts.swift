@@ -274,6 +274,11 @@ struct ChatQueue: View {
         !feed.queued.isEmpty || feed.editing != nil || !feed.outbox.isEmpty
     }
 
+    /// Those that wait beyond the first ones, which a press shows.
+    static func more(_ count: Int) -> LocalizedStringResource {
+        count == 1 ? "1 more waits · Show All" : "\(count) more wait · Show All"
+    }
+
     var body: some View {
         let queued = carry.shown(feed)
         let paused = feed.state?.held
@@ -300,7 +305,7 @@ struct ChatQueue: View {
             }
             .coordinateSpace(.named(Self.space))
             if queued.count > 3 {
-                Button(all ? "Show Fewer" : "\(queued.count - 3) more wait · Show All") {
+                Button(all ? "Show Fewer" : Self.more(queued.count - 3)) {
                     withAnimation(.snappy) { all.toggle() }
                 }
                 .font(.footnote).foregroundStyle(Ink.secondary).buttonStyle(.plain).frame(minHeight: 32)

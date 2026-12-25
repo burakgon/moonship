@@ -5448,7 +5448,7 @@ final class Flows: XCTestCase {
         all(small)
         let fold = element("chat-pictures-fold")
         XCTAssertEqual(fold.exists, small < 7)
-        if small < 7 { XCTAssertEqual(fold.label, "\(7 - small) more pictures") }
+        if small < 7 { XCTAssertEqual(fold.label, small == 6 ? "1 more picture" : "\(7 - small) more pictures") }
         capture("Pictures of folded work", fold: false)
         // Opened by one press on them, each stands under its step; from the
         // turn's head the line of its steps is opened too.

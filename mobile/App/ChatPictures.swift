@@ -57,6 +57,11 @@ struct ChatTiles: Equatable {
     private static let small: CGFloat = 56
     private static let smallWide: ClosedRange<CGFloat> = 40...112
 
+    /// What is read aloud of those that have no room.
+    static func said(_ more: Int) -> LocalizedStringResource {
+        more == 1 ? "1 more picture" : "\(more) more pictures"
+    }
+
     /// How high the line is.
     var height: CGFloat { shown.map(\.size.height).max() ?? 0 }
     /// How wide "+3" is.
@@ -328,7 +333,7 @@ struct ChatStrip: View {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text("\(tiles.more) more pictures"))
+        .accessibilityLabel(Text(ChatTiles.said(tiles.more)))
         .accessibilityIdentifier(unfold == nil ? "chat-pictures-more" : "chat-pictures-fold")
     }
 }
