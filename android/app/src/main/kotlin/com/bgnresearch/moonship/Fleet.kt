@@ -533,14 +533,15 @@ internal class Fleet(application: Application, private val kept: SavedStateHandl
     }
 
     /** New profiles are persisted only once the chosen transport proves
-     * the target. Back or cancellation before then discards the form. */
-    fun accept(value: Profile, credential: Credential?, prepared: Connected) {
+     * the target. Back or cancellation before then discards the form.
+     * Without [prepared], see [reached], it is connected to as always. */
+    fun accept(value: Profile, credential: Credential?, prepared: Connected?) {
         if (locked || !visible || !loaded || !value.valid) {
-            prepared.close()
+            prepared?.close()
             throw LinkException(Failure.Offline)
         }
         val known = lookup(value.id)
-        val greeting = prepared.bridge?.greeting
+        val greeting = prepared?.bridge?.greeting
         val profile = if (greeting != null) value.copy(installation = greeting.installation, keeper = greeting.keeper)
             else value
         val host = known ?: add(profile)

@@ -226,13 +226,13 @@ internal class SignIn(
                 mode = Mode.Shell, direct = null, installation = null, route = Route.SSH,
             ) else profile
             val saved = value.copy(login = credential.takeIf { remember })
-            val ready = fleet.dialer(saved, credential).overSSH()
+            val ready = reached { fleet.dialer(saved, credential).overSSH() }
             try {
                 checkReview(fleet)
                 val updated = existing?.let { saved.keepActivity(it.profile) } ?: saved
                 fleet.accept(updated, credential.takeUnless { remember }, ready)
             } catch (error: Throwable) {
-                ready.close()
+                ready?.close()
                 throw error
             }
         }

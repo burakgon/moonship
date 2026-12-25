@@ -77,6 +77,12 @@ internal class Login(val ssh: SSH, private val jump: SSH?) : Closeable {
     }
 }
 
+/** What [reach] connected, for a form that takes a computer in. None where Moonship was started anew there since the phone saved it: the way in is right, and
+ * who connects by it is asked about the new Terminals. To end with that here would leave a phone that has lost its way in none to get another. */
+internal suspend fun reached(reach: suspend () -> Connected): Connected? = try { reach() } catch (error: Exception) {
+    if (error.failure() == Failure.Keeper) null else throw error
+}
+
 internal class Connected(
     val host: String,
     val login: Login? = null,

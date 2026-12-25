@@ -1349,11 +1349,13 @@ internal class Computer(
 
     fun acceptKeeper() {
         if (failure != Failure.Keeper) return
+        // A password that is not saved goes on serving: it was given for this computer, and that has not changed.
+        val key = temporary
         disconnect()
         clearSessions()
         selected = null
         persist(profile.resetKeeper())
-        start()
+        start(key)
     }
 
     private fun teardown() {

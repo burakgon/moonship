@@ -126,7 +126,7 @@ internal class Pairing(val scanner: Boolean = false) : TaskPanel() {
                     it.profile.isBridge && it.profile.simpleRoute && it.profile.addresses.any(candidate.addresses::contains)
             }
             val profile = prior?.profile?.copy(direct = access, route = Route.Automatic, preferDirect = true) ?: candidate
-            val ready = fleet.dialer(profile).direct(timeoutMillis = 5_000)
+            val ready = reached { fleet.dialer(profile).direct(timeoutMillis = 5_000) }
             fleet.accept(profile, null, ready)
         }
     }

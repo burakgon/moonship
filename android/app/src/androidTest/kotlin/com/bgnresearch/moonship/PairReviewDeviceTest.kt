@@ -32,11 +32,15 @@ internal class PairReviewDeviceTest : EmulatorClient() {
         }
     }
 
-    private fun login() {
+    private fun givePassword() {
         val password = JSONObject(File(context.cacheDir, "test-access").readText()).getString("password")
         ui.onNodeWithTag("ssh-password").performTextInput(password)
         waitFor("credential entered") { (fleet.panel as? SignIn)?.canContinue == true }
         ui.onNodeWithTag("login").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun login() {
+        givePassword()
         // A computer that signs in shows the list, or stays on screen when it was there.
         waitFor("fresh login") { fleet.panel == null && fleet.saved.any { it.online } }
     }
@@ -105,6 +109,43 @@ internal class PairReviewDeviceTest : EmulatorClient() {
             assertSame(login, fleet.panel)
             assertTrue(host.interactive)
         }
+    }
+
+    /** Moonship was started anew on the computer since the phone saved it, and the phone has no way in any more. */
+    private fun startedAnewSince() = ui.runOnUiThread {
+        host.disconnect()
+        host.change(host.profile.copy(keeper = Base64.getEncoder().encodeToString(ByteArray(16) { 7 }), direct = null))
+    }
+
+    /** The form has done its work: what is left is the question about the new Terminals, and after it nothing more is asked. */
+    private fun asksOnceAndGoesOn() {
+        waitFor("taken in, with the question about its new terminals") { fleet.panel == null && host.failure == Failure.Keeper }
+        ui.runOnUiThread { host.acceptKeeper() }
+        waitFor("connected") { host.online }
+        ui.runOnUiThread { assertTrue(fleet.panel == null && fleet.saved.size == 1) }
+    }
+
+    @Test fun aComputerWhereMoonshipWasStartedAnewIsPairedWithAgain() {
+        val auth = fixture()
+        loginSSH(auth)
+        startedAnewSince()
+        ui.runOnUiThread {
+            val form = Pairing()
+            fleet.open(form)
+            form.read(auth.getJSONObject("direct").toString().encodeToByteArray())
+            assertTrue(form.card is ConnectionCard.Direct)
+        }
+        click("approve-pair")
+        asksOnceAndGoesOn()
+        assertTrue(ui.runOnUiThread { host.link?.direct != null })
+    }
+
+    @Test fun whoSignsInWhereMoonshipWasStartedAnewGivesThePasswordOnce() {
+        loginSSH()
+        startedAnewSince()
+        ui.runOnUiThread { fleet.signIn(host) }
+        givePassword()
+        asksOnceAndGoesOn()
     }
 
     private fun alternate(direct: Boolean) {
