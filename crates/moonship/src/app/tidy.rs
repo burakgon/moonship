@@ -651,8 +651,11 @@ impl<'a> Of<'a> {
 /// News of a pull request is headed by the pull request, by its repository
 /// where there are several, its number and, where the computer's list has it,
 /// its title: what happened to it alone, "It conflicts with its base", leaves
-/// a person guessing which one. The project is where it is of, as on the
-/// phones, and not the tab of an agent.
+/// a person guessing which one. Without its title the workspace's name says
+/// that, but for the project's own folder with several repositories: there
+/// the one it is of is named already, and the project would read as another.
+/// The project is where it is of, as on the phones, and not the tab of an
+/// agent.
 pub fn said(n: &Read, of: &Of<'_>) -> Said {
     let line = |words: &str| words.lines().next().unwrap_or_default().to_owned();
     let plain = || Said { title: n.title.clone(), place: n.about.clone(), line: line(&n.body) };
@@ -669,7 +672,8 @@ pub fn said(n: &Read, of: &Of<'_>) -> Said {
         (first, None) => first.to_owned(),
     };
     let named = of.mark.filter(|mark| mark.number == number && !mark.title.is_empty() && pull_marks::at(&mark.url).is_some_and(|(of, _)| of == repository));
-    let called = named.map_or(of.workspace, |mark| &mark.title);
+    let workspace = Some(of.workspace).filter(|name| of.repository.is_none() || *name != of.project).unwrap_or_default();
+    let called = named.map_or(workspace, |mark| &mark.title);
     // The project's own folder is called as the project is: that once.
     let place = if of.project == called { String::new() } else { of.project.to_owned() };
     let number = pull_marks::called(of.repository, number);
@@ -1128,6 +1132,14 @@ mod tests {
         };
         assert_eq!(of(pulls.get("w1")), three("server #12 Draw less", "orbit", "Merged into main."));
         assert_eq!(of(None), three("server #12 Sign in", "orbit", "Merged into main."));
+        // The project's own folder is no title of it, as "server #12 orbit"
+        // would have it: orbit can be another of its repositories.
+        let own = |mark| {
+            let Said { title, place, line } = said(&merged, &Of { mark, workspace: "orbit", project: "orbit", repository: Some("server"), words: "Merged into main." });
+            (title, place, line)
+        };
+        assert_eq!(own(None), three("server #12", "orbit", "Merged into main."));
+        assert_eq!(own(pulls.get("w1")), three("server #12 Draw less", "orbit", "Merged into main."));
         assert_eq!(says(&read("Checks failed", "", "w1", 12, "orbit")).2, "Checks failed");
         // What a program says stays its own words, and so does what is of no
         // pull request.
