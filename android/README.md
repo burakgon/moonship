@@ -10,11 +10,19 @@ Moonship for Android shows the workspaces of your computers in one list. Open on
 
 ## Connect a computer
 
-On the computer, press **Connect a Phone…** in Settings › Computers and Phones. On Android, tap **Scan the Code on Your Computer**, or **Type the Code** to paste it. A Mac connects with Moonship Direct, over QUIC: check that its name and the six-digit code are the same on both screens before you approve there.
+On the computer, press **Connect a Phone…** in Settings › Computers and Phones. On Android, tap **Scan a Code**, or **Enter a Code** to paste it. With a Mac, both then show the same digits: say so there. A Linux computer asks once for your password there.
 
-You can also connect with SSH, under **Connect Another Way (SSH)…**: enter the address, the account and, if needed, a port. Moonship shows the computer's key before it signs in. Sign in with a password or a key; a password is kept only when you ask. A jump host or a proxy goes under **Advanced Options**.
+**Connect Another Way…** has **Find One Nearby**, on this network or in Tailscale, and **Enter an Address**, with your user and your password there. A password is kept only when you ask. A key in its place, a port, a jump host, a proxy, or something else than Moonship on that computer: all of it is under **Details**. At an address that the phone was never connected with it asks once whether the computer is yours. It knows the computer from then on, and stops if another one answers in its place.
 
-**More** lists the computers; **Rename…** and **Address…** in the **…** beside one open its page, which says how it is connected. Under **Connection** choose whether it connects when the app opens, its SSH address, an alternate address (on your network or Tailscale) and Moonship Direct. **Remove This Computer…** forgets it on this phone.
+### All your computers
+
+A phone that is connected with one computer can have every other one that this computer is connected with. Press **Add All** in the line over your agents, or in **More** › **Computers**: no password and no address is asked for. Terminals, chats, files and the pages of their servers are there as on any computer. They go through the one in between, so they are there while that one is; where it sleeps, its row says that the others are reached through it. Screens are the exception: a phone sees those of a Mac that it reaches directly.
+
+**More** › **Computers** has each of your computers with how it is and the one thing that it needs. Under them stand those that one of yours is connected with and this phone is not, each with **Add**, and at the end this phone: tap its name to change it, your computers show it too. **+** at the top adds another one. Where a computer is not reached, **Why Can’t I Connect?** says what was tried, what answered, and what to look at there.
+
+**…** beside a computer has **Rename…**, **Disconnect** and **Remove…**, and a tap opens its page: which way it is reached, whether it connects when the app opens, its address, a backup address (on your network or Tailscale) and, under **Details**, what carries the connection. One that is reached through another gets an address of its own with **Enter Its Address…**. It stays the computer that it is, with all you wrote for it, and is there without the other one too.
+
+Removing a computer removes this phone there as well, and takes along the computers that only it leads to. Where the phone was removed on the computer, it says so, with **Connect Again**.
 
 ## The list
 
@@ -123,7 +131,7 @@ What you write is a draft on the phone, encrypted there, until you choose **Save
 
 The browser opens the computer's pages through the connection. Its empty page is the address field, ready for an address or a port, with the computer's development servers under it. **…** has Refresh, New Tab, Tabs, Find in Page, Share, Desktop Site, Mark Up and Send, and Full Screen.
 
-**Screens** lists what a computer paired with Moonship Direct can show: its displays, app and browser windows, and simulators. Tap one to watch it; where the computer allows, take control with touch and keys.
+**Screens** lists what a Mac that you connected by its code can show: its displays, app and browser windows, and simulators. Tap one to watch it; where the computer allows, take control with touch and keys.
 
 ## Wide screens
 
