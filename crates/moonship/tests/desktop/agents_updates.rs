@@ -448,7 +448,7 @@ fn on_two(pair: &Pair) -> App {
 
 /// Waits until the button at the head says so.
 #[track_caller]
-fn all_offered(app: &mut App, words: &str) {
+pub(super) fn all_offered(app: &mut App, words: &str) {
     let deadline = patience();
     while !line(app, "button agents-update-all ").ends_with(&format!(" | {words}")) {
         assert!(Instant::now() < deadline, "it never offers {words:?}: {}", app.scene());
@@ -461,11 +461,11 @@ fn computers(app: &mut App) -> Vec<String> {
     app.scene().lines().filter(|line| line.starts_with("agents-tab ")).filter_map(|line| line.split_once(" | ")).map(|(_, title)| title.to_owned()).collect()
 }
 
-fn hold(host: &Client, program: &str) {
+pub(super) fn hold(host: &Client, program: &str) {
     std::fs::write(host.0.join(format!("update-waits-{program}")), "").unwrap();
 }
 
-fn let_go(host: &Client, program: &str) {
+pub(super) fn let_go(host: &Client, program: &str) {
     std::fs::remove_file(host.0.join(format!("update-waits-{program}"))).unwrap();
 }
 
@@ -638,10 +638,10 @@ fn an_earlier_computer_is_left_out_of_all_with_the_way_to_update_it_and_has_its_
     all_offered(&mut app, "Update 1 Agent");
     until(|| computers(&mut app) == [format!("{HERE} · 1"), "studio · 1".to_owned()]);
     let menu = app.menu_from("button agents-update-where local");
-    assert_eq!(menu, [format!("On {} · 1", HERE.replace("computer", "Computer")), "Update Moonship on studio…".to_owned()]);
+    assert_eq!(menu, [format!("On {} · 1", HERE.replace("computer", "Computer")), "Update Moonship on studio".to_owned()]);
     super::sleeping::put_away(&mut app);
     app.click("button agents-update-all local");
-    see(&mut app, " | studio has an older Moonship and is left out. Update it in Settings › Computers and Phones.\n");
+    see(&mut app, " | studio has an older Moonship and is left out.\n");
     let_go(&pair.here, "codex");
     in_all_so(&mut app, &format!("updated | Codex is updated to 0.179.0 on {} | ", HERE.replace("This", "this")));
     assert!(updates(&pair.there.0).is_empty());

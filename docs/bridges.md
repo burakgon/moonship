@@ -103,11 +103,32 @@ the other computer was updated while you were connected, press **Update** beside
 that computer, which then only connects it anew.
 
 **Computers and Phones** in Settings shows what each computer is doing and,
-if it can’t connect, what to do about it. A computer with an older Moonship
-shows its version and **Update** beside it: that takes a second or two, and
-the programs in its terminals run on. Remove a computer there once you no
+if it can’t connect, what to do about it. Remove a computer there once you no
 longer need it. Its terminals keep running. Another computer that works on
 this one has a row too, with **Disconnect**.
+
+### Bring Moonship up to date there
+
+A computer with an older Moonship shows its version and **Update** beside it.
+Where two or more connected ones have, **Update 3 Computers** over the list
+does it for all of them with one press, four at a time. Each row says how far
+it is. One that fails says why, with **Try Again**, and the others go on.
+**Cancel** leaves the Moonship that is there, and the connection.
+
+After an update of Moonship here you need not look for that: the list offers it
+at its foot once your computers are connected, as **Update 3 Computers** with
+the version. Its ✕ puts that away until the next version. The Agents page has
+**Update Moonship** beside the computers that an older one leaves out, and
+Search finds the command.
+
+It takes some seconds, and the connection is away for one or two of them. The
+programs in the terminals there run on. A package and the Mac’s app are updated
+by their own updater, which can take a few minutes; the row says so.
+
+Nothing is updated without a press, and no program in a terminal can do it. A
+newer Moonship is left alone, and one that somebody else installed for
+everybody is named, not replaced. A computer that isn’t connected is not
+counted until it is.
 
 ## Find something there
 
@@ -218,6 +239,7 @@ that computer.
 ```sh
 moonship bridge add studio dev@studio.example.net
 moonship bridge install studio        # puts Moonship there, or updates it
+moonship bridge install --all         # updates every connected one that is older
 moonship bridge connect studio
 moonship --on studio status
 moonship --on studio open -- sh -lc 'cd ~/project && cargo test'
@@ -231,6 +253,11 @@ moonship bridge disconnect studio
 `moonship bridge list` also shows the computers that work on this one, with an
 `@` and a number. `moonship bridge disconnect @3` ends that connection. It
 doesn’t take back the SSH access.
+
+`bridge install --all` writes a line for each thing that a computer comes to,
+and ends with 1 where one was not updated. Run either form in a shell outside
+Moonship: in its terminals nobody can tell you from an agent, so both are
+refused there.
 
 A computer you connect here stays connected too, until `bridge disconnect`: where
 it doesn’t answer, the command says why, and Moonship goes on trying.

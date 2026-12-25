@@ -358,11 +358,13 @@ pub(super) struct Lacking {
     rule: Rect,
     words: Vec<(String, Rect)>,
     button: (String, Rect),
+    /// Moonship there is updated now, which the page tells over its list.
+    waits: bool,
 }
 
 impl Lacking {
-    pub(super) fn spot(&self) -> (Spot, Rect) {
-        (Spot::Elsewhere(At::Lacking), self.button.1)
+    pub(super) fn spot(&self) -> Option<(Spot, Rect)> {
+        (!self.waits).then_some((Spot::Elsewhere(At::Lacking), self.button.1))
     }
 
     pub(super) fn top(&self) -> i32 {
@@ -621,7 +623,7 @@ impl Agents {
         let mut offers = Vec::new();
         if let (Some(there), Some((.., signs))) = (self.section(), self.lacking()) {
             let here = self.computer("local").map(Section::place).unwrap_or_default();
-            offers.push((if signs { format!("Add Accounts of {}…", the_titled(&here)) } else { format!("Update Moonship on {}…", there.title) }, "lacking"));
+            offers.push((if signs { format!("Add Accounts of {}…", the_titled(&here)) } else { format!("Update Moonship on {}", there.title) }, "lacking"));
         }
         if let Some(profile) = self.chosen_profile().filter(|_| self.adding.is_none() && self.has_others()) {
             offers.push((format!("Use {} on Another Computer…", called(profile)), "elsewhere"));
@@ -642,12 +644,13 @@ impl Agents {
         }
     }
 
-    /// Opens it for what the computer of the chosen tab lacks; or the page
-    /// of the computers, where its Moonship has to be updated first.
+    /// Opens it for what the computer of the chosen tab lacks; or has its
+    /// Moonship updated, where that has to be first.
     fn see_lacking(&mut self, waker: &Waker) -> Outcome {
         let (Some(to), Some((.., signs))) = (self.section().map(|section| section.computer.clone()), self.lacking()) else { return Outcome::Stay };
         if !signs {
-            return Outcome::Computers;
+            self.names_left = true;
+            return Outcome::Moonship(vec![to]);
         }
         self.open_elsewhere("local", Some(&to), None, waker);
         Outcome::Stay
@@ -845,13 +848,14 @@ impl Agents {
         let words = format!("{} of {} {} not on {}.", accounts(n), here.place(), if n == 1 { "is" } else { "are" }, section.title);
         Some(match signs {
             true => (words, if n == 1 { "Add It…" } else { "Add Them…" }.to_owned(), true),
-            false => (format!("{words} Update Moonship there first."), "Update Moonship…".to_owned(), false),
+            false => (format!("{words} Update Moonship there first."), "Update Moonship".to_owned(), false),
         })
     }
 
     /// Where that line stands in the list's column, from its foot up.
     pub(super) fn lay_lacking(&self, list: Rect, scale: f64) -> Option<Lacking> {
-        let (words, button, _) = self.lacking()?;
+        let (words, button, signs) = self.lacking()?;
+        let waits = !signs && self.section().is_some_and(|section| self.moonship_goes(&section.computer));
         let px = |n: f64| (n * scale).round() as i32;
         let room = list.width - px(36.);
         let lines = lines_of(&words, Style::Message, room, 4, scale);
@@ -860,7 +864,7 @@ impl Agents {
         let x = list.x + px(18.);
         let words = lines.into_iter().enumerate().map(|(at, line)| (line, Rect { x, y: y + px(12.) + px(WORDS) * at as i32, width: room, height: px(WORDS) })).collect();
         let w = wide(Style::Entry, &button, scale) + px(22.);
-        Some(Lacking { rule: Rect { x: list.x, y, width: list.width, height: px(1.).max(1) }, words, button: (button, Rect { x, y: list.y + list.height - px(14.) - px(BUTTON), width: w.min(room), height: px(BUTTON) }) })
+        Some(Lacking { rule: Rect { x: list.x, y, width: list.width, height: px(1.).max(1) }, words, button: (button, Rect { x, y: list.y + list.height - px(14.) - px(BUTTON), width: w.min(room), height: px(BUTTON) }), waits })
     }
 
     /// The Terminal the card shows: its computer, and its number there.
@@ -1767,8 +1771,8 @@ impl Agents {
         for (words, r) in &lacking.words {
             p.text(*r, words, Style::Message, Align::Start, theme.chrome.secondary);
         }
-        let spot = Spot::Elsewhere(At::Lacking);
-        draw_button(p, lacking.button.1, &lacking.button.0, Look::Plain, self.hover.as_ref() == Some(&spot), self.focus.as_ref() == Some(&spot), theme);
+        let (spot, off) = (Some(Spot::Elsewhere(At::Lacking)), lacking.waits);
+        the::button(p, lacking.button.1, &lacking.button.0, None, the::Kind::Plain, Face_::hover(self.hover == spot && !off).focused(self.focus == spot).off(off), theme);
     }
 
     /// The part of the card the Terminal is seen in: its view.
@@ -1833,8 +1837,9 @@ impl Agents {
 
     pub(super) fn describe_lacking(&self, lacking: &Lacking) -> String {
         let words: Vec<&str> = lacking.words.iter().map(|(words, _)| words.as_str()).collect();
+        let dim = if lacking.waits { " dim" } else { "" };
         let focused = if self.focus == Some(Spot::Elsewhere(At::Lacking)) { " focused" } else { "" };
-        format!("agents-lacking | {}\nbutton agents-{} {}{focused} | {}\n", words.join(" "), At::Lacking.word(), lacking.button.1, lacking.button.0)
+        format!("agents-lacking | {}\nbutton agents-{} {}{dim}{focused} | {}\n", words.join(" "), At::Lacking.word(), lacking.button.1, lacking.button.0)
     }
 }
 

@@ -3,8 +3,11 @@
 //! its address, and, where there is no Moonship Direct, the code a phone
 //! scans. The card only says what is to be done: the window does it beside
 //! the user and tells the card how it went.
+mod others;
 mod phone;
 mod qr;
+
+pub use others::{Others, behind, update_words};
 
 use super::{
     card::{self, Paint, tint},
@@ -55,7 +58,7 @@ impl Machine {
     /// The one thing to do about it, at the row's end.
     pub fn choice(&self) -> Option<(Choice, &'static str)> {
         Some(match &self.link {
-            Link::Online if self.older.is_some() => (Choice::Install, "Update"),
+            Link::Online if self.older.is_some() => (Choice::Install, if self.refused.is_some() { TRY_AGAIN } else { "Update" }),
             Link::Online | Link::Incoming => (Choice::Disconnect, "Disconnect"),
             Link::Connecting | Link::Placing(_) => (Choice::Cancel, "Cancel"),
             Link::Failed(trouble) | Link::Retrying(Some(trouble)) if trouble.absent => (Choice::Install, "Install"),
@@ -119,13 +122,18 @@ pub enum Link {
     Incoming,
 }
 
+/// How long an update by the updater there goes on before its row says that
+/// it can.
+const LONG: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// What the putting there has come to, for a row and for a button.
 pub fn step(step: Step) -> String {
     match step {
+        Step::Waiting => "Waits for its turn".into(),
         Step::Looking => "Starting…".into(),
         Step::Fetching(percent) => format!("Downloading… {percent} %"),
         Step::Sending(percent) => format!("Installing… {percent} %"),
-        Step::Updating => "Updating…".into(),
+        Step::Updating(_) => "Updating…".into(),
         Step::Connecting => "Connecting…".into(),
     }
 }
@@ -183,6 +191,8 @@ pub enum Outcome {
     Revoke(crate::phones::Paired),
     /// The head's "…", under it: the buttons it had no room for.
     Folded { under: Rect, add: bool, phone: bool },
+    /// Bring Moonship up to date on every connected one that is behind.
+    All,
 }
 
 /// The phones paired with this computer, as the Phones block shows them.
@@ -224,6 +234,8 @@ enum Spot {
     Revoke(String),
     /// The page head's "…", where its buttons have no room.
     PageMore,
+    /// The head's one press for all that have an older Moonship.
+    All,
 }
 
 /// The face to add a computer with, or to change a saved one's address.
@@ -472,6 +484,8 @@ pub struct Computers {
     pointed: Option<usize>,
     /// How far the rows are scrolled, in points.
     top: f64,
+    /// How Moonship on the computers stands, as the Sidebar tells it.
+    pub others: Option<Others>,
     /// The paired phones, under the computers.
     pub phones: Phones,
     /// The phones being read, or one's access being taken back: what was
@@ -638,7 +652,7 @@ impl Computers {
     }
 
     pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
-        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0., phones: Phones::default(), phones_job: None, phones_read: None }
+        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0., others: None, phones: Phones::default(), phones_job: None, phones_read: None }
     }
 
     /// Back from a form or a phone's code to the list, keeping what was
@@ -801,6 +815,8 @@ impl Computers {
                 (None, None) => format!("Online · {}", machine.address),
             },
             Link::Connecting => "Connecting…".into(),
+            // It tells nothing of how far it is.
+            Link::Placing(Step::Updating(since)) if since.elapsed() > LONG => "Updating… Its own updater can take a few minutes.".into(),
             Link::Placing(now) => step(*now),
             Link::Retrying(None) => "Retrying…".into(),
             Link::Retrying(Some(trouble)) if trouble.absent => "Retrying… Moonship is not installed there".into(),
@@ -813,6 +829,45 @@ impl Computers {
         }
     }
 
+    /// How a row stands, in the lines that `width` holds: what went wrong
+    /// has a second one, in a row that stays as high, for the button of the
+    /// next one may be about to be pressed. And whether some of it is cut.
+    fn said(machine: &Machine, width: i32, scale: f64) -> (Vec<String>, bool) {
+        let says = Self::status(machine);
+        let room = f64::from(width.max(0)) / scale;
+        let mut lines = if machine.troubled() { wrap(&says, Style::Message, room) } else { vec![says] };
+        if lines.len() > 2 {
+            let rest = lines.split_off(1).join(" ");
+            lines.push(rest);
+        }
+        let cut = lines.last().is_some_and(|last| Style::Message.wide(last) > room);
+        (lines, cut)
+    }
+
+    /// From where to where the words of a row go: beside its tile, and the
+    /// dot where it has one, and up to its button.
+    fn words_room(layout: &Layout, machine: &Machine, r: Rect, scale: f64) -> (i32, i32) {
+        let px = |points: f64| (points * scale).round() as i32;
+        let name = &machine.name;
+        let end = layout.rect(&Spot::Button(name.clone())).or(layout.rect(&Spot::More(name.clone()))).map_or(r.x + r.width - px(12.), |b| b.x) - px(12.);
+        let dot = if matches!(machine.link, Link::Failed(_) | Link::Busy("Removed")) { 0 } else { px(13.) };
+        (r.x + px(12.) + px(34.) + px(12.) + dot, end)
+    }
+
+    /// What is said under the pointer: what a button of a sign alone does,
+    /// and the whole of what a row has no room for.
+    fn tip(&self, rows: &[Machine], layout: &Layout, scale: f64) -> Option<String> {
+        match self.hover.as_ref()? {
+            Spot::More(_) => Some("More for This Computer".to_owned()),
+            Spot::Row(name) => {
+                let (machine, &r) = rows.iter().zip(&layout.rows).find(|(machine, _)| machine.name == *name)?;
+                let (from, to) = Self::words_room(layout, machine, r, scale);
+                Self::said(machine, to - from, scale).1.then(|| Self::status(machine))
+            }
+            _ => None,
+        }
+    }
+
     fn lay_out(&self, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
         match &self.face {
             Face::List => self.list_layout(rows, size, scale),
@@ -821,9 +876,25 @@ impl Computers {
         }
     }
 
-    /// The words of the page's head, and its buttons.
-    fn head_buttons() -> [page::Button<'static>; 2] {
-        [page::Button::words("Add a Computer…"), page::Button::words("Connect a Phone…")]
+    /// What the one press for all says, and whether there is nothing to press
+    /// for now: where two or more of the computers have an older Moonship.
+    /// One alone has it on its row. While they are updated it says how far
+    /// that is, so that no other button comes to where it was pressed.
+    fn all_words(&self, rows: &[Machine]) -> Option<(String, bool)> {
+        let behind = behind(rows);
+        match &self.others {
+            _ if behind.len() > 1 => Some((update_words(&behind), false)),
+            Some(going @ Others::Going(_, names)) if names.len() > 1 => Some((going.words()[1].clone(), true)),
+            _ => None,
+        }
+    }
+
+    /// The page's head.
+    fn with_head<T>(&self, rows: &[Machine], with: impl FnOnce(&page::Head<'_>) -> T) -> T {
+        let all = self.all_words(rows);
+        let buttons = [page::Button::words("Add a Computer…"), page::Button::words("Connect a Phone…")];
+        let main = all.as_ref().map(|(words, off)| page::Main { off: *off, ..page::Main::new(words) });
+        with(&page::Head { plain: &buttons, main, ..page::Head::default() })
     }
 
     /// Settings' page of Computers and Phones: in its head Add a Computer…
@@ -846,11 +917,11 @@ impl Computers {
             Place { area, head: px(46.), from: px(22.), to: area.width - px(14.) }
         });
         let area = place.area;
-        let buttons = Self::head_buttons();
-        let head = page::head_at(place.head_rect(scale), &page::Head { plain: &buttons, ..page::Head::default() }, scale);
+        let head = self.with_head(rows, |head| page::head_at(place.head_rect(scale), head, scale));
+        let off = self.all_words(rows).is_some_and(|(_, off)| off);
         let mut spots = vec![];
-        for (part, spot) in [(page::Part::Plain(0), Spot::Add), (page::Part::Plain(1), Spot::Phone), (page::Part::More, Spot::PageMore)] {
-            if let Some(r) = head.spots.rect(part) {
+        for (part, spot) in [(page::Part::Plain(0), Spot::Add), (page::Part::Plain(1), Spot::Phone), (page::Part::Main, Spot::All), (page::Part::More, Spot::PageMore)] {
+            if let Some(r) = head.spots.rect(part).filter(|_| spot != Spot::All || !off) {
                 spots.push((spot, r));
             }
         }
@@ -1095,7 +1166,7 @@ impl Computers {
                 let mut spots: Vec<_> = rows.iter().flat_map(|m| named(&m.name)).filter(|spot| layout.rect(spot).is_some()).collect();
                 spots.extend(layout.spots.iter().filter(|(spot, _)| matches!(spot, Spot::Revoke(_))).map(|(spot, _)| spot.clone()));
                 // The head's buttons first, as they stand.
-                let head: Vec<Spot> = [Spot::Add, Spot::Phone, Spot::PageMore].into_iter().filter(|spot| layout.rect(spot).is_some()).collect();
+                let head: Vec<Spot> = [Spot::Add, Spot::Phone, Spot::All, Spot::PageMore].into_iter().filter(|spot| layout.rect(spot).is_some()).collect();
                 head.into_iter().chain(spots).collect()
             }
             Face::Form(form) => {
@@ -1150,12 +1221,11 @@ impl Computers {
                 Outcome::Stay
             }
             Event::Mouse(mouse) => {
-                let was = matches!(self.hover, Some(Spot::More(_)));
+                let was = self.tip(&rows, &layout, scale);
                 let outcome = self.mouse(mouse, &rows, &layout, scale, machines);
-                // A button of a sign alone says what it is.
-                let more = matches!(self.hover, Some(Spot::More(_)));
-                if more != was {
-                    view.tool_tip(more.then_some("More for This Computer"));
+                let tip = self.tip(&rows, &layout, scale);
+                if tip != was {
+                    view.tool_tip(tip.as_deref());
                 }
                 let over = layout.list.contains(mouse.x, mouse.y).then(|| layout.rows.iter().position(|r| r.contains(mouse.x, mouse.y))).flatten();
                 self.pointed = over.filter(|_| listed && matches!(self.face, Face::List));
@@ -1284,7 +1354,7 @@ impl Computers {
     /// do.
     fn returns(&self) -> Spot {
         match &self.focus {
-            Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Revoke(_) | Spot::Add | Spot::Phone | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
+            Some(spot @ (Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Revoke(_) | Spot::Add | Spot::Phone | Spot::All | Spot::PageMore | Spot::Back | Spot::Network)) => spot.clone(),
             _ if matches!(self.face, Face::List) => Spot::Add,
             _ => Spot::Main,
         }
@@ -1367,6 +1437,7 @@ impl Computers {
                 Outcome::Stay
             }
             Spot::Phone => Outcome::Phone,
+            Spot::All => Outcome::All,
             Spot::PageMore => match layout.rect(spot) {
                 Some(under) => Outcome::Folded { under, add: layout.rect(&Spot::Add).is_none(), phone: layout.rect(&Spot::Phone).is_none() },
                 None => Outcome::Stay,
@@ -1565,6 +1636,7 @@ impl Computers {
         let part = |spot: &Spot| match spot {
             Spot::Add => Some(page::Part::Plain(0)),
             Spot::Phone => Some(page::Part::Plain(1)),
+            Spot::All => Some(page::Part::Main),
             Spot::PageMore => Some(page::Part::More),
             _ => None,
         };
@@ -1585,8 +1657,7 @@ impl Computers {
         let c = &theme.chrome;
         let scale = p.scale;
         if let Some(head) = &layout.head {
-            let buttons = Self::head_buttons();
-            page::head(p, head, &page::Head { plain: &buttons, ..page::Head::default() }, self.head_lit(), theme, &mut page::quiet);
+            self.with_head(rows, |words| page::head(p, head, words, self.head_lit(), theme, &mut page::quiet));
         }
         let list = layout.list;
         p.marks.push(Mark::Clip(Some(list)));
@@ -1624,11 +1695,14 @@ impl Computers {
             }
             rule(p, r, at == 0);
             let x = Self::tile(p, r, Icon::Monitor, theme);
-            let end = layout.rect(&Spot::Button(name.clone())).or(layout.rect(&Spot::More(name.clone()))).map_or(r.x + r.width - p.px(12.), |b| b.x) - p.px(12.);
+            let (from, end) = Self::words_room(layout, machine, r, scale);
+            let (lines, _) = Self::said(machine, end - from, scale);
             let gone = machine.link == Link::Busy("Removed");
             let ink = if gone { c.tertiary } else { c.label };
-            p.text(Rect { x, y: r.y + p.px(10.), width: end - x, height: p.px(17.) }, &visible(Self::title(machine)), Style::Name, Align::Start, ink);
-            let line = Rect { x, y: r.y + p.px(30.), width: end - x, height: p.px(15.) };
+            // A second line has its room of what is left over and under one.
+            let (name_y, line_y) = if lines.len() > 1 { (4., 22.) } else { (10., 30.) };
+            p.text(Rect { x, y: r.y + p.px(name_y), width: end - x, height: p.px(17.) }, &visible(Self::title(machine)), Style::Name, Align::Start, ink);
+            let line = Rect { x: from, y: r.y + p.px(line_y), width: end - from, height: p.px(15.) };
             let dot = match machine.link {
                 Link::Online | Link::Incoming => Some(c.status[3]),
                 Link::Connecting | Link::Placing(_) | Link::Retrying(_) => Some(c.status[2]),
@@ -1636,14 +1710,14 @@ impl Computers {
                 Link::Offline => Some(c.tertiary),
                 _ => None,
             };
-            let mut text = line;
             if let Some(ink) = dot {
                 let side = p.px(7.);
                 p.fill(Rect { x, y: line.y + (line.height - side) / 2, width: side, height: side }, 3.5, tint(ink, 255));
-                text = Rect { x: x + p.px(13.), width: line.width - p.px(13.), ..line };
             }
             let ink = if machine.troubled() { theme.status_label("error") } else { c.secondary };
-            p.text(text, &Self::status(machine), Style::Message, Align::Start, ink);
+            for (at, words) in (0..).zip(&lines) {
+                p.text(Rect { y: line.y + at * line.height, ..line }, words, Style::Message, Align::Start, ink);
+            }
             if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                 let spot = Spot::Button(name.clone());
                 let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
@@ -1815,6 +1889,10 @@ impl Computers {
                     if let Some(r) = layout.rect(&spot) {
                         let _ = writeln!(out, "{word} {r}{}", focus(&spot));
                     }
+                }
+                let all = layout.head.as_ref().and_then(|head| head.spots.rect(page::Part::Main));
+                if let Some((r, (words, off))) = all.zip(self.all_words(&rows)) {
+                    let _ = writeln!(out, "computers-update-all {r}{}{} {words}", if off { " dim" } else { "" }, focus(&Spot::All));
                 }
             }
             Face::Form(form) => {
@@ -2003,8 +2081,29 @@ mod tests {
         assert_eq!(row(Link::Online, Some("0.5.0")), ("Update", "Online · Moonship 0.5.0 · dev@box.local".into()));
         assert_eq!(row(Link::Online, None), ("Disconnect", "Online · dev@box.local".into()));
         let refused = Machine { older: Version::parse("0.5.0"), refused: Some("There is no room for Moonship on box. It needs 26 MB.".into()), ..machine("box", Link::Online) };
-        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), ("Update", "There is no room for Moonship on box. It needs 26 MB.".into(), true));
+        assert_eq!((refused.choice().unwrap().1, Computers::status(&refused), refused.troubled()), (TRY_AGAIN, "There is no room for Moonship on box. It needs 26 MB.".into(), true));
         assert_eq!(row(Link::Placing(Step::Sending(40)), Some("0.5.0")), ("Cancel", "Installing… 40 %".into()));
+        // The updater there tells nothing of its way, and can take long.
+        let since = |seconds| Link::Placing(Step::Updating(std::time::Instant::now() - std::time::Duration::from_secs(seconds)));
+        assert_eq!(row(since(1), Some("0.5.0")).1, "Updating…");
+        assert_eq!(row(since(21), Some("0.5.0")).1, "Updating… Its own updater can take a few minutes.");
+    }
+
+    #[test]
+    fn what_went_wrong_has_a_second_line_in_a_row_as_high_and_the_whole_under_the_pointer() {
+        let why = "There is no room for Moonship on box. It needs 26 MB.";
+        let refused = [Machine { older: Version::parse("0.5.0"), refused: Some(why.into()), ..machine("box", Link::Online) }];
+        let mut card = Computers::open(None, None);
+        card.hover = Some(Spot::Row("box".into()));
+        let at = |wide: usize| {
+            let layout = card.lay_out(&refused, (wide, 800), 1.);
+            let (from, to) = Computers::words_room(&layout, &refused[0], layout.rows[0], 1.);
+            (Computers::said(&refused[0], to - from, 1.), layout.rows[0].height, card.tip(&refused, &layout, 1.))
+        };
+        let (wide, narrow, least) = (at(900), at(480), at(330));
+        assert_eq!(wide, ((vec![why.to_owned()], false), ROW as i32, None));
+        assert_eq!((narrow.0.0.len(), narrow.0.0.join(" "), narrow.0.1, narrow.1, narrow.2), (2, why.to_owned(), false, ROW as i32, None));
+        assert_eq!((least.0.0.len(), least.0.1, least.1, least.2), (2, true, ROW as i32, Some(why.to_owned())));
     }
 
     #[test]

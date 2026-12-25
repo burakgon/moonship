@@ -458,6 +458,9 @@ pub enum Action {
     /// What the plans have left, over the chip of one, or over `+N`.
     Usage(Option<usize>),
     Notice,
+    /// The line about Moonship on the other computers, and its ×.
+    Others,
+    OthersAway,
     Computers,
     Settings,
     /// The Agents card, from a plan in the bar at the window's bottom.
@@ -1448,12 +1451,12 @@ impl Bar {
     }
 
     /// The list's box ends above all that stays under it: the bar of the
-    /// rows chosen, the notice, then the named rows and the foot's line
-    /// (0.30). No row is ever drawn below it.
+    /// rows chosen, the line about the other computers, the notice, then the
+    /// named rows and the foot's line (0.30). No row is ever drawn below it.
     pub(super) fn list_bottom(&self) -> i32 {
         let notice = if self.notice().is_some() { 38. } else { 0. };
         let chosen = if self.list.picked.is_empty() { 0. } else { super::tidy::CHOSEN };
-        (self.fixed_top() - self.px(notice + chosen)).max(self.list_top())
+        (self.fixed_top() - self.px(notice + chosen) - self.others_room()).max(self.list_top())
     }
 
     /// What a line above the foot says: that the Terminals are to be started
@@ -1496,6 +1499,7 @@ impl Bar {
         if self.notice().is_some() {
             fixed.push((line(self.fixed_top() - self.px(38.), 34.), Action::Notice));
         }
+        fixed.extend(self.others_fixed());
         fixed.extend(self.chosen_bar());
         if self.listed() {
             fixed.extend(self.named_fixed());
@@ -1947,6 +1951,7 @@ impl Bar {
             Action::Filter => Cow::Borrowed("Choose what the list shows"),
             // A row says its name already: its tip is there for its key.
             ref named if let Some(page) = super::named::Page::of(named) => Cow::Owned(page.tip()?),
+            ref others if let Some(tip) = self.others_tip(others) => Cow::Owned(tip),
             Action::Notice => Cow::Borrowed(match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Again => "They run in an earlier login of this Mac",
@@ -2461,7 +2466,7 @@ impl Bar {
             if self.named_marks(r, &action, over, theme, &mut p) {
                 continue;
             }
-            if self.chosen_marks(r, &action, over, theme, &mut p) {
+            if self.chosen_marks(r, &action, over, theme, &mut p) || self.others_marks(r, &action, over, theme, &mut p) {
                 continue;
             }
             if action == Action::New && self.new_work_lit() {
@@ -2535,7 +2540,7 @@ impl Bar {
             }
         });
         self.listed()
-            && (works.any(|state| matches!(state, State::Working | State::Waking)) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))))
+            && (works.any(|state| matches!(state, State::Working | State::Waking)) || self.notice().is_some_and(|(icon, ..)| matches!(icon, Icon::Spinner(_))) || matches!(self.others(), Some(crate::app::computers::Others::Going(..))))
     }
 
     pub(super) fn describe_list(&self, out: &mut String) {
@@ -2565,6 +2570,7 @@ impl Bar {
                     (page.word(), format!("{}{lit}{said}", page.name()).into())
                 }
                 ref chosen if let Some((name, said)) = self.chosen_words(chosen) => (name, said.into()),
+                ref others if let Some((name, said)) = self.others_said(others) => (name, said.into()),
                 Action::Notice => ("notice", self.notice().map(|(_, text, _)| text).unwrap_or_default()),
                 _ => continue,
             };

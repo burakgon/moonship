@@ -670,9 +670,9 @@ fn search_leads_to_the_card_and_a_computer_of_before_is_updated_first() {
     open_page(&mut app);
     app.click("agents-tab studio");
     see(&mut app, &format!("\nagents-lacking | 3 accounts of {} are not on studio. Update Moonship there first.\n", this()));
-    assert!(line(&mut app, "button agents-elsewhere-add-them ").ends_with(" | Update Moonship…"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-elsewhere-add-them ").ends_with(" | Update Moonship"), "{}", app.scene());
     let menu = app.menu_from("button agents-more studio");
-    assert!(menu.iter().any(|row| row == "Update Moonship on studio…"), "{menu:?}");
+    assert!(menu.iter().any(|row| row == "Update Moonship on studio"), "{menu:?}");
     drop(app);
     let pair = two();
     let mut app = on_both(&pair);

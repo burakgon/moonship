@@ -69,6 +69,9 @@ pub enum Goal {
     Updates,
     /// The card that sets accounts up on another computer.
     Elsewhere,
+    /// Update Moonship on the computers that have an older one, as the head
+    /// of their list does.
+    Computers,
 }
 
 impl Goal {
@@ -198,7 +201,7 @@ pub struct Entry {
     /// is found by the rest.
     tab: bool,
     /// What a command is listed under in its tab: its menu's name, or
-    /// Agents, or Actions.
+    /// Computers, Agents or Actions.
     group: &'static str,
 }
 
@@ -484,11 +487,20 @@ impl Listed {
 
     /// The agents that are behind, updated by one command that says what the
     /// Agents page's button does, `name`, and which they are.
-    pub fn with_updates(mut self, updates: Option<(String, String)>) -> Self {
-        if let Some((name, which)) = updates {
-            let words = [fold(&name), fold("agents"), fold(&format!("{which} upgrade version newest latest güncelle sürüm ajan"))];
+    pub fn with_updates(self, updates: Option<(String, String)>) -> Self {
+        self.with_update(Goal::Updates, "Agents", updates, "agents", "ajan")
+    }
+
+    /// The same of Moonship on the computers that have an older one.
+    pub fn with_computers(self, updates: Option<(String, String)>) -> Self {
+        self.with_update(Goal::Computers, "Computers", updates, "computers moonship", "bilgisayar")
+    }
+
+    fn with_update(mut self, goal: Goal, group: &'static str, update: Option<(String, String)>, of: &str, more: &str) -> Self {
+        if let Some((name, which)) = update {
+            let words = [fold(&name), fold(of), fold(&format!("{which} upgrade version newest latest güncelle sürüm {more}"))];
             self.commands.push(Entry {
-                goal: Goal::Updates,
+                goal,
                 face: Face::Icon(Icon::Refresh),
                 name,
                 aside: which,
@@ -497,7 +509,7 @@ impl Listed {
                 inferred: false,
                 words,
                 tab: false,
-                group: "Agents",
+                group,
             });
         }
         self

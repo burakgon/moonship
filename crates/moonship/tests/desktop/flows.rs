@@ -73,6 +73,10 @@ mod named_rows;
 mod new_work_page;
 #[path = "new_work_pictures.rs"]
 mod new_work_pictures;
+#[path = "one_press.rs"]
+mod one_press;
+#[path = "one_press_pictures.rs"]
+mod one_press_pictures;
 #[path = "opening.rs"]
 mod opening;
 #[path = "over_settings.rs"]

@@ -8,13 +8,17 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The line to the other computer. Cut off, what runs there comes to the end
 /// of its input, as it does when an SSH connection ends. A file `slow` there
-/// makes it a slow one.
+/// makes it a slow one. The Moonship that is sent there stands still on the
+/// way for as long as there is a file `holds`, and gets no further than to a
+/// file `cut`.
 const LINE: &str = r#"
-my $slow = -e "$ENV{HOME}/slow"; open(my $there, "|-", @ARGV) or exit 255; close STDOUT; close STDERR; binmode STDIN; binmode $there;
+my $put = $ARGV[-1] =~ /echo writing/; my $slow = -e "$ENV{HOME}/slow"; open(my $there, "|-", @ARGV) or exit 255; close STDOUT; close STDERR; binmode STDIN; binmode $there;
 while (my $n = sysread(STDIN, my $bytes, 4096)) {
     my $at = 0;
     while ($at < $n) { $at += syswrite($there, $bytes, $n - $at, $at) // exit 255 }
     select(undef, undef, undef, 0.05) if $slow;
+    select(undef, undef, undef, 0.02) while $put && -e "$ENV{HOME}/holds";
+    last if $put && -e "$ENV{HOME}/cut";
 }
 close $there; exit($? >> 8);
 "#;
@@ -28,41 +32,19 @@ impl Bare {
     /// `system` is what its `uname -sm` says.
     fn new(system: &str) -> Self {
         let (here, there) = (Client::new(), Client::new());
-        let bin = there.0.join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        program(&bin.join("uname"), &format!("echo '{system}'"));
-        // What is asked there comes last, as one word. A Moonship of this
-        // very computer is none of that one's.
-        let ssh = r#"for last; do :; done
-last=$(printf %s "$last" | sed 's#/Applications/Moonship.app#/nowhere#g; s#/usr/local/bin/moonship#/nowhere#g; s#/usr/bin/moonship#/nowhere#g')
-case "$last" in *'bridge serve'*) [ -e 'THERE/away' ] && echo 'ssh: connect to host bare port 22: Connection refused' >&2 && exit 255 ;; esac
-exec /usr/bin/env -i SEALED SHELL='THERE.lab/shell/sh' PATH='THERE/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='THERE/r' MOONSHIP_RESTORE='THERE/state/restore' MOONSHIP_SETTINGS='THERE/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_TEST_SYSTEM_BIN='THERE.lab/system-bin' /usr/bin/perl 'THERE/line' /bin/sh -c "$last""#;
-        std::fs::write(there.0.join("line"), LINE).unwrap();
-        program(&here.0.join("ssh"), &ssh.replace("SEALED", &crate::sealed::words(&there.lab(), &there.0)).replace("THERE", there.0.to_str().unwrap()));
-        // The program to put there is this test's Moonship, by another name.
-        let servers = here.0.join("servers");
-        std::fs::create_dir(&servers).unwrap();
-        program(&servers.join("moonship"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
-        // As long as it takes to be stopped on the way.
-        let pack = "head -c 200000 /dev/urandom | od -An -tx1 | sed 's/^/#/' >> moonship; for n in linux-x86_64 macos-arm64; do f=moonship-server-$n.gz; (cat moonship; echo \"# $n\") | gzip -9 -n -c > $f; printf '%s %s %s\\n' $n $(wc -c < $f) $( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d ' ' -f 1); done > servers.txt";
-        assert!(Command::new("/bin/sh").args(["-ec", pack]).current_dir(&servers).status().unwrap().success());
+        leads(&here.0.join("ssh"), &there, system);
+        servers(&here);
         here.ok(&["open", "--", "cat"]);
         Self { here, there }
     }
 
     fn window(&self) -> App {
-        let path = format!("{}:/usr/bin:/bin", self.here.0.display());
-        let mut app = App::launch(self.here.command(&["app", "--control"]).env("PATH", path).env("MOONSHIP_SERVERS", self.here.0.join("servers")));
-        until(|| app.scene().contains("\npane "));
-        app
+        window(&self.here)
     }
 
     /// An earlier Moonship there, with a program at work in a Terminal.
     fn earlier(&self) -> String {
-        let bin = self.there.0.join(".local/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        program(&bin.join("moonship"), &format!("[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
-        self.there.ok(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]).trim().to_owned()
+        earlier(&self.there)
     }
 
     fn placed(&self) -> PathBuf {
@@ -71,9 +53,60 @@ exec /usr/bin/env -i SEALED SHELL='THERE.lab/shell/sh' PATH='THERE/bin:/usr/bin:
 
     /// The files of a try that did not come to an end.
     fn left(&self) -> Vec<String> {
-        let folder = std::fs::read_dir(self.there.0.join(".local/lib/moonship/bin"));
-        folder.into_iter().flatten().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect()
+        left(&self.there)
     }
+}
+
+/// Has the stand-in for ssh at `path` lead to `there`, whose `uname -sm` says
+/// `system`.
+pub(super) fn leads(path: &std::path::Path, there: &Client, system: &str) {
+    let bin = there.0.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    program(&bin.join("uname"), &format!("echo '{system}'"));
+    // What is asked there comes last, as one word. A Moonship of this
+    // very computer is none of that one's.
+    let ssh = r#"for last; do :; done
+last=$(printf %s "$last" | sed 's#/Applications/Moonship.app#/nowhere#g; s#/usr/local/bin/moonship#/nowhere#g; s#/usr/bin/moonship#/nowhere#g')
+case "$last" in *'bridge serve'*) [ -e 'THERE/away' ] && echo 'ssh: connect to host bare port 22: Connection refused' >&2 && exit 255 ;; esac
+exec /usr/bin/env -i SEALED SHELL='THERE.lab/shell/sh' PATH='THERE/bin:/usr/bin:/bin' MOONSHIP_RUNTIME_DIR='THERE/r' MOONSHIP_RESTORE='THERE/state/restore' MOONSHIP_SETTINGS='THERE/config/settings' MOONSHIP_AWAKE_TOOL= MOONSHIP_AGENT_RELEASES='THERE/releases' MOONSHIP_TEST_SYSTEM_BIN='THERE.lab/system-bin' https_proxy=http://127.0.0.1:9 /usr/bin/perl 'THERE/line' /bin/sh -c "$last""#;
+    std::fs::write(there.0.join("line"), LINE).unwrap();
+    program(path, &ssh.replace("SEALED", &crate::sealed::words(&there.lab(), &there.0)).replace("THERE", there.0.to_str().unwrap()));
+}
+
+/// The programs to put on other computers: this test's Moonship, by another
+/// name.
+pub(super) fn servers(here: &Client) {
+    let servers = here.0.join("servers");
+    std::fs::create_dir(&servers).unwrap();
+    program(&servers.join("moonship"), &format!("exec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+    // As long as it takes to be stopped on the way.
+    let pack = "head -c 200000 /dev/urandom | od -An -tx1 | sed 's/^/#/' >> moonship; for n in linux-x86_64 macos-arm64; do f=moonship-server-$n.gz; (cat moonship; echo \"# $n\") | gzip -9 -n -c > $f; printf '%s %s %s\\n' $n $(wc -c < $f) $( (sha256sum $f 2>/dev/null || shasum -a 256 $f) | cut -d ' ' -f 1); done > servers.txt";
+    assert!(Command::new("/bin/sh").args(["-ec", pack]).current_dir(&servers).status().unwrap().success());
+}
+
+/// A command here that finds the way to other computers and what to put there.
+pub(super) fn reaches(here: &Client, args: &[&str]) -> Command {
+    let mut command = here.command(args);
+    command.env("PATH", format!("{}:/usr/bin:/bin", here.0.display())).env("MOONSHIP_SERVERS", here.0.join("servers"));
+    command
+}
+
+pub(super) fn window(here: &Client) -> App {
+    let mut app = App::launch(&mut reaches(here, &["app", "--control"]));
+    until(|| app.scene().contains("\npane "));
+    app
+}
+
+pub(super) fn earlier(there: &Client) -> String {
+    let bin = there.0.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    program(&bin.join("moonship"), &format!("[ \"$1\" = --version ] && echo Moonship 0.5.0 && exit\nexec '{}' \"$@\"", env!("CARGO_BIN_EXE_moonship")));
+    there.ok(&["open", "--", "sh", "-c", "read x; echo \"still here: $x\"; cat"]).trim().to_owned()
+}
+
+pub(super) fn left(there: &Client) -> Vec<String> {
+    let folder = std::fs::read_dir(there.0.join(".local/lib/moonship/bin"));
+    folder.into_iter().flatten().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect()
 }
 
 pub(super) fn program(path: &std::path::Path, script: &str) {
@@ -297,8 +330,8 @@ fn a_whole_moonship_there_updates_itself_and_nothing_is_put_over_it() {
     app.click("computers-button bare");
     says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
     app.click("computers-button bare");
-    says(&mut app, "computers-row bare", "online | bare | the download failed");
-    assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
+    says(&mut app, "computers-row bare", "online | bare | bare said: the download failed");
+    assert!(line(&mut app, "computers-button bare").ends_with(" Try Again"));
     assert!(std::fs::read_to_string(bare.placed()).unwrap().contains("0.5.0"));
     let new = format!("cat > \"$HOME/new\" <<'END'\n#!/bin/sh\n{}\nEND\nchmod 755 \"$HOME/new\"; mv \"$HOME/new\" \"$HOME/.local/lib/moonship/bin/moonship\"\n", package(VERSION));
     std::fs::write(bare.there.0.join("update"), new).unwrap();
@@ -323,7 +356,7 @@ fn one_named_by_its_path_is_updated_by_who_put_it_there_and_then_connected_anew(
     says(&mut app, "computers-row bare", "Online · Moonship 0.5.0 · ada@bare");
     app.click("computers-button bare");
     says(&mut app, "computers-row bare", &format!("You gave {} as the Moonship on bare. Update it there.", own.display()));
-    assert!(line(&mut app, "computers-button bare").ends_with(" Update"));
+    assert!(line(&mut app, "computers-button bare").ends_with(" Try Again"));
     is(VERSION);
     app.click("computers-button bare");
     says(&mut app, "computers-row bare", "Online · ada@bare");

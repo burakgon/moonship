@@ -23,6 +23,7 @@ pub use closing::Stood;
 mod holds;
 pub use holds::{Holds, Open};
 mod new_work;
+mod others;
 pub mod parts;
 pub use parts::Goes;
 mod page_marks;
@@ -660,6 +661,8 @@ pub struct Bar {
     again: bool,
     /// What is told of an update, if one is on its way.
     update: Option<(&'static str, String, bool)>,
+    /// How Moonship on the other computers stands, where that is to be told.
+    others: Option<super::computers::Others>,
     /// The bar at the window's bottom.
     pub foot: super::foot::Foot,
     /// The unread notifications of kinds the Sidebar's count leaves out,
@@ -746,6 +749,7 @@ impl Bar {
             measured: false,
             again: false,
             update: None,
+            others: None,
             foot: Default::default(),
             notices_more: 0,
             named: Default::default(),
@@ -772,6 +776,7 @@ impl Bar {
         self.list.go_on_from(&mut old.list);
         self.again = old.again;
         self.update = old.update.take();
+        self.others = old.others.take();
         self.foot.on = old.foot.on;
         (self.named.shown, self.named.used) = (old.named.shown, old.named.used);
     }

@@ -209,6 +209,8 @@ impl Bar {
             | Action::Tasks
             | Action::Bell
             | Action::Notice
+            | Action::Others
+            | Action::OthersAway
             | Action::Computers
             | Action::Settings
             | Action::Agents

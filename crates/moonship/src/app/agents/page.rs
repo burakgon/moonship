@@ -29,7 +29,7 @@ mod elsewhere;
 mod going;
 pub use elsewhere::{Elsewhere, page_on};
 use elsewhere::{At, Lacking, Laid};
-pub use going::{Deed, LeftOut, goes, offered};
+pub use going::{Deed, LeftOut, Why, goes, offered};
 use going::{Going, Marked, Printed};
 
 /// Sizes, in points, as the mock-up has them.
@@ -119,6 +119,9 @@ pub enum Spot {
     CopyLine(Agent),
     /// The chevron beside Update N Agents: one computer alone.
     UpdateWhere,
+    /// Update Moonship, beside the line that says which computers have an
+    /// older one: on these.
+    Moonship(Vec<String>),
     /// Of an update that goes on or came to an end, by its tab and the
     /// number it has there; the × that puts them away; and what one
     /// printed, with its Copy and its ×.
@@ -177,6 +180,7 @@ impl Spot {
             Spot::Shows(false) => "shows-left",
             Spot::Shows(true) => "shows-used",
             Spot::UpdateWhere => "update-where",
+            Spot::Moonship(_) => "update-moonship",
             Spot::Going(deed, ..) => deed.word(),
             Spot::Away => "updates-away",
             Spot::Printed => "printed",
@@ -220,14 +224,14 @@ pub enum Outcome {
     /// the number it has there.
     Answer(usize, u32),
     /// The computers accounts can go to, under the name of the one chosen;
-    /// a page opens in the person's own browser; and the page of the
-    /// computers, where the Moonship of one is updated.
+    /// and a page opens in the person's own browser.
     Elsewhere(Rect),
     Page(String),
-    Computers,
     /// The computers whose agents can be updated, one alone, under the
     /// chevron.
     Where(Rect),
+    /// Moonship on these computers is brought up to date.
+    Moonship(Vec<String>),
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -408,7 +412,7 @@ impl Layout {
             spots.extend([(Spot::PrintedCopy, printed.copy), (Spot::PrintedClose, printed.close), (Spot::Printed, printed.words)]);
         }
         spots.extend(self.elsewhere.iter().flat_map(Laid::spots));
-        spots.extend(self.lacking.iter().map(Lacking::spot));
+        spots.extend(self.lacking.iter().filter_map(Lacking::spot));
         for (pick, r) in &self.rows {
             if let Pick::Profile(id) = pick
                 && let Some(sign_in) = self.row_sign_in(page, id, *r)
@@ -2065,7 +2069,7 @@ impl Agents {
         controls.sort_by_key(last);
         // The line under the list after all of a profile's.
         controls.extend(layout.elsewhere.iter().flat_map(Laid::spots).map(|(spot, _)| spot));
-        controls.extend(layout.lacking.iter().map(|lacking| lacking.spot().0));
+        controls.extend(layout.lacking.iter().filter_map(Lacking::spot).map(|(spot, _)| spot));
         controls
     }
 
@@ -2145,6 +2149,7 @@ impl Agents {
                 self.copy(view, spot, &command, waker);
             }
             Spot::Going(deed, at, id) => return self.press_going(deed, at, id, waker),
+            Spot::Moonship(names) => return Outcome::Moonship(names),
             Spot::Away => self.press_away(waker),
             Spot::Printed => self.focus = Some(Spot::Printed),
             Spot::PrintedClose => self.close_output(),

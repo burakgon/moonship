@@ -25,3 +25,13 @@ From 0.17.2 Moonship goes there over the SSH connection that the user already ha
 - A Mac without Moonship got it the way the first one did: the app had to be opened there once. From 0.19.0 it gets the program alone, too, signed, and for Apple silicon. Moonship isn't made for Macs with an Intel processor, and says so.
 - What SSH starts on a Mac is in a background session, where the login keychain is locked, and so are the programs of a Keeper it starts. From 0.19.0 such a Keeper goes into the session of the person logged in at that Mac, through a job of launchd that is taken away again at once. Nothing is installed for it, and it starts nothing with the Mac.
 - The program there can serve Terminals, projects, changes and chats. It has no window, and can't put itself on a third computer.
+
+## One press for all of them
+
+Whoever has three other computers pressed Update three times after each release, and until then each part of Moonship said that something could not be done there. Since then one press does it for every connected computer whose Moonship is older, and it is offered where the person is: at the head of their list, at the foot of the Sidebar once Moonship here was updated, beside the computers the Agents page leaves out, in Search, and as `moonship bridge install --all`.
+
+- **It is still a press.** The offer waits until the connections stand, waits behind an update of Moonship here, and does not come back for a version once it was put away.
+- **Each goes its own way**, as with one press on its row, and at most four at once: one that is refused or cut off says so and holds up none.
+- **The program for one kind of computer is downloaded once**, by whichever needs it first; the others wait for that one.
+- **Whoever is updated was connected and stays so**: Cancel ends the update alone.
+- **Only a person asks for it.** `bridge install` is refused to what runs in a Terminal, as an agent does: it puts a program on another computer in that person's name.

@@ -12,7 +12,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -50,14 +51,20 @@ const SILENT: Duration = Duration::from_secs(60);
 /// A package there fetches some hundred megabytes by itself.
 const PACKAGE: Duration = Duration::from_secs(15 * 60);
 
+/// How many computers are brought up to date at once: the others wait for
+/// one of them to be through.
+const AT_ONCE: usize = 4;
+
 /// What goes on, for whoever waits: how far it is, in percent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    /// As many as go at once go already.
+    Waiting,
     Looking,
     Fetching(u8),
     Sending(u8),
-    /// The package there does it by itself.
-    Updating,
+    /// The package there does it by itself, since then.
+    Updating(Instant),
     Connecting,
 }
 
@@ -189,28 +196,96 @@ impl Servers {
         }
         fs::DirBuilder::new().recursive(true).mode(0o700).create(&version).map_err(|e| e.to_string())?;
         let url = format!("{RELEASES}/v{}/{file}", env!("CARGO_PKG_VERSION"));
-        // Two computers may wait for the same one.
-        static TRIES: AtomicU32 = AtomicU32::new(0);
-        let partial = version.join(format!("{file}.{}.{}", std::process::id(), TRIES.fetch_add(1, Ordering::Relaxed)));
-        let mut curl = Command::new("/usr/bin/curl");
-        curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--proto", "=https", "--proto-redir", "=https"]);
-        curl.args(["--connect-timeout", "10", "--max-time", "300", "--max-filesize"]).arg(size.to_string()).arg("--output").arg(&partial).arg("--url").arg(url);
-        let mut child = curl.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("curl: {e}"))?;
-        let done = loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                break status.success();
+        once(&path, size, whole, stop, tell, |partial| {
+            let mut curl = Command::new("/usr/bin/curl");
+            curl.args(["--disable", "--globoff", "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--proto", "=https", "--proto-redir", "=https"]);
+            curl.args(["--connect-timeout", "10", "--max-time", "300", "--max-filesize"]).arg(size.to_string()).arg("--output").arg(partial).arg("--url").arg(&url);
+            curl
+        })
+    }
+}
+
+/// The downloads that failed, and when: whoever waited for one of them
+/// meanwhile does not try it again, one after another.
+static FAILED: Mutex<Vec<(PathBuf, Instant)>> = Mutex::new(Vec::new());
+
+/// Has the file at `path` fetched by one alone, however many computers wait
+/// for it, in this process or another: the others are told how far that one
+/// is, and go on with what it brought. Where it is stopped, the next of them
+/// takes its place.
+fn once(path: &Path, size: u64, whole: impl Fn(&Path) -> bool, stop: &AtomicBool, tell: &impl Fn(Step), fetch: impl Fn(&Path) -> Command) -> Result<PathBuf, String> {
+    let beside = |end: &str| path.with_file_name(format!("{}.{end}", path.file_name().unwrap_or_default().to_string_lossy()));
+    let (partial, since) = (beside("part"), Instant::now());
+    let far = || tell(Step::Fetching((partial.metadata().map_or(0, |meta| meta.len()) * 100 / size).min(99) as u8));
+    // It is let go with this file, however this ends.
+    let lock = File::options().create(true).truncate(false).write(true).open(beside("lock")).map_err(|e| e.to_string())?;
+    while !crate::sys::try_lock(&lock).map_err(|e| e.to_string())? {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        far();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let failed = || FAILED.lock().unwrap_or_else(PoisonError::into_inner);
+    let no = || Err("Moonship could not be downloaded for it. Check your connection, then try again.".to_owned());
+    if whole(path) {
+        return Ok(path.to_owned());
+    }
+    if failed().iter().any(|(of, at)| of == path && *at > since) {
+        return no();
+    }
+    let _ = fs::remove_file(&partial);
+    let mut child = fetch(&partial).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("curl: {e}"))?;
+    let done = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break status.success();
+        }
+        if stop.load(Ordering::Relaxed) {
+            end(&mut child);
+            let _ = fs::remove_file(&partial);
+            return Err("stopped".into());
+        }
+        far();
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if done && whole(&partial) && fs::rename(&partial, path).is_ok() {
+        return Ok(path.to_owned());
+    }
+    let _ = fs::remove_file(&partial);
+    let mut failed = failed();
+    failed.retain(|(of, _)| of != path);
+    failed.push((path.to_owned(), Instant::now()));
+    no()
+}
+
+/// The place of one that is brought up to date, let go as it is over.
+pub(super) struct Place(());
+
+static TAKEN: Mutex<usize> = Mutex::new(0);
+
+impl Place {
+    /// Waits until one is free: none where it is stopped meanwhile.
+    pub(super) fn take(stop: &AtomicBool, tell: &impl Fn(Step)) -> Option<Place> {
+        loop {
+            {
+                let mut taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+                if *taken < AT_ONCE {
+                    *taken += 1;
+                    return Some(Place(()));
+                }
             }
             if stop.load(Ordering::Relaxed) {
-                end(&mut child);
-                break false;
+                return None;
             }
-            let here = partial.metadata().map_or(0, |meta| meta.len());
-            tell(Step::Fetching((here * 100 / size).min(99) as u8));
+            tell(Step::Waiting);
             std::thread::sleep(Duration::from_millis(50));
-        };
-        let taken = done && whole(&partial) && fs::rename(&partial, &path).is_ok();
-        let _ = fs::remove_file(&partial);
-        if taken { Ok(path) } else { Err("Moonship could not be downloaded for it. Check your connection, then try again.".into()) }
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *TAKEN.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
     }
 }
 
@@ -279,9 +354,15 @@ fn there(host: &Host, script: &str, input: Option<&Path>, patience: Duration, st
             (moved, last) = (now, Instant::now());
             tell(Step::Sending((now * 100 / size.max(1)).min(99) as u8));
         }
-        if stop.load(Ordering::Relaxed) || last.elapsed() > patience {
+        if stop.load(Ordering::Relaxed) {
             end(&mut child);
-            return Err(if stop.load(Ordering::Relaxed) { "stopped" } else { "SSH handshake timed out" }.into());
+            return Err("stopped".into());
+        }
+        if last.elapsed() > patience {
+            end(&mut child);
+            // As ssh itself says it where it notices first.
+            said.extend(b"\nTimeout, server not responding.");
+            return Ok((false, String::from_utf8_lossy(&said).into_owned()));
         }
     }
     let well = child.wait().is_ok_and(|status| status.success());
@@ -292,14 +373,26 @@ fn there(host: &Host, script: &str, input: Option<&Path>, patience: Duration, st
 /// largest of the programs for them, 25.6 MB of 0.39.0.
 pub const ROOM: &str = "26 MB";
 
+/// Whether ssh said that the computer is not reached, or no more: it begins
+/// such a line in a way of its own.
+fn lost(said: &str) -> bool {
+    const SAYS: [&str; 7] = ["ssh: ", "Connection to ", "Connection closed", "Connection reset", "client_loop: ", "kex_exchange_identification: ", "Timeout, server "];
+    said.lines().any(|line| SAYS.iter().any(|says| line.trim().starts_with(says)))
+}
+
 /// What to say when it did not end well: how far it came tells what failed.
-fn trouble(said: &str, host: &str) -> String {
+/// `had` where another Moonship was there before.
+fn trouble(said: &str, host: &str, had: bool) -> String {
     let reached = |word: &str| said.lines().any(|line| line.trim() == word);
     let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
     if reached("package") {
         format!("{host} has the whole Moonship. Open it there to update it, then try again.")
     } else if has(&["No space left", "Disk quota", "ENOSPC"]) {
         format!("There is no room for Moonship on {host}. It needs {ROOM}.")
+    } else if reached("writing") && (lost(said) || said.trim() == "writing" || has(&["unexpected end of file", "Broken pipe", "Connection reset", "closed by remote host", "lost connection"])) {
+        // Until it is placed, what was there is what is there.
+        let goes_on = if had && !reached("placing") { " The Moonship that was there goes on." } else { "" };
+        format!("The connection to {host} broke on the way.{goes_on}")
     } else if reached("running") && !reached("placing") {
         if has(&["Permission denied", "cannot execute", "not permitted"]) {
             format!("{host} does not let programs run from ~/.local. Ask whoever looks after it.")
@@ -308,10 +401,12 @@ fn trouble(said: &str, host: &str) -> String {
         }
     } else if reached("writing") && has(&["Permission denied", "Read-only", "not permitted", "Not a directory"]) {
         format!("~/.local cannot be written on {host}. Check who owns it there, then try again.")
+    } else if lost(said) {
+        format!("{host} did not answer. Is it on, and can you reach it with ssh?")
     } else {
         // What ssh or the shell there said last.
         let last = said.lines().rev().map(str::trim).find(|line| !line.is_empty() && !matches!(*line, "writing" | "running" | "placing"));
-        last.map_or_else(|| format!("{host} did not answer. Is it on, and can you reach it with ssh?"), |last| last.strip_prefix("moonship: ").unwrap_or(last).to_owned())
+        last.map_or_else(|| format!("{host} did not answer. Is it on, and can you reach it with ssh?"), |last| format!("{host} said: {}", last.strip_prefix("moonship: ").unwrap_or(last)))
     }
 }
 
@@ -324,14 +419,14 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
         // connection is to begin anew.
         let (well, said) = there(host, &format!("exec {bin} --version"), None, SILENT, stop, tell)?;
         if !well {
-            return Err(trouble(&said, name));
+            return Err(trouble(&said, name, true));
         }
         let version = said.lines().find_map(|line| Version::parse(line.trim().strip_prefix("Moonship ")?));
         return if version.is_some_and(|version| version >= Version::current()) { Ok(()) } else { Err(format!("You gave {bin} as the Moonship on {name}. Update it there.")) };
     }
     let (well, said) = there(host, LOOK, None, SILENT, stop, tell)?;
-    if !well && !said.contains("at /") && Found::read(&said).is_err() {
-        return Err(trouble(&said, name));
+    if !well && (lost(&said) || !said.contains("at /") && Found::read(&said).is_err()) {
+        return Err(trouble(&said, name, true));
     }
     let found = Found::read(&said)?;
     if found.version.is_some_and(|version| version >= Version::current()) {
@@ -340,15 +435,15 @@ pub fn place(host: &Host, stop: &AtomicBool, tell: &impl Fn(Step)) -> Result<(),
     match found.kind {
         Kind::System if !found.at.is_empty() => Err(format!("The Moonship on {name} is at {}. Update it there.", found.at)),
         Kind::Package => {
-            tell(Step::Updating);
+            tell(Step::Updating(Instant::now()));
             let (well, said) = there(host, UPDATE, None, PACKAGE, stop, tell)?;
-            if well { Ok(()) } else { Err(trouble(&said, name)) }
+            if well { Ok(()) } else { Err(trouble(&said, name, true)) }
         }
         _ => {
             let file = Servers::find()?.get(program(&found.system, name)?, stop, tell)?;
             tell(Step::Sending(0));
             let (well, said) = there(host, PUT, Some(&file), SILENT, stop, tell)?;
-            if well && said.lines().any(|line| line.trim() == "placed") { Ok(()) } else { Err(trouble(&said, name)) }
+            if well && said.lines().any(|line| line.trim() == "placed") { Ok(()) } else { Err(trouble(&said, name, !found.at.is_empty())) }
         }
     }
 }
@@ -394,13 +489,22 @@ mod tests {
             ("writing\nmkdir: cannot create directory '/home/ada/.local': Permission denied\n", "~/.local cannot be written on box. Check who owns it there, then try again."),
             ("writing\nrunning\nsh: 1: /home/ada/.local/lib/moonship/bin/new.7: Permission denied\n", "box does not let programs run from ~/.local. Ask whoever looks after it."),
             ("writing\nrunning\nFATAL: kernel too old\n", "Moonship does not run on box. Its system may be too old."),
+            ("writing\nclient_loop: send disconnect: Broken pipe\n", "The connection to box broke on the way. The Moonship that was there goes on."),
+            ("writing\ngzip: stdin: unexpected end of file\n", "The connection to box broke on the way. The Moonship that was there goes on."),
+            ("writing\n", "The connection to box broke on the way. The Moonship that was there goes on."),
+            ("writing\nrunning\nConnection to box closed by remote host.\n", "The connection to box broke on the way. The Moonship that was there goes on."),
+            // Which of the two it has now is seen as it is tried again.
+            ("writing\nrunning\nplacing\nConnection to box closed by remote host.\n", "The connection to box broke on the way."),
+            ("ssh: connect to host box port 22: Operation timed out\n", "box did not answer. Is it on, and can you reach it with ssh?"),
+            ("system Linux x86_64\nTimeout, server not responding.", "box did not answer. Is it on, and can you reach it with ssh?"),
             ("", "box did not answer. Is it on, and can you reach it with ssh?"),
             ("package\n", "box has the whole Moonship. Open it there to update it, then try again."),
-            ("moonship: cannot reach the update feed\n", "cannot reach the update feed"),
-            ("ada@box: Permission denied (publickey).\n", "ada@box: Permission denied (publickey)."),
+            ("moonship: cannot reach the update feed\n", "box said: cannot reach the update feed"),
+            ("ada@box: Permission denied (publickey).\n", "box said: ada@box: Permission denied (publickey)."),
         ] {
-            assert_eq!(trouble(said, "box"), says, "{said:?}");
+            assert_eq!(trouble(said, "box", true), says, "{said:?}");
         }
+        assert_eq!(trouble("writing\ngzip: stdin: unexpected end of file\n", "box", false), "The connection to box broke on the way.");
     }
 
     #[test]
@@ -409,5 +513,74 @@ mod tests {
             assert!(!script.contains('\''));
             assert!(Command::new("/bin/sh").args(["-n", "-c", script]).status().unwrap().success());
         }
+    }
+
+    /// Has `get` taken by four at once: what each was told and how it ended,
+    /// and how often the program was fetched.
+    fn four(name: &str, fetch: &str, stop: impl Fn(usize) -> bool + Sync) -> (Vec<Result<PathBuf, String>>, usize) {
+        let folder = std::env::temp_dir().join(format!("ms-servers-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let (file, runs) = (folder.join("moonship-server-linux-x86_64.gz"), folder.join("runs"));
+        let ended = std::thread::scope(|scope| {
+            let asked: Vec<_> = (0..4).map(|n| {
+                let (file, runs, stop) = (&file, &runs, &stop);
+                scope.spawn(move || {
+                    // One after another, the first well on its way.
+                    std::thread::sleep(Duration::from_millis(60 * n as u64));
+                    let (stopped, whole) = (AtomicBool::new(false), |path: &Path| fs::read(path).is_ok_and(|bytes| bytes == b"whole"));
+                    let begun = Instant::now();
+                    let tell = |_: Step| if stop(n) && begun.elapsed() > Duration::from_millis(300) { stopped.store(true, Ordering::Relaxed) };
+                    once(file, 5, whole, &stopped, &tell, |partial| {
+                        let mut fetched = Command::new("/bin/sh");
+                        fetched.args(["-c", &format!("echo run >> '{}'; {fetch}", runs.display())]).env("TO", partial);
+                        fetched
+                    })
+                })
+            }).collect();
+            asked.into_iter().map(|asked| asked.join().unwrap()).collect()
+        });
+        let runs = fs::read_to_string(&runs).unwrap_or_default().lines().count();
+        let _ = fs::remove_dir_all(&folder);
+        (ended, runs)
+    }
+
+    #[test]
+    fn a_program_that_four_computers_wait_for_is_downloaded_once() {
+        let (ended, runs) = four("once", "sleep 0.5; printf whole > \"$TO\"", |_| false);
+        assert!(ended.iter().all(|ended| ended.as_ref().is_ok_and(|file| file.ends_with("moonship-server-linux-x86_64.gz"))), "{ended:?}");
+        assert_eq!(runs, 1);
+        // Nor is what failed tried once more by each who waited for it.
+        let (ended, runs) = four("fails", "sleep 0.5; printf half > \"$TO\"; exit 1", |_| false);
+        assert!(ended.iter().all(|ended| ended.as_ref().is_err_and(|why| why.starts_with("Moonship could not be downloaded for it."))), "{ended:?}");
+        assert_eq!(runs, 1);
+    }
+
+    #[test]
+    fn a_download_that_is_stopped_for_one_computer_goes_on_for_the_next() {
+        let (ended, runs) = four("stops", "sleep 0.6; printf whole > \"$TO\"", |n| n == 0);
+        assert_eq!(ended[0], Err("stopped".into()));
+        assert!(ended[1..].iter().all(Result::is_ok) && runs == 2, "{ended:?} {runs}");
+    }
+
+    #[test]
+    fn at_most_four_are_brought_up_to_date_at_once() {
+        let (go, told) = (AtomicBool::new(false), Mutex::new(Vec::new()));
+        let tell = |step: Step| told.lock().unwrap().push(step);
+        let mut places: Vec<Place> = (0..4).map(|_| Place::take(&go, &|_| {}).unwrap()).collect();
+        std::thread::scope(|scope| {
+            let fifth = scope.spawn(|| Place::take(&go, &tell).is_some());
+            while told.lock().unwrap().is_empty() && !fifth.is_finished() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(told.lock().unwrap().first(), Some(&Step::Waiting));
+            // One that is over makes room.
+            drop(places.pop());
+            assert!(fifth.join().unwrap());
+        });
+        // One that waits is stopped at once.
+        places.push(Place::take(&go, &|_| {}).unwrap());
+        go.store(true, Ordering::Relaxed);
+        assert!(Place::take(&go, &|_| {}).is_none());
     }
 }

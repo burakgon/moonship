@@ -2,8 +2,8 @@
 //! chosen on it goes.
 use super::*;
 use super::menu::{Menu, Offer};
-use crate::app::agents::{Agents, Change, LeftOut, Outcome, Section, Show};
-use crate::app::computers::Link;
+use crate::app::agents::{Agents, Change, LeftOut, Outcome, Section, Show, Why};
+use crate::app::computers::{self, Link};
 use crate::app::settings_screen::{Now, Section as SettingsSection};
 
 /// The picker's doors to the Agents page.
@@ -272,7 +272,7 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::Page(page) => self.open(&page),
-            Outcome::Computers => self.open_computers(view, None),
+            Outcome::Moonship(names) => self.update_moonship(view, names),
             Outcome::Where(under) => {
                 let mut menu = Menu::new();
                 for (computer, words) in card.update_places() {
@@ -282,13 +282,17 @@ impl Viewer {
                 if !card.left_out.is_empty() {
                     menu.rule();
                 }
-                for left in &card.left_out {
-                    if left.earlier {
-                        menu.add(format!("Update Moonship on {}…", left.name), Offer::Command(Command::Computers));
-                    } else {
-                        menu.add(format!("{} is not connected", left.name), Offer::Command(Command::Computers));
-                        menu.off();
-                    }
+                for LeftOut { name, why } in &card.left_out {
+                    let says = match why {
+                        Why::Earlier | Why::Refused(_) => {
+                            menu.add(format!("Update Moonship on {name}"), Offer::Moonship(name.clone()));
+                            continue;
+                        }
+                        Why::Updates(step) => format!("Moonship on {name} · {step}"),
+                        Why::Away => format!("{name} is not connected"),
+                    };
+                    menu.add(says, Offer::Command(Command::Computers));
+                    menu.off();
                 }
                 self.offer_at(view, menu, Some(under));
                 self.menu_to_end(under);
@@ -400,13 +404,38 @@ impl Viewer {
             section.servers = self.mcp_page.given(&section.computer);
         }
         // What the updates of all leave out: an earlier Moonship with
-        // something to update, and who is not connected.
-        let mut left: Vec<LeftOut> = card.sections.iter().filter(|section| section.earlier()).map(|section| LeftOut { name: section.title.clone(), earlier: true }).collect();
-        let away = self.fleet.machines(&self.connection).into_iter().filter(|machine| !matches!(machine.link, Link::Online | Link::Incoming));
-        // One that was updating when it was lost has its rows, which say so.
+        // something to update, also while that is updated itself, and who is
+        // not connected.
+        let machines = self.fleet.machines(&self.connection);
+        let mut left = Vec::new();
+        for section in &mut card.sections {
+            let Some(machine) = machines.iter().find(|machine| machine.name == section.computer) else { continue };
+            // Its Moonship is this one now, which tells more.
+            let older = machine.older.is_some();
+            back |= std::mem::replace(&mut section.older, older) && !older;
+            let why = match (&machine.link, &machine.refused) {
+                (Link::Placing(now), _) => Why::Updates(computers::step(*now)),
+                // It has this one, whose list is still on its way.
+                _ if self.fleet.brought(&machine.name) => Why::Updates(computers::step(crate::bridge::Step::Connecting)),
+                (Link::Online, Some(why)) => Why::Refused(why.clone()),
+                (Link::Online, None) if section.earlier() => Why::Earlier,
+                _ => continue,
+            };
+            left.push(LeftOut { name: machine.name.clone(), why });
+        }
+        // One whose Moonship is updated is there, and one that was updating
+        // agents when it was lost has its rows, which say so.
+        let away = machines.into_iter().filter(|machine| match machine.link {
+            Link::Online | Link::Incoming => false,
+            Link::Placing(_) => machine.older.is_none(),
+            _ => true,
+        });
         let away = away.filter(|machine| !card.sections.iter().any(|section| section.computer == machine.name && !section.going().is_empty()));
-        left.extend(away.map(|machine| LeftOut { name: machine.name, earlier: false }));
-        card.left_out = left;
+        left.extend(away.map(|machine| LeftOut { name: machine.name, why: Why::Away }));
+        if card.left_out != left {
+            card.left_out = left;
+            view.request_frame();
+        }
         for (at, told) in told {
             if card.hear(at, told.as_deref(), &view.waker()) {
                 view.request_frame();
@@ -614,7 +643,7 @@ impl Viewer {
         let Some(card) = &mut self.agents_card else { return };
         match card.head_chosen(word, &view.waker()) {
             Outcome::Refresh => card.ask(&view.waker(), true),
-            Outcome::Computers => self.open_computers(view, None),
+            Outcome::Moonship(names) => self.update_moonship(view, names),
             _ => {}
         }
         view.request_frame();

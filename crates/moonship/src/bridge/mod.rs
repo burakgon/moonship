@@ -101,6 +101,7 @@ const USAGE: &str =
          moonship bridge list | map
          moonship bridge connect | disconnect | reconnect | remove | status <name>
          moonship bridge install <name>        put Moonship there, or update the one that is
+         moonship bridge install --all         update it on every connected computer that has an older one
          moonship bridge ping <name> [count]
          moonship bridge bench <name> [count]   measure echo and 16 MiB of output in two temporary Terminals
          moonship --on <name> app | layout | status | open -- <command>... | attach <id> | ...
@@ -255,17 +256,86 @@ pub enum Failure {
     Connect(String),
 }
 
+impl Failure {
+    /// The same for a shell.
+    fn says(self, name: &str) -> String {
+        match self {
+            Failure::Place(why) => why,
+            Failure::Connect(why) => format!("Moonship is on {name} now, and it does not answer yet. {}", goes_on(why, name)),
+        }
+    }
+}
+
 /// Puts this version of Moonship on a saved computer, or has the package
 /// there update itself, then reaches it again. A Bridge that is up lives on
 /// with the Moonship it found, so it is taken down first. Where that computer
-/// does not answer at once, the link goes on trying by itself.
+/// does not answer at once, the link goes on trying by itself. Of many that
+/// are asked for, a few go at once.
 pub fn install(name: &str, stop: &AtomicBool, tell: impl Fn(Step)) -> Result<(), Failure> {
     let host = Host::load(name).map_err(Failure::Place)?;
+    let _place = place::Place::take(stop, &tell).ok_or_else(|| Failure::Place("stopped".into()))?;
     place::place(&host, stop, &tell).map_err(Failure::Place)?;
     tell(Step::Connecting);
     let _ = host.want(true);
     let again = Paths::for_host(&host).and_then(|paths| paths.stop()).and_then(|()| Destination::press(&host).map(drop));
     again.map_err(|e| Failure::Connect(e.to_string()))
+}
+
+/// What only a person does, as the refusal of anybody else says it.
+const PUT: &str = "put Moonship on another computer, or update it there";
+
+/// `moonship bridge install --all`: brings Moonship up to date on every
+/// connected computer that has an older one, side by side, and tells each
+/// thing that one comes to in a line that begins with its name.
+fn install_all() -> Result<(), String> {
+    let mut behind = Vec::new();
+    for computer in computers()?.into_iter().filter(|computer| computer.state != "incoming") {
+        if computer.state != "online" {
+            eprintln!("{} is not connected and is left out.", computer.name);
+        } else if computer.older().is_some() {
+            behind.push(computer.name);
+        }
+    }
+    if behind.is_empty() {
+        println!("No connected computer has a Moonship older than {}.", Version::current());
+        return Ok(());
+    }
+    let one = |name: &str| {
+        let last = std::cell::Cell::new("");
+        let tell = |step| {
+            let says = match step {
+                Step::Waiting => "waits for its turn",
+                Step::Looking => "looking…",
+                Step::Fetching(_) => "downloading…",
+                Step::Sending(_) => "installing…",
+                Step::Updating(_) => "updating the package there…",
+                Step::Connecting => "connecting…",
+            };
+            if last.replace(says) != says {
+                println!("{name}: {says}");
+            }
+        };
+        match install(name, &AtomicBool::new(false), tell) {
+            Ok(()) => {
+                let has = Host::load(name).and_then(|host| describe(&host)).ok().and_then(|computer| computer.version);
+                println!("{name}: has Moonship {}", has.unwrap_or(Version::current()));
+                true
+            }
+            Err(failure) => {
+                eprintln!("{name}: {}", failure.says(name));
+                false
+            }
+        }
+    };
+    let went = std::thread::scope(|scope| {
+        let asked: Vec<_> = behind.iter().map(|name| scope.spawn(|| one(name))).collect();
+        asked.into_iter().filter_map(|asked| asked.join().ok()).filter(|went| *went).count()
+    });
+    match behind.len() - went {
+        0 => Ok(()),
+        1 => Err("One computer was not updated.".into()),
+        n => Err(format!("{n} computers were not updated.")),
+    }
 }
 
 /// How a saved computer is reached over SSH: its address, `[user@]host`,
@@ -520,13 +590,17 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                 ping(&host, count).map_err(|e| e.to_string())
             }
         }
+        ["install", ..] if let Err(why) = crate::who::told(Some(std::process::id())).refuse(PUT) => Err(why),
+        ["install", "--all"] => install_all(),
         ["install", name] => {
             let last = std::cell::Cell::new(None);
             install(name, &AtomicBool::new(false), |step| {
                 if last.replace(Some(step)) != Some(step) {
                     match step {
+                        // Nothing else goes on in this process.
+                        Step::Waiting => {}
                         Step::Looking => eprintln!("Looking at {name}…"),
-                        Step::Updating => eprintln!("Updating the package there…"),
+                        Step::Updating(_) => eprintln!("Updating the package there…"),
                         Step::Fetching(percent) => eprint!("\rDownloading… {percent} %  "),
                         Step::Sending(percent) => eprint!("\rInstalling… {percent} %  "),
                         Step::Connecting => eprintln!("\rConnecting…          "),
@@ -537,10 +611,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
                 if matches!(last.get(), Some(Step::Fetching(_) | Step::Sending(_))) {
                     eprintln!();
                 }
-                match failure {
-                    Failure::Place(why) => why,
-                    Failure::Connect(why) => format!("Moonship is on {name} now, and it does not answer yet. {}", goes_on(why, name)),
-                }
+                failure.says(name)
             })?;
             run(&["status", name])
         }

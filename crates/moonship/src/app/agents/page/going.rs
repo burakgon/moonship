@@ -154,8 +154,8 @@ pub(super) enum Line {
     /// they went well, in their place, or that nothing is heard of it now.
     Said(usize, i32, Marked, String),
     Entry(Row),
-    /// What is left out, and why.
-    Note(String),
+    /// What is left out, and why, line by line.
+    Note(Vec<String>),
 }
 
 /// An agent's, by its tab and number.
@@ -208,19 +208,44 @@ pub(super) struct Printed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub name: String,
-    /// It is connected, but its Moonship is of before 0.42.2.
-    pub earlier: bool,
+    pub why: Why,
 }
 
-/// Who is left out and why, in quiet lines: one for each that has an older
-/// Moonship, with what brings it back, and one for all that are not there.
-fn left_words(left: &[LeftOut]) -> Vec<String> {
-    let mut said: Vec<String> = left.iter().filter(|left| left.earlier).map(|left| format!("{} has an older Moonship and is left out. Update it in Settings › Computers and Phones.", left.name)).collect();
-    let away: Vec<String> = left.iter().filter(|left| !left.earlier).map(|left| left.name.clone()).collect();
-    match away.len() {
-        0 => {}
-        1 => said.push(format!("{} is not connected and is left out.", away[0])),
-        _ => said.push(format!("{} are not connected and are left out.", crate::versions::and(&away))),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It is not connected.
+    Away,
+    /// It is connected, but its Moonship is of before 0.42.2.
+    Earlier,
+    /// That is brought up to date, and has come so far.
+    Updates(String),
+    /// It was not, and why.
+    Refused(String),
+}
+
+/// Who is left out and why, in quiet lines: one for all that have an older
+/// Moonship, one for each where that is updated or was not, and one for all
+/// that are not there. With each the computers whose Moonship its button
+/// updates, and what that says.
+fn left_words(left: &[LeftOut]) -> Vec<(String, Option<(Spot, &'static str)>)> {
+    let of = |why: Why| left.iter().filter(|left| left.why == why).map(|left| left.name.clone()).collect::<Vec<_>>();
+    let (earlier, away) = (of(Why::Earlier), of(Why::Away));
+    let are = |names: &[String]| if names.len() == 1 { ("is", "has") } else { ("are", "have") };
+    let mut said = Vec::new();
+    if !earlier.is_empty() {
+        let (is, has) = are(&earlier);
+        said.push((format!("{} {has} an older Moonship and {is} left out.", crate::versions::and(&earlier)), Some((Spot::Moonship(earlier), "Update Moonship"))));
+    }
+    for LeftOut { name, why } in left {
+        match why {
+            Why::Updates(step) => said.push((format!("Moonship on {name} · {step}"), None)),
+            Why::Refused(why) => said.push((format!("Moonship on {name} was not updated. {why}"), Some((Spot::Moonship(vec![name.clone()]), "Try Again")))),
+            Why::Away | Why::Earlier => {}
+        }
+    }
+    if !away.is_empty() {
+        let (is, _) = are(&away);
+        said.push((format!("{} {is} not connected and {is} left out.", crate::versions::and(&away)), None));
     }
     said
 }
@@ -410,6 +435,18 @@ impl Agents {
         some
     }
 
+    /// Whether Moonship on that computer is updated just now.
+    pub(super) fn moonship_goes(&self, computer: &str) -> bool {
+        self.left_out.iter().any(|left| left.name == computer && matches!(left.why, Why::Updates(_)))
+    }
+
+    /// Whether Moonship on a computer that was left out is updated, or was
+    /// not: that stays in sight once the agents of the others are through,
+    /// and where none are updated.
+    fn follows_moonship(&self) -> bool {
+        self.names_left && self.left_out.iter().any(|left| matches!(left.why, Why::Updates(_) | Why::Refused(_)))
+    }
+
     /// The agents that can be updated, by the tab of their computer.
     pub(super) fn behind(&self) -> Vec<(usize, Vec<String>)> {
         behind(&self.sections)
@@ -597,7 +634,7 @@ impl Agents {
                 Err(why) => output.why = Some(why),
             }
         }
-        if !self.all_well() {
+        if !self.all_well() || self.follows_moonship() {
             self.well = None;
             return came;
         }
@@ -766,15 +803,16 @@ impl Agents {
     /// Lays it out at the top of `r`, the page under its head.
     pub(super) fn lay_going(&self, r: Rect, scale: f64) -> Going {
         let px = |n: f64| (n * scale).round() as i32;
-        if self.goings().next().is_none() {
+        let (none, follows) = (self.goings().next().is_none(), self.follows_moonship());
+        if none && !follows {
             return Going { rect: Rect { height: 0, ..r }, ..Going::default() };
         }
         let narrow = r.width < px(LEAST);
         let side = if narrow { px(8.) } else { px(SIDE) };
-        let (well, whole) = (self.all_well(), self.whole());
+        let (well, whole) = (self.all_well(), self.whole().filter(|_| !none));
         // As high as a row whose words take one line.
         let one = if narrow { px(UNDER) + px(WORDS) + px(FOOT) } else { px(ENTRY) };
-        let over = !self.under_way() && !well;
+        let over = !self.under_way() && (!well || follows);
         let mut going = Going { r#box: Rect { x: r.x + side, y: r.y + px(AROUND), width: r.width - 2 * side, height: 0 }, ..Going::default() };
         let inner = going.r#box;
         let mut y = inner.y;
@@ -799,17 +837,31 @@ impl Agents {
             y += height;
         }
         going.view = Rect { y, ..inner };
-        if !well {
+        if !well || follows {
             // The list under it keeps its part: more of them scroll.
             let most = (r.height * (100 - KEEPS) / 100 - (y - inner.y) - 2 * px(AROUND)).max(one * 3 / 2);
-            let notes = left_words(if self.names_left { &self.left_out } else { &[] });
-            let lists: Vec<(usize, &Section)> = self.sections.iter().enumerate().filter(|(_, section)| !section.updates.is_empty()).collect();
+            // Its button at the end of each, its words beside that, on as
+            // many lines as they take; and where they are all there is, the
+            // × beside the first.
+            let end = inner.x + inner.width - px(12.) - if none { px(28.) } else { 0 };
+            let notes: Vec<_> = left_words(if self.names_left { &self.left_out } else { &[] })
+                .into_iter()
+                .map(|(words, does)| {
+                    let does = does.map(|(spot, words)| (spot, words, wide(Style::Entry, words, scale) + px(22.)));
+                    let words = lines_of(&words, Style::Message, end - inner.x - px(14.) - does.as_ref().map_or(0, |(.., w)| w + px(12.)), MOST, scale);
+                    let height = px(if none || does.is_some() { DENSE } else { NOTE }) + px(WORDS) * (words.len() as i32 - 1);
+                    (words, does, height)
+                })
+                .collect();
+            let noted: i32 = notes.iter().map(|(.., height)| height).sum();
+            // Where all went well the first line says it for each of them.
+            let lists: Vec<(usize, &Section)> = self.sections.iter().enumerate().filter(|(_, section)| !well && !section.updates.is_empty()).collect();
             let several = lists.len() > 1;
             let entries = || lists.iter().flat_map(|(_, section)| &section.updates);
             // By how many there are and not by how they go, so that it
             // stays as it is from the first to the last.
             let places = if several { px(PLACE) * lists.len() as i32 } else { 0 };
-            let line = if entries().count() as i32 * one + places + notes.len() as i32 * px(NOTE) > most { self.line_of(entries(), inner, scale) } else { None };
+            let line = if entries().count() as i32 * one + places + noted > most { self.line_of(entries(), inner, scale) } else { None };
             let titled = lists.iter().map(|(_, section)| wide(Style::Message, &visible(&section.title), scale)).max().unwrap_or(0);
             let says = (inner.x + px(14. + 18.) + titled).max(line.map_or(0, |(x, _)| x));
             // The one that began to need the person, for the scrolling.
@@ -874,9 +926,15 @@ impl Agents {
                     ly += row.height;
                 }
             }
-            for words in notes {
-                going.lines.push((Line::Note(words), Rect { y: ly, height: px(NOTE), ..inner }));
-                ly += px(NOTE);
+            for (words, does, height) in notes {
+                if none && going.away.is_none() {
+                    going.away = Some(cross(ly, height));
+                }
+                if let Some((spot, words, w)) = does {
+                    going.buttons.push((spot, words, Look::Plain, Rect { x: end - w, y: ly + (height - px(BUTTON)) / 2, width: w, height: px(BUTTON) }));
+                }
+                going.lines.push((Line::Note(words), Rect { y: ly, height, ..inner }));
+                ly += height;
             }
             going.full = ly - top;
             going.view.height = going.full.min(most);
@@ -986,7 +1044,13 @@ impl Agents {
                         let x = says + p.px(SAYS);
                         p.text(Rect { x, width: r.x + r.width - p.px(14.) - x, ..*r }, words, Style::Message, Align::Start, c.secondary);
                     }
-                    Line::Note(words) => p.text(Rect { x: r.x + p.px(14.), width: r.width - p.px(28.), ..*r }, words, Style::Message, Align::Start, c.tertiary),
+                    Line::Note(words) => {
+                        let high = p.px(WORDS);
+                        let top = r.y + (r.height - high * words.len() as i32) / 2;
+                        for (n, words) in words.iter().enumerate() {
+                            p.text(Rect { x: r.x + p.px(14.), y: top + high * n as i32, width: r.width - p.px(28.), height: high }, words, Style::Message, Align::Start, c.tertiary);
+                        }
+                    }
                     Line::Entry(row) => self.draw_entry(p, row, *r, theme),
                 }
             }
@@ -1145,7 +1209,7 @@ impl Agents {
             match line {
                 Line::Place(at) => _ = writeln!(out, "agents-going-place {} {r}{hidden} | {}", self.sections[*at].computer, self.sections[*at].title),
                 Line::Said(at, _, _, words) => _ = writeln!(out, "agents-going-place {} {r}{hidden} | {} | {words}", self.sections[*at].computer, self.sections[*at].title),
-                Line::Note(words) => _ = writeln!(out, "agents-going-note {r}{hidden} | {words}"),
+                Line::Note(words) => _ = writeln!(out, "agents-going-note {r}{hidden} | {}", words.join(" ")),
                 Line::Entry(Row { at, id, .. }) => {
                     let Some(entry) = self.sections[*at].numbered(*id) else { continue };
                     let (says, marked, _) = self.said_of(*at, entry);
@@ -1154,9 +1218,12 @@ impl Agents {
             }
         }
         for (spot, words, _, r) in &going.buttons {
-            if let Spot::Going(deed, at, id) = spot {
-                let _ = writeln!(out, "button agents-{} {} {r}{} | {words}", deed.word(), name(*at, *id), focused(spot));
-            }
+            let of = match spot {
+                Spot::Going(_, at, id) => name(*at, *id),
+                Spot::Moonship(names) => names.join(","),
+                _ => continue,
+            };
+            let _ = writeln!(out, "button agents-{} {of} {r}{} | {words}", spot.word(), focused(spot));
         }
         if let Some(r) = going.away {
             let _ = writeln!(out, "button agents-updates-away {r}{} | ×", focused(&Spot::Away));

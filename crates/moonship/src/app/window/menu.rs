@@ -131,6 +131,8 @@ pub(super) enum Offer {
     AgentsUpdate(String),
     /// The computer the accounts of the page's card go to.
     AgentsElsewhere(String),
+    /// Moonship there is brought up to date.
+    Moonship(String),
     /// What the menu of a row of the Agents page does, on that computer: as
     /// the button of its page.
     AgentRow(String, crate::app::agents::Spot),
@@ -1329,6 +1331,7 @@ impl Viewer {
             Offer::AgentsHead(word) => self.agents_head(view, word),
             Offer::AgentsUpdate(computer) => self.agents_update(view, &computer),
             Offer::AgentsElsewhere(computer) => self.agents_elsewhere(view, &computer),
+            Offer::Moonship(computer) => self.update_moonship(view, vec![computer]),
             Offer::AgentRow(computer, spot) => self.agents_row(view, &computer, spot),
             Offer::Keys(word) => self.keys_more(view, word),
             Offer::KeysOf(command, what) => self.keys_of_row(view, command, what),

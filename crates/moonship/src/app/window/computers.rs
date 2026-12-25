@@ -12,6 +12,8 @@ use crate::notifications::Read;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
+mod updates;
+
 /// How long the window waits for a computer it is to go to.
 const VISIT: Duration = Duration::from_secs(20);
 
@@ -30,6 +32,8 @@ pub(super) struct Fleet {
     errors: HashMap<String, Trouble>,
     /// Why the Moonship on a computer could not be updated.
     refused: HashMap<String, String>,
+    /// Those that are brought up to date, and what is told of it.
+    updates: updates::Updates,
     /// Those the user stopped while they connected: how that ends is no
     /// failure.
     stopped: HashSet<String>,
@@ -80,6 +84,8 @@ impl Doing {
 
 struct Job {
     doing: Doing,
+    /// It is connected already, and stays so where this is stopped.
+    keeps: bool,
     /// How far the putting there has come.
     step: Arc<Mutex<Option<Step>>>,
     /// Asked to stop, and ended: a stop goes on until the job is over, as
@@ -422,12 +428,13 @@ impl Fleet {
     pub(super) fn run(&mut self, view: View, name: String, doing: Doing) {
         if let Some(job) = self.jobs.get(&name) {
             // A computer connecting is stopped for what is asked now, which
-            // comes once that is over; to disconnect it, stopping is enough.
-            let connecting = job.doing.connects();
+            // comes once that is over; to disconnect it, stopping is enough,
+            // but where it was connected before.
+            let (connecting, keeps) = (job.doing.connects(), job.keeps);
             if connecting && doing != Doing::Connect {
                 self.stop(view, name.clone());
             }
-            if doing != Doing::Disconnect || !connecting {
+            if doing != Doing::Disconnect || !connecting || keeps {
                 self.then.insert(name, doing);
             }
             return;
@@ -438,7 +445,11 @@ impl Fleet {
         self.errors.remove(&name);
         self.refused.remove(&name);
         self.stopped.remove(&name);
-        self.jobs.insert(name.clone(), Job { doing: doing.clone(), step: step.clone(), stop: stop.clone(), over: over.clone(), answer: rx });
+        let keeps = doing == Doing::Install && self.hosts.iter().any(|host| host.name == name && host.state == "online");
+        if doing == Doing::Install && self.older(&name).is_some() {
+            self.updates.began(&name);
+        }
+        self.jobs.insert(name.clone(), Job { doing: doing.clone(), keeps, step: step.clone(), stop: stop.clone(), over: over.clone(), answer: rx });
         self.due = None;
         let address = match &doing {
             Doing::Add(route, _) | Doing::Set(route, _) => route.clone(),
@@ -492,7 +503,7 @@ impl Fleet {
             };
             {
                 let mut over = over.lock().unwrap_or_else(|e| e.into_inner());
-                if stop.load(Ordering::SeqCst) {
+                if stop.load(Ordering::SeqCst) && !keeps {
                     let _ = bridge::change("disconnect", &name, "");
                 }
                 *over = true;
@@ -508,8 +519,11 @@ impl Fleet {
         // One that something else connects is disconnected like any other.
         let Some(job) = self.jobs.get(&name) else { return self.run(view, name, Doing::Disconnect) };
         job.stop.store(true, Ordering::SeqCst);
-        let over = job.over.clone();
+        let (over, keeps) = (job.over.clone(), job.keeps);
         self.stopped.insert(name.clone());
+        if keeps {
+            return;
+        }
         std::thread::spawn(move || {
             let until = Instant::now() + Duration::from_secs(20);
             while Instant::now() < until {
@@ -583,13 +597,23 @@ impl Fleet {
                 Err(mpsc::TryRecvError::Empty) => return true,
                 Err(mpsc::TryRecvError::Disconnected) => Err(Trouble::said("Connection stopped".into())),
             };
-            ended.push((name.clone(), job.doing.clone(), result));
+            // It has this one by then, whether or not it answers yet.
+            let placed = matches!(*job.step.lock().unwrap_or_else(|e| e.into_inner()), Some(Step::Connecting));
+            ended.push((name.clone(), job.doing.clone(), result, placed));
             false
         });
-        for (name, doing, result) in ended {
+        for (name, doing, result, placed) in ended {
             self.due = None;
+            let stopped = self.stopped.remove(&name);
+            if doing == Doing::Install {
+                self.updates.ended(&name, if result.is_ok() { Some(true) } else { (!stopped && !placed).then_some(false) });
+                // Until the next look at it, which tells the very one.
+                if result.is_ok() && let Some(host) = self.hosts.iter_mut().find(|host| host.name == name && host.older().is_some()) {
+                    host.version = Some(crate::update::Version::current());
+                }
+            }
             // What the user stopped did not fail.
-            let result = if self.stopped.remove(&name) { Ok(()) } else { result };
+            let result = if stopped { Ok(()) } else { result };
             if let Err(reason) = &result {
                 if self.after.as_ref().is_some_and(|(n, ..)| *n == name) {
                     self.after = None;
@@ -753,6 +777,7 @@ impl Viewer {
         }
         let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
         self.computers = Some(Computers::open(marked.map(str::to_owned), draft));
+        self.tell_others(view);
         self.pressed = None;
         view.request_frame();
         self.tend_settings_pages(view);
@@ -941,6 +966,7 @@ impl Viewer {
             computers::Outcome::Add { name, route, then } => self.fleet.run(view, name, Doing::Add(route, then)),
             computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
+            computers::Outcome::All => self.update_computers(view),
             computers::Outcome::Revoke(phone) => self.ask_to_revoke(view, phone),
             computers::Outcome::Folded { under, add, phone } => self.computers_folded(view, under, add, phone),
         }
@@ -1056,8 +1082,15 @@ impl Viewer {
             (Doing::Connect, Err(trouble)) if asked.is_some() => {
                 self.failed_where_asked(view, asked, format!("{name} did not connect. {}", trouble.says));
             }
-            // Its row says it, where the card is still there.
-            (Doing::Install, Err(trouble)) if self.computers.is_none() => self.toast_failed(view, trouble.says),
+            // Its row says it, where the card is still there. The Sidebar's
+            // line leads there, and the Agents page has a line for it too:
+            // neither tells of one that has it now and does not answer yet.
+            (Doing::Install, Err(trouble)) if self.computers.is_none() => {
+                let seen = self.agents_card.is_some() || self.bar.as_ref().is_some_and(Bar::shows_others);
+                if !(seen && self.fleet.updates.refused(&name)) {
+                    self.toast_failed(view, trouble.says);
+                }
+            }
             _ => {}
         }
         view.request_frame();
@@ -1110,6 +1143,7 @@ impl Viewer {
         for (route, alert) in due {
             self.deliver_alert(&route, alert);
         }
+        self.tell_others(view);
         if self.machine_blocked() {
             self.fleet.after = None;
         }
@@ -1339,6 +1373,13 @@ impl Viewer {
         if action == Action::Computers {
             return self.show_computers_menu(view);
         }
+        // Nor does what is said of Moonship on the others.
+        if action == Action::Others {
+            return self.press_others(view);
+        }
+        if action == Action::OthersAway {
+            return self.put_others_away(view);
+        }
         // Any other row, or what opens another surface, leaves the page in
         // the middle; folding a heading or a look at a plan does not (0.31).
         if !matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::Usage(_) | Action::Awake) {
@@ -1414,7 +1455,7 @@ impl Viewer {
                 }
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu => {}
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Archived { .. } | Action::Filter | Action::Bell | Action::PullRequests | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::BlocksPresses | Action::ChosenMenu | Action::Others | Action::OthersAway => {}
         }
         view.request_frame();
     }

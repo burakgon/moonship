@@ -36,7 +36,7 @@ impl Viewer {
             // Work on its way and what a list says of itself are of the
             // window that began and said it. New work goes to the window of
             // its project as its page opens.
-            Action::Starting(_) | Action::Notice | Action::New => return None,
+            Action::Starting(_) | Action::Notice | Action::Others | Action::OthersAway | Action::New => return None,
             action => self.computer_of(action),
         };
         let Some(bar) = self.list_named(computer) else { return self.another(computer, &Holds::Everything) };

@@ -19,6 +19,10 @@ fn page(size: (usize, usize), scale: f64) -> Agents {
     page
 }
 
+fn within(inner: &Rect, outer: &Rect) -> bool {
+    inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
+}
+
 fn tell(page: &mut Agents, at: usize, entries: &[Entry]) {
     page.sections[at].take_updates(&updates::told(entries));
 }
@@ -71,7 +75,6 @@ fn each_state_is_said_in_its_row_with_what_can_be_done_about_it() {
 #[test]
 fn nothing_of_it_overlaps_or_runs_out_in_any_window_and_the_list_keeps_its_part() {
     let apart = |one: &Rect, other: &Rect| one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y;
-    let within = |inner: &Rect, outer: &Rect| inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
     for scale in [1., 1.25, 2.] {
         for (width, height) in [(1600., 1000.), (1280., 800.), (900., 700.), (640., 600.), (480., 600.), (360., 640.)] {
             let size = ((width * scale) as usize, (height * scale) as usize);
@@ -409,8 +412,8 @@ fn a_tab_says_how_many_are_behind_there_and_the_one_beside_it_stays_as_they_go()
 #[test]
 fn who_is_left_out_of_all_is_named_once_all_are_updated_with_what_brings_it_back() {
     let mut page = page(WIDE, 2.);
-    let left = |name: &str, earlier: bool| LeftOut { name: name.into(), earlier };
-    page.left_out = vec![left("studio", true), left("attic", false)];
+    let left = |name: &str, why: Why| LeftOut { name: name.into(), why };
+    page.left_out = vec![left("studio", Why::Earlier), left("attic", Why::Away)];
     // The chevron is there to say it before.
     assert!(page.lay_out(WIDE, 2.).rect(&page, &Spot::UpdateWhere).is_some());
     let notes = |page: &Agents| -> Vec<String> { page.describe(WIDE, 2.).lines().filter(|line| line.starts_with("agents-going-note ")).map(|line| line.split_once(" | ").unwrap().1.to_owned()).collect() };
@@ -418,10 +421,60 @@ fn who_is_left_out_of_all_is_named_once_all_are_updated_with_what_brings_it_back
     tell(&mut page, 0, &[one(1, "codex", "Codex", State::Runs)]);
     assert!(notes(&page).is_empty());
     page.names_left = true;
-    assert_eq!(notes(&page), ["studio has an older Moonship and is left out. Update it in Settings › Computers and Phones.", "attic is not connected and is left out."]);
-    // However many are not there, it is one line.
-    page.left_out.extend([left("barn", false), left("loft", false)]);
-    assert_eq!(notes(&page).last().unwrap(), "attic, barn and loft are not connected and are left out.");
+    assert_eq!(notes(&page), ["studio has an older Moonship and is left out.", "attic is not connected and is left out."]);
+    assert_eq!(buttons(&page, WIDE), ["Update Moonship"]);
+    // However many are not there, it is one line, and so is an older one's.
+    page.left_out.extend([left("barn", Why::Away), left("loft", Why::Away), left("box", Why::Earlier)]);
+    assert_eq!(notes(&page), ["studio and box have an older Moonship and are left out.", "attic, barn and loft are not connected and are left out."]);
+    let layout = page.lay_out(WIDE, 2.);
+    let (spot, r) = layout.going.buttons.iter().find_map(|(spot, _, _, r)| matches!(spot, Spot::Moonship(_)).then_some((spot.clone(), *r))).unwrap();
+    assert_eq!(spot, Spot::Moonship(vec!["studio".into(), "box".into()]));
+    let said = |layout: &Layout| layout.going.lines.iter().filter(|(line, _)| matches!(line, Line::Note(_))).map(|(_, r)| *r).collect::<Vec<_>>();
+    assert!(within(&r, &said(&layout)[0]), "{r:?} {:?}", said(&layout));
+}
+
+/// What the button does is told where it was pressed, also once the agents of
+/// the other computers are through, and gives way to that computer's agents.
+#[test]
+fn a_moonship_that_is_updated_from_there_stays_in_sight_until_it_is_through() {
+    let mut page = page(WIDE, 2.);
+    let waker = Waker::default();
+    let stands = |why: Why| vec![LeftOut { name: "studio".into(), why }];
+    let note = |page: &Agents, size: (usize, usize)| page.describe(size, 2.).lines().find(|line| line.starts_with("agents-going-note ")).map(|line| line.split_once(" | ").unwrap().1.to_owned());
+    page.names_left = true;
+    page.left_out = stands(Why::Updates("Installing… 40 %".into()));
+    tell(&mut page, 0, &[one(1, "codex", "Codex", State::Done)]);
+    assert_eq!(note(&page, WIDE).as_deref(), Some("Moonship on studio · Installing… 40 %"));
+    assert!(page.describe(WIDE, 2.).contains(" | Codex is updated to 0.179.0 on ") && buttons(&page, WIDE).is_empty());
+    page.tend_going(&waker);
+    assert!(page.well.is_none(), "it does not go by itself while that goes on");
+    // Where it was not, it says why, in as many lines as that takes, and can be put away.
+    page.left_out = stands(Why::Refused("There is no room for Moonship on studio. It needs 26 MB.".into()));
+    for size in [WIDE, (960, 1280)] {
+        assert_eq!(note(&page, size).as_deref(), Some("Moonship on studio was not updated. There is no room for Moonship on studio. It needs 26 MB."));
+        assert_eq!(buttons(&page, size), ["Try Again"]);
+        let layout = page.lay_out(size, 2.);
+        assert!(layout.rect(&page, &Spot::Away).is_some() && layout.going.buttons.iter().all(|(.., r)| within(r, &layout.going.view)), "{size:?}");
+    }
+    // Through, only the line of the agents is left, which goes.
+    page.left_out = Vec::new();
+    assert_eq!(note(&page, WIDE), None);
+    page.tend_going(&waker);
+    assert!(page.well.is_some());
+    // It is told as well where no agent was updated, in a block of its own.
+    tell(&mut page, 0, &[]);
+    assert_eq!(page.lay_out(WIDE, 2.).going.rect.height, 0);
+    for why in [Why::Updates("Installing… 40 %".into()), Why::Refused("There is no room for Moonship on studio. It needs 26 MB.".into())] {
+        page.left_out = stands(why);
+        for size in [WIDE, (960, 1280)] {
+            let layout = page.lay_out(size, 2.);
+            let away = layout.rect(&page, &Spot::Away).unwrap();
+            assert!(note(&page, size).unwrap().starts_with("Moonship on studio ") && within(&away, &layout.going.r#box), "{size:?}");
+            assert!(layout.going.buttons.iter().all(|(.., r)| within(r, &layout.going.view) && r.x + r.width <= away.x), "{size:?}");
+        }
+    }
+    page.press_away(&waker);
+    assert_eq!(page.lay_out(WIDE, 2.).going.rect.height, 0);
 }
 
 /// The command in Search says what the button would.
