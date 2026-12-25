@@ -109,6 +109,27 @@ class RowInkTest {
         assertEquals(0L, frame(1).rows()[0].row.middle)
     }
 
+    /**
+     * Claude Code's own words over its last row end with an arrow, and their ground ends right behind it. By that they are known whatever lies
+     * under them, a message of the same ground aside: there it goes on.
+     */
+    @Test fun theWordsThatClaudeCodeLaysOverARowAreKnownByThemselves() {
+        fun points(vararg runs: Run) = frame(1, *runs).rows()[0].row.points
+        assertTrue(points(Run(0, 0, "some words"), Run(0, 11, " Jump to bottom (ctrl+end) ↓ ", bg = GRAY)))
+        assertTrue(points(Run(0, 6, " 12 new messages (click) ↓ ", bg = GRAY)))
+        assertTrue("over a line of a change",
+            points(Run(0, 0, " - was ", bg = RED), Run(0, 7, " 1 new message (ctrl+end) ↓ ", bg = GRAY), Run(0, 35, " it  ", bg = RED)))
+        assertTrue("in pieces", points(Run(0, 8, " Jump to bottom (ctrl+end", bg = GRAY), Run(0, 33, ") ↓", fg = RED, bg = GRAY), Run(0, 36, " ", bg = GRAY)))
+        assertTrue("over a message of nearly the same ground",
+            points(Run(0, 0, "❯ said", bg = GRAY + 1), Run(0, 6, " Jump to bottom (click) ↓ ", bg = GRAY), Run(0, 32, "        ", bg = GRAY + 1)))
+        assertFalse("of a message", points(Run(0, 0, "❯ said Jump to bottom (click) ↓ of it   ", bg = GRAY)))
+        assertFalse("at its end", points(Run(0, 0, "❯ said Jump to bottom (click) ↓ ", bg = GRAY), Run(0, 32, "        ", bg = GRAY)))
+        assertFalse("without a ground", points(Run(0, 0, "some words Jump to bottom (ctrl+end) ↓ ")))
+        assertFalse(points(Run(0, 0, " - some words Jump to bottom            ", bg = RED)))
+        assertFalse(points(Run(0, 6, " ↓ 112 tokens (thinking) ", bg = GRAY)))
+        assertFalse(points())
+    }
+
     @Test fun aKeptGridStaysAsItWas() {
         val shown = frame(2, Run(0, 0, "one"), Run(1, 0, "two"))
         val row = shown.rows()[1]

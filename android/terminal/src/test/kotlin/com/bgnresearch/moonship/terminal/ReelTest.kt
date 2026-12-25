@@ -348,6 +348,108 @@ class ReelTest {
         assertEquals(7..9, text.reach)
     }
 
+    /**
+     * A text of Claude Code over its input, [up] rows from its end. What it lays over the last row by itself is known by its own words, which end
+     * with an arrow. Below the text stands a [list], if one does.
+     */
+    private fun shown(text: List<String>, view: Int = 35, up: Int = 0, list: List<String> = emptyList()): List<ReelText.Row<String>> {
+        val top = text.size - view - up
+        val part = text.subList(top, top + view).toMutableList()
+        val ground = HashMap<Int, Long>()
+        for ((row, words) in part.withIndex()) when {
+            words.startsWith("❯") -> ground[row] = 5
+            words.startsWith("+") -> ground[row] = 6
+            words.startsWith("-") -> ground[row] = 7
+        }
+        if (up > 0) {
+            part[view - 1] = part[view - 1].take(5) + " Jump to bottom (ctrl+end) ↓ "
+            ground.putIfAbsent(view - 1, 9)
+        }
+        val grid = rows(part + list + listOf("", "────", "❯", "────", "manual mode"), ground, if (up > 0) mapOf(view - 1 to 5L) else emptyMap())
+        return grid.mapIndexed { row, it -> if (up > 0 && row == view - 1) ReelText.Row(it.row.copy(points = true), it.ink) else it }
+    }
+
+    private fun answer(rows: IntRange) = rows.map { if (it % 6 == 5) "" else "row $it" }
+
+    /**
+     * As a command ends or a message is taken up, Claude Code lays the last rows of its text anew, also in the frame that goes on for a notch: the
+     * text above goes, and what comes after it stands. That was taken for no text at all, and nothing moved for half a minute.
+     */
+    @Test fun theTextGoesOnWhereItsLastRowsAreLaidAnew() {
+        val list = listOf("", "* Puzzling…", "  ◻ one", "  ◻ two")
+        val runs = answer(0..59) + listOf("Counting", "  ⎿  $ seq", "", "❯ more", "  ⎿  Queued") + list
+        val ran = answer(0..59) + listOf("Ran 1 shell command", "", "❯ more") + list
+        val text = ReelText(shown(runs), leaps = true)
+        assertEquals(ReelText.Change.Moved(2), text.take(shown(ran), 1))
+        assertNull(text.leapt)
+        assertEquals(0, text.band?.first)
+        assertEquals(ReelText.Change.Moved(3), text.take(shown(ran, up = 3), 1))
+        assertEquals(5, text.place)
+        assertEquals(0..33, text.band)
+        assertEquals(ReelText.Change.Moved(9), text.take(shown(ran, up = 12), 1))
+        assertEquals(ReelText.Change.Moved(-11), text.take(shown(ran, up = 1), -1))
+        // Its end is known by the words that are gone.
+        assertTrue(text.overLast)
+        assertEquals(0..33, text.band)
+        assertEquals(ReelText.Change.Moved(-1), text.take(shown(ran), -1))
+        assertFalse(text.overLast)
+        assertEquals(0..34, text.band)
+        assertEquals(2, text.place)
+        for (row in 0..34) assertEquals("$row", shown(ran)[row].ink, text[row - 2]?.ink)
+    }
+
+    /**
+     * A list of steps under the text goes, and the text gets its rows: the words over the last one stand further down then, over a line of a
+     * change, too. Of the text no more than a few rows were shown there.
+     */
+    @Test fun theTextGetsTheRowsOfAListThatGoes() {
+        val change = (0..13).map { (if (it % 3 == 2) "+ line " else "- line ") + it }
+        val text = answer(0..79) + change + (80..98).map { "row $it" }
+        val list = listOf("", "2/2 tasks done", "  ✔ one", "  ✔ two")
+        // The words lie over a line that was taken out.
+        val with = shown(text, view = 31, up = 20, list)
+        val reel = ReelText(shown(text, view = 31, up = 18, list), leaps = true)
+        assertEquals(ReelText.Change.Moved(2), reel.take(with, 1))
+        assertEquals(0..29, reel.band)
+        val without = shown(text, up = 16)
+        assertEquals(with.size, without.size)
+        assertEquals(ReelText.Change.None, reel.take(without, 1))
+        assertEquals(0..33, reel.band)
+        assertEquals(2, reel.place)
+        assertEquals(ReelText.Change.Moved(9), reel.take(shown(text, up = 25), 1))
+        assertEquals(ReelText.Change.Moved(4), reel.take(shown(text, up = 29), 1))
+        assertEquals(0..33, reel.band)
+        assertEquals(15, reel.place)
+        // It comes back, and takes them again.
+        assertEquals(ReelText.Change.None, reel.take(shown(text, view = 31, up = 33, list), 1))
+        assertEquals(0..29, reel.band)
+        assertNull(reel.leapt)
+        assertEquals(ReelText.Change.Moved(5), reel.take(shown(text, view = 31, up = 38, list), 1))
+        assertEquals(20, reel.place)
+    }
+
+    /**
+     * The program went almost as far as it shows rows. The few that are left at an edge tell how far, or at least which way, whatever it was asked
+     * for.
+     */
+    @Test fun theFewRowsLeftAtAnEdgeTellWhichWayTheTextWent() {
+        val text = answer(0..199)
+        for (way in listOf(1, -1)) {
+            fun gone(): ReelText<String> {
+                val reel = ReelText(shown(text, up = 60), leaps = true)
+                assertEquals(ReelText.Change.Moved(2 * way), reel.take(shown(text, up = 60 + 2 * way), way))
+                return reel
+            }
+            val near = gone()
+            assertEquals(ReelText.Change.Moved(26 * way), near.take(shown(text, up = 60 + 28 * way), -way, leapt = -way))
+            assertNull(near.leapt)
+            assertEquals(28 * way, near.place)
+            val far = gone()
+            assertEquals(ReelText.Change.Leapt, far.take(shown(text, up = 60 + 32 * way), -way, leapt = -way))
+            assertEquals(way, far.leapt)
+        }
+    }
+
     /** Rows that come again and again are no place that was seen. */
     @Test fun aTextIsOnlyFoundAgainWhereItsRowsTellOnePlace() {
         fun table(top: Int) = rows((0 until 12).map { listOf("──", "a", "──", "b")[(it + top) % 4] } + "" + "prompt")
@@ -700,6 +802,25 @@ class ReelTest {
         assertTrue(wheel.went(-3, now = 2.02, known = true))
         wheel.expire(now = 2.9, many = 1)
         assertEquals(3.0, wheel.stride, 0.0)
+    }
+
+    /**
+     * It leapt, and is found again: what is left of that way comes with its next frames, and tells nothing of the notch that left meanwhile.
+     */
+    @Test fun whatIsLeftOfALeapTellsNothingOfTheNotchesAfterIt() {
+        val wheel = answered(after = 0.1)
+        assertTrue(wheel.notches(-60.0, 34.0, now = 1.0, exactly = false, ReelWheel.Pace.FULL) < -9)
+        for (frame in 1..13) wheel.expire(1 + frame / 60.0, many = null)
+        assertTrue(wheel.jumped(-33, now = 1.22))
+        wheel.expire(1.23, many = null)
+        assertFalse(wheel.knows)
+        assertEquals(2, wheel.notches(1.0, 34.0, now = 1.25, exactly = true))
+        assertTrue(wheel.went(-9, now = 1.27, known = true) && wheel.went(-3, now = 1.33, known = true))
+        assertEquals(1.0, wheel.stride, 0.0)
+        assertTrue(wheel.went(1, now = 1.36, known = true))
+        assertEquals(1.0, wheel.stride, 0.0)
+        for (frame in 0..30) wheel.expire(1.38 + frame / 60.0, many = null)
+        assertTrue(wheel.knows && wheel.settled(1.9))
     }
 
     /** One answer that does not come can be late. An end is sure once it was asked again, or where the program shows it. */

@@ -443,6 +443,64 @@ class ReelDragTest {
         check()
     }
 
+    /**
+     * It can leap over the rows that are known on its way back to them, and stand at the first row of its text or at the last then. There it gives
+     * no answer: it is looked for on the other side at once, and not once the line had its time.
+     */
+    @Test fun aTextThatLeaptToItsEndIsSoonFoundAgain() {
+        for (trip in listOf(0.012, 0.09, 0.18)) for (seed in 1L..24) {
+            val dice = ReelTrial.Dice(seed * 5381 + 7)
+            fun finger(way: Double, first: Boolean = false) = Finger(
+                "", listOf(40.0, 90.0, 160.0)[dice.next(3.0)] * way, 0.1 + dice.next() * 0.3, flings = dice.next(2.0) == 0,
+                soon = if (first) Double.POSITIVE_INFINITY else 0.05 + dice.next() * 0.5)
+            val name = "$trip s, text $seed"
+            val fingers = List(4) { listOf(finger(1.0, first = true), finger(-1.0), finger(1.0)) }.flatten()
+            val all = ReelTrial(trip, fingers, seed, claude = true, limit = 40.0, lenient = true) {
+                Claude(document(230, it), 33, from = 110, slips = 0.4, seed = it)
+            }.run()
+            note(name, all)
+            stands(name, all)
+            if (all.stray > 4) wrong += "$name: its place was not known for ${all.stray} s"
+        }
+        check()
+    }
+
+    /**
+     * As a command of Claude Code ends, as a message that waited is taken up and as its list of steps comes or goes, it lays the end of its text
+     * anew, often in the very frame that answers the wheel: the text above goes on, and what stands below does not. The phone lost its place there
+     * and stood for up to half a minute, or only a few of its rows went with the finger.
+     */
+    @Test fun theTextGoesOnWhereClaudeCodeLaysItsEndAnew() {
+        for (seed in 1L..240) {
+            val dice = ReelTrial.Dice(seed * 7451)
+            fun <T> one(vararg of: T) = of[dice.next(of.size.toDouble())]
+            fun way(speed: Double, seconds: Double) =
+                Finger("", speed, seconds, flings = dice.next() < 0.5, soon = one(0.1, 0.5, Double.POSITIVE_INFINITY))
+            // Up and down again near its end, or as nobody would think of it.
+            val fingers = if (seed % 2 == 1L) ReelTrial.anyFingers(dice) else List(3) {
+                listOf(way(6 + dice.next() * 40, 0.2 + dice.next() * 0.6), way(-8 - dice.next() * 50, 0.15 + dice.next() * 0.4))
+            }.flatten()
+            val trip = one(0.012, 0.04, 0.12)
+            val stalls = one(0.0, 0.15, 0.3)
+            val narrow = one(100e3, 1e6, Double.POSITIVE_INFINITY)
+            val every = one(0.15, 0.4, 1.0)
+            val most = one(1, 3, 6)
+            val takes = one(0.0, 0.0, 0.03)
+            val blends = one(0.0, 0.1, 0.4)
+            val view = one(33, 33, 41, 20)
+            val name = "fingers $seed, $view rows, $trip s, stalls $stalls, $narrow B/s, every $every s, up to $most, takes $takes s, blends $blends"
+            val all = ReelTrial(trip, fingers, seed * 77, claude = true, stalls = stalls, narrow = narrow, limit = 40.0, lenient = true) {
+                Claude(document(1500, it), view, every = every, begun = 700, takes = takes, seed = it, blends = blends, most = most)
+            }.run()
+            if (all.slid > 1.05) wrong += "$name: ${all.slid} rows back"
+            if (all.unended > 0) wrong += "$name: no end"
+            if (all.low > 3) wrong += "$name: few rows of the text in ${all.low} frames"
+            // Meanwhile the text stands where the finger left it.
+            if (all.stray > 5) wrong += "$name: its place was not known for ${all.stray} s"
+        }
+        check()
+    }
+
     /** Once the finger is gone the text goes on its way or stands, and so does the program's own screen once that is there. */
     private fun stands(name: String, all: Seen, most: Double = 1.05) {
         if (all.slid > most) wrong += "$name: ${all.slid} rows back"

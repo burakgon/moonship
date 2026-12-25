@@ -32,6 +32,7 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
     val ground = LongArray(rows)
     val bar = LongArray(rows)
     val middle = LongArray(rows)
+    val arrows = BooleanArray(rows)
     var run = 0
     for (row in 0 until rows) {
         grid.starts[row] = run
@@ -44,10 +45,15 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
         var end = 0
         // A "↓" stands on that ground.
         var points = false
+        // How much of ") ↓ " the text on that ground ends with.
+        var told = 0
         fun lay() {
             if (color == 0) return
             stands = mix(stands, first.toLong() or (end.toLong() shl 16) or (1L shl 40))
-            if ((first > 0 && end < columns || points) && columns / 2 in first until end) middle[row] = color.toLong()
+            if ((first > 0 && end < columns || points) && columns / 2 in first until end) {
+                middle[row] = color.toLong()
+                arrows[row] = told >= 3
+            }
         }
         while (run < runCount && r[run * TerminalFrame.RUN + TerminalFrame.ROW] == row) {
             val i = run * TerminalFrame.RUN
@@ -62,21 +68,26 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
             val start = r[i + TerminalFrame.OFFSET]
             val single = length == width
             val atEdge = col + width == columns
+            val own = if (flags and TerminalFrame.INVERSE != 0) r[i + TerminalFrame.FG].inv() else r[i + TerminalFrame.BG]
+            val goesOn = own == color && end == col
+            if (!goesOn) {
+                lay()
+                told = 0
+            }
             var arrow = false
             for (n in 0 until length) {
                 val char = chars[start + n].code.toLong()
                 seen = mix(seen, char)
+                told = if (told < ARROW.length && chars[start + n] == ARROW[told]) told + 1 else if (char == 0x29L) 1 else 0
                 if (char == 0x2193L) arrow = true
                 if (atEdge && n == length - 1 && isBar(char.toInt())) bar[row] = mix(char, r[i + TerminalFrame.FG].toLong())
                 // The same words are the same however they are colored, and wherever that divides them.
                 else if (char != 0x20L && flags and TerminalFrame.HIDDEN == 0) said = mix(said, char or ((col + (if (single) n else 0) + 1L) shl 16))
             }
-            val own = if (flags and TerminalFrame.INVERSE != 0) r[i + TerminalFrame.FG].inv() else r[i + TerminalFrame.BG]
-            if (own == color && end == col) {
+            if (goesOn) {
                 end = col + width
                 points = points || arrow
             } else {
-                lay()
                 color = own
                 first = col
                 end = col + width
@@ -100,8 +111,11 @@ internal fun TerminalFrame.drawn(source: TerminalScreen?, cellWidth: Int, cellHe
             for (field in 5 until TerminalFrame.IMAGE - 1) look[row] = mix(look[row], kept.images[at + field])
         }
     }
-    return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it], bar[it], middle[it]), RowInk(grid, it)) }
+    return List(rows) { ReelText.Row(ReelRow(words[it], look[it], ground[it], bar[it], middle[it], arrows[it]), RowInk(grid, it)) }
 }
+
+/** How the words end that Claude Code lays over the last row of its text. */
+private const val ARROW = ") ↓ "
 
 /** What programs draw a scroll bar at the edge with: lines from top to bottom, blocks, and the arrows at its ends. */
 private fun isBar(char: Int) = when (char) {

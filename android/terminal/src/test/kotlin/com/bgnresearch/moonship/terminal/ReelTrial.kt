@@ -62,14 +62,16 @@ internal class ReelTrial(
     enum class Kind { TEXT, HEADER, PILL, FIXED }
 
     /** One row of a program: the [number]th of its text, or one that lies over it or stands beside it. */
-    data class Line(val kind: Kind, val number: Int, val text: String, val ground: Long = 0, val bar: Long = 0, val middle: Long = 0) {
+    data class Line(
+        val kind: Kind, val number: Int, val text: String, val ground: Long = 0, val bar: Long = 0, val middle: Long = 0, val points: Boolean = false,
+    ) {
         val pinned get() = kind != Kind.TEXT
         val blank = text.all { it == ' ' }
         val row = text.trimEnd(' ').let { words ->
             val mark = words.encodeToByteArray().fold(if (words.isEmpty()) 0L else -3750763034362895579) { hash, byte ->
                 (hash xor (byte.toLong() and 0xff)) * 1099511628211
             }
-            ReelRow(mark, mark * 31 + ground + bar * 1009, ground, bar, middle)
+            ReelRow(mark, mark * 31 + ground + bar * 1009, ground, bar, middle, points)
         }
     }
 
@@ -95,14 +97,27 @@ internal class ReelTrial(
      * seconds: who reads at its end goes on with it, who reads further up stays. Another one like it does not [skip] the first notch after a
      * turn. In a long conversation, or on a busy computer, a frame [takes] it about so many seconds, now less and now more: what the wheel
      * brings meanwhile it reads in one go, after it. As often as [slips] says its text goes some rows up by itself a moment after it went down.
+     *
+     * With [blends] it works on something, and the end of its text is laid anew all the time: a command that runs and ends, a message that waits
+     * and is taken up, its list of steps. It writes up to [most] rows at once. So often it draws that in the very frame that answers a notch.
      */
     class Claude(
         private val text: List<String>, override val view: Int, from: Int? = null, private val pace: Double = 1.0,
         private val skips: Boolean = true, private val every: Double? = null, begun: Int = text.size, private val takes: Double = 0.0,
-        private val guesses: Boolean = true, seed: Long = 1, private val slips: Double = 0.0,
+        private val guesses: Boolean = true, seed: Long = 1, private val slips: Double = 0.0, private val blends: Double? = null,
+        private val most: Int = 1,
     ) : Program {
         override var many = begun
             private set
+        /** How many rows will stay as they are, and what comes after them now. */
+        private var done = begun
+        private var ending = listOf<Line>()
+        /** What stays of what was laid there. */
+        private val said = HashMap<Int, Line>()
+        private var command = 0
+        private val queued = mutableListOf<String>()
+        private var steps = 0
+        private var told = 0
         /** It is at its end, and that goes on. */
         val follows get() = grows && top == many - view
         val grows get() = every != null
@@ -127,6 +142,51 @@ internal class ReelTrial(
         private val came = mutableListOf<Pair<Int, Double>>()
         private val dice = Dice(seed)
         private var busy = takes
+
+        init {
+            if (blends != null) {
+                end()
+                top = from ?: (many - view)
+                target = top
+                drawn = top
+            }
+        }
+
+        private fun row(n: Int) = said[n] ?: ending.getOrNull(n - done) ?: Line(Kind.TEXT, n, text[n], ground(text[n]))
+
+        /** The end of its text as it is now. */
+        private fun end() {
+            val rows = mutableListOf<String>()
+            if (command > 0) rows += listOf("", "  Counting…", "  ⎿  $ sleep 3; echo $told") + List(command - 1) { "     … +$it lines" }
+            for (it in queued) rows += listOf("", "❯ $it", "  ⎿ Queued · ctrl+enter to send now")
+            rows += listOf("", "✢ Works… (${works}s)") + List(steps) { "     ${if (it * 9 < told % 40) "✔" else "◻"} step $it of ${told / 40}" }
+            many = done + rows.size
+            ending = rows.mapIndexed { index, it -> Line(Kind.TEXT, done + index, it, ground(it)) }
+        }
+
+        private fun stays(row: String) {
+            said[done] = Line(Kind.TEXT, done, row, ground(row))
+            done++
+        }
+
+        /** Something there is laid anew, or a few rows are written. */
+        private fun lay() {
+            told++
+            when (dice.next(7.0)) {
+                // It is one row once it has ended.
+                0, 1 -> if (command == 0) command = 1 + dice.next(2.0) else {
+                    stays("  Ran $told shell commands")
+                    command = 0
+                }
+                2 -> if (queued.isNotEmpty()) {
+                    stays("")
+                    stays("❯ ${queued.removeAt(0)}")
+                }
+                3 -> if (queued.size < 2) queued += "tasks $told: more"
+                4 -> steps = if (steps == 0) 3 + dice.next(6.0) else 0
+                else -> done = min(done + 1 + dice.next(most.toDouble()), text.size)
+            }
+        }
 
         override fun wheel(notches: Int, at: Double) {
             if (takes > 0) came += notches to at else read(notches, at)
@@ -153,10 +213,22 @@ internal class ReelTrial(
                 target = (target + sign * (reach * pace + 1e-9).toInt()).coerceIn(0, many - view)
             }
             if (next < at) next = at + 0.004
+            if (blends != null && dice.next() < blends) line = min(line, next)
         }
 
         override fun draw(): List<Line>? {
-            if (every != null && line <= glides) {
+            if (every != null && blends != null && line <= glides) {
+                val at = line
+                line += every
+                works++
+                val follows = top == many - view && target == top
+                lay()
+                end()
+                top = if (follows) many - view else min(top, many - view)
+                target = if (follows) top else min(target, many - view)
+                // It draws both in one.
+                if (glides - at > 0.012) return grid()
+            } else if (every != null && line <= glides) {
                 line += every
                 works++
                 val follows = top == many - view && target == top
@@ -214,18 +286,18 @@ internal class ReelTrial(
         }
 
         override fun grid(): List<Line> {
-            val rows = rows(text, top, view, ::ground)
+            val rows = MutableList(view) { row(top + it) }
             if (top == many - view) laid = 0.0 else if (laid < 0) {
                 // The message that its text belongs to, where that is not in the first row itself.
-                val asked = (top downTo 0).firstOrNull { text[it].startsWith("❯") }
-                if (asked != null && asked != top) rows[0] = Line(Kind.HEADER, asked, text[asked], MESSAGE)
+                val asked = (top downTo 0).firstOrNull { row(it).text.startsWith("❯") }
+                if (asked != null && asked != top) rows[0] = Line(Kind.HEADER, asked, row(asked).text, MESSAGE)
                 // Its word has the very ground of a message: over one it cannot be told by that.
-                val under = text[top + view - 1].padEnd(46).take(46)
+                val under = row(top + view - 1).text.padEnd(46).take(46)
                 val own = ground(under)
                 rows[view - 1] = Line(Kind.PILL, top + view - 1, under.take(8) + " Jump to bottom (ctrl+end) ↓ " + under.drop(37),
-                    if (own == MESSAGE) MESSAGE else own * 10 + 9, middle = 9)
+                    if (own == MESSAGE) MESSAGE else own * 10 + 9, middle = 9, points = own != MESSAGE)
             }
-            return rows + if (every == null) FOOT else listOf(Line(Kind.FIXED, 0, "✻ Working… ($works s)")) + FOOT.drop(1)
+            return rows + if (every == null || blends != null) FOOT else listOf(Line(Kind.FIXED, 0, "✻ Working… ($works s)")) + FOOT.drop(1)
         }
     }
 
@@ -373,6 +445,9 @@ internal class ReelTrial(
         var slid = 0.0
         /** The most rows that the program's own screen went on after it had come. */
         var restarted = 0.0
+        /** In how many frames less than half of the text's rows went with the finger, and for how long its place was not known at most. */
+        var low = 0
+        var stray = 0.0
         var why = ""
 
         fun add(more: Seen) {
@@ -381,7 +456,7 @@ internal class ReelTrial(
             lag += more.lag; step = maxOf(step, more.step); over = maxOf(over, more.over); coast += more.coast; behind += more.behind; wait = maxOf(wait, more.wait)
             pulled = maxOf(pulled, more.pulled); struck = maxOf(struck, more.struck); notches += more.notches; older += more.older
             restless += more.restless; strays = maxOf(strays, more.strays); other += more.other; jump = maxOf(jump, more.jump); unended += more.unended
-            slid = maxOf(slid, more.slid); restarted = maxOf(restarted, more.restarted)
+            slid = maxOf(slid, more.slid); restarted = maxOf(restarted, more.restarted); low += more.low; stray = maxOf(stray, more.stray)
             if (why.isEmpty()) why = more.why
         }
     }
@@ -589,8 +664,10 @@ internal class ReelTrial(
         var place: Double? = null
         begins(index)
         var first = Sight(drag, screen.size).judge().first
-        /** The first row of the program's screen at the end of its text, as the finger came down. */
+        /** The first row of the program's screen at the end of its text, as the finger came down, and the most that it was since. */
         var end = program.many - program.view
+        var ends = end
+        var strayed: Double? = null
         var step = 0.0
         var moved: Double? = null
         var done = false
@@ -614,6 +691,7 @@ internal class ReelTrial(
                 released = false
                 first = place
                 end = program.many - program.view
+                ends = end
             }
             val time = now - start
             val heading = if (finger.speed < 0) -1 else 1
@@ -633,11 +711,18 @@ internal class ReelTrial(
                 drag.release(if (finger.flings) finger.speed * sign else 0.0, least, now)
             }
             val goesOn = drag.frame(1 / hertz, now)
+            strayed = if (drag.text.leapt == null) null else strayed ?: now
+            seen.stray = maxOf(seen.stray, now - (strayed ?: now))
+            if (drag.shows && (drag.text.band?.count ?: program.view) * 2 < program.view) seen.low++
             seen.pulled = maxOf(seen.pulled, abs(drag.past))
             seen.struck = maxOf(seen.struck, abs(drag.struck()))
             val sight = Sight(drag, screen.size).judge()
             if (released) sight.first?.let { at ->
-                val all = 0.0..(program.many - program.view).toDouble()
+                val now = program.many - program.view
+                ends = maxOf(ends, now)
+                // What was shown of an end that has fewer rows since is gone: the text comes back to the end there is.
+                if (last < 0) farthest = farthest?.let { min(it, now.toDouble()) }
+                val all = 0.0..ends.toDouble()
                 val row = at.coerceIn(all)
                 // Where it was behind the finger it goes to where that had it, whichever way that went last.
                 val most = farthest ?: row.also { aim = ((first ?: at) - travelled).coerceIn(all).takeIf { (it - (place ?: at)) * last > 1 } }

@@ -100,6 +100,22 @@ internal class ReelDrag<Ink>(
     private var leaps = 0
     /** Nothing was on its way that can have had it leap there: it can have gone to its end by itself, as for a new message. */
     private var doubts = false
+    /**
+     * What was written took it to newer rows, and no notches did: those that were seen are not far above. Beyond them it would leap, and nothing
+     * would turn it round.
+     */
+    private var isNear = false
+    /** How far it went to older rows since then, at least, and how far it was at most. */
+    private var climbed = 0.0
+    private var peak = 0.0
+    /**
+     * At its first row a program gives no answer, and none comes over a line that stands still. So it is asked for a few newer rows, and then for
+     * older ones again: there it goes as many back, and no further.
+     */
+    private enum class Sounding { NONE, ASKED, BELOW, TOP }
+    private var sounding = Sounding.NONE
+    /** Since when its place is not known, whichever way it was looked for. */
+    private var strayed: Double? = null
     /** When it was found again. */
     private var met = Double.NEGATIVE_INFINITY
     /** The last notches were not to take the program beyond the rows that are known. */
@@ -288,9 +304,11 @@ internal class ReelDrag<Ink>(
         misses = misses || skips
         isAnew = false
         val ahead = abs(wheel.ahead)
-        when (val change = text.take(rows, way, turned = wheel.asks(-way), asked = asks, leapt)) {
+        val change = text.take(rows, way, turned = wheel.asks(-way), asked = asks, leapt)
+        when (change) {
             // Its mark went on, and the text did not. A scroll bar that comes is no mark.
-            ReelText.Change.None -> if (differs && asks && !trusted && !answered && rows.indices.any { changes(rows[it].row, grid[it].row) }) isMenu = true
+            ReelText.Change.None ->
+                if (differs && asks && !trusted && !answered && rows.indices.any { changes(rows[it].row, grid[it].row) }) isMenu = true
             is ReelText.Change.Moved -> {
                 if (change.rows > 0) {
                     if (rose == null && (begins || guessed) && text.area?.let { grid[it.last].row.ground != 0L } == true) {
@@ -342,18 +360,37 @@ internal class ReelDrag<Ink>(
                 text.alight(nearest(motion.place).toInt())
             }
         }
+        // What is in sight stays.
+        if (text.isAnew) text.band?.let { text.forget(ceil(it.last + 1 - motion.place).toInt() - 1) }
         if (text.leapt == null) {
             if (lost != null) {
                 met = now
                 ownMoves = 0
             }
             lost = null
+            strayed = null
             looksBack = false
         } else if (lost == null) {
             lost = now
             // Notches that came together can have taken another program no further than they go.
             span = if (claude) LEAP else ahead + view
-        } else span = min(span * 1.5, grid.size * 3.0)
+            climbed = 0.0
+            peak = 0.0
+            sounding = Sounding.NONE
+            strayed = strayed ?: now
+            isNear = claude && text.leapt == -1 && wheel.since(-1, now) > maxOf(0.5, wheel.patience * 2)
+        } else {
+            span = min(span * 1.5, grid.size * 3.0)
+            if (change is ReelText.Change.Moved) {
+                climbed += change.rows
+                if (sounding == Sounding.ASKED) sounding = if (change.rows < 0) Sounding.BELOW else Sounding.NONE
+                else if (sounding == Sounding.BELOW && climbed >= peak) sounding = if (climbed == peak) Sounding.TOP else Sounding.NONE
+            } else if (change == ReelText.Change.Leapt) {
+                climbed += view
+                sounding = Sounding.NONE
+            }
+            peak = maxOf(peak, climbed)
+        }
         if (text.leapt != null && (misses || looksBack)) span = min(span, sight)
     }
 
@@ -422,35 +459,48 @@ internal class ReelDrag<Ink>(
      */
     private fun bringBack(way: Int, now: Double): Boolean {
         val back = if (stays) -1 else -way
+        // Those that were seen are above, and not found as far as they can be: then they are on the other side.
+        val climbs = back > 0 && !looksBack
+        val isFar = climbs && climbed > if (isNear) maxOf(60.0, view * 2.5) else 300.0
         // As long as it goes, it is on its way: over a slow line that takes its time. Where nothing came at all since it was asked, that can be
         // the line, which stands still: then it is no end, and more would only come together with the rest.
         val since = lost ?: now
         val stood = now - maxOf(since, wheel.moved)
         val silent = isSilent(now) && stood < 6
-        val isOver = stood > maxOf(1.5, wheel.latency * 6) && !silent || !stays && now - since > 30
+        val isLong = now - (strayed ?: now) > 10
+        val isOver = stood > maxOf(1.5, wheel.latency * 6) && !silent || isLong
         if (goesOn == true) doubts = false
         if (silent && heard < now - 1 && !isOver) return true
         if (doubts && atBottom(now)) {
             wheel.forget()
             text.alight(nearest(motion.place).toInt())
             lost = null
+            strayed = null
             return true
         }
-        if (isOver || ends(back) && !silent || !claude && leaps > 2) {
-            if (claude && !looksBack && !stays) {
+        val isEnd = if (back > 0) sounding == Sounding.TOP else atBottom(now)
+        if (isOver || isFar || isEnd || ends(back) && !silent || !claude && leaps > 2) {
+            if (claude && !looksBack && !stays && !isLong) {
                 // It is not on that side: then it is on the other one.
                 text.turnRound()
                 lost = now
                 heard = now
                 looksBack = true
+                sounding = Sounding.NONE
                 wheel.anew()
             } else {
                 wheel.forget()
                 text.alight(nearest(motion.place).toInt())
                 lost = null
+                strayed = null
                 looksBack = false
             }
             return true
+        }
+        if (back > 0 && silent && sounding == Sounding.NONE && stood > maxOf(0.4, wheel.patience * 1.5)) {
+            sounding = Sounding.ASKED
+            wheel.turn(-3, now)
+            return send(-3)
         }
         // It can go too far: there its rows are known. Too little would take as long again.
         val need = back * span - if (now - heard > wheel.patience) wheel.owed else wheel.ahead
@@ -458,7 +508,10 @@ internal class ReelDrag<Ink>(
         // Over an even line it passes them at worst once, and is found on its way back. Over any other it goes one step at a time.
         val isEven = !isCareful && !looksBack
         if (!isEven && !wheel.settled(now)) return true
-        val notches = wheel.notches(need, view, now, exactly = false, ReelWheel.Pace.FULL, if (isEven) Double.POSITIVE_INFINITY else sight)
+        val isGentle = climbs && isNear
+        val notches = wheel.notches(
+            need, view, now, exactly = false, if (isGentle) ReelWheel.Pace.GENTLE else ReelWheel.Pace.FULL,
+            if (isEven && !isGentle) Double.POSITIVE_INFINITY else sight)
         return notches == 0 || send(notches)
     }
 
