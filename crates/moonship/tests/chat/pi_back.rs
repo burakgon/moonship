@@ -222,6 +222,10 @@ fn a_copy_of_a_chat_with_pi_goes_back_to_what_came_along() {
         let (mut copy, told) = goes_on(&ms, "chat:pi", &field(&hello, "chat").unwrap(), &at, &[]);
         if made {
             copied(&ms, n);
+            // Pi has made it a moment before it is there for more.
+            if !told.contains(r#""phase":"quiet""#) {
+                copy.until(|l| l.contains(r#""phase":"quiet""#));
+            }
         } else {
             if !told.contains("no such option") {
                 copy.until(|l| l.contains("no such option"));

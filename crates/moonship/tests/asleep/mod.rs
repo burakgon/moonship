@@ -336,10 +336,12 @@ impl<'a> Claude<'a> {
         until(message, || { let told = self.facts(); wanted(told == wants, || format!("{told:?}")) });
     }
 
-    /// As it stands after it woke: it draws its field and rests.
+    /// As it stands after it woke: it draws its field and rests, and the list
+    /// has its name again.
     pub fn rests(&self) {
         self.does("box", "boxed");
         self.does("status idle", "told");
+        until("its name", || wanted(state(self.ms, &self.id)[1] == "claude-code", || self.ms.ok(&["status"])));
     }
 
     /// Types a message, and waits for the answer.

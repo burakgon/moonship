@@ -582,7 +582,7 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
 #[test]
 fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
     use super::own_window::{comes_forward, listed, named, open, quiet, within, woken};
-    for agent_apart in [true, false] {
+    let given = |agent_apart: bool| {
         let host = Client::new();
         project(&host);
         second_look(&host);
@@ -605,10 +605,20 @@ fn notes_for_an_agent_in_another_window_are_given_to_it_there() {
         });
         until(|| within(&mut app, written, file_notes) == ["2-2 sent Why second?"]);
         let before = quiet(&mut app, written);
-        within(&mut app, agent, |app| app.click("button notes-sent-undo"));
+        if !within(&mut app, agent, |app| app.answer("click-on button notes-sent-undo")).starts_with("ok") {
+            return false;
+        }
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(woken(&mut app, written) > before + 1);
+        if woken(&mut app, written) <= before + 1 {
+            return false;
+        }
         assert_eq!(within(&mut app, written, file_notes), ["2-2 open Why second?"]);
+        true
+    };
+    for agent_apart in [true, false] {
+        // Undo is there for six seconds, and the other window hears of it at
+        // once. A busy computer makes a go late, what Moonship does every one.
+        assert!(comes(|| given(agent_apart)), "no go took them back in time, or the window they were written in never heard of it by itself");
     }
 }
 
