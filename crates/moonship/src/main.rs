@@ -17,6 +17,7 @@ mod agents;
 mod antigravity;
 mod app;
 mod asleep;
+mod apart;
 mod attach;
 mod awake;
 mod beside;
@@ -44,6 +45,8 @@ mod begin;
 mod launch;
 #[cfg(target_os = "macos")]
 mod launchd;
+#[cfg(target_os = "linux")]
+mod scope;
 mod layout;
 mod letters;
 mod link;
@@ -301,6 +304,7 @@ fn main() -> ExitCode {
         // returns when they have, so that the next starts a Moonship anew.
         ["shutdown"] => cli::stop(None, std::time::Duration::from_secs(5)),
         ["keeper"] => keeper::run().map_err(|e| format!("keeper: {e}")),
+        ["apart", args @ ..] => apart::run(args).map_err(|e| format!("apart: {e}")),
         ["core"] => core::run().map_err(|e| format!("core: {e}")),
         ["core", "--check-handoff"] => handoff::check_stdin(|bytes| handoff::State::decode(bytes).map(drop)),
         ["keeper", "--check-handoff"] => keeper::check(),

@@ -313,3 +313,99 @@ fn removing_a_computer_that_is_away_ends_its_link_and_it_never_comes_back() {
     until(|| !app.scene().contains("\ncomputer studio "));
     assert!(std::fs::read_dir(lab.here.0.join("config/bridges")).unwrap().flatten().all(|entry| entry.file_name() != ".studio.link"));
 }
+
+/// What a Mac ends with an app that is forced to quit: the numbers of the
+/// coalitions these processes are in, which are only read here.
+#[cfg(target_os = "macos")]
+fn coalitions(pids: &[u32]) -> Vec<u64> {
+    // `struct proc_pidcoalitioninfo`, by `PROC_PIDCOALITIONINFO`.
+    const READS: &str = "import ctypes,sys\nlib=ctypes.CDLL('/usr/lib/libproc.dylib')\nfor pid in sys.argv[1:]:\n  told=(ctypes.c_uint64*5)()\n  print(told[0] if lib.proc_pidinfo(int(pid),20,ctypes.c_uint64(0),told,ctypes.sizeof(told)) else 0)";
+    let out = Command::new("/usr/bin/python3").args(["-I", "-c", READS]).args(pids.iter().map(u32::to_string)).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().lines().map(|line| line.parse().unwrap()).collect()
+}
+
+/// Nothing is ended here by its coalition: this window is in that of whoever
+/// runs the test. What the numbers say is enough, and that all of it outlives
+/// its window.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_that_ends_the_window_with_all_it_began_leaves_the_terminals_and_the_links() {
+    let lab = Lab::connected(&[]);
+    // The window is to begin all of it.
+    lab.here.ok(&["shutdown"]);
+    std::fs::remove_dir_all(lab.here.0.join("state")).unwrap();
+    lab.here.ok(&["bridge", "add", "studio", "dev@studio"]);
+    let apart = |args: &[&str]| {
+        let mut command = lab.command(args);
+        command.env("MOONSHIP_TEST_APART", "on").env("OF_THE_WINDOW", "a b=c");
+        command
+    };
+    let mut app = App::launch(&mut apart(&["app", "--control"]));
+    app.ask("new-terminal");
+    until(|| lab.here.ok(&["layout"]).contains("tab "));
+    let id = lab.here.ok(&["layout"]).lines().find_map(|line| line.strip_prefix("tab ")?.split(' ').next().map(str::to_owned)).unwrap();
+    app.ask("computers");
+    app.click("computers-button studio");
+    until(|| lab.online("studio"));
+    let pid = |file: &str| std::fs::read_to_string(lab.here.0.join("r").join(file)).unwrap().trim().parse::<u32>().unwrap();
+    lab.here.ok(&["write", &id, "echo $$ > \"$HOME/shell\"; echo \"$OF_THE_WINDOW\" > \"$HOME/told\"\r"]);
+    until(|| std::fs::read_to_string(lab.here.0.join("told")).is_ok_and(|told| told.ends_with('\n')));
+    let shell: u32 = std::fs::read_to_string(lab.here.0.join("shell")).unwrap().trim().parse().unwrap();
+    let link = lab.held()["studio"];
+    let ours = [app.child.id(), pid("keeper.pid"), pid("core.pid"), shell, link];
+    let [window, keeper, core, terminal, linked] = coalitions(&ours)[..] else { panic!("{ours:?}") };
+    assert!(window != 0 && keeper != 0 && linked != 0, "{ours:?}");
+    assert!(window != keeper && window != linked, "{window} {keeper} {linked}");
+    assert_eq!((core, terminal), (keeper, keeper));
+    // Its programs have what the window was given, as when it began them.
+    assert_eq!(std::fs::read_to_string(lab.here.0.join("told")).unwrap(), "a b=c\n");
+    // The jobs that began them are over, and nothing of them is left.
+    until(|| {
+        let jobs = Command::new("/bin/launchctl").arg("list").output().unwrap();
+        !String::from_utf8(jobs.stdout).unwrap().lines().any(|job| job.contains("com.bgnresearch.moonship.") && job.contains(&format!(".{}.", app.child.id())))
+    });
+    let left: Vec<_> = std::fs::read_dir(lab.here.0.join("r")).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).filter(|name| name.starts_with("com.bgnresearch.")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    // The window ends as nothing can hold it up, and the rest goes on.
+    app.child.kill().unwrap();
+    app.child.wait().unwrap();
+    lab.here.ok(&["write", &id, "echo still $((40+2))\r"]);
+    until_written(&lab.here, &id, "still 42");
+    assert!(lab.online("studio") && lab.held()["studio"] == link);
+}
+
+/// On Linux it is the app's unit that is ended whole: systemd begins what is
+/// to outlive the window in one beside it, and where it makes none, all goes
+/// on as before. The stand-in for its command does what comes after `--`.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_the_terminals_and_the_links_are_begun_in_units_of_their_own_where_systemd_makes_them() {
+    const SYSTEMD_RUN: &str = "#!/bin/sh\necho \"$*\" >> \"$HOME/units\"\n[ -e \"$HOME/makes-none\" ] && exit 1\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
+    let lab = Lab::connected(&[]);
+    lab.here.ok(&["shutdown"]);
+    lab.here.ok(&["bridge", "add", "studio", "dev@studio"]);
+    write_lab_program(&lab.here.0.join("systemd-run"), SYSTEMD_RUN);
+    let units = || std::fs::read_to_string(lab.here.0.join("units")).unwrap_or_default();
+    for makes in [true, false] {
+        if !makes {
+            std::fs::write(lab.here.0.join("makes-none"), "").unwrap();
+        }
+        for args in [&["open", "--", "cat"][..], &["bridge", "connect", "studio"]] {
+            let out = lab.command(args).env("MOONSHIP_TEST_APART", "on").output().unwrap();
+            assert!(out.status.success(), "{args:?} {makes}: {out:?}");
+        }
+        assert!(lab.online("studio") && lab.held().len() == 1);
+        let asked = units();
+        let asked: Vec<&str> = asked.lines().collect();
+        let [keeper, link] = asked[..] else { panic!("{asked:?}") };
+        for (unit, name, runs) in [(keeper, "keeper", " apart keeper"), (link, "bridge", " apart bridge supervise studio")] {
+            assert!(unit.starts_with(&format!("--user --scope --quiet --collect --slice=app.slice --unit=moonship-{name}.")) && unit.ends_with(runs), "{unit}");
+        }
+        std::fs::remove_file(lab.here.0.join("units")).unwrap();
+        assert_eq!(lab.run(&["bridge", "disconnect", "studio"]), Ok(()));
+        lab.here.ok(&["shutdown"]);
+    }
+    // One whose runtime folder is given, as every test's, asks for none.
+    lab.here.ok(&["open", "--", "cat"]);
+    assert_eq!(units(), "");
+}

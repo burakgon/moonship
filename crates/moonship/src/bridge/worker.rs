@@ -455,7 +455,9 @@ impl Destination {
             // It runs, so somebody connected it, whichever Moonship heard so.
             let _ = host.want(true);
             // It does all of it itself: the App may be quit meanwhile.
-            Self::supervisor(host, Some("over"))?.wait()?;
+            if let Some(mut child) = Self::supervisor(host, Some("over"))? {
+                child.wait()?;
+            }
         } else if paths.dropped().is_some_and(|why| why != Why::Another) {
             Self::begin(host)?;
         }
@@ -464,18 +466,20 @@ impl Destination {
     /// Begins a link that nobody holds, for nobody who waits for it. Of two
     /// that are begun at once, as by two windows, one goes on.
     pub(super) fn begin(host: &Host) -> io::Result<()> {
-        let mut child = Self::supervisor(host, Some("wanted"))?;
+        let Some(mut child) = Self::supervisor(host, Some("wanted"))? else { return Ok(()) };
         std::thread::Builder::new().name("link".into()).spawn(move || drop(child.wait())).map(drop)
     }
-    fn supervisor(host: &Host, how: Option<&str>) -> io::Result<Child> {
-        let mut command = Command::new(crate::beside::own()?);
-        command
-            .args(["bridge", "supervise", &host.name])
-            .args(how)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        cli::detached(&mut command)
+    /// The process that is to hold a link: apart from this one, whose child it
+    /// is where that cannot be.
+    fn supervisor(host: &Host, how: Option<&str>) -> io::Result<Option<Child>> {
+        let exe = crate::beside::own()?;
+        let words: Vec<&str> = ["bridge", "supervise", &host.name].into_iter().chain(how).collect();
+        if crate::apart::begin_here(exe, &words) {
+            return Ok(None);
+        }
+        let mut command = Command::new(exe);
+        command.args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cli::detached(&mut command).map(Some)
     }
     // Listing a computer must never start or restart its transport.
     pub(super) fn online(host: &Host) -> io::Result<Option<Self>> {
@@ -517,13 +521,15 @@ impl Destination {
         if again {
             paths.stop()?;
         }
-        let (mut child, told) = (None, paths.told_at());
+        let (mut child, mut begun, told) = (None, false, paths.told_at());
         if !paths.running()? {
-            child = Some(Self::supervisor(host, again.then_some("again"))?);
+            child = Self::supervisor(host, again.then_some("again"))?;
+            begun = true;
         } else if pressed {
             paths.hurry();
         }
-        let begun = child.is_some();
+        // One that is nobody's child says by its first word that it came.
+        let apart = begun && child.is_none();
         let started = Instant::now();
         loop {
             let state = paths.status();
@@ -552,6 +558,7 @@ impl Destination {
             if failed
                 || started.elapsed() > DIAL + Duration::from_secs(1)
                 || (child.is_none()
+                    && (!apart || paths.told_at() != told)
                     && matches!(state, Status::Offline(_))
                     && started.elapsed() > Duration::from_millis(65))
             {

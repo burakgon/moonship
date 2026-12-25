@@ -297,7 +297,8 @@ pub fn local_connection(start: bool) -> io::Result<Option<UnixStream>> {
 }
 
 /// Starts a Keeper, which starts a Core, in a session of its own, so that
-/// both outlive this command and the terminal it was typed in.
+/// both outlive this command, the terminal it was typed in and a window that
+/// is forced to quit.
 fn start_keeper(runtime: &Runtime) -> io::Result<()> {
     if runtime.takes_no_socket() {
         return Err(io::Error::new(io::ErrorKind::StorageFull, "the disk is full, and Moonship cannot start before there is room on it"));
@@ -309,8 +310,7 @@ fn start_keeper(runtime: &Runtime) -> io::Result<()> {
         return Err(io::Error::other("this login has ended: open Moonship again"));
     }
     let exe = crate::beside::own()?;
-    #[cfg(target_os = "macos")]
-    if crate::launchd::start_keeper(runtime, exe) {
+    if crate::apart::begin(runtime, exe, &["keeper"], &runtime.log()) {
         return Ok(());
     }
     let log = std::fs::File::options().create(true).append(true).open(runtime.log())?;
