@@ -225,6 +225,36 @@ fn messages_go_in_while_a_program_in_a_terminal_that_came_first_stays() {
     said("Terminal answer to: from the window");
 }
 
+/// A message may wait in it for as long as the agent works: what ends the
+/// window with all it began leaves it, as it is begun apart from that: by
+/// launchd on a Mac, by systemd on Linux, whose command has a stand-in here
+/// that does what comes after `--`.
+#[test]
+fn a_follower_is_begun_apart_from_the_window_and_a_terminal_without_an_agent_holds_no_chat() {
+    let ms = agents();
+    let (id, shell) = (claude_terminal(&ms), ms.open(&["cat"]));
+    // Where a Mac has none, this is never looked for.
+    write_program(&ms.dir.join("bin/systemd-run"), b"#!/bin/sh\necho \"$*\" >> \"$HOME/units\"\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n");
+    let window = |id: &str| {
+        let mut command = ms.command(&["chat", "connect", id]);
+        command.env("MOONSHIP_TEST_APART", "on").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.spawn().unwrap()
+    };
+    let none = window(&shell).wait_with_output().unwrap();
+    assert!(!none.status.success() && String::from_utf8_lossy(&none.stderr).contains(&format!("there is no chat in {shell}")), "{none:?}");
+    let mut first = window(&id);
+    let (_client, said) = Client::hello(&ms, &id, r#"{"hello":1,"app":"t","last":40}"#);
+    assert!(said.join("\n").contains("Terminal answer to: begun in the terminal"), "{said:?}");
+    if cfg!(target_os = "linux") {
+        let units = std::fs::read_to_string(ms.dir.join("home/units")).unwrap();
+        let asked: Vec<&str> = units.lines().map(|unit| unit.split_once(" apart ").unwrap().1).collect();
+        assert_eq!(asked, [format!("chat apart {shell}"), format!("chat apart {id}")], "{units}");
+        assert!(units.lines().all(|unit| unit.contains(" --unit=moonship-chat.")), "{units}");
+    }
+    first.kill().unwrap();
+    first.wait().unwrap();
+}
+
 #[test]
 fn two_followers_serve_as_one_survive_a_handoff_leave_nothing_when_killed_and_give_way_to_a_chat() {
     let ms = agents();

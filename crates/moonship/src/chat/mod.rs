@@ -890,7 +890,7 @@ fn follow(terminal: &str) -> Result<(), String> {
 fn apart(terminal: &str) -> Result<(), String> {
     use std::process::{Command, Stdio};
     let mut command = Command::new(crate::beside::own().map_err(|e| e.to_string())?);
-    command.args(["chat", "follow", terminal]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.args(["chat", "follow", terminal]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
     let mut child = crate::sys::detached(&mut command).map_err(|e| e.to_string())?;
     // Nothing is said there: it is let go of (`follow`).
     let _ = child.stdout.take().map(|mut listens| listens.read(&mut [0]));
@@ -1153,9 +1153,15 @@ pub fn reach(terminal: u32) -> Result<UnixStream, String> {
     }
     let none = || format!("Terminal {terminal} holds no chat.");
     let exe = crate::beside::own().map_err(|_| none())?;
-    let mut command = Command::new(exe);
-    command.args(["chat", "apart", &terminal.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
-    let mut child = crate::sys::detached(&mut command).map_err(|_| none())?;
+    let terminal_id = terminal.to_string();
+    let words = ["chat", "apart", &terminal_id];
+    // Apart from the window that asks: a message may wait there for longer.
+    let mut child = None;
+    if !crate::apart::begin_here(exe, &words) {
+        let mut command = Command::new(exe);
+        command.args(words).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).env_remove("MOONSHIP_TERMINAL");
+        child = Some(crate::sys::detached(&mut command).map_err(|_| none())?);
+    }
     let until = Instant::now() + Duration::from_secs(3);
     let reached = loop {
         if let Ok(stream) = UnixStream::connect(&path) {
@@ -1163,7 +1169,7 @@ pub fn reach(terminal: u32) -> Result<UnixStream, String> {
         }
         // It ended: what it started listens, there is no conversation to
         // follow, or another serves it.
-        if matches!(child.try_wait(), Ok(Some(_))) {
+        if child.as_mut().is_none_or(|child| matches!(child.try_wait(), Ok(Some(_)))) {
             break UnixStream::connect(&path).map_err(|_| none());
         }
         if Instant::now() >= until {
@@ -1172,7 +1178,9 @@ pub fn reach(terminal: u32) -> Result<UnixStream, String> {
         std::thread::sleep(Duration::from_millis(10));
     };
     // It is collected once it ends, here or with this process.
-    let _ = std::thread::Builder::new().name("chat-follow".into()).spawn(move || child.wait());
+    if let Some(mut child) = child {
+        let _ = std::thread::Builder::new().name("chat-follow".into()).spawn(move || child.wait());
+    }
     reached
 }
 
