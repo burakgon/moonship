@@ -149,7 +149,7 @@ fn github_is_asked_once_when_only_it_can_say_what_comes_next() {
 
 #[test]
 fn a_look_at_github_that_fails_takes_nothing_away_and_says_why() {
-    let reason = "Check your connection and run gh auth login --hostname github.com on this computer.";
+    let reason = "This computer cannot reach GitHub. Check its connection, then refresh.";
     let failed = || state(&[("reason", &format!("\"{reason}\""))]);
     let mut work = work(state(&[]), Some(state(&[("checked", "true"), ("next", "\"view\""), ("pr", PR)])));
     work.take(Look::There, Ok(Answer { state: failed(), older: false }));

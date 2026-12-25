@@ -678,6 +678,19 @@ mod tests {
     /// A state, its page, and what its head should say.
     type Case<'a> = (&'a str, Page, Vec<&'a str>, Main, Vec<(Spot, &'a str)>);
 
+    /// The computer tells no agent of another branch's pull request, and says
+    /// nothing of that in its answer.
+    #[test]
+    fn what_the_agent_is_told_is_offered_only_where_the_computer_tells_it() {
+        let offers = |told: &str| {
+            let seen = parse_read(&format!(r#"{{"version":1,"pull":{}{told}}}"#, base().json().text())).unwrap();
+            let page = PullPage { tell: seen.tell, ..shown(seen.page.unwrap()) };
+            page.more().contains(&Some(("Tell the Agent".into(), "tell")))
+        };
+        assert!(offers(r#","watch":false,"untold":"","outside":0,"tell":"off","own":true"#));
+        assert!(!offers(""));
+    }
+
     fn main(spot: Spot, words: &str, arrow: bool) -> Main {
         Some((spot, words.into(), arrow))
     }

@@ -424,7 +424,8 @@ struct Seen {
     /// of by itself.
     outside: u64,
     /// What it tells, and whether this one says so itself (0.31; empty from
-    /// a computer of before).
+    /// a computer of before, and of one that it does not watch: another
+    /// branch's).
     tell: String,
     own: bool,
 }
@@ -1497,7 +1498,7 @@ impl PullPage {
         if self.files_room_shown() {
             items.push(item("View", "view"));
         }
-        if live {
+        if live && !self.tell.is_empty() {
             items.push(item("Tell the Agent", "tell"));
         }
         items.push(None);
