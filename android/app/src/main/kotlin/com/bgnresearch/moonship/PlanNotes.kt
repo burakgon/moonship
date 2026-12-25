@@ -129,7 +129,10 @@ internal fun PlanWords(room: ChatRoom, fleet: Fleet, item: ChatItem, modifier: M
         PlanLines(notes, PlanLines.starts(blocks, places), takes, column, press = { if (writes) focus.clearFocus() else plans.note(it, item) }, add = { plans.note(it, item) },
             edit = { plans.edit(it.id) }, delete = { delete(it.id) })
     }
-    CompositionLocalProvider(LocalPlanLines provides plan) { ChatMarkdownView(blocks, link, modifier.onPlaced { column.at = it }, places = places) }
+    // A plan is full of files' names: while it takes notes a finger on one is for a note on its line.
+    CompositionLocalProvider(LocalPlanLines provides plan, LocalCodeFiles provides LocalCodeFiles.current.takeUnless { takes }) {
+        ChatMarkdownView(blocks, link, modifier.onPlaced { column.at = it }, places = places)
+    }
 }
 
 /** Deletes a note, with the way to have it back. */

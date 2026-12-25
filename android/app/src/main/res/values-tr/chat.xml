@@ -91,6 +91,7 @@
     <string name="chat_picture_place">%1$d / %2$d</string>
     <string name="chat_picture_broken">Bu resim gösterilemiyor.</string>
     <string name="chat_file_elsewhere">Bu dosya projede değil.</string>
+    <string name="chat_open_file">%1$s dosyasını aç</string>
     <plurals name="chat_more_pictures">
         <item quantity="one">%d resim daha</item>
         <item quantity="other">%d resim daha</item>

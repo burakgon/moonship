@@ -228,8 +228,9 @@ internal class ProjectFilesPage(
             val wanted = initial ?: alone
             initial = null
             if (wanted != null) {
-                if (wanted.folder == folder && wanted.isIn(value.root) && wanted.path in value) open(own, wanted.path, wanted.line)
-                else problem = R.string.doc_changed
+                if (wanted.folder != folder || !wanted.isIn(value.root)) problem = R.string.doc_changed
+                else if (wanted.path in value) open(own, wanted.path, wanted.line)
+                else problem = R.string.chat_file_elsewhere
             } else if (pending == input) submit()
             pending = null
         }

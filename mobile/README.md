@@ -150,6 +150,10 @@ you write without a connection waits on the phone and is sent once. The
 computer, the desktop window and the phone show the same conversation, and the
 first answer counts.
 
+Tap a file that an answer names, `src/draw.rs:12`, to open it at that line. In
+a project with several repositories it opens in the one it is in, also where
+the agent names it from its own: `../server/src/draw.rs`.
+
 Under a finished answer stand the files its turn changed and what ran in it:
 **42 tests passed**, **1 of 43 tests failed** or **Tests passed before the
 last change**. A tap opens **What Ran**: each run of tests, build and check

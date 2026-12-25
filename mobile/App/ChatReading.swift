@@ -431,7 +431,7 @@ struct ChatAboutPage: View {
         }
         if let mode = modeWords { fact("Mode", mode) }
         if let folder = feed.hello?.folder, !folder.isEmpty {
-            fact("Folder", ChatAboutPage.folder(folder))
+            fact("Folder", FolderPath.short(folder))
         }
     }
 
@@ -439,15 +439,6 @@ struct ChatAboutPage: View {
     private var modeWords: String? {
         if let access = ChatAccess(feed.state) { return access.name }
         return shown("mode")
-    }
-
-    /// A folder under the home folder, as "~/Developer/orbit".
-    static func folder(_ path: String) -> String {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
-        if parts.count >= 2, parts[0] == "Users" || parts[0] == "home" {
-            return (["~"] + parts.dropFirst(2).map(String.init)).joined(separator: "/")
-        }
-        return path
     }
 
     /// How full its context is, what it used, and what that cost. Where the

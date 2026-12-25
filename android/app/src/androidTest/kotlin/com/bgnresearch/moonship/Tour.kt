@@ -91,6 +91,17 @@ internal abstract class Tour : ProjectClient() {
         return ui.runOnUiThread { checkNotNull(host.chat(session.id)) }
     }
 
+    /** A yes to the folders that the agent of [room] asks about: the first press on a card that is longer than the window shows its end. */
+    protected fun trust(room: ChatRoom) {
+        waitFor("the question", 60_000) { room.asking != null }
+        settle(14)
+        val allow = "allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id }
+        tap(allow)
+        settle(14)
+        if (ui.runOnUiThread<Boolean> { room.asking != null } && exists(allow)) tap(allow)
+        waitFor("a yes", 30_000) { room.asking == null }
+    }
+
     /** Opens a page without the way there, and takes its picture. */
     protected fun page(name: String, make: () -> Panel) {
         main { fleet.open(make()) }

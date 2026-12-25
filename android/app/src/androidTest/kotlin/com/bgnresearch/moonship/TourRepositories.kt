@@ -37,16 +37,6 @@ internal class TourRepositories : SceneTour() {
         wait("new-workspace-task")
         return ui.runOnUiThread { fleet.newWork!!.draft }
     }
-    /** A yes to the folders that the agent of [room] asks about: the first press on a card that is longer than the window shows its end. */
-    private fun trust(room: ChatRoom) {
-        waitFor("the question", 60_000) { room.asking != null }
-        settle(14)
-        val allow = "allow-main-" + ui.runOnUiThread { checkNotNull(room.asking).id }
-        tap(allow)
-        settle(14)
-        if (ui.runOnUiThread<Boolean> { room.asking != null } && exists(allow)) tap(allow)
-        waitFor("a yes", 30_000) { room.asking == null }
-    }
     private fun choose(name: String) {
         see("changes-repository-$name", "changes-list")
         tap("changes-repository-$name")

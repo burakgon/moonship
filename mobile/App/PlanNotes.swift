@@ -49,15 +49,20 @@ struct ChatPlan: View {
     let terminal: Terminal
     let feed: ChatFeed
     @Environment(Fleet.self) private var fleet
+    @Environment(\.codeFiles) private var files
 
     var body: some View {
         let read = ChatMarkdown.placed(item.text, open: item.open)
+        let takes = !item.open && feed.noted(item.id) != nil
         ChatMarkdownView(blocks: read.blocks, said: feed.agentName, places: read.places)
+            // A plan is full of files' names: while it takes notes a finger on
+            // one is for a note on its line.
+            .environment(\.codeFiles, takes ? nil : files)
             .environment(
                 \.planLines,
                 PlanLines(
                     notes: feed.writing.plans.notes(on: item.id), starts: PlanLines.starts(read.blocks, read.places),
-                    takes: !item.open && feed.noted(item.id) != nil,
+                    takes: takes,
                     press: press, add: { feed.note(on: $0, of: item) },
                     edit: { feed.editNote($0.id) },
                     delete: { fleet.delete($0, of: feed, in: terminal) }))

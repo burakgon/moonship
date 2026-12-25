@@ -177,13 +177,11 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
         when {
             file != null -> {
                 // A file opens beside the chat, at its line, in the one of the project's repositories it is of.
-                val from = room.hello?.folder?.ifEmpty { null } ?: session.facts.folder
-                val around = session.repositories.around { file.inside(it, from) != null }
-                val path = file.inside(around?.folder ?: session.workspaceFolder, from)
+                val place = session.repositories.place(file.path, session.workspaceFolder, room.folder(session))
                 when {
-                    path == null -> host.notice = R.string.chat_file_elsewhere
-                    session.canFindFiles -> session.openFileTab(path, line = file.line, repository = around?.takeIf { it.folder != session.workspaceFolder })
-                    else -> state.fleet.open(ReviewPage(session, focus = path, repository = around))
+                    place == null -> host.notice = R.string.chat_file_elsewhere
+                    session.canFindFiles -> session.openFileTab(place.second, line = file.line, repository = place.first)
+                    else -> state.fleet.open(ReviewPage(session, focus = place.second, repository = place.first))
                 }
             }
             // A place in the text itself, which is no page.
@@ -193,6 +191,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
             else -> invitation = WebInvitation(host, target)
         }
     }
+    val files by remember(room, session) { derivedStateOf { CodeFiles(room.folder(session), session.repositories.map { it.folder } + session.workspaceFolder) } }
     Box(modifier.fillMaxSize().background(chatGround()).testTag("chat"), contentAlignment = Alignment.TopCenter) {
         OverFoot(list, { stand.follows }, Modifier.widthIn(max = chatColumn).fillMaxSize(), foot = { Column(Modifier.foot()) { ChatFoot(state, session, room) } },
             at = { key -> rows.indexOfFirst { it.key == key }.let { if (it < 0) it else it + ahead } }) {
@@ -204,7 +203,7 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     waits(room, waits, queue)
                     if (compacting) item("compacting") { CompactingRow() }
                     items(rows, key = { it.key }, contentType = { it::class }) { row ->
-                        CompositionLocalProvider(LocalDraws provides draws) { ChatRowView(room, session, state, row, link) }
+                        CompositionLocalProvider(LocalDraws provides draws, LocalCodeFiles provides files) { ChatRowView(room, session, state, row, link) }
                     }
                     if (room.loadingOlder) item("older") { Older() }
                 }

@@ -34,18 +34,18 @@ internal fun ChangesDot() {
 internal fun List<ProjectRepository>.around(holds: (folder: String) -> Boolean): ProjectRepository? =
     filter { holds(it.folder) }.maxByOrNull { it.folder.length }
 
-/** The one that a file is in which a step of a chat names, with its path there: from the folder [from] its agent began in, whole, or under the computer's home.
+/** The one that a file is in which a chat names, with its path there: from the folder [from] its agent began in, whole, or under the computer's home.
  * None where it is in none of them. */
 internal fun List<ProjectRepository>.holding(path: String, from: String): Pair<ProjectRepository, String>? {
-    val home = path.startsWith("~/")
-    val whole = if (home || path.startsWith('/')) path else from.trimEnd('/') + "/" + path
-    fun inside(folder: String): String? {
-        val start = (if (home) abbreviate(folder) else folder).trimEnd('/') + "/"
-        return if (whole.startsWith(start)) whole.removePrefix(start).ifEmpty { null } else null
-    }
-    val one = around { inside(it) != null } ?: return null
-    return inside(one.folder)?.let { one to it }
+    val file = ChatLink(path, null)
+    val one = around { file.inside(it, from) != null } ?: return null
+    return file.inside(one.folder, from)?.let { one to it }
 }
+
+/** Where a file opens that an answer names, with its path there: in the one of these it is in, else in the workspace's own [folder]. None where it is in
+ * neither, and so in no project. */
+internal fun List<ProjectRepository>.place(path: String, folder: String, from: String): Pair<ProjectRepository?, String>? =
+    holding(path, from) ?: ChatLink(path, null).inside(folder, from)?.let { null to it }
 
 /** This one where the Terminal [at] is elsewhere: then its files are asked for by its id. In its own folder they are the Terminal's files as ever, and one
  * that is being written there is found again. */

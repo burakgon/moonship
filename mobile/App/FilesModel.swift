@@ -135,6 +135,25 @@ enum FolderPath {
         folder.hasSuffix("/") ? folder + name : folder + "/" + name
     }
 
+    /// As its owner reads it, the home folder as `~`: "~/Developer/orbit".
+    /// The device is not told that folder, so the usual places stand for it.
+    static func short(_ path: String) -> String {
+        let parts = path.split(separator: "/")
+        let home = parts.first == "root" ? 1 : parts.count > 1 && ["Users", "home"].contains(parts[0]) ? 2 : 0
+        guard path.hasPrefix("/"), home > 0 else { return path }
+        return (["~"] + parts.dropFirst(home)).joined(separator: "/")
+    }
+
+    /// A whole path without the ".." in it, by its letters: a file of another
+    /// repository is named from the folder the agent works in.
+    static func straight(_ path: String) -> String {
+        var way = [Substring]()
+        for part in path.split(separator: "/") where part != "." {
+            if part == ".." { _ = way.popLast() } else { way.append(part) }
+        }
+        return "/" + way.joined(separator: "/")
+    }
+
     /// The folder and those over it, the nearest first: up to the home folder
     /// where it lies in it, else to the top.
     static func chain(_ path: String, home: String?) -> [String] {

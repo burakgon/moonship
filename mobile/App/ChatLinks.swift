@@ -17,7 +17,7 @@ struct ChatLink: Equatable {
             line = Int(target[mark.upperBound...].prefix { $0.isASCII && $0.isNumber })
         }
         let address = place.hasPrefix("file:///")
-        let whole = address || place.hasPrefix("/") && !place.hasPrefix("//")
+        let whole = address || place.hasPrefix(Self.home) || place.hasPrefix("/") && !place.hasPrefix("//")
         let plain = address ? place.dropFirst("file://".count).removingPercentEncoding ?? String(place) : String(place)
         let (path, said) = Self.numbered(plain[...])
         guard whole ? !path.split(separator: "/").contains("..") : Self.reads(path) else { return nil }
@@ -38,18 +38,27 @@ struct ChatLink: Equatable {
         return (String(path), line)
     }
 
-    /// A path in the chat's folder: a name with an ending, and nothing a
-    /// page or a part of one would have.
+    /// A path from the chat's folder: a name with an ending, and nothing a
+    /// page or a part of one would have. One of another repository of the
+    /// project leads out of that folder first, `../server/render.rs`.
     private static func reads(_ path: String) -> Bool {
-        guard !path.hasPrefix("/"), !path.contains(".."), let name = path.split(separator: "/").last,
-            let dot = name.lastIndex(of: "."), dot != name.startIndex
-        else { return false }
-        let ending = name[name.index(after: dot)...]
-        return (1...8).contains(ending.count) && ending.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        var inside = path[...]
+        while inside.hasPrefix("../") { inside = inside.dropFirst(3) }
+        return !path.hasPrefix("/") && !inside.contains("..") && ends(path)
             && path.allSatisfy { $0.isLetter || $0.isNumber || "/._-+@".contains($0) }
     }
 
+    /// Whether the last name of a path has an ending, as most files' have and
+    /// few folders'.
+    static func ends(_ path: String) -> Bool {
+        guard let name = path.split(separator: "/").last, let dot = name.lastIndex(of: "."), dot != name.startIndex
+        else { return false }
+        let ending = name[name.index(after: dot)...]
+        return (1...8).contains(ending.count) && ending.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     private static let scheme = "moonship-file"
+    private static let home = "~/"
 
     /// As the link of words that the app opens itself.
     var url: URL? {
@@ -77,13 +86,35 @@ struct ChatLink: Equatable {
         line = items.first { $0.name == "line" }?.value.flatMap(Int.init)
     }
 
-    /// Its place in a project, when it is in it.
+    /// Its place in a project, when it is in it. `folder`: where the
+    /// conversation is.
     func inside(_ root: String, from folder: String) -> String? {
-        let whole = path.hasPrefix("/") ? path : folder + "/" + path
-        let root = root.hasSuffix("/") ? root : root + "/"
-        guard whole.utf8.starts(with: root.utf8), whole.utf8.count > root.utf8.count else { return nil }
-        return String(whole.utf8.dropFirst(root.utf8.count))
+        guard !path.hasPrefix(Self.home) else { return FolderPath.from(FolderPath.short(root), path) }
+        return FolderPath.from(
+            root, FolderPath.straight(path.hasPrefix("/") ? path : FolderPath.join(folder, path)))
     }
+}
+
+/// What stands as code in an answer names a file where it reads as one, by its
+/// ending or a line behind it, and is in one of the project's `folders`: an
+/// address, a command and a folder stay words. `from`: where the conversation is.
+struct CodeFiles: Equatable {
+    let from: String
+    let folders: [String]
+
+    func file(_ code: String) -> ChatLink? {
+        guard let file = ChatLink(code), file.line != nil || ChatLink.ends(file.path),
+            folders.contains(where: { file.inside($0, from: from) != nil })
+        else { return nil }
+        return file
+    }
+}
+
+extension EnvironmentValues {
+    /// What stands as code and names a file here can be pressed. Nothing can
+    /// where this is none: there is no project to look in, or a press there is
+    /// for something else.
+    @Entry var codeFiles: CodeFiles?
 }
 
 extension Computer {
@@ -100,7 +131,12 @@ extension Computer {
         }
         try check(files, of: terminal)
         guard let path = link.inside(files.root, from: folder) else { throw ChatLinkElsewhere() }
-        let file = try await read(path, in: files, of: terminal)
+        let file: ProjectDraft
+        do {
+            file = try await read(path, in: files, of: terminal)
+        } catch ProjectFileIssue.changed where !files.contains(path) {
+            throw ChatLinkElsewhere()
+        }
         try check(files, of: terminal)
         if let line = link.line { file.go(to: line) }
         showDocument(file, in: terminal)
@@ -110,6 +146,30 @@ extension Computer {
 /// A file that is not in the project: the app shows no other.
 struct ChatLinkElsewhere: LocalizedError {
     var errorDescription: String? { String(localized: "This file is not in the project.") }
+}
+
+extension Terminal {
+    /// Where the agent of a conversation works, and names files from: this
+    /// folder, where it does not tell.
+    func folder(of feed: ChatFeed) -> String {
+        feed.hello.map(\.folder).flatMap { $0.isEmpty ? nil : $0 } ?? facts.folder
+    }
+}
+
+/// Tells an answer which files can be named in it. By itself: what is told of
+/// projects draws nothing of the chat anew but where these change.
+private struct ChatCodeFiles: ViewModifier {
+    let host: Computer
+    let terminal: Terminal
+    let feed: ChatFeed
+
+    func body(content: Content) -> some View {
+        let row = host.projects.row(for: terminal.id)?.workspace
+        let folders = host.repositories(of: terminal).filter { !$0.isMissing }.map(\.folder)
+        content.environment(
+            \.codeFiles,
+            CodeFiles(from: terminal.folder(of: feed), folders: folders + [row?.folder ?? terminal.facts.folder]))
+    }
 }
 
 /// What the links in a chat do: a file opens beside it; a page is asked
@@ -124,6 +184,7 @@ struct ChatLinks: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .modifier(ChatCodeFiles(host: host, terminal: terminal, feed: feed))
             .environment(
                 \.openURL,
                 OpenURLAction { url in
@@ -137,7 +198,7 @@ struct ChatLinks: ViewModifier {
                     opening?.cancel()
                     opening = Task {
                         do {
-                            try await host.open(link, from: feed.session.hello?.folder ?? terminal.facts.folder, in: terminal)
+                            try await host.open(link, from: terminal.folder(of: feed), in: terminal)
                         } catch {
                             if !Task.isCancelled { refused = ProjectCopy.message(error) }
                         }

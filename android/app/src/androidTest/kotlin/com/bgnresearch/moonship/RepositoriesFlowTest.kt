@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -286,6 +287,53 @@ internal class RepositoriesFlowTest : Tour() {
         see("changes-repository-stock")
         tap("changes-repository-stock")
         waitFor("its message") { exists("commit-field") && words("commit-field") == "Count the shelf" }
+    }
+
+    /** An agent names a file of the second one as one types it where it works: it opens in that one, at its line. A name that no file has says so. With `claude=chat`
+     * too: the stand-in says again what it was told. */
+    @Test fun anAnswerLeadsToAFileOfTheSecondOne() {
+        begin(workspaces = 7)
+        val room = chat("Ask for the password")
+        trust(room)
+        wait("chat-field")
+        val there = "../server/src/db.py:2"
+        val nowhere = "../server/src/gone.py"
+        node("chat-field").performTextReplacement("See `$there` and `src/app/session.ts:3`, not `$nowhere`")
+        hide()
+        tap("chat-send")
+        fun answer() = room.items.firstOrNull { it.kind == "text" && nowhere in it.text }
+        waitFor("the answer", 40_000) { answer() != null && room.state?.working != true }
+        val words = "words-" + ui.runOnUiThread<String> { checkNotNull(answer()).id }
+        wait(words)
+        settle(14)
+        shot("repos-names", 500)
+        fun press(name: String) {
+            ui.textWith(name, words).performTouchInput { click(ui.placeOf(name, words)) }
+            Thread.sleep(70)
+        }
+        /** The file in front, by the name on its page, once it stands at [line]. */
+        fun opens(shown: String, line: Int) {
+            waitFor("the tab of $shown", 20_000) { session.document?.shown == shown }
+            ui.waitUntil(12_000) { ui.onAllNodesWithText("$line:1", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            assertTrue(ui.onAllNodesWithText(shown).fetchSemanticsNodes().isNotEmpty())
+        }
+        press(there)
+        opens("server/src/db.py", 2)
+        settle(14)
+        shot("repos-names-file", 900)
+        // One of its own is without a name before it, beside the other in the tabs.
+        main { session.document = null }
+        wait(words)
+        press("src/app/session.ts:3")
+        opens("src/app/session.ts", 3)
+        assertEquals(listOf("server/src/db.py", "src/app/session.ts"), ui.runOnUiThread<List<String>> { session.documents.map { it.shown } })
+        main { session.document = null }
+        wait(words)
+        press(nowhere)
+        val refused = context.getString(R.string.chat_file_elsewhere)
+        ui.waitUntil(20_000) { ui.onAllNodesWithText(refused).fetchSemanticsNodes().isNotEmpty() }
+        settle(14)
+        shot("repos-names-nowhere", 500)
     }
 
     /** What was told of the request of the second one names it, and a press leads to its page. */

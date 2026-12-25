@@ -2,6 +2,9 @@ package com.bgnresearch.moonship
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -11,6 +14,7 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -21,12 +25,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
@@ -50,12 +59,17 @@ internal object ChatSizes {
     fun heading(level: Int) = when (level) { 1 -> 21.sp; 2 -> 19.sp; else -> 17.sp }
 }
 
+/** What stands as code and names a file here can be pressed. Nothing can where this is none: there is no project to look in, or a press there is for
+ * something else. */
+internal val LocalCodeFiles = compositionLocalOf<CodeFiles?> { null }
+
 /** Spans as one string to draw: code on a quiet ground, links pressable, and room for each formula that is [drawn]. */
 @Composable
 internal fun spans(spans: List<MdSpan>, link: (String) -> Unit, drawn: Set<String> = emptySet()): AnnotatedString {
     val palette = ink
     val open by rememberUpdatedState(link)
-    return remember(spans, palette, drawn) {
+    val files = LocalCodeFiles.current
+    return remember(spans, palette, drawn, files) {
         var formulas = 0
         val built = buildAnnotatedString {
             for (span in spans) {
@@ -82,6 +96,8 @@ internal fun spans(spans: List<MdSpan>, link: (String) -> Unit, drawn: Set<Strin
                     withStyle(style.merge(SpanStyle(color = palette.tint))) { append(span.text) }
                 } else withStyle(style) { append(span.text) }
                 if (span.code) addStringAnnotation(CODE, "", start, length)
+                // It looks as all code does: that a file has this name, only the computer knows.
+                if (span.code && target == null && files?.names(span.text) == true) addStringAnnotation(FILE, span.text, start, length)
             }
         }
         // Room beside code: the spaces next to it grow a little, so its tile does not touch the words (copied text stays).
@@ -98,12 +114,55 @@ internal fun spans(spans: List<MdSpan>, link: (String) -> Unit, drawn: Set<Strin
 private const val MOST_FORMULAS = 1_500
 
 private const val CODE = "code"
+private const val FILE = "file"
 private val CODE_ROOM = SpanStyle(letterSpacing = androidx.compose.ui.unit.TextUnit(0.35f, androidx.compose.ui.unit.TextUnitType.Em))
 
-/** Text whose code lies on rounded tiles with room beside it, as on the desktop, in a sentence and in a table, and whose [formulas] are drawn on its lines. */
+/** Where the text [from] a letter [to] another stands, line by line. */
+private fun TextLayoutResult.boxes(from: Int, to: Int): List<Rect> {
+    if (to <= from || to > layoutInput.text.length) return emptyList()
+    return (getLineForOffset(from)..getLineForOffset(to - 1)).mapNotNull { line ->
+        val start = maxOf(from, getLineStart(line))
+        val end = minOf(to, getLineEnd(line, visibleEnd = true))
+        if (end <= start) return@mapNotNull null
+        val a = getHorizontalPosition(start, true)
+        val b = getHorizontalPosition(end, true)
+        Rect(minOf(a, b), getLineTop(line), maxOf(a, b), getLineBottom(line))
+    }
+}
+
+/** The room beside code on its tile. */
+private val TILE = 3.dp
+
+/** A press on one of the [files] in a text opens it, and TalkBack offers the same for the whole text. A long press marks its words as anywhere else, and a
+ * finger or a mouse that moves on is the text's or the list's. */
+@Composable
+private fun Modifier.opens(files: List<AnnotatedString.Range<String>>, laid: () -> TextLayoutResult?, open: (String) -> Unit): Modifier {
+    if (files.isEmpty()) return this
+    val press by rememberUpdatedState(open)
+    val said = files.map { it.item }.distinct().map { it to t(R.string.chat_open_file, visibleText(it)) }
+    return pointerInput(files) {
+        fun at(place: Offset) = laid()?.let { text ->
+            files.firstOrNull { file -> text.boxes(file.start, file.end).any { place.y >= it.top && place.y < it.bottom && place.x in it.left - TILE.toPx()..it.right + TILE.toPx() } }
+        }
+        awaitEachGesture {
+            // Before the text has it, which takes a mouse's press for the beginning of what is marked. One that stopped the list is the list's already.
+            val file = at(awaitFirstDown(pass = PointerEventPass.Initial).position) ?: return@awaitEachGesture
+            val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                awaitPointerEvent(PointerEventPass.Final)
+                waitForUpOrCancellation()
+            } ?: return@awaitEachGesture
+            if (at(up.position) !== file) return@awaitEachGesture
+            up.consume()
+            press(file.item)
+        }
+    }.semantics { customActions = said.map { (file, words) -> CustomAccessibilityAction(words) { press(file); true } } }
+}
+
+/** Text whose code lies on rounded tiles with room beside it, as on the desktop, in a sentence and in a table, and whose [formulas] are drawn on its lines.
+ * Code that names a file is [open]ed by a press. */
 @Composable
 internal fun MdText(
-    text: AnnotatedString, modifier: Modifier = Modifier, style: TextStyle, color: Color = ink.text, textAlign: TextAlign? = null, formulas: TextFormulas? = null,
+    text: AnnotatedString, open: (String) -> Unit, modifier: Modifier = Modifier, style: TextStyle, color: Color = ink.text, textAlign: TextAlign? = null, formulas: TextFormulas? = null,
 ) {
     val codes = remember(text) { text.getStringAnnotations(CODE, 0, text.length) }
     if (codes.isEmpty() && formulas == null) return Text(text, modifier, color = color, style = style, textAlign = textAlign)
@@ -111,23 +170,13 @@ internal fun MdText(
     val tile = ink.text.copy(alpha = if (ink.dark) .12f else .07f)
     // It is said by what its formulas say.
     val said = if (formulas == null) Modifier else remember(text) { text.saidFormulas() }.let { words -> Modifier.semantics { contentDescription = words } }
-    Text(text, modifier.then(said).drawBehind {
+    val files = remember(text) { text.getStringAnnotations(FILE, 0, text.length) }
+    Text(text, modifier.then(said).opens(files, { laid }, open).drawBehind {
         val layout = laid ?: return@drawBehind
-        val pad = 3.dp.toPx()
-        for (code in codes) {
-            if (code.end <= code.start || code.end > layout.layoutInput.text.length) continue
-            for (line in layout.getLineForOffset(code.start)..layout.getLineForOffset(code.end - 1)) {
-                val from = maxOf(code.start, layout.getLineStart(line))
-                val to = minOf(code.end, layout.getLineEnd(line, visibleEnd = true))
-                if (to <= from) continue
-                val a = layout.getHorizontalPosition(from, true)
-                val b = layout.getHorizontalPosition(to, true)
-                val top = layout.getLineTop(line)
-                val inset = (layout.getLineBottom(line) - top) * .13f
-                drawRoundRect(tile, Offset(minOf(a, b) - pad, top + inset),
-                    Size(kotlin.math.abs(b - a) + pad * 2, layout.getLineBottom(line) - top - inset * 2),
-                    CornerRadius(5.dp.toPx()))
-            }
+        val pad = TILE.toPx()
+        for (code in codes) for (box in layout.boxes(code.start, code.end)) {
+            val inset = box.height * .13f
+            drawRoundRect(tile, Offset(box.left - pad, box.top + inset), Size(box.width + pad * 2, box.height - inset * 2), CornerRadius(5.dp.toPx()))
         }
         formulas?.paint(this, layout, color)
     }, color = color, style = if (formulas == null) style else style.copy(lineHeightStyle = TALLER), textAlign = textAlign,
@@ -192,10 +241,10 @@ private fun Blocks(blocks: List<MdBlock>, link: (String) -> Unit, modifier: Modi
 @Composable
 private fun SpansText(spans: List<MdSpan>, link: (String) -> Unit, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val answer = LocalAnswer.current
-    if (answer == null || spans.none { it.formula != null }) return MdText(spans(spans, link), modifier, style, color)
+    if (answer == null || spans.none { it.formula != null }) return MdText(spans(spans, link), link, modifier, style, color)
     val formulas = textFormulas(spans, style, answer.wide)
     // What is held is the same before and after they are drawn; the text in it is not.
-    Box(Modifier.heldBy(answer.draws.hold)) { MdText(spans(spans, link, formulas?.names.orEmpty()), modifier, style, color, formulas = formulas) }
+    Box(Modifier.heldBy(answer.draws.hold)) { MdText(spans(spans, link, formulas?.names.orEmpty()), link, modifier, style, color, formulas = formulas) }
 }
 
 @Composable
@@ -301,7 +350,7 @@ private fun ChatTable(table: MdBlock.Table, link: (String) -> Unit) {
                 texts.forEachIndexed { index, cells ->
                     Row(Modifier.padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(TABLE_GAP)) {
                         for (c in 0 until columns) MdText(
-                            cells[c], Modifier.alignByBaseline().width(widths[c]).padding(vertical = 8.dp),
+                            cells[c], link, Modifier.alignByBaseline().width(widths[c]).padding(vertical = 8.dp),
                             style = if (index == 0) bold else plain, color = ink.text,
                             textAlign = when (table.align.getOrNull(c)) { "right" -> TextAlign.End; "center" -> TextAlign.Center; else -> TextAlign.Start },
                             formulas = formulas?.takeIf { cells[c].hasStringAnnotations(FORMULA, 0, cells[c].length) },

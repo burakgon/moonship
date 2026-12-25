@@ -118,6 +118,49 @@ import Testing
         #expect(there.terminal.projectDrafts.first?.text.contains("// app") == true)
     }
 
+    /// What an agent names in a conversation from `folder`: where that opens
+    /// and at which line, and nothing where it is refused.
+    private func opens(_ named: String, from folder: String, _ there: ToldRepositories) async throws -> String? {
+        let link = try #require(ChatLink(named))
+        do {
+            try await there.host.open(link, from: folder, in: there.terminal)
+        } catch is ChatLinkElsewhere {
+            return nil
+        }
+        let draft = try #require(there.host.activeDocument)
+        let over = (draft.text as NSString).substring(to: draft.selection.location)
+        return "\(draft.root) \(draft.file.path) \(over.count { $0 == "\n" } + 1)"
+    }
+
+    /// An agent that works in one repository names a file of another as one
+    /// types it there, or by its whole path: it opens in that one.
+    @Test func aFileOfAnotherRepositoryOpensInThatOne() async throws {
+        let there = try await ToldRepositories("beside", row: 1)
+        defer { there.stop() }
+        let work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        for (named, opened) in [
+            ("../server/src/server.rs:2", "server src/server.rs 2"), ("../server/README.md", "server README.md 1"),
+            (work + "/server/src/server.rs:1", "server src/server.rs 1"),
+            (work + "/server/README.md", "server README.md 1"),
+            ("~/Moonship Workspaces/web-0000/fix/server/README.md", "server README.md 1"),
+            // That of the one it works in has no way before it.
+            ("src/web.rs", "web src/web.rs 1"), ("README.md", "web README.md 1"),
+        ] {
+            #expect(try await opens(named, from: work + "/web", there) == "\(work)/\(opened)", "\(named)")
+        }
+        // Each once, however it was named.
+        #expect(there.terminal.projectDrafts.count == 4)
+        // One of none of them, as in the project's own folder: this work has a copy.
+        for named in ["../notes/README.md", "/home/dev/server/README.md", "../../../secret.txt", "src/server.rs"] {
+            #expect(try await opens(named, from: work + "/web", there) == nil, "\(named)")
+        }
+        #expect(there.terminal.projectDrafts.count == 4)
+        // The two of one name are told apart in their tabs.
+        let paths = there.terminal.projectDrafts.reversed().map { there.host.path(of: $0, in: there.terminal) }
+        #expect(paths == ["server/src/server.rs", "server/README.md", "src/web.rs", "README.md"])
+        #expect(TabStrip.names(paths) == ["server.rs", "server/README.md", "web.rs", "README.md"])
+    }
+
     /// A tab has the name of its file, and no more of its folders than tell it
     /// from the others.
     @Test func filesOfOneNameAreToldApartInTheirTabs() {
@@ -126,6 +169,25 @@ import Testing
         #expect(TabStrip.names(["draw.rs", "redraw.rs", "/etc/hosts"]) == ["draw.rs", "redraw.rs", "hosts"])
         // The same one in two Terminals.
         #expect(TabStrip.names(["src/draw.rs", "src/draw.rs"]) == ["draw.rs", "draw.rs"])
+    }
+
+    /// An agent that works in the folder above them names each file by its
+    /// repository: that is the one Files opens from its tree.
+    @Test func aFileNamedFromTheFolderAboveIsItsRepositorys() async throws {
+        let there = try await ToldRepositories("inside a folder", row: 1)
+        defer { there.stop() }
+        let fix = "/home/dev/Moonship Workspaces/acme-0000/fix"
+        #expect(try await opens("web/README.md", from: fix, there) == fix + "/web README.md 1")
+        let names = try await names(there, 3)
+        let tree = try #require(names.file(at: fix + "/web/README.md"))
+        let file = try await there.host.read(tree.path, in: tree.part.files, of: there.terminal)
+        #expect(file === there.host.activeDocument)
+        #expect(try await opens("api/src/api.rs:2", from: fix, there) == fix + "/api src/api.rs 2")
+        #expect(try await opens(fix + "/web/README.md", from: fix, there) == fix + "/web README.md 1")
+        // What lies beside them is of the folder itself.
+        #expect(try await opens("notes.md", from: fix, there) == fix + " notes.md 1")
+        #expect(there.terminal.projectDrafts.count == 3)
+        #expect(try await opens("../other/README.md", from: fix, there) == nil)
     }
 
     /// Over an open file stands which repository it is of, whatever room its

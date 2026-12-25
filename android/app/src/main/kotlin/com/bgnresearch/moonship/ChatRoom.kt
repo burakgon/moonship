@@ -259,6 +259,9 @@ internal class ChatRoom(val host: Computer, val terminal: Int, chat: String,
     val readsPaths get() = named.reads
     val pathsFailed get() = named.failed
 
+    /** Where its agent works, and names files from: its Terminal's folder, where it does not tell. */
+    fun folder(session: Session): String = hello?.folder?.ifEmpty { null } ?: session.facts.folder
+
     /** They are read anew for each "@": the agent makes files meanwhile. */
     fun readPaths(session: Session) {
         val greeting = host.profile.greeting

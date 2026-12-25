@@ -111,6 +111,43 @@ class RepositoryFilesTest {
         assertNull(around("/home/dev/site/README.md"))
     }
 
+    /** What an agent names in a conversation from [folder]: where that opens and at which line; nothing where it is refused, as where no file has the name. */
+    private suspend fun WorkspaceInfo.opens(named: String, folder: String): String? {
+        val file = checkNotNull(ChatLink.of(named))
+        val (one, path) = present.place(file.path, this.folder, folder) ?: return null
+        val root = one?.folder ?: this.folder
+        return if (path in (if (one == null) own(root) else of(one))) "$root $path ${file.line ?: 1}" else null
+    }
+
+    /** An agent that works in one repository names a file of another as one types it there, or by its whole path: it opens in that one. */
+    @Test fun aFileOfAnotherRepositoryOpensInThatOne() = runBlocking {
+        val row = row("beside", 1)
+        val work = "/home/dev/Moonship Workspaces/web-0000/fix"
+        for ((named, opened) in listOf(
+            "../server/src/server.rs:2" to "server src/server.rs 2", "../server/README.md" to "server README.md 1",
+            "$work/server/src/server.rs:1" to "server src/server.rs 1", "$work/server/README.md" to "server README.md 1",
+            "~/Moonship Workspaces/web-0000/fix/server/README.md" to "server README.md 1",
+            // That of the one it works in has no way before it.
+            "src/web.rs" to "web src/web.rs 1", "README.md" to "web README.md 1",
+        )) assertEquals(named, "$work/$opened", row.opens(named, "$work/web"))
+        // One of none of them, as in the project's own folder: this work has a copy.
+        for (named in listOf("../notes/README.md", "/home/dev/server/README.md", "../../../secret.txt", "src/server.rs")) assertNull(named, row.opens(named, "$work/web"))
+    }
+
+    /** An agent that works in the folder above them names each file by its repository: that is the one Files opens from its tree. */
+    @Test fun aFileNamedFromTheFolderAboveIsItsRepositorys() = runBlocking {
+        val row = row("inside a folder", 1)
+        val fix = "/home/dev/Moonship Workspaces/acme-0000/fix"
+        assertEquals("$fix/web README.md 1", row.opens("web/README.md", fix))
+        val tree = row.files().single { it.inside("web/README.md") != null }
+        assertEquals(tree.place.repository to tree.inside("web/README.md"), row.present.place("web/README.md", fix, fix))
+        assertEquals("$fix/api src/api.rs 2", row.opens("api/src/api.rs:2", fix))
+        assertEquals("$fix/web README.md 1", row.opens("$fix/web/README.md", fix))
+        // What lies beside them is of the folder itself.
+        assertEquals("$fix notes.md 1", row.opens("notes.md", fix))
+        assertNull(row.opens("../other/README.md", fix))
+    }
+
     /** What was opened last stands first, in whichever it is. */
     @Test fun theLastOpenedComesFirst() = runBlocking {
         val parts = row("beside", 1).files()

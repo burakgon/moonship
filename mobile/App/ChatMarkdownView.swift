@@ -143,6 +143,8 @@ struct ChatBlockView: View {
     @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
     @Environment(\.chatInset) private var inset
+    @Environment(\.chatInk) private var ink
+    @Environment(\.codeFiles) private var files
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
     @Environment(ChatDrawingLook.self) private var look: ChatDrawingLook?
@@ -156,7 +158,8 @@ struct ChatBlockView: View {
         case .paragraph(let spans):
             ChatFormulas(spans: spans) { formulas in
                 let words = ChatSpans.words(
-                    spans, theme: theme, size: text, formulas: formulas, room: room, share: share, scale: scale)
+                    spans, theme: theme, size: text, files: files, ink: ink, formulas: formulas, room: room,
+                    share: share, scale: scale)
                 words.text.chatFont(size: ChatType.text)
                     .lineSpacing(ChatType.leading).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -168,7 +171,8 @@ struct ChatBlockView: View {
                 let words = ChatSpans.words(
                     spans, theme: theme,
                     size: ChatType.heading(level) * text / ChatType.text,
-                    weight: .semibold, formulas: formulas, room: room, share: share, scale: scale)
+                    weight: .semibold, files: files, ink: ink, formulas: formulas, room: room,
+                    share: share, scale: scale)
                 words.text.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .modifier(SaidBy(name: said, words: words.said, drawn: !formulas.isEmpty))
                     .accessibilityAddTraits(.isHeader)
@@ -186,7 +190,7 @@ struct ChatBlockView: View {
             HStack(alignment: .top, spacing: 10) {
                 Capsule().fill(Ink.rule).frame(width: 3)
                 ChatBlocks(blocks: blocks, said: said, places: place?.blocks ?? []).foregroundStyle(Ink.secondary)
-                    .environment(\.chatInset, inset + 13)
+                    .environment(\.chatInset, inset + 13).environment(\.chatInk, Ink.secondary)
             }
         case .list(let ordered, let start, let items):
             VStack(alignment: .leading, spacing: 6) {
@@ -237,11 +241,16 @@ extension EnvironmentValues {
     @Entry var chatInset: CGFloat = 0
     /// How much smaller all that is drawn in an answer is than its words ask for.
     @Entry var drawingShare: CGFloat = 1
+    /// The colour of its words, a quote's quieter.
+    @Entry var chatInk: Color = .primary
 }
 
 enum ChatSpans {
+    /// `files`: what can be opened of what stands as code. `ink`: the colour
+    /// of the words.
     static func attributed(
-        _ spans: [MarkdownSpan], theme: Theme, size: CGFloat = ChatType.text, weight: Font.Weight = .regular
+        _ spans: [MarkdownSpan], theme: Theme, size: CGFloat = ChatType.text, weight: Font.Weight = .regular,
+        files: CodeFiles? = nil, ink: Color = .primary
     ) -> AttributedString {
         var result = AttributedString()
         for span in spans {
@@ -257,6 +266,11 @@ enum ChatSpans {
             if let link = span.link, !link.isEmpty, let url = ChatLink(link)?.url ?? ChatLink.outside(link) {
                 piece.link = url
                 piece.underlineStyle = .single
+            } else if span.code, span.link == nil, let url = files?.file(span.text)?.url {
+                // It looks as all code does: that a file has this name, only
+                // the computer knows.
+                piece.link = url
+                piece.foregroundColor = ink
             }
             result += piece
         }
@@ -275,10 +289,11 @@ enum ChatSpans {
     /// `share` smaller.
     @MainActor static func words(
         _ spans: [MarkdownSpan], theme: Theme, size: CGFloat, weight: Font.Weight = .regular,
+        files: CodeFiles? = nil, ink: Color = .primary,
         formulas: [String: ChatDrawing], room: CGFloat, share: CGFloat = 1, scale: CGFloat
     ) -> Words {
         guard !formulas.isEmpty else {
-            let words = attributed(spans, theme: theme, size: size, weight: weight)
+            let words = attributed(spans, theme: theme, size: size, weight: weight, files: files, ink: ink)
             return Words(text: Text(words), said: String(words.characters), links: links(words))
         }
         var parts = [Text]()
@@ -292,7 +307,7 @@ enum ChatSpans {
                 parts.append(Text(Image(uiImage: picture)).baselineOffset((drawn.base - drawn.size.height) * by))
                 said += formula
             } else {
-                let words = attributed([span], theme: theme, size: size, weight: weight)
+                let words = attributed([span], theme: theme, size: size, weight: weight, files: files, ink: ink)
                 parts.append(Text(words))
                 said += String(words.characters)
                 links += self.links(words)
@@ -392,6 +407,8 @@ struct ChatTable: View {
     let rows: [[[MarkdownSpan]]]
     var said: String?
     @Environment(\.theme) private var theme
+    @Environment(\.chatInk) private var ink
+    @Environment(\.codeFiles) private var files
     @Environment(\.displayScale) private var scale
     @Environment(\.drawingShare) private var share
     @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 15
@@ -415,8 +432,8 @@ struct ChatTable: View {
         _ spans: [MarkdownSpan], weight: Font.Weight = .regular, _ formulas: [String: ChatDrawing]
     ) -> ChatSpans.Words {
         ChatSpans.words(
-            spans, theme: theme, size: cell, weight: weight, formulas: formulas, room: ChatSpans.widestFormula,
-            share: share, scale: scale)
+            spans, theme: theme, size: cell, weight: weight, files: files, ink: ink, formulas: formulas,
+            room: ChatSpans.widestFormula, share: share, scale: scale)
     }
 
     var body: some View {

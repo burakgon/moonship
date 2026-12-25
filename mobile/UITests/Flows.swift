@@ -7772,6 +7772,41 @@ final class Flows: XCTestCase {
         leavePages()
     }
 
+    /// An agent names a file of the second one as one types it where it
+    /// works: a press on the name opens it in that one, at its line. A name
+    /// that no file has opens nothing, and says so.
+    func testAnAnswerLeadsToAFileOfTheSecondOne() throws {
+        try needs(["MS_TEST_REPOSITORIES": "1", "MS_TEST_PROJECTS": "1", "MS_TEST_CHAT_AGENT": "1"])
+        try start(list: true)
+        sessionOfSeveral("Ask for the password")
+        let allow = app.buttons["ask-allow"].firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 60), app.debugDescription)
+        press(allow)
+        // The stand-in says again what it was told. Its words are one element
+        // to the test, so a finger goes to the name after "You said: ".
+        func answered(_ name: String) {
+            XCTAssertTrue(typeInChat("`" + name + "`"), app.debugDescription)
+            button("chat-send").tap()
+            let answer = said("Claude Code said, You said: " + name)
+            XCTAssertTrue(answer.waitForExistence(timeout: 40), app.debugDescription)
+            keyboardDown()
+            toEnd()
+            capture("A file named in an answer", fold: false)
+            answer.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 150, dy: 0)).tap()
+        }
+        answered("../server/src/db.py:2")
+        let position = element("project-position")
+        XCTAssertTrue(position.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(position.label.hasPrefix("Line 2, "), app.debugDescription)
+        XCTAssertTrue(button("workspace-file-server/src/db.py").exists, app.debugDescription)
+        capture("The file of the second one", fold: false)
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'")).firstMatch.tap()
+        answered("../server/src/gone.py")
+        let refused = app.staticTexts["This file is not in the project."]
+        XCTAssertTrue(refused.waitForExistence(timeout: 10), app.debugDescription)
+        button("OK").tap()
+    }
+
     /// New work in a project with several repositories: each that is ticked
     /// gets the branch, one of them from another starting point, and the
     /// rest is left alone.

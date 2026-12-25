@@ -25,6 +25,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
@@ -38,10 +39,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
@@ -333,6 +336,20 @@ internal fun SemanticsNodeInteractionsProvider.cutIn(tag: String): List<String> 
                     lines.any { result.getLineRight(it) - result.getLineLeft(it) > node.size.width + 1 }
             }.map { it.layoutInput.text.text }
         }
+
+/** The first text that has [words] in it, by itself and not as a part of what stands around it; in what carries the tag [within], where that is named. */
+internal fun SemanticsNodeInteractionsProvider.textWith(words: String, within: String? = null): SemanticsNodeInteraction {
+    val text = hasText(words, substring = true) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult)
+    return onAllNodes(if (within == null) text else text and hasAnyAncestor(hasTestTag(within)), useUnmergedTree = true)[0]
+}
+
+/** Where the letters in the middle of [words] stand in their text. */
+internal fun SemanticsNodeInteractionsProvider.placeOf(words: String, within: String? = null): Offset {
+    val laid = mutableListOf<TextLayoutResult>()
+    assertTrue(textWith(words, within).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(laid))
+    val text = laid.single()
+    return text.getBoundingBox(text.layoutInput.text.text.indexOf(words) + words.length / 2).center
+}
 
 /** [content] in a window of [width] by [height] with words [text] times as large as they are, however large the device's own window is: where that
  * is too small, all of it is drawn smaller. In [language], where that is not the device's. */

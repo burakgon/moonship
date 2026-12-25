@@ -6,14 +6,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -23,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bgnresearch.moonship.kit.Brand
@@ -122,6 +127,23 @@ internal class PlanNotesTest {
         main { chat.fleet.notices.press() }
         seen("plan-note")
         says("Five.")
+    }
+
+    /** A finger on the name of a file is for a note on its line as long as the plan takes notes. Once it was answered the file can be opened from there. */
+    @Test fun theNameOfAFileInAPlanIsForItsNote() {
+        val name = "src/retry.rs:4"
+        fun offered() = ui.textWith(name).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label }
+        draw("# Retries\n\n- The tries are counted in `$name`\n- Log every try") {
+            CompositionLocalProvider(LocalCodeFiles provides CodeFiles("/orbit", listOf("/orbit"))) { Conversation() }
+        }
+        assertEquals(emptyList<String>(), offered())
+        ui.textWith(name).performTouchInput { click(ui.placeOf(name)) }
+        seen("plan-line-3")
+        ui.onNodeWithTag("plan-line-3").assertIsSelected()
+        tap("plan-lines-close")
+        gone("plan-line-3")
+        main { chat.tells(plan("a1", "Yes, Go Ahead").put("plan", "p1").put("state", "gone")) }
+        ui.waitUntil(5_000) { offered() == listOf(ui.activity.getString(R.string.chat_open_file, name)) }
     }
 
     /** Why a note is not kept stands over its field, with what was typed still in it. */
