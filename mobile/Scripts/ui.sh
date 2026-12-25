@@ -45,6 +45,9 @@ if [[ "${MS_TEST_DELAY_OPEN:-}" == 1 || "${MS_TEST_PROJECTS:-}" == 1 ||
             plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_COMMIT -string "$MS_TEST_COMMIT" "$tests"
         fi
     fi
+    if [[ "${MS_TEST_REPOSITORIES:-}" == 1 ]]; then
+        plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_REPOSITORIES -string 1 "$tests"
+    fi
     if [[ "${MS_TEST_PROJECT_FILES:-}" == 1 ]]; then
         plutil -insert MoonshipUITests.EnvironmentVariables.MS_TEST_PROJECT_FILES -string 1 "$tests"
     fi
