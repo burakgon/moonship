@@ -11,7 +11,7 @@ A running program, such as a shell or an agent, together with its screen and scr
 _Avoid_: session, block, space, workspace, process
 
 **Bridge**
-A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
+A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Once connected it is kept so, whatever ends it on the way, until you disconnect. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
 The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, a computer's heading, or Computers and Phones in Settings.

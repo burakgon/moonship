@@ -55,8 +55,9 @@ Each computer has a heading in the list. A green dot means it is connected.
 - Choose an agent or a task under it to go there, or a project to start work in
   it. The **+** on the heading [adds a project](projects.md#add-a-project) to
   that computer.
-- **Connect** stands on the heading while the computer is not connected.
-  Moonship never dials an address by itself just because you opened the list.
+- **Connect** stands on the heading of a computer you disconnected, or have not
+  connected yet. Press it once: from then on that computer stays connected until
+  you choose **Disconnect**. Moonship never dials an address you did not ask for.
 - Choose the heading to fold its workspaces away. An agent that waits there
   still counts, and **⌘J** still finds it.
 - **Open in New Window** in the menu of a project or a workspace gives it [a
@@ -72,9 +73,18 @@ there are written. They are yours alone over there and go after 30 days. A
 computer with Moonship before 0.19 gets the paths of this one, as before.
 
 If the connection breaks while you work, the last screen stays in view in
-grey. Moonship connects again by itself, or with the **Connect** button at
-the foot of the screen. Nothing you type in between is sent. If a command was
-on its way when it broke, look whether it ran before you repeat it.
+grey. Moonship connects again by itself, for as long as it takes: at once, then
+every few seconds, and every half minute where that computer is off for the
+night. It tries at once when your network changes or your computer wakes.
+**Try Again** at the foot of the screen, or beside the computer in Settings, is
+for when you don’t want to wait. Nothing you type in between is sent. If a
+command was on its way when it broke, look whether it ran before you repeat it.
+
+Where that computer answers and lets nobody in, because it refuses your key for
+example, its row says why, and Moonship tries again after two minutes, then
+five, then ten, so that it doesn’t shut you out. Only two things wait for you: a
+computer that shows another host key or another Moonship than before, and one
+whose saved address can’t be read any more.
 
 The rows of another computer stay in the list for 20 seconds after its
 connection breaks, while Moonship connects again. Press one, or a notification
@@ -82,10 +92,10 @@ from there, and it opens as soon as that computer answers: until then the window
 says that it is connecting. The next thing you press takes that back. If it does
 not answer in that time, the rows go until it is back.
 
-A Mac keeps its connections when you quit Moonship, and also when you log out.
-But once you have logged out, ssh no longer knows your account there. When you
-log in again and open Moonship, it connects those computers again by itself,
-except the ones you disconnected. What runs over there goes on meanwhile.
+Your computer keeps its connections when you quit Moonship. What ends them all
+the same, as a restart, a log-out or **Force Quit** on a Mac does, ends nothing
+over there, and the next window connects every computer again by itself, except
+the ones you disconnected.
 
 After an update of Moonship here, its window connects them anew as it starts,
 for a connection goes on with the Moonship it was begun with. Where Moonship on
@@ -221,6 +231,9 @@ moonship bridge disconnect studio
 `moonship bridge list` also shows the computers that work on this one, with an
 `@` and a number. `moonship bridge disconnect @3` ends that connection. It
 doesn’t take back the SSH access.
+
+A computer you connect here stays connected too, until `bridge disconnect`: where
+it doesn’t answer, the command says why, and Moonship goes on trying.
 
 If a computer’s identity changed, Moonship stops and says so. Find out why
 before you remove it and add it again.
