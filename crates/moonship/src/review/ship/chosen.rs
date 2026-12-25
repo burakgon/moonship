@@ -36,11 +36,8 @@ pub(crate) fn choice(root: &str) -> Result<Choice> {
 
 /// The paths whose files differ from the index, and whether it has them.
 fn unstaged(root: &str) -> Result<Vec<(String, bool)>> {
-    let rows = read(
-        root,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all"],
-    )
-    .map_err(|e| if e == super::super::LARGE { super::super::MANY } else { e })?;
+    let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=all"];
+    let rows = read(root, &[&args[..], new_files(Path::new(root))].concat()).map_err(|e| if e == super::super::LARGE { super::super::MANY } else { e })?;
     let mut paths = Vec::new();
     for row in rows.split_terminator('\0') {
         let (code, path) = row.split_at_checked(3).ok_or(READ)?;

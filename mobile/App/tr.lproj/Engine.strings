@@ -1349,6 +1349,7 @@
 "It does not apply cleanly there, so that branch was left as it was. Cherry-pick it in Terminal, or from a workspace that has that branch open." = "Orada sorunsuz uygulanamadı, bu yüzden o dal olduğu gibi bırakıldı. Terminal’de ya da o dalın açık olduğu bir çalışma alanında cherry-pick edin.";
 "This folder is already in a Git repository." = "Bu klasör zaten bir Git deposunda.";
 "Moonship does not make your home folder or the disk a repository. Choose a folder of a project." = "Moonship ev klasörünüzü ya da diski depo yapmaz. Bir projenin klasörünü seçin.";
+"New files in your home folder are not listed until you add them to Git in Terminal." = "Ev klasörünüzdeki yeni dosyalar, siz onları Terminal’de Git’e ekleyene kadar listelenmez.";
 "A repository's name is letters, digits, dots, dashes and underscores." = "Depo adı harf, rakam, nokta, tire ve alt çizgiden oluşur.";
 "Publishing needs GitHub's gh program. Install it and sign in, then try again." = "Yayımlamak için GitHub’ın gh programı gerekir. Kurup giriş yapın, sonra yeniden deneyin.";
 "This repository has a remote already." = "Bu deponun zaten bir uzak deposu var.";

@@ -239,7 +239,7 @@ pub(crate) fn paused(root: &str) -> Paused {
 /// Only a text both sides changed is resolved by what is in it: once its
 /// markers are gone, staging it is all that is left.
 fn conflicts(root: &str, paused: &mut Paused) -> Result<()> {
-    let data = super::super::git(Path::new(root), super::super::STATUS, None, READ)?;
+    let data = super::super::told(Path::new(root), READ)?;
     let (_, mut rows) = super::super::rows(&data)?;
     rows.retain(super::super::Row::conflict);
     let mut lengths = marker_lengths(root, rows.iter().map(|row| row.path.as_str())).into_iter();

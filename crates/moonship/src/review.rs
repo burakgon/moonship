@@ -366,7 +366,7 @@ fn repository(folder: &Path) -> Result<String> {
 
 fn list(folder: &Path) -> Result<List> {
     let root = repository(folder)?;
-    let data = git(Path::new(&root), STATUS, None, FAILED)?;
+    let data = told(Path::new(&root), FAILED)?;
     status(root, &data)
 }
 
@@ -377,6 +377,45 @@ pub(crate) fn uncommitted(folder: &Path) -> Option<usize> {
     paths.sort_unstable();
     paths.dedup();
     Some(paths.len())
+}
+
+/// The folders of a home that a Mac asks about before a program reads what
+/// is in them, or in one of them. Of Library it is only some: a home may well
+/// ignore those and follow others.
+const GUARDED: [&str; 10] =
+    ["Desktop", "Documents", "Downloads", "Library/CloudStorage", "Library/Containers", "Library/Mobile Documents", "Movies", "Music", "Pictures", "Public"];
+
+/// Where Changes leaves out the new files of a `whole_home`, it says so, after
+/// what it says of the next step.
+pub(crate) const UNLISTED: &str = "New files in your home folder are not listed until you add them to Git in Terminal.";
+
+/// Whether the work tree at `root` takes in a person's home and does not
+/// ignore each of these folders there, as where `git init` was typed in it.
+/// To find its new files Git would read all of the home, and a Mac would ask
+/// about Documents though nobody opened it. So new files are not looked for
+/// there, listed nor put aside: only those that Git follows are. A home whose
+/// repository ignores all but a few files is read as any other.
+pub(crate) fn whole_home(root: &Path) -> bool {
+    let Some(home) = workspaces::home().filter(|home| home.starts_with(root)) else { return false };
+    let there: Vec<_> = GUARDED.iter().map(|name| home.join(name)).filter(|folder| fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir())).collect();
+    if there.is_empty() {
+        return false;
+    }
+    let names: Vec<u8> = there.iter().flat_map(|folder| folder.as_os_str().as_encoded_bytes().iter().copied().chain([0])).collect();
+    // Asked by their names alone, whatever the index has of them.
+    let ignored = git(root, &["--no-literal-pathspecs", "check-ignore", "--no-index", "-z", "--stdin"], Some(&names), FAILED).unwrap_or_default();
+    ignored.split(|&byte| byte == 0).filter(|name| !name.is_empty()).count() < there.len()
+}
+
+/// What a status is asked for beside the rest: the last word on new files
+/// counts.
+fn new_files(root: &Path) -> &'static [&'static str] {
+    if whole_home(root) { &["--untracked-files=no"] } else { &[] }
+}
+
+/// What changed in the work tree at `root`, as Git tells it.
+fn told(root: &Path, failure: &'static str) -> Result<Vec<u8>> {
+    git(root, &[STATUS, new_files(root)].concat(), None, failure)
 }
 
 const STATUS: &[&str] = &[

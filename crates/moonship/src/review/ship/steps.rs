@@ -4,7 +4,7 @@
 //! Each refuses where it would write over what is not saved, and each step
 //! that makes a commit or checks one out runs the repository's own hooks
 //! only once a person allowed them.
-use super::{Result, command, oid, read, safe, update};
+use super::{Result, command, oid, read, safe, update, with_new};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -209,7 +209,7 @@ pub(crate) fn stash(root: &str, message: &str) -> Result<String> {
     }
     let before = stashes(root)?.first().map(|stash| stash.hash.clone());
     let mut git = command(root)?;
-    git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "-m", message]);
+    git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "-m", message]).args(with_new(root));
     update(&mut git, None, 120, FAILED)?;
     if stashes(root)?.first().map(|stash| &stash.hash) == before.as_ref() {
         return Err("There was nothing to stash.");

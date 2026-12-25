@@ -7,6 +7,15 @@ pub(in crate::review) fn isolated(test: impl FnOnce(&Repo, &str)) {
     with_config("", test);
 }
 
+/// As `isolated`, in the disposable home itself, which is a repository too.
+pub(in crate::review) fn isolated_home(test: impl FnOnce(&Repo, &str)) {
+    isolated(|_, _| {
+        // The case that started this one takes it away.
+        let home = std::mem::ManuallyDrop::new(Repo(std::env::var_os("HOME").unwrap().into()));
+        test(&home, home.0.to_str().unwrap());
+    });
+}
+
 fn with_config(config: &str, test: impl FnOnce(&Repo, &str)) {
     let repo = Repo::new();
     if std::env::var_os("MOONSHIP_TEST_SHIP").is_some() {

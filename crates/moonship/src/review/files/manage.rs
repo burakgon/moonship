@@ -532,7 +532,9 @@ pub(super) fn whole(root: String, project: Key, git: bool, hidden: bool) -> Resu
     let keep = |p: &str| if hidden { wide(p) } else { name(p) };
     let mut paths = vec![];
     let mut lazy = vec![];
-    if git {
+    // A whole home is listed as one that is no repository: its own names,
+    // and what is in a folder once it is opened.
+    if git && !super::super::whole_home(Path::new(&root)) {
         let list = |args: &[&str]| -> Result<Vec<String>> {
             let raw = super::super::git(Path::new(&root), args, None, super::super::FAILED).map_err(git_error)?;
             Ok(raw.split(|b| *b == 0).filter_map(|v| std::str::from_utf8(v).ok()).filter(|p| !p.is_empty()).map(str::to_owned).collect())

@@ -64,7 +64,7 @@ impl Discard {
 /// What changed here, by the index or by a `copy` of it.
 fn status(root: &str, copy: Option<&Path>) -> Result<String> {
     let mut git = command(root)?;
-    git.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"]);
+    git.args(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"]).args(new_files(Path::new(root)));
     if let Some(copy) = copy {
         git.env("GIT_INDEX_FILE", copy);
     }

@@ -13,6 +13,7 @@ use crate::app::{
     text_field::visible,
     theme::{Rgb, Theme},
 };
+use crate::review::UNLISTED;
 use crate::update::Version;
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -579,6 +580,11 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State, 
         let top = y;
         y = d.sentence(area, y, why, c.secondary);
         d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, why);
+    }
+    if state.unlisted {
+        let top = y;
+        y = d.sentence(area, y, UNLISTED, c.secondary);
+        d.say(format_args!("ship unlisted"), Rect { y: top, height: y - top, ..area }, UNLISTED);
     }
     // What the repository's own settings run, a person allowed: they can
     // take it back here.

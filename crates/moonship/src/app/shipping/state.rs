@@ -2,7 +2,7 @@
 use crate::app::projects::{array, number, read, text};
 use crate::app::text_field::visible;
 use crate::json::{Kind, Value};
-use crate::review::List;
+use crate::review::{List, UNLISTED};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -375,6 +375,9 @@ pub struct State {
     pub base_from: String,
     pub paused: Option<Paused>,
     pub why: String,
+    /// It takes in a whole home: that its new files are not listed stood at
+    /// the end of `why`.
+    pub unlisted: bool,
     /// What Git's stash kept when the person last switched away from this
     /// branch: the entry, and the branch they went to.
     pub kept: Option<(String, String)>,
@@ -516,6 +519,8 @@ impl State {
         // What a computer before 0.29 did not tell is no matter, and a part
         // of it that cannot be read is left out as if it were not told.
         let onward = text(&root, "step");
+        let why = text(&root, "why").unwrap_or_default();
+        let (why, unlisted) = why.strip_suffix(UNLISTED).map_or((why.as_str(), false), |rest| (rest.trim_end(), true));
         let paused = root.get("paused").filter(|value| !matches!(value.kind, Kind::Null)).and_then(|value| Paused::read(body, value));
         let mut files: Vec<Row> = array(&root, "changes")?.iter().map(file).collect::<Option<_>>()?;
         // A file settled as the last commit has it changes nothing, and is
@@ -558,7 +563,8 @@ impl State {
             base_new: count(body, &root, "baseNew").unwrap_or(0),
             base_from: text(&root, "baseFrom").unwrap_or_default(),
             paused,
-            why: text(&root, "why").unwrap_or_default(),
+            why: why.to_owned(),
+            unlisted,
             kept: root.get("kept").and_then(|kept| Some((text(kept, "stash")?, text(kept, "to")?))).filter(|(stash, _): &(String, String)| stash.len() >= 40 && stash.bytes().all(|b| b.is_ascii_hexdigit())),
             onward: onward.is_some(),
             programs: root.get("programs").and_then(|value| Programs::read(body, value)),
@@ -577,7 +583,7 @@ impl State {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
-            why: String::new(), kept: None, onward: false, programs: None, programs_allowed: false, remoteless: false,
+            why: String::new(), unlisted: false, kept: None, onward: false, programs: None, programs_allowed: false, remoteless: false,
             default_branch: String::new(), on_default: false, stashes: 0,
         }
     }

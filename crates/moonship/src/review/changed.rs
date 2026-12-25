@@ -117,7 +117,7 @@ fn numbers(diff: &str) -> Result<Vec<(&str, Lines)>> {
 }
 
 fn entries(root: &str) -> Result<(String, BTreeMap<String, Changed>)> {
-    let (branch, rows) = rows(&git(Path::new(root), STATUS, None, FAILED)?)?;
+    let (branch, rows) = rows(&told(Path::new(root), FAILED)?)?;
     let mut files = BTreeMap::<String, Changed>::new();
     for row in rows {
         let status = match (row.index, row.disk) {

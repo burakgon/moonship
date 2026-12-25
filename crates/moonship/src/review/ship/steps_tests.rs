@@ -3,7 +3,7 @@
 //! does not apply to is left as it was, and no hook runs before the Allow.
 use super::super::tests::Repo;
 use super::steps;
-use super::tests::isolated;
+use super::tests::{isolated, isolated_home};
 use super::*;
 
 fn quiet(repo: &Repo) {
@@ -256,5 +256,50 @@ fn a_first_commit_leaves_out_what_looks_like_a_key_and_publish_names_one_in_its_
         assert!(said.as_deref().is_ok_and(|said| said.contains("4 files that look like keys were left out")), "{said:?}");
         assert_eq!(named, Ok(vec!["id_rsa".to_owned()]));
         assert!(steps::secret_like("a/b/client_secret_123.json") && !steps::secret_like("src/keyboard.rs"));
+    });
+}
+
+/// A home where `git init` was typed: what Git follows is looked at and put
+/// aside, and every other file of the person stays in its place. A home whose
+/// repository ignores their folders is as any other.
+#[test]
+fn of_a_whole_home_only_what_git_follows_is_listed_and_put_aside() {
+    isolated_home(|repo, root| {
+        let changed = || super::super::list(&repo.0).unwrap().files.into_iter().map(|file| file.path).collect::<Vec<_>>();
+        let there = || ["Documents/letter.txt", "notes.txt"].map(|name| repo.0.join(name).exists());
+        quiet(repo);
+        repo.save(".zshrc", "one\n");
+        repo.git(&["add", ".zshrc"]);
+        repo.git(&["commit", "-qm", "first"]);
+        repo.git(&["branch", "other"]);
+        fs::create_dir(repo.0.join("Documents")).unwrap();
+        repo.save("Documents/letter.txt", "mine\n");
+        repo.save("notes.txt", "mine\n");
+        repo.save(".zshrc", "two\n");
+        assert_eq!(changed(), [".zshrc"]);
+        // A switch that keeps what changed, and Stash.
+        let preview = switch::branches(root).unwrap();
+        assert_eq!(preview.changed, 1);
+        assert!(switch::switch(preview, "other", false, true).unwrap().starts_with("Switched to other."));
+        assert_eq!((fs::read_to_string(repo.0.join(".zshrc")).unwrap().as_str(), there()), ("one\n", [true, true]));
+        repo.save(".zshrc", "three\n");
+        steps::stash(root, "Aside").unwrap();
+        assert_eq!((fs::read_to_string(repo.0.join(".zshrc")).unwrap().as_str(), there()), ("one\n", [true, true]));
+        assert_eq!(steps::stash(root, "Aside"), Err("There was nothing to stash."));
+        // Added by the person, a new file is listed.
+        repo.git(&["add", "notes.txt"]);
+        assert_eq!(changed(), ["notes.txt"]);
+        repo.git(&["rm", "-q", "--cached", "notes.txt"]);
+        for folder in ["Library/Containers", "Library/Preferences"] {
+            fs::create_dir_all(repo.0.join(folder)).unwrap();
+        }
+        repo.save("Library/Preferences/own.plist", "mine\n");
+        // Each of the folders a Mac asks about, and not only some.
+        repo.save(".gitignore", "/Documents/\n");
+        assert!(changed().is_empty(), "{:?}", changed());
+        repo.save(".gitignore", "/Documents/\n/Library/*\n!/Library/Preferences/\n");
+        assert_eq!(changed(), [".gitignore", "Library/Preferences/own.plist", "notes.txt"]);
+        steps::stash(root, "All").unwrap();
+        assert_eq!(there(), [true, false]);
     });
 }

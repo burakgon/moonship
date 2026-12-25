@@ -1,6 +1,7 @@
 use super::{CHANGED, github, quoted, remote, ship};
 use crate::review::{self, Changes};
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 
 const PLAIN: &str = "Open a Git checkout or initialize this folder with git init.";
 const SYNC: &str = "Bring this branch up to date with its remote in Terminal.";
@@ -175,6 +176,8 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         Some(words) => (words.as_str(), if why == ship::programs::ELSEWHERE { words.clone() } else { why }),
         None => (reason, why),
     };
+    // What is not looked at is said whatever comes next.
+    let why = if git && review::whole_home(Path::new(folder)) { format!("{why} {}", review::UNLISTED).trim_start().to_owned() } else { why };
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
     let own = if p.base == p.branch { None } else { review::own(folder, &p.head, &p.base).unwrap_or_default() };

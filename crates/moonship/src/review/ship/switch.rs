@@ -87,7 +87,8 @@ pub(crate) fn branches(root: &str) -> Result<Branches> {
     remote.retain(|name| short(name) != checkout.branch && !local.contains(&short(name)) && !held.iter().any(|(branch, _)| *branch == short(name)));
     local.truncate(MOST);
     remote.truncate(MOST);
-    let status = read(root, &["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"])?;
+    let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all"];
+    let status = read(root, &[&args[..], new_files(Path::new(root))].concat())?;
     let changed = super::super::rows(format!("## x\0{status}").as_bytes())?.1.len();
     Ok(Branches { current: checkout.branch, local, remote, held, changed, state: checkout.state, status: crate::sys::sha256(status.as_bytes()) })
 }
@@ -143,7 +144,7 @@ fn switched(preview: Branches, to: &str, new: bool, keep: bool, lost: &mut Vec<S
         kept = format!("Kept on {}{}{label}", preview.current, super::discard::KEPT);
         let before = super::discard::ids(&root);
         let mut git = command(&root)?;
-        git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
+        git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--quiet", "-m", &kept]).args(with_new(&root));
         if update(&mut git, None, 60, KEEP_FAILED).is_err() {
             return Err(if super::discard::pushed(&root, &before, &preview.current, &kept).is_some() { super::KEPT_CUT } else { KEEP_FAILED });
         }

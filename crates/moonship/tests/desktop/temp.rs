@@ -127,6 +127,37 @@ fn changes_offers_no_repository_in_the_home() {
     assert!(!app.scene().contains("\nship then "), "{}", app.scene());
 }
 
+/// Where a person typed `git init` in the home, Changes lists what Git
+/// follows there, and says that new files are not looked for.
+#[test]
+fn changes_says_what_it_leaves_out_of_a_home_that_is_a_repository() {
+    let host = Client::new();
+    std::fs::create_dir(host.0.join("Documents")).unwrap();
+    std::fs::write(host.0.join("Documents/letter.txt"), "mine\n").unwrap();
+    let git = |args: &[&str]| super::shipping::git_in(&host.0, &host.0, args);
+    git(&["init", "-q", "-b", "main"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    app.ask("command 344");
+    see(&mut app, " New files in your home folder are not listed until you add them to Git in Terminal.\n");
+    assert!(!app.scene().contains("\nship-file "), "{}", app.scene());
+    std::fs::write(host.0.join(".zshrc"), "one\n").unwrap();
+    git(&["add", ".zshrc"]);
+    // The panel is closed and opened, and so reads again.
+    let again = |app: &mut App| {
+        app.ask("command 67");
+        until(|| !app.scene().contains("\nship panel "));
+        app.ask("command 67");
+    };
+    again(&mut app);
+    see(&mut app, "\nship-file 0 ");
+    assert!(!app.scene().contains("\nship-file 1 ") && app.scene().contains("\nship unlisted "), "{}", app.scene());
+    // Beside Publish, too, where nothing else is said under the button.
+    git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Shell"]);
+    again(&mut app);
+    until(|| app.scene().contains("Publish to GitHub…") && app.scene().contains("\nship unlisted "));
+}
+
 /// In Files the menu of a folder opens one in that folder, as before.
 #[test]
 fn new_temp_project_here_opens_in_the_folder_of_the_menu() {

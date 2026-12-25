@@ -36,3 +36,4 @@ Until now New Temp Project took the folder of what was in front: of the Terminal
 
 - **⇧⌘N, the row in Search and the "+" of a computer always open one in the home folder** of the computer they are for, and say so before. One key does the same wherever one is. There is no setting for it.
 - **A folder is chosen where folders are**: New Temp Project Here in Files, and `moonship projects temp`, which takes the folder its shell is in or the one it is given.
+- **So the home is the usual folder of a workspace, and is never read whole.** It holds a person's every file, and macOS asks before a program reads what is in Documents, Desktop, Downloads and others there. Moonship lists the names at its top, and what is in a folder once a person opens it. Where the home is itself a Git repository that does not ignore those folders, only the files Git follows are looked at: new files are neither listed nor put into a stash, and Changes says so.

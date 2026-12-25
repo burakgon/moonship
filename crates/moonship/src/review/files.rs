@@ -282,21 +282,13 @@ fn project(folder: &Path) -> Result<(String, Key, bool)> {
 fn catalog(folder: &Path) -> Result<Catalog> {
     let (root, project, git) = project(folder)?;
     let mut paths = vec![];
+    // Of a whole home what Git follows, and else the files at its top, as
+    // where it is no repository.
+    let home = git && super::whole_home(Path::new(&root));
     if git {
-        let raw = super::git(
-            Path::new(&root),
-            &[
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "--deduplicate",
-            ],
-            None,
-            super::FAILED,
-        )
-        .map_err(git_error)?;
+        let others: &[&str] = if home { &[] } else { &["--others", "--exclude-standard"] };
+        let raw = super::git(Path::new(&root), &[&["ls-files", "-z", "--cached", "--deduplicate"][..], others].concat(), None, super::FAILED)
+            .map_err(git_error)?;
         for path in raw
             .split(|b| *b == 0)
             .filter_map(|v| std::str::from_utf8(v).ok())
@@ -307,7 +299,8 @@ fn catalog(folder: &Path) -> Result<Catalog> {
             }
             paths.push(path.to_owned());
         }
-    } else {
+    }
+    if !git || home {
         let mut total = 0;
         for entry in fs::read_dir(&root)? {
             let entry = entry?;

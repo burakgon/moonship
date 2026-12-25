@@ -47,6 +47,30 @@ fn tracks_real_sources_including_untracked_but_omits_ignored_and_private_files()
     let call = Call::list(1, &c.root).open(c.project, "src/türkçe 😄");
     assert_eq!(call.perform(&repo.0), Err(Issue::Changed));
 }
+/// A home where `git init` was typed is listed as one that is no repository,
+/// with what Git follows in it; one that ignores a person's folders, as any
+/// other repository.
+#[test]
+fn a_home_that_is_a_repository_is_not_read_whole() {
+    super::super::ship::tests::isolated_home(|repo, _| {
+        for folder in ["Documents", "bin"] {
+            fs::create_dir(repo.0.join(folder)).unwrap();
+        }
+        for file in ["Documents/letter.txt", "bin/run", "bin/own", "notes.txt"] {
+            repo.save(file, "mine");
+        }
+        repo.git(&["add", "bin/run"]);
+        let c = catalog(&repo.0).unwrap();
+        assert!(c.git);
+        assert_eq!(c.paths, ["bin/run", "notes.txt"]);
+        let tree = || manage::whole(c.root.clone(), c.project, true, false).unwrap();
+        let folders = |c: &Catalog| c.lazy.iter().map(|lazy| (lazy.path.clone(), lazy.ignored)).collect::<Vec<_>>();
+        assert_eq!((tree().paths, folders(&tree())), (vec!["notes.txt".to_owned()], vec![("Documents".to_owned(), false), ("bin".to_owned(), false)]));
+        repo.save(".gitignore", "/Documents/\n");
+        assert!(catalog(&repo.0).unwrap().paths.contains(&"bin/own".to_owned()));
+        assert!(tree().paths.contains(&"bin/own".to_owned()) && folders(&tree()).contains(&("Documents".to_owned(), true)));
+    });
+}
 #[test]
 fn ordinary_folder_does_not_traverse_children() {
     let repo = Repo::new();

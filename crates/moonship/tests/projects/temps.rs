@@ -226,3 +226,32 @@ fn a_kept_temp_project_comes_back_after_a_reboot_at_once() {
     let list = host.ok(&["projects", "list"]);
     assert!(list.contains(&id) && list.contains(r#""terminals":[1]"#) && list.ends_with(r#""temps":[]}"#), "{list}");
 }
+
+/// The home is where a temp project usually starts. Where a person typed
+/// `git init` in it, Changes tells of the files Git follows alone, and says
+/// so: to look for new ones Git would read all of the home.
+#[test]
+fn changes_of_a_home_that_is_a_repository_leaves_out_its_new_files_and_says_so() {
+    const LEFT_OUT: &str = "New files in your home folder are not listed until you add them to Git in Terminal.";
+    let host = Host::new();
+    let home = host.0.clone();
+    git(&home, &["init", "--quiet", "-b", "main"]);
+    std::fs::write(home.join(".zshrc"), "one\n").unwrap();
+    git(&home, &["add", ".zshrc"]);
+    git(&home, &["commit", "--quiet", "-m", "Initial"]);
+    std::fs::create_dir(home.join("Documents")).unwrap();
+    std::fs::write(home.join("Documents/letter.txt"), "mine\n").unwrap();
+    std::fs::write(home.join("notes.txt"), "mine\n").unwrap();
+    let made = temp_in(&host, &home);
+    let ship = || host.ok(&["projects", "ship", field(&made, "id")]);
+    let clean = ship();
+    assert!(clean.contains(r#""changes":[]"#) && field(&clean, "why") == format!("Nothing to commit. This repository has no remote. {LEFT_OUT}"), "{clean}");
+    std::fs::write(home.join(".zshrc"), "two\n").unwrap();
+    let changed = ship();
+    assert!(changed.contains(r#""files":1,"#) && changed.contains(r#""path":".zshrc""#), "{changed}");
+    assert_eq!((field(&changed, "step"), field(&changed, "why")), ("commit", LEFT_OUT), "{changed}");
+    // One that ignores the person's folders is as any other repository.
+    std::fs::write(home.join(".gitignore"), "/*\n!/.zshrc\n!/notes.txt\n").unwrap();
+    let ignoring = ship();
+    assert!(ignoring.contains(r#""files":2,"#) && ignoring.contains(r#""path":"notes.txt""#) && !ignoring.contains(LEFT_OUT), "{ignoring}");
+}

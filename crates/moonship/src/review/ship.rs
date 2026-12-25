@@ -1,5 +1,5 @@
 //! Confirmation receipts for Changes. Only the computer with the folder runs Git.
-use super::{LIMIT, Result, capture};
+use super::{LIMIT, Result, capture, new_files, whole_home};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -171,6 +171,12 @@ fn read(root: &str, args: &[&str]) -> Result<String> {
         READ,
     )?;
     String::from_utf8(output).map_err(|_| INVALID)
+}
+
+/// Takes the new files into a stash as well, where they are looked for: of a
+/// whole home it would take away every file there.
+fn with_new(root: &str) -> Option<&'static str> {
+    (!whole_home(Path::new(root))).then_some("--include-untracked")
 }
 
 /// Every setting, as `git config --null --show-scope --list` has them: the

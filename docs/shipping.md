@@ -81,6 +81,11 @@ first commit leaves out files that look like keys, such as `.env`, `*.pem` or
 an SSH key, and names them, and **Publish to GitHub…** says first which such
 files its commits hold.
 
+Where your home folder is itself a repository that does not ignore folders
+such as Documents, new files are not listed until you add them to Git in
+Terminal: to find them, Git would read everything you have. The panel says
+so, and `ship` at the end of `why`. A stash leaves those files where they are.
+
 A review shows every file of a diff on one page, with a list of them and
 **Filter files**; its **…** menu has how it is drawn, such as **Split** and
 **Hide Whitespace**, **Find in All Files** and **Copy Patch**. A picture

@@ -905,7 +905,7 @@ pub fn review_targets(folder: &str) -> Result<J, String> {
             Some(J::obj().with("sha", sha).with("title", title.chars().take(120).collect::<String>()))
         })
         .collect();
-    let changed = git(&["status", "--porcelain"]).map(|s| s.lines().count()).unwrap_or(0);
+    let changed = crate::review::uncommitted(std::path::Path::new(folder)).unwrap_or(0);
     Ok(J::obj().with("git", true).with("on", on).with("branches", J::Arr(branches)).with("commits", J::Arr(commits)).with("changed", changed))
 }
 
