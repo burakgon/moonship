@@ -211,6 +211,23 @@ class EngineWordsTest {
         assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
     }
 
+    /** What follows a sentence can be more than one that the table has as one: it is said whole there too, and not left in English. */
+    @Test fun severalSentencesThatAreOneAreSaidWholeAfterAnother() {
+        assertEquals("Ajana söylenmedi. Terminal 17 içinde Moonship’in söz verebileceği bir sohbet yok. Söz vermek için ajanını sohbet olarak açın: " +
+            "Claude Code, Codex, Antigravity ve Pi bunları kendi programlarında da alabilir.",
+            words.sentences("The agent was not told. Terminal 17 holds no chat Moonship can give words to. Open its agent as a chat to give it words: " +
+                "Claude Code, Codex, Antigravity and Pi can be given them in their own program too."))
+        val few = EngineWords(listOf("The files were taken back too." to "Dosyalar da geri alındı.", "Terminal %s holds no chat. Open its agent as a chat." to
+            "Terminal %s içinde sohbet yok. Ajanını sohbet olarak açın.", "It waits. Try again." to "Bekliyor. Yeniden deneyin.", "It waits." to "Bekliyor!")
+            .joinToString("\n") { (english, turkish) -> "$english\t$turkish" })
+        assertEquals("Dosyalar da geri alındı. Terminal 3 içinde sohbet yok. Ajanını sohbet olarak açın.",
+            few.sentences("The files were taken back too. Terminal 3 holds no chat. Open its agent as a chat."))
+        // With a place or without one, however far on it begins, and after what the table does not know.
+        assertEquals("Dosyalar da geri alındı. So it is.  Bekliyor. Yeniden deneyin.", few.sentences("The files were taken back too. So it is.  It waits. Try again."))
+        // What comes after it is not taken in: each is said on its own then.
+        assertEquals("Dosyalar da geri alındı. Bekliyor! Try again. Now.", few.sentences("The files were taken back too. It waits. Try again. Now."))
+    }
+
     /** Why a file of Moonship's own does not read is said with the rest of its sentence, to its last word. */
     @Test fun whyAFileOfMoonshipsDoesNotReadIsSaidInTurkish() {
         for ((english, turkish) in listOf(

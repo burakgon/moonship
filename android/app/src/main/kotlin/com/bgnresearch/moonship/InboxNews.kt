@@ -292,15 +292,17 @@ internal class InboxComputer(
         val merged = notice.title == "Merged"
         val waits = !merged && note?.waits == true
         val asks = notice.title == "A review came" || notice.title.startsWith("Comments came")
-        // Why its agent was not told stands under that it was not.
-        val untold = notice.title.endsWith("the agent was not told") && notice.body.isNotEmpty()
+        // Why its agent was not told stands beside what came. A reason that begins with that says it alone.
+        val untold = ", and the agent was not told"
+        val why = notice.title.endsWith(untold) && notice.body.isNotEmpty()
+        val came = if (notice.body.startsWith("The agent was not told")) notice.title.removeSuffix(untold) else notice.title
         val workspace = workspaces[notice.workspace]
         val called = note?.title?.let(::visibleText).orEmpty().ifEmpty { workspace?.name ?: notice.about }
         val name = listOf(number?.let { "#$it" }.orEmpty(), called).filter { it.isNotEmpty() }.joinToString(" ")
         return row(item, "pull-$link", InboxRow.Mark.Icon(G.GitPullRequest), name.ifEmpty { title(notice) },
             // The project's own folder is called as the project is: that once.
             workspace?.project?.takeIf { it != called }.orEmpty(),
-            if (untold) joined(title(notice), said(notice)) else said(notice), if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
+            if (why) joined(words.say(came), said(notice)) else said(notice), if (merged) Signal.Done else if (asks) Signal.Waiting else Signal.Failed,
             if (workspace == null) InboxRow.Goes.Page(link) else InboxRow.Goes.Pull(notice.workspace, number, link), past = !merged && !waits, waits = waits)
     }
 

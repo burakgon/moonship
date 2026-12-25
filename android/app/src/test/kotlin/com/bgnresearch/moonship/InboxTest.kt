@@ -182,6 +182,20 @@ class InboxTest {
         assertTrue(rows.none { it.waits })
     }
 
+    /** That its agent was not told is said once: by the title, or by a reason that begins with it. */
+    @Test fun thatItsAgentWasNotToldIsSaidOnce() {
+        fun line(title: String, body: String) = computer(news(notice(3, "checks", title, """"link":"$pull7","body":"$body"""", at = 1500))).single().line.text
+        for (came in listOf("Checks failed", "Comments came")) {
+            val title = "$came, and the agent was not told"
+            for (why in listOf("The agent was not told. Terminal 17 holds no chat.", "The agent was not told: no agent runs in a Terminal of this workspace."))
+                assertEquals("$came · $why", line(title, why))
+            assertEquals("$title · No agent runs there.", line(title, "No agent runs there."))
+            assertEquals(title, line(title, ""))
+        }
+        // A title that does not say so stays as it is.
+        assertEquals("The agent was not told.", line("Checks failed", "The agent was not told."))
+    }
+
     @Test fun aTasksNewsWaitsUntilItIsLookedAt() {
         val told = news(
             notice(3, "tasks", "Made by an agent in Terminal 4", """"body":"“Tidy”, Every day at 09:00. Switch it on in Scheduled Tasks to let it run."""", at = 1500),

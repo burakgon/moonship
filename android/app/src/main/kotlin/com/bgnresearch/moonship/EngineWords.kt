@@ -96,8 +96,9 @@ internal class EngineWords(table: String) {
 
     /** A note of the engine's, made of several sentences ("Went back to before “Fix it”. The files were taken back too."):
      * as the table says it whole where it can, else each sentence on its own, where a key of one sentence never takes in
-     * the next. One of several lines ("Claude Code did not start (exit 1).", under it "Send Again to try once more.") is said
-     * line by line, or as one where no line of it is known by itself. What the table does not know stays as it came. */
+     * the next, and what follows one as a whole again where the table has that. One of several lines ("Claude Code did not
+     * start (exit 1).", under it "Send Again to try once more.") is said line by line, or as one where no line of it is
+     * known by itself. What the table does not know stays as it came. */
     fun sentences(text: String): String {
         whole[text]?.let { return it }
         if ('\n' in text) {
@@ -106,15 +107,22 @@ internal class EngineWords(table: String) {
         }
         val parts = text.split(BREAK)
         if (parts.size == 1) return say(text)
-        for (key in across) {
-            val found = key.key.matchEntire(text) ?: continue
-            return key.fill(found)
-        }
-        return parts.joinToString("") { part ->
+        together(text)?.let { return it }
+        val told = StringBuilder()
+        var from = 0
+        for ((at, part) in parts.withIndex()) {
             val lead = part.takeWhile { it == ' ' }
-            lead + say(part.substring(lead.length))
+            told.append(lead)
+            val rest = text.substring(from + lead.length)
+            if (at in 1 until parts.lastIndex) (whole[rest] ?: together(rest))?.let { return told.append(it).toString() }
+            told.append(say(part.substring(lead.length)))
+            from += part.length
         }
+        return told.toString()
     }
+
+    /** Several sentences that are one key with a place in the table; null for any others. */
+    private fun together(text: String) = across.firstNotNullOfOrNull { key -> key.key.matchEntire(text)?.let { key.fill(it) } }
 
     /** A step's title: as the table says it, else by its verb and state, else as it came. */
     fun step(title: String, verb: String, state: String): String {
