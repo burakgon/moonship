@@ -6,47 +6,68 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::time::Instant;
 
-// GTK chooses the display's shared GL API at initialization, before
-// individual GL areas can select one. Since 4.14 it prefers GLES on
-// Wayland. Our grid shader and the GL area use desktop GL 3.3.
-static GL_PREFERENCE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+type Value = Option<std::ffi::OsString>;
 
-pub fn prepare_desktop() {
-    let original = std::env::var_os("GDK_DEBUG");
-    let mut flags = original.clone().unwrap_or_default();
-    if flags
-        .to_string_lossy()
-        .split([',', ':', ' '])
-        .any(|item| item == "gl-prefer-gl")
-    {
-        return;
-    }
-    if !flags.is_empty() {
-        flags.push(",");
-    }
-    flags.push("gl-prefer-gl");
-    if GL_PREFERENCE.set(original).is_ok() {
-        // SAFETY: called only by main before any GTK call, thread or Bridge.
-        unsafe {
-            std::env::set_var("GDK_DEBUG", flags);
+/// The variables that GTK reads and that are set here for this program
+/// alone, each with what the person had there: what Moonship starts for
+/// them gets that again.
+static DESKTOP: std::sync::OnceLock<Vec<(&'static str, Value)>> = std::sync::OnceLock::new();
+
+/// Tells GTK how to draw. `minor` is its version, 4.MINOR.
+pub fn prepare_desktop(minor: Option<u32>) {
+    let had: Vec<_> = ["GDK_DEBUG", "GSK_RENDERER"].map(|name| (name, std::env::var_os(name))).into();
+    let set = desktop(&had[0].1, &had[1].1, minor);
+    if DESKTOP.set(had).is_ok() {
+        for (name, value) in set {
+            // SAFETY: called only by main before any GTK call, thread or Bridge.
+            unsafe {
+                std::env::set_var(name, value);
+            }
         }
     }
 }
-pub fn restore_desktop_env(command: &mut std::process::Command) {
-    if let Some(value) = GL_PREFERENCE.get() {
-        command.env_remove("GDK_DEBUG");
-        if let Some(value) = value {
-            command.env("GDK_DEBUG", value);
+
+fn desktop(debug: &Value, renderer: &Value, minor: Option<u32>) -> Vec<(&'static str, std::ffi::OsString)> {
+    let mut set = Vec::new();
+    // GTK chooses the display's shared GL API at initialization, before
+    // individual GL areas can select one. Since 4.14 it prefers GLES on
+    // Wayland. Our grid shader and the GL area use desktop GL 3.3.
+    let mut flags = debug.clone().unwrap_or_default();
+    if !flags.to_string_lossy().split([',', ':', ' ']).any(|item| item == "gl-prefer-gl") {
+        if !flags.is_empty() {
+            flags.push(",");
         }
+        flags.push("gl-prefer-gl");
+        set.push(("GDK_DEBUG", flags));
+    }
+    // The whole window is one picture that Moonship draws with OpenGL. GTK
+    // puts it on the screen by Vulkan on Wayland since 4.16, and where that
+    // cannot take a picture of OpenGL (NVIDIA's driver), each frame went
+    // through the computer's memory: four a second at 4K, not sixty. Its own
+    // OpenGL takes the picture as it is, everywhere. That bears the name
+    // "gl" since 4.20, a name that was an older one's before.
+    if let Some(minor) = minor
+        && renderer.as_ref().is_none_or(|renderer| renderer.is_empty())
+    {
+        set.push(("GSK_RENDERER", if minor >= 20 { "gl" } else { "ngl" }.into()));
+    }
+    set
+}
+
+pub fn restore_desktop_env(command: &mut std::process::Command) {
+    for (name, value) in DESKTOP.get().into_iter().flatten() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
     }
 }
 pub fn shell_desktop_env(env: &mut Vec<String>) {
-    if let Some(value) = GL_PREFERENCE.get() {
-        env.retain(|s| !s.starts_with("GDK_DEBUG="));
-        if let Some(value) = value {
-            env.push(format!("GDK_DEBUG={}", value.to_string_lossy()));
-        }
-    }
+    as_it_was(env, DESKTOP.get().map_or(&[], |had| had));
+}
+fn as_it_was(env: &mut Vec<String>, had: &[(&str, Value)]) {
+    env.retain(|line| !had.iter().any(|(name, _)| line.strip_prefix(name).is_some_and(|rest| rest.starts_with('='))));
+    env.extend(had.iter().filter_map(|(name, value)| Some(format!("{name}={}", value.as_ref()?.to_string_lossy()))));
 }
 
 pub const O_EVTONLY: i32 = 0x20_0000; // O_PATH
@@ -759,6 +780,25 @@ pub unsafe fn renameat2(old_dir: i32, old: *const c_char, new_dir: i32, new: *co
     const NUMBER: i64 = if cfg!(target_arch = "aarch64") { 276 } else { 316 };
     // SAFETY: the caller's; the kernel takes these five.
     unsafe { syscall(NUMBER, old_dir, old, new_dir, new, flags) as i32 }
+}
+
+#[cfg(test)]
+#[test]
+fn gtk_shows_the_picture_by_opengl_and_the_person_s_programs_get_back_what_they_had() {
+    let set = |debug: &str, renderer: &str, minor| {
+        let value = |text: &str| (!text.is_empty()).then(|| text.into());
+        let set = desktop(&value(debug), &value(renderer), minor);
+        set.into_iter().map(|(name, value)| format!("{name}={}", value.to_string_lossy())).collect::<Vec<_>>()
+    };
+    assert_eq!(set("", "", Some(24)), ["GDK_DEBUG=gl-prefer-gl", "GSK_RENDERER=gl"]);
+    assert_eq!(set("", "", Some(18)), ["GDK_DEBUG=gl-prefer-gl", "GSK_RENDERER=ngl"]);
+    // What the person chose stands, and without GTK there is nothing to choose.
+    assert_eq!(set("frames", "vulkan", Some(24)), ["GDK_DEBUG=frames,gl-prefer-gl"]);
+    assert_eq!(set("gl-prefer-gl", "", None), [""; 0]);
+
+    let mut env = ["GDK_DEBUG=gl-prefer-gl", "GSK_RENDERER=gl", "GSK_RENDERERS=mine", "A=b"].map(String::from).into();
+    as_it_was(&mut env, &[("GDK_DEBUG", None), ("GSK_RENDERER", Some("cairo".into()))]);
+    assert_eq!(env, ["GSK_RENDERERS=mine", "A=b", "GSK_RENDERER=cairo"]);
 }
 
 #[cfg(test)]

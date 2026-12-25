@@ -108,7 +108,7 @@ fn main() -> ExitCode {
     {
         sys::boot_is_kept_in(runtime::Runtime::locate().boot_file());
         if matches!(args.as_slice(), [] | ["app" | "render", ..] | ["--on", _, "app" | "render", ..]) {
-            sys::prepare_desktop();
+            sys::prepare_desktop(desktop::window::gtk());
         }
     }
     // An agent's command may well begin the window, and with it the Core. A

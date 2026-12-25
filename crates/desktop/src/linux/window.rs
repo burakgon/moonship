@@ -498,10 +498,16 @@ pub(super) extern "C" fn browser_event(overlay: Ptr, id: u32, action: u32) {
     emit(Event::Browser { id, action });
 }
 
+/// The version of this computer's GTK, 4.MINOR, if it has one. Asking begins
+/// nothing of it.
+pub fn gtk() -> Option<u32> {
+    // SAFETY: the GTK 4 version query needs no display or initialized state.
+    (handle(c"libgtk-4.so.1") != 0).then(|| unsafe { gtk_get_minor_version() })
+}
+
 impl App {
     pub fn new(policy: Policy) -> Result<Self, String> {
-        // SAFETY: the GTK 4 version query needs no display or initialized state.
-        if handle(c"libgtk-4.so.1") == 0 || unsafe { gtk_get_minor_version() } < 14 {
+        if gtk().is_none_or(|minor| minor < 14) {
             return Err("install GTK 4.14 or later".into());
         }
         // SAFETY: App startup happens once, on the main thread.

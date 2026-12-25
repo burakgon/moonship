@@ -29,10 +29,12 @@ and, for one of [another
 computer](bridges.md#open-its-development-servers), **Stop Forwarding**.
 Without Chromium it opens in the default browser.
 
-The desktop runs on X11 and Wayland. Distributions may have
-different library versions or Chromium sandbox policies. Leave sandbox
-protections enabled. Automatic updates use curl, OpenSSL 3 or later, GNU
-tar, xz and sha256sum. The desktop libraries are loaded on demand.
+The desktop runs on X11 and Wayland. Moonship draws with OpenGL and
+has GTK show its window the same way, unless you set `GSK_RENDERER`
+yourself. Distributions may have different library versions or
+Chromium sandbox policies. Leave sandbox protections enabled.
+Automatic updates use curl, OpenSSL 3 or later, GNU tar, xz and
+sha256sum. The desktop libraries are loaded on demand.
 
 ## Install the release
 
