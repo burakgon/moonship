@@ -793,7 +793,7 @@ internal class Computer(
             selected = sidebar.focus?.takeIf { it in ids } ?: layout.ordered.firstOrNull()
             if (online) saveSelection()
         }
-        selectedSession?.let { if (it !== known) enterTalk(it) }
+        selectedSession?.let { it.talk.listed(comes = it !== known, it.id in sidebar.talks, talksAsChats) }
         if (pendingClose?.gone == true) finishClose()
         if (first) {
             unanswered.lastOrNull { !it.gone }?.let { unclosed = it.name }
