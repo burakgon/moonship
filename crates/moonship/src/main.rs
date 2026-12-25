@@ -80,6 +80,9 @@ mod wire;
 #[path = "../tests/harness/patience.rs"]
 mod patience;
 #[cfg(test)]
+#[path = "../tests/harness/clocks.rs"]
+mod clocks;
+#[cfg(test)]
 #[path = "../tests/harness/started.rs"]
 mod started;
 #[cfg(test)]
