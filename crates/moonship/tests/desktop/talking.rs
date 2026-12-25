@@ -5899,11 +5899,15 @@ fn a_right_press_on_a_link_or_a_file_of_an_answer_offers_to_open_and_to_copy_it(
 
 /// What the agent of another computer names is of that computer: a server
 /// there is reached through it, never one of this computer's with the same
-/// port, and a file outside the chat's folder says why it does not open.
+/// port, and a file outside the chat's folder says why it does not open. The
+/// program that listens there is none of the servers Moonship knows, and
+/// nobody is told that nothing does.
 #[test]
 fn a_link_of_another_computers_chat_leads_to_that_computer() {
     let pair = Pair::new();
-    let said = r#",{"id":"i6","kind":"text","text":"[The server](http://localhost:4321/) is up."},{"id":"i7","kind":"text","text":"[The plan](/w/plans/plan.md) is kept."}]}"#;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let said = r#",{"id":"i6","kind":"text","text":"[The server](http://localhost:PORT/) is up."},{"id":"i7","kind":"text","text":"[The plan](/w/plans/plan.md) is kept."}]}"#.replacen("PORT", &port.to_string(), 1);
     play(&pair.there, &DONE.replacen(r#""name":"Claude Code"}"#, r#""name":"Claude Code","folder":"/w/orbit"}"#, 1).replacen("]}\n", &format!("{said}\n"), 1));
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     app.ask("resize 1280 800");
@@ -5913,7 +5917,7 @@ fn a_link_of_another_computers_chat_leads_to_that_computer() {
         app.ask(&format!("click {} {}", x + 24, y + 20));
     };
     first_words(&mut app, "talk-text i6");
-    see(&mut app, "Nothing listens on port 4321 on studio.");
+    see(&mut app, &format!("Nothing that Moonship knows of listens on port {port} on studio."));
     assert_eq!(app.ask("links").trim(), "ok", "a server of this computer was opened");
     first_words(&mut app, "talk-text i7");
     see(&mut app, "plan.md is outside this chat's folder on studio: it cannot be opened from here.");

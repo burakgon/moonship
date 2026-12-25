@@ -133,7 +133,7 @@ impl Viewer {
                     self.open_server(view, preview);
                 }
             }
-            None => self.opening_failed(view, &format!("Nothing listens on port {port} on {}.", servers.route.name())),
+            None => self.opening_failed(view, &servers.lacks(port)),
         }
     }
 

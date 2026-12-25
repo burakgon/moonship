@@ -95,6 +95,16 @@ impl Servers {
         self.rows.iter().find(|server| server.port == port).copied()
     }
 
+    /// Why no server at a port is opened: they could not be read, or none of
+    /// them is there. A program that is on no list of them still may be.
+    pub fn lacks(&self, port: u16) -> String {
+        let there = self.route.name();
+        match self.error {
+            Some(why) => format!("Cannot find the server on {there}: {why}."),
+            None => format!("Nothing that Moonship knows of listens on port {port} on {there}."),
+        }
+    }
+
     pub fn waits(&self) -> bool {
         self.pending.is_some()
     }
@@ -170,6 +180,13 @@ mod tests {
         assert!(servers.matches("python 1200").is_empty());
         assert!(servers.matches("ssh").is_empty());
         assert!(servers.matches("example.org:3000").is_empty());
+    }
+
+    #[test]
+    fn a_list_that_was_not_read_says_so_and_not_that_nothing_listens() {
+        let says = |error| Servers { error, ..Servers::default() }.lacks(8080);
+        assert_eq!(says(Some("Install lsof to list servers")), "Cannot find the server on local: Install lsof to list servers.");
+        assert_eq!(says(None), "Nothing that Moonship knows of listens on port 8080 on local.");
     }
 
     /// Two workspaces of one project run the same server: each is found by
