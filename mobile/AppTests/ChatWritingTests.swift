@@ -82,9 +82,8 @@ import Testing
     @Test func wordsWrittenBeforeAChatIsNamedGoToItAndToNoOther() async throws {
         // A version before kept such words under one key.
         UserDefaults.standard.removeObject(forKey: "chat-draft-")
-        let talk = try await ScriptedChat()
+        let talk = try await ScriptedChat(named: false)
         defer { talk.end() }
-        talk.host.layout.chats = [:]
         let other = Terminal(id: 6, host: talk.host)
         talk.host.terminals[6] = other
         talk.feed.write("Written early")

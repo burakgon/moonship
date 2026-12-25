@@ -183,6 +183,122 @@ import UIKit
         try await talk.until { self.atEnd(last) }
     }
 
+    /// A turn, a fold or another section makes a chat's list anew, and the new one is
+    /// there before the old one goes. That is no moment at which nobody looks.
+    @Test func aListThatGoesAfterTheNextCameTakesNoPlaceAway() async throws {
+        let (talk, list) = try await chat([began] + words(2, 60))
+        defer { talk.end() }
+        try await move(list, by: 900)
+        let (stand, later) = (talk.feed.stand, ContinuousClock.now + ChatStand.kept * 2)
+        #expect(!stand.follows && stand.place != nil)
+        let next = ChatListView(
+            host: talk.host, terminal: talk.terminal, feed: talk.feed, control: ChatListControl(), theme: .dark,
+            fleet: talk.fleet
+        ) {}
+        list.stop()
+        stand.comes(next, at: later)
+        #expect(!stand.follows && stand.place != nil)
+        // The one that is there says when it goes.
+        next.stop()
+        stand.comes(next, at: later)
+        #expect(stand.follows && stand.place == nil)
+    }
+
+    /// The keyboard takes room from the list and gives it back: its end stays its
+    /// end, and what somebody reads further up stays where it is.
+    @Test func theEndAndWhatIsReadStayAsTheKeyboardComesAndGoes() async throws {
+        let (talk, list) = try await chat([began] + words(2, 60))
+        defer { talk.end() }
+        let window = try #require(list.window)
+        let (whole, high) = (window.frame.height, list.bounds.height)
+        func room(less: CGFloat) async throws {
+            window.frame.size.height = whole - less
+            try await talk.until { less > 0 ? list.bounds.height < high - 200 : abs(list.bounds.height - high) < 1 }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        for less in [300.0, 0] {
+            try await room(less: less)
+            #expect(
+                talk.feed.stand.follows && atEnd(list),
+                "\(less): \(list.collection.contentOffset.y) of \(end(of: list))")
+        }
+        try await move(list, by: 900)
+        let mark = (2...60).first { n in
+            talk.frame(saying: "What is said at \(n).").map { $0.minY > 150 && $0.maxY < 330 } == true
+        }
+        let read = try #require(mark)
+        let place = try #require(talk.frame(saying: "What is said at \(read)."))
+        for less in [300.0, 0] {
+            try await room(less: less)
+            let now = try #require(talk.frame(saying: "What is said at \(read)."))
+            #expect(abs(now.minY - place.minY) < 1, "\(less): \(place) \(now)")
+            #expect(!talk.feed.stand.follows)
+        }
+        // Where less than that is left under it, it stands at its end.
+        try await room(less: 300)
+        list.collection.contentOffset.y = end(of: list) - 100
+        try await room(less: 0)
+        #expect(atEnd(list), "\(list.collection.contentOffset.y) of \(end(of: list))")
+    }
+
+    /// Turned to its side and back, the end is still the end, and where somebody reads
+    /// further up they do not land at its top.
+    @Test func aListOfAnotherWidthStaysWhereItStands() async throws {
+        let (talk, list) = try await chat([began] + words(2, 60))
+        defer { talk.end() }
+        let window = try #require(list.window)
+        let size = window.frame.size
+        func turn(_ wide: Bool) async throws {
+            window.frame.size = wide ? CGSize(width: size.height, height: size.width) : size
+            try await talk.until { (list.bounds.width > list.bounds.height) == wide }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        for wide in [true, false] {
+            try await turn(wide)
+            #expect(
+                talk.feed.stand.follows && atEnd(list),
+                "\(wide): \(list.collection.contentOffset.y) of \(end(of: list))")
+        }
+        try await move(list, by: 900)
+        let above = list.collection.contentOffset.y
+        for wide in [true, false] {
+            try await turn(wide)
+            #expect(!talk.feed.stand.follows && list.collection.contentOffset.y > 300)
+        }
+        #expect(abs(list.collection.contentOffset.y - above) < 1, "\(list.collection.contentOffset.y), before \(above)")
+    }
+
+    /// Fewer rows than the screen holds go along with its foot, and nothing pulls at
+    /// them afterwards.
+    @Test func fewRowsStayAtTheFootAsTheKeyboardComesAndGoes() async throws {
+        let talk = try await ScriptedChat()
+        defer { talk.end() }
+        talk.working = true
+        talk.begin(with: [began] + words(2, 3))
+        try await talk.appear()
+        let list = try #require(self.list(talk.field?.window))
+        let window = try #require(list.window)
+        let whole = window.frame.height
+        try await talk.until { talk.frame(saying: "What is said at 3.") != nil }
+        try await Task.sleep(for: .milliseconds(400))
+        func under() throws -> CGFloat {
+            let said = try #require(talk.frame(saying: "What is said at 3."))
+            return list.convert(list.bounds, to: nil).maxY - said.maxY
+        }
+        let before = try under()
+        for less in [300.0, 0] {
+            window.frame.size.height = whole - less
+            var stood = Set<CGFloat>()
+            for _ in 0..<40 {
+                try await Task.sleep(for: .milliseconds(10))
+                stood.insert(list.collection.contentOffset.y)
+            }
+            #expect(stood == [0], "\(less)")
+            let now = try under()
+            #expect(abs(now - before) < 1, "\(less): \(now), before \(before)")
+        }
+    }
+
     /// "Chats Show" is chosen while a chat is in sight: its list follows.
     @Test func theListShowsAsMuchOfTheWorkAsIsChosen() async throws {
         let talk = try await ScriptedChat()

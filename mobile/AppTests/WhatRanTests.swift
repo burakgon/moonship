@@ -813,7 +813,8 @@ private final class WhatRanMarker {}
     @Test func theOthersAreShownInTheirTurn() async throws {
         let talk = try await ScriptedChat()
         defer { talk.end() }
-        let later = (1...40).flatMap { n -> [[String: Any]] in
+        // As many as come with the first part of a chat.
+        let later = (1...10).flatMap { n -> [[String: Any]] in
             [
                 ["id": "u\(n)", "kind": "user", "text": "And \(n)?", "state": "sent"],
                 ["id": "t\(n)", "kind": "turn", "began": 0, "ms": 4_000, "end": "done"],
@@ -822,7 +823,7 @@ private final class WhatRanMarker {}
         }
         talk.begin(with: items(stale) + later)
         try await talk.appear()
-        try await talk.until { talk.reads("And 40?") }
+        try await talk.until { talk.reads("And 10?") }
         #expect(!talk.reads("make s2"))
         talk.feed.openRan(of: turn(stale))
         try await talk.press("ran-others")

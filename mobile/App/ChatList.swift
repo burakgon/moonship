@@ -66,6 +66,8 @@ extension EnvironmentValues {
     /// How far somebody went up from the end, whatever came there meanwhile.
     private var up: CGFloat = 0
     private var left: ContinuousClock.Instant?
+    /// The list that shows it.
+    private weak var list: AnyObject?
 
     /// Somebody moved the list by so much toward older rows, and it is so far from
     /// its end now.
@@ -81,10 +83,16 @@ extension EnvironmentValues {
     /// The list was brought to where it is so far from its end.
     func stands(_ end: CGFloat) { (up, follows) = (max(0, end), end <= Self.slack) }
 
-    func leaves(at now: ContinuousClock.Instant = .now) { left = now }
+    /// Nobody looks at it in this list any more. Where another took its place
+    /// that has come before this one goes, and is looked at.
+    func leaves(_ list: AnyObject? = nil, at now: ContinuousClock.Instant = .now) {
+        guard self.list === list else { return }
+        (self.list, left) = (nil, now)
+    }
 
     /// Somebody comes to it.
-    func comes(at now: ContinuousClock.Instant = .now) {
+    func comes(_ list: AnyObject? = nil, at now: ContinuousClock.Instant = .now) {
+        self.list = list
         if place == nil || left.map({ now - $0 >= Self.kept }) == true { stands(0) }
         left = nil
     }
@@ -178,9 +186,50 @@ final class ChatListCell: UICollectionViewCell {
 
 final class ChatCollectionView: UICollectionView {
     var laidOut: (() -> Void)?
+    private let layout: ChatListLayout
+    /// It takes another size, or lays its rows out: what moves them then is nobody's
+    /// wish.
+    private(set) var settles = false
+
+    init(_ layout: ChatListLayout) {
+        self.layout = layout
+        super.init(frame: .zero, collectionViewLayout: layout)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Where it stands with its last row at its foot; by its rows, as its content is
+    /// still as high as the screen of before where they are fewer.
+    var end: CGFloat { max(-adjustedContentInset.top, layout.rows - bounds.height + adjustedContentInset.bottom) }
+
+    /// As the keyboard comes or goes, or the field grows, it is as far from its end
+    /// as before where that is followed, and else what is at its top stays there.
+    /// UIKit would keep its middle, and move the rows by half of what it grew.
+    override var frame: CGRect {
+        get { super.frame }
+        set {
+            let (size, y) = (bounds.size, contentOffset.y)
+            let under = end - y
+            settling {
+                super.frame = newValue
+                contentOffset.y = layout.stand.follows ? end - under : min(y, end)
+                // Rows that do not fill it go along with its foot, in the same move. Another
+                // width gives them other heights, which the view around it sees to.
+                if bounds.width == size.width, layout.rows < max(size.height, bounds.height) { layoutIfNeeded() }
+            }
+        }
+    }
+
     override func layoutSubviews() {
-        super.layoutSubviews()
+        settling { super.layoutSubviews() }
         laidOut?()
+    }
+
+    private func settling(_ work: () -> Void) {
+        let outer = settles
+        settles = true
+        work()
+        settles = outer
     }
 }
 
@@ -234,6 +283,8 @@ final class ChatListLayout: UICollectionViewLayout {
     private var frames: [CGRect] = []
     private var index: [String: Int] = [:]
     private var height: CGFloat = 0
+    /// How high its rows are, with nothing over them.
+    private(set) var rows: CGFloat = 0
 
     private func build() {
         guard let view = collectionView else { return }
@@ -248,6 +299,7 @@ final class ChatListLayout: UICollectionViewLayout {
             y += h
         }
         var total = y + Self.bottom
+        rows = total
         // Fewer rows than the screen holds sit at its foot, as a chat's do.
         let room = view.bounds.height - view.adjustedContentInset.top - view.adjustedContentInset.bottom
         if total < room {
@@ -414,9 +466,9 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         self.fleet = fleet
         self.tapped = tapped
         layout = ChatListLayout(stand: feed.stand)
-        collection = ChatCollectionView(frame: .zero, collectionViewLayout: layout)
+        collection = ChatCollectionView(layout)
         super.init(frame: .zero)
-        feed.stand.comes()
+        feed.stand.comes(self)
         collection.backgroundColor = .clear
         collection.contentInsetAdjustmentBehavior = .never
         collection.keyboardDismissMode = .interactive
@@ -457,7 +509,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         away = [
             NotificationCenter.default.addObserver(
                 forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.feed.stand.leaves() } },
+            ) { [weak self] _ in MainActor.assumeIsolated { self.map { $0.feed.stand.leaves($0) } } },
             NotificationCenter.default.addObserver(
                 forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.comes() } },
@@ -469,13 +521,13 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     func stop() {
         stopped = true
         control.toEnd = nil
-        feed.stand.leaves()
+        feed.stand.leaves(self)
         for one in away { NotificationCenter.default.removeObserver(one) }
         away = []
     }
 
     private func comes() {
-        feed.stand.comes()
+        feed.stand.comes(self)
         follow()
         report()
     }
@@ -846,11 +898,7 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         report()
     }
 
-    private var end: CGFloat {
-        max(
-            -collection.adjustedContentInset.top,
-            collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom)
-    }
+    private var end: CGFloat { collection.end }
 
     private func pinToEnd() {
         guard abs(collection.contentOffset.y - end) > 0.01 else { return }
@@ -898,30 +946,35 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
     private var width: CGFloat = 0
 
     override func layoutSubviews() {
-        // Another width or text size: the heights of that one, the row in sight held.
-        let size = traitCollection.preferredContentSizeCategory.rawValue
         if bounds.width != width || layout.bucket.isEmpty {
-            let hold = feed.stand.follows ? nil : layout.firstInSight()
-            let screen = hold.map { $0.y - collection.contentOffset.y }
             width = bounds.width
-            layout.bucket = "\(bounds.width) \(size)"
-            byItself {
-                collection.frame = bounds
-                collection.layoutIfNeeded()
-                if let hold, let screen, let y = layout.minY(of: hold.id) { collection.contentOffset.y = y - screen }
-            }
-            if source.snapshot().numberOfItems > 0 { refit() }
+            refit()
             update()
         }
         super.layoutSubviews()
     }
 
+    /// At another width or text size: the heights of that one, and the end or the row in
+    /// sight held, which UIKit loses as it makes the rows anew.
     private func refit() {
+        let hold = feed.stand.follows ? nil : layout.firstInSight()
+        let screen = hold.map { $0.y - collection.contentOffset.y }
         layout.bucket = "\(bounds.width) \(traitCollection.preferredContentSizeCategory.rawValue)"
-        var snapshot = source.snapshot()
-        snapshot.reconfigureItems(snapshot.itemIdentifiers)
-        source.apply(snapshot, animatingDifferences: false)
-        layout.invalidateLayout()
+        byItself {
+            collection.frame = bounds
+            var snapshot = source.snapshot()
+            if snapshot.numberOfItems > 0 {
+                snapshot.reconfigureItems(snapshot.itemIdentifiers)
+                source.apply(snapshot, animatingDifferences: false)
+            }
+            layout.invalidateLayout()
+            collection.layoutIfNeeded()
+            if let hold, let screen, let y = layout.minY(of: hold.id) {
+                collection.contentOffset.y = min(y - screen, end)
+            } else {
+                follow()
+            }
+        }
     }
 
     private func laidOut() {
@@ -945,11 +998,12 @@ final class ChatListView: UIView, UICollectionViewDelegate, UIGestureRecognizerD
         if collection.contentOffset.y < top + collection.bounds.height * 1.5 { feed.loadOlder() }
     }
 
-    /// Whatever moved the rows on the screen, but the list itself, is somebody's wish: a
-    /// finger, a wheel, the keys, what reads the screen out, a tap at its top.
+    /// Whatever moved the rows on the screen, but the list itself and the room it has, is
+    /// somebody's wish: a finger, a wheel, the keys, what reads the screen out, a tap at
+    /// its top.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if !moves {
-            if let mark, mark.size == scrollView.bounds.size, let y = layout.minY(of: mark.row) {
+            if !collection.settles, let mark, mark.size == scrollView.bounds.size, let y = layout.minY(of: mark.row) {
                 let rows = y - scrollView.contentOffset.y - mark.y
                 if abs(rows) > 0.01 {
                     feed.stand.moved(rows, end: end - scrollView.contentOffset.y)

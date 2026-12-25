@@ -56,7 +56,10 @@ import Testing
     var kept: String { UserDefaults.standard.string(forKey: "chat-draft-" + chat) ?? "" }
 
     /// `follows`: the conversation goes on in the Terminal's own program.
-    init(follows: Bool = false, agent: (id: String, name: String) = ("claude", "Claude Code")) async throws {
+    /// `named`: the computer names it already as its Terminal comes to front.
+    init(
+        follows: Bool = false, named: Bool = true, agent: (id: String, name: String) = ("claude", "Claude Code")
+    ) async throws {
         self.follows = follows
         self.agent = agent
         computer = try await ScriptedComputer([:])
@@ -64,7 +67,7 @@ import Testing
         terminal = Terminal(id: 5, host: host)
         host.terminals[5] = terminal
         host.layout.rows = [.terminal(1), .terminal(5)]
-        if follows { host.layout.talks[5] = chat } else { host.layout.chats[5] = chat }
+        if named { if follows { host.layout.talks[5] = chat } else { host.layout.chats[5] = chat } }
         fleet.computers = [host]
         fleet.focused = host.id
         fleet.compactColumn = .detail
