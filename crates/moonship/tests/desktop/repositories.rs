@@ -579,6 +579,21 @@ fn a_repository_whose_folder_goes_while_it_is_chosen_is_shown_as_gone() {
     until(|| panel_of(&mut both.app).iter().any(|line| line.starts_with("message ") && line.contains("Draw it once")));
 }
 
+/// The first look that finds the folder of a repository gone takes along what
+/// was counted in it, also where nothing else goes on: here the one at the
+/// repository a press chooses.
+#[test]
+fn what_was_counted_in_a_repository_goes_with_the_first_look_that_finds_its_folder_gone() {
+    let mut both = Both::with(changed);
+    both.says("repository 1 server, 2 files, 2 added, 1 removed | open");
+    // Whatever is looked at as the window opens is over.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    std::fs::rename(&both.server, both.host.0.join("server-away")).unwrap();
+    both.app.click("ship-repository 1");
+    both.says("repository 1 server, chosen");
+    both.says("empty server: Its folder is not there.");
+}
+
 /// What can be done with all of a repository comes up beside its name under
 /// a pointer that moves there. A press where none moved is on the name, and
 /// so is the next one at the same place.

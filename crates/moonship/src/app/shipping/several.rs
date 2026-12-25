@@ -145,6 +145,12 @@ impl Brief {
         self.problem == GONE
     }
 
+    /// All there is to say of one whose folder is gone: nothing that was
+    /// counted in it before.
+    fn without_folder() -> Self {
+        Self { problem: GONE.to_owned(), ..Self::default() }
+    }
+
     /// Whether there is nothing to say of it but its name.
     fn plain(&self) -> bool {
         !self.changed() && self.ahead == 0 && self.pull.is_none() && self.problem.is_empty()
@@ -209,6 +215,8 @@ pub(super) struct One {
     /// Whether its folder was found gone, or there, that the list of projects
     /// has otherwise: that is read anew once for it.
     doubted: Option<bool>,
+    /// Whether its last whole read failed.
+    failed: bool,
     /// The pull request that the light read told last.
     noted: Option<PullMark>,
     /// Whether it stands open by itself, and as the person left it; and
@@ -626,13 +634,18 @@ impl Several {
             return false;
         }
         let mut before = std::mem::take(&mut self.ones);
-        self.ones = told
-            .into_iter()
-            .map(|of| match before.iter().position(|one| one.of.id == of.id) {
-                Some(at) => One { of, ..before.swap_remove(at) },
-                None => One { of, ..One::default() },
-            })
-            .collect();
+        for of in told {
+            let mut one = before.iter().position(|one| one.of.id == of.id).map(|at| before.swap_remove(at)).unwrap_or_default();
+            let was_missing = std::mem::replace(&mut one.of, of).missing;
+            let gone = one.of.missing;
+            // What was counted in it went with its folder, and that it was
+            // gone is no news once it is back: the light read says the rest.
+            if gone != was_missing && gone != one.brief.as_ref().is_some_and(Brief::gone) {
+                one.brief = gone.then(Brief::without_folder);
+                self.clock.again(Look::Here);
+            }
+            self.ones.push(one);
+        }
         if self.settled && self.place(&self.chosen).is_none() {
             self.settle();
         }
@@ -668,11 +681,19 @@ impl Several {
         }
     }
 
-    /// Takes what was read whole of its repositories.
+    /// Takes what was read whole of its repositories. Of one that could not
+    /// be read any more the light read says why, as that its folder is gone,
+    /// and is asked at once.
     fn learn_from(&mut self, works: &[Work]) {
-        for work in works {
-            if let Some(state) = work.state.as_ref().filter(|_| self.is(&work.connection, &work.row)) {
+        for work in works.iter().filter(|work| self.is(&work.connection, &work.row)).collect::<Vec<_>>() {
+            if let Some(state) = &work.state {
                 self.learn(&work.id, (work.looks, work.answers), state);
+            }
+            let failed = work.unread.is_some();
+            if let Some(one) = self.one_mut(&work.id)
+                && std::mem::replace(&mut one.failed, failed) != failed && failed
+            {
+                self.clock.again(Look::Here);
             }
         }
     }

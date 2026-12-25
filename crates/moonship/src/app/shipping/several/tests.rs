@@ -226,6 +226,52 @@ fn the_list_is_read_anew_once_for_a_folder_that_goes_or_comes_back() {
     assert!(lists(&mut panel, true) && hears(&mut panel, false));
 }
 
+/// What was counted in a repository goes as soon as anything finds its folder
+/// gone: a whole read that fails has the light read asked at once, once for
+/// each time it does, and the list of projects alone is enough. Back again it
+/// is counted anew.
+#[test]
+fn what_was_counted_in_a_repository_goes_with_its_folder() {
+    let (ones, light) = many(&[("web", 1), ("server", 2)]);
+    let mut panel = panel_of("row", ones.clone(), light, &[("branch", "\"main\"")]);
+    let server = ones[1].id.clone();
+    let files = files_of(&[file("notes.md", 'A', false, true), file("src/draw.rs", 'M', false, true)]);
+    read_whole(&mut panel, &server, &[("branch", "\"main\""), ("next", "\"commit\""), ("files", "2"), ("added", "2"), ("changes", &files)]);
+    panel.turn_to(&server, Instant::now());
+    let heading = |panel: &Shipping| said(&words(panel, 360), "ship-repository 1").to_owned();
+    assert_eq!(heading(&panel), "server, chosen, 2 files, 2 added | open");
+    // Whether the light read is asked for as things stand, and is asked then.
+    let asks = |panel: &mut Shipping| {
+        let (several, now) = (&mut panel.several[0], Instant::now());
+        several.learn_from(&panel.works);
+        let wants = several.clock.wants(Look::Here, now);
+        several.clock.asked(Look::Here, now);
+        wants
+    };
+    assert!(!asks(&mut panel));
+    panel.works[0].unread = Some("This workspace folder moved or is unavailable.".into());
+    assert_eq!([asks(&mut panel), asks(&mut panel)], [true, false]);
+    panel.works[0].unread = None;
+    assert!(!asks(&mut panel));
+    let lists = |panel: &mut Shipping, missing: bool| {
+        let mut told = ones.clone();
+        told[1].missing = missing;
+        panel.several[0].follow(told);
+    };
+    lists(&mut panel, true);
+    assert_eq!(heading(&panel), "server, chosen");
+    assert!(words(&panel, 360).contains("server: Its folder is not there."), "{}", words(&panel, 360));
+    assert!(asks(&mut panel) && !panel.has_files(&server));
+    lists(&mut panel, false);
+    assert!(asks(&mut panel) && panel.several[0].ones[1].there());
+    // The light read had it so before the list did: it is not asked again.
+    let mut light = many(&[("web", 1), ("server", 2)]).1;
+    light.briefs[1].1 = Brief::without_folder();
+    panel.several[0].hear(Ok(light));
+    lists(&mut panel, true);
+    assert!(!asks(&mut panel));
+}
+
 /// The light read asks no server. A pull request that was opened just now,
 /// which GitHub tells once Git has answered, stays at its repository's name as
 /// another one is chosen, though the computer has not noted it yet; what it
