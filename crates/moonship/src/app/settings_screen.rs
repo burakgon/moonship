@@ -317,6 +317,12 @@ impl Place {
         card.page(&now, size, scale).map(|(_, place)| place).expect("a page section")
     }
 
+    /// Whether the head is a band of its own under the crumb, as in a
+    /// narrow window: a page with nothing to say there goes without.
+    pub fn is_band(&self) -> bool {
+        self.from == self.area.x
+    }
+
     /// Where a page lays its own head, with no name of its own: in the
     /// crumb's row, its state ten points after the section's name and its
     /// last control a gap before ×; in a narrow window, across the band of

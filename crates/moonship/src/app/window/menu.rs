@@ -129,6 +129,8 @@ pub(super) enum Offer {
     /// Update the agents of this computer alone, off the chevron beside
     /// Update N Agents.
     AgentsUpdate(String),
+    /// The computer the accounts of the page's card go to.
+    AgentsElsewhere(String),
     /// What the menu of a row of the Agents page does, on that computer: as
     /// the button of its page.
     AgentRow(String, crate::app::agents::Spot),
@@ -1326,6 +1328,7 @@ impl Viewer {
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
             Offer::AgentsHead(word) => self.agents_head(view, word),
             Offer::AgentsUpdate(computer) => self.agents_update(view, &computer),
+            Offer::AgentsElsewhere(computer) => self.agents_elsewhere(view, &computer),
             Offer::AgentRow(computer, spot) => self.agents_row(view, &computer, spot),
             Offer::Keys(word) => self.keys_more(view, word),
             Offer::KeysOf(command, what) => self.keys_of_row(view, command, what),

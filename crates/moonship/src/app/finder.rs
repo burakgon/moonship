@@ -67,6 +67,8 @@ pub enum Goal {
     Setting(String),
     /// Update the agents that are behind, as the Agents page's button does.
     Updates,
+    /// The card that sets accounts up on another computer.
+    Elsewhere,
 }
 
 impl Goal {
@@ -490,6 +492,29 @@ impl Listed {
                 face: Face::Icon(Icon::Refresh),
                 name,
                 aside: which,
+                end: String::new(),
+                state: Default::default(),
+                inferred: false,
+                words,
+                tab: false,
+                group: "Agents",
+            });
+        }
+        self
+    }
+
+    /// Accounts of this computer on another, where one is connected: the
+    /// card of the Agents page, by what the page calls it, and which lacks
+    /// some.
+    pub fn with_elsewhere(mut self, lacks: Option<String>) -> Self {
+        if let Some(lacks) = lacks {
+            let name = "Use an Account on Another Computer…".to_owned();
+            let words = [fold(&name), fold("agents"), fold(&format!("{lacks} profile sign in login copy add set up hesap diğer bilgisayar giriş"))];
+            self.commands.push(Entry {
+                goal: Goal::Elsewhere,
+                face: Face::Icon(Icon::Computers),
+                name,
+                aside: lacks,
                 end: String::new(),
                 state: Default::default(),
                 inferred: false,

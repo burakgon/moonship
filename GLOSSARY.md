@@ -180,6 +180,10 @@ _Avoid_: New Workspace page, New Workspace card, start page, home
 The section of Settings where the **Profiles** of each computer are set up, opened by Agents… (⇧⌘A): listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.
 _Avoid_: Agents card, accounts, providers
 
+**Account on another computer**:
+A **Profile** made on a connected computer as it is on this one, from one card of the **Agents page**: its settings go there, and its agent's own program signs in there, in a Terminal the card shows (ADR-0070). Its login, what may be a key and what is a path stay.
+_Avoid_: sync, copied login, shared account
+
 **Fallback**:
 The **Profile** that a start from a window, or a **Run** of a scheduled task, goes to while this one's plan is used up, named on the profile's page, or None. A fallback that is used up or signed out passes on to its own, never back (ADR-0038).
 _Avoid_: failover, backup account

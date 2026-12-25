@@ -631,8 +631,10 @@ fn the_agents_page_has_a_tab_for_another_computer_whose_changes_go_there() {
     let tabs: Vec<String> = app.scene().lines().filter_map(|line| line.strip_prefix("agents-tab ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect();
     assert_eq!(tabs, ["studio", "local"], "{}", app.scene());
     until(|| line(&mut app, "agents-account studio.claude ").contains(" | Claude Code | Max"));
-    // No file of another computer is opened here.
-    assert!(!app.scene().contains("\nbutton agents-more "), "{}", app.scene());
+    // No file of another computer is opened here: its account can be used on
+    // this one too, and that is all there is under "…".
+    assert_eq!(app.menu_from("button agents-more studio"), ["Use Claude Code on Another Computer…"]);
+    super::sleeping::put_away(&mut app);
     app.click("button agents-add studio");
     see(&mut app, "\nagents-form add studio ");
     app.ask("commit Remote");

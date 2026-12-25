@@ -361,14 +361,17 @@ fn a_list_with_section_four_is_read_by_a_window_from_before() {
         let listed: Vec<_> = rows(&list).iter().map(|row| (field(row, "id").to_owned(), field(row, "folder").to_owned(), String::new())).collect();
         assert_eq!((read, known), (listed, vec![1, 2, 3]), "{case}");
         // What it does not know comes last: this part, as the file has it,
-        // and that the Core keeps its agents' updates, with nothing in it.
+        // and one with nothing in it for each thing the Core can: to keep the
+        // updates of its agents, and to sign one in for a window elsewhere.
         let kept = std::fs::read(file(&host)).ok().map_or_else(|| vec![0; 8], |bytes| bytes[5..].to_vec());
         let mut last = Vec::new();
         number(&mut last, 4);
         number(&mut last, kept.len());
         last.extend(&kept);
-        number(&mut last, 5);
-        number(&mut last, 0);
+        for can in [5, 6] {
+            number(&mut last, can);
+            number(&mut last, 0);
+        }
         assert!(frame.ends_with(&last), "{case}");
         // And one from before temp projects is told nothing of it at all.
         for word in ["with-tasks", "with-titles"] {

@@ -409,6 +409,8 @@ push @asks, qw(sleep wake);
 push @tells, "mcpServers";
 # Before 0.42.2 none keeps the updates of its agents.
 push @tells, "agentUpdates";
+# Nor signs one in for a window that shows it.
+push @tells, "profileSignIn";
 # Before 0.27 a profile is made of a name alone, and is given no sign-in by
 # another's name nor one variable alone: those words are refused, and the
 # answer tells not that they are known, nor whose sign-in or reading each
@@ -445,6 +447,7 @@ print take(36) if $way eq "tell";
 while (1) {
     my $head = take(9); my $data = take(unpack "x5V", $head);
     $data =~ s/^(.{4}\x3e.{4}\x03\0\0\0)mcp/$1-cp/s if $way eq "ask";
+    $data =~ s/^(.{4}\x3e.{4}[\x07\x0c]\0\0\0)sign-in/$1-ign-in/s if $way eq "ask";
     if ($way eq "tell") {
         for my $key (@tells) { $data =~ s/"$key"/'"-' . substr($key, 1) . '"'/ge }
         # Before 0.38 none tells whose conversations it reads.
@@ -845,7 +848,7 @@ fn a_profile_is_made_whole_over_there_in_one_request_like_another_and_an_earlier
     install(&pair.there, "claude");
     install(&pair.there, "claude-nightly");
     let file = pair.there.0.join("config/profiles");
-    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true,"profileCarry":true,"agentUpdates":true,"mcpServers":true}"#));
+    assert!(pair.run(&["--on", "studio", "profiles", "--json"]).contains(r#""agentVersions":true,"profileSetup":true,"profileCarry":true,"profileSignIn":true,"agentUpdates":true,"mcpServers":true}"#));
     // Whole in one request: its program there, a sign-in of its own, and a
     // variable whose value stays there.
     let whole = ["add", "claude", "Work", "program", "~/.local/bin/claude-nightly", "sign-in", "own", "model", "opus", "variable", "API_KEY=secret"];

@@ -25,7 +25,10 @@ use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::time::{Duration, Instant};
 
+mod elsewhere;
 mod going;
+pub use elsewhere::{Elsewhere, page_on};
+use elsewhere::{At, Lacking, Laid};
 pub use going::{Deed, LeftOut, goes, offered};
 use going::{Going, Marked, Printed};
 
@@ -124,6 +127,9 @@ pub enum Spot {
     Printed,
     PrintedCopy,
     PrintedClose,
+    /// Of the card that sets accounts up on another computer, and the line
+    /// that leads to it.
+    Elsewhere(At),
 }
 
 impl Spot {
@@ -176,12 +182,13 @@ impl Spot {
             Spot::Printed => "printed",
             Spot::PrintedCopy => "printed-copy",
             Spot::PrintedClose => "printed-close",
+            Spot::Elsewhere(at) => at.word(),
         }
     }
 
     /// Whether a press on it does something, for the pointer.
     fn pressable(&self) -> bool {
-        !matches!(self, Spot::Field(_) | Spot::Printed)
+        !matches!(self, Spot::Field(_) | Spot::Printed | Spot::Elsewhere(At::Terminal))
     }
 }
 
@@ -212,6 +219,12 @@ pub enum Outcome {
     /// The Terminal of an update comes to the front, of the tab and with
     /// the number it has there.
     Answer(usize, u32),
+    /// The computers accounts can go to, under the name of the one chosen;
+    /// a page opens in the person's own browser; and the page of the
+    /// computers, where the Moonship of one is updated.
+    Elsewhere(Rect),
+    Page(String),
+    Computers,
     /// The computers whose agents can be updated, one alone, under the
     /// chevron.
     Where(Rect),
@@ -356,6 +369,10 @@ pub struct Layout {
     /// place.
     going: Going,
     printed: Option<Printed>,
+    /// The card of accounts that go to another computer, in the list's
+    /// place; and the line under the list that leads to it.
+    elsewhere: Option<Laid>,
+    lacking: Option<Lacking>,
     /// Only tiles in the list.
     tiles: bool,
     scale: f64,
@@ -390,6 +407,8 @@ impl Layout {
         if let Some(printed) = &self.printed {
             spots.extend([(Spot::PrintedCopy, printed.copy), (Spot::PrintedClose, printed.close), (Spot::Printed, printed.words)]);
         }
+        spots.extend(self.elsewhere.iter().flat_map(Laid::spots));
+        spots.extend(self.lacking.iter().map(Lacking::spot));
         for (pick, r) in &self.rows {
             if let Pick::Profile(id) = pick
                 && let Some(sign_in) = self.row_sign_in(page, id, *r)
@@ -412,6 +431,7 @@ impl Layout {
             let view = match spot {
                 Spot::Row(_) | Spot::RowSignIn(_) => self.rows_view,
                 Spot::Going(..) => self.going.view,
+                Spot::Elsewhere(_) => self.elsewhere.as_ref().and_then(|laid| laid.view_of(spot)).unwrap_or(self.sheet),
                 _ if self.parts.iter().any(|(part, at)| at == r && part.spot().as_ref() == Some(spot)) => self.detail_view,
                 _ => self.sheet,
             };
@@ -567,6 +587,8 @@ struct HeadWords {
     /// More than one computer has some: a chevron offers one alone.
     places: bool,
     update_main: bool,
+    /// It has no button at all.
+    none: bool,
 }
 
 impl HeadWords {
@@ -575,11 +597,16 @@ impl HeadWords {
     fn of(page: &Agents, r: Rect, scale: f64) -> HeadWords {
         let section = page.section();
         let (updates, places) = page.update_words();
+        // The card of accounts for another computer has its own buttons.
+        if page.is_elsewhere() {
+            return HeadWords { checked: None, add: false, more: false, update: None, places: false, update_main: false, none: true };
+        }
         let mut words = HeadWords {
+            none: false,
             checked: section.and_then(Section::checked).map(|read| super::checked_words(read, limits::now())),
             // The form open is the new profile.
             add: page.adding.is_none() && section.is_some_and(|section| section.profiles.is_some() && section.no_agent().is_none() && !section.installed().is_empty()),
-            more: section.is_some_and(|section| !section.file.is_empty()),
+            more: section.is_some_and(|section| !section.file.is_empty()) || !page.elsewhere_head().is_empty(),
             update: None,
             places,
             update_main: page.update_look() == Look::Primary,
@@ -602,6 +629,9 @@ impl HeadWords {
 
     /// Its plain buttons, and what each is.
     fn buttons(&self) -> (Vec<page::Button<'_>>, Vec<Spot>) {
+        if self.none {
+            return (Vec::new(), Vec::new());
+        }
         let mut buttons = vec![page::Button::words("Check Again")];
         let mut spots = vec![Spot::Refresh];
         if self.add {
@@ -767,7 +797,7 @@ impl Agents {
         let width = sheet.width;
         // In Settings the crumb's row is its head: when the versions were
         // read, Check Again, New Profile, "…", and Update N Agents.
-        let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
+        let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| if self.is_elsewhere() && place.is_band() { 0 } else { place.head }), ..sheet };
         let count = self.sections.len();
         let head_rect = self.inside.map_or(head, |place| place.head_rect(scale));
         let words = HeadWords::of(self, head_rect, scale);
@@ -776,7 +806,7 @@ impl Agents {
         let page_head = page::head_at(head_rect, &words.head(&buttons, &bits), scale);
         // Its computers, on a line of their own under the head.
         let (mut tabs_box, mut tabs) = (None, Vec::new());
-        if count > 1 {
+        if count > 1 && !self.is_elsewhere() {
             let tab_words: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.titled(s.most_behind()), scale) + px(20.)).collect();
             let need: i32 = tab_words.iter().sum::<i32>() + px(4.);
             let (line_x, line_y, room) = (sheet.x + px(20.), head.y + head.height + px(4.), sheet.width - px(40.));
@@ -793,7 +823,7 @@ impl Agents {
         let section = self.section();
         let body = Rect { x: sheet.x, y: head.y + head.height + px(1.), width: sheet.width, height: (sheet.y + sheet.height - head.y - head.height - px(1.)).max(0) };
         // How the updates go stands over all of it.
-        let going = self.lay_going(body, scale);
+        let going = if self.is_elsewhere() { Going::default() } else { self.lay_going(body, scale) };
         let body = Rect { y: body.y + going.rect.height, height: (body.height - going.rect.height).max(0), ..body };
         let tiles = width < px(LEAST);
         let list_w = if tiles { px(LIST_TILES) } else { (width - px(480.)).clamp(px(LIST_LEAST), px(LIST)) };
@@ -818,12 +848,15 @@ impl Agents {
             top: Vec::new(),
             earlier: None,
             going,
-            printed: self.lay_printed(body, scale),
+            printed: self.lay_printed(body, scale).filter(|_| !self.is_elsewhere()),
+            elsewhere: self.lay_elsewhere(body, scale),
+            lacking: None,
             tiles,
             scale,
         };
-        // What an update printed takes the place of the list and the detail.
-        if layout.printed.is_some() {
+        // What an update printed takes the place of the list and the detail,
+        // and so do accounts that go to another computer.
+        if layout.printed.is_some() || layout.elsewhere.is_some() {
             layout.list = Rect { width: 0, ..body };
             layout.detail = body;
             return layout;
@@ -838,7 +871,9 @@ impl Agents {
         // The list: its rows from the top; New Profile and "…" are in the
         // head.
         let list = layout.list;
-        layout.rows_view = Rect { x: list.x, y: list.y + px(8.), width: list.width, height: (list.height - px(16.)).max(0) };
+        layout.lacking = if tiles { None } else { self.lay_lacking(list, scale) };
+        let foot = layout.lacking.as_ref().map_or(px(8.), |lacking| list.y + list.height - lacking.top());
+        layout.rows_view = Rect { x: list.x, y: list.y + px(8.), width: list.width, height: (list.height - px(8.) - foot).max(0) };
         let mut ry = layout.rows_view.y - (self.list_top * scale).round() as i32;
         let rows = self.rows();
         // The profile the form makes stands under its agent's last.
@@ -2003,6 +2038,9 @@ impl Agents {
             _ => 0,
         };
         controls.sort_by_key(last);
+        // The line under the list after all of a profile's.
+        controls.extend(layout.elsewhere.iter().flat_map(Laid::spots).map(|(spot, _)| spot));
+        controls.extend(layout.lacking.iter().map(|lacking| lacking.spot().0));
         controls
     }
 
@@ -2085,6 +2123,7 @@ impl Agents {
             Spot::Away => self.press_away(waker),
             Spot::Printed => self.focus = Some(Spot::Printed),
             Spot::PrintedClose => self.close_output(),
+            Spot::Elsewhere(at) => return self.press_elsewhere(at, layout, waker),
             Spot::PrintedCopy => {
                 let printed = self.output.as_ref().map(|output| output.said.field.value.clone()).unwrap_or_default();
                 self.copy(view, spot, &printed, waker);
@@ -2211,6 +2250,9 @@ impl Agents {
                 _ => None,
             })
             .collect();
+        if self.has_others() {
+            jobs.push(("Use on Another Computer…".to_owned(), Spot::Elsewhere(At::Use)));
+        }
         jobs.sort_by_key(|(_, spot)| match spot {
             Spot::Remove(_) => 2,
             Spot::Duplicate(_) => 1,
@@ -2262,7 +2304,7 @@ impl Agents {
                 self.detail_top = 0.;
             }
             "update-all" => self.update_all(waker),
-            _ => {}
+            word => return self.elsewhere_chosen(word, waker),
         }
         Outcome::Stay
     }
@@ -2336,6 +2378,9 @@ impl Agents {
     fn show_focus(&mut self, size: (usize, usize), scale: f64) {
         let Some(spot) = self.focus.clone() else { return };
         let layout = self.lay_out(size, scale);
+        if let Some(laid) = &layout.elsewhere {
+            return self.show_on_card(&spot, laid, scale);
+        }
         if layout.foot.iter().chain(&layout.top).any(|(part, _)| part.spot().as_ref() == Some(&spot)) {
             return;
         }
@@ -2414,6 +2459,7 @@ impl Agents {
                         None if self.removing.is_some() => self.cancel_remove(),
                         None if self.env_removing.is_some() => self.keep_key(),
                         None if self.adding.is_some() => self.cancel_add(),
+                        None if self.is_elsewhere() => self.leave_elsewhere(),
                         None if self.output.is_some() => self.close_output(),
                         None => return Outcome::Close,
                     },
@@ -2494,8 +2540,16 @@ impl Agents {
                             self.keep(control, &waker);
                         }
                         (None, Some(spot)) => return self.press(view, spot, &layout, &waker),
+                        (None, None) if self.is_elsewhere() => return self.elsewhere_main(&layout, &waker),
                         (None, None) => {}
                     },
+                    // Space ticks, as everywhere.
+                    (0x31, 0) if matches!(self.focus, Some(Spot::Elsewhere(_))) => {
+                        if let Some(spot) = self.focus.clone() {
+                            return self.press(view, spot, &layout, &waker);
+                        }
+                    }
+                    (0x7e | 0x7d, 0) if self.is_elsewhere() => {}
                     // Up and Down go between the ways to sign in.
                     (0x7e | 0x7d, 0) if matches!(self.focus, Some(Spot::FormSignIn(_))) => {
                         let ways: Vec<Spot> = layout.parts.iter().filter(|(part, _)| matches!(part, Part::Choice(..))).filter_map(|(part, _)| part.spot()).collect();
@@ -2591,6 +2645,8 @@ impl Agents {
                     if let Some(output) = &self.output {
                         output.said.scroll(scroll.dy, scroll.precise, printed.words, scale);
                     }
+                } else if let Some(laid) = &layout.elsewhere {
+                    self.scroll_elsewhere(by, laid, scale);
                 } else if layout.going.view.contains(x, y) && layout.going.room(scale) > 0. {
                     (self.going_top, self.going_to) = ((layout.going.top - by).clamp(0., layout.going.room(scale)), None);
                 } else if layout.rows_view.contains(x, y) {
@@ -2767,10 +2823,17 @@ impl Agents {
             the::segmented(&mut p, r, &each, &words, chosen, hover, Face_::REST, theme);
         }
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
+        // Without a head the crumb's own line is there.
+        if layout.head.height > 0 {
+            p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
+        }
         self.draw_going(&mut p, &layout, theme);
         if let Some(printed) = &layout.printed {
             self.draw_printed(&mut p, printed, theme);
+            return caret;
+        }
+        if let Some(laid) = &layout.elsewhere {
+            self.draw_elsewhere(&mut p, laid, theme);
             return caret;
         }
         let Some(section) = self.section() else { return caret };
@@ -2779,6 +2842,9 @@ impl Agents {
             return caret;
         }
         p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());
+        if let Some(lacking) = &layout.lacking {
+            self.draw_lacking(&mut p, lacking, theme);
+        }
         // The list.
         let edge = p.px(2.);
         let view = layout.rows_view;
@@ -3167,6 +3233,13 @@ impl Agents {
         out.push_str(&self.describe_going(&layout));
         if layout.printed.is_some() {
             return out;
+        }
+        if let Some(laid) = &layout.elsewhere {
+            out.push_str(&self.describe_elsewhere(laid));
+            return out;
+        }
+        if let Some(lacking) = &layout.lacking {
+            out.push_str(&self.describe_lacking(lacking));
         }
         if layout.earlier.is_some() {
             let what = if section.unread { "agents-reading" } else { "agents-earlier" };

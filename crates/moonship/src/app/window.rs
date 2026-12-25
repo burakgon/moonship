@@ -30,6 +30,7 @@ mod finding;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod elsewhere;
 mod tasks_page;
 mod middle;
 mod bar_account;
@@ -602,6 +603,8 @@ fn open(
         beyond: Default::default(),
         agent_picker: None,
         agents_card: None,
+        signing_in: None,
+        sign_in_held: false,
         tasks_page: None,
         pulls: Default::default(),
         pulls_page: None,
@@ -1317,6 +1320,10 @@ pub(super) struct Viewer {
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    /// The Terminal of the sign-in its card for another computer shows, and
+    /// whether the pointer is held down in it.
+    signing_in: Option<elsewhere::SignIn>,
+    sign_in_held: bool,
     tasks_page: Option<super::tasks_page::TasksPage>,
     /// The open pull requests of the computer in front, read now and then
     /// for the Sidebar's count, and the page of them (0.30).
@@ -4161,6 +4168,7 @@ impl Viewer {
         self.clear_middle();
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
+        self.tend_sign_in(view);
         // The bar shows the account of the session in front (0.31).
         self.tend_front_account();
         // A pull request's diff, laid out while the window may still change.
@@ -4217,6 +4225,9 @@ impl Viewer {
         for (pane, live) in self.panes.iter_mut().zip(&lives) {
             ready &= pane.ready(live, view);
         }
+        let signing = self.signing_in.as_ref().map(elsewhere::SignIn::live);
+        let mut signing = signing.as_ref().map(lock);
+        let signs = signing.as_deref().is_some_and(|live| self.signing_in.as_mut().is_some_and(|shown| shown.ready(live, view)));
         // Waiting for a new computer must never leave the previous
         // computer on screen with the new one's hit targets.
         let waiting = !ready && self.connection.remote() && self.bar.is_some() && lives.iter().any(|live| live.blank());
@@ -4270,6 +4281,15 @@ impl Viewer {
             let (x, y, cw, ch) = shown.grid.cursor(shown.screen.cursor());
             view.set_text_cursor(x, y, cw, ch);
         }
+        // The Terminal on a card, drawn with it and over all these.
+        let sign_in = match (&self.signing_in, signing.as_deref()) {
+            (Some(shown), Some(live)) if signs => {
+                let types = !self.away && self.agents_card.as_ref().is_some_and(|card| card.elsewhere_types());
+                views.push(shown.view(live, types));
+                Some(views.len() - 1)
+            }
+            _ => None,
+        };
         let step = if self.turning { self.step_at(started) } else { self.stilled };
         let lit = self.agent_picker_lit();
         // The button the open menu came from is drawn lit.
@@ -4440,6 +4460,7 @@ impl Viewer {
         }
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_sign_in(sign_in, &mut over);
         self.draw_tasks_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         // They stand on the head of a page in the middle as on the strip,
@@ -4492,6 +4513,11 @@ impl Viewer {
             &over,
         );
         drop((views, marks, over));
+        if let (Some(shown), Some(live), true) = (&mut self.signing_in, signing.as_deref_mut(), signs) {
+            live.changed = false;
+            shown.drawn(live);
+        }
+        drop(signing);
         // Drawn or not, the changes are taken: the next output read wakes
         // the window again, and a frame that could not be drawn is tried
         // again then.

@@ -389,7 +389,7 @@ impl Agents {
 
     /// Whether something of them turns while it is looked at.
     pub fn turns(&self) -> bool {
-        self.goings().any(|(at, entry)| entry.state == State::Runs && !self.sections[at].lost)
+        self.goings().any(|(at, entry)| entry.state == State::Runs && !self.sections[at].lost) || self.elsewhere_turns()
     }
 
     /// Whether one asks something: then its Answer… is the page's one

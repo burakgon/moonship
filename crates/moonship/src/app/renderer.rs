@@ -118,6 +118,9 @@ pub enum Mark<'a> {
     /// The edge of a rectangle whose corners are `radius` pixels round:
     /// a line `line` pixels wide just inside it, what it holds left as it is.
     Edge { x: i32, y: i32, width: u16, height: u16, radius: u16, line: u16, color: Rgba },
+    /// One of the frame's views, by its place among them, in its turn among
+    /// the marks over the views and not under them: a Terminal on a card.
+    View(usize),
 }
 
 /// The window's own pictures, by key: their pixels as a texture takes
@@ -166,6 +169,8 @@ enum Between {
     Picture(u64, [i32; 4]),
     /// One of the frame's pictures, ready to draw.
     Drawn(usize, Key),
+    /// One of the frame's views, by its place among them.
+    View(usize),
 }
 
 /// Map the program's cells into this Pane. Only the interacting window
@@ -492,6 +497,7 @@ impl Renderer {
                 match mark {
                     Mark::Clip(rect) => clips.push((quads.len(), Between::Clip(*rect))),
                     &Mark::Picture { key, x, y, width, height } => clips.push((quads.len(), Between::Picture(key, [x, y, i32::from(width), i32::from(height)]))),
+                    &Mark::View(at) => clips.push((quads.len(), Between::View(at))),
                     _ => draw_mark(mark, glyphs, &mut quads),
                 }
             }
@@ -558,16 +564,33 @@ impl Renderer {
         let (backgrounds, ink, images, mono, color, kept) = (&self.backgrounds, &self.ink, &self.images, &self.mono, &self.color, &self.kept);
         let (slot_colors, slot_quads, slot_pictures) = (&slot.colors, &slot.quads, &slot.pictures);
         let viewport = [(size.0 as f32).to_bits(), (size.1 as f32).to_bits()];
-        // Every layer of a Pane is clipped to the same grid.
-        let bounds = |i: usize| within(grids[i].1, size);
-        let draw_layer = |e: &mut desktop::graphics::Encoder, layer: usize| {
+        // Every layer of a Pane is clipped to the same grid, and one that
+        // stands among the marks over the views to the clip it is in too.
+        let bounds = |i: usize, clip: Option<super::sidebar::Rect>| {
+            let (x, y, width, height) = within(grids[i].1, size)?;
+            let Some(r) = clip else { return Some((x, y, width, height)) };
+            let edge = |n: i32| n.max(0) as usize;
+            let (left, top) = (x.max(edge(r.x)), y.max(edge(r.y)));
+            let (right, bottom) = ((x + width).min(edge(r.x + r.width)), (y + height).min(edge(r.y + r.height)));
+            (left < right && top < bottom).then(|| (left, top, right - left, bottom - top))
+        };
+        let above: Vec<usize> = clips.iter().filter_map(|(_, between)| if let Between::View(at) = between { Some(*at) } else { None }).collect();
+        // The views under the marks, or one of those among them.
+        let which = |one: Option<usize>| -> Vec<usize> {
+            match one {
+                Some(at) => (at..grids.len()).take(1).collect(),
+                None => (0..grids.len()).filter(|at| !above.contains(at)).collect(),
+            }
+        };
+        let draw_layer = |e: &mut desktop::graphics::Encoder, layer: usize, one: Option<usize>, clip: Option<super::sidebar::Rect>| {
             if pictures.is_empty() {
                 return;
             }
             e.pipeline(images);
             e.vertex_bytes(0, bytes_of(&viewport));
-            for (i, runs) in layers.iter().enumerate() {
-                let Some((x, y, width, height)) = bounds(i) else { continue };
+            for i in which(one) {
+                let Some((x, y, width, height)) = bounds(i, clip) else { continue };
+                let runs = &layers[i];
                 e.scissor(x, y, width, height);
                 for run in &runs[layer] {
                     let Some(texture) = kept.get(&run.image).and_then(|kept| kept.texture.as_ref()) else { continue };
@@ -589,52 +612,64 @@ impl Renderer {
             e.fragment_texture(1, color);
             e.strips(4, quads.len());
         };
-        let draw_views = |e: &mut desktop::graphics::Encoder| {
+        let draw_views = |e: &mut desktop::graphics::Encoder, one: Option<usize>, clip: Option<super::sidebar::Rect>| {
             e.pipeline(backgrounds);
-            for (i, &(offset, grid, _)) in grids.iter().enumerate() {
-                let Some((x, y, width, height)) = bounds(i) else { continue };
+            for i in which(one) {
+                let (offset, grid, _) = grids[i];
+                let Some((x, y, width, height)) = bounds(i, clip) else { continue };
                 e.scissor(x, y, width, height);
                 e.fragment_bytes(0, bytes_of(&grid.words()));
                 e.fragment_buffer(1, slot_colors, offset * 4);
                 e.triangles(3, 1);
             }
             e.scissor(0, 0, size.0, size.1);
-            draw_layer(e, 0);
-            for (i, (_, _, quads)) in grids.iter().enumerate() {
-                let Some((x, y, width, height)) = bounds(i) else { continue };
+            draw_layer(e, 0, one, clip);
+            for i in which(one) {
+                let Some((x, y, width, height)) = bounds(i, clip) else { continue };
                 e.scissor(x, y, width, height);
-                draw_ink(e, quads.clone());
+                draw_ink(e, grids[i].2.clone());
             }
             e.scissor(0, 0, size.0, size.1);
-            draw_layer(e, 1);
+            draw_layer(e, 1, one, clip);
+        };
+        // Leaves the target's part that `clip` is as the one drawn in;
+        // whether it has none.
+        let clipped = |e: &mut desktop::graphics::Encoder, clip: Option<super::sidebar::Rect>| {
+            let Some(r) = clip else {
+                e.scissor(0, 0, size.0, size.1);
+                return false;
+            };
+            let x = (r.x.max(0) as usize).min(size.0);
+            let y = (r.y.max(0) as usize).min(size.1);
+            let right = ((r.x + r.width).max(0) as usize).min(size.0);
+            let bottom = ((r.y + r.height).max(0) as usize).min(size.1);
+            let none = right <= x || bottom <= y;
+            if !none {
+                e.scissor(x, y, right - x, bottom - y);
+            }
+            none
         };
         let frame = self
             .device
             .frame(target, [clear[0], clear[1], clear[2], 1.0], |e| {
                 draw_ink(e, 0..under_views);
-                draw_views(e);
+                draw_views(e, None, None);
                 let mut start = under_over;
                 // Nothing is drawn in a clip of no room, until the next.
-                let mut hidden = false;
+                let (mut hidden, mut clip) = (false, None);
                 for &(end, between) in &clips {
                     if start < end && !hidden {
                         draw_ink(e, start..end);
                     }
                     start = end;
                     match between {
-                        Between::Clip(Some(r)) => {
-                            let x = (r.x.max(0) as usize).min(size.0);
-                            let y = (r.y.max(0) as usize).min(size.1);
-                            let right = ((r.x + r.width).max(0) as usize).min(size.0);
-                            let bottom = ((r.y + r.height).max(0) as usize).min(size.1);
-                            hidden = right <= x || bottom <= y;
-                            if !hidden {
-                                e.scissor(x, y, right - x, bottom - y);
-                            }
+                        Between::Clip(now) => {
+                            clip = now;
+                            hidden = clipped(e, clip);
                         }
-                        Between::Clip(None) => {
-                            hidden = false;
-                            e.scissor(0, 0, size.0, size.1);
+                        Between::View(at) if !hidden => {
+                            draw_views(e, Some(at), clip);
+                            clipped(e, clip);
                         }
                         Between::Drawn(at, key) if !hidden => {
                             let Some(texture) = kept.get(&key).and_then(|kept| kept.texture.as_ref()) else { continue };
@@ -644,7 +679,7 @@ impl Renderer {
                             e.fragment_texture(0, texture);
                             e.strips(4, 1);
                         }
-                        Between::Drawn(..) | Between::Picture(..) => {}
+                        Between::Drawn(..) | Between::Picture(..) | Between::View(_) => {}
                     }
                 }
                 if !hidden {
@@ -951,7 +986,7 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
         &Mark::Edge { x, y, width, height, radius, line, color } => {
             quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, line.max(1)], color: u32::from_le_bytes(color), kind: EDGE });
         }
-        Mark::Clip(_) | Mark::Picture { .. } => {}
+        Mark::Clip(_) | Mark::Picture { .. } | Mark::View(_) => {}
         &Mark::Icon { icon, side, x, y, color } => {
             if let Some(g) = glyphs.icon(icon, side) {
                 quads.push(place(&g, x, y, u32::from_le_bytes(color)));

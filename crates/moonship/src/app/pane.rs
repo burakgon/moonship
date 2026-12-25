@@ -126,6 +126,12 @@ impl Live {
         self.subscription().filter(|_| self.owed == 0)
     }
 
+    /// Whether the way to it is interrupted: what is typed is for nobody
+    /// until its screen is back.
+    pub fn away(&self) -> bool {
+        self.subscription().is_none() && !self.done && !self.ended && !self.detached
+    }
+
     /// Whether what was typed by this key is for the program there still:
     /// also once the Terminal is shown no more, as long as the way to it was
     /// not interrupted since.

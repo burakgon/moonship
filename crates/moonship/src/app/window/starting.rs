@@ -873,9 +873,9 @@ impl Viewer {
         // sign-in opens as the Agents page opens it, and what is written
         // waits on the page for it.
         if let Some((computer, profile)) = self.starting.card.as_ref().and_then(|card| Some((card.connection.name().to_owned(), card.signed_out()?.clone()))) {
-            self.starting.signing = Some(profile.id.clone());
             self.put_card_away(view);
-            self.sign_in_on(view, &computer, &profile);
+            // One on the Agents page ends as that is left.
+            self.starting.signing = self.sign_in_on(view, &computer, &profile).then(|| profile.id.clone());
             return;
         }
         self.starting.signing = None;

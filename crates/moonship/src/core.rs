@@ -14,6 +14,7 @@ mod list;
 mod held;
 mod sleep;
 mod sleeper;
+mod signing;
 mod updates;
 pub use sleeper::home_beside;
 mod who;
@@ -405,6 +406,7 @@ struct Core {
     /// The updates and installs of agents this computer keeps, each in a
     /// Terminal nobody sees.
     updates: updates::Updates,
+    signing: signing::Signing,
     /// The agent each Terminal opened as `install:NAME` installs: a second
     /// install of one waits until its first ended.
     installs: BTreeMap<u32, String>,
@@ -487,7 +489,7 @@ impl Core {
         }
         self.layout = taken.or_else(|| Layout::decode(bytes)).unwrap_or_default();
         // Those of updates are no one's to see, and stay so.
-        let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.updates.hides(id)).collect();
+        let ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.aside(id)).collect();
         self.layout.reconcile(&ids);
         // Upgrading from before Projects, the first known folder is the
         // best available launch location. Parents always precede Helpers.
@@ -529,7 +531,8 @@ impl Core {
         for (pid, argv) in self.layout.joinable() {
             self.layout.serves(pid, has_server(pid, &argv));
         }
-        for (&id, t) in self.terminals.iter().filter(|(id, _)| !self.updates.hides(**id)) {
+        let (updates, signing) = (&self.updates, &self.signing);
+        for (&id, t) in self.terminals.iter().filter(|(id, _)| !updates.hides(**id) && !signing.hides(**id)) {
             self.layout.judge(id, speaking(t.screen.records()).map(|r| r.status));
             // Nothing tells since when one is as it is that the Core before
             // this one did not know of.
@@ -1257,6 +1260,7 @@ impl Core {
             files: files::Files::default(),
             list: list::List::default(),
             updates: updates::Updates::default(),
+            signing: signing::Signing::default(),
             installs: BTreeMap::new(),
             runs: BTreeMap::new(),
             gates: BTreeMap::new(),
@@ -1267,6 +1271,7 @@ impl Core {
         core.owner = (keeper, sys::process(keeper as Pid).map_or(0, |keeper| keeper.started));
         core.list = list::List::load(core.owner);
         core.updates = updates::Updates::load(core.owner);
+        core.signing = signing::Signing::load(core.owner);
         // A file of this Keeper's is this Core's to keep; one of another's
         // waits to be restored.
         core.kept = match core.restore_path.as_deref().and_then(restore::read) {
@@ -1369,6 +1374,7 @@ impl Core {
             // The list is tended as the turn ends.
             (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == updates::TIMER => self.update_timer(),
+            (sys::EVFILT_TIMER, _) if ev.ident == signing::TIMER => self.sign_in_timer(),
             (sys::EVFILT_TIMER, _) if ev.ident == KEEP => self.restore_changed = true,
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
@@ -1734,7 +1740,7 @@ impl Core {
             Request::Held { id, pid, mark } => self.held_told(client, id, pid, mark),
             Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
-                let told = crate::profiles::asked(&words);
+                let told = self.signs_in(&words).unwrap_or_else(|| crate::profiles::asked(&words));
                 self.look_at_profiles();
                 // What a project always starts with is told in its row.
                 if words.first().is_some_and(|word| word == "always") && words.len() > 2 {
@@ -1800,7 +1806,7 @@ impl Core {
             }
             Request::Activity | Request::Directory => {
                 let owner = self.who_asks(client).terminal();
-                let mut live: Vec<_> = self.terminals.iter().filter(|(id, _)| !self.updates.hides(**id)).filter_map(|(&id, t)| {
+                let mut live: Vec<_> = self.terminals.iter().filter(|(id, _)| !self.aside(**id)).filter_map(|(&id, t)| {
                     if let Some(sleeper) = t.asleep() {
                         return Some(crate::directory::Live { terminal: id, app: sleeper.agent.word().into(), status: "asleep".into(), inferred: false, accepting: false, parent: 0, kind: String::new(), questions: 0 });
                     }
@@ -1816,7 +1822,7 @@ impl Core {
                 if matches!(request, Request::Activity) { Reply::Activity(live) } else { Reply::Directory(live) }
             }
             Request::Status => {
-                let mut ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.updates.hides(id)).collect();
+                let mut ids: Vec<u32> = self.terminals.keys().copied().filter(|&id| !self.aside(id)).collect();
                 ids.sort_unstable();
                 let agents = ids
                     .into_iter()
@@ -2159,7 +2165,7 @@ impl Core {
         }
         let due: BTreeSet<u32> = self.followers.iter().filter(|(fd, _)| ready.contains(fd)).flat_map(|(_, follower)| &follower.due).chain(changed).copied().collect();
         let told = |core: &mut Core, id: u32| {
-            if core.updates.hides(id) {
+            if core.aside(id) {
                 return None;
             }
             let stands = core.stands(id);
@@ -2587,7 +2593,7 @@ impl Core {
     /// Agent waits for the user, inferred. Only its output asks: what that
     /// changes is judged after it.
     fn attention(&mut self, id: u32, asked: Option<String>) {
-        let hidden = self.updates.hides(id);
+        let hidden = self.aside(id);
         let Some(t) = self.terminals.get_mut(&id).filter(|_| !hidden) else { return };
         let answers_a_key = asked.is_none() && t.written.is_some_and(|at| at.elapsed() < BELL_AFTER_WRITING);
         if t.exit_status.is_some() || answers_a_key {
@@ -2726,7 +2732,7 @@ impl Core {
             self.changed.extend(self.layout.consultations.all().iter().map(|turn| turn.question.parent).filter(|parent| *parent != 0));
         }
         for &id in &self.changed {
-            let Some(t) = self.terminals.get(&id).filter(|_| !self.updates.hides(id)) else { continue };
+            let Some(t) = self.terminals.get(&id).filter(|_| !self.aside(id)) else { continue };
             if self.layout.stamp(id, phase(id, t, &self.layout), now) {
                 (self.layout_changed, self.memory_changed) = (true, true);
             }
@@ -2738,7 +2744,7 @@ impl Core {
     /// of the Terminal: one that comes to need the user waits in the
     /// Attention strip.
     fn judge(&mut self, id: u32) {
-        if self.updates.hides(id) {
+        if self.aside(id) {
             return;
         }
         self.changed.insert(id);

@@ -134,6 +134,10 @@ impl Viewer {
         if inside && !given && matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left | Event::Command(_)) {
             return false;
         }
+        if self.sign_in_event(view, event) {
+            return true;
+        }
+        let Some(card) = &mut self.agents_card else { return false };
         match event {
             // The panel's answer, where the page asked for it.
             Event::Folder(path) if card.asked_folder => {
@@ -151,6 +155,8 @@ impl Viewer {
                 // Versions and plans come with a wake too: drawn as they do.
                 card.poll(&view.waker());
                 card.take_typed(view);
+                self.tend_sign_in(view);
+                let Some(card) = &mut self.agents_card else { return false };
                 card.look(&view.waker());
                 view.request_frame();
                 // Of a form that was left while it was on its way.
@@ -244,6 +250,9 @@ impl Viewer {
                 for (words, word) in card.folded_head(self.size, self.glyphs.scale) {
                     menu.add(words, Offer::AgentsHead(word));
                 }
+                for (words, word) in card.elsewhere_head() {
+                    menu.add(words, Offer::AgentsHead(word));
+                }
                 if card.has_file() {
                     menu.rule();
                     menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
@@ -255,6 +264,15 @@ impl Viewer {
                 self.menu_to_end(under);
             }
             Outcome::Answer(section, id) => self.answer_update(view, section, id),
+            Outcome::Elsewhere(under) => {
+                let mut menu = Menu::new();
+                for (title, computer, chosen) in card.elsewhere_places() {
+                    menu.choose(title, chosen, Offer::AgentsElsewhere(computer));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::Page(page) => self.open(&page),
+            Outcome::Computers => self.open_computers(view, None),
             Outcome::Where(under) => {
                 let mut menu = Menu::new();
                 for (computer, words) in card.update_places() {
@@ -460,6 +478,59 @@ impl Viewer {
         Agents::new(self.agents_sections(), Show::First).update_offer()
     }
 
+    /// Signs in to the profile `id` of another computer on the card of the
+    /// Agents page, so that the page of its sign-in opens on this one.
+    /// Whether it does: not where that is a Terminal's.
+    fn sign_in_elsewhere(&mut self, view: View, computer: &str, id: &str) -> bool {
+        let able = match &self.agents_card {
+            Some(card) => card.signs_in(computer, id),
+            None => Agents::new(self.agents_sections(), Show::First).signs_in(computer, id),
+        };
+        if able == Some(false) {
+            return false;
+        }
+        if !self.main() {
+            let (computer, id) = (computer.to_owned(), id.to_owned());
+            self.have_main(view, true, move |main, view| {
+                main.sign_in_elsewhere(view, &computer, &id);
+            });
+            return true;
+        }
+        if self.agents_card.is_none() {
+            self.open_agents(view, Show::First);
+        }
+        if let Some(card) = &mut self.agents_card {
+            match able {
+                Some(_) => card.sign_in_elsewhere(computer, id),
+                // The page asks its computer now.
+                None => card.sign_in_due = Some((computer.to_owned(), id.to_owned())),
+            }
+            view.waker().wake();
+        }
+        view.request_frame();
+        true
+    }
+
+    /// What Search says beside "Use an Account on Another Computer…": who
+    /// lacks accounts of this one, empty where none does. None where there
+    /// is no other computer to use one on.
+    pub(super) fn search_elsewhere(&self) -> Option<String> {
+        Agents::new(self.agents_sections(), Show::First).elsewhere_offer()
+    }
+
+    /// Opens the page with the card that sets accounts up on another
+    /// computer.
+    pub(super) fn use_account_elsewhere(&mut self, view: View) {
+        if !self.main() {
+            return self.have_main(view, true, move |main, view| main.use_account_elsewhere(view));
+        }
+        self.open_agents(view, Show::First);
+        if let Some(card) = &mut self.agents_card {
+            card.use_elsewhere(None, &view.waker());
+        }
+        view.request_frame();
+    }
+
     /// Updates all agents that are behind, as the button of the Agents page
     /// does, which comes to the front to tell it.
     pub(super) fn update_all_agents(&mut self, view: View) {
@@ -541,8 +612,10 @@ impl Viewer {
     /// What the Agents page's head had no room for, chosen in its "…".
     pub(super) fn agents_head(&mut self, view: View, word: &'static str) {
         let Some(card) = &mut self.agents_card else { return };
-        if matches!(card.head_chosen(word, &view.waker()), Outcome::Refresh) {
-            card.ask(&view.waker(), true);
+        match card.head_chosen(word, &view.waker()) {
+            Outcome::Refresh => card.ask(&view.waker(), true),
+            Outcome::Computers => self.open_computers(view, None),
+            _ => {}
         }
         view.request_frame();
     }
@@ -560,23 +633,33 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Starts the profile in a Terminal on its own computer, where it signs
-    /// in as it does by itself, and puts the page away.
+    /// Signs in to the profile on its own computer: another computer's on
+    /// the card of the page, else in a Terminal, and the page goes.
     fn sign_in(&mut self, view: View, section: usize, profile: crate::app::new_tab::Profile) {
         let Some(computer) = self.agents_card.as_ref().and_then(|card| card.sections.get(section)).map(|section| section.computer.clone()) else { return };
+        if self.sign_in_elsewhere(view, &computer, &profile.id) {
+            return;
+        }
         self.close_agents_card(view);
-        self.sign_in_on(view, &computer, &profile);
+        self.sign_in_there(view, &computer, &profile);
     }
 
-    /// Starts the profile in a Terminal on `computer`, where it signs in as
-    /// it does by itself: as Sign in… does, and Return on the new work page
-    /// with a profile that is signed out.
-    pub(super) fn sign_in_on(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) {
+    /// Signs in to a profile of `computer`: as Sign In… does, and Return on
+    /// the new work page with a profile that is signed out. This computer's
+    /// starts in a Terminal, where it signs in as it does by itself. Whether
+    /// it goes on in one.
+    pub(super) fn sign_in_on(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) -> bool {
+        !self.sign_in_elsewhere(view, computer, &profile.id) && self.sign_in_there(view, computer, profile)
+    }
+
+    /// Starts the profile in a Terminal on `computer`. Whether it did.
+    fn sign_in_there(&mut self, view: View, computer: &str, profile: &crate::app::new_tab::Profile) -> bool {
         if computer != self.connection.name() && !self.go_to(view, computer) {
-            return;
+            return false;
         }
         self.set_aside();
         self.open_profile_in(view, None, profile, false, (&profile.model, &profile.effort));
+        true
     }
 
     /// Opens this computer's file of profiles in the editor the system has

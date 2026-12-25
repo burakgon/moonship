@@ -112,6 +112,19 @@ From then on it stands beside the first wherever you choose an agent, each with 
 
 Moonship holds no key of your agents’ accounts and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Check Again** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
 
+#### The same accounts on another computer
+
+Accounts you have here can be used on every connected computer. The page of a computer that lacks some says so, “3 accounts of this Mac are not on studio”, with **Add Them…**. **Use on Another Computer…** in the menu of a profile's row does it for that one alone, and brings one of another computer to this one as well. Search finds **Use an Account on Another Computer…**. All of them open one card.
+
+1. Tick the accounts, and press **Add 3 Accounts**. Each is there at once with its name, colour, model, effort, arguments and variables, and what starts while its plan is used up.
+2. Sign in to each, once. The agent's own sign-in runs on that computer, in the card, and its page opens in the browser in front of you. Press **Authorize** there, copy the code it shows, paste it into the card with ⌘V (Ctrl+V or Ctrl+Shift+V on Linux), and press Return. Codex does it the other way round: it shows a code, which you type on its page. When the agent says that it is signed in, the next one begins.
+
+**Skip** and **Later** leave a sign-in for another time: the profile stands, and its page there has **Sign In…**, which opens the same card, as **Sign In Again…** does once a login has ended. If the browser was signed in as somebody else, the card says so before it goes on, with **Keep It** and **Sign In Again**. A sign-in that failed is never tried again by itself.
+
+What stays on this computer is named in the card. A variable that may be a key stays unless you tick it. A path, a program of your own and an address such as `localhost` stay, as they mean something else there. An account that is there already is left as it is; where its settings differ, you can have it take this computer's.
+
+The login itself never leaves the computer it was made on: Claude Code and Codex renew theirs with a token that works once, so a copied login signs one of the two computers out.
+
 A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** in the page’s **…** shows them, and `moonship profiles` reads and changes them. Only a person changes a profile, reads the values of its variables or sets what a project starts with, from the App or a shell outside Moonship: anything in a Terminal, an agent or a command typed at its prompt, reads the rest, as the [command line of projects](projects.md#from-the-command-line) tells.
 
 ```

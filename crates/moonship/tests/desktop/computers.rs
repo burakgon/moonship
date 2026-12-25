@@ -196,7 +196,7 @@ fn a_computer_that_comes_back_while_in_front_goes_on_where_it_was() {
 /// Breaks the way to studio, which nobody disconnected, and holds the next
 /// one up until the file told here is there. Returns once the window knows.
 #[track_caller]
-fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
+pub(super) fn cut_off(app: &mut App, pair: &Pair) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let (ssh, next, gate) = (pair.here.0.join("ssh"), pair.here.0.join("ssh.next"), pair.here.0.join("proceed"));
     let waits = format!("until test -f '{}'; do sleep 0.02; done\nexec /usr/bin", gate.display());

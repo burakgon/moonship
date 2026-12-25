@@ -342,6 +342,8 @@ pub const TABLE: &[Line] = &[
     line(Request::PROFILES_TAG, &["values"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["value"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["always"], 3, Need::Person("change what a project starts with")),
+    line(Request::PROFILES_TAG, &["sign-in"], 1, Need::Person("sign in to an account")),
+    line(Request::PROFILES_TAG, &["sign-in-over"], 1, Need::Person("sign in to an account")),
     // MCP servers. What every agent of the person is given, with keys in it:
     // each word but `list`, which tells no value, is a person's.
     line(Request::PROFILES_TAG, &["mcp-access"], 1, Need::Person(crate::mcp_list::asked::CANNOT)),
@@ -951,6 +953,8 @@ mod tests {
         assert_eq!(need(&Request::Profiles { words: Vec::new() }), Need::Anyone);
         assert_eq!(need(&Request::Profiles { words: words(&["set", "claude", "name", "Work"]) }), Need::Person("change a profile"));
         assert_eq!(need(&Request::Profiles { words: words(&["always", "/p"]) }), Need::Anyone);
+        assert_eq!(need(&Request::Profiles { words: words(&["sign-in", "claude@work"]) }), Need::Person("sign in to an account"));
+        assert_eq!(need(&Request::Profiles { words: words(&["sign-in-over", "7"]) }), Need::Person("sign in to an account"));
         assert_eq!(need(&projects(&["settings", "/p"])), Need::Anyone);
         // Anyone puts an agent to sleep that loses nothing by it, and wakes one.
         for open in [&["sleep", "7,9"][..], &["wake", "7,9"], &["sleep-look", "7"], &["wake-now", "7"]] {

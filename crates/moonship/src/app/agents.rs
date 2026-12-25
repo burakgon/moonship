@@ -25,7 +25,7 @@ pub mod limits;
 mod page;
 pub mod usage;
 
-pub use page::{LeftOut, Outcome, Spot, goes, offered};
+pub use page::{LeftOut, Outcome, Spot, goes, offered, page_on};
 /// How a paste of `NAME=value` lines is read, for a project's variables too.
 pub(super) use environment::pasted as pasted_variables;
 
@@ -67,6 +67,10 @@ pub struct Section {
     pub setup: bool,
     /// It keeps what carries a profile on: since 0.29.
     pub carries: bool,
+    /// Whether an agent can sign in there in a Terminal this window shows
+    /// on a card (ADR 0070): none before it told of it does. None until it
+    /// told its profiles.
+    pub signs: Option<bool>,
     /// What each of its agents is given of its list of MCP servers, by the
     /// agent: nothing before it told that, or where it keeps none.
     pub servers: Vec<(String, Given)>,
@@ -85,9 +89,14 @@ fn flag(body: &str, root: &crate::json::Value, word: &str) -> bool {
     root.get(word).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && &body[flag.start..flag.end] == "true")
 }
 
+/// This computer, as a sentence names it.
+pub fn this_place() -> &'static str {
+    if cfg!(target_os = "macos") { "this Mac" } else { "this computer" }
+}
+
 impl Section {
     pub fn new(computer: String, title: String, connection: Connection, profiles: Option<Vec<Profile>>) -> Self {
-        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, servers: vec![], servers_due: false, unread: false, asking: None }
+        Section { computer, title, connection, profiles, problems: vec![], file: String::new(), home: String::new(), versions: false, keeps: false, updates: vec![], heard: String::new(), lost: false, wanted: false, counted: std::cell::Cell::new(0), updating: vec![], setup: false, carries: false, signs: None, servers: vec![], servers_due: false, unread: false, asking: None }
     }
 
     /// Takes what the computer told of its profiles.
@@ -98,6 +107,7 @@ impl Section {
         self.keeps = flag(body, &root, updates::FLAG);
         self.setup = flag(body, &root, crate::profiles::SETUP);
         self.carries = flag(body, &root, crate::profiles::CARRY);
+        self.signs = Some(flag(body, &root, crate::profiles::SIGN_IN));
         self.servers_due = !self.connection.remote() || flag(body, &root, crate::mcp_list::asked::HERE);
         self.problems = problems(body, &root);
         if !self.connection.remote() {
@@ -156,11 +166,7 @@ impl Section {
 
     /// Its computer, as a sentence names it: "this Mac", or its name.
     pub fn place(&self) -> String {
-        match self.computer.as_str() {
-            "local" if cfg!(target_os = "macos") => "this Mac".to_owned(),
-            "local" => "this computer".to_owned(),
-            name => name.to_owned(),
-        }
+        if self.computer == "local" { this_place().to_owned() } else { self.computer.clone() }
     }
 
     /// What stands where its accounts would, where its computer told it
@@ -833,6 +839,9 @@ pub struct Agents {
     /// until they scroll.
     going_to: Option<(usize, u32)>,
     output: Option<Showing>,
+    /// The card in the list's place that sets accounts up on another
+    /// computer, while it shows.
+    elsewhere: Option<page::Elsewhere>,
     /// Changes to send, in turn, and the one on its way.
     queue: VecDeque<Job>,
     sending: Option<(Job, mpsc::Receiver<Answer>)>,
@@ -848,6 +857,9 @@ pub struct Agents {
     /// the one made so, for the window to open its sign-in.
     signing_after: bool,
     signing: Option<(usize, String)>,
+    /// The account of another computer that is signed in to once that has
+    /// told whether its sign-in can be seen here: the computer and its id.
+    pub sign_in_due: Option<(String, String)>,
     /// The system's panel was asked for the folder of the form's sign-in,
     /// or for the program of the form or of the chosen profile.
     pub asked_folder: bool,
@@ -924,6 +936,7 @@ impl Agents {
             going_top: 0.,
             going_to: None,
             output: None,
+            elsewhere: None,
             queue: VecDeque::new(),
             sending: None,
             refused: None,
@@ -931,6 +944,7 @@ impl Agents {
             finishing: None,
             signing_after: false,
             signing: None,
+            sign_in_due: None,
             asked_folder: false,
             asked_program: false,
         };
@@ -942,6 +956,7 @@ impl Agents {
     pub fn show(&mut self, show: Show) {
         self.leave_form();
         self.let_go();
+        self.elsewhere = None;
         self.tab = 0;
         self.removing = None;
         match show {
@@ -1107,6 +1122,8 @@ impl Agents {
             self.unsaid.push(self.not_changed(section, &id, &why));
         }
         self.leave_form();
+        // A sign-in under way ends with its card.
+        self.elsewhere = None;
     }
 
     /// Whether a change is on its way, or waits to be sent.
@@ -1147,6 +1164,7 @@ impl Agents {
         }
         came |= self.poll_values();
         came |= self.tend_going(waker);
+        came |= self.tend_elsewhere(waker);
         for section in &mut self.sections {
             let Some(answer) = section.asking.as_ref().and_then(|rx| rx.try_recv().ok()) else { continue };
             section.asking = None;
@@ -1504,7 +1522,7 @@ impl Agents {
 
     /// Whether a field of it has the keyboard.
     pub fn typing(&self) -> bool {
-        matches!(self.focus, Some(Spot::Field(_)))
+        matches!(self.focus, Some(Spot::Field(_))) || self.elsewhere_types()
     }
 
     pub fn select_all(&mut self) {
@@ -1939,10 +1957,13 @@ impl Agents {
         self.queue("", Control::Add, words, home, name, waker);
     }
 
-    /// The profile just made with a sign-in of its own, once: its sign-in
-    /// is opened as Sign in… opens it.
+    /// The profile just made with a sign-in of its own, or the one that
+    /// waits for its computer, once: its sign-in is opened as Sign in… opens
+    /// it.
     pub fn signing(&mut self) -> Option<(usize, Profile)> {
-        let (section, id) = self.signing.take()?;
+        let told = self.sign_in_due.as_ref().and_then(|(computer, _)| self.sections.iter().position(|section| section.computer == *computer && section.signs.is_some()));
+        let due = told.and_then(|section| Some((section, self.sign_in_due.take()?.1)));
+        let (section, id) = self.signing.take().or(due)?;
         let profile = self.sections.get(section)?.profile(&id)?.clone();
         Some((section, profile))
     }
