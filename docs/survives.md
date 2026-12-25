@@ -12,6 +12,7 @@ It builds Moonship's tests, runs these alone, and prints this table with yes or 
 |---|---|---|---|---|---|---|
 | You quit Moonship | Go on, their screens as they were | Go on | In the field again | Goes once the agent is free | 0.42.0 | 2026-12-25 |
 | Its window is killed | Go on, their screens as they were | Go on; what was sent just then is there once | In the field again | Goes once the agent is free | 0.42.0 | 2026-12-25 |
+| You force it to quit, as from the Dock | Go on, their screens as they were | Go on; what was sent just then is there once | In the field again | Goes once the agent is free | 0.42.0 | 2026-12-25 |
 | Moonship updates itself | Go on as the same processes; no output is lost or repeated | Go on, and take the new version once they are quiet | In the field again | Goes once the agent is free | 0.42.0 | 2026-12-25 |
 | Its engine is killed | Go on; screens and history are rebuilt | Go on; nothing is sent twice | Stay in the field | Goes once the agent is free | 0.42.0 | 2026-12-25 |
 | Its background program is killed | End. Tabs, splits and folders come back, agents in their conversations where they can; the text is gone | Come back; a running turn is cut, and nothing starts by itself | In the field again | Held, and goes at Resume | 0.42.0 | 2026-12-25 |
@@ -32,6 +33,7 @@ An agent you [put to sleep](agents.md#put-to-sleep) sleeps on through all of the
 - **Restarts**: a computer of the test's own, which qemu plays with the kernel and the files of the Linux computer it runs on, ends every program and starts again. No Mac was restarted. Where there is no such computer, the test ends every program and starts Moonship again, and the script says so.
 - **The power cut**: that computer is ended from outside two seconds after the last change. What it had handed to its disk by then counts as kept: whether a real disk holds what it took is not shown.
 - **The full disk**: a small disk of the test's own that is filled to the last byte, in memory on Linux, a disk image on a Mac.
+- **The forced quit**: macOS ends with an app all that it began, and a test that let it would end whatever the test runs in. So the test reads what macOS counts to the window, finds the programs and the connections outside, and kills the window. On Linux it checks that systemd is asked for units of their own. By hand it was tried on Linux with a unit made for it.
 - **The log-out**: a test says which login a process is of, and nobody is logged out. By hand it was tried on a Mac with a Moonship that ran in another login than its window.
 - **The other computer**: a second Moonship on the same one, with a stand-in for ssh whose process is stopped or killed.
 - **The agents**: stand-ins that speak each agent's protocol. No account is used.

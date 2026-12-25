@@ -92,10 +92,10 @@ from there, and it opens as soon as that computer answers: until then the window
 says that it is connecting. The next thing you press takes that back. If it does
 not answer in that time, the rows go until it is back.
 
-Your computer keeps its connections when you quit Moonship. What ends them all
-the same, as a restart, a log-out or **Force Quit** on a Mac does, ends nothing
-over there, and the next window connects every computer again by itself, except
-the ones you disconnected.
+Your computer keeps its connections when you quit Moonship, and on a Mac also
+when you force it to quit. What ends them all the same, as a restart or a
+log-out does, ends nothing over there, and the next window connects every
+computer again by itself, except the ones you disconnected.
 
 After an update of Moonship here, its window connects them anew as it starts,
 for a connection goes on with the Moonship it was begun with. Where Moonship on

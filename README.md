@@ -150,7 +150,7 @@ Moonship runs as three processes. Your programs belong to the smallest, which on
 
 | When | What happens |
 |---|---|
-| You quit the app, or it crashes | Every program keeps running, its screen and history intact |
+| You quit the app, force it to quit, or it crashes | Every program keeps running, its screen and history intact |
 | Moonship updates itself | The engine moves to the new version in place: the same processes, not a byte lost or repeated |
 | The engine crashes, even to `kill -9` | It starts again and every screen is rebuilt exactly |
 | The computer restarts, or its power goes out | The layout, folders and chats return with what you had written there and not sent, and supported agents take up their conversation |

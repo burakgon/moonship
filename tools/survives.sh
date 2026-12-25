@@ -25,6 +25,11 @@ You quit Moonship
 Its window is killed
   programs,chats,words,waits  e2e  chat::survives::a_kill_of_the_window_leaves_the_programs_the_words_not_sent_and_the_message_that_waits
   chats  e2e  chat::claude::a_kill_of_the_agent_the_window_or_the_core_in_a_turn_loses_nothing_said_and_sends_nothing_twice
+You force it to quit, as from the Dock
+  programs,chats,words,waits  e2e  chat::survives::a_kill_of_the_window_leaves_the_programs_the_words_not_sent_and_the_message_that_waits
+  programs,chats,words,waits  bridges/Darwin  desktop::wanted::a_mac_that_ends_the_window_with_all_it_began_leaves_the_terminals_and_the_links
+  programs,chats,words,waits  bridges/Linux  desktop::wanted::on_linux_the_terminals_and_the_links_are_begun_in_units_of_their_own_where_systemd_makes_them
+  waits  e2e  chat::follow::a_follower_is_begun_apart_from_the_window_and_a_terminal_without_an_agent_holds_no_chat
 Moonship updates itself
   programs,chats,words,waits  e2e  chat::survives::an_update_leaves_the_programs_the_words_not_sent_and_the_message_that_waits
   programs  e2e  no_output_is_lost_or_repeated_across_a_handoff
