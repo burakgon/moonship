@@ -13,7 +13,7 @@ their pictures show.
   store  with stock beside it, whose hook refuses every commit.
 
 With `chats` two works of web more, a chat with the stand-in of Claude Code in each: "Ask for the password" and "Trust
-both".
+both"; and new work in store runs a setup in each of its two, of which the second fails.
 
 Runs with the environment of the test computer: its HOME, its MOONSHIP_RESTORE, and MS_TEST_BIN, its Moonship. The `gh`
 that PATH finds has to be in that HOME: one that answers for the two requests alone takes its place. Stand-in names only,
@@ -292,8 +292,9 @@ shutil.rmtree(gone)
 shell(row(app))
 
 # One whose second repository has a hook that a person allowed, and that refuses.
-store = made(code / "store", {"README.md": "# store\n", "src/cart.ts": lines("cart", 6)})
-stock = made(code / "stock", {"README.md": "# stock\n", "src/count.py": "def count():\n    return 0\n"})
+store = made(code / "store", {"README.md": "# store\n", "src/cart.ts": lines("cart", 6), "setup.sh": "echo 6 shelves\nsleep 12\n"})
+stock = made(code / "stock", {"README.md": "# stock\n", "src/count.py": "def count():\n    return 0\n",
+                              "setup.sh": "sleep 2\necho 'No database at localhost:5432' >&2\nexit 3\n"})
 projects("add", store)
 projects("repositories", store, "add", stock)
 write(store, {"src/cart.ts": lines("cart", 9)})
@@ -311,4 +312,7 @@ entry["programs"] = [{"hash": asked["hash"], "set": [[one["key"], one.get("value
 allowed.write_text(json.dumps(body))
 allowed.chmod(0o600)
 shell(item)
+if "chats" in sys.argv[1:]:
+    for folder in (store, stock):
+        run(moonship, "projects", "setup", folder, "--set", "sh setup.sh")
 print("repositories:", ", ".join(f"{item['project']}/{item['name']}" for item in rows() if item.get("repositories")))

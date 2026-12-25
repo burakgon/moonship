@@ -29,6 +29,14 @@ internal class TourRepositories : SceneTour() {
         main { fleet.reset() }
         ui.waitForIdle()
     }
+    /** The page of new work in the project [name], once the computer told where it can start. */
+    private fun workIn(name: String): StartDraft {
+        val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == name } }
+        main { fleet.openProject(host, project) }
+        waitFor("where it can start", 30_000) { (fleet.panel as? NewWork)?.branches?.let { it.root == project.root && it.naming != null } == true }
+        wait("new-workspace-task")
+        return ui.runOnUiThread { fleet.newWork!!.draft }
+    }
     private fun choose(name: String) {
         see("changes-repository-$name", "changes-list")
         tap("changes-repository-$name")
@@ -273,13 +281,6 @@ internal class TourRepositories : SceneTour() {
     /** New work with a branch in several, one more that joins, and what goes with a piece of work. */
     @Test fun work() {
         begin(workspaces = 5)
-        fun page(name: String): StartDraft {
-            val project = ui.runOnUiThread<WorkspaceInfo> { host.projects.listing.primaries().first { it.project == name } }
-            main { fleet.openProject(host, project) }
-            waitFor("where it can start", 30_000) { (fleet.panel as? NewWork)?.branches?.let { it.root == project.root && it.naming != null } == true }
-            wait("new-workspace-task")
-            return ui.runOnUiThread { fleet.newWork!!.draft }
-        }
         fun press(tag: String) {
             wait(tag)
             scroll(tag)
@@ -294,7 +295,7 @@ internal class TourRepositories : SceneTour() {
             settle(14)
         }
         part("page") {
-            val draft = page("web")
+            val draft = workIn("web")
             shot("repos-work", 700)
             press("new-workspace-branch")
             shot("repos-work-branch", 500)
@@ -321,7 +322,7 @@ internal class TourRepositories : SceneTour() {
             main { fleet.back(); fleet.app.starts.end(draft) }
         }
         for ((name, shown) in listOf("acme" to "folder", "app" to "lacks")) part(shown) {
-            val draft = page(name)
+            val draft = workIn(name)
             shot("repos-work-$shown", 700)
             press("new-workspace-branch")
             shot("repos-work-$shown-branch", 500)
@@ -417,6 +418,30 @@ internal class TourRepositories : SceneTour() {
             waitFor("the message is there again", 40_000) { room.items.any { it.kind == "user" } }
             settle(14)
             shot("repos-back-undone", 1_200)
+        }
+    }
+
+    /** New work in two with a setup each: what its chat and the list say while the first runs, and once the second failed. As [chats]. */
+    @Test fun setups() {
+        begin(workspaces = 7)
+        part("setup") {
+            val draft = workIn("store")
+            node("new-workspace-task").performTextInput("Count the shelves twice a day")
+            main { draft.choose("claude"); draft.choose(folder = false) }
+            hide()
+            tap("start-workspace")
+            waitFor("its chat", 60_000) { fleet.panel == null && host.selected?.let(host::chat)?.items?.any { it.id == "setup" } == true }
+            val id = ui.runOnUiThread { checkNotNull(host.selected) }
+            shot("repos-setup", 700)
+            main { fleet.home() }
+            settle(14)
+            shot("repos-setup-list", 500)
+            waitFor("the second failed", 60_000) { host.chat(id)?.items?.any { it.id == "setup-note-2" } == true }
+            shot("repos-setup-failed-list", 900)
+            main { fleet.show(host, id) }
+            wait("chat-field")
+            settle(14)
+            shot("repos-setup-failed", 900)
         }
     }
 }

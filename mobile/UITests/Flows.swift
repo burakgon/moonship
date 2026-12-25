@@ -7825,7 +7825,8 @@ final class Flows: XCTestCase {
     /// both can be laid beside each other. MS_TEST_PARTS names the parts and
     /// their order: list, changes, folder, gone, requests, files, column,
     /// pulls, bell, alone, then those that change what the others show:
-    /// work, join, together, deletion; and chats, with MS_TEST_CHAT_AGENT=1.
+    /// work, join, together, deletion; and, with MS_TEST_CHAT_AGENT=1, chats
+    /// and setups.
     /// MS_TEST_TURKISH=1 and MS_TEST_LARGE=1 show them in Turkish and in the
     /// largest text.
     func testSeveralRepositoriesInPictures() throws {
@@ -7865,6 +7866,7 @@ final class Flows: XCTestCase {
             case "together": severalTogether()
             case "deletion": deletesSeveral()
             case "chats": chatsInSeveral()
+            case "setups": setupsInSeveral()
             default: XCTFail("There is no part \(part).")
             }
             if !listStandsHere() { backToList() }
@@ -8218,6 +8220,28 @@ final class Flows: XCTestCase {
         undo.tap()
         XCTAssertTrue(files.waitForExistence(timeout: 40), app.debugDescription)
         picture("back-undone", after: 2)
+    }
+
+    /// New work in two with a setup each: what its chat and the list say
+    /// while the first runs, and once the second failed.
+    private func setupsInSeveral() {
+        listed("store").tap()
+        let field = element("new-workspace-task")
+        XCTAssertTrue(field.waitForExistence(timeout: 8), app.debugDescription)
+        onANewBranch()
+        startWork("Count the shelves twice a day", in: field)
+        XCTAssertTrue(element("chat-field").waitForExistence(timeout: 60), app.debugDescription)
+        keyboardDown()
+        picture("setup")
+        backToList()
+        picture("setup-list")
+        sessionOfSeveral("Count the shelves twice a day")
+        XCTAssertTrue(element("note-action-start").waitForExistence(timeout: 60), app.debugDescription)
+        keyboardDown()
+        toEnd()
+        picture("setup-failed")
+        backToList()
+        picture("setup-failed-list")
     }
 
     /// The system ends an app that is not in front. What was written in
