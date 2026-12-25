@@ -615,7 +615,9 @@ pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
     if let Some(terminal) = seen.of_session(pid) {
         return Who::Program(Some(terminal));
     }
-    if seen.ended(session) {
+    // Or one another Keeper's Terminal began, whose program is that Keeper's
+    // child: an orphan of it is below no Keeper any more.
+    if seen.ended(session) || seen.parent(session).is_some_and(|parent| seen.other_keeper(parent)) {
         return Who::Program(None);
     }
     match seen.borrowed(pid, false) {
@@ -742,6 +744,10 @@ mod tests {
         assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(420), "moonship", 420, 66)]].concat())), Who::Program(None));
         assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(410), "moonship", 400, 0)]].concat())), Who::Person);
         assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(400), "sh", 900, 0)]].concat())), Who::Program(None));
+        // An orphan of its Terminal too, by the session it kept; what that
+        // Keeper's Core left behind is in the Keeper's.
+        assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(1), "moonship", 420, 66)]].concat())), Who::Program(None));
+        assert_eq!(judge(Some(900), &with(&[&other[..], &[(900, Some(1), "moonship", 400, 0)]].concat())), Who::Person);
     }
 
     #[test]

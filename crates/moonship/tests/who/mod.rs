@@ -33,9 +33,9 @@ fn hex(bytes: &[u8]) -> String {
 /// A program in a Terminal of one Moonship names another runtime folder:
 /// an empty one, where it starts a Keeper and Core of its own, and one
 /// where another Moonship's Core runs. Each time it is a program to every
-/// request only a person makes, by command and through a Bridge it serves
-/// there: a profile is not changed, and speech, its keys and the models of
-/// hearing are refused.
+/// request only a person makes, by command, as an orphan too, and through a
+/// Bridge it serves there: a profile is not changed, and speech, its keys and
+/// the models of hearing are refused.
 #[test]
 fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let ms = Moonship::new();
@@ -67,12 +67,13 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
              run {name}.hear '{exe}' hear download tiny\n\
              run {name}.fetch '{exe}' hear fetch tiny\n\
              run {name}.rename '{exe}' profiles set claude@work name Taken\n\
+             ( ( sleep 0.2; run {name}.orphan '{exe}' profiles set claude@work name Taken ) & )\n\
              '{exe}' layout > /dev/null 2>&1\n\
              perl -e 'binmode STDOUT; $|=1; print pack(\"H*\", shift); sleep 5' {link} | '{exe}' bridge serve > {name}.bridge 2>/dev/null\n",
             link = hex(&link),
         );
     }
-    script += "touch done\n";
+    script += "until grep -q exit empty.orphan && grep -q exit other.orphan; do sleep 0.1; done\ntouch done\n";
     std::fs::write(out.join("asks.sh"), script).unwrap();
     ms.open(&["sh", out.join("asks.sh").to_str().unwrap(), out.to_str().unwrap()]);
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -83,7 +84,7 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let read = |name: &str| String::from_utf8_lossy(&std::fs::read(out.join(name)).unwrap_or_default()).into_owned();
     const REFUSED: &str = "cannot tell a person from a program";
     for name in ["empty", "other"] {
-        for asked in ["hear", "fetch", "rename"] {
+        for asked in ["hear", "fetch", "rename", "orphan"] {
             let said = read(&format!("{name}.{asked}"));
             eprintln!("{name}, {asked}: {}", said.trim());
             assert!(said.contains(REFUSED) && !said.contains("exit 0"), "{name} {asked}: {said}");
