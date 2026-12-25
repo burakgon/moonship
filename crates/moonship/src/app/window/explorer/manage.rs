@@ -3,9 +3,9 @@
 //! and Undo of each. Every one goes to the Core of the computer the folder
 //! is on, with the key of the project it was chosen in; what is there is
 //! never replaced, and what goes to the trash can be put back.
-use super::roots::{inner_in, path_in};
+use super::roots::path_in;
 use super::*;
-use crate::app::text_field::TextField;
+use crate::app::{projects::way, text_field::TextField};
 use crate::review::files::{Answer, wide};
 
 /// How many steps Undo goes back.
@@ -70,11 +70,25 @@ enum Op {
 struct Work {
     source: Source,
     op: Op,
-    /// By the paths in the tree, and for each the id and the folder of what
-    /// it is in there.
+    /// By the paths in the tree, and how each was asked of its computer.
     acts: Vec<Act>,
-    places: Vec<(String, String)>,
+    sent: Vec<Sent>,
+    /// The tree's folders as it was asked, by which a file that is open goes
+    /// on in another of them.
+    folders: Vec<(sidebar::Stand, Arc<Catalog>)>,
     reply: mpsc::Receiver<Vec<files::Result<Answer>>>,
+}
+
+/// What was asked of a file: by its path in one of the tree's folders, by the
+/// id of that, and the place its paths are from.
+#[derive(Debug, PartialEq)]
+pub(super) struct Sent {
+    pub(super) id: String,
+    pub(super) top: String,
+    pub(super) act: Act,
+    /// The repository a file was moved into from that folder around it, or
+    /// back out of.
+    pub(super) with: Option<String>,
 }
 
 struct Told {
@@ -315,8 +329,10 @@ impl Viewer {
         self.run_acts(view, Op::Duplicate, paths.into_iter().map(|path| Act::Duplicate { path }).collect());
     }
 
-    /// The chosen items' paths, from the folder's top or from the root of
-    /// their computer, one a line. A repository has only that of its folder.
+    /// The chosen items' paths, one a line: from the root of their computer,
+    /// or as they are typed in the folder an agent starts in, of a file of
+    /// another repository "../server/draw.rs". A repository has only that of
+    /// its folder.
     pub(super) fn copy_chosen(&mut self, view: View, relative: bool) {
         let tree = &self.explorer;
         let paths = tree.chosen();
@@ -326,8 +342,13 @@ impl Viewer {
         let relative = relative && !paths.iter().any(|path| tree.heads(path));
         let copied = |path: &String| {
             let (at, inner) = tree.within(path)?;
-            let top = tree.roots[at].top().trim_end_matches('/');
-            Some(if relative { inner.to_owned() } else if inner.is_empty() { top.to_owned() } else { format!("{top}/{inner}") })
+            let root = &tree.roots[at];
+            let top = match &tree.source {
+                Some(source) if relative && tree.several() => way(&source.at.folder, &root.source.at.folder),
+                _ if relative => String::new(),
+                _ => root.top().trim_end_matches('/').to_owned(),
+            };
+            Some(if top.is_empty() { inner.to_owned() } else if inner.is_empty() { top } else { format!("{top}/{inner}") })
         };
         let text = paths.iter().filter_map(copied).collect::<Vec<_>>().join("\n");
         let _ = view.set_pasteboard_text(&text);
@@ -364,7 +385,7 @@ impl Viewer {
         if acts.iter().any(|act| tree.heads(done_to(act))) {
             return false;
         }
-        let Some((calls, places)) = acts.iter().map(|act| tree.sent(act)).collect::<Option<(Vec<Call>, Vec<(String, String)>)>>() else {
+        let Some((calls, sent)) = acts.iter().map(|act| tree.sent(act)).collect::<Option<(Vec<Call>, Vec<Sent>)>>() else {
             // Another branch of it is just being read.
             if tree.several() {
                 tree.manage.tell(failed(Issue::Changed, ""));
@@ -386,7 +407,8 @@ impl Viewer {
         });
         let went = spawned.is_ok();
         if went {
-            tree.manage.work = Some(Work { source, op, acts, places, reply: rx });
+            let folders = tree.roots.iter().filter_map(|root| Some((root.source.at.clone(), root.catalog.clone()?))).collect();
+            tree.manage.work = Some(Work { source, op, acts, sent, folders, reply: rx });
             tree.manage.told = None;
         }
         view.request_frame();
@@ -475,14 +497,14 @@ impl Viewer {
         let mut done = vec![];
         let mut first_issue = None;
         let mut moved = vec![];
-        for ((act, (id, folder)), answer) in work.acts.iter().zip(&work.places).zip(answers) {
+        for ((act, sent), answer) in work.acts.iter().zip(&work.sent).zip(answers) {
             match (act, answer) {
                 (Act::Make { path, .. }, Ok(Answer::Made(_))) => done.push(Done::Made(path.clone())),
                 (Act::Move { from, to }, Ok(Answer::Made(_))) => {
                     done.push(Done::Moved(from.clone(), to.clone()));
-                    moved.push((from.clone(), to.clone(), id, folder));
+                    moved.push((from.clone(), to.clone(), sent));
                 }
-                (Act::Duplicate { .. }, Ok(Answer::Made(copy))) => done.push(Done::Copied(path_in(id, &copy))),
+                (Act::Duplicate { .. }, Ok(Answer::Made(copy))) => done.push(Done::Copied(path_in(&sent.id, &copy))),
                 (Act::Trash { path }, Ok(Answer::Trashed(place))) => done.push(Done::Trashed(path.clone(), place)),
                 (Act::Restore { to, .. }, Ok(Answer::Made(_))) => done.push(Done::Made(to.clone())),
                 (act, Ok(_)) => first_issue = first_issue.or(Some((act.clone(), Issue::Unknown))),
@@ -533,6 +555,13 @@ impl Viewer {
                 tree.manage.undo.remove(0);
             }
         }
+        let route = work.source.computer.clone();
+        for (.., sent) in &moved {
+            if let Act::Move { from, to } = &sent.act {
+                self.files_moved(view, &route, &sent.top, [from, to], &work.folders);
+            }
+        }
+        let tree = &mut self.explorer;
         if !here {
             view.request_frame();
             return;
@@ -560,7 +589,7 @@ impl Viewer {
         }
         // What it was done in is listed again.
         let hidden = tree.hidden;
-        for root in tree.roots.iter_mut().filter(|root| work.places.iter().any(|(id, _)| *id == root.id)) {
+        for root in tree.roots.iter_mut().filter(|root| work.sent.iter().any(|sent| sent.id == root.id || sent.with.as_ref() == Some(&root.id))) {
             root.pending = None;
             root.load(view.waker(), hidden, true, None);
         }
@@ -573,12 +602,6 @@ impl Viewer {
         let new_file = matches!(work.op, Op::New(false)) && first_issue.is_none();
         let made = tree.manage.choose.first().cloned();
         let terminal = work.source.at.terminal;
-        let route = work.source.computer.clone();
-        for (from, to, id, folder) in moved {
-            if let (Some(from), Some(to)) = (inner_in(id, &from), inner_in(id, &to)) {
-                self.files_moved(view, &route, folder, from, to);
-            }
-        }
         if new_file && let Some(path) = made {
             self.open_in_tree(view, terminal, &path, 1);
         }
@@ -875,12 +898,15 @@ impl Viewer {
             Some(row) => parent_of(&row.path).to_owned(),
             None => String::new(),
         };
-        // Never out of its repository, which has its past.
+        // Between a repository and the folder around it, and never from one
+        // repository into another: each has its own past.
         let of = |path: &str| tree.within(path).map(|(at, _)| at);
-        let stays = of(&target).is_some_and(|at| tree.manage.drag.as_ref().is_some_and(|drag| drag.paths.iter().all(|path| of(path) == Some(at))));
+        let near = |from: usize, to: usize| from == to || tree.around(from, to).or_else(|| tree.around(to, from)).is_some();
+        let goes = |to: usize| tree.manage.drag.as_ref().is_some_and(|drag| drag.paths.iter().all(|path| of(path).is_some_and(|from| near(from, to))));
+        let goes = of(&target).is_some_and(goes);
         let Some(drag) = &mut tree.manage.drag else { return true };
         // Never into itself, nor where it already is.
-        let fits = stays
+        let fits = goes
             && drag.paths.iter().all(|p| target != *p && !target.starts_with(&format!("{p}/")))
             && !drag.paths.iter().all(|p| parent_of(p) == target);
         let target = fits.then_some(target);
@@ -941,19 +967,45 @@ impl Explorer {
         there().find(|root| self.opened(root)).or_else(|| there().next()).map(|root| root.id.clone()).unwrap_or_default()
     }
 
+    /// The way from one of its folders to a repository that lies in that, and
+    /// whose files can be made there.
+    fn around(&self, folder: usize, repository: usize) -> Option<String> {
+        let (folder, repository) = (&self.roots[folder], &self.roots[repository]);
+        let there = folder.id.is_empty() && !repository.id.is_empty() && repository.makes() == Some(true);
+        let way = std::path::Path::new(&repository.source.at.folder).strip_prefix(&folder.source.at.folder).ok().filter(|_| there)?;
+        way.to_str().filter(|way| !way.is_empty()).map(str::to_owned)
+    }
+
+    /// The same move by the paths in the folder around both, for a file that
+    /// goes into a repository or back out of it.
+    fn across(&self, (from_at, from): (usize, String), (to_at, to): (usize, String)) -> Option<(usize, Act, Option<String>)> {
+        if from_at == to_at {
+            return Some((from_at, Act::Move { from, to }, None));
+        }
+        if let Some(way) = self.around(from_at, to_at) {
+            return Some((from_at, Act::Move { from, to: format!("{way}/{to}") }, Some(self.roots[to_at].id.clone())));
+        }
+        let way = self.around(to_at, from_at)?;
+        Some((to_at, Act::Move { from: format!("{way}/{from}"), to }, Some(self.roots[from_at].id.clone())))
+    }
+
     /// What asks the computer to do something to a file of the tree, which goes
-    /// by its path in the folder it is in, and the id and the place of that.
-    pub(super) fn sent(&self, act: &Act) -> Option<(Call, (String, String))> {
+    /// by its path in the folder it is in.
+    pub(super) fn sent(&self, act: &Act) -> Option<(Call, Sent)> {
         let inner = |path: &str| self.within(path).map(|(at, inner)| (at, inner.to_owned()));
+        let mut with = None;
         let (at, act) = match act {
             Act::Make { path, folder } => inner(path).map(|(at, path)| (at, Act::Make { path, folder: *folder })),
             Act::Duplicate { path } => inner(path).map(|(at, path)| (at, Act::Duplicate { path })),
             Act::Trash { path } => inner(path).map(|(at, path)| (at, Act::Trash { path })),
             Act::Restore { from, to } => inner(to).map(|(at, to)| (at, Act::Restore { from: from.clone(), to })),
-            Act::Move { from, to } => inner(from).zip(inner(to)).filter(|((at, _), (to, _))| at == to).map(|((at, from), (_, to))| (at, Act::Move { from, to })),
+            Act::Move { from, to } => self.across(inner(from)?, inner(to)?).map(|(at, act, other)| {
+                with = other;
+                (at, act)
+            }),
             _ => None,
         }?;
         let root = &self.roots[at];
-        Some((root.source.at.call().act(root.key?, act), (root.id.clone(), root.source.at.folder.clone())))
+        Some((root.source.at.call().act(root.key?, act.clone()), Sent { id: root.id.clone(), top: root.top().to_owned(), act, with }))
     }
 }

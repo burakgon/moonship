@@ -68,6 +68,20 @@ fn in_front(app: &mut App, words: &str, tabs: &[&str]) {
     until(|| along::text(app).contains(words));
 }
 
+/// Drags a row of the tree onto another, and says whether that takes it.
+#[track_caller]
+fn dragged(app: &mut App, row: &str, onto: &str) -> bool {
+    app.still();
+    let ((x, y), (to_x, to_y)) = (app.center_of(row), app.center_of(onto));
+    app.ask(&format!("mouse down 0 {x} {y}"));
+    for step in 1..=4 {
+        app.ask(&format!("mouse drag 0 {} {}", x + (to_x - x) * step / 4, y + (to_y - y) * step / 4));
+    }
+    let takes = app.scene().contains("\nfiles tree-drop ");
+    app.ask(&format!("mouse up 0 {to_x} {to_y}"));
+    takes
+}
+
 fn save(app: &mut App) {
     let command = if cfg!(target_os = "macos") { 1 << 20 } else { 1 << 18 };
     app.ask(&format!("key down 1 {command:x} 73 73 53"));
@@ -191,6 +205,86 @@ fn an_edited_file_of_the_other_repository_opens_once_it_is_committed() {
     let place: Vec<i32> = line(&mut app).unwrap().split(' ').skip(2).take(4).map(|n| n.parse().unwrap()).collect();
     app.ask(&format!("click {} {} 0", place[0] + place[2] / 2, place[1] + place[3] / 2));
     in_front(&mut app, "of server", &["README.md"]);
+}
+
+/// Of a folder with one repository in it a file of each is told apart where
+/// both have one name; a path is copied, and lines are added to a chat, as the
+/// file is named where the agent works.
+#[test]
+fn a_file_is_named_as_it_is_typed_where_the_agent_works() {
+    let host = Client::new();
+    let acme = acme(&host, &["web"]);
+    std::fs::write(acme.join("README.md"), "of the folder\n").unwrap();
+    answers(&host, &acme, &["web/README.md:1".into()]);
+    let mut app = window(&host, &[]);
+    unfolded(&mut app, "web");
+    for (row, path) in [("explorer-file web/README.md", "web/README.md"), ("explorer-file drawing.md", "drawing.md")] {
+        app.menu_of(row);
+        app.choose("Copy Relative Path");
+        until(|| app.ask("pasteboard").trim() == format!("ok {path}"));
+    }
+    app.click("explorer-file web/README.md");
+    in_front(&mut app, "one", &["README.md"]);
+    app.ask("command 160");
+    app.click("tab 1");
+    until(|| app.scene().lines().any(|line| line.starts_with("write-quote ") && line.contains(" web/README.md:1 | ")));
+    app.click("explorer-file README.md");
+    in_front(&mut app, "of the folder", &["web/README.md", "README.md"]);
+}
+
+/// The path of a file in another repository is copied as it is typed in the
+/// first, where agents start; that of a repository is its folder's.
+#[test]
+fn a_path_into_another_repository_is_copied_as_it_is_typed_in_the_first() {
+    let mut both = Both::with(changed);
+    let app = &mut both.app;
+    unfolded(app, "server");
+    unfolded(app, "web");
+    for (row, path) in [("explorer-file server/README.md", "../server/README.md"), ("explorer-file web/README.md", "README.md")] {
+        app.menu_of(row);
+        app.choose("Copy Relative Path");
+        until(|| app.ask("pasteboard").trim() == format!("ok {path}"));
+    }
+}
+
+/// A file goes from the folder around the repositories into one of them, and
+/// back with Undo, with its tab and what is typed in it: it is saved where it
+/// is by then. From one repository none is dragged into another.
+#[test]
+fn a_file_is_dragged_into_a_repository_and_put_back() {
+    let host = Client::new();
+    let acme = acme(&host, &["server", "web"]);
+    shell_in(&host, &acme);
+    let mut app = window(&host, &[]);
+    unfolded(&mut app, "server");
+    unfolded(&mut app, "web");
+    app.click("explorer-file drawing.md");
+    in_front(&mut app, "of the folder", &["drawing.md"]);
+    app.ask("commit Mine ");
+    assert!(dragged(&mut app, "explorer-file drawing.md", "explorer-folder web"));
+    let (inside, outside) = (acme.join("web/drawing.md"), acme.join("drawing.md"));
+    until(|| inside.is_file() && !outside.exists());
+    until(|| tree(&mut app).contains(&"web/drawing.md".to_owned()) && !tree(&mut app).contains(&"drawing.md".to_owned()));
+    app.click("file code");
+    in_front(&mut app, "Mine", &["drawing.md"]);
+    save(&mut app);
+    until(|| std::fs::read_to_string(&inside).unwrap().contains("Mine"));
+    // It is one of the repository now: Changes has it there.
+    until(|| app.scene().lines().any(|line| line.starts_with("explorer-status web/drawing.md ")));
+    app.ask("commit More ");
+    app.click("files tree-undo");
+    until(|| outside.is_file() && !inside.exists());
+    until(|| tree(&mut app).contains(&"drawing.md".to_owned()) && !tree(&mut app).contains(&"web/drawing.md".to_owned()));
+    app.click("file code");
+    in_front(&mut app, "More", &["drawing.md"]);
+    save(&mut app);
+    until(|| std::fs::read_to_string(&outside).unwrap().contains("More"));
+    assert!(!inside.exists());
+    // One of a repository goes out among the folder's own, and into no other.
+    assert!(!dragged(&mut app, "explorer-file web/README.md", "explorer-folder server"));
+    dragged(&mut app, "explorer-file web/README.md", "explorer-file drawing.md");
+    until(|| acme.join("README.md").is_file() && !acme.join("web/README.md").exists());
+    assert_eq!(std::fs::read_to_string(acme.join("server/README.md")).unwrap(), "one\n");
 }
 
 /// Words not saved and a note on a line were kept while a folder of a project

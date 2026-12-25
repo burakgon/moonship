@@ -7,8 +7,9 @@ use crate::app::files::{Files, Outcome, Recent, Within};
 use crate::app::menus::Reach;
 use crate::app::projects::Projects;
 use crate::app::pull_page::PullPage;
-use crate::app::sidebar::Goes;
+use crate::app::sidebar::{Goes, Stand};
 use crate::app::sidebar::documents::{Action, Document};
+use crate::review::files::Catalog;
 
 const MENU: isize = 1 << 20;
 
@@ -553,7 +554,7 @@ impl Viewer {
 
     /// Brings back a file that is open behind another: whether it is in front
     /// now.
-    pub(super) fn return_to_file(&mut self, view: View, at: &crate::app::sidebar::Stand, path: &str, line: usize, within: Option<&Within>) -> bool {
+    pub(super) fn return_to_file(&mut self, view: View, at: &Stand, path: &str, line: usize, within: Option<&Within>) -> bool {
         let Some(bar) = &self.bar else { return false };
         let here = &self.connection;
         let Some(file) = self
@@ -625,11 +626,17 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Files of a folder were renamed or moved: their tabs go with them.
-    pub(super) fn files_moved(&mut self, view: View, route: &Connection, folder: &str, from: &str, to: &str) {
+    /// Files were renamed or moved, by their paths from `top`: their tabs go
+    /// with them, those of the same workspace also into another of its
+    /// `folders`.
+    pub(super) fn files_moved(&mut self, view: View, route: &Connection, top: &str, paths: [&str; 2], folders: &[(Stand, Arc<Catalog>)]) {
+        let [from, to] = paths.map(|path| format!("{}/{path}", top.trim_end_matches('/')));
+        let of = |at: &Stand| self.bar.as_ref().and_then(|bar| bar.workspace_at(at)).map(|ws| ws.id.clone());
+        let theirs = folders.first().and_then(|(at, _)| of(at));
         for file in self.files.iter_mut().map(|f| &mut **f).chain(self.editors.parked.iter_mut().map(|f| &mut **f)) {
-            if file.connection.same(route) && file.folder == folder {
-                file.moved(view, from, to);
+            if file.connection.same(route) {
+                let folders = if of(&file.stand()) == theirs { folders } else { &[] };
+                file.moved(view, &from, &to, folders);
             }
         }
         view.request_frame();

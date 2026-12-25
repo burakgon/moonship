@@ -754,32 +754,44 @@ impl Files {
     }
 
     /// Its file was renamed or moved, or a folder it is in: it goes on at
-    /// the new path, its text and its edits as they were.
-    pub fn moved(&mut self, view: View, from: &str, to: &str) {
-        let Some(path) = self.path() else { return };
-        let was = path.to_owned();
-        let new = if path == from {
-            to.to_owned()
-        } else if let Some(rest) = path.strip_prefix(&format!("{from}/")) {
-            format!("{to}/{rest}")
-        } else {
-            return;
-        };
+    /// the new place, its text and its edits as they were, and is read from
+    /// the innermost of `folders` that has it now.
+    pub fn moved(&mut self, view: View, from: &str, to: &str, folders: &[(Stand, Arc<Catalog>)]) {
+        let went = |place: &str| if place == from { Some(to.to_owned()) } else { place.strip_prefix(from).filter(|rest| rest.starts_with('/')).map(|rest| format!("{to}{rest}")) };
+        let root = self.root().to_owned();
+        let whole = |path: &str| format!("{}/{path}", root.trim_end_matches('/'));
+        let Some((was, place)) = self.path().and_then(|path| Some((path.to_owned(), went(&whole(path))?))) else { return };
+        let inside = |root: &str, place: &str| std::path::Path::new(place).strip_prefix(root).ok()?.to_str().filter(|path| !path.is_empty()).map(str::to_owned);
+        let next = folders.iter().filter(|(_, list)| inside(&list.root, &place).is_some()).max_by_key(|(_, list)| list.root.len());
+        let next = next.filter(|(_, list)| list.root != root);
+        let top = next.map_or(&root, |(_, list)| &list.root).clone();
+        let Some(new) = inside(&top, &place) else { return };
+        // What was kept of it is by where it was.
+        let unsaved = self.unsaved.is_some();
+        if unsaved {
+            self.forget_edits(&was);
+        }
+        if let Some((at, list)) = next {
+            self.folder.clone_from(&at.folder);
+            self.read_at(at.clone());
+            self.catalog = Some(list.clone());
+            self.within = None;
+            self.margin = margin::Margin::default();
+        }
         for editor in self.editor.iter_mut().chain(self.outside.iter_mut()) {
             editor.doc.path = new.clone();
         }
-        if self.unsaved.is_some() {
-            self.forget_edits(&was);
+        if unsaved {
             self.keep_edits(None, true);
         }
         if let Some(seen) = &mut self.seen {
-            let again = |p: &str| if p == from { Some(to.to_owned()) } else { p.strip_prefix(&format!("{from}/")).map(|rest| format!("{to}/{rest}")) };
+            let again = |path: &str| inside(&top, &went(&whole(path)).unwrap_or_else(|| whole(path)));
             let big = seen.big.as_deref_mut().map(|big| &mut big.path);
-            for picture in seen.pictures.iter_mut().chain([&mut seen.path]).chain(big) {
-                if let Some(new) = again(picture) {
-                    *picture = new;
-                }
+            for path in [&mut seen.path].into_iter().chain(big) {
+                path.clone_from(&new);
             }
+            // Those beside it in the folder it is read from now.
+            seen.pictures = seen.pictures.iter().filter_map(|path| again(path)).collect();
             return;
         }
         self.pending = None;

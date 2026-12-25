@@ -639,8 +639,8 @@ mod tests {
         tree.choose(&final_one, false, true);
         let told: Vec<String> = tree.chosen().iter().map(|path| tree.told_path(path).into_owned()).collect();
         assert_eq!(told, ["web/README.md", "server/README.md", "server/src"]);
-        let (call, place) = tree.sent(&Act::Trash { path: final_one.clone() }).unwrap();
-        assert_eq!(place, (ws.repositories[1].id.clone(), ws.repositories[1].folder.clone()));
+        let (call, sent) = tree.sent(&Act::Trash { path: final_one.clone() }).unwrap();
+        assert_eq!((sent.id, sent.top, sent.with), (ws.repositories[1].id.clone(), ws.repositories[1].folder.clone(), None));
         assert_eq!(call, tree.roots[1].source.at.call().act([2; 32], Act::Trash { path: "README.md".into() }));
         // A file stays in its repository.
         assert!(tree.sent(&Act::Move { from: first, to: format!("{final_one}.old") }).is_none());
@@ -648,5 +648,29 @@ mod tests {
         let server = in_tree(&tree, "server");
         tree.select_only(&server);
         assert_eq!(tree.chosen(), [server]);
+    }
+
+    /// A file of the folder around the repositories goes into one of them and
+    /// back out: that folder is asked, in which both places lie. From one
+    /// repository none goes into another.
+    #[test]
+    fn a_file_goes_into_a_repository_from_the_folder_around_it_and_back() {
+        let ws = &told::rows("inside a folder")[0];
+        let mut tree = tree(ws);
+        read(&mut tree, "", &["notes.md"], &["api", "web"]);
+        read(&mut tree, "web", &["src/app.ts"], &[]);
+        let web = ws.repositories[1].id.clone();
+        let (notes, inside) = ("notes.md".to_owned(), path_in(&web, "src/notes.md"));
+        // Before the files of one are read nothing goes there.
+        assert!(tree.sent(&Act::Move { from: notes.clone(), to: path_in(&ws.repositories[0].id, "notes.md") }).is_none());
+        let around = tree.roots.iter().find(|root| root.id.is_empty()).unwrap();
+        let (key, call) = (around.key.unwrap(), around.source.at.call());
+        for (from, to, asked) in [(&notes, &inside, ("notes.md", "web/src/notes.md")), (&inside, &notes, ("web/src/notes.md", "notes.md"))] {
+            let act = Act::Move { from: asked.0.into(), to: asked.1.into() };
+            let sent = manage::Sent { id: String::new(), top: ws.folder.clone(), act: act.clone(), with: Some(web.clone()) };
+            assert_eq!(tree.sent(&Act::Move { from: from.clone(), to: to.clone() }), Some((call.clone().act(key, act), sent)));
+        }
+        read(&mut tree, "api", &["README.md"], &[]);
+        assert!(tree.sent(&Act::Move { from: path_in(&ws.repositories[0].id, "README.md"), to: path_in(&web, "README.md") }).is_none());
     }
 }
